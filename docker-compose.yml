@@ -33,6 +33,7 @@ volumes:
   doku_uploads:
   go_uploads:
   pass_data:
+  labels_data:
 
 services:
   caddy:
@@ -446,5 +447,7 @@ services:
       timeout: 5s
     environment:
       INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
+    volumes:
+      - labels_data:/data
     networks:
       - web

@@ -26,6 +26,7 @@ const TAB_LABELS = {
   dnsprop: "DNS-Propagation",
   ptr: "Reverse DNS",
   port: "Port-Check",
+  path: "Pfad-Diagnose",
   ssl: "SSL-Zertifikat",
   tlsdeep: "TLS-Tiefenprüfung",
   httpcheck: "HTTP-Sicherheit",
@@ -47,7 +48,7 @@ const TAB_GROUPS = [
   { label: "Verlauf", modes: ["history"] },
   { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
-  { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
+  { label: "Netzwerk", modes: ["port", "path", "geoip", "subnet", "mac"] },
   { label: "Web & Sicherheit", modes: ["ssl", "tlsdeep", "httpcheck", "blacklist", "watchlist"] },
   { label: "Informationen", modes: ["whois"] },
 ];
@@ -203,6 +204,8 @@ function render() {
         ? " (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, MX — kann einige Sekunden dauern)"
         : mode === "dnsprop"
         ? " (mehrere Resolver parallel)"
+        : mode === "path"
+        ? " (Ping + Pfad-Analyse — kann 10-20 Sekunden dauern)"
         : ""
     }</p>`;
     try {
@@ -224,6 +227,9 @@ function render() {
       } else if (mode === "port") {
         const data = await api("/api/port", { host, port: fd.get("port") });
         renderPortResult(resultEl, data);
+      } else if (mode === "path") {
+        const data = await api("/api/path-diagnosis", { host });
+        renderPathDiagnosisResult(resultEl, data);
       } else if (mode === "ssl") {
         const data = await api("/api/ssl", { host, port: fd.get("port") || 443 });
         renderSslResult(resultEl, data);
@@ -1368,6 +1374,47 @@ function renderPortResult(el, data) {
     <p class="${data.open ? "status-ok" : "status-fail"}">${
     data.open ? `Offen (${data.latencyMs} ms)` : `Geschlossen / nicht erreichbar${data.error ? " — " + escapeHtml(data.error) : ""}`
   }</p>
+  `;
+}
+
+function renderPathDiagnosisResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const p = data.ping;
+  el.innerHTML = `
+    <h2>Pfad-Diagnose: ${escapeHtml(data.host)}${data.ip && data.ip !== data.host ? ` (${escapeHtml(data.ip)})` : ""}</h2>
+
+    <h3>Ping (${p.sent} Pakete)</h3>
+    <div class="result-row"><span>Verlust</span><span class="${p.lossPercent === 0 ? "status-ok" : p.lossPercent < 50 ? "status-warn" : "status-fail"}">${p.lossPercent}%</span></div>
+    ${
+      p.rtt
+        ? `<div class="result-row"><span>Latenz (min/avg/max)</span><span class="mono">${p.rtt.min} / ${p.rtt.avg} / ${p.rtt.max} ms</span></div>`
+        : `<p class="muted">Keine Antworten erhalten.</p>`
+    }
+
+    <h3>Pfad (Traceroute)</h3>
+    ${
+      data.mtrError
+        ? `<p class="muted">${escapeHtml(data.mtrError)}</p>`
+        : `<div class="batch-table-wrap"><table class="batch-table">
+      <thead><tr><th>Hop</th><th>Host</th><th>Verlust</th><th>Latenz (avg)</th><th>Ort</th></tr></thead>
+      <tbody>
+        ${data.hops
+          .map(
+            (h) => `<tr>
+          <td class="mono">${h.hop}</td>
+          <td class="mono">${escapeHtml(h.host || "—")}</td>
+          <td class="${h.lossPercent === 0 ? "status-ok" : h.lossPercent === 100 ? "muted" : "status-warn"}">${h.lossPercent}%</td>
+          <td class="mono">${h.avgMs != null && h.lossPercent < 100 ? h.avgMs + " ms" : "—"}</td>
+          <td class="muted">${h.geo ? escapeHtml([h.geo.city, h.geo.country].filter(Boolean).join(", ")) : "—"}</td>
+        </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
   `;
 }
 

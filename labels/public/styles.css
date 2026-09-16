@@ -94,6 +94,14 @@
 #calibration-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex-basis: 100%; }
 #calibration-wrap input[type="number"] { width: 80px; }
 
+/* --- Vorlagen ----------------------------------------------------------------- */
+.template-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+#template-select { min-width: 220px; }
+#template-active-note { margin-top: var(--space-2); }
+#template-save-panel { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+#template-save-panel .label-row { margin-top: 0; }
+#template-logo-note { margin-top: var(--space-2); }
+
 /* --- PDF-Ergebnis ----------------------------------------------------------- */
 #pdf-result { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-2); }
 

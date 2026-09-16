@@ -17,6 +17,8 @@ const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
 const reportPdf = require("./lib/report-pdf");
 const PDFDocument = require("pdfkit");
+const pathDiagnosis = require("./lib/path-diagnosis");
+const { execFile } = require("child_process");
 
 const app = express();
 
@@ -1033,6 +1035,49 @@ app.post("/api/email-security", async (req, res) => {
   const responseBody = { host, spf, dkim, dmarc, mtaSts, tlsRpt, bimi, mx };
   logHistory("emailsec", host, currentUser(req), { selector: customSelector || null }, responseBody);
   res.json(responseBody);
+});
+
+// --- Pfad-Diagnose ---
+// Shells out to the system `ping` and `mtr` binaries (both work unprivileged in this image — see
+// the Dockerfile) rather than reimplementing ICMP in Node. Never touches a shell: execFile with an
+// argument array, and the only "host" ever passed is the already-resolved, SSRF-guarded IP, not
+// raw user input. Both commands self-limit their own runtime via -c/-w flags; the `timeout` option
+// is a second, Node-side safety net.
+function execFileCapture(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+      resolve({ stdout: stdout || "", stderr: stderr || "", err });
+    });
+  });
+}
+
+app.post("/api/path-diagnosis", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+
+  const [pingResult, mtrResult] = await Promise.all([
+    execFileCapture("ping", ["-c", "10", "-W", "2", ip], 15000),
+    execFileCapture("mtr", ["-r", "-w", "-b", "-c", "5", "--json", ip], 20000),
+  ]);
+
+  const ping = pathDiagnosis.parsePingOutput(pingResult.stdout);
+  let hops = [];
+  let mtrError = null;
+  try {
+    const mtrJson = JSON.parse(mtrResult.stdout);
+    hops = pathDiagnosis.parseMtrHops(mtrJson).map((h) => ({ ...h, geo: h.ip ? geoip.lookup(h.ip) || null : null }));
+  } catch {
+    mtrError = "Pfad-Analyse nicht verfügbar";
+  }
+
+  res.json({ host, ip, ping, hops, mtrError });
 });
 
 // --- Whois ---
