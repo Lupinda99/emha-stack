@@ -7,6 +7,9 @@ const csvFile = document.getElementById("csv-file");
 const csvImportWrap = document.getElementById("csv-import-wrap");
 const formStatus = document.getElementById("form-status");
 const typeSelect = document.getElementById("type-select");
+const codetypeWrap = document.getElementById("codetype-wrap");
+const codetypeSelect = document.getElementById("codetype-select");
+const codetypeNote = document.getElementById("codetype-note");
 const patchFields = document.getElementById("patch-fields");
 const formatSelect = document.getElementById("format-select");
 const formatNote = document.getElementById("format-note");
@@ -34,6 +37,14 @@ const TYPE_LABELS = Object.fromEntries(TYPE_GROUPS.flatMap((g) => Object.entries
 // Länge/Fahnen-Geometrie bzw. ein einziger fortlaufender Streifen) — auf einem Bogen oder
 // Einzeletikett fester Größe ergeben sie keinen Sinn.
 const TAPE_ONLY_TYPES = new Set(["cable", "patch"]);
+
+// Nur diese Arten tragen überhaupt einen QR-Code/Barcode — Text-Etiketten (device/socket/shelf)
+// und Kabel/Patch haben kein Code-Feld, das man umschalten könnte.
+const CODE_CAPABLE_TYPES = new Set(["text", "wifi", "url", "vcard", "asset", "serial"]);
+const CODETYPE_NOTES = {
+  ean13: "Nur 12- oder 13-stellige Ziffern — ungültige Zeilen werden übersprungen. Bei 12 Ziffern wird die Prüfziffer automatisch ergänzt.",
+  code39: "Nur Großbuchstaben, Ziffern und - . $ / + % sowie Leerzeichen — ungültige Zeilen werden übersprungen.",
+};
 
 let labelType = "text";
 
@@ -260,6 +271,15 @@ function renderTypeSelect() {
   ).join("");
 }
 
+function updateCodetypeUi() {
+  codetypeWrap.classList.toggle("hidden", !CODE_CAPABLE_TYPES.has(labelType));
+  const note = CODETYPE_NOTES[codetypeSelect.value];
+  codetypeNote.textContent = note || "";
+  codetypeNote.classList.toggle("hidden", !note);
+}
+
+codetypeSelect.addEventListener("change", updateCodetypeUi);
+
 function onTypeChanged() {
   const isPatch = labelType === "patch";
   rowsWrap.classList.toggle("hidden", isPatch);
@@ -273,6 +293,7 @@ function onTypeChanged() {
   }
   formStatus.textContent = "";
   refilterFormatsForType();
+  updateCodetypeUi();
 }
 
 typeSelect.addEventListener("change", () => {
@@ -481,6 +502,7 @@ generateBtn.addEventListener("click", async () => {
             type: labelType,
             entries,
             formatId: format.id,
+            codeType: codetypeSelect.value,
             offsetXMm: Number(offsetXInput.value) || 0,
             offsetYMm: Number(offsetYInput.value) || 0,
           }),
@@ -585,3 +607,4 @@ addRow();
 renumberRows();
 renderRecent();
 loadFormats();
+updateCodetypeUi();

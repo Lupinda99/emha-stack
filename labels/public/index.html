@@ -40,7 +40,18 @@
       <div class="type-picker">
         <label for="type-select">Art</label>
         <select id="type-select"></select>
+        <span id="codetype-wrap" class="hidden">
+          <label for="codetype-select">Code</label>
+          <select id="codetype-select">
+            <option value="qr">QR-Code</option>
+            <option value="code128">Code 128</option>
+            <option value="code39">Code 39</option>
+            <option value="ean13">EAN-13</option>
+            <option value="datamatrix">DataMatrix</option>
+          </select>
+        </span>
       </div>
+      <p id="codetype-note" class="muted hidden"></p>
 
       <div id="rows-wrap">
         <div id="rows"></div>

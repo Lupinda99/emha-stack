@@ -26,15 +26,18 @@ function fitFontSize(doc, text, maxWidthPt, { maxSize = 14, minSize = 6, font = 
   return size;
 }
 
-// Places one entry's QR/title/subtitle inside the box [x, y, w, h] (pt). Shared by every format
-// kind (sheet cell, single die-cut label, tape segment) so the visual layout is identical
-// regardless of which physical product it ends up printed on.
+// Places one entry's code (QR or a 1D/2D barcode) + title/subtitle inside the box [x, y, w, h]
+// (pt). Shared by every format kind (sheet cell, single die-cut label, tape segment) so the
+// visual layout is identical regardless of which physical product it ends up printed on.
+// `{ fit: [...] }` (rather than a fixed width+height) matters here specifically because a 1D
+// barcode (Code128/39, EAN-13) is a wide rectangle, not a square like a QR code or DataMatrix —
+// forcing it into a square box would squash the bars into unreadable proportions.
 function renderQrCell(doc, x, y, w, h, item, opts = {}) {
   const pad = Math.min(w, h) * 0.08;
   const qrSize = Math.min(h - 2 * pad, w * 0.42);
   const qrX = x + pad;
   const qrY = y + (h - qrSize) / 2;
-  if (item.qrBuffer) doc.image(item.qrBuffer, qrX, qrY, { width: qrSize, height: qrSize });
+  if (item.codeBuffer) doc.image(item.codeBuffer, qrX, qrY, { fit: [qrSize, qrSize] });
 
   const textX = qrX + qrSize + pad;
   const textW = x + w - pad - textX;

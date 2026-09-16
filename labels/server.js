@@ -9,6 +9,7 @@ const PDFDocument = require("pdfkit");
 const { parse } = require("csv-parse/sync");
 const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES } = require("./lib/labelEntries");
 const { buildPatchPorts } = require("./lib/patchStrip");
+const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
 const {
   renderQrCell,
@@ -73,10 +74,25 @@ app.get("/api/formats", (req, res) => {
   );
 });
 
-async function qrEntriesWithBuffers(type, rawEntries) {
+const BARCODE_TYPES = ["code128", "code39", "ean13", "datamatrix"];
+
+// Builds the validated {title, subtitle, qrContent} entries and attaches the actual code image
+// (`codeBuffer`) — either a QR (the default) or one of the barcode symbologies. A barcode entry
+// whose content doesn't fit the chosen symbology (e.g. non-numeric text picked for EAN-13) is
+// dropped rather than failing the whole batch, same as any other per-row validation here.
+async function codeEntriesWithBuffers(type, rawEntries, codeType) {
   const entries = buildEntries(type, rawEntries);
+  if (BARCODE_TYPES.includes(codeType)) {
+    const valid = [];
+    for (const e of entries) {
+      if (!isValidForSymbology(codeType, e.qrContent)) continue;
+      e.codeBuffer = await generateBarcodeBuffer(codeType, e.qrContent);
+      valid.push(e);
+    }
+    return valid;
+  }
   for (const e of entries) {
-    e.qrBuffer = await QRCode.toBuffer(e.qrContent, { margin: 1, width: 300 });
+    e.codeBuffer = await QRCode.toBuffer(e.qrContent, { margin: 1, width: 300 });
   }
   return entries;
 }
@@ -110,9 +126,9 @@ app.post("/api/labels/pdf", async (req, res) => {
   } else {
     const resolvedType = QR_TYPES.includes(type) ? type : "text";
     try {
-      entries = await qrEntriesWithBuffers(resolvedType, req.body.entries);
+      entries = await codeEntriesWithBuffers(resolvedType, req.body.entries, req.body.codeType);
     } catch (err) {
-      return res.status(400).json({ error: "QR-Code konnte nicht erzeugt werden: " + err.message });
+      return res.status(400).json({ error: "Code konnte nicht erzeugt werden: " + err.message });
     }
     renderItem = (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item);
     measureLengthMm = (measureDoc, item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth);
