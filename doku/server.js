@@ -2232,6 +2232,12 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     ),
   ]);
 
+  // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
+  const agentRes = await pool.query(
+    `SELECT id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
+       FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
+    [device.id]
+  );
   res.json({
     device,
     relations: relations.rows,
@@ -2240,6 +2246,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     metrics: metrics.rows[0] || null,
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,
+    agent: agentRes.rows[0] || null,
     canViewSecrets: perms.canViewSecrets,
   });
 });

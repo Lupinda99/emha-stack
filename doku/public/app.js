@@ -404,6 +404,7 @@ function route() {
   if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
   if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1], query.get("request") || ""));
   if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
+  if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -5676,6 +5677,9 @@ async function renderDeviceDetail(deviceId, keepTab) {
           ${device.geraetetyp ? `<span class="sep">·</span><span>${escapeHtml(device.geraetetyp)}</span>` : ""}
           ${device.location_name ? `<span class="sep">·</span><span>${escapeHtml(device.location_name)}</span>` : ""}
           ${device.ip_adresse ? `<span class="sep">·</span><span>${escapeHtml(device.ip_adresse)}</span>` : ""}
+          ${data.agent ? `<span class="sep">·</span><span title="Verknüpfter Agent">Agent ${escapeHtml(data.agent.agent_version || "?")}${
+            data.agent.service_mode && data.agent.last_heartbeat_at ? `, Kontakt ${escapeHtml(relativeTimeDe(Date.now() - new Date(data.agent.last_heartbeat_at).getTime()))}` : ""
+          }${data.agent.status === "quarantined" ? " (Quarantäne)" : ""}</span>` : ""}
         </div>
       </div>
       <div class="cluster">
@@ -6172,6 +6176,7 @@ async function renderAgentsView(customerId) {
         <h1>Agenten</h1>
       </div>
       <div class="cluster">
+        ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
       </div>
@@ -6209,7 +6214,7 @@ async function renderAgentsView(customerId) {
           : `<div class="table-wrap"><table class="data-table">
                <thead><tr>
                  <th>Rechner</th><th>Gerät</th><th>Standort</th>
-                 <th>Version</th><th>Zuletzt gemeldet</th><th></th>
+                 <th>Version</th><th>Zustand</th><th></th>
                </tr></thead>
                <tbody>${agents.map((a) => agentRowHtml(customerId, a)).join("")}</tbody>
              </table></div>`
@@ -6230,6 +6235,45 @@ async function renderAgentsView(customerId) {
   `;
 
   wireAgentsView(customerId);
+}
+
+// Kompatibilitätsmatrix (Kap. 153): drei Versionen, vom Betreiber gepflegt. Aus ihr entsteht
+// der Versionsstatus in der Agentenliste und in der Heartbeat-Antwort.
+async function renderAgentVersions() {
+  view.innerHTML = loadingHtml("Lädt...");
+  const m = await api("/api/rmm/agent-versions");
+  setHeaderPath("Agent-Versionen");
+  const field = (name, label, value, hint) => `
+    <div class="form-field">
+      <label for="ver-${name}">${label}</label>
+      <input id="ver-${name}" name="${name}" type="text" inputmode="numeric" pattern="\\d+\\.\\d+\\.\\d+" placeholder="z. B. 2.0.0" value="${escapeHtml(value || "")}">
+      <span class="muted" style="font-size:var(--fs-xs);">${hint}</span>
+    </div>`;
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Agent-Versionen</h1></div>
+    </div>
+    <section class="dash-card" style="max-width:40rem;">
+      <form id="ver-form" class="form-grid">
+        ${field("current_version", "Aktuelle Version", m.current_version, "Was heute gebaut wird. Agenten darunter zeigen „Update verfügbar“.")}
+        ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
+        ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
+        <div class="cluster" style="margin-top:var(--space-3);">
+          <button type="submit" class="btn btn-primary" ${can("rmm.versions.edit") ? "" : "disabled"}>Speichern</button>
+          <span class="muted" style="font-size:var(--fs-xs);">${m.updated_by ? `Zuletzt ${new Date(m.updated_at).toLocaleString("de-DE")} · ${escapeHtml(m.updated_by)}` : ""}</span>
+        </div>
+      </form>
+    </section>`;
+  document.getElementById("ver-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api("/api/rmm/agent-versions", { method: "PUT", body: JSON.stringify(Object.fromEntries(f)) });
+      await renderAgentVersions();
+    } catch (err) {
+      alert(err.message || "Konnte nicht gespeichert werden.");
+    }
+  });
 }
 
 function unlinkedAgentRowHtml(agent, devices) {
@@ -6275,28 +6319,99 @@ function unlinkedAgentRowHtml(agent, devices) {
   </li>`;
 }
 
+
+// --- Zustand eines Agenten (Kap. 120/153) ------------------------------------------------------
+//
+// Im Dienst-Modus zählt der Heartbeat (alle 60 s), sonst der letzte Kontakt der geplanten
+// Aufgabe (alle 5 min). Text UND Farbe — nie nur der Punkt.
+function agentContact(agent) {
+  if (agent.status === "revoked") return { dot: "is-never", label: "gesperrt" };
+  const stamp = agent.service_mode && agent.last_heartbeat_at ? agent.last_heartbeat_at : agent.last_seen_at;
+  if (!stamp) return { dot: "is-never", label: "noch nie gemeldet" };
+  const ageMin = (Date.now() - new Date(stamp).getTime()) / 60000;
+  const onlineLimit = agent.service_mode ? 3 : DEVICE_ONLINE_MINUTES;
+  if (ageMin <= onlineLimit) return { dot: "is-ok", label: agent.status === "quarantined" ? "Online (Quarantäne)" : "Online" };
+  if (ageMin <= 24 * 60) return { dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMin * 60000)}` };
+  return { dot: "is-never", label: `Offline seit ${relativeTimeDe(ageMin * 60000).replace(/^vor /, "")}` };
+}
+
+const VERSION_STATUS_LABELS = {
+  update_available: { text: "Update verfügbar", cls: "" },
+  outdated: { text: "veraltet", cls: "-warn" },
+  unsupported: { text: "nicht unterstützt", cls: "-danger" },
+};
+function versionBadgeHtml(agent) {
+  const v = VERSION_STATUS_LABELS[agent.version_status];
+  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="ver-badge ${v.cls}">${v.text}</span>` : ""}`;
+}
+
+// Die Knöpfe je Agent — nur, was der Server auch erlauben würde (can() ist Kosmetik, entscheiden
+// tut die Route). Befehle, die den Dienst brauchen, gibt es erst ab Agent 2.0 im Dienst-Modus.
+function agentActionsHtml(agent) {
+  if (agent.status === "revoked") return "";
+  const b = [];
+  const cmd = (type, label, extra = "") =>
+    `<button type="button" class="btn btn-ghost btn-sm agent-cmd-btn" data-agent-id="${agent.id}" data-type="${type}"
+             data-name="${escapeHtml(agent.hostname)}" ${extra}>${label}</button>`;
+  if (agent.status === "active") {
+    if (can("rmm.command.inventory")) { b.push(cmd("RUN_INVENTORY", "Inventar jetzt")); b.push(cmd("RUN_METRICS", "Messwerte jetzt")); }
+    if (agent.service_mode && can("rmm.command.service")) b.push(cmd("RESTART_SERVICE", "Dienst neu starten…"));
+    if (agent.service_mode && can("rmm.command.reboot")) b.push(cmd("REBOOT", "Neustart…", 'data-danger="1"'));
+  }
+  if (can("rmm.agent.quarantine")) {
+    b.push(`<button type="button" class="btn btn-ghost btn-sm agent-quarantine-btn" data-agent-id="${agent.id}"
+              data-on="${agent.status === "quarantined" ? "0" : "1"}" data-name="${escapeHtml(agent.hostname)}">
+              ${agent.status === "quarantined" ? "Quarantäne aufheben" : "Quarantäne"}</button>`);
+  }
+  if (can("rmm.agent.revoke")) {
+    b.push(`<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
+              data-name="${escapeHtml(agent.hostname)}">Sperren</button>`);
+  }
+  b.push(`<button type="button" class="btn btn-ghost btn-sm agent-history-btn" data-agent-id="${agent.id}"
+            aria-expanded="false">Befehle${agent.open_commands ? ` (${agent.open_commands} offen)` : ""}</button>`);
+  return `<div class="agent-actions">${b.join("")}</div>`;
+}
+
+const COMMAND_STATUS_LABELS = {
+  queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
+  expired: "abgelaufen", cancelled: "abgebrochen",
+};
+function commandHistoryHtml(items, types) {
+  if (items.length === 0) return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Noch keine Befehle.</p>`;
+  return `<ul class="cmd-list">${items
+    .map((c) => {
+      const label = (types && types[c.type] && types[c.type].label) || c.type;
+      const params = c.params && Object.keys(c.params).length ? ` ${escapeHtml(JSON.stringify(c.params))}` : "";
+      const open = c.status === "queued";
+      return `<li class="cmd-row cmd-${escapeHtml(c.status)}">
+        <span class="cmd-type">${escapeHtml(label)}${params}</span>
+        <span class="cmd-status">${COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
+          Number.isInteger(c.exit_code) && c.status !== "success" ? ` (Exit ${c.exit_code})` : ""}</span>
+        <span class="muted cmd-meta">${new Date(c.created_at).toLocaleString("de-DE")} · ${escapeHtml(c.created_by || "")}</span>
+        ${c.output ? `<span class="cmd-output mono">${escapeHtml(c.output.slice(0, 300))}</span>` : ""}
+        ${open && can("rmm.command.inventory") ? `<button type="button" class="btn btn-ghost btn-sm cmd-cancel-btn" data-id="${c.id}">Abbrechen</button>` : ""}
+      </li>`;
+    })
+    .join("")}</ul>`;
+}
+
 function agentRowHtml(customerId, agent) {
-  const st = deviceStatus({ last_seen_at: agent.last_seen_at });
+  const st = agentContact(agent);
   const revoked = agent.status === "revoked";
-  return `<tr${revoked ? ' class="agent-revoked"' : ""}>
-    <td>${escapeHtml(agent.hostname)}</td>
+  return `<tr${revoked ? ' class="agent-revoked"' : ""} data-agent-row="${agent.id}">
+    <td>${escapeHtml(agent.hostname)}${agent.service_mode ? ` <span class="muted" title="Läuft als Dienst (Agent 2.0)">Dienst</span>` : ""}</td>
     <td>${
       agent.general_device_id
         ? `<a href="#/kunden/${customerId}/geraete/${agent.general_device_id}">${escapeHtml(agent.device_name)}</a>`
         : `<span class="muted">nicht zugeordnet</span>`
     }</td>
     <td>${escapeHtml(agent.location_name || "—")}</td>
-    <td>${escapeHtml(agent.agent_version || "—")}</td>
-    <td><span class="dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(revoked ? "gesperrt" : st.label)}</td>
-    <td style="text-align:right;">
-      ${
-        revoked || !meState.isAdmin
-          ? ""
-          : `<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
-                     data-name="${escapeHtml(agent.hostname)}">Sperren</button>`
-      }
-    </td>
-  </tr>`;
+    <td>${versionBadgeHtml(agent)}</td>
+    <td><span class="dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(st.label)}${
+      agent.heartbeat_state === "pending_reboot" ? ` <span class="muted">· Neustart ausstehend</span>` : ""}</td>
+    <td style="text-align:right;">${agentActionsHtml(agent)}</td>
+  </tr>
+  <tr class="agent-history-row hidden" data-history-for="${agent.id}"><td colspan="6"></td></tr>`;
 }
 
 function uploadRowHtml(customerId, upload) {
@@ -6367,6 +6482,63 @@ function wireAgentsView(customerId) {
       if (!confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig. Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
       await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" });
       await reload();
+    });
+  });
+
+  // Befehle (Kap. 19): jeder Klick ist ein Eintrag in der Warteschlange, der Agent holt ihn beim
+  // nächsten Poll. Neustart und Dienst-Neustart fragen nach, alles andere geht sofort.
+  view.querySelectorAll(".agent-cmd-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const type = btn.dataset.type;
+      const params = {};
+      if (type === "RESTART_SERVICE") {
+        const name = prompt(`Welcher Dienst auf „${btn.dataset.name}" soll neu gestartet werden?\n(Dienstname, z. B. Spooler)`);
+        if (!name) return;
+        params.service = name.trim();
+      }
+      if (type === "REBOOT" && !confirm(`„${btn.dataset.name}" jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`)) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/agents/${btn.dataset.agentId}/commands`, { method: "POST", body: JSON.stringify({ type, params }) });
+        await reload();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message || "Befehl konnte nicht eingereiht werden.");
+      }
+    });
+  });
+
+  view.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const on = btn.dataset.on === "1";
+      if (on && !confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
+      try {
+        await api(`/api/agents/${btn.dataset.agentId}/quarantine`, { method: "POST", body: JSON.stringify({ quarantined: on }) });
+        await reload();
+      } catch (err) {
+        alert(err.message || "Konnte nicht gespeichert werden.");
+      }
+    });
+  });
+
+  view.querySelectorAll(".agent-history-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.agentId;
+      const row = view.querySelector(`.agent-history-row[data-history-for="${id}"]`);
+      if (!row) return;
+      const open = btn.getAttribute("aria-expanded") === "true";
+      if (open) { row.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); return; }
+      row.classList.remove("hidden");
+      btn.setAttribute("aria-expanded", "true");
+      row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle...");
+      const { items, types } = await api(`/api/agents/${id}/commands?limit=10`);
+      row.firstElementChild.innerHTML = commandHistoryHtml(items, types);
+      row.querySelectorAll(".cmd-cancel-btn").forEach((c) =>
+        c.addEventListener("click", async () => {
+          try { await api(`/api/commands/${c.dataset.id}/cancel`, { method: "POST" }); await reload(); }
+          catch (err) { alert(err.message || "Abbrechen fehlgeschlagen."); }
+        })
+      );
     });
   });
 
