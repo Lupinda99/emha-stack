@@ -41,5 +41,5 @@ UPDATE authentik_outposts_outpost
 TRUNCATE authentik_core_session, authentik_providers_oauth2_accesstoken, authentik_providers_oauth2_refreshtoken,
          authentik_providers_oauth2_authorizationcode, authentik_events_event CASCADE;
 SQL
-$PG -d authentik -Atc "SELECT name || ' → ' || external_host FROM authentik_providers_proxy_proxyprovider ORDER BY name"
+$PG -d authentik -Atc "SELECT external_host FROM authentik_providers_proxy_proxyprovider ORDER BY external_host"
 echo "Fertig."
