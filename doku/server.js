@@ -16,6 +16,7 @@ const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
+const rateLimit = require("./rate-limit");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -2425,7 +2426,7 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
   res.json({ items: rows });
 });
 
-app.post("/api/customers/:id/enrollment-profiles", async (req, res) => {
+app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enrollment", currentUser), async (req, res) => {
   if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
 
   const customerId = Number(req.params.id);
@@ -2715,7 +2716,7 @@ app.delete("/api/rmm/flags/:id", async (req, res) => {
 // Ein Befehl entsteht nur hier: mit SSO-Nutzer, geprüftem Recht je Typ, Parametern aus dem
 // Katalog und einem Ablauf. Der Agent holt ihn sich beim nächsten Poll.
 
-app.post("/api/agents/:id/commands", async (req, res) => {
+app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUser), async (req, res) => {
   const type = String(req.body?.type || "");
   const def = commandState.COMMAND_TYPES[type];
   if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
@@ -2851,6 +2852,15 @@ app.post("/api/agents/:id/revoke", async (req, res) => {
       WHERE id = $1 AND status <> 'revoked' RETURNING customer_id, hostname`,
     [req.params.id]
   );
+  // Kap. 115: gesperrt heißt auch keine Befehle mehr — was noch wartet, wird abgebrochen, damit
+  // ein später neu registrierter Agent nichts Altes vorfindet.
+  if (rows.length > 0) {
+    await pool.query(
+      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
+        WHERE agent_id = $1 AND status IN ('queued', 'delivered')`,
+      [req.params.id]
+    );
+  }
   if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden oder bereits gesperrt." });
   await logAudit(pool, {
     customerId: rows[0].customer_id,
@@ -3407,7 +3417,7 @@ function lookupMacVendor(mac) {
 // whose IP/name now disagree with the scan (a re-scan), and a count of devices that matched with
 // no changes at all (not listed individually, just counted, so the review screen stays focused on
 // what actually needs a decision).
-app.post("/api/customers/:id/general-devices/import-preview", uploadScan.single("file"), async (req, res) => {
+app.post("/api/customers/:id/general-devices/import-preview", rateLimit.perUser(10, "import-preview", currentUser), uploadScan.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
   const ext = path.extname(req.file.originalname).slice(1).toLowerCase();
   if (!SCAN_IMPORT_EXT.includes(ext)) {
@@ -3623,7 +3633,7 @@ async function buildWindowsImportPreview(customerId, buffer) {
   };
 }
 
-app.post("/api/customers/:id/windows-import/preview", uploadScan.single("file"), async (req, res) => {
+app.post("/api/customers/:id/windows-import/preview", rateLimit.perUser(10, "import-preview", currentUser), uploadScan.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
   const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -3917,7 +3927,7 @@ const uploadCombinedFields = uploadScan.fields([
   { name: "rmmFile", maxCount: 1 },
 ]);
 
-app.post("/api/customers/:id/combined-import/preview", uploadCombinedFields, async (req, res) => {
+app.post("/api/customers/:id/combined-import/preview", rateLimit.perUser(10, "import-preview", currentUser), uploadCombinedFields, async (req, res) => {
   const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
 
@@ -4926,7 +4936,7 @@ setInterval(() => {
   }
 }, ASSISTANT_RATE_WINDOW_MS).unref();
 
-app.post("/api/assistant/interpret", async (req, res) => {
+app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   const message = (req.body.message || "").trim();
   if (!message) return res.status(400).json({ error: "Nachricht fehlt" });
   if (assistantRateLimited(req)) {
@@ -5517,7 +5527,7 @@ function sanitizeExportFilename(name) {
   return String(name || "Export").replace(/[^a-zA-Z0-9äöüÄÖÜß _-]/g, "_").trim() || "Export";
 }
 
-app.get("/api/customers/:id/export-all", async (req, res) => {
+app.get("/api/customers/:id/export-all", rateLimit.perUser(3, "export", currentUser), async (req, res) => {
   const customerRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const customer = customerRes.rows[0];

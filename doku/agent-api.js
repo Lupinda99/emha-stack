@@ -51,23 +51,10 @@ function bearerOf(req) {
   return match ? match[1] : "";
 }
 
-// Einfacher Zähler im Speicher. Kein Redis: bei einem einzelnen doku-Prozess wäre das eine
-// zusätzliche Abhängigkeit für dieselbe Wirkung. Zieht der Dienst je auf mehrere Instanzen um,
-// muss das hier mitwandern — dann steht es wenigstens an einer Stelle.
-const rateBuckets = new Map();
+// Der Zähler selbst liegt seit D5 in rate-limit.js (geteilt mit den Nutzer-Endpunkten).
+const rateLimit = require("./rate-limit");
 function rateLimited(key) {
-  const minute = Math.floor(Date.now() / 60000);
-  const entry = rateBuckets.get(key);
-  if (!entry || entry.minute !== minute) {
-    rateBuckets.set(key, { minute, count: 1 });
-    // Aufräumen, damit die Map nicht mit Einträgen alter Minuten wächst.
-    if (rateBuckets.size > 5000) {
-      for (const [k, v] of rateBuckets) if (v.minute !== minute) rateBuckets.delete(k);
-    }
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > RATE_LIMIT_PER_MINUTE;
+  return rateLimit.limited(`agent:${key}`, RATE_LIMIT_PER_MINUTE);
 }
 
 function normIdentity(value) {
