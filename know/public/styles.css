@@ -192,6 +192,15 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
   margin: var(--space-1) var(--space-1) 0 0;
 }
 
+/* Kundenbindung liest als Herkunft, nicht als Stichwort -- deshalb gefüllt statt umrandet wie
+   die technischen Tags, mit denen sie sonst optisch verschmelzen würde. */
+.customer-tag {
+  font-family: inherit;
+  color: #fff;
+  background: var(--accent-solid);
+  border-color: transparent;
+}
+
 /* Wörtliche Befehle, Pfade und Werte in den Lösungsschritten. */
 code {
   background: var(--bg);

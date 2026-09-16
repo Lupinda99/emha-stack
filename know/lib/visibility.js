@@ -1,0 +1,31 @@
+// Mandantenfähigkeit light: "kunde" bindet einen Eintrag an genau den in `customer` genannten
+// Kunden (nur dort gefüllt), "alle" markiert ihn als für jeden Kunden gültig, "intern" (Standard)
+// ist eine generische interne Notiz ohne Kundenbezug. Kein Zugriffsschutz -- alle drei bleiben für
+// jeden angemeldeten Nutzer sichtbar, es ist reine Einordnung/Filterung, keine ACL.
+const VISIBILITIES = ["intern", "kunde", "alle"];
+
+function normalizeVisibility(visibility, customer) {
+  const v = VISIBILITIES.includes(visibility) ? visibility : "intern";
+  const c = v === "kunde" ? String(customer || "").trim().slice(0, 200) : "";
+  if (v === "kunde" && !c) return { error: "Bei Sichtbarkeit 'kunde' ist ein Kundenname erforderlich." };
+  return { visibility: v, customer: c };
+}
+
+// Kundenfilter, geteilt von der Liste und vom Assistenten: ein konkreter Kunde zeigt dessen eigene
+// "kunde"-Einträge PLUS die für jeden Kunden gültigen "alle"-Einträge, aber nie die "kunde"-Einträge
+// eines ANDEREN Kunden -- das ist der ganze Sinn der Trennung. "intern"/"alle" als reiner
+// Sichtbarkeitsfilter (ohne Kundenname) filtert stattdessen exakt auf diesen einen Wert.
+function visibilityFilterClause(customer, visibility, paramOffset) {
+  if (customer && customer.trim()) {
+    return {
+      sql: `(visibility = 'alle' OR (visibility = 'kunde' AND customer = $${paramOffset}))`,
+      params: [customer.trim()],
+    };
+  }
+  if (VISIBILITIES.includes(visibility)) {
+    return { sql: `visibility = $${paramOffset}`, params: [visibility] };
+  }
+  return { sql: "TRUE", params: [] };
+}
+
+module.exports = { VISIBILITIES, normalizeVisibility, visibilityFilterClause };

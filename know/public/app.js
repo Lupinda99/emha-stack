@@ -8,12 +8,17 @@ const pCategory = document.getElementById("p-category");
 const pTags = document.getElementById("p-tags");
 const pContext = document.getElementById("p-context");
 const pSolution = document.getElementById("p-solution");
+const pVisibility = document.getElementById("p-visibility");
+const pCustomerRow = document.getElementById("p-customer-row");
+const pCustomer = document.getElementById("p-customer");
 const duplicatesBox = document.getElementById("duplicates");
 const duplicatesList = document.getElementById("duplicates-list");
 const saveBtn = document.getElementById("save-btn");
 const cancelBtn = document.getElementById("cancel-btn");
 const searchInput = document.getElementById("search-input");
 const filterCategory = document.getElementById("filter-category");
+const filterCustomer = document.getElementById("filter-customer");
+const customerDatalist = document.getElementById("customer-datalist");
 const resultsEl = document.getElementById("results");
 const overlay = document.getElementById("detail-overlay");
 const detailContent = document.getElementById("detail-content");
@@ -53,6 +58,36 @@ async function loadCategories() {
   }
 }
 
+let knownCustomers = [];
+
+async function loadCustomers() {
+  const res = await fetch("/api/customers");
+  const data = await res.json();
+  knownCustomers = (data.customers || []).map((c) => c.customer);
+  customerDatalist.innerHTML = "";
+  for (const name of knownCustomers) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    customerDatalist.appendChild(opt);
+  }
+  if (knownCustomers.length > 0) {
+    const group = document.createElement("optgroup");
+    group.label = "Kunde";
+    for (const name of knownCustomers) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      group.appendChild(opt);
+    }
+    filterCustomer.appendChild(group);
+  }
+}
+
+function toggleCustomerRow(visibilitySelect, customerRow) {
+  customerRow.classList.toggle("hidden", visibilitySelect.value !== "kunde");
+}
+pVisibility.addEventListener("change", () => toggleCustomerRow(pVisibility, pCustomerRow));
+
 structureBtn.addEventListener("click", async () => {
   const text = rawInput.value.trim();
   if (text.length < MIN_LEN) {
@@ -87,6 +122,9 @@ structureBtn.addEventListener("click", async () => {
     pTags.value = (data.structured.tags || []).join(", ");
     pContext.value = data.structured.context || "";
     pSolution.value = (data.structured.solution_steps || []).join("\n");
+    pVisibility.value = "intern";
+    pCustomer.value = "";
+    toggleCustomerRow(pVisibility, pCustomerRow);
 
     const dups = [...(data.possible_duplicates || [])];
     if (data.structured.possible_duplicate_of) {
@@ -140,9 +178,15 @@ saveBtn.addEventListener("click", async () => {
     context: pContext.value.trim(),
     solution_steps: pSolution.value.split("\n").map((s) => s.trim()).filter(Boolean),
     raw_input: rawInput.value,
+    visibility: pVisibility.value,
+    customer: pCustomer.value.trim(),
   };
   if (!payload.title || payload.solution_steps.length === 0) {
     alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+    return;
+  }
+  if (payload.visibility === "kunde" && !payload.customer) {
+    alert("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
     return;
   }
   if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
@@ -157,11 +201,28 @@ saveBtn.addEventListener("click", async () => {
     preview.classList.add("hidden");
     rawInput.value = "";
     updateCharCount();
+    loadCustomers();
     runSearch();
   } else {
-    alert("Speichern fehlgeschlagen");
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || "Speichern fehlgeschlagen");
   }
 });
+
+// Übersetzt die Kunden-Filterauswahl (echter Kundenname vs. die beiden Sonderwerte) in den
+// passenden Query-Parameter -- geteilt von Liste, KI-Suche und Assistent, damit alle drei
+// dieselbe Sichtbarkeitsregel anwenden (siehe visibilityFilterClause in server.js).
+function applyCustomerFilterParam(params) {
+  const v = filterCustomer.value;
+  if (!v) return;
+  if (v === "__intern__") params.set("visibility", "intern");
+  else if (v === "__alle__") params.set("visibility", "alle");
+  else params.set("customer", v);
+}
+function currentCustomerScopeName() {
+  const v = filterCustomer.value;
+  return v && v !== "__intern__" && v !== "__alle__" ? v : "";
+}
 
 const ENTRIES_PAGE_SIZE = 50;
 let searchOffset = 0;
@@ -181,6 +242,7 @@ async function runSearch(reset = true) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (cat) params.set("category", cat);
+  applyCustomerFilterParam(params);
   params.set("offset", String(searchOffset));
   try {
     const res = await fetch("/api/entries?" + params.toString());
@@ -222,6 +284,12 @@ const THUMBS_UP_ICON =
 const THUMBS_DOWN_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
 
+function visibilityLabel(e) {
+  if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}`;
+  if (e.visibility === "alle") return "Gilt für alle Kunden";
+  return "Intern (kein Kundenbezug)";
+}
+
 function renderResults(entries, hasMore) {
   resultsEl.innerHTML = "";
   const suffix = hasMore ? "+" : "";
@@ -236,10 +304,11 @@ function renderResults(entries, hasMore) {
     item.className = "result-item";
     item.onclick = () => openDetail(e.id);
     const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+    const customerBadge = e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}</span>` : "";
     item.innerHTML = `
       <div class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</div>
       <div class="meta">${escapeHtml(e.category)} · ${new Date(e.created_at).toLocaleDateString("de-DE")} · ${escapeHtml(e.created_by || "")}</div>
-      <div>${tags}</div>
+      <div>${customerBadge}${tags}</div>
     `;
     resultsEl.appendChild(item);
   }
@@ -306,6 +375,7 @@ async function openDetail(id) {
   detailContent.innerHTML = `
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
     <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(e.created_by || "")} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
+    <div class="meta">${visibilityLabel(e)}</div>
     <div class="meta verify-row">
       <span>${e.last_verified_at ? `Zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "Noch nie geprüft"}</span>
       <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
@@ -391,11 +461,24 @@ function editEntry(e) {
     <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
     <label>Lösung (ein Schritt pro Zeile, **fett**, \`code\`)</label>
     <textarea id="edit-solution" rows="6">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
+    <label>Sichtbarkeit</label>
+    <select id="edit-visibility">
+      <option value="intern" ${e.visibility === "intern" ? "selected" : ""}>Intern (allgemein, kein Kundenbezug)</option>
+      <option value="kunde" ${e.visibility === "kunde" ? "selected" : ""}>Kundenspezifisch</option>
+      <option value="alle" ${e.visibility === "alle" ? "selected" : ""}>Gilt für alle Kunden</option>
+    </select>
+    <div id="edit-customer-row" class="${e.visibility === "kunde" ? "" : "hidden"}">
+      <label for="edit-customer">Kunde</label>
+      <input id="edit-customer" type="text" list="customer-datalist" value="${escapeHtml(e.customer || "")}">
+    </div>
     <div class="actions">
       <button class="btn btn-primary" id="edit-save-btn">Speichern</button>
       <button class="btn btn-ghost" id="edit-cancel-btn">Abbrechen</button>
     </div>
   `;
+  document.getElementById("edit-visibility").addEventListener("change", (ev) =>
+    toggleCustomerRow(ev.target, document.getElementById("edit-customer-row"))
+  );
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-save-btn").addEventListener("click", async () => {
     const payload = {
@@ -408,9 +491,15 @@ function editEntry(e) {
         .value.split("\n")
         .map((s) => s.trim())
         .filter(Boolean),
+      visibility: document.getElementById("edit-visibility").value,
+      customer: document.getElementById("edit-customer").value.trim(),
     };
     if (!payload.title || payload.solution_steps.length === 0) {
       alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+      return;
+    }
+    if (payload.visibility === "kunde" && !payload.customer) {
+      alert("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
       return;
     }
     if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
@@ -423,9 +512,11 @@ function editEntry(e) {
     });
     if (res.ok) {
       openDetail(e.id);
+      loadCustomers();
       runSearch();
     } else {
-      alert("Speichern fehlgeschlagen");
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "Speichern fehlgeschlagen");
     }
   });
 }
@@ -679,6 +770,10 @@ searchInput.addEventListener("input", () => {
   document.getElementById("ai-answer").classList.add("hidden");
 });
 filterCategory.addEventListener("change", runSearch);
+filterCustomer.addEventListener("change", () => {
+  runSearch();
+  updateAssistantScopeNote();
+});
 
 // --- AI-powered search: ask the same question the search box has, answered only from stored entries ---
 const aiSearchBtn = document.getElementById("ai-search-btn");
@@ -697,7 +792,7 @@ aiSearchBtn.addEventListener("click", async () => {
     const res = await fetch("/api/assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, customer: currentCustomerScopeName() }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -728,7 +823,7 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-Promise.all([loadCategories(), loadMe()]).then(() => runSearch());
+Promise.all([loadCategories(), loadCustomers(), loadMe()]).then(() => runSearch());
 
 // --- Assistant chat ---
 const assistantFab = document.getElementById("assistant-fab");
@@ -749,10 +844,18 @@ assistantClose.addEventListener("click", closeAssistantPanel);
 let assistantKeydownHandler = null;
 let assistantPreviouslyFocused = null;
 
+function updateAssistantScopeNote() {
+  const scope = currentCustomerScopeName();
+  document.getElementById("assistant-scope-note").textContent = scope
+    ? `durchsucht nur Einträge für "${scope}" + allgemeine`
+    : "durchsucht nur eure Einträge";
+}
+
 function openAssistantPanel() {
   assistantPreviouslyFocused = document.activeElement;
   assistantPanel.classList.remove("hidden");
   assistantInput.focus();
+  updateAssistantScopeNote();
   assistantKeydownHandler = makeDialogKeydownHandler(assistantPanel, closeAssistantPanel);
   assistantPanel.addEventListener("keydown", assistantKeydownHandler);
 }
@@ -807,7 +910,7 @@ assistantForm.addEventListener("submit", async (ev) => {
     const res = await fetch("/api/assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, history: chatHistory.slice(-6) }),
+      body: JSON.stringify({ question, history: chatHistory.slice(-6), customer: currentCustomerScopeName() }),
     });
     const data = await res.json();
     typing.remove();

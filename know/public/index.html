@@ -71,6 +71,16 @@
         <textarea id="p-context" rows="2"></textarea>
         <label>Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
         <textarea id="p-solution" rows="5"></textarea>
+        <label>Sichtbarkeit</label>
+        <select id="p-visibility">
+          <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
+          <option value="kunde">Kundenspezifisch</option>
+          <option value="alle">Gilt für alle Kunden</option>
+        </select>
+        <div id="p-customer-row" class="hidden">
+          <label for="p-customer">Kunde</label>
+          <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
+        </div>
 
         <div id="duplicates" class="duplicates hidden">
           <strong>Ähnliche Einträge gefunden:</strong>
@@ -90,6 +100,12 @@
         <input id="search-input" type="text" placeholder="Suche nach Fehlercode, Gerät, Symptom...">
         <label for="filter-category" class="sr-only">Kategorie filtern</label>
         <select id="filter-category"><option value="">Alle Kategorien</option></select>
+        <label for="filter-customer" class="sr-only">Kunde filtern</label>
+        <select id="filter-customer">
+          <option value="">Alle anzeigen</option>
+          <option value="__intern__">Nur intern</option>
+          <option value="__alle__">Nur für alle Kunden</option>
+        </select>
         <button id="ai-search-btn" class="btn btn-ghost" type="button"
           title="Beantwortet die Frage im Suchfeld direkt aus euren Einträgen. Für ein Gespräch mit Rückfragen den Assistenten (Blitz-Symbol, unten rechts) nutzen.">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true" style="vertical-align:-4px;margin-right:0.35rem"><path d="M12 2.5c.3 3.7 1 6.2 2.1 7.4S17.8 11.7 21.5 12c-3.7.3-6.2 1-7.4 2.1S12.3 17.8 12 21.5c-.3-3.7-1-6.2-2.1-7.4S6.2 12.3 2.5 12c3.7-.3 6.2-1 7.4-2.1S11.7 6.2 12 2.5z"></path><circle cx="19" cy="5" r="1.3"></circle></svg>Mit KI fragen
@@ -112,7 +128,7 @@
   <div id="assistant-panel" class="assistant-panel hidden" role="dialog" aria-label="KI-Assistent">
     <div class="assistant-header">
       <strong>Assistent</strong>
-      <span class="muted" style="font-size:0.78rem">durchsucht nur eure Einträge</span>
+      <span class="muted" id="assistant-scope-note" style="font-size:0.78rem">durchsucht nur eure Einträge</span>
       <button id="assistant-close" class="close" aria-label="Assistent schließen">×</button>
     </div>
     <div id="assistant-messages" class="assistant-messages">
@@ -125,6 +141,8 @@
       <button type="submit" class="btn btn-primary">Senden</button>
     </form>
   </div>
+
+  <datalist id="customer-datalist"></datalist>
 
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="/app.js"></script>
