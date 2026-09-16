@@ -1,0 +1,97 @@
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+const Database = require("better-sqlite3");
+const { BUILTIN_TEMPLATES } = require("./templates-data");
+
+function createDb(dbPath) {
+  const dir = path.dirname(dbPath);
+  if (dir && dir !== ":memory:" && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const db = new Database(dbPath);
+  db.pragma("journal_mode = WAL");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS customers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS templates (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,
+      name TEXT NOT NULL,
+      body TEXT NOT NULL,
+      builtin INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      created_by TEXT
+    );
+    CREATE TABLE IF NOT EXISTS library (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT REFERENCES customers(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      engine TEXT NOT NULL,
+      voice TEXT NOT NULL,
+      bit_depth TEXT NOT NULL DEFAULT '16',
+      speed REAL NOT NULL DEFAULT 1,
+      volume REAL NOT NULL DEFAULT 1,
+      preset TEXT NOT NULL DEFAULT 'generic',
+      tags TEXT NOT NULL DEFAULT '[]',
+      version INTEGER NOT NULL DEFAULT 1,
+      parent_id TEXT REFERENCES library(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      created_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_library_customer ON library(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_library_parent ON library(parent_id);
+  `);
+
+  const seedTemplate = db.prepare(
+    "INSERT INTO templates (id, category, name, body, builtin, created_at, created_by) VALUES (@id, @category, @name, @body, 1, @created_at, NULL) " +
+      "ON CONFLICT(id) DO UPDATE SET category=excluded.category, name=excluded.name, body=excluded.body"
+  );
+  const seedAll = db.transaction((rows) => {
+    for (const t of rows) seedTemplate.run({ ...t, created_at: new Date().toISOString() });
+  });
+  seedAll(BUILTIN_TEMPLATES);
+
+  return db;
+}
+
+// Einmalige Migration der bisherigen library.json in die neue SQLite-Tabelle — nur wenn die
+// Tabelle noch leer ist, damit ein Neustart nach der Migration nichts doppelt einliest.
+function migrateJsonLibrary(db, jsonPath) {
+  const count = db.prepare("SELECT COUNT(*) AS n FROM library").get().n;
+  if (count > 0) return 0;
+  if (!fs.existsSync(jsonPath)) return 0;
+  let items;
+  try {
+    items = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+  } catch {
+    return 0;
+  }
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  const insert = db.prepare(
+    "INSERT INTO library (id, customer_id, name, text, engine, voice, bit_depth, speed, volume, preset, tags, version, parent_id, created_at, created_by) " +
+      "VALUES (@id, NULL, @name, @text, @engine, @voice, @bit_depth, @speed, @volume, 'generic', '[]', 1, NULL, @created_at, @created_by)"
+  );
+  const insertAll = db.transaction((rows) => {
+    for (const it of rows) {
+      insert.run({
+        id: it.id || crypto.randomUUID(),
+        name: it.name || "Ansage",
+        text: it.text || "",
+        engine: it.engine || "azure",
+        voice: it.voice || "",
+        bit_depth: it.bitDepth === "8" ? "8" : "16",
+        speed: Number(it.speed) || 1,
+        volume: Number(it.volume) || 1,
+        created_at: it.createdAt || new Date().toISOString(),
+        created_by: it.createdBy || null,
+      });
+    }
+  });
+  insertAll(items);
+  return items.length;
+}
+
+module.exports = { createDb, migrateJsonLibrary };
