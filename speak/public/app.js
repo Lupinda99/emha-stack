@@ -739,13 +739,12 @@ function renderBibliothekSection(panel) {
     </div>
     <div id="lib-new-customer-form"></div>
 
-    <div id="library-list"></div>
+    <div id="library-list"><p class="muted">Lade...</p></div>
   `;
 
-  document.getElementById("lib-filter-customer").addEventListener("change", async (ev) => {
+  document.getElementById("lib-filter-customer").addEventListener("change", (ev) => {
     libFilters.customerId = ev.target.value;
-    await reloadLibrary();
-    renderBibliothekSection(panel);
+    renderBibliothekSection(panel); // ZIP-Aktion hängt von der Kundenauswahl ab, komplett neu rendern
   });
   document.getElementById("lib-filter-tag").addEventListener("change", async (ev) => {
     libFilters.tag = ev.target.value;
@@ -781,7 +780,7 @@ function renderBibliothekSection(panel) {
     });
   });
 
-  renderLibraryList();
+  reloadLibrary();
 }
 
 function renderLibraryList() {
