@@ -224,7 +224,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/readyz"]
       start_period: 10s
       interval: 30s
       retries: 3
@@ -249,7 +249,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/readyz"]
       start_period: 10s
       interval: 30s
       retries: 3
@@ -350,7 +350,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/readyz"]
       start_period: 10s
       interval: 30s
       retries: 3
@@ -377,7 +377,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/readyz"]
       start_period: 10s
       interval: 30s
       retries: 3
@@ -406,6 +406,8 @@ services:
       timeout: 5s
     environment:
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
+      # Nur zum Lesen von doku:3000/metrics (Warteschlangentiefe fuer die Statusseite).
+      DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
     volumes:
       - status_data:/data
     networks:

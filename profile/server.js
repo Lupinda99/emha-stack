@@ -14,6 +14,15 @@ const app = express();
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
+// Bereitschaft getrennt von Lebendigkeit (Masterplan Kap. 158): ohne Datenbank kein Verkehr.
+app.get("/readyz", async (req, res) => {
+  try {
+    await Promise.race([pool.query("SELECT 1"), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 2000))]);
+    res.status(200).send("ready");
+  } catch {
+    res.status(503).send("db");
+  }
+});
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy

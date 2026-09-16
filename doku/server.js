@@ -17,6 +17,7 @@ const permissions = require("./permissions");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
 const rateLimit = require("./rate-limit");
+const metrics = require("./metrics");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -56,6 +57,23 @@ app.set("trust proxy", true);
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
+// Bereitschaft (Kap. 158): "lebt" ist nicht "kann arbeiten". Ohne Datenbank oder mit fehlenden
+// Migrationen antwortet der Prozess zwar, darf aber keinen Verkehr bekommen — Compose und
+// status.emha.app fragen deshalb hier, nicht bei /healthz.
+let migrationsReady = false;
+app.get("/readyz", async (req, res) => {
+  if (!migrationsReady) return res.status(503).json({ ready: false, reason: "Migrationen laufen noch" });
+  try {
+    await Promise.race([
+      pool.query("SELECT 1"),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000)),
+    ]);
+    res.status(200).json({ ready: true });
+  } catch (err) {
+    res.status(503).json({ ready: false, reason: err.message === "timeout" ? "Datenbank antwortet nicht" : "Datenbank nicht erreichbar" });
+  }
+});
+
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
 // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
@@ -76,6 +94,40 @@ app.use((req, res, next) => {
 // oben, damit ein abgewiesener Fremdaufruf keinen Kontext bekommt, und vor allem anderen, damit
 // jeder Verlaufseintrag und jede Ablehnung darunter die Kennung traegt.
 app.use(requestContext.middleware);
+// Zugriffsprotokoll und Metriken (Kap. 158): eine JSON-Zeile je API-Anfrage mit Kennung, nie mit
+// Body oder Secret (Kap. 155.11). Statische Dateien und die Gesundheitspfade bleiben still.
+app.use((req, res, next) => {
+  if (req.path === "/healthz" || req.path === "/readyz" || req.path === "/metrics") return next();
+  const start = process.hrtime.bigint();
+  res.on("finish", () => {
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    metrics.observeRequest(res.statusCode, ms);
+    if (req.path.startsWith("/api/")) {
+      console.log(JSON.stringify({
+        ts: new Date().toISOString(), rid: req.ctx.requestId, method: req.method, path: req.path,
+        status: res.statusCode, ms: Math.round(ms),
+        user: req.path.startsWith("/api/agent/") ? "agent" : currentUser(req),
+      }));
+    }
+  });
+  next();
+});
+
+// Nur für status.emha.app (interner Aufruf ohne Authentik-Identität). Ein angemeldeter Nutzer
+// bekommt hier bewusst nichts — Betriebszahlen sind kein Doku-Inhalt.
+app.get("/metrics", async (req, res) => {
+  if (headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username")) return res.status(404).end();
+  const q = await pool.query(
+    `SELECT count(*)::int AS queued,
+            COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at))), 0)::int AS oldest
+       FROM rmm_commands WHERE status = 'queued'`
+  );
+  res.type("text/plain; version=0.0.4").send(metrics.render({
+    commands_queued: q.rows[0].queued,
+    commands_oldest_queued_seconds: q.rows[0].oldest,
+    db_pool_total: pool.totalCount, db_pool_idle: pool.idleCount, db_pool_waiting: pool.waitingCount,
+  }));
+});
 // 1 MB reicht für alles, was ein Formular dieser App je sendet, und ist gleichzeitig die Grenze,
 // die ein versehentlich oder absichtlich riesiger Request nicht überschreiten soll. Das Inventar
 // eines Domain Controllers mit tausend Benutzern ist um Größenordnungen größer und bringt seine
@@ -306,6 +358,7 @@ async function runMigrations() {
 
 async function initDb() {
   await runMigrations();
+  migrationsReady = true;
 }
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
@@ -348,6 +401,7 @@ function hasPermission(req, name) {
 // (Kap. 155.15). Rückgabe false = Handler muss sofort mit `return;` aussteigen.
 function requirePermission(req, res, name) {
   if (hasPermission(req, name)) return true;
+  metrics.inc("audit_denied_total");
   logAudit(pool, {
     entityType: "request", entityName: `${req.method} ${req.path}`, action: "denied",
     detail: `Recht ${name} fehlt`, actor: currentUser(req), result: "denied",
@@ -3344,7 +3398,7 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState });
+agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics });
 
 // --- Aufbewahrung der Messwerte (Kap. 131) ---------------------------------------------------
 // Rohwerte 30 Tage. Bei 3000 Geräten im Fünf-Minuten-Takt sind das rund 26 Millionen Zeilen —

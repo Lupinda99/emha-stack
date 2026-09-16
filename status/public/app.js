@@ -39,7 +39,7 @@ async function refresh() {
         <span class="status-name">${escapeHtml(s.label)}</span>
         <span class="status-state">${stateLabel(s.up)}</span>
         <span class="status-detail">${
-          s.up ? `${s.latencyMs} ms` : escapeHtml(s.error || `HTTP ${s.statusCode || "?"}`)
+          s.detail ? escapeHtml(s.detail) : s.up ? `${s.latencyMs} ms` : escapeHtml(s.error || `HTTP ${s.statusCode || "?"}`)
         }</span>
       </li>`
       )

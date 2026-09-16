@@ -16,6 +16,15 @@ const stats = require("./routes/stats");
 
 const app = express();
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
+// Bereitschaft getrennt von Lebendigkeit (Masterplan Kap. 158): ohne Datenbank kein Verkehr.
+app.get("/readyz", async (req, res) => {
+  try {
+    await Promise.race([pool.query("SELECT 1"), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 2000))]);
+    res.status(200).send("ready");
+  } catch {
+    res.status(503).send("db");
+  }
+});
 
 // Internal-secret gate: this service has no login of its own, it trusts the X-Authentik-* headers
 // Caddy sets after forward_auth. Anything on the web network could reach port 3000 directly and

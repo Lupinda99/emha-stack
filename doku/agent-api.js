@@ -64,7 +64,7 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState }) {
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics }) {
   // Eigener Body-Parser mit eigenen Grenzen. Der globale Parser von doku ist für Formulare
   // ausgelegt; ein Inventar eines Domain Controllers mit tausend Benutzern ist um Größenordnungen
   // größer, ein Messwertpaket um Größenordnungen kleiner. Beides pauschal zu erlauben hieße,
@@ -296,8 +296,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     requireAgent(async (req, res, agent) => {
       const payload = req.body;
       if (!payload || typeof payload !== "object" || !payload.server) {
+        metrics.inc("agent_inventory_failures_total");
         return res.status(400).json({ error: "Kein gültiges Inventar." });
       }
+      metrics.inc("agent_inventory_total");
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
 
@@ -415,6 +417,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE id = $4`,
         [version, state, b.serviceMode === true, agent.id]
       );
+      metrics.inc("agent_heartbeats_total");
       const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
       res.json({
         ok: true,
@@ -479,6 +482,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
       if (next !== "running") {
+        metrics.inc("agent_command_results_total", next);
         await logAudit(pool, {
           customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
           action: `command-${next}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,

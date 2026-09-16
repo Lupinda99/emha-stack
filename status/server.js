@@ -33,15 +33,15 @@ const SERVICES = [
   { name: "dashboard", label: "dashboard", url: "http://dashboard:80/" },
   { name: "authbrand", label: "auth (Login-UI)", url: "http://authbrand:80/" },
   { name: "shared", label: "shared (Design-Tokens)", url: "http://shared:80/tokens.css" },
-  { name: "know", label: "know", url: "http://know:3000/healthz" },
-  { name: "doku", label: "doku", url: "http://doku:3000/healthz" },
+  { name: "know", label: "know", url: "http://know:3000/readyz" },
+  { name: "doku", label: "doku", url: "http://doku:3000/readyz" },
   { name: "convert", label: "convert", url: "http://convert:3000/healthz" },
   { name: "lookup", label: "lookup", url: "http://lookup:3000/healthz" },
   { name: "speak", label: "speak", url: "http://speak:3000/healthz" },
   { name: "pass", label: "pass", url: "http://pass:80/" },
   { name: "share", label: "share", url: "http://share:3000/healthz" },
-  { name: "go", label: "go", url: "http://go:3000/healthz" },
-  { name: "profile", label: "profile", url: "http://profile:3000/healthz" },
+  { name: "go", label: "go", url: "http://go:3000/readyz" },
+  { name: "profile", label: "profile", url: "http://profile:3000/readyz" },
 ];
 
 async function checkOne(svc) {
@@ -63,8 +63,30 @@ async function checkOne(svc) {
   }
 }
 
+// Die Befehlswarteschlange von doku (Kap. 158: "command queue depth", "oldest queued command")
+// als eigene Kachel. Sie zaehlt als "gestoert", wenn ein Befehl laenger als zehn Minuten wartet —
+// dann holt der Agent nicht ab, oder der Dienst laeuft nicht.
+async function checkRmmQueue() {
+  const label = "doku Befehlswarteschlange";
+  const secret = process.env.DOKU_INTERNAL_SECRET || "";
+  if (!secret) return { name: "rmm-queue", label, up: false, error: "kein Zugang konfiguriert" };
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const r = await fetch("http://doku:3000/metrics", { signal: controller.signal, headers: { "X-Internal-Auth": secret } });
+    clearTimeout(timeout);
+    const text = await r.text();
+    const num = (n) => Number((text.match(new RegExp(`^${n} (\\d+)`, "m")) || [])[1] || 0);
+    const queued = num("commands_queued"), oldest = num("commands_oldest_queued_seconds");
+    return { name: "rmm-queue", label, up: r.ok && oldest < 600, statusCode: r.status,
+      detail: queued === 0 ? "leer" : `${queued} wartend, ältester seit ${Math.round(oldest / 60)} min` };
+  } catch (err) {
+    return { name: "rmm-queue", label, up: false, error: err.name === "AbortError" ? "Zeitüberschreitung" : "nicht erreichbar" };
+  }
+}
+
 app.get("/api/status", async (req, res) => {
-  const results = await Promise.all(SERVICES.map(checkOne));
+  const results = await Promise.all([...SERVICES.map(checkOne), checkRmmQueue()]);
   res.json({ checkedAt: new Date().toISOString(), services: results });
 });
 
