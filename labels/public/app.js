@@ -5,8 +5,16 @@ const generateBtn = document.getElementById("generate-btn");
 const csvFile = document.getElementById("csv-file");
 const csvImportWrap = document.getElementById("csv-import-wrap");
 const formStatus = document.getElementById("form-status");
-const printArea = document.getElementById("print-area");
 const tabsEl = document.getElementById("type-tabs");
+const formatSelect = document.getElementById("format-select");
+const formatNote = document.getElementById("format-note");
+const calibrationWrap = document.getElementById("calibration-wrap");
+const calibrationLink = document.getElementById("calibration-link");
+const offsetXInput = document.getElementById("offset-x");
+const offsetYInput = document.getElementById("offset-y");
+const pdfResult = document.getElementById("pdf-result");
+const pdfDownloadLink = document.getElementById("pdf-download-link");
+const pdfPreview = document.getElementById("pdf-preview");
 
 const TYPE_LABELS = {
   text: "Asset-Label",
@@ -248,47 +256,104 @@ csvFile.addEventListener("change", async () => {
   csvFile.value = "";
 });
 
+// --- Bogen-/Band-/Rollenformate --------------------------------------------
+const KIND_LABELS = { sheet: "Bogen", tape: "Endlosband", single: "Einzeletikett (Rolle)" };
+let formats = [];
+
+async function loadFormats() {
+  try {
+    formats = await (await fetch("/api/formats")).json();
+  } catch {
+    formats = [];
+  }
+  const byKind = { sheet: [], tape: [], single: [] };
+  formats.forEach((f) => byKind[f.kind]?.push(f));
+  formatSelect.innerHTML = Object.entries(byKind)
+    .filter(([, list]) => list.length)
+    .map(
+      ([kind, list]) =>
+        `<optgroup label="${KIND_LABELS[kind] || kind}">${list
+          .map((f) => `<option value="${f.id}">${escapeHtml(f.brand ? `${f.brand} ${f.name}` : f.name)}</option>`)
+          .join("")}</optgroup>`
+    )
+    .join("");
+  const savedId = localStorage.getItem("labels_format");
+  if (savedId && formats.some((f) => f.id === savedId)) formatSelect.value = savedId;
+  updateFormatUi();
+}
+
+function currentFormat() {
+  return formats.find((f) => f.id === formatSelect.value);
+}
+
+function updateFormatUi() {
+  const f = currentFormat();
+  if (!f) return;
+  localStorage.setItem("labels_format", f.id);
+  if (f.note) {
+    formatNote.textContent = f.note;
+    formatNote.classList.remove("hidden");
+  } else {
+    formatNote.classList.add("hidden");
+  }
+  calibrationWrap.classList.toggle("hidden", f.kind !== "sheet");
+  updateCalibrationLink();
+}
+
+function updateCalibrationLink() {
+  const f = currentFormat();
+  if (!f || f.kind !== "sheet") return;
+  const params = new URLSearchParams({
+    formatId: f.id,
+    offsetXMm: offsetXInput.value || "0",
+    offsetYMm: offsetYInput.value || "0",
+  });
+  calibrationLink.href = "/api/labels/calibration.pdf?" + params.toString();
+}
+
+formatSelect.addEventListener("change", updateFormatUi);
+offsetXInput.addEventListener("input", updateCalibrationLink);
+offsetYInput.addEventListener("input", updateCalibrationLink);
+
 generateBtn.addEventListener("click", async () => {
   const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
+  const format = currentFormat();
+  if (!format) {
+    formStatus.textContent = "Bitte zuerst ein Format wählen.";
+    return;
+  }
   generateBtn.disabled = true;
-  formStatus.textContent = "Erzeuge Labels...";
+  formStatus.textContent = "Erzeuge PDF...";
+  pdfResult.classList.add("hidden");
   try {
-    const res = await fetch("/api/labels/generate", {
+    const res = await fetch("/api/labels/pdf", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: labelType, entries }),
+      body: JSON.stringify({
+        type: labelType,
+        entries,
+        formatId: format.id,
+        offsetXMm: Number(offsetXInput.value) || 0,
+        offsetYMm: Number(offsetYInput.value) || 0,
+      }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Fehler");
-    renderPrintSheet(data.entries);
-    formStatus.textContent = `${data.entries.length} Label(s) erzeugt — Druckdialog öffnet sich.`;
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || "Fehler");
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    pdfDownloadLink.href = url;
+    pdfPreview.src = url;
+    pdfResult.classList.remove("hidden");
+    formStatus.textContent = "PDF erzeugt.";
     addRecent(labelType, entries);
-    setTimeout(() => window.print(), 300);
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
   } finally {
     generateBtn.disabled = false;
   }
 });
-
-function renderPrintSheet(entries) {
-  printArea.innerHTML = `
-    <div class="label-sheet">
-      ${entries
-        .map(
-          (e) => `
-        <div class="label">
-          <img src="${e.qr}" alt="QR-Code" class="label-qr">
-          <div class="label-text">
-            <div class="label-title">${escapeHtml(e.title)}</div>
-            ${e.subtitle ? `<div class="label-subtitle">${escapeHtml(e.subtitle)}</div>` : ""}
-          </div>
-        </div>`
-        )
-        .join("")}
-    </div>
-  `;
-}
 
 // Per-viewer convenience only (like the theme toggle), never sent anywhere. WLAN passwords are
 // deliberately never persisted here — re-using a recent WLAN entry still means retyping the
@@ -364,3 +429,4 @@ addRow();
 addRow();
 renumberRows();
 renderRecent();
+loadFormats();
