@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
@@ -214,8 +215,97 @@ internal static class Modes
     {
         ScheduledTasks.Remove();
         Console.WriteLine("Geplante Aufgaben entfernt. Das Credential bleibt bestehen —");
-        Console.WriteLine($"zum vollständigen Entfernen: {Config.DataDir} löschen.");
+        Console.WriteLine($"zum vollständigen Entfernen: --uninstall (oder {Config.DataDir} löschen).");
         return 0;
+    }
+
+    // Alles wieder entfernen, was auf diesem Rechner angelegt wurde. Der Installer ruft das beim
+    // Deinstallieren auf; von Hand geht es genauso.
+    //
+    // Der Installer allein reicht nicht: er kennt nur die Dateien, die er selbst kopiert hat.
+    // Geplante Aufgaben, Credential, Warteschlange, Protokoll und die naechtlichen Inventardateien
+    // entstehen erst im Betrieb. Ohne diesen Schritt blieb nach dem Deinstallieren ein Ordner
+    // voller Inventardaten stehen, und drei Aufgaben feuerten weiter gegen eine EXE, die es nicht
+    // mehr gab.
+    //
+    // Die Reihenfolge ist nicht beliebig:
+    //   1. Symbol beenden — laeuft es weiter, haelt es die EXE offen und der Installer kann sie
+    //      nicht loeschen; Windows verschiebt das Loeschen dann auf den naechsten Neustart.
+    //   2. Aufgaben entfernen — sonst startet womoeglich mitten im Aufraeumen noch ein Lauf und
+    //      legt gerade Geloeschtes wieder an.
+    //   3. Erst dann die Daten.
+    //
+    // Der Rueckgabewert ist immer 0. Eine Deinstallation, die an einer gesperrten Datei scheitert,
+    // waere fuer den Anwender deutlich aergerlicher als ein Rest, der beim naechsten Mal mitgeht.
+    public static int Uninstall(bool quiet)
+    {
+        void Report(string line) { if (!quiet) Console.WriteLine("  " + line); }
+
+        if (!quiet) Console.WriteLine("EMHA Collector wird entfernt:");
+
+        StopRunningInstances(Report);
+        ScheduledTasks.Remove();
+        Report("Geplante Aufgaben entfernt.");
+        RemoveStrayExports(Report);
+        Config.RemoveDataDir(Report);
+        Config.RemoveRegistry(Report);
+
+        if (!quiet) Console.WriteLine("Fertig.");
+        return 0;
+    }
+
+    // Das Tray-Symbol laeuft dauerhaft in der Sitzung des angemeldeten Benutzers. Aus dem
+    // Installer heraus laeuft dieser Aufruf als SYSTEM und darf es beenden.
+    private static void StopRunningInstances(Action<string> report)
+    {
+        var self = Environment.ProcessId;
+        var stopped = 0;
+        try
+        {
+            foreach (var proc in Process.GetProcessesByName("EmhaCollector"))
+            {
+                using (proc)
+                {
+                    if (proc.Id == self) continue;
+                    try
+                    {
+                        proc.Kill(entireProcessTree: true);
+                        proc.WaitForExit(5000);
+                        stopped++;
+                    }
+                    catch
+                    {
+                        // Schon beendet oder kein Zugriff — beides kein Grund abzubrechen.
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            report($"Laufende Instanzen konnten nicht geprueft werden: {ex.Message}");
+            return;
+        }
+        report(stopped > 0 ? $"{stopped} laufende Instanz(en) beendet." : "Es lief keine Instanz.");
+    }
+
+    // Aufraeumen fuer Installationen aus der Zeit, als der naechtliche Lauf seine Inventardatei
+    // noch neben die EXE legte. Dort sammelten sie sich unbegrenzt an, und der Installer haette
+    // sie nicht angefasst — fremde Dateien in seinem Verzeichnis loescht er nicht.
+    private static void RemoveStrayExports(Action<string> report)
+    {
+        try
+        {
+            var count = 0;
+            foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "emha-export-*.json"))
+            {
+                try { File.Delete(file); count++; } catch { }
+            }
+            if (count > 0) report($"{count} zurueckgebliebene Inventardatei(en) geloescht.");
+        }
+        catch (Exception ex)
+        {
+            report($"Inventardateien konnten nicht geprueft werden: {ex.Message}");
+        }
     }
 
     public static void PrintStatus(string serverUrl)

@@ -69,6 +69,23 @@ internal static class ScheduledTasks
         Run($"/Delete /F /TN \"{MetricsTask}\"", out _);
         Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
         Run($"/Delete /F /TN \"{TrayTask}\"", out _);
+        RemoveFolder();
+    }
+
+    // schtasks.exe kann Aufgaben loeschen, aber keine Ordner. Ohne diesen Schritt bleibt in der
+    // Aufgabenplanung ein leerer Ordner "EMHA" stehen — sichtbarer Rest einer Software, die es
+    // auf dem Rechner nicht mehr gibt. Die Aufgabenplanung selbst kann es ueber ihre
+    // COM-Schnittstelle, und die ist aus PowerShell in vier Zeilen erreichbar.
+    //
+    // Fehlschlag ist hier kein Fehler: gibt es den Ordner nicht (oder nicht mehr), ist das genau
+    // das gewuenschte Ergebnis.
+    private static void RemoveFolder()
+    {
+        PowerShellRunner.Run(
+            "$s = New-Object -ComObject Schedule.Service; " +
+            "$s.Connect(); " +
+            "$s.GetFolder('\\').DeleteFolder('EMHA', 0); " +
+            "1");
     }
 
     public static bool Exists(string taskName)

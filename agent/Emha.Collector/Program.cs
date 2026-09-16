@@ -65,6 +65,9 @@ internal static class Program
                 return 0;
             }
             if (options.Mode is Mode.RemoveTasks) return Modes.Teardown();
+            // Vor der Pruefung auf die Serveradresse: entfernt wird auch dann, wenn in der
+            // Registry schon nichts mehr steht.
+            if (options.Mode is Mode.Uninstall) return Modes.Uninstall(options.Quiet);
             // Braucht weder Serveradresse noch Credential: liest nur die Statusdatei.
             if (options.Mode is Mode.Tray) return Tray.Run();
 
@@ -242,7 +245,44 @@ internal static class Program
                 ? Path.Combine(p, DefaultFileName(hostname))
                 : p;
         }
+        // Der geplante naechtliche Lauf schreibt bewusst NICHT neben die EXE. Dort landete
+        // bisher jede Nacht eine weitere Inventardatei in C:\Program Files\EMHA\Collector —
+        // mit vollem Inventar (Benutzer, Computer, DHCP, DNS), von niemandem aufgeraeumt, und
+        // beim Deinstallieren blieb der Stapel liegen, weil der Installer fremde Dateien in
+        // seinem Verzeichnis nicht anfasst.
+        //
+        // Unter ProgramData liegen sie im selben Ordner wie die uebrigen Daten des Collectors:
+        // nur fuer SYSTEM und Administratoren lesbar, und beim Entfernen gehen sie mit.
+        if (options.Mode == Mode.Upload)
+        {
+            Config.EnsureDataDir();
+            PruneExports(Config.DataDir);
+            return Path.Combine(Config.DataDir, DefaultFileName(hostname));
+        }
+
+        // Ein Lauf von Hand legt die Datei weiterhin dort ab, wo das Programm liegt — wer sie
+        // hochladen will, sucht sie genau dort und nicht in einem geschuetzten Systemordner.
         return Path.Combine(AppContext.BaseDirectory, DefaultFileName(hostname));
+    }
+
+    // Die letzten sieben genuegen, um einen Fehlschlag von vorletzter Woche noch nachzusehen.
+    // Ohne Begrenzung waechst der Ordner mit jeder Nacht weiter, und zwar um ein Vollinventar.
+    private static void PruneExports(string dir)
+    {
+        try
+        {
+            var old = Directory.GetFiles(dir, "emha-export-*.json")
+                .OrderByDescending(f => f)
+                .Skip(6);
+            foreach (var file in old)
+            {
+                try { File.Delete(file); } catch { }
+            }
+        }
+        catch
+        {
+            // Aufraeumen ist Beiwerk. Scheitert es, wird trotzdem geschrieben.
+        }
     }
 
     private static string DefaultFileName(string hostname)
@@ -288,6 +328,9 @@ internal static class Program
               --tray           Symbol in der Taskleiste anzeigen, das den Verbindungszustand
                                meldet. Startet automatisch bei der Anmeldung.
               --remove-tasks   Geplante Aufgaben wieder entfernen.
+              --uninstall      Alles entfernen: Aufgaben, Credential, Warteschlange, Protokoll
+                               und Registrierungseintraege. Ruft der Installer beim
+                               Deinstallieren selbst auf.
 
             Optionen:
               --server <url>     Serveradresse übersteuern. Standard: aus der Registry.
@@ -312,7 +355,7 @@ internal static class Program
             """);
     }
 
-    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks, Tray }
+    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks, Uninstall, Tray }
 
     internal sealed class Options
     {
@@ -355,6 +398,9 @@ internal static class Program
                         break;
                     case "--remove-tasks":
                         o.Mode = Mode.RemoveTasks;
+                        break;
+                    case "--uninstall":
+                        o.Mode = Mode.Uninstall;
                         break;
                     case "--tray":
                         o.Mode = Mode.Tray;

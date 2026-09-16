@@ -93,6 +93,72 @@ internal static class Config
         }
     }
 
+    // --- Vollstaendiges Entfernen -------------------------------------------------------------
+
+    // Was der Collector im Betrieb anlegt, raeumt der Installer NICHT weg: er kennt nur die
+    // Dateien, die er selbst kopiert hat. Credential, Warteschlange, Protokoll und Statusdatei
+    // entstehen erst beim ersten Lauf und blieben nach dem Deinstallieren liegen — darunter
+    // gesammelte Inventardaten und ein maschinengebundenes Credential, das der Rechner nicht
+    // mehr braucht.
+    public static void RemoveDataDir(Action<string> report)
+    {
+        try
+        {
+            if (!Directory.Exists(DataDir)) { report($"Datenordner war nicht vorhanden: {DataDir}"); return; }
+
+            // Die Vererbung ist auf diesem Ordner abgeschaltet und nur SYSTEM und Administratoren
+            // stehen drin (siehe RestrictToAdminsAndSystem). Aus dem Installer heraus laeuft das
+            // als SYSTEM, von Hand als Administrator — beide kommen heran.
+            Directory.Delete(DataDir, recursive: true);
+            report($"Datenordner entfernt: {DataDir}");
+
+            // Der Elternordner gehoert uns ebenfalls, aber nur, wenn nichts anderes darin liegt.
+            var parent = Path.GetDirectoryName(DataDir);
+            if (parent is not null && Directory.Exists(parent) &&
+                !Directory.EnumerateFileSystemEntries(parent).Any())
+            {
+                Directory.Delete(parent);
+            }
+        }
+        catch (Exception ex)
+        {
+            report($"Datenordner konnte nicht entfernt werden: {ex.Message}");
+        }
+    }
+
+    // Die Werte unter HKLM\SOFTWARE\EMHA\Collector setzt das MSI-Paket und entfernt sie beim
+    // Deinstallieren auch wieder. Der Schluessel selbst und der Elternschluessel EMHA bleiben je
+    // nach Installer-Verhalten stehen; hier wird beides ausdruecklich geloescht, damit nach dem
+    // Entfernen wirklich nichts uebrig ist.
+    public static void RemoveRegistry(Action<string> report)
+    {
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using (var software = hklm.OpenSubKey(@"SOFTWARE\EMHA", writable: true))
+            {
+                if (software is null) { report("Registrierungsschluessel war nicht vorhanden."); return; }
+                software.DeleteSubKeyTree("Collector", throwOnMissingSubKey: false);
+            }
+
+            // Den Elternschluessel nur, wenn er danach leer ist — ein anderes EMHA-Programm
+            // koennte dort ebenfalls etwas ablegen.
+            using (var software = hklm.OpenSubKey(@"SOFTWARE\EMHA"))
+            {
+                if (software is not null &&
+                    software.SubKeyCount == 0 && software.ValueCount == 0)
+                {
+                    hklm.DeleteSubKey(@"SOFTWARE\EMHA", throwOnMissingSubKey: false);
+                }
+            }
+            report("Registrierungseintraege entfernt.");
+        }
+        catch (Exception ex)
+        {
+            report($"Registrierungseintraege konnten nicht entfernt werden: {ex.Message}");
+        }
+    }
+
     // --- Credential -------------------------------------------------------------------------
 
     public static void EnsureDataDir()

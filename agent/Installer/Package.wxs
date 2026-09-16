@@ -12,15 +12,18 @@
   genau für diesen Weg gemacht und erzeugt eine reguläre MSI, die msiexec und GPO wie jede andere
   behandeln.
 
-  Was dieses Paket in Stufe 1 bewusst NICHT tut:
+  Was das Paket tut:
 
-  - Es legt keine geplante Aufgabe an. Ein Collector, der auf 200 Rechnern regelmäßig eine
-    JSON-Datei schreibt, die niemand einsammelt, erzeugt nur Müll. Der Zeitplan kommt mit Stufe 2,
-    wenn es einen Upload gibt, an den die Daten gehen.
+  - Es kopiert die EXE nach C:\Program Files\EMHA\Collector und schreibt Serveradresse, Version,
+    Messwerttakt und den Enrollment-Token nach HKLM\SOFTWARE\EMHA\Collector.
 
-  - Es nimmt keinen Enrollment-Token entgegen. Der Masterplan (Kap. 48) sieht das vor und es kommt
-    auch — aber ein Token als Klartext in der Registry wäre die falsche Umsetzung davon. In Stufe 2
-    wird er DPAPI-geschützt und an die Maschine gebunden abgelegt.
+  - Danach ruft es die EXE einmal mit dem Schalter setup auf: registrieren und die drei geplanten
+    Aufgaben anlegen. Der Klartext-Token wird dabei gegen ein maschinengebundenes Credential
+    getauscht und aus der Registry entfernt.
+
+  - Beim Deinstallieren ruft es die EXE mit dem Schalter uninstall auf und entfernt damit auch das,
+    was erst im Betrieb entstanden ist. Ohne diesen Schritt kennt ein Installer nur seine eigenen
+    Dateien.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
 
@@ -58,13 +61,28 @@
           Property="OLDERVERSIONBEINGUPGRADED" />
     </Upgrade>
     <InstallExecuteSequence>
-      <RemoveExistingProducts After="InstallInitialize" />
+      <!-- Feste Nummer statt After="InstallInitialize": wixl wertet das Attribut nicht aus und
+           haengt die Aktion stattdessen hinter die zuletzt notierte. Im Paket 1.2.0 landete sie
+           dadurch bei 6601, also NACH InstallFinalize - die ungeeignetste der moeglichen Stellen,
+           weil die alte Version dann in einer eigenen Transaktion nach der neuen Installation
+           entfernt wird. 1501 ist die uebliche Stelle: alte Version raus, danach neue rein. -->
+      <RemoveExistingProducts Sequence="1501" />
       <!-- NACH WriteRegistryValues, nicht nach InstallFiles. Die Einrichtung liest Serveradresse
            und Token aus der Registry — die schreibt der Installer aber erst in Schritt 5000,
            waehrend InstallFiles bei 4000 liegt. In der ersten Fassung lief die Einrichtung
            also bei 4001 und fand nichts vor: kein Credential, keine Aufgaben, und weil
            ausgerechnet dieser Zweig nichts protokollierte, auch keine Spur. -->
       <Custom Action="RunSetup" After="WriteRegistryValues">NOT Installed</Custom>
+
+      <!-- VOR RemoveFiles, nicht danach: der Aufruf braucht die EXE, die dort gerade geloescht
+           wird.
+
+           Die Bedingung schliesst das Update aus. Bei einem Major Upgrade wird die alte Version
+           ueber RemoveExistingProducts deinstalliert, und ohne "NOT UPGRADINGPRODUCTCODE" wuerde
+           dabei das Credential dieses Rechners geloescht — mitten in einer Installation, die es
+           anschliessend behalten will. UPGRADINGPRODUCTCODE setzt Windows Installer genau in
+           dieser Deinstallation und sonst nie. -->
+      <Custom Action="RunUninstall" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
 
     <!-- Zieladresse für Stufe 2. Schon jetzt setzbar, damit die Verteilung später nicht angefasst
@@ -146,6 +164,24 @@
     <CustomAction Id="RunSetup"
                   FileKey="EmhaCollectorExe"
                   ExeCommand="--setup --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <!-- Beim Deinstallieren aufraeumen, was erst im Betrieb entstanden ist.
+
+         Der Installer entfernt nur, was er selbst kopiert hat: die EXE und die Registrierungs-
+         werte. Alles andere legt der Collector beim ersten Lauf an — drei geplante Aufgaben, das
+         maschinengebundene Credential, die Warteschlange, das Protokoll und die naechtlichen
+         Inventardateien. Ohne diesen Aufruf blieb das alles stehen: ein Ordner voller
+         Inventardaten unter ProgramData und drei Aufgaben, die weiter gegen eine EXE feuerten,
+         die es nicht mehr gab.
+
+         Return="ignore" wie bei RunSetup: eine Deinstallation, die an einer gesperrten Datei
+         haengenbleibt, ist schlimmer als ein Rest. Die EXE gibt ohnehin immer 0 zurueck. -->
+    <CustomAction Id="RunUninstall"
+                  FileKey="EmhaCollectorExe"
+                  ExeCommand="--uninstall --quiet"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
