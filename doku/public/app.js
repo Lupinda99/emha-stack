@@ -5469,7 +5469,8 @@ loadMe().then(route);
 // zurück zur Liste und erneut scrollen.
 // ============================================================================
 
-let deviceViewState = { customerId: null, items: [], filter: "" };
+let deviceViewState = { customerId: null, items: [], filter: "", total: 0 };
+const DEVICE_PAGE_SIZE = 100;
 
 // Wann gilt ein Gerät als "meldet sich"? Bis der Collector regelmäßig läuft
 // (Stufe 2) ist last_seen_at der Zeitpunkt des letzten Importlaufs, danach der
@@ -5514,8 +5515,10 @@ function relativeTimeDe(ms) {
 
 async function renderDevicesView(customerId, deviceId) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
-  const { items } = await api(`/api/customers/${customerId}/devices-overview`);
-  deviceViewState = { customerId, items, filter: deviceViewState.filter || "" };
+  // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Bei den meisten Kunden
+  // ist die erste Seite bereits alles.
+  const { items, total } = await api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}`);
+  deviceViewState = { customerId, items, total, filter: deviceViewState.filter || "" };
 
   const { customer } = await api(`/api/customers/${customerId}`);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
@@ -5542,17 +5545,47 @@ async function renderDevicesView(customerId, deviceId) {
           <span class="dev-rail-count" id="dev-count"></span>
         </div>
         <ul class="dev-rail-list" id="dev-list"></ul>
+        <button type="button" class="btn btn-ghost btn-sm dev-more hidden" id="dev-more">Weitere laden</button>
       </aside>
       <div class="dev-detail" id="dev-detail"></div>
     </div>
   `;
 
   renderDeviceRail(deviceId);
+  updateDeviceMoreButton();
 
+  const moreBtn = document.getElementById("dev-more");
+  moreBtn.addEventListener("click", async () => {
+    moreBtn.disabled = true;
+    const q = deviceViewState.filter.trim();
+    const more = await api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}&offset=${deviceViewState.items.length}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+    deviceViewState.items = deviceViewState.items.concat(more.items);
+    deviceViewState.total = more.total;
+    renderDeviceRail(deviceId);
+    updateDeviceMoreButton();
+    moreBtn.disabled = false;
+  });
+
+  // Suche: solange alles geladen ist, filtert der Browser. Liegt auf dem Server mehr, fragt die
+  // Suche dort — sonst fände sie nur, was zufällig auf der ersten Seite steht.
   const search = document.getElementById("dev-search");
+  let searchTimer = null;
   search.addEventListener("input", () => {
     deviceViewState.filter = search.value;
-    renderDeviceRail(deviceId);
+    if (deviceViewState.total <= deviceViewState.items.length && !deviceViewState.serverFiltered) {
+      renderDeviceRail(deviceId);
+      return;
+    }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      const q = deviceViewState.filter.trim();
+      const page = await api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+      deviceViewState.items = page.items;
+      deviceViewState.total = page.total;
+      deviceViewState.serverFiltered = !!q;
+      renderDeviceRail(deviceId);
+      updateDeviceMoreButton();
+    }, 250);
   });
 
   if (deviceId) {
@@ -5565,10 +5598,20 @@ async function renderDevicesView(customerId, deviceId) {
   }
 }
 
+function updateDeviceMoreButton() {
+  const btn = document.getElementById("dev-more");
+  if (!btn) return;
+  const remaining = (deviceViewState.total || 0) - deviceViewState.items.length;
+  btn.classList.toggle("hidden", remaining <= 0);
+  btn.textContent = `Weitere ${Math.min(DEVICE_PAGE_SIZE, remaining)} laden (${remaining} übrig)`;
+}
+
 function renderDeviceRail(selectedId) {
   const list = document.getElementById("dev-list");
   if (!list) return;
-  const q = deviceViewState.filter.trim().toLowerCase();
+  // Serverseitig gefiltert: nicht noch einmal im Browser filtern, sonst fehlen Treffer über
+  // Standortnamen, die der Server kennt und die Liste nicht anzeigt.
+  const q = deviceViewState.serverFiltered ? "" : deviceViewState.filter.trim().toLowerCase();
   const items = q
     ? deviceViewState.items.filter(
         (d) =>

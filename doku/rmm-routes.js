@@ -1,0 +1,245 @@
+// RMM-Routen: Alerts, Checks, Gruppen, globale Übersicht (Masterplan Kap. 63–69, 117–121).
+// Eigenes Modul, damit server.js nicht weiter wächst; die Helfer (Rechte, Audit, Nutzer) kommen
+// aus server.js herein — es gibt weiterhin genau eine Rechteprüfung und ein Audit.
+const checks = require("./checks");
+const deviceGroups = require("./device-groups");
+const monitor = require("./rmm-monitor");
+
+const ALERT_TRANSITIONS = {
+  ack:      { from: ["open"], to: "acknowledged" },
+  resolve:  { from: ["open", "acknowledged", "suppressed"], to: "resolved" },
+  suppress: { from: ["open", "acknowledged"], to: "suppressed" },
+  reopen:   { from: ["suppressed"], to: "open" },
+};
+
+function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq }) {
+  const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const page = (req, max = 200) => ({
+    offset: Math.max(0, parseInt(req.query.offset, 10) || 0),
+    limit: Math.min(max, Math.max(1, parseInt(req.query.limit, 10) || 50)),
+  });
+
+  // --- Alerts (Kap. 69) --------------------------------------------------------------------------
+  const ALERT_SELECT = `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type
+                          FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id
+                          LEFT JOIN rmm_checks ck ON ck.id = al.check_id`;
+  const liveOrAll = (status) => (status === "all" ? "TRUE" : status === "resolved" ? "al.status = 'resolved'" : "al.status IN ('open','acknowledged','suppressed')");
+
+  app.get("/api/customers/:id/alerts", async (req, res) => {
+    const { offset, limit } = page(req);
+    const { rows } = await pool.query(
+      `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))}
+        ORDER BY al.status = 'resolved', al.opened_at DESC LIMIT $2 OFFSET $3`,
+      [req.params.id, limit, offset]
+    );
+    res.json({ items: rows, hasMore: rows.length === limit });
+  });
+
+  app.get("/api/rmm/alerts", async (req, res) => {
+    const { offset, limit } = page(req);
+    const customerId = intId(req.query.customer_id);
+    const { rows } = await pool.query(
+      `${ALERT_SELECT} WHERE ${liveOrAll(String(req.query.status || ""))} ${customerId ? "AND al.customer_id = $3" : ""}
+        ORDER BY CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END, al.opened_at DESC
+        LIMIT $1 OFFSET $2`,
+      customerId ? [limit, offset, customerId] : [limit, offset]
+    );
+    res.json({ items: rows, hasMore: rows.length === limit });
+  });
+
+  app.post("/api/alerts/:id/:action", async (req, res) => {
+    const t = ALERT_TRANSITIONS[req.params.action];
+    if (!t) return res.status(404).json({ error: "Unbekannte Aktion." });
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const actor = currentUser(req);
+    const hours = Math.min(24 * 30, Math.max(1, parseInt(req.body?.hours, 10) || 24));
+    const { rows } = await pool.query(
+      `UPDATE rmm_alerts SET status = $2,
+              acknowledged_at = CASE WHEN $2 = 'acknowledged' THEN now() ELSE acknowledged_at END,
+              acknowledged_by = CASE WHEN $2 = 'acknowledged' THEN $3 ELSE acknowledged_by END,
+              resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE resolved_at END,
+              resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE resolved_by END,
+              suppressed_until = CASE WHEN $2 = 'suppressed' THEN now() + ($4 || ' hours')::interval ELSE NULL END
+        WHERE id = $1 AND status = ANY($5::text[]) RETURNING *`,
+      [req.params.id, t.to, actor, String(hours), t.from]
+    );
+    if (rows.length === 0) return res.status(409).json({ error: "Dieser Übergang ist im aktuellen Zustand nicht möglich." });
+    const a = rows[0];
+    await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_alerts", entityName: a.device_name, action: `alert-${t.to}`,
+      deviceId: a.general_device_id || undefined, detail: `${a.title}${t.to === "suppressed" ? ` für ${hours} h` : ""}`, actor });
+    res.json(a);
+  });
+
+  // --- Checks (Kap. 66–68) ----------------------------------------------------------------------
+  app.get("/api/rmm/checks", async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT ck.*, COALESCE(c.name, '') AS customer_name,
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts
+         FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id ORDER BY ck.customer_id NULLS FIRST, ck.name`
+    );
+    res.json({ items: rows, types: checks.CHECK_TYPES, severities: checks.SEVERITIES });
+  });
+
+  function checkBody(req) {
+    const b = req.body || {};
+    return {
+      name: String(b.name || "").trim().slice(0, 120), type: String(b.type || ""),
+      params: b.params && typeof b.params === "object" ? b.params : {},
+      severity: String(b.severity || "warning"),
+      failure_threshold: Number.isInteger(Number(b.failure_threshold)) ? Number(b.failure_threshold) : 3,
+      enabled: b.enabled !== false,
+      customer_id: b.customer_id === null || b.customer_id === undefined || b.customer_id === "" ? null : intId(b.customer_id),
+    };
+  }
+
+  app.post("/api/rmm/checks", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const c = checkBody(req);
+    const err = checks.validateCheck(c);
+    if (err) return res.status(400).json({ error: err });
+    const { rows } = await pool.query(
+      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req)]
+    );
+    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
+    res.json(rows[0]);
+  });
+
+  app.patch("/api/rmm/checks/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const cur = (await pool.query(`SELECT * FROM rmm_checks WHERE id = $1`, [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: "Check nicht gefunden." });
+    const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
+    const err = checks.validateCheck(c);
+    if (err) return res.status(400).json({ error: err });
+    const { rows } = await pool.query(
+      `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8 WHERE id=$1 RETURNING *`,
+      [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled]
+    );
+    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: c.enabled ? "aktiv" : "deaktiviert", actor: currentUser(req) });
+    res.json(rows[0]);
+  });
+
+  app.delete("/api/rmm/checks/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const { rows } = await pool.query(`DELETE FROM rmm_checks WHERE id = $1 RETURNING name, customer_id`, [req.params.id]);
+    if (rows.length === 0) return res.status(404).json({ error: "Check nicht gefunden." });
+    await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_checks", entityName: rows[0].name, action: "deleted", detail: "offene Alerts bleiben, verlieren aber ihren Check", actor: currentUser(req) });
+    res.status(204).end();
+  });
+
+  // --- Gruppen (Kap. 63–65) ---------------------------------------------------------------------
+  app.get("/api/rmm/groups", async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT g.*, COALESCE(c.name, '') AS customer_name FROM rmm_device_groups g LEFT JOIN customers c ON c.id = g.customer_id
+        ORDER BY g.customer_id NULLS FIRST, g.name`
+    );
+    res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS });
+  });
+
+  app.get("/api/rmm/groups/:id/devices", async (req, res) => {
+    const group = (await pool.query(`SELECT * FROM rmm_device_groups WHERE id = $1`, [req.params.id])).rows[0];
+    if (!group) return res.status(404).json({ error: "Gruppe nicht gefunden." });
+    const { offset, limit } = page(req, 500);
+    const items = await monitor.groupMembers(pool, group, intId(req.query.customer_id));
+    res.json({ total: items.length, items: items.slice(offset, offset + limit).map((d) => ({
+      id: d.id, customer_id: d.customer_id, customer_name: d.customer_name, name: d.name, os: d.os, geraetetyp: d.geraetetyp,
+      agent_version: d.agent.agent_version, last_heartbeat_at: d.agent.last_heartbeat_at, last_seen_at: d.agent.last_seen_at,
+    })) });
+  });
+
+  // Vorschau ohne Speichern (Kap. 65: "37 Geräte betroffen" vor dem Ausführen).
+  app.post("/api/rmm/groups/preview", async (req, res) => {
+    const err = deviceGroups.validateRules(req.body?.rules);
+    if (err) return res.status(400).json({ error: err });
+    const snapshots = await monitor.loadSnapshots(pool, intId(req.body?.customer_id));
+    const now = Date.now();
+    const items = snapshots.filter((d) => deviceGroups.matchesGroup(req.body.rules, d, now));
+    res.json({ total: items.length, sample: items.slice(0, 20).map((d) => ({ id: d.id, name: d.name, customer_name: d.customer_name })) });
+  });
+
+  app.post("/api/rmm/groups", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const name = String(req.body?.name || "").trim().slice(0, 120);
+    const err = name ? deviceGroups.validateRules(req.body?.rules) : "Name fehlt.";
+    if (err) return res.status(400).json({ error: err });
+    const { rows } = await pool.query(
+      `INSERT INTO rmm_device_groups (customer_id, name, rules, created_by) VALUES ($1,$2,$3,$4) RETURNING *`,
+      [intId(req.body?.customer_id), name, JSON.stringify(req.body.rules), currentUser(req)]
+    );
+    monitor.invalidateGroupCache();
+    await logAudit(pool, { entityType: "rmm_device_groups", entityName: name, action: "created", detail: JSON.stringify(req.body.rules).slice(0, 300), actor: currentUser(req) });
+    res.json(rows[0]);
+  });
+
+  app.patch("/api/rmm/groups/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const cur = (await pool.query(`SELECT * FROM rmm_device_groups WHERE id = $1`, [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: "Gruppe nicht gefunden." });
+    const name = String(req.body?.name ?? cur.name).trim().slice(0, 120);
+    const rules = req.body?.rules ?? cur.rules;
+    const err = name ? deviceGroups.validateRules(rules) : "Name fehlt.";
+    if (err) return res.status(400).json({ error: err });
+    const { rows } = await pool.query(`UPDATE rmm_device_groups SET name = $2, rules = $3 WHERE id = $1 RETURNING *`, [cur.id, name, JSON.stringify(rules)]);
+    monitor.invalidateGroupCache();
+    await logAudit(pool, { entityType: "rmm_device_groups", entityName: name, action: "updated", detail: JSON.stringify(rules).slice(0, 300), actor: currentUser(req) });
+    res.json(rows[0]);
+  });
+
+  app.delete("/api/rmm/groups/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const { rows } = await pool.query(`DELETE FROM rmm_device_groups WHERE id = $1 RETURNING name`, [req.params.id]);
+    if (rows.length === 0) return res.status(404).json({ error: "Gruppe nicht gefunden." });
+    monitor.invalidateGroupCache();
+    await logAudit(pool, { entityType: "rmm_device_groups", entityName: rows[0].name, action: "deleted", actor: currentUser(req) });
+    res.status(204).end();
+  });
+
+  // --- Globale Übersicht (Kap. 117) — fertige Zähler, keine Geräteliste ---------------------------
+  app.get("/api/rmm/overview", async (req, res) => {
+    const [agents, alerts, groups, checksRes, matrix] = await Promise.all([
+      pool.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE status = 'quarantined')::int AS quarantined,
+                count(*) FILTER (WHERE general_device_id IS NULL)::int AS unlinked,
+                count(*) FILTER (WHERE COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) > now() - interval '10 minutes')::int AS online,
+                count(*) FILTER (WHERE COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) < now() - interval '30 minutes' OR last_seen_at IS NULL)::int AS offline,
+                count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
+                count(*) FILTER (WHERE service_mode)::int AS service_mode,
+                array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
+           FROM rmm_agents WHERE status <> 'revoked'`
+      ),
+      pool.query(
+        `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') GROUP BY severity`
+      ),
+      pool.query(`SELECT * FROM rmm_device_groups ORDER BY name`),
+      pool.query(`SELECT count(*)::int AS n FROM rmm_checks WHERE enabled`),
+      pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`),
+    ]);
+    const perCustomer = await pool.query(
+      `SELECT c.id, c.name,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked') AS agents,
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged')) AS open_alerts,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked'
+                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline
+         FROM customers c WHERE EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
+    );
+    // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens
+    // einmal pro Minute geladen.
+    const groupCounts = [];
+    for (const g of groups.rows) {
+      groupCounts.push({ id: g.id, name: g.name, customer_id: g.customer_id, count: (await monitor.groupMembers(pool, g, null)).length });
+    }
+    res.json({
+      agents: agents.rows[0],
+      alerts: Object.fromEntries(alerts.rows.map((r) => [r.severity, r.n])),
+      groups: groupCounts,
+      checks: checksRes.rows[0].n,
+      matrix: matrix.rows[0],
+      customers: perCustomer.rows,
+    });
+  });
+}
+
+module.exports = { register };

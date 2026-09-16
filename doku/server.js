@@ -18,6 +18,8 @@ const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
 const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
+const rmmMonitor = require("./rmm-monitor");
+const rmmRoutes = require("./rmm-routes");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -1889,6 +1891,9 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
       `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) AS devices,
          (SELECT count(*)::int FROM rmm_sync_suggestions WHERE customer_id = $1 AND status = 'pending') AS pending_suggestions,
+         (SELECT count(*)::int FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open','acknowledged')) AS open_alerts,
+         (SELECT severity FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open','acknowledged')
+            ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END LIMIT 1) AS worst_alert,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1) AS users,
          (SELECT count(*)::int FROM licenses WHERE customer_id = $1) AS licenses,
          (SELECT count(*)::int FROM providers WHERE customer_id = $1) AS providers,
@@ -2203,20 +2208,39 @@ app.get("/api/customers/:id/general-devices-list", async (req, res) => {
 // richtigen Farbe malen kann.
 
 // Die Liste links. Bewusst schlank gehalten und ohne Passwortfelder — hier wird nur ausgewählt.
+// Seitenweise (Kap. 161): Standard 100, höchstens 500, Suche serverseitig — bei 3000 Geräten darf
+// die Liste nicht mehr komplett in den Browser wandern. Ohne Parameter verhält sie sich für
+// kleine Kunden wie vorher (alles auf einer Seite).
 app.get("/api/customers/:id/devices-overview", async (req, res) => {
+  const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+  const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  const q = String(req.query.q || "").trim().slice(0, 80);
+  const params = [req.params.id];
+  let where = "gd.customer_id = $1";
+  if (q) {
+    params.push(`%${q}%`);
+    where += ` AND (gd.name ILIKE $2 OR gd.ip_adresse ILIKE $2 OR gd.geraetetyp ILIKE $2 OR gd.os ILIKE $2 OR COALESCE(l.name,'') ILIKE $2)`;
+  }
+  params.push(limit, offset);
   const { rows } = await pool.query(
     `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
             gd.last_seen_at, gd.last_source,
             COALESCE(l.name, '') AS location_name,
             (SELECT count(*)::int FROM rmm_sync_suggestions s
-              WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions
+              WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
+            (SELECT count(*)::int FROM rmm_alerts al
+              WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
+            count(*) OVER ()::int AS total
        FROM general_devices gd
        LEFT JOIN locations l ON l.id = gd.location_id
-      WHERE gd.customer_id = $1
-      ORDER BY COALESCE(l.name, 'ZZZ') , lower(gd.name)`,
-    [req.params.id]
+      WHERE ${where}
+      ORDER BY COALESCE(l.name, 'ZZZ') , lower(gd.name)
+      LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
   );
-  res.json({ items: rows });
+  const total = rows.length ? rows[0].total : (q ? 0 : (await pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [req.params.id])).rows[0].n);
+  for (const r of rows) delete r.total;
+  res.json({ items: rows, total, offset, limit });
 });
 
 // Ein Gerät mit allem, was die Detailansicht zeigt. Die Zugangsdaten hängen an der
@@ -2294,6 +2318,11 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
        FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
     [device.id]
   );
+  const alertsRes = await pool.query(
+    `SELECT id, title, detail, severity, status, opened_at, acknowledged_by FROM rmm_alerts
+      WHERE general_device_id = $1 AND status IN ('open','acknowledged','suppressed') ORDER BY opened_at DESC`,
+    [device.id]
+  );
   res.json({
     device,
     relations: relations.rows,
@@ -2303,6 +2332,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,
     agent: agentRes.rows[0] || null,
+    alerts: alertsRes.rows,
     canViewSecrets: perms.canViewSecrets,
   });
 });
@@ -3399,25 +3429,33 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics });
+rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq });
 
-// --- Aufbewahrung der Messwerte (Kap. 131) ---------------------------------------------------
-// Rohwerte 30 Tage. Bei 3000 Geräten im Fünf-Minuten-Takt sind das rund 26 Millionen Zeilen —
-// ohne Löschen wächst die Tabelle unbegrenzt weiter. Verdichtung auf Stundenmittel kommt, wenn
-// es die ersten echten Zahlen gibt; vorher wäre sie geraten. Bewusst hier und nicht in einem
-// eigenen Worker: es gibt noch keinen, und ein Intervall im laufenden Prozess ist für eine
-// einzelne Löschabfrage pro Tag die ehrlichere Lösung als ein Dienst, der sonst nichts tut.
-const METRICS_RETENTION_DAYS = 30;
+// --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------
+// Beides im doku-Prozess per Intervall, mit Advisory-Lock in rmm-monitor.js. Ein eigener Worker
+// (Kap. 139) kommt, wenn es mehr als diese zwei Schleifen sind.
+//
+// Checks jede Minute: ein Schnappschuss aller Geräte mit Agent, alle aktiven Checks, Alerts
+// öffnen/auflösen. Aufräumen stündlich: Stundenwerte verdichten, Rohwerte/Befehle/Eingänge nach
+// retention.js löschen — Audit nie.
+const CHECK_INTERVAL_MS = 60 * 1000;
+const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 setInterval(async () => {
   try {
-    const { rowCount } = await pool.query(
-      `DELETE FROM rmm_device_metrics WHERE collected_at < now() - ($1 || ' days')::interval`,
-      [METRICS_RETENTION_DAYS]
-    );
-    if (rowCount > 0) console.log(`Messwerte aufgeräumt: ${rowCount} Zeilen älter als ${METRICS_RETENTION_DAYS} Tage`);
+    const r = await rmmMonitor.runChecks(pool, { logAudit });
+    if (r && (r.opened || r.resolved)) console.log(`Checks: ${r.evaluated} ausgewertet, ${r.opened} Alerts geöffnet, ${r.resolved} aufgelöst (${r.ms} ms)`);
   } catch (err) {
-    console.error("Aufräumen der Messwerte fehlgeschlagen:", err.message);
+    console.error("Check-Lauf fehlgeschlagen:", err.message);
   }
-}, 24 * 60 * 60 * 1000).unref();
+}, CHECK_INTERVAL_MS).unref();
+setInterval(async () => {
+  try {
+    const out = await rmmMonitor.runRetention(pool);
+    if (out) console.log(`Aufräumen: ${out.join(", ")}`);
+  } catch (err) {
+    console.error("Aufräumen fehlgeschlagen:", err.message);
+  }
+}, RETENTION_INTERVAL_MS).unref();
 
 // Distinct domain names documented across a customer's Standorte — used purely as a display hint
 // on the Geräte tab (prefixing a plain "jdoe" username as "CONTOSO\jdoe" so the full logon name is

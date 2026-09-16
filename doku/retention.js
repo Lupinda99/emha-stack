@@ -1,0 +1,31 @@
+// Aufbewahrung (Masterplan Kap. 131, 163). Rein: liefert die fälligen SQL-Anweisungen, der Job in
+// server.js führt sie aus. Audit wird NIE aufgeräumt (Kap. 113) — bewusst nicht in dieser Liste.
+const RETENTION = [
+  { table: "rmm_device_metrics",     days: 30,  sql: `DELETE FROM rmm_device_metrics WHERE collected_at < now() - interval '30 days'` },
+  { table: "rmm_device_metrics_hourly", days: 365, sql: `DELETE FROM rmm_device_metrics_hourly WHERE hour < now() - interval '365 days'` },
+  { table: "rmm_commands",           days: 90,  sql: `DELETE FROM rmm_commands WHERE status IN ('success','failed','expired','cancelled') AND COALESCE(finished_at, created_at) < now() - interval '90 days'` },
+  { table: "rmm_inventory_uploads",  days: 90,  sql: `DELETE FROM rmm_inventory_uploads WHERE status IN ('reviewed','discarded') AND received_at < now() - interval '90 days'` },
+  { table: "rmm_sync_suggestions",   days: 180, sql: `DELETE FROM rmm_sync_suggestions WHERE status <> 'pending' AND detected_at < now() - interval '180 days'` },
+  { table: "rmm_alerts",             days: 365, sql: `DELETE FROM rmm_alerts WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'` },
+];
+
+// Stundenwerte aus den Rohwerten der letzten zwei Tage (idempotent: ON CONFLICT DO NOTHING).
+// C:-frei-Minimum aus dem JSONB der Laufwerke; fehlt C:, bleibt NULL.
+const AGGREGATE_HOURLY = `
+  INSERT INTO rmm_device_metrics_hourly (general_device_id, hour, cpu_avg, mem_avg, disk_c_free_min, samples)
+  SELECT general_device_id, date_trunc('hour', collected_at) AS hour,
+         avg(cpu_percent), avg(mem_percent),
+         min((SELECT (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100
+                FROM jsonb_array_elements(COALESCE(disks, '[]'::jsonb)) d
+               WHERE upper(d->>'drive') = 'C:' LIMIT 1)),
+         count(*)::int
+    FROM rmm_device_metrics
+   WHERE collected_at < date_trunc('hour', now()) AND collected_at >= now() - interval '2 days'
+   GROUP BY general_device_id, date_trunc('hour', collected_at)
+  ON CONFLICT (general_device_id, hour) DO NOTHING`;
+
+function statements() {
+  return [{ table: "rmm_device_metrics_hourly (aggregieren)", sql: AGGREGATE_HOURLY }, ...RETENTION.map((r) => ({ table: r.table, sql: r.sql }))];
+}
+
+module.exports = { RETENTION, AGGREGATE_HOURLY, statements };
