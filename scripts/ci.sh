@@ -20,6 +20,15 @@ if [ -d go/test/unit ]; then
   docker run --rm -v "$PWD/go/test:/app/test:ro" -w /app stack-go node --test test/unit/
 fi
 
+echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
+# Braucht den Superuser (legt eine Datenbank an) und das doku-Image (npm ci steckt dort).
+# Das Passwort kommt aus .env, wird nur in-process gelesen und nie ausgegeben.
+set -a; source .env; set +a
+docker build -q -t stack-doku doku >/dev/null
+docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD="$PG_PASS" \
+  -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
+  -w /app stack-doku node --test agent-api.test.js
+
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
