@@ -45,7 +45,13 @@ internal sealed class AgentLoop
 
     public async Task RunAsync(CancellationToken ct)
     {
-        Config.Log($"Dienst gestartet (Version {Program.Version}, Server {_serverUrl})");
+        Config.Log($"Dienst gestartet (Version {Program.Version}, Server {(_serverUrl.Length > 0 ? _serverUrl : "FEHLT")})");
+        if (_serverUrl.Length == 0)
+        {
+            Config.WriteStatus(false, "Keine Serveradresse in der Registry");
+            await Delay(Timeout.InfiniteTimeSpan, ct);
+            return;
+        }
         var api = new ApiClient(_serverUrl);
 
         while (!ct.IsCancellationRequested)

@@ -42,9 +42,19 @@ internal static class Program
 
     private static async Task<int> RunAsync(string[] args)
     {
-        Console.OutputEncoding = Encoding.UTF8;
-
         var options = Options.Parse(args);
+
+        // Als Dienst gestartet: sofort beim Dienstmanager melden, bevor irgendetwas die Konsole
+        // anfasst. Ein Dienst hat keine Konsole — Console.OutputEncoding wirft dann eine
+        // IOException, der Prozess endet, und der Dienstmanager meldet 1053 "antwortete nicht
+        // rechtzeitig" (so geschehen beim ersten Start von 2.0.1 auf dem Test-PC).
+        if (options.Mode is Mode.Service)
+        {
+            var url = options.ServerUrl.Length > 0 ? options.ServerUrl : Config.ServerUrl;
+            return AgentServiceHost.RunAsService(url);
+        }
+
+        try { Console.OutputEncoding = Encoding.UTF8; } catch { /* keine Konsole (z.B. Aufgabenplanung ohne Fenster) */ }
         if (options.ShowHelp)
         {
             PrintHelp();
@@ -84,8 +94,6 @@ internal static class Program
 
             switch (options.Mode)
             {
-                case Mode.Service:
-                    return AgentServiceHost.RunAsService(serverUrl);
                 case Mode.ServiceConsole:
                     return await AgentServiceHost.RunInConsoleAsync(serverUrl);
                 case Mode.Enroll:
