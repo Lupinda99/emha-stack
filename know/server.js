@@ -366,7 +366,10 @@ app.post("/api/assistant", async (req, res) => {
 
     const msg = await anthropic.messages.create({
       model: "claude-haiku-4-5-20251001",
-      max_tokens: 1024,
+      // War 1024: bei ausführlichen Mehrschritt-Antworten reichte das gelegentlich nicht, das
+      // Modell brach mitten im JSON ab -- live auf Produktion als kaputtes JSON gesehen
+      // (JSON.parse-Fehler, 500 "Assistent fehlgeschlagen" bei einer legitimen Frage).
+      max_tokens: 2048,
       system:
         "Du bist der Such-Assistent von know, der internen Wissensdatenbank für einen IT-Dienstleister/Systemhaus. " +
         "Du darfst AUSSCHLIESSLICH die unten aufgeführten Einträge als Wissensquelle nutzen — kein allgemeines Wissen, keine Vermutungen, keine erfundenen Schritte. " +
@@ -381,7 +384,20 @@ app.post("/api/assistant", async (req, res) => {
 
     const raw = msg.content[0].text.trim();
     const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+    } catch (parseErr) {
+      // Fängt eine kaputte/abgeschnittene Modellantwort weich ab statt mit 500 zu enden --
+      // die Frage selbst war legitim, nur die Antwort nicht verwertbar.
+      console.error("assistant JSON parse failed, raw model output was:", raw);
+      return res.json({
+        answer: "Die Antwort konnte nicht verarbeitet werden, bitte die Frage anders formulieren oder erneut versuchen.",
+        found: false,
+        sources: [],
+        confidence: null,
+      });
+    }
 
     const sourceIds = parsed.source_entry_ids || [];
     const sourceRows = sourceIds.length > 0 ? candidates.rows.filter((r) => sourceIds.includes(r.id)) : [];
