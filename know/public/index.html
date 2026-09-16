@@ -67,6 +67,7 @@
         <select id="p-category"></select>
         <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
         <input id="p-tags" type="text">
+        <div id="p-tags-suggestions" class="tag-suggestions"></div>
         <label>Problem <span class="muted">(wie/wann es auftritt)</span></label>
         <textarea id="p-context" rows="2"></textarea>
         <label>Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
@@ -97,7 +98,8 @@
     <section class="search-section">
       <div class="search-row responsive-row">
         <label for="search-input" class="sr-only">Suche</label>
-        <input id="search-input" type="text" placeholder="Suche nach Fehlercode, Gerät, Symptom...">
+        <input id="search-input" type="text" placeholder="Suche nach Fehlercode, Gerät, Symptom..."
+          title='Operatoren: kategorie:, tag:, kunde: (Wert in "..." bei Leerzeichen), "exakte Phrase", -Ausschluss'>
         <label for="filter-category" class="sr-only">Kategorie filtern</label>
         <select id="filter-category"><option value="">Alle Kategorien</option></select>
         <label for="filter-customer" class="sr-only">Kunde filtern</label>
@@ -112,6 +114,7 @@
         </button>
       </div>
       <div id="ai-answer" class="ai-answer hidden"></div>
+      <div id="tag-cloud" class="tag-cloud" aria-label="Nach Tag filtern"></div>
       <h2 id="results-heading" class="results-heading">Ergebnisse</h2>
       <div id="results" class="results" aria-labelledby="results-heading" aria-busy="true"></div>
     </section>

@@ -82,6 +82,30 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 
 .results-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--fs-base); color: var(--muted); }
 
+/* --- Tags --------------------------------------------------------------- */
+.tag-cloud { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.tag-cloud:empty { display: none; }
+.tag-chip {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--accent);
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+.tag-chip:hover { background: var(--accent-wash); }
+.tag-chip.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.tag-suggestions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.tag-suggestions:empty { display: none; }
+.tag-suggestions .tag-chip { font-size: var(--fs-2xs); }
+
+/* Trefferausschnitt mit hervorgehobenen Suchtreffern -- dieselbe Akzentfarbe wie der Rest der
+   Suchtreffer-Kennzeichnung, damit es als "das hier hat gematcht" liest, nicht als neuer Zustand. */
+.result-item .snippet { color: var(--muted); font-size: var(--fs-xs); margin-top: var(--space-1); }
+.result-item .snippet mark { background: var(--accent-wash-strong); color: var(--accent); font-weight: var(--fw-semibold); border-radius: 2px; padding: 0 2px; }
+
 /* Die KI-Antwort ist das eine Element auf dieser Seite, das aus der Reihe
    treten darf — sie ist eine Behauptung und keine erfasste Tatsache, und genau
    das soll man ihr ansehen. Deshalb der Akzentrand statt der Haarlinie. */

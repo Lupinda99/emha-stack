@@ -33,6 +33,18 @@ CREATE INDEX IF NOT EXISTS idx_entries_pinned ON entries (pinned);
 CREATE INDEX IF NOT EXISTS idx_entries_visibility ON entries (visibility);
 CREATE INDEX IF NOT EXISTS idx_entries_customer ON entries (customer) WHERE customer <> '';
 
+-- Richtige Volltextsuche (2026-09-16) neben dem bisherigen Trigram-Index: gewichtet Titel am
+-- staerksten, dann Tags, dann Problem/Loesung, dann Kategorie/Kunde. solution_steps ist JSONB --
+-- generierte Spalten duerfen keine Subqueries enthalten, darum ::text (die JSON-Syntaxzeichen sind
+-- fuer den Textsuche-Parser ohnehin nur Trennzeichen und stoeren nicht).
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
+  setweight(to_tsvector('german', coalesce(title, '')), 'A') ||
+  setweight(to_tsvector('german', coalesce(array_to_string(tags, ' '), '')), 'B') ||
+  setweight(to_tsvector('german', coalesce(context, '') || ' ' || coalesce(solution_steps::text, '')), 'C') ||
+  setweight(to_tsvector('german', coalesce(category, '') || ' ' || coalesce(customer, '')), 'D')
+) STORED;
+CREATE INDEX IF NOT EXISTS idx_entries_search_tsv ON entries USING gin (search_tsv);
+
 CREATE TABLE IF NOT EXISTS attachments (
   id SERIAL PRIMARY KEY,
   entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,

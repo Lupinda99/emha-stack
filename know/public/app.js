@@ -88,6 +88,71 @@ function toggleCustomerRow(visibilitySelect, customerRow) {
 }
 pVisibility.addEventListener("change", () => toggleCustomerRow(pVisibility, pCustomerRow));
 
+// --- Tags: Wolke zum Filtern + Vorschläge beim Erfassen/Bearbeiten ---
+let knownTags = [];
+const TAG_CLOUD_LIMIT = 20;
+
+async function loadTags() {
+  const res = await fetch("/api/tags");
+  const data = await res.json();
+  knownTags = data.tags || [];
+  renderTagCloud();
+  renderTagSuggestions(document.getElementById("p-tags-suggestions"), pTags);
+}
+
+// Ein evtl. vorhandenes tag:-Token in der Sucheingabe, quoted falls es Leerzeichen enthält --
+// dieselbe Regel wie der Server-seitige Operator-Parser (lib/search.js), hier nur fürs Hervorheben
+// des aktiven Chips und zum Ein-/Ausschalten, nicht sicherheitsrelevant.
+function activeSearchTag() {
+  const m = searchInput.value.match(/\btag:("([^"]*)"|(\S+))/i);
+  if (!m) return null;
+  return (m[2] !== undefined ? m[2] : m[3]).trim();
+}
+function setSearchTag(tag) {
+  const stripped = searchInput.value.replace(/\btag:("([^"]*)"|(\S+))\s*/i, "").trim();
+  if (activeSearchTag() === tag) {
+    searchInput.value = stripped;
+  } else {
+    const token = tag.includes(" ") ? `tag:"${tag}"` : `tag:${tag}`;
+    searchInput.value = (stripped ? stripped + " " : "") + token;
+  }
+  runSearch();
+  renderTagCloud();
+}
+
+function renderTagCloud() {
+  const cloud = document.getElementById("tag-cloud");
+  const active = activeSearchTag();
+  cloud.innerHTML = "";
+  for (const { tag, count } of knownTags.slice(0, TAG_CLOUD_LIMIT)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-chip" + (active === tag ? " active" : "");
+    btn.textContent = `${tag} (${count})`;
+    btn.addEventListener("click", () => setSearchTag(tag));
+    cloud.appendChild(btn);
+  }
+}
+
+// Klick fügt den Tag im Eingabefeld an (Komma-getrennt), statt ihn zu ersetzen -- ein Eintrag darf
+// mehrere Tags haben, anders als der Ein-Tag-Filter oben in der Suche.
+function renderTagSuggestions(container, targetInput) {
+  if (!container) return;
+  container.innerHTML = "";
+  for (const { tag } of knownTags.slice(0, TAG_CLOUD_LIMIT)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-chip";
+    btn.textContent = tag;
+    btn.addEventListener("click", () => {
+      const current = targetInput.value.split(",").map((t) => t.trim()).filter(Boolean);
+      if (!current.includes(tag)) current.push(tag);
+      targetInput.value = current.slice(0, 5).join(", ");
+    });
+    container.appendChild(btn);
+  }
+}
+
 structureBtn.addEventListener("click", async () => {
   const text = rawInput.value.trim();
   if (text.length < MIN_LEN) {
@@ -202,6 +267,7 @@ saveBtn.addEventListener("click", async () => {
     rawInput.value = "";
     updateCharCount();
     loadCustomers();
+    loadTags();
     runSearch();
   } else {
     const data = await res.json().catch(() => ({}));
@@ -284,6 +350,15 @@ const THUMBS_UP_ICON =
 const THUMBS_DOWN_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
 
+// ts_headline liefert \x01/\x02 statt HTML rund um Treffer (siehe server.js) -- erst als Text
+// escapen, dann die Marker durch echte <mark>-Tags ersetzen, statt dem Server-Snippet blind zu
+// vertrauen (der Text darin stammt aus Problem/Lösung, also aus Nutzereingaben).
+function renderSnippet(snippet) {
+  if (!snippet) return "";
+  const safe = escapeHtml(snippet).replace(/\x01/g, "<mark>").replace(/\x02/g, "</mark>");
+  return `<div class="snippet">${safe}</div>`;
+}
+
 function visibilityLabel(e) {
   if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}`;
   if (e.visibility === "alle") return "Gilt für alle Kunden";
@@ -308,6 +383,7 @@ function renderResults(entries, hasMore) {
     item.innerHTML = `
       <div class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</div>
       <div class="meta">${escapeHtml(e.category)} · ${new Date(e.created_at).toLocaleDateString("de-DE")} · ${escapeHtml(e.created_by || "")}</div>
+      ${renderSnippet(e.snippet)}
       <div>${customerBadge}${tags}</div>
     `;
     resultsEl.appendChild(item);
@@ -457,6 +533,7 @@ function editEntry(e) {
     <select id="edit-category">${catOptions}</select>
     <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
     <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}">
+    <div id="edit-tags-suggestions" class="tag-suggestions"></div>
     <label>Problem <span class="muted">(wie/wann es auftritt)</span></label>
     <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
     <label>Lösung (ein Schritt pro Zeile, **fett**, \`code\`)</label>
@@ -479,6 +556,7 @@ function editEntry(e) {
   document.getElementById("edit-visibility").addEventListener("change", (ev) =>
     toggleCustomerRow(ev.target, document.getElementById("edit-customer-row"))
   );
+  renderTagSuggestions(document.getElementById("edit-tags-suggestions"), document.getElementById("edit-tags"));
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-save-btn").addEventListener("click", async () => {
     const payload = {
@@ -513,6 +591,7 @@ function editEntry(e) {
     if (res.ok) {
       openDetail(e.id);
       loadCustomers();
+      loadTags();
       runSearch();
     } else {
       const data = await res.json().catch(() => ({}));
@@ -768,6 +847,7 @@ searchInput.addEventListener("input", () => {
   clearTimeout(searchTimeout);
   searchTimeout = setTimeout(runSearch, 300);
   document.getElementById("ai-answer").classList.add("hidden");
+  renderTagCloud();
 });
 filterCategory.addEventListener("change", runSearch);
 filterCustomer.addEventListener("change", () => {
@@ -823,7 +903,7 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-Promise.all([loadCategories(), loadCustomers(), loadMe()]).then(() => runSearch());
+Promise.all([loadCategories(), loadCustomers(), loadTags(), loadMe()]).then(() => runSearch());
 
 // --- Assistant chat ---
 const assistantFab = document.getElementById("assistant-fab");

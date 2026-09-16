@@ -9,6 +9,7 @@ const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
 const pdfParse = require("pdf-parse");
 const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
+const { parseSearchQuery } = require("./lib/search");
 
 const app = express();
 
@@ -135,6 +136,22 @@ app.get("/api/customers", async (req, res) => {
     res.json({ customers: rows });
   } catch (err) {
     console.error("customers error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+// Für die Tag-Wolke/Filter in der Liste + Vorschläge beim Erfassen -- häufigste zuerst.
+const TAGS_LIMIT = 40;
+app.get("/api/tags", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT t AS tag, COUNT(*)::int AS count FROM entries, unnest(tags) t
+       GROUP BY t ORDER BY count DESC, t LIMIT $1`,
+      [TAGS_LIMIT]
+    );
+    res.json({ tags: rows });
+  } catch (err) {
+    console.error("tags error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
@@ -371,35 +388,67 @@ app.post("/api/entries", async (req, res) => {
 
 const ENTRIES_PAGE_SIZE = 50;
 
+// \x01/\x02 als Marker statt HTML-Tags: der Snippet-Text kommt aus Nutzereingaben (Problem/Lösung),
+// direktes HTML von ts_headline roh einzusetzen wäre eine XSS-Lücke. app.js escaped den Snippet
+// zuerst als Text und ersetzt die Marker danach durch echte <mark>-Tags.
+const HEADLINE_OPTIONS = "StartSel=\x01,StopSel=\x02,MaxWords=40,MinWords=12,MaxFragments=2,FragmentDelimiter= … ";
+
 app.get("/api/entries", async (req, res) => {
   const { q, category, customer, visibility } = req.query;
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  const parsed = parseSearchQuery(q || "");
+  const effectiveCategory = parsed.category || category || null;
   try {
-    let result;
-    if (q && q.trim()) {
-      const visClause = visibilityFilterClause(customer, visibility, 5);
-      result = await pool.query(
-        `SELECT *, similarity(search_text, $1) AS score
-         FROM entries
-         WHERE ($2::text IS NULL OR category = $2)
-           AND ${visClause.sql}
-           AND (
-             search_text % $1
-             OR search_text ILIKE '%' || $1 || '%'
-             OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%')
-           )
-         ORDER BY pinned DESC, score DESC, created_at DESC
-         LIMIT $3 OFFSET $4`,
-        [q, category || null, ENTRIES_PAGE_SIZE, offset, ...visClause.params]
-      );
-    } else {
-      const visClause = visibilityFilterClause(customer, visibility, 4);
-      result = await pool.query(
-        `SELECT * FROM entries WHERE ($1::text IS NULL OR category = $1) AND ${visClause.sql}
-         ORDER BY pinned DESC, created_at DESC LIMIT $2 OFFSET $3`,
-        [category || null, ENTRIES_PAGE_SIZE, offset, ...visClause.params]
-      );
+    const params = [];
+    const push = (v) => {
+      params.push(v);
+      return `$${params.length}`;
+    };
+    const whereClauses = [];
+
+    if (effectiveCategory) whereClauses.push(`category ILIKE ${push("%" + effectiveCategory + "%")}`);
+
+    const visClause = visibilityFilterClause(parsed.customer || customer, visibility, params.length + 1);
+    params.push(...visClause.params);
+    whereClauses.push(visClause.sql);
+
+    if (parsed.tag) {
+      whereClauses.push(`EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE ${push("%" + parsed.tag + "%")})`);
     }
+
+    const selectExtra = [];
+    let orderSql = "pinned DESC, created_at DESC";
+    // Freitext: tsvector-Volltextsuche (mit Rang) plus die bisherige Trigram/ILIKE-Suche als
+    // tippfehlertolerante Ergänzung, dazu jetzt auch Anhang-Dateinamen. websearch_to_tsquery
+    // versteht "exakte Phrasen" und -Ausschluss von Haus aus, kategorie:/tag:/kunde: sind vorher
+    // schon von parseSearchQuery herausgefiltert.
+    if (parsed.text) {
+      const qParam = push(parsed.text);
+      whereClauses.push(`(
+        search_tsv @@ websearch_to_tsquery('german', ${qParam})
+        OR search_text % ${qParam}
+        OR search_text ILIKE '%' || ${qParam} || '%'
+        OR EXISTS (SELECT 1 FROM unnest(tags) t2 WHERE t2 ILIKE '%' || ${qParam} || '%')
+        OR EXISTS (SELECT 1 FROM attachments att WHERE att.entry_id = entries.id AND att.original_name ILIKE '%' || ${qParam} || '%')
+      )`);
+      selectExtra.push(
+        `GREATEST(ts_rank_cd(search_tsv, websearch_to_tsquery('german', ${qParam})), similarity(search_text, ${qParam})) AS score`
+      );
+      const optionsParam = push(HEADLINE_OPTIONS);
+      selectExtra.push(
+        `ts_headline('german', coalesce(context, '') || '. ' || coalesce(solution_steps::text, ''), websearch_to_tsquery('german', ${qParam}), ${optionsParam}) AS snippet`
+      );
+      orderSql = "pinned DESC, score DESC, created_at DESC";
+    }
+
+    const limitParam = push(ENTRIES_PAGE_SIZE);
+    const offsetParam = push(offset);
+    const selectList = ["*", ...selectExtra].join(", ");
+    const result = await pool.query(
+      `SELECT ${selectList} FROM entries WHERE ${whereClauses.join(" AND ")}
+       ORDER BY ${orderSql} LIMIT ${limitParam} OFFSET ${offsetParam}`,
+      params
+    );
     res.json({ entries: result.rows, hasMore: result.rows.length === ENTRIES_PAGE_SIZE });
   } catch (err) {
     console.error("list error", err);
