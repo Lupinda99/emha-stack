@@ -103,6 +103,14 @@
       <div class="format-picker">
         <label for="format-select">Format</label>
         <select id="format-select"></select>
+        <span id="outputformat-wrap" class="hidden">
+          <label for="outputformat-select">Ausgabe</label>
+          <select id="outputformat-select">
+            <option value="pdf">PDF</option>
+            <option value="png">PNG (300 dpi)</option>
+            <option value="zpl">ZPL (Zebra)</option>
+          </select>
+        </span>
         <p id="format-note" class="muted hidden"></p>
         <div id="calibration-wrap" class="hidden">
           <label for="offset-x">Justierung X (mm)</label>
@@ -118,7 +126,7 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="generate-btn">PDF erzeugen</button>
+        <button type="button" class="btn btn-primary" id="generate-btn">Erzeugen</button>
       </div>
       <p id="form-status" class="muted" role="status"></p>
       <div id="pdf-result" class="hidden">

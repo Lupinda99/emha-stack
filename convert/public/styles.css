@@ -88,3 +88,8 @@
   border-radius: var(--radius-sm);
 }
 .table-scroll .data-table th { background: var(--bg); }
+
+/* Werkzeugliste auf der Startseite: Name und Beschreibung untereinander statt in einer Zeile
+   (shared .list-row setzt beide Spans inline; doku loest das genauso lokal). */
+.list-row .name,
+.list-row .meta { display: block; }

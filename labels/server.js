@@ -12,6 +12,9 @@ const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo, MAX_LOGO_BYTES } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
+const { rasterizePdfToPngs } = require("./lib/rasterize");
+const { buildZplDocument } = require("./lib/zpl");
+const archiver = require("archiver");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
 const {
   renderQrCell,
@@ -107,11 +110,10 @@ function clampOffsetMm(v) {
   return Math.max(-5, Math.min(5, n));
 }
 
-app.post("/api/labels/pdf", async (req, res) => {
-  const type = req.body.type;
-  const format = getFormat(req.body.formatId);
-  if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
-
+// Shared by /api/labels/pdf and /api/labels/export: validates entries for the request's type and
+// builds the renderItem/measureLengthMm closures those routes' rendering engines need. Throws an
+// Error with `.status` set for anything that should become an HTTP error response.
+async function resolveEntriesAndRenderer(req, format) {
   const offsetX = mmToPt(clampOffsetMm(req.body.offsetXMm));
   const offsetY = mmToPt(clampOffsetMm(req.body.offsetYMm));
 
@@ -125,44 +127,143 @@ app.post("/api/labels/pdf", async (req, res) => {
   }
   const renderOpts = { blackWhite: !!req.body.blackWhite, logoBuffer };
 
-  let entries, renderItem, measureLengthMm;
+  const type = req.body.type;
   if (type === "cable") {
-    if (format.kind !== "tape") return res.status(400).json({ error: "Kabel-Etiketten benötigen ein Endlosband-Format" });
-    entries = buildCableEntries(req.body.entries);
-    renderItem = (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item, renderOpts);
-    measureLengthMm = (measureDoc, item) => measureCableLengthMm(measureDoc, item, format.tapeWidth);
-  } else if (TEXT_TYPES.includes(type)) {
-    entries = buildTextEntries(type, req.body.entries);
-    renderItem = (d, x, y, w, h, item) => renderTextCell(d, x, y, w, h, item.lines, renderOpts);
-    measureLengthMm = (measureDoc, item) => measureTextLengthMm(measureDoc, item.lines, format.tapeWidth);
-  } else {
-    const resolvedType = QR_TYPES.includes(type) ? type : "text";
-    try {
-      entries = await codeEntriesWithBuffers(resolvedType, req.body.entries, req.body.codeType);
-    } catch (err) {
-      return res.status(400).json({ error: "Code konnte nicht erzeugt werden: " + err.message });
+    if (format.kind !== "tape") {
+      const err = new Error("Kabel-Etiketten benötigen ein Endlosband-Format");
+      err.status = 400;
+      throw err;
     }
-    renderItem = (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item, renderOpts);
-    measureLengthMm = (measureDoc, item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth);
+    const entries = buildCableEntries(req.body.entries);
+    return {
+      entries,
+      renderItem: (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item, renderOpts),
+      measureLengthMm: (measureDoc, item) => measureCableLengthMm(measureDoc, item, format.tapeWidth),
+    };
   }
-  if (entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
-
-  let doc;
-  if (format.kind === "sheet") {
-    doc = renderSheetPdf(format, entries, renderItem);
-  } else if (format.kind === "single") {
-    doc = renderSinglePdf(format, entries, renderItem);
-  } else {
-    // Measuring text width doesn't need the actual output document — a throwaway one avoids the
-    // chicken-and-egg problem of needing `doc` (for measurement) before renderTapePdf returns it.
-    const measureDoc = new PDFDocument();
-    doc = renderTapePdf(format, entries, (item) => measureLengthMm(measureDoc, item), renderItem);
+  if (TEXT_TYPES.includes(type)) {
+    const entries = buildTextEntries(type, req.body.entries);
+    return {
+      entries,
+      renderItem: (d, x, y, w, h, item) => renderTextCell(d, x, y, w, h, item.lines, renderOpts),
+      measureLengthMm: (measureDoc, item) => measureTextLengthMm(measureDoc, item.lines, format.tapeWidth),
+    };
   }
+  const resolvedType = QR_TYPES.includes(type) ? type : "text";
+  let entries;
+  try {
+    entries = await codeEntriesWithBuffers(resolvedType, req.body.entries, req.body.codeType);
+  } catch (err) {
+    err.status = 400;
+    err.message = "Code konnte nicht erzeugt werden: " + err.message;
+    throw err;
+  }
+  return {
+    entries,
+    renderItem: (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item, renderOpts),
+    measureLengthMm: (measureDoc, item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth),
+  };
+}
 
+function buildLabelDoc(format, entries, renderItem, measureLengthMm) {
+  if (format.kind === "sheet") return renderSheetPdf(format, entries, renderItem);
+  if (format.kind === "single") return renderSinglePdf(format, entries, renderItem);
+  // Measuring text width doesn't need the actual output document — a throwaway one avoids the
+  // chicken-and-egg problem of needing `doc` (for measurement) before renderTapePdf returns it.
+  const measureDoc = new PDFDocument();
+  return renderTapePdf(format, entries, (item) => measureLengthMm(measureDoc, item), renderItem);
+}
+
+function docToBuffer(doc) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+    doc.end();
+  });
+}
+
+app.post("/api/labels/pdf", async (req, res) => {
+  const format = getFormat(req.body.formatId);
+  if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
+
+  let resolved;
+  try {
+    resolved = await resolveEntriesAndRenderer(req, format);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+  if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+
+  const doc = buildLabelDoc(format, resolved.entries, resolved.renderItem, resolved.measureLengthMm);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", 'attachment; filename="labels.pdf"');
   doc.pipe(res);
   doc.end();
+});
+
+// Zusätzliche Ausgabeformate für Bänder/Einzeletiketten (Bogen-Formate bleiben PDF-only — ein
+// Blatt für den Etikettendrucker exportieren ergibt keinen Sinn): PNG in Bandhöhe für Brother-/
+// Dymo-Beschriftungssoftware, ZPL-Text für Zebra-Drucker. Mehrere PNGs kommen als ZIP.
+app.post("/api/labels/export", async (req, res) => {
+  const format = getFormat(req.body.formatId);
+  if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
+  const outputFormat = req.body.outputFormat;
+  if (!["png", "zpl"].includes(outputFormat)) return res.status(400).json({ error: "Unbekanntes Ausgabeformat" });
+  if (format.kind === "sheet") {
+    return res.status(400).json({ error: "PNG-/ZPL-Export ist nur für Endlosband- oder Einzeletiketten-Formate verfügbar" });
+  }
+  // ZPL positions things in fixed dots from a fixed label origin — a "single" (die-cut, known
+  // size) format fits that model directly. A tape's per-entry variable length would need the
+  // same length math renderTapePdf already does, just re-derived in dots for a "simple" text
+  // export that was never meant to be pixel-exact anyway, so it's out of scope here.
+  if (outputFormat === "zpl" && format.kind !== "single") {
+    return res.status(400).json({ error: "ZPL-Export ist nur für Einzeletiketten-Formate (feste Größe) verfügbar" });
+  }
+
+  let resolved;
+  try {
+    resolved = await resolveEntriesAndRenderer(req, format);
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+  if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+
+  if (outputFormat === "zpl") {
+    const kind = TEXT_TYPES.includes(req.body.type) ? "text" : "code";
+    const zpl = buildZplDocument(format, resolved.entries, kind, req.body.codeType);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="labels.zpl"');
+    return res.send(zpl);
+  }
+
+  // PNG: render the exact same PDF the /pdf route would, then rasterize it — same layout, same
+  // bugfixes, no separate raster-drawing code path to keep in sync.
+  const doc = buildLabelDoc(format, resolved.entries, resolved.renderItem, resolved.measureLengthMm);
+  let pdfBuffer;
+  try {
+    pdfBuffer = await docToBuffer(doc);
+  } catch (err) {
+    return res.status(500).json({ error: "PDF konnte nicht erzeugt werden: " + err.message });
+  }
+  let pngBuffers;
+  try {
+    pngBuffers = await rasterizePdfToPngs(pdfBuffer, 300);
+  } catch (err) {
+    return res.status(500).json({ error: "PNG-Export fehlgeschlagen: " + err.message });
+  }
+  if (pngBuffers.length === 1) {
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Content-Disposition", 'attachment; filename="label.png"');
+    return res.send(pngBuffers[0]);
+  }
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", 'attachment; filename="labels.zip"');
+  const archive = archiver("zip");
+  archive.pipe(res);
+  pngBuffers.forEach((buf, i) => archive.append(buf, { name: `label-${String(i + 1).padStart(3, "0")}.png` }));
+  archive.finalize();
 });
 
 // Patchfeld-Streifen ist kein Satz einzelner Einträge, sondern EIN durchgehendes Band mit
