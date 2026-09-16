@@ -4,7 +4,7 @@
 const iconv = require("iconv-lite");
 const { isValidUtf8 } = require("./lib");
 
-const ENCODING_IONV_NAME = { "utf-8": "utf8", "windows-1252": "windows-1252", "iso-8859-1": "latin1" };
+const ENCODING_ICONV_NAME = { "utf-8": "utf8", "windows-1252": "windows-1252", "iso-8859-1": "latin1" };
 const ENCODING_LABELS = {
   "utf-8-bom": "UTF-8 (mit BOM)",
   "utf-8": "UTF-8",
@@ -47,7 +47,7 @@ function decodeWith(buf, encoding) {
   if (encoding === "utf-8-bom" || encoding === "utf-8") {
     return (hasBom(buf) ? buf.subarray(3) : buf).toString("utf8");
   }
-  return iconv.decode(buf, ENCODING_IONV_NAME[encoding] || "windows-1252");
+  return iconv.decode(buf, ENCODING_ICONV_NAME[encoding] || "windows-1252");
 }
 
 function convert(buf, { fromEncoding, toEncoding, toLineEnding, addBom }) {
@@ -58,7 +58,7 @@ function convert(buf, { fromEncoding, toEncoding, toLineEnding, addBom }) {
   else if (toLineEnding === "cr") text = text.replace(/\n/g, "\r");
 
   const to = toEncoding || "utf-8";
-  let out = to === "utf-8" ? Buffer.from(text, "utf8") : iconv.encode(text, ENCODING_IONV_NAME[to] || "windows-1252");
+  let out = to === "utf-8" ? Buffer.from(text, "utf8") : iconv.encode(text, ENCODING_ICONV_NAME[to] || "windows-1252");
   if (to === "utf-8" && addBom) out = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), out]);
   return out;
 }
