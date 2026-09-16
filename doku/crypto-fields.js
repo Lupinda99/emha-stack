@@ -24,6 +24,49 @@ const CURRENT_KEY_ID = "v1";
 // 32 bytes without any error — reject anything that isn't strictly hex up front.
 const HEX64_RE = /^[0-9a-fA-F]{64}$/;
 
+// --- Sentinel fuer einen fehlgeschlagenen Entschluesselungsversuch (Befund 7) --------------
+//
+// Hier stand frueher der Klartextsatz "(nicht entschluesselbar)". Der sah aus wie ein Wert:
+// die Oberflaeche setzte ihn als value in ein ganz normales Passwortfeld, und beim naechsten
+// Speichern irgendeines Feldes desselben Datensatzes wurde er als neues Passwort verschluesselt.
+// Das echte Chiffrat war damit weg — auch mit dem richtigen Schluessel, und der Verlauf zeigte
+// nur ein gewoehnliches "geaendert".
+//
+// Der Sentinel traegt deshalb U+FFFD (REPLACEMENT CHARACTER) als Markierung: das Zeichen
+// bedeutet wortwoertlich "hier ist Text kaputtgegangen", steht in keinem getippten Passwort und
+// laesst sich an jeder Stelle zuverlaessig wiedererkennen. encryptField() weist alles ab, was
+// die Markierung enthaelt — damit ist jeder Schreibpfad gesperrt, auch kuenftige, ohne dass an
+// jeder einzelnen Aufrufstelle daran gedacht werden muss.
+const DECRYPT_FAILED_MARK = "\uFFFD";
+const DECRYPT_FAILED = `${DECRYPT_FAILED_MARK} nicht entschlüsselbar ${DECRYPT_FAILED_MARK}`;
+const DECRYPT_FAILED_MESSAGE =
+  "Dieses Passwort lässt sich mit dem aktuellen Schlüssel nicht entschlüsseln. " +
+  "Der Datensatz wurde NICHT gespeichert — sonst würde der gespeicherte Wert überschrieben und " +
+  "wäre endgültig verloren. Bitte DOKU_ENCRYPTION_KEY prüfen (bzw. den alten Schlüssel in " +
+  "DOKU_ENCRYPTION_KEYS_RETIRED eintragen).";
+
+function isDecryptFailure(value) {
+  return typeof value === "string" && value.includes(DECRYPT_FAILED_MARK);
+}
+
+// Beim allerersten Fehlschlag einmal laut werden (Befund 7c). Danach still: bei einem falschen
+// Schluessel schlaegt JEDER Wert fehl, und eine Kundenliste wuerde sonst hunderte Zeilen
+// erzeugen, in denen die eine wichtige Meldung untergeht.
+let failureAnnounced = false;
+function announceFailure(stored) {
+  if (failureAnnounced) return;
+  failureAnnounced = true;
+  const sep = String(stored).indexOf(":");
+  const keyId = sep === -1 ? "(ohne Key-ID)" : String(stored).slice(0, sep);
+  console.error(
+    `FELDVERSCHLUESSELUNG: ein gespeicherter Wert (Key-ID ${keyId}) liess sich nicht ` +
+      "entschluesseln. Das deutet auf einen falschen oder fehlenden DOKU_ENCRYPTION_KEY hin " +
+      "(.env aus einer alten Sicherung, Rotation ohne Eintrag in DOKU_ENCRYPTION_KEYS_RETIRED). " +
+      "Speichern betroffener Datensaetze ist gesperrt, bis der Schluessel stimmt. " +
+      "Diese Meldung erscheint einmal pro Prozess."
+  );
+}
+
 function parseRetiredKeys() {
   const raw = process.env.DOKU_ENCRYPTION_KEYS_RETIRED || "";
   const map = new Map();
@@ -71,6 +114,15 @@ function keyFor(keyId) {
 function encryptField(plaintext, aad) {
   const s = plaintext == null ? "" : String(plaintext);
   if (!s) return "";
+  // Befund 7b: der Platzhalter eines fehlgeschlagenen Entschluesselungsversuchs darf NIE wieder
+  // eingespeichert werden. Die Pruefung sitzt bewusst hier und nicht an den einzelnen Routen:
+  // so ist jeder heutige und jeder kuenftige Schreibpfad eines verschluesselten Feldes gedeckt.
+  if (isDecryptFailure(s)) {
+    const err = new Error(DECRYPT_FAILED_MESSAGE);
+    err.status = 409;
+    err.expose = true;
+    throw err;
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", currentKey(), iv);
   if (aad) cipher.setAAD(aad);
@@ -106,13 +158,18 @@ function decryptField(stored, aad) {
       try {
         return decryptOnce(stored, undefined);
       } catch (err2) {
-        return "(nicht entschlüsselbar)";
+        announceFailure(stored);
+        return DECRYPT_FAILED;
       }
     }
     // Wrong/rotated key or corrupted data shouldn't take down the whole customer page — surface
     // as an obviously-wrong placeholder instead of a 500.
-    return "(nicht entschlüsselbar)";
+    announceFailure(stored);
+    return DECRYPT_FAILED;
   }
 }
 
-module.exports = { encryptField, decryptField, fieldAad };
+module.exports = {
+  encryptField, decryptField, fieldAad,
+  isDecryptFailure, DECRYPT_FAILED, DECRYPT_FAILED_MESSAGE,
+};

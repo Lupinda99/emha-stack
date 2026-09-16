@@ -11,13 +11,22 @@ const RETENTION = [
 
 // Stundenwerte aus den Rohwerten der letzten zwei Tage (idempotent: ON CONFLICT DO NOTHING).
 // C:-frei-Minimum aus dem JSONB der Laufwerke; fehlt C:, bleibt NULL.
+//
+// Befund 8, zweite Schicht: der harte Cast (d->>'freeGb')::real warf bei jedem Wert, der
+// keine Zahl war, und riss den GANZEN Job mit (diese Anweisung läuft zuerst). Die Daten
+// werden seit Befund 8 schon in agent-api.js normalisiert — hier steht die Absicherung
+// trotzdem, weil in der Tabelle noch Altzeilen von vorher liegen können und weil ein
+// Aufräumjob nicht an einem einzelnen Messwert scheitern darf.
+// jsonb_typeof filtert alles heraus, was keine Zahl bzw. kein Objekt ist; übrig bleibt NULL.
 const AGGREGATE_HOURLY = `
   INSERT INTO rmm_device_metrics_hourly (general_device_id, hour, cpu_avg, mem_avg, disk_c_free_min, samples)
   SELECT general_device_id, date_trunc('hour', collected_at) AS hour,
          avg(cpu_percent), avg(mem_percent),
-         min((SELECT (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100
-                FROM jsonb_array_elements(COALESCE(disks, '[]'::jsonb)) d
-               WHERE upper(d->>'drive') = 'C:' LIMIT 1)),
+         min((SELECT CASE WHEN jsonb_typeof(d->'freeGb') = 'number' AND jsonb_typeof(d->'totalGb') = 'number'
+                          THEN (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100 END
+                FROM jsonb_array_elements(
+                       CASE WHEN jsonb_typeof(disks) = 'array' THEN disks ELSE '[]'::jsonb END) d
+               WHERE jsonb_typeof(d) = 'object' AND upper(d->>'drive') = 'C:' LIMIT 1)),
          count(*)::int
     FROM rmm_device_metrics
    WHERE collected_at < date_trunc('hour', now()) AND collected_at >= now() - interval '2 days'

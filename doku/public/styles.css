@@ -1237,3 +1237,9 @@ tr.is-disabled td { opacity: .55; }
 /* RMM-Uebersicht: Kunden breit, Gruppen schmal */
 .rmm-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
 @media (max-width: 900px) { .rmm-grid { grid-template-columns: 1fr; } }
+
+/* Befund 7: ein Passwort, das sich mit dem hinterlegten Schluessel nicht entschluesseln laesst.
+   Das Feld ist gesperrt und sichtbar kaputt — es soll NICHT wie ein normaler Wert aussehen, den
+   man ueberschreiben oder mitspeichern koennte. */
+.pw-undecryptable { color: var(--danger, #d0413b); border-color: var(--danger, #d0413b); }
+.pw-undecryptable-note { margin: 4px 0 0; font-size: var(--fs-xs, 0.75rem); color: var(--danger, #d0413b); max-width: 62ch; }

@@ -20,3 +20,14 @@ test("offene Vorschläge, wartende Befehle und ungeprüfte Eingänge bleiben", (
   assert.match(r.RETENTION.find((x) => x.table === "rmm_commands").sql, /status IN \('success','failed','expired','cancelled'\)/);
   assert.match(r.RETENTION.find((x) => x.table === "rmm_inventory_uploads").sql, /'reviewed','discarded'/);
 });
+
+// Befund 8: die Verdichtung ist die ERSTE Anweisung des Aufräumjobs und die einzige, die über
+// agentengelieferte Werte rechnet. Ein harter Cast darin legte früher den ganzen Job lahm
+// (disks: [{"drive":"C:","freeGb":"pwn"}] → invalid input syntax for type real).
+test("die Verdichtung castet nie ungeprüft aus dem JSONB der Laufwerke", () => {
+  const sql = r.AGGREGATE_HOURLY;
+  assert.match(sql, /jsonb_typeof\(d->'freeGb'\) = 'number'/);
+  assert.match(sql, /jsonb_typeof\(d->'totalGb'\) = 'number'/);
+  assert.match(sql, /jsonb_typeof\(d\) = 'object'/);
+  assert.match(sql, /jsonb_typeof\(disks\) = 'array'/);
+});

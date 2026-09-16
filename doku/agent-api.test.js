@@ -7,6 +7,42 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("./test-db");
 
+// --- Befund 8: Laufwerke normalisieren -----------------------------------------------------
+//
+// Braucht keine Datenbank und läuft deshalb immer. Der Befund: m.disks landete ungeprüft im
+// JSONB, und der Aufräumjob castet daraus (d->>'freeGb')::real. Ein Agent, der "pwn" schickt,
+// legte damit die gesamte Aufbewahrung dauerhaft lahm — einschließlich aller Löschungen.
+const { normalizeDisks } = require("./agent-api");
+
+test("Laufwerke: Zahlenfelder werden Zahl oder NULL, nie ein Text", () => {
+  const out = normalizeDisks([
+    { drive: "C:", freeGb: "pwn", totalGb: 100 },
+    { drive: "D:", freeGb: 12.5, totalGb: 200 },
+    { drive: "E:", freeGb: "120.5", totalGb: "240" },
+    { drive: "F:", freeGb: NaN, totalGb: Infinity },
+    { drive: { boese: 1 }, freeGb: { $gt: 1 } },
+  ]);
+  assert.deepEqual(out[0], { drive: "C:", freeGb: null, totalGb: 100 });
+  assert.deepEqual(out[1], { drive: "D:", freeGb: 12.5, totalGb: 200 });
+  assert.deepEqual(out[2], { drive: "E:", freeGb: 120.5, totalGb: 240 });
+  assert.deepEqual(out[3], { drive: "F:", freeGb: null, totalGb: null });
+  assert.equal(typeof out[4].drive, "string");
+  assert.equal(out[4].freeGb, null);
+});
+
+test("Laufwerke: alles, was kein Objekt-Array ist, fällt weg; höchstens 16 Einträge", () => {
+  assert.deepEqual(normalizeDisks(null), []);
+  assert.deepEqual(normalizeDisks("C:"), []);
+  assert.deepEqual(normalizeDisks({ drive: "C:" }), []);
+  assert.deepEqual(normalizeDisks(["C:", 1, null, [1, 2]]), []);
+  assert.equal(normalizeDisks(Array.from({ length: 40 }, (_, i) => ({ drive: `D${i}:` }))).length, 16);
+});
+
+test("Laufwerke: der Laufwerksbuchstabe wird gekürzt und bleibt Text", () => {
+  const out = normalizeDisks([{ drive: "X".repeat(500) }]);
+  assert.equal(out[0].drive.length, 20);
+});
+
 if (!enabled) {
   test("agent-api (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
@@ -163,6 +199,81 @@ if (!enabled) {
     const dev = (await db.pool.query(`SELECT ip_adresse, os FROM general_devices WHERE machine_guid = 'GUID-INV'`)).rows[0];
     assert.equal(dev.ip_adresse, "10.0.0.1");   // nichts überschrieben
     assert.equal(dev.os, "");
+  });
+
+  // --- Befund 4: Wiederanmeldung ist eine Übernahme ---------------------------------------
+
+  test("gesperrter Agent wird durch Wiederanmeldung NIE wieder aktiv", async () => {
+    const c = await customer("L");
+    const a = await enroll(c, { machineGuid: "guid-rev", smbiosUuid: "uuid-rev" });
+    await db.pool.query(`UPDATE rmm_agents SET status = 'revoked', revoked_at = now() WHERE id = $1`, [a.agentId]);
+    const r = await json("POST", "/api/agent/v1/enroll", await profile(c), {
+      hostname: "PC-REV", machineGuid: "guid-rev", smbiosUuid: "uuid-rev",
+    });
+    assert.equal(r.status, 403);
+    const row = (await db.pool.query(`SELECT status, credential_hash FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(row.status, "revoked");
+    // Das alte Credential ist unangetastet — und bleibt wegen der Sperre trotzdem ungültig.
+    assert.equal(row.credential_hash, agentApi.sha256(a.credential));
+  });
+
+  test("Wiederanmeldung auf eine lebende Identität tauscht nichts, sondern wartet auf Freigabe", async () => {
+    const c = await customer("M");
+    const a = await enroll(c, { machineGuid: "guid-live", smbiosUuid: "uuid-live" });
+    await db.pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [a.agentId]);
+    const r = await json("POST", "/api/agent/v1/enroll", await profile(c), {
+      hostname: "PC-LIVE-NEU", machineGuid: "guid-live", smbiosUuid: "uuid-live",
+    });
+    assert.equal(r.status, 202);
+    const body = await r.json();
+    assert.equal(body.pendingApproval, true);
+
+    // Der bestehende Agent behält seinen Zugang …
+    const row = (await db.pool.query(`SELECT credential_hash, hostname FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(row.credential_hash, agentApi.sha256(a.credential));
+    assert.notEqual(row.hostname, "PC-LIVE-NEU");
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 200);
+    // … und das neu ausgegebene Credential ist wirkungslos, solange niemand freigegeben hat.
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.credential, {})).status, 401);
+
+    const pend = (await db.pool.query(`SELECT * FROM rmm_agent_reenrollments WHERE agent_id = $1`, [a.agentId])).rows;
+    assert.equal(pend.length, 1);
+    assert.equal(pend[0].status, "pending");
+    assert.equal(pend[0].credential_hash, agentApi.sha256(body.credential));
+  });
+
+  test("ein wiederholt anfragender Collector erzeugt genau eine offene Anfrage", async () => {
+    const c = await customer("N");
+    const a = await enroll(c, { machineGuid: "guid-rep", smbiosUuid: "uuid-rep" });
+    await db.pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [a.agentId]);
+    let last;
+    for (let i = 0; i < 3; i++) {
+      const r = await json("POST", "/api/agent/v1/enroll", await profile(c), {
+        hostname: "PC-REP", machineGuid: "guid-rep", smbiosUuid: "uuid-rep",
+      });
+      assert.equal(r.status, 202);
+      last = await r.json();
+    }
+    const pend = (await db.pool.query(
+      `SELECT credential_hash FROM rmm_agent_reenrollments WHERE agent_id = $1 AND status = 'pending'`, [a.agentId])).rows;
+    assert.equal(pend.length, 1);
+    assert.equal(pend[0].credential_hash, agentApi.sha256(last.credential));
+  });
+
+  test("eine längst stille Identität darf ohne Rückfrage neu registrieren — mit eigenem Verlaufseintrag", async () => {
+    const c = await customer("O");
+    const a = await enroll(c, { machineGuid: "guid-alt", smbiosUuid: "uuid-alt" });
+    await db.pool.query(`UPDATE rmm_agents SET last_seen_at = now() - interval '5 days' WHERE id = $1`, [a.agentId]);
+    audit.length = 0;
+    const r = await json("POST", "/api/agent/v1/enroll", await profile(c), {
+      hostname: "PC-ALT-NEU", machineGuid: "guid-alt", smbiosUuid: "uuid-alt",
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.agentId, a.agentId);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.credential, {})).status, 200);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 401);
+    assert.equal(audit.some((e) => e.action === "credential-rotated"), true);
   });
 
   test("Kunde/Standort kommen nie aus dem Body (155.3)", async () => {

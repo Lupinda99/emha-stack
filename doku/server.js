@@ -7,7 +7,7 @@ const { parseBulkImport } = require("./bulk-import");
 const { Pool } = require("pg");
 const QRCode = require("qrcode");
 const Anthropic = require("@anthropic-ai/sdk");
-const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+const { encryptField, decryptField, fieldAad, isDecryptFailure } = require("./crypto-fields");
 const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./import-scan");
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
@@ -63,8 +63,15 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Migrationen antwortet der Prozess zwar, darf aber keinen Verkehr bekommen — Compose und
 // status.emha.app fragen deshalb hier, nicht bei /healthz.
 let migrationsReady = false;
+// Befund 7d: stimmt der Schluessel nicht, ist der Dienst nicht arbeitsfaehig — jeder Versuch,
+// einen Datensatz mit Passwort zu speichern, wuerde abgewiesen, und jede Anzeige eines
+// Passworts waere Schrott. Das gehoert nach /readyz und nicht nur ins Log: Compose nimmt den
+// Container dann aus dem gesunden Zustand, statt ihn stillschweigend weiterlaufen zu lassen.
+let encryptionReady = true;
+let encryptionProblem = "";
 app.get("/readyz", async (req, res) => {
   if (!migrationsReady) return res.status(503).json({ ready: false, reason: "Migrationen laufen noch" });
+  if (!encryptionReady) return res.status(503).json({ ready: false, reason: `Feldverschlüsselung: ${encryptionProblem}` });
   try {
     await Promise.race([
       pool.query("SELECT 1"),
@@ -113,6 +120,35 @@ app.use((req, res, next) => {
     }
   });
   next();
+});
+
+// --- Nur Secret ist kein Ausweis (Befund 11) -------------------------------------------------
+// Das gemeinsame Geheimnis oben beweist bloß, dass ein Aufruf aus dem eigenen Docker-Netz kommt.
+// Die Nachbardienste go und status besitzen es (go braucht die Kundenliste für seine Auswahl,
+// status die /metrics-Kachel) — damit war bis hierher aus deren Containern heraus JEDE Datenroute
+// von doku ohne Anmeldung und an der gesamten Rechte-Matrix vorbei erreichbar.
+//
+// Eine Anfrage ohne Authentik-Identität darf deshalb nur noch genau das, was die Nachbarn
+// wirklich abrufen. Die Liste ist bewusst eine feste Aufzählung und kein Präfix: /api/customers
+// ist die bloße Kundenliste, /api/customers/18/general-devices ein Unterpfad davon und damit
+// gesperrt.
+//
+// Ausgenommen: /api/agent/v1/* hat seine eigene Authentifizierung (Bearer-Credential je Gerät)
+// und kommt über Caddy absichtlich ohne Identitätsheader an. /healthz und /readyz stehen ohnehin
+// vor der Secret-Sperre und erreichen diese Stelle nie.
+function hasAuthentikIdentity(req) {
+  return !!(
+    headerUtf8(req, "X-Authentik-Username") ||
+    headerUtf8(req, "X-Authentik-Email") ||
+    headerUtf8(req, "X-Authentik-Uid")
+  );
+}
+const IDENTITYLESS_GET_PATHS = new Set(["/metrics", "/api/customers"]);
+app.use((req, res, next) => {
+  if (hasAuthentikIdentity(req)) return next();
+  if (req.path.startsWith("/api/agent/v1/")) return next();
+  if (req.method === "GET" && IDENTITYLESS_GET_PATHS.has(req.path)) return next();
+  return res.status(403).json({ error: "Ohne angemeldete Sitzung nicht erlaubt." });
 });
 
 // Nur für status.emha.app (interner Aufruf ohne Authentik-Identität). Ein angemeldeter Nutzer
@@ -358,8 +394,79 @@ async function runMigrations() {
   }
 }
 
+// Befund 7d: Selbsttest der Feldverschluesselung beim Start.
+//
+// Zwei Stufen, weil sie zwei verschiedene Fehler finden:
+//   1. Hin und zurueck mit dem aktuellen Schluessel — faellt auf, wenn DOKU_ENCRYPTION_KEY fehlt
+//      oder kein brauchbarer Hex-Schluessel ist.
+//   2. Ein paar ECHTE gespeicherte Chiffrate probeweise entschluesseln — nur das findet den Fall,
+//      der Passwoerter kostet: ein an sich gueltiger, aber FALSCHER Schluessel (.env aus einer
+//      alten Sicherung, Rotation ohne Eintrag in DOKU_ENCRYPTION_KEYS_RETIRED).
+//
+// Nicht bereit wird der Dienst nur, wenn KEINE der Stichproben aufgeht — das ist das Muster
+// "falscher Schluessel". Schlaegt nur ein Teil fehl, sind einzelne Datensaetze beschaedigt; dann
+// waere es falsch, den ganzen Dienst lahmzulegen. Entschluesselte Werte werden nur gezaehlt,
+// nie geloggt.
+async function encryptionSelfTest() {
+  try {
+    const probe = "doku-selbsttest";
+    const aad = fieldAad("selftest", "probe", 0);
+    if (decryptField(encryptField(probe, aad), aad) !== probe) {
+      throw new Error("Hin- und Rückweg ergeben nicht denselben Wert");
+    }
+  } catch (err) {
+    encryptionReady = false;
+    encryptionProblem = `Schlüssel unbrauchbar (${err.message})`;
+    console.error("FELDVERSCHLUESSELUNG:", encryptionProblem);
+    return;
+  }
+
+  const probes = [
+    ...RECORD_TYPE_REGISTRY.map((rt) => ({ table: rt.table, field: rt.encryptedField })),
+    { table: "network_overview", field: "domaenen_admin_passwort" },
+    // Auch die verschluesselte Kopie der Enrollment-Token gehoert dazu: sie ist haeufig das
+    // einzige verschluesselte Feld, das in einer jungen Installation ueberhaupt gefuellt ist.
+    { table: "rmm_enrollment_profiles", field: "token_enc" },
+  ];
+  let tried = 0;
+  let failed = 0;
+  try {
+    for (const pr of probes) {
+      // Tabellen- und Spaltenname stammen aus der Registry in dieser Datei, nie aus einer Anfrage.
+      const { rows } = await pool.query(
+        `SELECT customer_id, ${pr.field} AS v FROM ${pr.table} WHERE ${pr.field} <> '' LIMIT 3`
+      );
+      for (const row of rows) {
+        tried++;
+        if (isDecryptFailure(decryptField(row.v, fieldAad(pr.table, pr.field, row.customer_id)))) failed++;
+      }
+    }
+  } catch (err) {
+    // Eine Abfrage, die hier scheitert, ist ein Datenbankproblem und keins des Schluessels —
+    // den Start davon abhaengig zu machen waere die schlechtere Wette.
+    console.error("Selbsttest der Feldverschlüsselung konnte nicht laufen:", err.message);
+    return;
+  }
+
+  // Zwei unabhaengige Werte, die beide nicht aufgehen, sind der falsche Schluessel — ein einzelner
+  // kaputter Wert ist ein kaputter Wert. Deshalb zwei und nicht einer: eine junge Installation hat
+  // oft nur ein einziges verschluesseltes Feld, und daran soll der ganze Dienst nicht haengen.
+  if (tried >= 2 && failed === tried) {
+    encryptionReady = false;
+    encryptionProblem = `keiner von ${tried} gespeicherten Werten ließ sich entschlüsseln — sehr wahrscheinlich der falsche DOKU_ENCRYPTION_KEY`;
+    console.error("FELDVERSCHLUESSELUNG:", encryptionProblem);
+  } else if (failed > 0) {
+    console.error(
+      `FELDVERSCHLUESSELUNG: ${failed} von ${tried} Stichproben nicht entschlüsselbar. Der Schlüssel als solcher passt — betroffen sind einzelne Datensätze.`
+    );
+  } else {
+    console.log(`Selbsttest Feldverschlüsselung: in Ordnung (${tried} Stichproben).`);
+  }
+}
+
 async function initDb() {
   await runMigrations();
+  await encryptionSelfTest();
   migrationsReady = true;
 }
 
@@ -911,6 +1018,19 @@ app.get("/api/devices/:id/label", async (req, res) => {
   res.json({ title: d.name, subtitle: `${d.customer_name} · ${d.rack_name}`, qr });
 });
 
+// Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
+// je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
+// damit eine der zehn Poolverbindungen stundenlang belegt und Millionen Zeilen erzeugt.
+// Die Zahlen sind dieselben, die der Assistenten-Validator fuer dasselbe Feld laengst benutzt —
+// 512 Ports sind mehr als jeder reale Patchpanel-/Switch-Stapel in einem Schrank-Geraet hat.
+const MAX_PORT_COUNT = 512;
+const MAX_SFP_PORT_COUNT = 64;
+function portCountError(portCount, sfpPortCount) {
+  if (portCount < 0 || portCount > MAX_PORT_COUNT) return `Portanzahl muss zwischen 0 und ${MAX_PORT_COUNT} liegen.`;
+  if (sfpPortCount < 0 || sfpPortCount > MAX_SFP_PORT_COUNT) return `SFP-Portanzahl muss zwischen 0 und ${MAX_SFP_PORT_COUNT} liegen.`;
+  return "";
+}
+
 // --- Device templates ---
 
 app.get("/api/device-templates", async (req, res) => {
@@ -926,6 +1046,10 @@ app.post("/api/device-templates", async (req, res) => {
   const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
   if (!name) return res.status(400).json({ error: "Name fehlt" });
   if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
+  // Eine Vorlage ist der Bauplan fuer spaetere Geraete — dieselbe Grenze wie dort, sonst waere
+  // sie ueber den Umweg Vorlage umgehbar.
+  const tplPortError = portCountError(portCount, sfpPortCount);
+  if (tplPortError) return res.status(400).json({ error: tplPortError });
   const { rows } = await pool.query(
     `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
     [name, type, heightU, portCount, sfpPortCount, !!req.body.poe]
@@ -975,6 +1099,8 @@ app.post("/api/racks/:id/devices", async (req, res) => {
   if (!name) return res.status(400).json({ error: "Name fehlt" });
   if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
   if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+  const portError = portCountError(portCount, sfpPortCount);
+  if (portError) return res.status(400).json({ error: portError });
   if (positionU + heightU - 1 > rackHeight) {
     return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
   }
@@ -991,14 +1117,21 @@ app.post("/api/racks/:id/devices", async (req, res) => {
       [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource]
     );
     const device = deviceRes.rows[0];
-    for (let n = 1; n <= portCount; n++) {
-      await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, 'rj45')`, [device.id, n]);
+    // Ein INSERT statt einem je Port: bei 48 Ports war die Schleife 48 Roundtrips in einer
+    // offenen Transaktion, und genau diese Schleife machte eine grosse Zahl so teuer.
+    if (portCount > 0) {
+      await client.query(
+        `INSERT INTO ports (device_id, port_number, kind)
+         SELECT $1, n, 'rj45' FROM generate_series(1, $2) AS n`,
+        [device.id, portCount]
+      );
     }
-    for (let n = 1; n <= sfpPortCount; n++) {
-      await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, 'sfp')`, [
-        device.id,
-        portCount + n,
-      ]);
+    if (sfpPortCount > 0) {
+      await client.query(
+        `INSERT INTO ports (device_id, port_number, kind)
+         SELECT $1, $2 + n, 'sfp' FROM generate_series(1, $3) AS n`,
+        [device.id, portCount, sfpPortCount]
+      );
     }
     await client.query("COMMIT");
     await logAudit(pool, {
@@ -2404,6 +2537,12 @@ app.get("/api/general-devices/:id/suggestions", async (req, res) => {
 });
 
 app.post("/api/suggestions/:id/decide", async (req, res) => {
+  // Befund 6: hier wird ein vom Agenten gemeldeter Wert in die Dokumentation übernommen — und
+  // mit "accept_always" sogar ein stehender Kanal eröffnet, durch den künftig eine Maschine
+  // unbeaufsichtigt in general_devices schreibt. Das ist genau dieselbe Vertrauensentscheidung
+  // wie bei /api/agents/:id/link ("die Daten dieses Agenten gehören an dieses Gerät"), also
+  // dasselbe Recht statt eines neuen.
+  if (!requirePermission(req, res, "rmm.agent.link")) return;
   // Die globale Schreibsperre oben fängt doku-readonly bereits ab; hier nur noch die Sachprüfung.
   const decision = String(req.body?.decision || "");
   if (!["accept", "ignore", "accept_always"].includes(decision)) {
@@ -2545,6 +2684,10 @@ app.get("/api/agent/download/:kind", async (req, res) => {
 // Ausstellung und jeder Widerruf auditiert.
 
 app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
+  // Befund 1: die Liste selbst enthält keinen Token, aber sehr wohl, welche Zugänge es gibt,
+  // wie oft sie benutzt wurden und wie sie heißen. Mindestens rmm.view — die Dateien darunter
+  // (msi/package/script) verlangen das deutlich schwerere rmm.enrollment.manage.
+  if (!requirePermission(req, res, "rmm.view")) return;
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
             p.last_used_at, p.revoked_at, p.created_by, p.created_at,
@@ -2653,8 +2796,118 @@ app.get("/api/customers/:id/agents", async (req, res) => {
       ORDER BY (a.general_device_id IS NULL) DESC, lower(a.hostname)`,
     [req.params.id]
   );
-  for (const r of rows) r.version_status = commandState.versionStatus(r.agent_version, matrix);
+  // Befund 5: machine_guid/smbios_uuid/serial SIND die Geräteidentität. Wer sie kennt, kann sich
+  // mit einem Enrollment-Token als genau dieses Gerät ausgeben (Befund 4) — sie an jeden
+  // Angemeldeten auszuliefern war die halbe Miete für eine Übernahme. Sie bleiben deshalb denen
+  // vorbehalten, die Agenten ohnehin Geräten zuordnen dürfen (rmm.agent.link, Admins inklusive).
+  // Die Oberfläche zeigt diese drei Felder in der Agentenliste nirgends an — sie funktioniert
+  // ohne sie unverändert weiter.
+  const maySeeIdentity = hasPermission(req, "rmm.agent.link");
+  for (const r of rows) {
+    r.version_status = commandState.versionStatus(r.agent_version, matrix);
+    if (!maySeeIdentity) {
+      delete r.machine_guid;
+      delete r.smbios_uuid;
+      delete r.serial;
+    }
+  }
   res.json({ items: rows, matrix });
+});
+
+// --- Wartende Wiederanmeldungen (Befund 4) ---------------------------------------------------
+//
+// Meldet sich eine Hardware-Identität erneut an, die gerade noch produktiv ist, tauscht die
+// Agent-API das Credential NICHT mehr still aus, sondern legt die Anmeldung als "wartet auf
+// Freigabe" ab (siehe agent-api.js und Migration 013). Hier wird sie sichtbar und entschieden.
+//
+// Ein Rechnertausch mit gleicher Hardware-Identität kommt vor — er soll also möglich bleiben,
+// nur nicht unbemerkt passieren. Deshalb eine Freigabe und keine Ablehnung als Standard.
+app.get("/api/customers/:id/agent-reenrollments", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return;
+  const { rows } = await pool.query(
+    `SELECT r.id, r.agent_id, r.hostname, r.os, r.device_type, r.ip_address, r.agent_version,
+            r.requested_at, r.source_ip,
+            a.hostname AS current_hostname, a.status AS agent_status, a.last_seen_at,
+            a.general_device_id, COALESCE(g.name, '') AS device_name,
+            COALESCE(l.name, '') AS location_name
+       FROM rmm_agent_reenrollments r
+       JOIN rmm_agents a ON a.id = r.agent_id
+       LEFT JOIN general_devices g ON g.id = a.general_device_id
+       LEFT JOIN locations l ON l.id = a.location_id
+      WHERE r.customer_id = $1 AND r.status = 'pending'
+      ORDER BY r.requested_at DESC`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+app.post("/api/agent-reenrollments/:id/decide", async (req, res) => {
+  // Dasselbe Recht wie /api/agents/:id/link: hier wird entschieden, welcher Rechner künftig als
+  // dieser Agent gilt — die weitreichendere Fassung derselben Zuordnungsfrage.
+  if (!requirePermission(req, res, "rmm.agent.link")) return;
+  const decision = req.body?.decision === "approve" ? "approve" : req.body?.decision === "reject" ? "reject" : "";
+  if (!decision) return res.status(400).json({ error: "Ungültige Entscheidung." });
+
+  const reqRes = await pool.query(
+    `SELECT * FROM rmm_agent_reenrollments WHERE id = $1 AND status = 'pending'`,
+    [req.params.id]
+  );
+  const rr = reqRes.rows[0];
+  if (!rr) return res.status(404).json({ error: "Anfrage nicht gefunden oder bereits entschieden." });
+  const actor = currentUser(req);
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (decision === "approve") {
+      // Das bereits erzeugte Credential wandert jetzt — und erst jetzt — auf den Agenten. Der
+      // anfragende Rechner hält es seit seiner Anmeldung und arbeitet ab hier von selbst weiter.
+      //
+      // Eine Quarantäne bleibt dabei bestehen: freigegeben wird die Wiederanmeldung, nicht das
+      // Gerät. Sonst wäre dieser Knopf ein zweiter, unbeschrifteter Weg aus der Quarantäne.
+      await client.query(
+        `UPDATE rmm_agents
+            SET credential_hash = $2, hostname = $3, machine_guid = $4, smbios_uuid = $5, serial = $6,
+                agent_version = $7, os = $8, device_type = $9, ip_address = $10, mac_address = $11,
+                profile_id = COALESCE($12, profile_id), location_id = COALESCE(location_id, $13),
+                enrolled_at = now(),
+                status = CASE WHEN status = 'quarantined' THEN 'quarantined' ELSE 'active' END
+          WHERE id = $1`,
+        [rr.agent_id, rr.credential_hash, rr.hostname, rr.machine_guid, rr.smbios_uuid, rr.serial,
+         rr.agent_version, rr.os, rr.device_type, rr.ip_address, rr.mac_address,
+         rr.profile_id, rr.location_id]
+      );
+      if (rr.profile_id) {
+        await client.query(
+          `UPDATE rmm_enrollment_profiles SET use_count = use_count + 1, last_used_at = now() WHERE id = $1`,
+          [rr.profile_id]
+        );
+      }
+    }
+    await client.query(
+      `UPDATE rmm_agent_reenrollments SET status = $2, decided_at = now(), decided_by = $3 WHERE id = $1`,
+      [rr.id, decision === "approve" ? "approved" : "rejected", actor]
+    );
+    await logAudit(client, {
+      customerId: rr.customer_id,
+      entityType: "rmm_agents",
+      entityName: rr.hostname,
+      action: decision === "approve" ? "credential-rotated" : "reenroll-rejected",
+      agentId: rr.agent_id,
+      result: decision === "approve" ? "ok" : "denied",
+      detail: decision === "approve"
+        ? `Wiederanmeldung freigegeben — der Agent arbeitet ab jetzt mit dem neuen Credential (Herkunft ${rr.source_ip || "unbekannt"})`
+        : `Wiederanmeldung abgelehnt — das bestehende Credential bleibt gültig (Herkunft ${rr.source_ip || "unbekannt"})`,
+      actor,
+    });
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  res.status(204).end();
 });
 
 // Einen meldenden Agenten einem dokumentierten Gerät zuordnen. Das ist die Handlung, die den Fall
@@ -2717,8 +2970,11 @@ app.post("/api/agents/:id/link", async (req, res) => {
 // gehabt durch die Prüfstrecke geht. Passwörter, Standort-Freitext und Tags bleiben leer: das
 // sind Angaben, die ein Mensch setzt (Kap. 54).
 app.post("/api/agents/:id/create-device", async (req, res) => {
-  const perms = getPermissions(req);
-  if (!perms.canWrite) return res.status(403).json({ error: "Keine Schreibrechte." });
+  // Befund 6: diese Route setzt am Ende dasselbe rmm_agents.general_device_id wie die
+  // Schwesterroute /link — sie entscheidet also genauso darüber, an welches dokumentierte
+  // Gerät die Messwerte eines Agenten gehen. Sie hing bisher nur an der globalen
+  // Schreibsperre und war damit der offene Seiteneingang zu einem geprüften Recht.
+  if (!requirePermission(req, res, "rmm.agent.link")) return;
 
   const agentRes = await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id]);
   if (agentRes.rows.length === 0) return res.status(404).json({ error: "Agent nicht gefunden" });
@@ -3041,6 +3297,11 @@ app.post("/api/customers/:id/inventory-uploads/:uploadId/preview", async (req, r
 });
 
 app.post("/api/inventory-uploads/:id/status", async (req, res) => {
+  // Befund 6, geprüft und bewusst NICHT verschärft: diese Route übernimmt nichts in die
+  // Dokumentation. Sie hakt einen Eingang im Korb ab (geprüft/verworfen) — das eigentliche
+  // Übernehmen läuft über die Import-Commit-Routen, die ihre eigenen Prüfungen haben. Ein
+  // zusätzliches RMM-Recht würde hier nur den Arbeitsablauf eines normalen Doku-Schreibers
+  // blockieren, ohne Daten zu schützen. Die globale Schreibsperre reicht.
   const status = req.body?.status === "discarded" ? "discarded" : "reviewed";
   const { rows } = await pool.query(
     `UPDATE rmm_inventory_uploads SET status = $1, reviewed_at = now(), reviewed_by = $2
@@ -3133,7 +3394,26 @@ function buildTokenizedMsi(token) {
 
 // Holt den gültigen Token dieses Standorts oder legt einen an. Genau ein aktiver Token je
 // Standort: mehrere brächten nichts und machten die Widerrufsliste unübersichtlich.
-async function tokenForLocation(customerId, locationId, actor, isAdmin) {
+// Ablauf für beiläufig angelegte Zugänge (Befund 3). Ein Standort-Token wird beim Download
+// erzeugt und danach jahrelang weiterverwendet; ohne Ablauf bleibt es unbefristet gültig, und ein
+// einmal aus einem Installationspaket abgeflossener Token bleibt es ebenso. 30 Tage reichen für
+// jeden realen Rollout — läuft er länger, legt der nächste Download automatisch einen neuen an.
+const AUTO_TOKEN_DAYS = 30;
+
+async function tokenForLocation(customerId, locationId, actor, mayManage) {
+  // Befund 2: die Rechteprüfung stand früher NACH dem Frühausstieg für bereits vorhandene
+  // Profile — sie griff also nur beim allerersten Aufruf je Standort und danach nie wieder.
+  // Sie gehört vor beide Zweige: einen bestehenden Token auszulesen ist genauso eine
+  // Rechtevergabe wie einen neuen auszustellen.
+  //
+  // Geprüft wird das Recht rmm.enrollment.manage und nicht mehr die Gruppe "admins" allein:
+  // sonst käme ein rmm-admin, der über alle Geschwisterrouten Token ausstellen und widerrufen
+  // darf, ausgerechnet hier nicht durch.
+  if (!mayManage) {
+    const err = new Error("Für Agent-Zugänge fehlt das Recht.");
+    err.status = 403;
+    throw err;
+  }
   const { rows } = await pool.query(
     `SELECT * FROM rmm_enrollment_profiles
       WHERE customer_id = $1
@@ -3148,31 +3428,39 @@ async function tokenForLocation(customerId, locationId, actor, isAdmin) {
     return decryptField(rows[0].token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", customerId));
   }
 
-  // Einen Token auszustellen ist eine Rechtevergabe — deshalb bleibt das den Admins vorbehalten,
-  // auch wenn es hier beiläufig im Download passiert.
-  if (!isAdmin) {
-    const err = new Error("Für diesen Standort gibt es noch keinen Agent-Zugang. Ein Admin muss ihn einmal anlegen.");
-    err.status = 403;
-    throw err;
-  }
-
   const token = agentApi.newToken();
   const name = locationId ? "Standort" : "Kundenweit";
+  // max_uses bleibt offen: wie viele Rechner an einem Standort stehen, weiß der Server nicht, und
+  // eine geratene Obergrenze würde mitten in einem Rollout stillschweigend das nächste Gerät
+  // abweisen — ein Fehler, der wie ein Netzwerkproblem aussieht. Die Begrenzung übernimmt hier
+  // der Ablauf; wer eine Zählgrenze braucht, stellt den Token über das Formular aus.
+  const expiresAt = new Date(Date.now() + AUTO_TOKEN_DAYS * 86400000);
   await pool.query(
     `INSERT INTO rmm_enrollment_profiles
-       (customer_id, location_id, name, token_hash, token_enc, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6)`,
+       (customer_id, location_id, name, token_hash, token_enc, expires_at, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
     [
       customerId, locationId, name,
       agentApi.sha256(token),
       encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
-      actor,
+      expiresAt, actor,
     ]
   );
+  await logAudit(pool, {
+    customerId,
+    entityType: "rmm_enrollment_profiles",
+    entityName: name,
+    action: "created",
+    detail: `Enrollment-Token beim Download angelegt, gültig bis ${expiresAt.toISOString().slice(0, 10)}`,
+    actor,
+  });
   return token;
 }
 
 async function serveAgentMsi(req, res, { customerId, locationId }) {
+  // Befund 1: diese Datei trägt den Token im Klartext in sich. Sie auszuliefern ist dieselbe
+  // Handlung wie den Token auszustellen — also dasselbe Recht.
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const custRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
   if (custRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const customerName = custRes.rows[0].name;
@@ -3188,7 +3476,7 @@ async function serveAgentMsi(req, res, { customerId, locationId }) {
 
   let buf;
   try {
-    const token = await tokenForLocation(customerId, locationId, currentUser(req), isAdminReq(req));
+    const token = await tokenForLocation(customerId, locationId, currentUser(req), hasPermission(req, "rmm.enrollment.manage"));
     buf = buildTokenizedMsi(token);
   } catch (err) {
     console.error("Agent-MSI:", err.message);
@@ -3225,6 +3513,7 @@ app.get("/api/customers/:id/agent-msi", async (req, res) =>
 // Dieselbe Datei ueber einen bestimmten Token — fuer den Fall, dass jemand mehrere Zugaenge je
 // Standort fuehren will (etwa einen befristeten fuer eine einmalige Aktion).
 app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
        FROM rmm_enrollment_profiles p
@@ -3248,6 +3537,18 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
     return res.status(500).json({ error: err.message });
   }
 
+  // Als einzige der drei Download-Routen schrieb diese bisher keinen Verlaufseintrag — eine
+  // herausgegebene Installationsdatei mit eingesetztem Token war damit nirgends nachvollziehbar.
+  await logAudit(pool, {
+    customerId: p.customer_id,
+    customerName: p.customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: p.name,
+    action: "msi_downloaded",
+    detail: `Installationsdatei heruntergeladen (${[p.customer_name, p.location_name].filter(Boolean).join(" – ")})`,
+    actor: currentUser(req),
+  });
+
   const name = `EMHA-Collector-${slugForFile(p.customer_name)}${p.location_name ? "-" + slugForFile(p.location_name) : ""}.msi`;
   res.setHeader("Content-Type", "application/x-msi");
   res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
@@ -3256,6 +3557,7 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
 });
 
 app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
        FROM rmm_enrollment_profiles p
@@ -3338,6 +3640,7 @@ function packageReadme({ label, base }) {
 }
 
 app.get("/api/enrollment-profiles/:id/script", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
        FROM rmm_enrollment_profiles p
@@ -5741,8 +6044,13 @@ app.use((err, req, res, next) => {
       detail: String(err && err.name || "Error").slice(0, 80), actor: currentUser(req), result: "error" })
       .catch((e) => console.error("audit:", e.message));
   }
+  // err.expose heisst: diese Meldung ist bewusst fuer den Aufrufer geschrieben (heute der
+  // Sentinel-Schutz der Feldverschluesselung, Befund 7b). Ohne das wuerde sie hier zu
+  // "Ungueltige Anfrage." verflacht — und der Nutzer bekaeme ausgerechnet fuer den Fall
+  // "dein Schluessel stimmt nicht" keinen brauchbaren Hinweis.
+  const exposed = err && err.expose && typeof err.message === "string" ? err.message : "";
   res.status(status).json({
-    error: status === 500 ? `Ein interner Fehler ist aufgetreten (Kennung ${requestId}).` : "Ungültige Anfrage.",
+    error: status === 500 ? `Ein interner Fehler ist aufgetreten (Kennung ${requestId}).` : exposed || "Ungültige Anfrage.",
     requestId,
   });
 });

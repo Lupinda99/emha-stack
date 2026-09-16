@@ -201,7 +201,31 @@ function generatePassword(length = 20) {
 // Same idea for an *editable* password field: a real <input type="password"> (masked by the
 // browser itself, so even a screenshot/recording tool can't grab it) with an eye button that
 // flips it to type="text" to check what was typed, and a copy button that never unmasks it.
+// Befund 7: ein Wert, den der Server nicht entschlüsseln konnte, kommt mit U+FFFD markiert
+// zurück (siehe crypto-fields.js). Er darf NICHT als gewöhnlicher Wert in ein Eingabefeld:
+// vorher stand dort der Satz "(nicht entschlüsselbar)", und der nächste Klick auf Speichern
+// verschlüsselte genau diesen Satz als neues Passwort — das echte war damit endgültig weg.
+//
+// Das Feld wird deshalb gesperrt und benannt. Abgeschickt wird der Platzhalter trotzdem, und
+// der Server lehnt den ganzen Datensatz mit 409 ab: solange der Schlüssel nicht stimmt, soll
+// hier nichts gespeichert werden können — genau das bewahrt den gespeicherten Wert.
+const DECRYPT_FAILED_MARK = "\uFFFD";
+function isDecryptFailure(v) {
+  return typeof v === "string" && v.includes(DECRYPT_FAILED_MARK);
+}
+
 function passwordInputHtml(id, name, value) {
+  if (isDecryptFailure(value)) {
+    return `<div class="input-with-actions">
+      <input id="${id}" name="${name}" type="text" class="mono pw-undecryptable" readonly
+             aria-invalid="true" aria-describedby="${id}-undecryptable" value="${escapeHtml(value)}">
+    </div>
+    <p id="${id}-undecryptable" class="pw-undecryptable-note">
+      Nicht entschlüsselbar — der hinterlegte Schlüssel passt nicht zu diesem Wert.
+      Dieser Datensatz lässt sich nicht speichern, solange das so ist; das gespeicherte
+      Passwort bleibt dadurch unangetastet.
+    </p>`;
+  }
   return `<div class="input-with-actions">
     <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value="${escapeHtml(
     value || ""
@@ -5835,6 +5859,10 @@ const SUGGESTION_FIELD_LABELS = {
 function suggestionsPanelHtml(suggestions) {
   if (!suggestions || suggestions.length === 0) return "";
   const n = suggestions.length;
+  // Befund 6: Übernehmen schreibt einen agentengelieferten Wert in die Dokumentation und
+  // verlangt seither rmm.agent.link. Ohne das Recht bleibt die Liste sichtbar (sehen darf sie
+  // jeder), aber ohne Knöpfe — entscheiden tut ohnehin der Server.
+  const mayDecide = can("rmm.agent.link");
   return `
     <section class="dash-card sugg-panel" aria-labelledby="sugg-title">
       <header class="dash-card-head">
@@ -5851,12 +5879,12 @@ function suggestionsPanelHtml(suggestions) {
                 <span class="sugg-arrow" aria-hidden="true">→</span>
                 <span class="sugg-new">${escapeHtml(s.kind === "append" && s.documented_value ? `${s.documented_value} · ${s.detected_value}` : s.detected_value)}</span>
               </div>
-              <div class="cluster sugg-actions">
+              ${mayDecide ? `<div class="cluster sugg-actions">
                 <button type="button" class="btn btn-sm btn-primary" data-decide="accept">Übernehmen</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-decide="ignore">Ignorieren</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-decide="accept_always"
                         title="Dieses Feld künftig ohne Rückfrage vom Agenten übernehmen">Künftig automatisch</button>
-              </div>
+              </div>` : `<div class="muted" style="font-size:var(--fs-xs);">Zum Übernehmen fehlt das Recht.</div>`}
             </li>`
           )
           .join("")}
@@ -6237,17 +6265,19 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
 
 async function renderAgentsView(customerId) {
   view.innerHTML = loadingHtml("Lädt Agenten...");
-  const [{ customer }, agentsRes, uploadsRes, devicesRes] = await Promise.all([
+  const [{ customer }, agentsRes, uploadsRes, devicesRes, reenrollRes] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/agents`),
     api(`/api/customers/${customerId}/inventory-uploads`),
     api(`/api/customers/${customerId}/devices-overview`),
+    api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })),
   ]);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Agenten");
 
   const agents = agentsRes.items;
   const uploads = uploadsRes.items;
   const devices = devicesRes.items;
+  const reenrollments = reenrollRes.items || [];
   const unlinked = agents.filter((a) => !a.general_device_id && a.status !== "revoked");
 
   view.innerHTML = `
@@ -6265,6 +6295,8 @@ async function renderAgentsView(customerId) {
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
       </div>
     </div>
+
+    ${reenrollmentsSectionHtml(reenrollments)}
 
     ${
       unlinked.length > 0
@@ -6704,6 +6736,55 @@ async function renderCustomerAlerts(customerId) {
   wireAlertActions(view, () => renderCustomerAlerts(customerId));
 }
 
+// Befund 4: eine Wiederanmeldung auf eine Identität, die gerade noch produktiv ist, tauscht das
+// Credential nicht mehr still aus, sondern landet hier. Das ist der Rechnertausch mit gleicher
+// Hardware-Identität — er soll möglich bleiben, aber nicht unbemerkt passieren. Ganz oben und
+// in Warnfarbe, weil die Alternative wäre, dass jemand sich gerade als ein fremdes Gerät ausgibt.
+function reenrollmentsSectionHtml(items) {
+  if (!items || items.length === 0) return "";
+  const mayDecide = can("rmm.agent.link");
+  return `<section class="dash-card" style="border-left:3px solid var(--danger, #d0413b);">
+    <header class="dash-card-head">
+      <h2>${items.length} ${items.length === 1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe</h2>
+    </header>
+    <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+      Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet.
+      Das ist der normale Fall nach einem Neuaufsetzen oder Hardwaretausch — solange bis jemand
+      freigibt, behält aber der bisherige Agent seinen Zugang. Geben Sie nur frei, wenn Sie
+      wissen, dass dieser Rechner neu aufgesetzt oder ersetzt wurde.
+    </p>
+    <ul class="rel-list">
+      ${items
+        .map((r) => {
+          const seen = r.last_seen_at
+            ? `bisheriger Agent zuletzt ${relativeTimeDe(Date.now() - new Date(r.last_seen_at).getTime())}`
+            : "bisheriger Agent hat sich nie gemeldet";
+          const facts = [r.device_name || "ohne Gerät", r.location_name, r.ip_address, r.agent_version]
+            .map((x) => String(x || "").trim())
+            .filter(Boolean);
+          return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+            <strong>${escapeHtml(r.hostname)}</strong>
+            <span class="muted" style="font-size:var(--fs-xs);">
+              ${escapeHtml(facts.join(" · "))} · ${escapeHtml(seen)} · Anfrage von ${escapeHtml(r.source_ip || "unbekannt")}
+              am ${new Date(r.requested_at).toLocaleString("de-DE")}
+            </span>
+            ${
+              mayDecide
+                ? `<span style="margin-left:auto; display:flex; gap:6px;">
+                     <button type="button" class="btn btn-primary btn-sm reenroll-approve-btn"
+                             data-id="${r.id}" data-name="${escapeHtml(r.hostname)}">Freigeben</button>
+                     <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn"
+                             data-id="${r.id}" data-name="${escapeHtml(r.hostname)}">Ablehnen</button>
+                   </span>`
+                : `<span class="muted" style="margin-left:auto; font-size:var(--fs-xs);">Zum Entscheiden fehlt das Recht.</span>`
+            }
+          </li>`;
+        })
+        .join("")}
+    </ul>
+  </section>`;
+}
+
 function unlinkedAgentRowHtml(agent, devices) {
   // Vorschlagsreihenfolge: das Geraet mit dem aehnlichsten Namen ganz oben, weil das in der
   // Praxis fast immer das richtige ist.
@@ -6728,6 +6809,7 @@ function unlinkedAgentRowHtml(agent, devices) {
       ${facts.length ? `<span class="muted">${escapeHtml(facts.join(" · "))}</span>` : ""}
     </div>
     <div class="unlinked-actions">
+      ${!can("rmm.agent.link") ? `<span class="muted" style="font-size:var(--fs-xs);">Zum Zuordnen fehlt das Recht.</span>` : `
       <select class="agent-link-select" data-agent-id="${agent.id}" aria-label="Gerät für ${escapeHtml(agent.hostname)}">
         <option value="">Vorhandenem Gerät zuordnen …</option>
         ${sorted
@@ -6742,7 +6824,7 @@ function unlinkedAgentRowHtml(agent, devices) {
       <button type="button" class="btn btn-ghost btn-sm agent-link-btn" data-agent-id="${agent.id}">Zuordnen</button>
       <span class="unlinked-or">oder</span>
       <button type="button" class="btn btn-primary btn-sm agent-create-btn"
-              data-agent-id="${agent.id}" data-name="${escapeHtml(agent.hostname)}">Als neues Gerät anlegen</button>
+              data-agent-id="${agent.id}" data-name="${escapeHtml(agent.hostname)}">Als neues Gerät anlegen</button>`}
     </div>
   </li>`;
 }
@@ -6865,6 +6947,31 @@ function uploadRowHtml(customerId, upload) {
 
 function wireAgentsView(customerId) {
   const reload = () => renderAgentsView(customerId);
+
+  const decideReenroll = (btn, decision, question) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(question(btn.dataset.name))) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/agent-reenrollments/${btn.dataset.id}/decide`, {
+          method: "POST",
+          body: JSON.stringify({ decision }),
+        });
+        await reload();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message || "Entscheidung fehlgeschlagen");
+      }
+    });
+  };
+  view.querySelectorAll(".reenroll-approve-btn").forEach((btn) =>
+    decideReenroll(btn, "approve", (n) =>
+      `Neuanmeldung von „${n}“ freigeben?\n\nDer bisherige Zugang dieses Agenten wird damit ungültig; der neu angemeldete Rechner übernimmt ihn.`)
+  );
+  view.querySelectorAll(".reenroll-reject-btn").forEach((btn) =>
+    decideReenroll(btn, "reject", (n) =>
+      `Neuanmeldung von „${n}“ ablehnen?\n\nDer bisherige Agent behält seinen Zugang. Der anfragende Rechner bekommt keinen.`)
+  );
 
   view.querySelectorAll(".agent-link-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -7187,7 +7294,11 @@ function enrollTokenListHtml(tokens) {
       const uses = t.max_uses ? `${t.use_count} / ${t.max_uses}` : `${t.use_count}`;
       const note = t.revoked_at ? "widerrufen" : expired ? "abgelaufen" : t.expires_at
         ? `bis ${new Date(t.expires_at).toLocaleDateString("de-DE")}`
-        : "unbegrenzt";
+        : "ohne Ablauf";
+      // Befund 3: "unbegrenzt" stand bisher unauffällig zwischen den übrigen Angaben. Ein Token
+      // ohne Ablauf ist aber genau das, was man sehen soll — neu angelegte bekommen seither
+      // automatisch 30 Tage, die alten nicht. Deshalb als Warnabzeichen und nicht als Fließtext.
+      const noExpiry = !t.revoked_at && !expired && !t.expires_at;
       // Der Standort steht nur da, wenn er etwas hinzufuegt. Ein Token wird meist nach seinem
       // Standort benannt — dann stand "Laichingen Laichingen" nebeneinander und las sich wie ein
       // Fehler statt wie zwei Angaben.
@@ -7195,6 +7306,7 @@ function enrollTokenListHtml(tokens) {
       return `<li class="token-row${dead ? " is-dead" : ""}">
         <span class="token-name">${escapeHtml(t.name)}</span>
         ${place ? `<span class="badge">${escapeHtml(place)}</span>` : ""}
+        ${noExpiry ? `<span class="ver-badge -warn" title="Dieser Zugang läuft nie ab">ohne Ablauf</span>` : ""}
         ${
           dead
             ? ""

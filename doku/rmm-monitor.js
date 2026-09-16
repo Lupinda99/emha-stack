@@ -128,12 +128,29 @@ async function runChecks(pool, { logAudit } = {}) {
   });
 }
 
+// Befund 8, dritte Schicht: jede Anweisung einzeln gekapselt.
+//
+// Vorher riss die erste scheiternde Anweisung den ganzen Job mit — und die erste ist die
+// Verdichtung, die als einzige über agentengelieferte Werte rechnet. Ein Agent konnte damit
+// alle sechs Löschanweisungen UND das endgültige Löschen gekündigter Kunden dauerhaft
+// verhindern. Aufräumen ist eine Folge unabhängiger Schritte; ein kaputter Schritt darf die
+// übrigen nicht mitnehmen. Der Fehler wird gemeldet, nicht verschluckt: er steht im Log und
+// in der Ergebniszeile.
 async function runRetention(pool) {
   return withLock(pool, LOCK_RETENTION, async (client) => {
     const out = [];
     for (const st of retention.statements()) {
-      const { rowCount } = await client.query(st.sql);
-      out.push(`${st.table} ${rowCount}`);
+      try {
+        const { rowCount } = await client.query(st.sql);
+        out.push(`${st.table} ${rowCount}`);
+      } catch (err) {
+        // Eine abgebrochene Anweisung lässt die Verbindung in einem Fehlerzustand zurück;
+        // ohne ROLLBACK würde jede weitere Anweisung darauf nur noch "current transaction
+        // is aborted" liefern.
+        await client.query("ROLLBACK").catch(() => {});
+        console.error(`Aufräumen: ${st.table} fehlgeschlagen:`, err.message);
+        out.push(`${st.table} FEHLER`);
+      }
     }
     return out;
   });

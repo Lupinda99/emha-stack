@@ -35,6 +35,21 @@ const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
 // die Datenbank nicht vollschreiben kann.
 const RATE_LIMIT_PER_MINUTE = 30;
 
+// Befund 10: der Zähler für /enroll hängt am Tokenhash — jeder GERATENE Token bekommt damit
+// seinen eigenen Eimer und wird nie begrenzt. Der Pfad ist ohne SSO aus dem Internet
+// erreichbar und Caddy hat kein Rate-Limit davor. Ein zweiter, herkunftsbasierter Eimer
+// schliesst das, ohne den Grund für den Tokeneimer aufzugeben: hinter einem Kunden-NAT
+// kommen alle Geräte eines Standorts von derselben Adresse, deshalb ist diese Grenze
+// grossügig — sie soll ein Durchprobieren stoppen, nicht einen Rollout.
+const ENROLL_LIMIT_PER_SOURCE_PER_MINUTE = 120;
+
+// Befund 4: ab wann eine Identität als "lebt gerade" gilt und eine Wiederanmeldung darauf
+// bestaetigt werden muss. 24 Stunden sind der Kompromiss: ein Rechner, der seit gestern nichts
+// mehr gemeldet hat, ist neu aufgesetzt oder abgebaut worden — dann soll eine Neuinstallation
+// ohne Rückfrage durchlaufen. Ein Rechner, der vor zehn Minuten noch Messwerte geschickt hat,
+// läuft; dass sich "derselbe" Rechner parallel neu anmeldet, ist dann begründungsbedürftig.
+const REENROLL_GRACE_MS = 24 * 60 * 60 * 1000;
+
 function sha256(value) {
   return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
 }
@@ -55,6 +70,34 @@ function bearerOf(req) {
 const rateLimit = require("./rate-limit");
 function rateLimited(key) {
   return rateLimit.limited(`agent:${key}`, RATE_LIMIT_PER_MINUTE);
+}
+
+// Befund 8: die Elemente von disks landeten ungeprüft im JSONB, und der Aufräumjob castet
+// daraus hart (d->>'freeGb')::real. Ein Agent, der disks: [{"drive":"C:","freeGb":"pwn"}]
+// sendet, brachte damit AGGREGATE_HOURLY zum Werfen — und weil das die ERSTE Anweisung des
+// Jobs ist, liefen danach auch die sechs Löschanweisungen und purgeDeletedCustomers() nie
+// mehr. Ein einzelner Agent konnte die Aufbewahrung also dauerhaft lahmlegen.
+//
+// Deshalb hier normalisieren, an der Stelle, an der die Daten hereinkommen: drive wird
+// Text, freeGb/totalGb werden Zahl oder NULL. Ein Zahlwert als Zeichenkette ("120.5") wird
+// noch umgewandelt — das ist ein plausibler älterer Collector und kein Angriff; alles
+// andere wird NULL statt in die Datenbank zu wandern.
+function diskNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+function normalizeDisks(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    // Fest begrenzt: ein Server mit 60 Laufwerken soll die Zeile nicht sprengen.
+    .slice(0, 16)
+    .filter((d) => d && typeof d === "object" && !Array.isArray(d))
+    .map((d) => ({
+      drive: String(d.drive ?? "").slice(0, 20),
+      freeGb: diskNumber(d.freeGb),
+      totalGb: diskNumber(d.totalGb),
+    }));
 }
 
 function normIdentity(value) {
@@ -109,8 +152,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     const { rows } = await pool.query(`SELECT * FROM rmm_agents WHERE credential_hash = $1`, [sha256(token)]);
     const agent = rows[0];
     if (!agent) return null;
-    // quarantined darf weiterhin melden (Kap. 116) — nur revoked/disabled nicht.
-    if (agent.status === "revoked" || agent.status === "disabled") return null;
+    // quarantined darf weiterhin melden (Kap. 116) — alles andere nicht. Bewusst eine
+    // Positivliste: ein künftiger neuer Status soll standardmäßig NICHT gelten dürfen.
+    if (agent.status !== "active" && agent.status !== "quarantined") return null;
     return agent;
   }
 
@@ -128,6 +172,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
 
   app.post("/api/agent/v1/enroll", metricsBody, async (req, res) => {
     const token = bearerOf(req);
+    // Herkunft aus dem Anfragekontext (X-Forwarded-For von Caddy), sonst die Peer-Adresse.
+    // Ohne beides fällt alles in einen gemeinsamen Eimer — lieber zu streng als kein Deckel.
+    const origin = (req.ctx && req.ctx.sourceIp) || req.ip || "unbekannt";
+    if (rateLimit.limited(`enroll-src:${origin}`, ENROLL_LIMIT_PER_SOURCE_PER_MINUTE)) {
+      return res.status(429).json({ error: "Zu viele Registrierungsversuche von dieser Adresse." });
+    }
     // Auch der Fehlversuch wird begrenzt, sonst wäre der Endpunkt eine Rateeinladung. Schlüssel
     // ist der Tokenhash und nicht die IP: hinter einem Kunden-NAT kommen alle Geräte eines
     // Standorts von derselben Adresse.
@@ -173,6 +223,84 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       [profile.customer_id, identity.machine_guid, identity.smbios_uuid]
     );
 
+    // --- Befund 4: Wiederanmeldung ist eine Übernahme, keine Formsache --------------------
+    //
+    // Hier wurde bisher ohne jeden Nachweis das credential_hash eines BESTEHENDEN Agenten
+    // ersetzt, status auf 'active' gesetzt und revoked_at geleert. Wer einen Enrollment-Token
+    // hatte und eine MachineGuid kannte, übernahm damit einen produktiven Agenten; der echte
+    // Agent verlor still seinen Zugang, und eine ausgesprochene Sperre hob sich von selbst auf.
+    //
+    // Drei Stufen, in dieser Reihenfolge:
+    //   (a) gesperrt (revoked/disabled) — eine Sperre wird durch Enrollment NIE aufgehoben.
+    //   (b) lebt gerade (active und vor weniger als 24 h gesehen) oder in Quarantäne — das
+    //       Credential wird nicht getauscht, die Anmeldung wartet auf Freigabe durch einen
+    //       Menschen. Der anfragende Rechner bekommt sein Credential trotzdem schon jetzt: es
+    //       ist wirkungslos, bis freigegeben ist (agentFromToken kennt die Warteschlange nicht),
+    //       und danach läuft er von selbst weiter, ohne dass jemand noch einmal hin muss.
+    //   (c) sonst — Tausch wie bisher, aber mit eigenem Verlaufseintrag.
+    if (existing.rows.length > 0) {
+      const prev = existing.rows[0];
+
+      if (prev.status === "revoked" || prev.status === "disabled") {
+        await logAudit(pool, {
+          customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+          action: "enroll-denied", agentId: prev.id, result: "denied",
+          detail: `Wiederanmeldung auf gesperrte Identität abgelehnt (Status ${prev.status})`,
+          actor: "agent",
+        });
+        return res.status(403).json({
+          error: "Für dieses Gerät ist der Zugang gesperrt. Er muss erst in doku wieder freigegeben werden.",
+        });
+      }
+
+      const lastSeenMs = prev.last_seen_at ? Date.now() - new Date(prev.last_seen_at).getTime() : Infinity;
+      const alive = prev.status === "active" && lastSeenMs < REENROLL_GRACE_MS;
+      if (alive || prev.status === "quarantined") {
+        await pool.query(
+          `INSERT INTO rmm_agent_reenrollments
+             (agent_id, customer_id, location_id, profile_id, hostname, machine_guid, smbios_uuid,
+              serial, agent_version, os, device_type, ip_address, mac_address, credential_hash, source_ip)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+           ON CONFLICT (agent_id) WHERE status = 'pending' DO UPDATE SET
+             credential_hash = EXCLUDED.credential_hash, hostname = EXCLUDED.hostname,
+             machine_guid = EXCLUDED.machine_guid, smbios_uuid = EXCLUDED.smbios_uuid,
+             serial = EXCLUDED.serial, agent_version = EXCLUDED.agent_version,
+             os = EXCLUDED.os, device_type = EXCLUDED.device_type,
+             ip_address = EXCLUDED.ip_address, mac_address = EXCLUDED.mac_address,
+             profile_id = EXCLUDED.profile_id, location_id = EXCLUDED.location_id,
+             source_ip = EXCLUDED.source_ip, requested_at = now()`,
+          [
+            prev.id, profile.customer_id, profile.location_id, profile.id, hostname,
+            identity.machine_guid, identity.smbios_uuid, identity.serial,
+            String(body.collectorVersion || "").slice(0, 40),
+            basics.os, basics.device_type, basics.ip_address, basics.mac_address,
+            sha256(credential), (req.ctx && req.ctx.sourceIp) || "",
+          ]
+        );
+        await logAudit(pool, {
+          customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+          action: "reenroll-requested", agentId: prev.id,
+          deviceId: prev.general_device_id || undefined,
+          detail: prev.status === "quarantined"
+            ? "Wiederanmeldung einer Identität in Quarantäne — wartet auf Freigabe"
+            : `Wiederanmeldung einer aktiven Identität (zuletzt gesehen vor ${Math.round(lastSeenMs / 60000)} min) — wartet auf Freigabe`,
+          actor: "agent",
+        });
+        // 202: angenommen, aber noch nicht wirksam. Der Zähler des Enrollment-Profils wird hier
+        // bewusst NICHT hochgezählt — registriert wurde ja nichts, und ein Collector, der es
+        // stündlich erneut versucht, würde sonst ein max_uses aufbrauchen, ohne dass je ein
+        // Gerät dazukommt.
+        return res.status(202).json({
+          agentId: prev.id,
+          credential,
+          pendingApproval: true,
+          deviceLinked: prev.general_device_id !== null,
+          metricsIntervalSeconds: 300,
+          message: "Dieser Rechner ist bereits registriert und meldet sich noch. Die Neuanmeldung wartet auf Freigabe in doku.",
+        });
+      }
+    }
+
     let agent;
     if (existing.rows.length > 0) {
       const { rows } = await pool.query(
@@ -190,6 +318,18 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         ]
       );
       agent = rows[0];
+      // (c) Jeder Credential-Tausch bekommt seinen eigenen Eintrag. Der allgemeine
+      // "enrolled"-Eintrag unten sagt nicht, dass hier ein bestehender Zugang ersetzt wurde —
+      // genau das ist aber das sicherheitsrelevante Ereignis.
+      await logAudit(pool, {
+        customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+        action: "credential-rotated", agentId: agent.id,
+        deviceId: agent.general_device_id || undefined,
+        detail: `Bestehender Agent hat bei Wiederanmeldung ein neues Credential bekommen (zuletzt gesehen: ${
+          existing.rows[0].last_seen_at ? new Date(existing.rows[0].last_seen_at).toISOString() : "nie"
+        })`,
+        actor: "agent",
+      });
     } else {
       // Gibt es in der Dokumentation bereits ein Gerät, auf das diese Identität passt? Dann wird
       // verknüpft. Wenn nicht, bleibt die Verknüpfung offen — angelegt wird hier nichts (Kap. 54).
@@ -282,8 +422,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           agent.general_device_id, agent.id,
           typeof m.collectedAt === "string" ? m.collectedAt : null,
           num(m.cpuPercent), num(m.memPercent), num(m.memTotalGb),
-          // Fest begrenzt: ein Server mit 60 Laufwerken soll die Zeile nicht sprengen.
-          JSON.stringify(Array.isArray(m.disks) ? m.disks.slice(0, 16) : []),
+          JSON.stringify(normalizeDisks(m.disks)),
           num(m.uptimeSeconds),
           String(m.loggedOnUser || "").slice(0, 200),
           bool(m.pendingReboot), bool(m.defenderOk), bool(m.firewallOk),
@@ -517,4 +656,4 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   );
 }
 
-module.exports = { register, newToken, sha256 };
+module.exports = { register, newToken, sha256, normalizeDisks };
