@@ -1,0 +1,9 @@
+# Alles im Repo mit LF speichern. Der Stack laeuft auf Linux; eine Shell-Datei mit CRLF
+# scheitert mit "bad interpreter: /bin/bash^M", und das sieht man der Datei nicht an.
+# Passiert ist genau das am 2026-09-16, als build.sh von einem Windows-Rechner aus
+# geschrieben wurde.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
+*.tsv text eol=lf

@@ -1,0 +1,26 @@
+-- 004_enrollment_script.sql — Enrollment-Token verschlüsselt mitspeichern
+--
+-- Bisher lag vom Token nur der SHA-256-Hash in der Datenbank. Das ist die sicherere Variante und
+-- entspricht dem Masterplan — aber sie macht genau das unmöglich, was im Betrieb gebraucht wird:
+-- ein fertiges Installationsskript pro Kunde und Standort, das man jederzeit wieder herunterladen
+-- kann. Aus einem Hash lässt sich kein Skript mehr bauen.
+--
+-- Die bewusste Abwägung:
+--
+--   * Der Token ist kein hochwertiges Geheimnis. Er erlaubt genau eins — ein Gerät in EINEN
+--     Kunden und EINEN Standort einzutragen. Er ist widerrufbar, läuft ab, hat eine Obergrenze
+--     für die Zahl der Installationen, und er ist NICHT die Agent-Identität (Kap. 49): wer ihn
+--     hat, bekommt ein eigenes Credential und kommt an keine bereits registrierten Geräte heran.
+--
+--   * Verschlüsselt wird mit demselben Verfahren wie die Kundenpasswörter in dieser Datenbank:
+--     AES-256-GCM, Schlüssel aus DOKU_ENCRYPTION_KEY, AAD an Tabelle/Spalte/Kunde gebunden
+--     (crypto-fields.js). Ein Abfluss der reinen Datenbank gibt den Token damit genauso wenig
+--     preis wie ein Domänen-Admin-Passwort.
+--
+--   * Der Hash bleibt und bleibt der Weg, über den sich ein Agent ausweist. Die verschlüsselte
+--     Kopie dient ausschließlich dem Skript-Download.
+--
+-- Wer das nicht will, lässt die Spalte leer: das Skript ist dann nur direkt nach dem Erzeugen
+-- verfügbar, alles andere funktioniert unverändert.
+
+ALTER TABLE rmm_enrollment_profiles ADD COLUMN IF NOT EXISTS token_enc TEXT NOT NULL DEFAULT '';

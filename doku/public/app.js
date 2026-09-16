@@ -6325,7 +6325,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
           maxUses: max ? Number(max) : null,
         }),
       });
-      showEnrollToken(result.token, onCreated);
+      showEnrollToken(result.token, result.id, onCreated);
     } catch (err) {
       alert(err.message || "Token konnte nicht erzeugt werden.");
     }
@@ -6334,7 +6334,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
 
 // Der Moment, in dem der Token sichtbar ist. Danach nie wieder — deshalb steht hier alles, was
 // man damit anfangen will, fertig zum Kopieren, statt nur der nackten Zeichenkette.
-function showEnrollToken(token, onCreated) {
+function showEnrollToken(token, profileId, onCreated) {
   const msi = `msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=${token}`;
   const exe = `EmhaCollector.exe --setup --enroll ${token}`;
 
@@ -6345,6 +6345,16 @@ function showEnrollToken(token, onCreated) {
         Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopieren Sie die Zeile, die
         Sie brauchen — verloren heißt neu erzeugen, nicht nachschlagen.
       </p>
+
+      <h3 class="enroll-step">Der einfache Weg</h3>
+      <p class="muted" style="margin:4px 0 0; font-size:var(--fs-sm); max-width:56ch;">
+        Ein fertiges Skript für genau diesen Kunden und Standort — Token ist schon drin. Auf den
+        Zielrechner legen, als Administrator starten, fertig. Das Installationspaket holt es sich
+        selbst.
+      </p>
+      <div style="margin-top:var(--space-3);">
+        <a class="btn btn-primary" id="enroll-script-link" href="#" download>Installationsskript herunterladen</a>
+      </div>
 
       <h3 class="enroll-step">Verteilung per GPO oder Intune</h3>
       <div class="agent-cmd">
@@ -6369,6 +6379,9 @@ function showEnrollToken(token, onCreated) {
       </div>
     </div>
   `);
+
+  const scriptLink = document.getElementById("enroll-script-link");
+  if (scriptLink) scriptLink.href = `/api/enrollment-profiles/${profileId}/script`;
 
   dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -6412,9 +6425,12 @@ function enrollTokenListHtml(tokens) {
         ${
           dead
             ? ""
-            : `<button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
-                       data-id="${t.id}" data-name="${escapeHtml(t.name)}"
-                       style="margin-left:auto;">Widerrufen</button>`
+            : `<span style="margin-left:auto; display:flex; gap:6px;">
+                 <a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/script"
+                    download>Skript</a>
+                 <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
+                         data-id="${t.id}" data-name="${escapeHtml(t.name)}">Widerrufen</button>
+               </span>`
         }
       </li>`;
     })

@@ -19,6 +19,7 @@ internal static class ScheduledTasks
 {
     public const string MetricsTask = @"\EMHA\Collector Messwerte";
     public const string InventoryTask = @"\EMHA\Collector Inventar";
+    public const string TrayTask = @"\EMHA\Collector Symbol";
 
     public static bool Install(int metricsMinutes, out string error)
     {
@@ -46,7 +47,20 @@ internal static class ScheduledTasks
             $"/Create /F /TN \"{InventoryTask}\" /TR \"\\\"{exe}\\\" --upload\" " +
             $"/SC DAILY /ST 03:{minute:00} /RU SYSTEM /RL HIGHEST", out var e2);
 
-        error = string.Join(" | ", new[] { e1, e2 }.Where(x => x.Length > 0));
+        // Das Tray-Symbol bei jeder Anmeldung, in der Sitzung des angemeldeten Benutzers.
+        // /RU "BUILTIN\Benutzer" gibt es nicht sprachunabhaengig — deshalb ueber die bekannte
+        // SID S-1-5-32-545 (Benutzer), die in jeder Sprachfassung dieselbe ist.
+        //
+        // Bewusst KEIN Eintrag unter HKLM\...\Run: dort startet das Programm mit sichtbarem
+        // Konsolenfenster, weil es ein Konsolenprogramm ist. Die Aufgabenplanung startet es ohne.
+        var ok3 = Run(
+            $"/Create /F /TN \"{TrayTask}\" /TR \"\\\"{exe}\\\" --tray\" " +
+            "/SC ONLOGON /RU \"*S-1-5-32-545\" /RL LIMITED", out var e3);
+
+        error = string.Join(" | ", new[] { e1, e2, e3 }.Where(x => x.Length > 0));
+        // Das Symbol ist Beiwerk: schlaegt nur diese Aufgabe fehl, gilt die Einrichtung trotzdem
+        // als gelungen. Messwerte und Inventar sind das, worauf es ankommt.
+        if (!ok3 && e3.Length > 0) error = "Symbol-Aufgabe: " + e3;
         return ok1 && ok2;
     }
 
@@ -54,6 +68,7 @@ internal static class ScheduledTasks
     {
         Run($"/Delete /F /TN \"{MetricsTask}\"", out _);
         Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
+        Run($"/Delete /F /TN \"{TrayTask}\"", out _);
     }
 
     public static bool Exists(string taskName)

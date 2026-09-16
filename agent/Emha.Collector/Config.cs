@@ -31,6 +31,11 @@ internal static class Config
     public static string SpoolDir => Path.Combine(DataDir, "spool");
     public static string LogFile => Path.Combine(DataDir, "collector.log");
 
+    // Die einzige Datei hier, die absichtlich fuer jeden lesbar ist: das Tray-Symbol laeuft in der
+    // Sitzung des angemeldeten Benutzers und kommt an den restlichen Ordner nicht heran (siehe
+    // Tray.cs). Sie enthaelt drei Felder und kein Geheimnis.
+    public static string StatusFile => Path.Combine(DataDir, "status.json");
+
     // --- Registry ---------------------------------------------------------------------------
 
     private static RegistryKey? OpenKey(bool writable = false)
@@ -172,6 +177,63 @@ internal static class Config
     }
 
     public static bool HasCredential() => LoadCredential().Length > 0;
+
+    // --- Status fuer das Tray-Symbol ---------------------------------------------------------
+
+    public static void WriteStatus(bool ok, string message)
+    {
+        try
+        {
+            EnsureDataDir();
+            var json = System.Text.Json.JsonSerializer.Serialize(new CollectorStatus
+            {
+                Ok = ok,
+                At = DateTime.UtcNow,
+                Message = message.Length <= 200 ? message : message[..200],
+            });
+            File.WriteAllText(StatusFile, json, new UTF8Encoding(false));
+
+            // Der Ordner selbst ist auf SYSTEM und Administratoren beschraenkt. Diese eine Datei
+            // bekommt deshalb ausdruecklich Leserecht fuer alle Benutzer zurueck — sonst koennte
+            // das Tray sie nicht oeffnen und waere dauerhaft grau.
+            AllowEveryoneRead(StatusFile);
+        }
+        catch
+        {
+            // Status schreiben darf nie der Grund sein, warum ein Lauf scheitert.
+        }
+    }
+
+    private static void AllowEveryoneRead(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            var security = file.GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+                FileSystemRights.Read,
+                AccessControlType.Allow));
+            file.SetAccessControl(security);
+        }
+        catch
+        {
+            // Ohne erhoehte Rechte nicht moeglich; dann erbt die Datei ohnehin die Ordnerrechte.
+        }
+    }
+
+    public static CollectorStatus? ReadStatus()
+    {
+        try
+        {
+            if (!File.Exists(StatusFile)) return null;
+            return System.Text.Json.JsonSerializer.Deserialize<CollectorStatus>(File.ReadAllText(StatusFile));
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     // --- Protokoll --------------------------------------------------------------------------
     //

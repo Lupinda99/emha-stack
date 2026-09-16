@@ -2268,9 +2268,17 @@ app.post("/api/customers/:id/enrollment-profiles", async (req, res) => {
 
   const token = agentApi.newToken();
   const { rows } = await pool.query(
-    `INSERT INTO rmm_enrollment_profiles (customer_id, location_id, name, token_hash, expires_at, max_uses, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-    [customerId, locationId, name, agentApi.sha256(token), expiresAt, maxUses, currentUser(req)]
+    `INSERT INTO rmm_enrollment_profiles
+       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+    [
+      customerId, locationId, name,
+      agentApi.sha256(token),
+      // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
+      // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
+      encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
+      expiresAt, maxUses, currentUser(req),
+    ]
   );
 
   await logAudit(pool, {
@@ -2448,6 +2456,155 @@ app.post("/api/inventory-uploads/:id/status", async (req, res) => {
   });
   res.status(204).end();
 });
+
+// --- Installationsskript pro Kunde und Standort ----------------------------------------------
+//
+// Der Token allein hilft niemandem: man muss ihn abtippen oder kopieren, an die richtige Stelle
+// einer Befehlszeile setzen und die MSI separat besorgen. Das Skript hier macht daraus eine
+// Datei, die man auf den Zielrechner legt und als Administrator startet — Token ist drin,
+// Installationspaket holt es sich selbst.
+
+// Wie das Skript an die MSI kommt: über denselben Token. Er berechtigt ohnehin dazu, ein Gerät zu
+// registrieren; ihm zusätzlich das Herunterladen des Installationspakets zu erlauben, gibt nichts
+// preis, was er nicht schon könnte — und die Alternative wäre, den Download offen ins Netz zu
+// stellen oder den Techniker die Datei von Hand mitschleppen zu lassen.
+app.get("/api/agent/v1/installer/:kind", async (req, res) => {
+  const header = req.get("authorization") || "";
+  const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  if (!match) return res.status(401).type("text/plain").send("Token fehlt.");
+
+  const { rows } = await pool.query(
+    `SELECT id, enabled, expires_at, revoked_at FROM rmm_enrollment_profiles WHERE token_hash = $1`,
+    [agentApi.sha256(match[1])]
+  );
+  const profile = rows[0];
+  const dead = !profile || !profile.enabled || profile.revoked_at
+    || (profile.expires_at && new Date(profile.expires_at) < new Date());
+  if (dead) return res.status(401).type("text/plain").send("Token ungültig, abgelaufen oder widerrufen.");
+
+  // Bewusst NICHT use_count hochzählen: das Herunterladen ist keine Installation. Sonst wäre eine
+  // Obergrenze von 5 nach fünf Downloadversuchen aufgebraucht, ohne dass ein Gerät dazugekommen ist.
+  const info = agentFileInfo(req.params.kind);
+  if (!info) return res.status(404).type("text/plain").send("Diese Datei steht derzeit nicht bereit.");
+  res.type(info.type);
+  res.download(info.full, info.file);
+});
+
+// Das Skript selbst. Braucht eine angemeldete Sitzung — es enthält den Token im Klartext.
+app.get("/api/enrollment-profiles/:id/script", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
+       FROM rmm_enrollment_profiles p
+       JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Token nicht gefunden" });
+  const p = rows[0];
+
+  if (!p.token_enc) {
+    return res.status(409).json({
+      error:
+        "Für diesen Token ist kein Skript mehr verfügbar. Er wurde erzeugt, bevor das Skript eingeführt wurde — " +
+        "bitte einen neuen Token ausstellen.",
+    });
+  }
+  if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
+
+  const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+  const label = [p.customer_name, p.location_name].filter(Boolean).join(" – ");
+
+  await logAudit(pool, {
+    customerId: p.customer_id,
+    customerName: p.customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: p.name,
+    action: "script_downloaded",
+    detail: `Installationsskript heruntergeladen (${label})`,
+    actor: currentUser(req),
+  });
+
+  const filename = `EMHA-Collector-${slugForFile(p.customer_name)}${
+    p.location_name ? "-" + slugForFile(p.location_name) : ""
+  }.ps1`;
+
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  // BOM voran: Windows PowerShell 5.1 liest eine Skriptdatei ohne BOM als ANSI, und dann werden
+  // aus den Umlauten in den Meldungen Kraut und Rüben. PowerShell 7 ist das egal, 5.1 ist auf
+  // Server 2016/2019 aber noch die Vorgabe.
+  res.send("﻿" + installScript({ token, label, serverUrl: publicBaseUrl(req) }));
+});
+
+function slugForFile(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/ä/gi, "ae").replace(/ö/gi, "oe").replace(/ü/gi, "ue").replace(/ß/g, "ss")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 40);
+}
+
+// Absichtlich ein lesbares Skript und kein undurchsichtiger Einzeiler: wer es auf einem
+// Kundenserver als Administrator startet, soll vorher sehen können, was es tut.
+function installScript({ token, label, serverUrl }) {
+  return `# EMHA Collector — Installation
+# ${label}
+#
+# Als Administrator ausfuehren. Das Skript laedt das Installationspaket, installiert es still
+# und richtet die geplanten Aufgaben ein. Danach meldet sich der Rechner alle fuenf Minuten.
+#
+# Erzeugt von ${serverUrl} — der Token unten gilt nur fuer diesen Kunden und Standort.
+
+$ErrorActionPreference = 'Stop'
+
+$Server = '${serverUrl}'
+$Token  = '${token}'
+
+if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
+        ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Error 'Bitte als Administrator ausfuehren (Rechtsklick auf PowerShell, "Als Administrator ausfuehren").'
+    exit 1
+}
+
+$msi = Join-Path $env:TEMP 'EmhaCollector.msi'
+
+Write-Host 'Lade Installationspaket ...'
+try {
+    # Der Token dient hier nur als Berechtigung zum Herunterladen; installiert wird er weiter unten.
+    Invoke-WebRequest -Uri "$Server/api/agent/v1/installer/msi" \`
+        -Headers @{ Authorization = "Bearer $Token" } \`
+        -OutFile $msi -UseBasicParsing
+} catch {
+    Write-Error "Download fehlgeschlagen: $($_.Exception.Message)"
+    Write-Host  'Moegliche Ursachen: kein Internetzugang, oder der Token ist abgelaufen bzw. widerrufen.'
+    exit 2
+}
+
+Write-Host 'Installiere ...'
+$p = Start-Process msiexec.exe -ArgumentList @(
+    '/i', "\`"$msi\`"", '/qn', '/norestart',
+    "ENROLLMENT_TOKEN=$Token",
+    "SERVER_URL=$Server"
+) -Wait -PassThru
+
+Remove-Item $msi -ErrorAction SilentlyContinue
+
+# 3010 heisst "erfolgreich, Neustart empfohlen" — kein Fehler.
+if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
+    Write-Error "Installation fehlgeschlagen (Code $($p.ExitCode))."
+    exit $p.ExitCode
+}
+
+Write-Host ''
+Write-Host 'Fertig. Status:'
+& "$env:ProgramFiles\\EMHA\\Collector\\EmhaCollector.exe" --status
+Write-Host ''
+Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
+`;
+}
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.

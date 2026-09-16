@@ -13,6 +13,16 @@
     <Product>EMHA Collector</Product>
     <Company>EMHA</Company>
     <AssemblyTitle>EMHA Collector</AssemblyTitle>
+    <!-- Wortmarke als Programmsymbol, erzeugt aus derselben Schrift, die auch die Weboberflaeche
+         benutzt (Installer/make-icon.py). Mehrere Groessen in einer Datei: ab 48 px der volle
+         Schriftzug, darunter nur das "e" — der Schriftzug waere dort nur noch ein Fleck. -->
+    <ApplicationIcon>emha.ico</ApplicationIcon>
+
+    <!-- Fuer das Tray-Symbol (NotifyIcon). OutputType bleibt bewusst Exe und nicht WinExe: das
+         Programm ist in erster Linie ein Kommandozeilenwerkzeug, und als WinExe haetten die
+         Status- und Einrichtungsaufrufe keine Ausgabe mehr. Das Tray wird ueber eine geplante
+         Aufgabe bei der Anmeldung gestartet, die das Fenster verbirgt. -->
+    <UseWindowsForms>true</UseWindowsForms>
     <Description>Sammelt Inventardaten eines Windows-Systems für emha.app</Description>
 
     <!-- Self-contained: auf Windows Server 2016/2019 und auf den meisten Clients ist keine

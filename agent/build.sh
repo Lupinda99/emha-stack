@@ -33,6 +33,18 @@ print(str(uuid.uuid5(ns, 'EmhaCollector $VERSION')).upper())
 echo "Version: $VERSION   Product-Id: $PRODUCT_ID"
 echo
 
+# Programmsymbol nur erzeugen, wenn es fehlt. Es aendert sich praktisch nie, und der Lauf braucht
+# einen eigenen Container samt Paketinstallation — das gehoert nicht in jeden Build.
+if [ ! -f Emha.Collector/emha.ico ]; then
+  echo "=== 0/2  emha.ico ==="
+  docker run --rm     -v "$(pwd)/Installer:/in:ro"     -v "/opt/stack/shared/fonts:/fonts:ro"     -v "$(pwd)/Emha.Collector:/out"     debian:12-slim bash -c '
+      apt-get update -qq >/dev/null
+      apt-get install -y -qq --no-install-recommends python3-pil python3-fonttools python3-brotli >/dev/null
+      python3 /in/make-icon.py
+    '
+  echo
+fi
+
 echo "=== 1/2  EmhaCollector.exe ==="
 docker run --rm \
   -v "$(pwd):/src" \
@@ -45,6 +57,27 @@ docker run --rm \
 find "$OUT" -type f ! -name 'EmhaCollector.exe' ! -name 'EmhaCollector.msi' -delete
 find "$OUT" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
+# Signieren, falls ein Zertifikat hinterlegt ist. Ohne Zertifikat wird uebersprungen — der Build
+# soll auf einem Rechner ohne Schluessel weiterhin durchlaufen.
+#
+# EMHA_CERT      Pfad zu einer PFX-Datei
+# EMHA_CERT_PASS Kennwort dazu
+#
+# WICHTIG: das funktioniert nur mit einem Zertifikat, das als Datei vorliegt. Seit der
+# CA/Browser-Forum-Anforderung von 2023 liegen neue Code-Signing-Schluessel auf einem
+# Hardware-Token oder in einem Cloud-HSM — dann muss hier stattdessen signtool auf einem Windows
+# mit angestecktem Token laufen, oder der Cloud-Signierdienst des Ausstellers. Der Aufruf bleibt
+# derselbe, nur der Signierer wechselt.
+sign_if_possible() {
+  [ -n "${EMHA_CERT:-}" ] || { echo "  (nicht signiert — kein EMHA_CERT gesetzt)"; return 0; }
+  [ -f "$EMHA_CERT" ] || { echo "  (nicht signiert — $EMHA_CERT nicht gefunden)"; return 0; }
+  docker run --rm -v "$(pwd):/src" -v "$EMHA_CERT:/cert.pfx:ro" -w /src emha-wixl     osslsigncode sign -pkcs12 /cert.pfx -pass "${EMHA_CERT_PASS:-}"       -n "EMHA Collector" -i "https://emha.app"       -ts http://timestamp.digicert.com       -in "$1" -out "$1.signed" >/dev/null
+  mv "$1.signed" "$1"
+  echo "  signiert: $1"
+}
+
+sign_if_possible dist/EmhaCollector.exe
+
 echo
 echo "=== 2/2  EmhaCollector.msi ==="
 # Gebaut mit wixl (msitools), nicht mit dem offiziellen WiX-Toolset: das läuft ab v4 ausdrücklich
@@ -55,6 +88,8 @@ docker run --rm -v "$(pwd):/src" -w /src emha-wixl \
   -D "Version=$VERSION" \
   -D "ProductId=$PRODUCT_ID" \
   -o dist/EmhaCollector.msi Installer/Package.wxs
+
+sign_if_possible dist/EmhaCollector.msi
 
 echo
 echo "Fertig:"

@@ -65,6 +65,8 @@ internal static class Program
                 return 0;
             }
             if (options.Mode is Mode.RemoveTasks) return Modes.Teardown();
+            // Braucht weder Serveradresse noch Credential: liest nur die Statusdatei.
+            if (options.Mode is Mode.Tray) return Tray.Run();
 
             if (serverUrl.Length == 0)
             {
@@ -279,6 +281,8 @@ internal static class Program
                                Aufgabe im Fünf-Minuten-Takt.
               --upload         Vollinventar sammeln, als Datei ablegen UND senden.
               --status         Zeigen, was eingerichtet ist.
+              --tray           Symbol in der Taskleiste anzeigen, das den Verbindungszustand
+                               meldet. Startet automatisch bei der Anmeldung.
               --remove-tasks   Geplante Aufgaben wieder entfernen.
 
             Optionen:
@@ -304,7 +308,7 @@ internal static class Program
             """);
     }
 
-    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks }
+    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks, Tray }
 
     internal sealed class Options
     {
@@ -347,6 +351,9 @@ internal static class Program
                         break;
                     case "--remove-tasks":
                         o.Mode = Mode.RemoveTasks;
+                        break;
+                    case "--tray":
+                        o.Mode = Mode.Tray;
                         break;
                     case "--server" when i + 1 < args.Length:
                         o.ServerUrl = args[++i].TrimEnd('/');

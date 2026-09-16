@@ -101,11 +101,13 @@ internal static class Modes
         if (!result.Ok)
         {
             Spool.Add("metrics", payload);
+            Config.WriteStatus(false, ApiClient.Describe(result));
             Config.Log($"Messwerte: nicht zugestellt ({ApiClient.Describe(result)}), in Warteschlange ({Spool.Count()})");
             Console.Error.WriteLine($"Nicht zugestellt: {ApiClient.Describe(result)} — in Warteschlange gelegt.");
             return 4;
         }
 
+        Config.WriteStatus(true, "Messwerte gesendet");
         Config.Log($"Messwerte gesendet{(flushed > 0 ? $", zusätzlich {flushed} aus der Warteschlange" : "")}");
         Console.WriteLine("Messwerte gesendet." + (flushed > 0 ? $" {flushed} nachgeliefert." : ""));
         return 0;
@@ -192,6 +194,7 @@ internal static class Modes
         Console.WriteLine($"  Registriert       {(Config.HasCredential() ? "ja" : "nein")}");
         Console.WriteLine($"  Aufgabe Messwerte {(ScheduledTasks.Exists(ScheduledTasks.MetricsTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Inventar  {(ScheduledTasks.Exists(ScheduledTasks.InventoryTask) ? "eingerichtet" : "fehlt")}");
+        Console.WriteLine($"  Aufgabe Symbol    {(ScheduledTasks.Exists(ScheduledTasks.TrayTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Warteschlange     {Spool.Count()} Paket(e)");
         Console.WriteLine($"  Daten             {Config.DataDir}");
     }
