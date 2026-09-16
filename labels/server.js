@@ -5,13 +5,11 @@ const crypto = require("crypto");
 const path = require("path");
 const multer = require("multer");
 const QRCode = require("qrcode");
+const PDFDocument = require("pdfkit");
 const { parse } = require("csv-parse/sync");
-const {
-  clean,
-  buildWifiQrContent,
-  buildVcardQrContent,
-  isHttpUrl,
-} = require("./lib/qrContent");
+const { buildEntries, MAX_ENTRIES } = require("./lib/labelEntries");
+const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
+const { renderQrCell, renderSheetPdf, renderSinglePdf, renderTapePdf, measureTapeLengthMm } = require("./lib/pdfRender");
 
 const app = express();
 
@@ -43,49 +41,100 @@ app.get("/api/me", (req, res) => {
   });
 });
 
-const MAX_ENTRIES = 200;
 const MAX_FIELD_LEN = 120;
 
-app.post("/api/labels/generate", async (req, res) => {
-  const type = ["text", "wifi", "url", "vcard"].includes(req.body.type) ? req.body.type : "text";
-  const entries = Array.isArray(req.body.entries) ? req.body.entries : [];
-  if (entries.length === 0) return res.status(400).json({ error: "Keine Einträge angegeben" });
-  if (entries.length > MAX_ENTRIES) return res.status(400).json({ error: `Maximal ${MAX_ENTRIES} Labels auf einmal` });
+// Just the fields the format picker needs to render itself — the full geometry (margins, pitch)
+// stays server-side, the client only ever passes a formatId back.
+app.get("/api/formats", (req, res) => {
+  res.json(
+    ALL_FORMATS.map((f) => ({
+      id: f.id,
+      brand: f.brand,
+      name: f.name,
+      kind: f.kind,
+      note: f.note || null,
+      approximate: !!f.approximate,
+    }))
+  );
+});
 
-  const results = [];
+async function qrEntriesWithBuffers(type, rawEntries) {
+  const entries = buildEntries(type, rawEntries);
   for (const e of entries) {
-    let title, subtitle, qrContent;
-    if (type === "wifi") {
-      const ssid = clean(e.ssid);
-      if (!ssid) continue;
-      const encryption = clean(e.encryption) || "WPA";
-      title = ssid;
-      subtitle = encryption === "nopass" ? "WLAN (offen)" : "WLAN-Zugang";
-      qrContent = buildWifiQrContent({ ssid, password: clean(e.password), encryption, hidden: !!e.hidden });
-    } else if (type === "url") {
-      const url = clean(e.url);
-      if (!url || !isHttpUrl(url)) continue; // silently skip invalid rows, same as a missing title in text mode
-      title = clean(e.title) || url;
-      subtitle = url;
-      qrContent = url;
-    } else if (type === "vcard") {
-      const name = clean(e.name);
-      if (!name) continue;
-      const company = clean(e.company);
-      title = name;
-      subtitle = company || clean(e.phone);
-      qrContent = buildVcardQrContent({ name, company, phone: clean(e.phone), email: clean(e.email) });
-    } else {
-      title = clean(e.title);
-      if (!title) continue;
-      subtitle = clean(e.subtitle);
-      qrContent = subtitle ? `${title} - ${subtitle}` : title;
-    }
-    const qr = await QRCode.toDataURL(qrContent, { margin: 1, width: 160 });
-    results.push({ title, subtitle, qr });
+    e.qrBuffer = await QRCode.toBuffer(e.qrContent, { margin: 1, width: 300 });
   }
-  if (results.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
-  res.json({ entries: results });
+  return entries;
+}
+
+// Clamp so a stray large value can't push labels off a real sheet — 5mm covers any printer's
+// actual feed tolerance many times over, this is just a safety bound, not a normal-use limit.
+function clampOffsetMm(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-5, Math.min(5, n));
+}
+
+app.post("/api/labels/pdf", async (req, res) => {
+  const type = ["text", "wifi", "url", "vcard"].includes(req.body.type) ? req.body.type : "text";
+  const format = getFormat(req.body.formatId);
+  if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
+
+  let entries;
+  try {
+    entries = await qrEntriesWithBuffers(type, req.body.entries);
+  } catch (err) {
+    return res.status(400).json({ error: "QR-Code konnte nicht erzeugt werden: " + err.message });
+  }
+  if (entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+
+  const offsetXMm = clampOffsetMm(req.body.offsetXMm);
+  const offsetYMm = clampOffsetMm(req.body.offsetYMm);
+  const offsetX = mmToPt(offsetXMm);
+  const offsetY = mmToPt(offsetYMm);
+
+  let doc;
+  if (format.kind === "sheet") {
+    doc = renderSheetPdf(format, entries, (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item));
+  } else if (format.kind === "single") {
+    doc = renderSinglePdf(format, entries, (d, x, y, w, h, item) => renderQrCell(d, x, y, w, h, item));
+  } else {
+    // Measuring text width doesn't need the actual output document — a throwaway one avoids the
+    // chicken-and-egg problem of needing `doc` (for measurement) before renderTapePdf returns it.
+    const measureDoc = new PDFDocument();
+    doc = renderTapePdf(
+      format,
+      entries,
+      (item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth),
+      (d, x, y, w, h, item) => renderQrCell(d, x, y, w, h, item)
+    );
+  }
+
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", 'attachment; filename="labels.pdf"');
+  doc.pipe(res);
+  doc.end();
+});
+
+// A print of empty cell outlines (+ a corner crosshair per cell) at the real format's geometry —
+// held against an actual label sheet, any drift shows up directly as a gap instead of having to
+// trust the researched manufacturer numbers blind. Sheet formats only: "single"/"tape" formats
+// have no fixed grid to calibrate against a printed page.
+app.get("/api/labels/calibration.pdf", (req, res) => {
+  const format = getFormat(req.query.formatId);
+  if (!format || format.kind !== "sheet") return res.status(400).json({ error: "Kein Bogenformat" });
+  const offsetXMm = clampOffsetMm(req.query.offsetXMm);
+  const offsetYMm = clampOffsetMm(req.query.offsetYMm);
+  const items = Array.from({ length: format.columns * format.rows }, () => ({}));
+  const doc = renderSheetPdf(format, items, (d, x, y, w, h) => {
+    const ox = x + mmToPt(offsetXMm);
+    const oy = y + mmToPt(offsetYMm);
+    d.rect(ox, oy, w, h).strokeColor("#000").lineWidth(0.75).stroke();
+    d.moveTo(ox, oy + 4).lineTo(ox, oy).lineTo(ox + 4, oy).strokeColor("#000").stroke();
+  });
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", 'attachment; filename="kalibrierung.pdf"');
+  doc.pipe(res);
+  doc.end();
 });
 
 // CSV upload only ever produces the {title, subtitle} rows the form itself accepts — this is a
