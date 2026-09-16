@@ -10,6 +10,7 @@ const https = require("https");
 const geoip = require("geoip-lite");
 const emailSecurity = require("./lib/email-security");
 const dnsPropagation = require("./lib/dns-propagation");
+const tlsDeep = require("./lib/tls-deep");
 
 const app = express();
 
@@ -509,6 +510,187 @@ app.post("/api/ssl", async (req, res) => {
   // SNI must carry a name, never an IP literal — omitted when the user typed an address.
   const result = await checkSslAsync(ip, net.isIP(host) ? undefined : host, port, 5000);
   res.status(result.error ? 502 : 200).json({ host, port, ...result });
+});
+
+// --- TLS-Tiefenprüfung ---
+// Walks the full certificate chain the server presents (via the linked issuerCertificate field
+// Node exposes on a detailed getPeerCertificate()), then separately probes which protocol
+// versions the server accepts. Probing TLS 1.0/1.1 requires lowering *our own* OpenSSL 3.x
+// client's default security level (SECLEVEL=0) — without it, Node refuses to even attempt the
+// legacy handshake regardless of what the remote supports, which would make every site look like
+// it had already dropped TLS 1.0/1.1. This only loosens the outbound probe socket, nothing else.
+const TLS_PROTOCOL_VERSIONS = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+
+function getFullChain(ip, servername, port, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const socket = tls.connect({ host: ip, port, servername, rejectUnauthorized: false, timeout: timeoutMs }, () => {
+      if (done) return;
+      done = true;
+      const leaf = socket.getPeerCertificate(true);
+      const authorized = socket.authorized;
+      const authorizationError = socket.authorizationError ? String(socket.authorizationError) : null;
+      const protocol = socket.getProtocol();
+      const cipher = socket.getCipher();
+      let hostnameMismatch = false;
+      if (servername && leaf && Object.keys(leaf).length > 0) {
+        hostnameMismatch = !!tls.checkServerIdentity(servername, leaf);
+      }
+      const chain = [];
+      let cur = leaf;
+      const seen = new Set();
+      while (cur && Object.keys(cur).length > 0 && cur.fingerprint256 && !seen.has(cur.fingerprint256)) {
+        seen.add(cur.fingerprint256);
+        chain.push({
+          subject: (cur.subject && (cur.subject.CN || cur.subject.O)) || "",
+          issuer: (cur.issuer && (cur.issuer.CN || cur.issuer.O)) || "",
+          validFrom: cur.valid_from,
+          validTo: cur.valid_to,
+          san: cur.subjectaltname || null,
+          selfSigned: !!(cur.issuer && cur.subject && cur.issuer.CN === cur.subject.CN && cur.issuer.O === cur.subject.O),
+        });
+        if (chain.length >= 8 || cur.issuerCertificate === cur) break; // root cert self-references
+        cur = cur.issuerCertificate;
+      }
+      socket.destroy();
+      resolve({ chain, authorized, authorizationError, protocol, cipher: cipher && cipher.name, hostnameMismatch });
+    });
+    socket.on("timeout", () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      reject(new Error("Zeitüberschreitung"));
+    });
+    socket.on("error", (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
+function probeProtocol(ip, servername, port, version, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = tls.connect(
+      { host: ip, port, servername, minVersion: version, maxVersion: version, rejectUnauthorized: false, ciphers: "DEFAULT:@SECLEVEL=0", timeout: timeoutMs },
+      () => {
+        if (done) return;
+        done = true;
+        const cipher = socket.getCipher();
+        socket.destroy();
+        resolve({ version, supported: true, cipher: cipher && cipher.name });
+      }
+    );
+    const finishUnsupported = () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve({ version, supported: false, cipher: null });
+    };
+    socket.on("timeout", finishUnsupported);
+    socket.on("error", finishUnsupported);
+  });
+}
+
+// Best-effort: fires the 'OCSPResponse' event with a non-null buffer only if the server actually
+// stapled a response. TLS 1.3 moved status requests into extensions Node doesn't surface the same
+// way, so this is deliberately pinned to TLS 1.2 for a reliable signal either way.
+function checkOcspStapling(ip, servername, port, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    let done = false;
+    let stapled = null;
+    const socket = tls.connect(
+      { host: ip, port, servername, rejectUnauthorized: false, requestOCSP: true, maxVersion: "TLSv1.2", timeout: timeoutMs },
+      () => {
+        setTimeout(() => {
+          if (done) return;
+          done = true;
+          socket.destroy();
+          resolve(stapled === true);
+        }, 400); // OCSPResponse (if any) arrives as part of the handshake, just after the connect callback fires
+      }
+    );
+    socket.on("OCSPResponse", (resp) => {
+      stapled = resp !== null;
+    });
+    const finish = () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(false);
+    };
+    socket.on("timeout", finish);
+    socket.on("error", finish);
+  });
+}
+
+app.post("/api/tls-deep", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const port = parseInt(req.body.port, 10) || 443;
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  const sni = net.isIP(host) ? undefined : host;
+
+  let chainResult;
+  try {
+    chainResult = await getFullChain(ip, sni, port);
+  } catch (err) {
+    return res.status(502).json({ error: err.message || "TLS-Verbindung fehlgeschlagen" });
+  }
+
+  const [protocolResults, ocspStapled] = await Promise.all([
+    Promise.all(TLS_PROTOCOL_VERSIONS.map((v) => probeProtocol(ip, sni, port, v))),
+    checkOcspStapling(ip, sni, port),
+  ]);
+
+  const leaf = chainResult.chain[0] || null;
+  const now = Date.now();
+  const expired = leaf ? new Date(leaf.validTo).getTime() < now : false;
+  const daysRemaining = leaf ? Math.round((new Date(leaf.validTo).getTime() - now) / (1000 * 60 * 60 * 24)) : null;
+  const missingIntermediate = tlsDeep.detectChainGap(chainResult.chain);
+  const legacyProtocols = protocolResults.filter((p) => (p.version === "TLSv1" || p.version === "TLSv1.1") && p.supported);
+  const weakCiphers = protocolResults.filter((p) => p.supported && tlsDeep.isWeakCipher(p.cipher));
+
+  const grade = tlsDeep.gradeTls({
+    selfSigned: leaf ? leaf.selfSigned : false,
+    hostnameMismatch: chainResult.hostnameMismatch,
+    expired,
+    missingIntermediate,
+    supportsLegacyProtocol: legacyProtocols.length > 0,
+    weakCipherFound: weakCiphers.length > 0,
+    trusted: chainResult.authorized,
+  });
+
+  const issues = [];
+  if (leaf && leaf.selfSigned) issues.push("Zertifikat ist selbstsigniert — kein Browser/Client vertraut dem automatisch.");
+  if (chainResult.hostnameMismatch) issues.push("Zertifikat passt nicht zum angefragten Hostnamen (SAN/CN stimmt nicht überein).");
+  if (expired) issues.push(`Zertifikat ist abgelaufen (seit ${Math.abs(daysRemaining)} Tag(en)).`);
+  if (missingIntermediate) issues.push("Zwischenzertifikat fehlt in der Kette — viele Clients können die Vertrauenskette dadurch nicht aufbauen.");
+  legacyProtocols.forEach((p) => issues.push(`Veraltetes Protokoll ${p.version} wird noch akzeptiert.`));
+  weakCiphers.forEach((p) => issues.push(`Schwache Cipher-Suite unter ${p.version}: ${p.cipher}`));
+  if (!chainResult.authorized && !leaf?.selfSigned && !missingIntermediate) {
+    issues.push(`Zertifikat ist nicht vertrauenswürdig: ${chainResult.authorizationError || "unbekannter Grund"}`);
+  }
+  if (!ocspStapled) issues.push("Kein OCSP-Stapling aktiv (optional — inzwischen bei vielen großen Anbietern ohnehin abgeschaltet).");
+
+  res.json({
+    host,
+    port,
+    grade,
+    chain: chainResult.chain,
+    daysRemaining,
+    authorized: chainResult.authorized,
+    protocols: protocolResults,
+    ocspStapled,
+    issues,
+  });
 });
 
 // --- HTTP security check ---

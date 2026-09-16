@@ -27,6 +27,7 @@ const TAB_LABELS = {
   ptr: "Reverse DNS",
   port: "Port-Check",
   ssl: "SSL-Zertifikat",
+  tlsdeep: "TLS-Tiefenprüfung",
   httpcheck: "HTTP-Sicherheit",
   whois: "Whois",
   blacklist: "Blacklist",
@@ -43,7 +44,7 @@ const TAB_GROUPS = [
   { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
-  { label: "Web & Sicherheit", modes: ["ssl", "httpcheck", "blacklist", "watchlist"] },
+  { label: "Web & Sicherheit", modes: ["ssl", "tlsdeep", "httpcheck", "blacklist", "watchlist"] },
   { label: "Informationen", modes: ["whois"] },
 ];
 
@@ -150,7 +151,7 @@ function render() {
             : ""
         }
         ${
-          mode === "ssl"
+          mode === "ssl" || mode === "tlsdeep"
             ? `<label for="lf-port">Port <span class="muted">(optional, Standard 443)</span></label>
                <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443">`
             : ""
@@ -214,6 +215,9 @@ function render() {
       } else if (mode === "ssl") {
         const data = await api("/api/ssl", { host, port: fd.get("port") || 443 });
         renderSslResult(resultEl, data);
+      } else if (mode === "tlsdeep") {
+        const data = await api("/api/tls-deep", { host, port: fd.get("port") || 443 });
+        renderTlsDeepResult(resultEl, data);
       } else if (mode === "httpcheck") {
         const data = await api("/api/http-check", { host });
         renderHttpCheckResult(resultEl, data);
@@ -828,6 +832,57 @@ function renderSslResult(el, data) {
     <div class="result-row"><span>Vertrauenswürdig</span><span class="${data.authorized ? "status-ok" : "status-fail"}">${
     data.authorized ? "Ja" : "Nein" + (data.authorizationError ? " — " + escapeHtml(data.authorizationError) : "")
   }</span></div>
+  `;
+}
+
+function gradeClass(grade) {
+  return grade === "A" || grade === "B" ? "status-ok" : grade === "C" ? "status-warn" : "status-fail";
+}
+
+function renderTlsDeepResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>TLS-Tiefenprüfung: ${escapeHtml(data.host)}:${data.port}</h2>
+    <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
+    ${
+      data.issues.length > 0
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+    }
+
+    <h3>Zertifikatskette (${data.chain.length})</h3>
+    ${data.chain
+      .map(
+        (c, i) => `
+      <div class="result-row"><span>${i === 0 ? "Endzertifikat" : c.selfSigned ? "Root" : "Zwischenzertifikat"}</span><span>${escapeHtml(c.subject)}</span></div>
+      <div class="result-row"><span>Aussteller</span><span>${escapeHtml(c.issuer)}</span></div>
+      <div class="result-row"><span>Gültig</span><span class="mono">${new Date(c.validFrom).toLocaleDateString("de-DE")} – ${new Date(
+          c.validTo
+        ).toLocaleDateString("de-DE")}</span></div>
+      ${
+        i === 0 && c.san
+          ? `<div class="result-row"><span>SAN</span><span class="mono">${escapeHtml(c.san)}</span></div>`
+          : ""
+      }
+    `
+      )
+      .join("")}
+
+    <h3>Unterstützte Protokolle</h3>
+    ${data.protocols
+      .map(
+        (p) =>
+          `<div class="result-row"><span>${escapeHtml(p.version)}</span><span class="${
+            p.supported ? ((p.version === "TLSv1" || p.version === "TLSv1.1") ? "status-fail" : "status-ok") : "muted"
+          }">${p.supported ? `unterstützt${p.cipher ? " (" + escapeHtml(p.cipher) + ")" : ""}` : "nicht unterstützt"}</span></div>`
+      )
+      .join("")}
+
+    <h3>OCSP-Stapling</h3>
+    <div class="result-row"><span>Status</span><span class="${data.ocspStapled ? "status-ok" : "muted"}">${data.ocspStapled ? "Aktiv" : "Nicht aktiv"}</span></div>
   `;
 }
 
