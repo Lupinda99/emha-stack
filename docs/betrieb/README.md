@@ -4,6 +4,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 
 | Thema | Datei | Kurz |
 |---|---|---|
+| Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
 | Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
 | Collector/Agent | [../funktionsweise.txt](../funktionsweise.txt), `agent/README.md` | Betriebsarten, Dienst, Befehle |

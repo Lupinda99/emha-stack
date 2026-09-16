@@ -21,6 +21,7 @@
 - Vereinbarte Masterplan-Abweichungen (2026-09-16, vom Nutzer freigegeben): `locations` statt `sites`; Phase 1 geteilt in 1a Collector / 1b Agent; Tests klein mit `node:test` statt vierstufig; Verzeichnisstruktur aus Kap. 149 **nicht** umgesetzt (Task A6 unten macht nur den dokumentierten Verzicht).
 - Standing rules (Memory): Superuser-Bypass in jeder Policy; UTF-8-Header; INTERNAL_SECRET pro Dienst; Caddy-`handle`-Blöcke; keine Inline-Scripts; `package-lock.json` + `npm ci`; Caddyfile ist Bind-Mount → `docker compose restart caddy`, nicht `up -d`.
 - Tests laufen so: `cd /opt/stack && docker run --rm -v /opt/stack/doku:/app:ro -w /app node:20-alpine node --test` — muss vor **jedem** Commit grün sein (aktuell 31/31).
+- **Seit E5 (2026-09-16 abends): Änderungen zuerst mit `/opt/stack-staging/scripts/staging/deploy.sh` auf Staging, dort prüfen, dann `/opt/stack/scripts/promote.sh` (Kap. 157).**
 - Deploy doku: `cd /opt/stack && docker compose build doku && docker compose up -d doku && docker compose logs --tail 20 doku`
 - Deploy Agent: `cd /opt/stack/agent && ./build.sh` → `agent/dist/EmhaCollector.{exe,msi}` (Bind-Mount in doku, kein doku-Neustart nötig).
 - Commit-Sprache Deutsch, Stil wie die Historie (`git log --oneline`): ein Satz, der sagt, was sich für den Nutzer ändert. Trailer: `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` + `Claude-Session: https://claude.ai/code/session_01TknNjLeizyQSrfB6AGvi4Q`.
