@@ -124,19 +124,29 @@ function wirePasswordToggle(id) {
   });
 }
 
-// Drag-and-drop-reorderable file list, used by PDF-Zusammenführen and Aus-Bildern-PDF. Returns
-// {getFiles(), html} — call renderList() after the caller injects `html` into the DOM.
+// Reorderable file list, used by PDF-Zusammenführen and Aus-Bildern-PDF. Drag-and-drop is mouse
+// only (HTML5 DnD does not fire from touch input), so up/down buttons are the primary way to
+// reorder on a phone at 375px — dragging is a bonus for desktop, not the only way. Returns
+// {getFiles(), html} — call wire() after the caller injects `html` into the DOM.
 function makeReorderableFileList(initialFiles) {
   let files = [...initialFiles];
+  const upSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>`;
+  const downSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12l7 7 7-7"></path></svg>`;
+  const removeSvg = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>`;
+
   function html(containerId) {
     return `
       <ul class="result-list" id="${containerId}" style="max-height:none;">
         ${files
           .map(
             (f, i) => `
-          <li draggable="true" data-index="${i}" style="display:flex; align-items:center; justify-content:space-between; cursor:grab;">
-            <span>${escapeHtml(f.name)} <span class="muted">(${formatBytes(f.size)})</span></span>
-            <button type="button" class="btn-icon" data-remove="${i}" aria-label="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+          <li draggable="true" data-index="${i}" style="display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); cursor:grab;">
+            <span style="overflow:hidden; text-overflow:ellipsis;">${escapeHtml(f.name)} <span class="muted">(${formatBytes(f.size)})</span></span>
+            <span style="display:flex; gap:var(--space-1); flex-shrink:0;">
+              <button type="button" class="btn-icon" data-up="${i}" aria-label="Nach oben" ${i === 0 ? "disabled" : ""}>${upSvg}</button>
+              <button type="button" class="btn-icon" data-down="${i}" aria-label="Nach unten" ${i === files.length - 1 ? "disabled" : ""}>${downSvg}</button>
+              <button type="button" class="btn-icon" data-remove="${i}" aria-label="Entfernen">${removeSvg}</button>
+            </span>
           </li>`
           )
           .join("")}
@@ -158,6 +168,20 @@ function makeReorderableFileList(initialFiles) {
         if (dragIndex === null || dragIndex === dropIndex) return;
         const moved = files.splice(dragIndex, 1)[0];
         files.splice(dropIndex, 0, moved);
+        onChange();
+      });
+    });
+    container.querySelectorAll("[data-up]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.up);
+        if (i > 0) [files[i - 1], files[i]] = [files[i], files[i - 1]];
+        onChange();
+      });
+    });
+    container.querySelectorAll("[data-down]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.down);
+        if (i < files.length - 1) [files[i], files[i + 1]] = [files[i + 1], files[i]];
         onChange();
       });
     });
