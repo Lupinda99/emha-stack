@@ -27,6 +27,9 @@ const db = getDb();
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+if (!INTERNAL_SECRET) {
+  console.error("pass: PASS_INTERNAL_SECRET ist nicht gesetzt — jede Anfrage wird mit 403 abgelehnt, bis das nachgeholt wird.");
+}
 app.use((req, res, next) => {
   const got = Buffer.from(req.header("X-Internal-Auth") || "");
   const want = Buffer.from(INTERNAL_SECRET);
