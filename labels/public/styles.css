@@ -13,8 +13,21 @@
   margin-top: var(--space-3);
   align-items: center;
 }
-.label-row input,
-.label-row select { flex: 1; min-width: 150px; }
+/* Nur die direkten Kinder. Ohne das `>` trifft die Regel auch das Ankreuzfeld
+   INNERHALB von <label class="row-checkbox"> — es erbt dann `min-width: 150px`
+   und wird auf 150px aufgezogen, wodurch „versteckt" weit nach rechts rutscht
+   und die Zeile auseinanderfällt. Im dunklen Thema auf dem WLAN-Reiter live
+   gesehen, 2026-09-16. Eine Breitenangabe im System (`input[type=checkbox]
+   { width:16px }`) hilft dagegen nicht: `min-width` gewinnt gegen `width`,
+   egal wie spezifisch die Regel ist. */
+/* 170px und nicht 150px: bei drei Feldern (WLAN-Reiter) fuellen sie damit die
+   erste Zeile vollstaendig, sodass „versteckt" und der Loeschknopf GEMEINSAM in
+   die zweite umbrechen. Bei 150px blieb ein Rest von ~84px — genug fuer das
+   Ankreuzfeld, zu wenig fuer den Knopf, der dann allein in einer dritten Zeile
+   stand. Bei zwei Feldern (Asset-Reiter) ist weiterhin Platz fuer alles in
+   einer Zeile. */
+.label-row > input,
+.label-row > select { flex: 1; min-width: 170px; }
 
 .row-checkbox {
   display: flex;

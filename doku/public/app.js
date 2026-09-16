@@ -480,8 +480,8 @@ function toolsMenuHtml(items) {
       ${items
         .map(
           (it) =>
-            `<a class="account-item" href="${it.href || "#"}"${it.id ? ` id="${it.id}"` : ""}${
-              it.danger ? ' style="color:var(--danger)"' : ""
+            `<a class="account-item${it.danger ? " is-danger" : ""}" href="${it.href || "#"}"${
+              it.id ? ` id="${it.id}"` : ""
             }>${escapeHtml(it.label)}</a>`
         )
         .join("")}
@@ -660,7 +660,7 @@ async function renderCustomerList() {
       searchResultsEl.innerHTML = `<p class="muted">Keine Treffer.</p>`;
       return;
     }
-    searchResultsEl.innerHTML = `<div style="overflow-x:auto"><table class="data-table">
+    searchResultsEl.innerHTML = `<div class="table-wrap"><table class="data-table">
       <thead><tr><th>Typ</th><th>Treffer</th><th>Kunde</th><th></th></tr></thead>
       <tbody>
         ${results
@@ -901,7 +901,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         <h1>${escapeHtml(customer.name)}</h1>
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
@@ -1165,7 +1165,7 @@ async function renderCustomerDetail(id) {
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${id}">${escapeHtml(customer.name)}</a></div>
         <h1>Schränke</h1>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${id}/it-doku">IT-Dokumentation</a>
         <a class="btn btn-ghost" href="#/kunden/${id}/verbindungen">Verbindungen</a>
         ${toolsMenuHtml([
@@ -1196,7 +1196,7 @@ async function renderCustomerDetail(id) {
                 ? `<div class="location-actions">
                     <a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>
                     <button class="btn btn-ghost btn-sm edit-location-btn" data-id="${l.id}">Bearbeiten</button>
-                    <button class="btn btn-ghost btn-sm delete-location-btn" data-id="${l.id}" style="color:var(--danger)">Löschen</button>
+                    <button class="btn btn-danger btn-sm delete-location-btn" data-id="${l.id}">Löschen</button>
                   </div>`
                 : `<a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>`
             }
@@ -1550,7 +1550,7 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
           )} Port ${b.port.port_number}</div>
               ${meta ? `<div class="meta">${meta}</div>` : ""}
             </div>
-            <button type="button" class="btn btn-ghost" style="color:var(--danger)" data-disconnect-id="${c.id}">Trennen</button>
+            <button type="button" class="btn btn-danger" data-disconnect-id="${c.id}">Trennen</button>
           </div>`;
         })
         .join("")}
@@ -1598,7 +1598,7 @@ function renderRackView(rack, devices, connections, templates) {
     rack.height_u
   } HE</span></h1>
       </div>
-      <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster no-print">
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
           { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
@@ -1612,7 +1612,7 @@ function renderRackView(rack, devices, connections, templates) {
       </div>
     </div>
     <div class="rack-toolbar no-print">
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
         <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
     vlanColorMode ? "An" : "Aus"
@@ -2059,7 +2059,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
-        <button type="button" class="btn btn-ghost" style="color:var(--danger)" id="p-disconnect">Trennen</button>
+        <button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>
       </div>
     `);
     document.getElementById("p-close").addEventListener("click", closeDialog);
@@ -2311,7 +2311,7 @@ async function renderTemplates() {
                 }${t.poe ? " · PoE" : ""}</div>
           </div>
           <div class="actions">
-            <button class="btn btn-ghost" data-id="${t.id}" style="color:var(--danger)">Löschen</button>
+            <button class="btn btn-danger" data-id="${t.id}">Löschen</button>
           </div>
         </div>
       `
@@ -2414,7 +2414,7 @@ async function renderConnections(customerId) {
     ${
       connections.length === 0
         ? `<p class="muted">Noch keine Verbindungen dokumentiert.</p>`
-        : `<div style="overflow-x:auto"><table class="data-table" id="data-table">
+        : `<div class="table-wrap"><table class="data-table" id="data-table">
       <thead><tr>
         <th>Schrank A</th><th>Gerät A</th><th>Port A</th>
         <th>Schrank B</th><th>Gerät B</th><th>Port B</th>
@@ -2671,7 +2671,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId) {
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
         <h1>IT-Dokumentation</h1>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
         <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
@@ -2862,7 +2862,7 @@ async function renderWlanSection(container, locationId) {
             ${
               meState.canWrite
                 ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
-                   <button type="button" class="btn-icon wlan-delete-btn" data-id="${w.id}" title="Löschen" style="color:var(--danger)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+                   <button type="button" class="btn-icon is-danger wlan-delete-btn" data-id="${w.id}" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
                 : ""
             }
           </div>
@@ -3078,7 +3078,7 @@ async function renderNotesSection(container, customerId) {
                 ${
                   meState.canWrite
                     ? `<button type="button" class="btn btn-ghost btn-sm note-edit-btn" data-id="${n.id}">Bearbeiten</button>
-                       <button type="button" class="btn btn-ghost btn-sm note-delete-btn" data-id="${n.id}" style="color:var(--danger)">Löschen</button>`
+                       <button type="button" class="btn btn-danger btn-sm note-delete-btn" data-id="${n.id}">Löschen</button>`
                     : ""
                 }
               </div>
@@ -3439,7 +3439,7 @@ async function renderDeviceRelations(containerEl, device, customerId) {
                 <span class="relation-origin muted">${r.direction === "out" ? "" : "(von dort verknüpft)"}</span>
                 ${
                   meState.canWrite
-                    ? `<button type="button" class="btn-icon relation-delete-btn" data-id="${r.id}" title="Verknüpfung entfernen" style="color:var(--danger)">×</button>`
+                    ? `<button type="button" class="btn-icon is-danger relation-delete-btn" data-id="${r.id}" title="Verknüpfung entfernen">×</button>`
                     : ""
                 }
               </li>`
@@ -3724,7 +3724,7 @@ async function renderRecordListSection(container, customerId, rt) {
   container.innerHTML = `
     <div class="view-header" style="margin-top:0;">
       <div></div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         ${
           !meState.canWrite
             ? ""
@@ -3769,7 +3769,7 @@ async function renderRecordListSection(container, customerId, rt) {
                 rt.key === "general-devices" || rt.key === "users" ? " oder importiere ihn" : ""
               }.</p>
             </div>`
-        : `<div style="overflow-x:auto"><table class="data-table sortable-table" id="rt-table">
+        : `<div class="table-wrap"><table class="data-table sortable-table" id="rt-table">
       <thead><tr>
         ${meState.canWrite ? `<th><input type="checkbox" id="rt-select-all" title="Alle auswählen"></th>` : ""}
         ${columns
@@ -3809,7 +3809,7 @@ async function renderRecordListSection(container, customerId, rt) {
             ${
               meState.canWrite
                 ? `<button class="btn-icon rt-edit-btn" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
-            <button class="btn-icon rt-delete-btn" title="Löschen" style="color:var(--danger)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+            <button class="btn-icon is-danger rt-delete-btn" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
                 : ""
             }
           </td>
@@ -4234,7 +4234,7 @@ async function openUserDetail(item, customerId, onEdit) {
         ? `<p class="muted" style="margin-top:1rem;">Kein Server/Gerät verknüpft.</p>`
         : !device
         ? `<p class="muted" style="margin-top:1rem;">Verknüpftes Gerät wurde gelöscht.</p>`
-        : `<h3 style="margin:1.2rem 0 0.4rem; font-size:0.95rem;">Verknüpftes Gerät: ${escapeHtml(device.name)}</h3>
+        : `<h3>Verknüpftes Gerät: ${escapeHtml(device.name)}</h3>
            <div class="field-grid">
              ${USER_DETAIL_DEVICE_FIELDS.map(
                (f) => `
@@ -4333,7 +4333,7 @@ function renderImportSummaryScreen(container, customerId, rt, { title, sections 
         <h2 style="margin:0;">${escapeHtml(title)}</h2>
         <p class="muted">${totalCount} ${totalCount === 1 ? "Eintrag" : "Einträge"} importiert.</p>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div class="cluster">
         <button type="button" class="btn btn-ghost" id="import-summary-print-btn">Drucken / Exportieren</button>
         <button type="button" class="btn btn-primary" id="import-summary-done-btn">Fertig</button>
       </div>
@@ -4341,8 +4341,8 @@ function renderImportSummaryScreen(container, customerId, rt, { title, sections 
     ${sections
       .map(
         (sec) => `
-      <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">${escapeHtml(sec.heading)}</h2>
-      <div style="overflow-x:auto">${sectionTableHtml(sec, "data-table")}</div>
+      <h2>${escapeHtml(sec.heading)}</h2>
+      <div class="table-wrap">${sectionTableHtml(sec, "data-table")}</div>
     `
       )
       .join("")}
@@ -4412,7 +4412,7 @@ function renderExcelImportStep2(container, customerId, rt, data) {
     ${
       data.rows.length === 0
         ? `<p class="muted">Keine Datenzeilen gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="data-table" id="excel-import-table">
+        : `<div class="table-wrap"><table class="data-table" id="excel-import-table">
       <thead><tr>
         <th></th>
         ${rt.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}
@@ -4486,7 +4486,7 @@ async function renderScanImportStep1(container, customerId, rt) {
     <div class="view-header" style="margin-top:0;">
       <div>
         <div class="crumb"><a href="#" id="scan-import-back">← Zurück zur Liste</a></div>
-        <h1 style="font-size:1.15rem;">Import / Re-Scan aus Netzwerk-Scan</h1>
+        <h1>Import / Re-Scan aus Netzwerk-Scan</h1>
       </div>
     </div>
     <p class="muted">
@@ -4554,10 +4554,10 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
   container.innerHTML = `
     <div class="view-header" style="margin-top:0;">
       <div>
-        <h1 style="font-size:1.15rem;">Import-Vorschau (${summaryParts.join(", ")})</h1>
+        <h1>Import-Vorschau (${summaryParts.join(", ")})</h1>
         <p class="muted">Gerätetyp ist ein Vorschlag anhand des MAC-Herstellers — bitte prüfen.</p>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div class="cluster">
         <button type="button" class="btn btn-ghost" id="scan-import-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="scan-import-commit">Ausgewählte übernehmen</button>
       </div>
@@ -4565,8 +4565,8 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
     ${
       newRows.length === 0
         ? ""
-        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Neue Geräte</h2>
-    <div style="overflow-x:auto"><table class="data-table" id="scan-new-table">
+        : `<h2>Neue Geräte</h2>
+    <div class="table-wrap"><table class="data-table" id="scan-new-table">
       <thead><tr>
         <th></th><th>IP</th><th>MAC</th><th>Status</th><th>Hersteller</th><th>Name</th><th>Gerätetyp</th><th>Standort</th><th>Passwort</th>
       </tr></thead>
@@ -4594,8 +4594,8 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
     ${
       changedRows.length === 0
         ? ""
-        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Geänderte Geräte (Re-Scan)</h2>
-    <div style="overflow-x:auto"><table class="data-table" id="scan-changed-table">
+        : `<h2>Geänderte Geräte (Re-Scan)</h2>
+    <div class="table-wrap"><table class="data-table" id="scan-changed-table">
       <thead><tr>
         <th></th><th>MAC</th><th>Hersteller</th><th>Name</th><th>IP</th>
       </tr></thead>
@@ -4714,7 +4714,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
     <div class="view-header" style="margin-top:0;">
       <div>
         <div class="crumb"><a href="#" id="ci-back">← Zurück zur Liste</a></div>
-        <h1 style="font-size:1.15rem;">Geräte-Import</h1>
+        <h1>Geräte-Import</h1>
       </div>
     </div>
     <p class="muted">
@@ -4739,7 +4739,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       <div class="field">
         <label>Windows-Server-Export</label>
         <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Server, Netzwerk-Daten, Benutzer, ggf. Domänen-PCs (PowerShell-Skript).</p>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div class="cluster">
           <a class="btn btn-ghost" href="/export-windows-server.ps1" download>Skript herunterladen</a>
           <input type="file" id="ci-windows-input" accept=".json" hidden>
           <button type="button" class="btn btn-ghost" id="ci-windows-choose">Datei wählen</button>
@@ -4749,7 +4749,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       <div class="field">
         <label>Netzwerk-Scan (Advanced IP Scanner)</label>
         <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Findet auch Geräte ohne Windows/Domäne (Drucker, NAS, PCs in Arbeitsgruppen ...).</p>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div class="cluster">
           <input type="file" id="ci-scan-input" accept=".csv,.xml,.html,.htm,.txt" hidden>
           <button type="button" class="btn btn-ghost" id="ci-scan-choose">Datei wählen</button>
           <span id="ci-scan-name" class="muted"></span>
@@ -4758,7 +4758,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       <div class="field">
         <label>RMM-Export</label>
         <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Nicht jeder Kunde hat unser RMM-Tool — falls ja, liefert es die reichhaltigsten Daten (Seriennummer, Garantie, letzter Benutzer).</p>
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div class="cluster">
           <input type="file" id="ci-rmm-input" accept=".csv" hidden>
           <button type="button" class="btn btn-ghost" id="ci-rmm-choose">Datei wählen</button>
           <span id="ci-rmm-name" class="muted"></span>
@@ -4843,10 +4843,10 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
   container.innerHTML = `
     <div class="view-header" style="margin-top:0;">
       <div>
-        <h1 style="font-size:1.15rem;">Import-Vorschau</h1>
+        <h1>Import-Vorschau</h1>
         <p class="muted">${devices.length} Gerät(e)${users.length ? `, ${users.length} Benutzer` : ""} gefunden.</p>
       </div>
-      <div style="display:flex; gap:8px;">
+      <div class="cluster">
         <button type="button" class="btn btn-ghost" id="ci-cancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="ci-commit">Übernehmen</button>
       </div>
@@ -4854,14 +4854,14 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       !server
         ? ""
-        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Server</h2>
+        : `<h2>Server</h2>
     ${
       serverExisting
         ? `<p class="muted">Bereits dokumentiert als „${escapeHtml(
             serverExisting.name
           )}" — Benutzer werden damit verknüpft, es wird kein neues Gerät angelegt.</p>
            <input type="hidden" id="ci-server-existing-id" value="${serverExisting.id}">`
-        : `<div style="overflow-x:auto"><table class="data-table">
+        : `<div class="table-wrap"><table class="data-table">
       <thead><tr><th></th><th>Name</th><th>IP-Adresse</th><th>Betriebssystem</th><th>Bemerkungen</th></tr></thead>
       <tbody><tr>
         <td><input type="checkbox" id="ci-server-include" checked></td>
@@ -4872,12 +4872,12 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
       </tr></tbody>
     </table></div>`
     }
-    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Netzwerk-Übersicht</h2>
+    <h2>Netzwerk-Übersicht</h2>
     <label style="display:flex; align-items:center; gap:6px; font-weight:normal;">
       <input type="checkbox" id="ci-network-include" ${hasNetworkData ? "checked" : ""}>
       Erkannte Werte in die Netzwerk-Übersicht des Kunden übernehmen (überschreibt nur leere Felder, nie bereits vorhandene Angaben)
     </label>
-    <div style="overflow-x:auto"><table class="data-table">
+    <div class="table-wrap"><table class="data-table">
       <thead><tr>${CI_NETWORK_FIELDS.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
       <tbody><tr>
         ${CI_NETWORK_FIELDS.map(
@@ -4885,11 +4885,11 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         ).join("")}
       </tr></tbody>
     </table></div>
-    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Benutzer</h2>
+    <h2>Benutzer</h2>
     ${
       users.length === 0
         ? `<p class="muted">Keine Benutzer in der Datei gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="data-table" id="ci-users-table">
+        : `<div class="table-wrap"><table class="data-table" id="ci-users-table">
       <thead><tr><th></th><th>Benutzer</th><th>E-Mail</th><th>Passwort</th><th>Sonstiges</th></tr></thead>
       <tbody>
         ${users
@@ -4899,15 +4899,15 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
             <td><input type="checkbox" class="ci-user-include" ${!u.alreadyExists && u.includeDefault !== false ? "checked" : ""}></td>
             <td>
               <input type="text" class="ci-user-name" value="${escapeHtml(u.benutzer)}">
-              ${u.alreadyExists ? `<div class="muted" style="font-size:0.8em;">bereits vorhanden</div>` : ""}
+              ${u.alreadyExists ? `<div class="hint">bereits vorhanden</div>` : ""}
               ${
                 // Karteileichen kommen abgewählt, aber mit Begründung — ein AD ohne je gelöschte
                 // Konten ist der Normalfall, und 40 tote Benutzer in der Doku helfen niemandem.
-                u.disabled ? `<div class="muted" style="font-size:0.8em;">im AD deaktiviert</div>` : ""
+                u.disabled ? `<div class="hint">im AD deaktiviert</div>` : ""
               }
               ${
                 typeof u.inactiveDays === "number" && u.inactiveDays > 365
-                  ? `<div class="muted" style="font-size:0.8em;">seit ${u.inactiveDays} Tagen nicht angemeldet</div>`
+                  ? `<div class="hint">seit ${u.inactiveDays} Tagen nicht angemeldet</div>`
                   : ""
               }
             </td>
@@ -4924,7 +4924,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       !duplicateGroups || duplicateGroups.length === 0
         ? ""
-        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Doppel-Einträge im Bestand (${duplicateGroups.length})</h2>
+        : `<h2>Doppel-Einträge im Bestand (${duplicateGroups.length})</h2>
     <p class="muted">Diese Geräte stehen schon vor diesem Import mehrfach in der Doku. Zusammenführen behält den ältesten Eintrag (mit seinen Tags, Verknüpfungen und Benutzern) und übernimmt aus den anderen alles, was dort ausgefüllt ist.</p>
     <div id="ci-duplicates">
       ${duplicateGroups
@@ -4957,7 +4957,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         .join("")}
     </div>`
     }
-    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Geräte</h2>
+    <h2>Geräte</h2>
     ${
       matchedCount === 0
         ? ""
@@ -4973,7 +4973,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       devices.length === 0
         ? `<p class="muted">Keine Geräte gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="data-table" id="ci-devices-table">
+        : `<div class="table-wrap"><table class="data-table" id="ci-devices-table">
       <thead><tr><th>Aktion</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Quelle(n)</th><th>Letzter Benutzer</th></tr></thead>
       <tbody>
         ${devices
@@ -4997,23 +4997,23 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
               <input type="text" class="ci-device-name" value="${escapeHtml(d.name)}">
               ${
                 d.match
-                  ? `<div class="muted" style="font-size:0.8em;">↔ „${escapeHtml(d.match.name)}" · ${escapeHtml(
+                  ? `<div class="hint">↔ „${escapeHtml(d.match.name)}" · ${escapeHtml(
                       MATCH_REASON_LABELS[d.match.reason] || d.match.reason
                     )}</div>`
                   : ""
               }
               ${
-                d.skipReason ? `<div class="muted" style="font-size:0.8em;">${escapeHtml(d.skipReason)}</div>` : ""
+                d.skipReason ? `<div class="hint">${escapeHtml(d.skipReason)}</div>` : ""
               }
               ${
                 typeof d.inactiveDays === "number" && d.inactiveDays > 365
-                  ? `<div class="muted" style="font-size:0.8em;">seit ${d.inactiveDays} Tagen nicht angemeldet</div>`
+                  ? `<div class="hint">seit ${d.inactiveDays} Tagen nicht angemeldet</div>`
                   : ""
               }
-              ${d.disabled ? `<div class="muted" style="font-size:0.8em;">im AD deaktiviert</div>` : ""}
+              ${d.disabled ? `<div class="hint">im AD deaktiviert</div>` : ""}
               ${
                 d.suggestedLocationId
-                  ? `<div class="muted" style="font-size:0.8em;">Standort: ${escapeHtml(locationName(d.suggestedLocationId))}</div>`
+                  ? `<div class="hint">Standort: ${escapeHtml(locationName(d.suggestedLocationId))}</div>`
                   : ""
               }
             </td>
@@ -5228,7 +5228,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
     <div class="view-header" style="margin-top:0;">
       <div>
         <div class="crumb"><a href="#" id="dup-back">← Zurück zur Liste</a></div>
-        <h1 style="font-size:1.15rem;">Doppel-Einträge</h1>
+        <h1>Doppel-Einträge</h1>
       </div>
     </div>
     ${
@@ -5324,7 +5324,7 @@ async function renderExpiringLicenses() {
     ${
       items.length === 0
         ? `<p class="muted">Keine ablaufenden Lizenzen gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="data-table">
+        : `<div class="table-wrap"><table class="data-table">
       <thead><tr><th>Kunde</th><th>Produkt</th><th>Lizenz</th><th>Läuft ab am</th><th>Installiert auf</th></tr></thead>
       <tbody>
         ${items
@@ -5496,7 +5496,7 @@ async function renderDevicesView(customerId, deviceId) {
   )}</a></div>
         <h1>Geräte</h1>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Als Tabelle</a>
       </div>
@@ -5647,7 +5647,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
           ${device.ip_adresse ? `<span class="sep">·</span><span>${escapeHtml(device.ip_adresse)}</span>` : ""}
         </div>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=general-devices">In der Tabelle bearbeiten</a>
       </div>
     </div>
@@ -6044,7 +6044,7 @@ async function renderAgentsView(customerId) {
   )}</a></div>
         <h1>Agenten</h1>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
       </div>

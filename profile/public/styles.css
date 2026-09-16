@@ -10,6 +10,16 @@
    es nur gerade gesperrt. */
 .readonly-value { padding: 0.55rem 0; font-weight: var(--fw-semibold); }
 
+/* Die Beschriftung eines schreibgeschützten Wertes tritt zurück. Die gemeinsame
+   .field-Regel setzt Beschriftungen halbfett — richtig über einem Eingabefeld,
+   wo die Beschriftung sagt was man eintragen soll, aber falsch über einem
+   Wert, der nur dasteht: dort waren „Name" und „Moritz Häberle" gleich schwer
+   und die Abstufung weg. */
+.field:has(.readonly-value) > label {
+  color: var(--muted);
+  font-weight: var(--fw-normal);
+}
+
 .actions { margin-top: var(--space-5); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 
 .vcard-qr {

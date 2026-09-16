@@ -743,7 +743,11 @@ select {
 .btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
 .btn-icon.is-active,
 .btn-icon.active { color: var(--accent-solid); }
-.btn-icon.is-danger:hover { color: var(--danger); background: transparent; }
+/* Ein Zeichenknopf, der etwas wegnimmt, sagt das schon im Ruhezustand — nicht
+   erst, wenn der Zeiger darauf liegt. Vorher hat sich das jede Stelle als
+   `style="color:var(--danger)"` selbst hingeschrieben (allein in doku viermal). */
+.btn-icon.is-danger { color: var(--danger); }
+.btn-icon.is-danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 /* Laufender Vorgang an der Schaltfläche selbst: der Knopf bleibt stehen, sagt
    was er tut und lässt sich nicht ein zweites Mal drücken. Ein Knopf, der
@@ -972,6 +976,24 @@ select {
 .badge-danger { --state: var(--danger); }
 .badge-info { --state: var(--accent-solid); }
 :root[data-theme="dark"] .badge-info { --state: var(--accent); }
+
+/* Gefüllte Bauform. Die getönte oben ist die Vorgabe — sie ordnet sich einer
+   Tabellenzeile unter, und genau das will man bei einem Zustand, den man im
+   Vorbeigehen liest. Gefüllt ist für die andere Sorte: eine harte
+   Kennzeichnung, die sich nicht unterordnen soll ("Bot", "weitergeleitet"),
+   weil sie ändert, wie die ganze Zeile zu lesen ist.
+
+   Schriftfarbe: im hellen Thema weiß, im dunklen die Seitenfarbe. Die
+   Zustandsfarben sind im Dunklen helle Pastelltöne — weiße Schrift darauf käme
+   auf 2,7:1 und wäre unlesbar; dieselbe Fläche mit dunkler Schrift liegt bei
+   6,5–7,9:1. Deshalb dreht sich die Schriftfarbe mit dem Thema und nicht mit
+   dem Zustand. */
+.badge-solid {
+  background: var(--state);
+  border-color: var(--state);
+  color: #fff;
+}
+:root[data-theme="dark"] .badge-solid { color: var(--bg); }
 
 /* Zustand als Text in einer Zelle, ohne Rahmen. Das Zeichen davor kommt aus dem
    Markup (✓ ! – ), nicht aus CSS: es soll beim Kopieren der Zeile mitgehen. */
@@ -1308,6 +1330,11 @@ select {
   cursor: pointer;
 }
 .account-item:hover { background: var(--accent-wash); color: var(--accent); }
+/* Ein Eintrag, der etwas löscht oder abmeldet, hebt sich vom Rest des Menüs ab. */
+.account-item.is-danger,
+.menu-item.is-danger { color: var(--danger); }
+.account-item.is-danger:hover,
+.menu-item.is-danger:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
 @media (max-width: 640px) {
   .app-header {
