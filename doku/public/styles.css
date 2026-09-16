@@ -1245,3 +1245,10 @@ table.conn-table.sortable-table th { padding: 0; }
 .health-chip.is-warn { color: #8a6400; border-color: #b8860b; }
 .health-chip.is-fail { color: var(--danger); border-color: var(--danger); }
 :root[data-theme="dark"] .health-chip.is-warn { color: #e0b44a; }
+
+/* Agentenliste: waagerecht scrollbar auf schmalen Schirmen, statt die Seite selbst breit zu
+   machen — die einzige Ausnahme von "nichts scrollt waagerecht", und genau dafuer gedacht. */
+.conn-table-wrap { overflow-x: auto; }
+.agent-revoked td { color: var(--muted); text-decoration: line-through; }
+.agent-revoked td a { text-decoration: line-through; }
+.agent-link-select { max-width: 320px; }

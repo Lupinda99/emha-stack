@@ -236,16 +236,18 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
 
-      // Ohne verknüpftes Gerät gibt es nichts, woran die Messwerte hängen könnten. Statt sie
-      // wegzuwerfen wird ein offener Hinweis erzeugt, damit jemand das Gerät zuordnen kann.
+      // Ohne verknüpftes Gerät gibt es nichts, woran die Messwerte hängen könnten.
+      //
+      // Hier stand zuerst ein Eintrag in rmm_inventory_uploads als "offener Hinweis". Das war
+      // falsch: bei einem Takt von fünf Minuten hätte ein nicht zugeordnetes Gerät 288 Zeilen pro
+      // Tag erzeugt und den Eingangskorb unbrauchbar gemacht (im Test nach drei Läufen aufgefallen).
+      //
+      // Der Agent selbst IST der offene Punkt — general_device_id IS NULL ist die Frage, und die
+      // Antwort gibt ein Mensch genau einmal. last_seen_at ist oben bereits gesetzt, das Gerät
+      // taucht also in der Liste der zuzuordnenden Agenten auf. Die Messwerte dieses Laufs sind
+      // verloren, und das ist richtig so: sie an ein Gerät zu hängen, das es nicht gibt, ginge nicht,
+      // und sie auf Vorrat zu speichern hieße, Daten ohne Bezug zu sammeln.
       if (!agent.general_device_id) {
-        await pool.query(
-          `INSERT INTO rmm_inventory_uploads (customer_id, location_id, agent_id, source_host, payload, schema_version)
-           VALUES ($1,$2,$3,$4,$5,$6)
-           ON CONFLICT DO NOTHING`,
-          [agent.customer_id, agent.location_id, agent.id, agent.hostname,
-           JSON.stringify({ reason: "metrics_without_device", hostname: agent.hostname }), 0]
-        );
         return res.status(202).json({ accepted: false, reason: "device_not_linked" });
       }
 

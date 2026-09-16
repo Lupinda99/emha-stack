@@ -1,0 +1,197 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.Versioning;
+using System.Text;
+using System.Text.Json;
+
+namespace Emha.Collector;
+
+// Die Verbindung zu emha.app. Outbound-only über HTTPS (Masterplan Kap. 8) — der Collector
+// horcht auf nichts und nimmt keine Befehle entgegen.
+[SupportedOSPlatform("windows")]
+internal sealed class ApiClient
+{
+    private readonly HttpClient _http;
+    private readonly string _baseUrl;
+
+    public ApiClient(string baseUrl)
+    {
+        _baseUrl = baseUrl.TrimEnd('/');
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd($"EmhaCollector/{Program.Version}");
+    }
+
+    public sealed record Result(bool Ok, HttpStatusCode Status, string Body);
+
+    private async Task<Result> PostAsync(string path, string json, string bearer)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}{path}")
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+
+        using var response = await _http.SendAsync(request);
+        var body = await response.Content.ReadAsStringAsync();
+        return new Result(response.IsSuccessStatusCode, response.StatusCode, body);
+    }
+
+    // Drei Versuche mit wachsender Pause. Gegen einen kurzen Netzaussetzer oder einen Neustart
+    // des Servers hilft das; gegen ein abgelehntes Credential nicht — deshalb wird bei 4xx sofort
+    // aufgegeben statt dreimal dasselbe falsche Token zu schicken.
+    private async Task<Result> PostWithRetryAsync(string path, string json, string bearer)
+    {
+        Result last = new(false, 0, "");
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                last = await PostAsync(path, json, bearer);
+                if (last.Ok) return last;
+                var code = (int)last.Status;
+                if (code >= 400 && code < 500 && code != 429) return last;
+            }
+            catch (Exception ex)
+            {
+                last = new Result(false, 0, ex.Message);
+            }
+            if (attempt < 3) await Task.Delay(TimeSpan.FromSeconds(attempt * 5));
+        }
+        return last;
+    }
+
+    // --- Registrierung ------------------------------------------------------------------------
+
+    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error);
+
+    public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.ServerInfo server)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            hostname = server.Hostname,
+            machineGuid = server.MachineGuid,
+            smbiosUuid = server.SmbiosUuid,
+            serialNumber = server.SerialNumber,
+            adObjectGuid = server.AdObjectGuid,
+            collectorVersion = Program.Version,
+        });
+
+        var result = await PostWithRetryAsync("/api/agent/v1/enroll", payload, enrollmentToken);
+        if (!result.Ok) return new EnrollResult(false, "", false, Describe(result));
+
+        try
+        {
+            using var doc = JsonDocument.Parse(result.Body);
+            var credential = doc.RootElement.GetProperty("credential").GetString() ?? "";
+            var linked = doc.RootElement.TryGetProperty("deviceLinked", out var l) && l.ValueKind == JsonValueKind.True;
+            return credential.Length > 0
+                ? new EnrollResult(true, credential, linked, "")
+                : new EnrollResult(false, "", false, "Antwort enthielt kein Credential");
+        }
+        catch (Exception ex)
+        {
+            return new EnrollResult(false, "", false, $"Antwort nicht lesbar: {ex.Message}");
+        }
+    }
+
+    // --- Daten senden -------------------------------------------------------------------------
+
+    public Task<Result> SendMetricsAsync(string credential, string json) =>
+        PostWithRetryAsync("/api/agent/v1/metrics", json, credential);
+
+    public Task<Result> SendInventoryAsync(string credential, string json) =>
+        PostWithRetryAsync("/api/agent/v1/inventory", json, credential);
+
+    public static string Describe(Result r) =>
+        r.Status == 0 ? $"keine Verbindung ({r.Body})" : $"HTTP {(int)r.Status}: {Trim(r.Body)}";
+
+    private static string Trim(string body) => body.Length <= 200 ? body : body[..200] + "…";
+}
+
+// Offline-Warteschlange (Masterplan Kap. 15, 105).
+//
+// Ein Notebook beim Kunden ohne Netz, ein Server während eines Leitungsausfalls: was dann nicht
+// gesendet werden kann, wird auf die Platte gelegt und beim nächsten Lauf mitgeschickt. Ohne das
+// wäre jede Messung während einer Störung verloren — ausgerechnet die Zeit, über die man
+// hinterher am meisten wissen will.
+//
+// Bewusst als schlichte Dateien statt SQLite: die Warteschlange hält Minuten bis Stunden, nicht
+// Wochen, und eine Datenbankdatei mitzuliefern wäre für ein paar JSON-Häppchen unangemessen.
+[SupportedOSPlatform("windows")]
+internal static class Spool
+{
+    // Genug für gut zwei Tage im Fünf-Minuten-Takt. Läuft die Störung länger, sind die ältesten
+    // Messwerte ohnehin die uninteressantesten — sie fallen zuerst weg, Ergebnisse von Befehlen
+    // gäbe es hier ohnehin keine (Kap. 105: bei voller Queue zuerst Bulk-Monitoring verwerfen).
+    private const int MaxFiles = 600;
+
+    public static void Add(string kind, string json)
+    {
+        try
+        {
+            Config.EnsureDataDir();
+            var name = $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{kind}.json";
+            File.WriteAllText(Path.Combine(Config.SpoolDir, name), json, new UTF8Encoding(false));
+            Trim();
+        }
+        catch (Exception ex)
+        {
+            Config.Log($"Warteschlange: konnte nicht ablegen — {ex.Message}");
+        }
+    }
+
+    private static void Trim()
+    {
+        var files = new DirectoryInfo(Config.SpoolDir).GetFiles("*.json").OrderBy(f => f.Name).ToList();
+        foreach (var file in files.Take(Math.Max(0, files.Count - MaxFiles)))
+        {
+            try { file.Delete(); } catch { }
+        }
+    }
+
+    // Beim nächsten erfolgreichen Lauf abarbeiten. Bricht beim ersten Fehlschlag ab, statt sich
+    // durch hunderte Dateien gegen eine Leitung zu werfen, die gerade nicht da ist.
+    public static async Task<int> FlushAsync(ApiClient api, string credential)
+    {
+        var sent = 0;
+        try
+        {
+            var files = new DirectoryInfo(Config.SpoolDir).GetFiles("*.json").OrderBy(f => f.Name).ToList();
+            foreach (var file in files)
+            {
+                var json = File.ReadAllText(file.FullName);
+                var isInventory = file.Name.Contains("-inventory", StringComparison.OrdinalIgnoreCase);
+                var result = isInventory
+                    ? await api.SendInventoryAsync(credential, json)
+                    : await api.SendMetricsAsync(credential, json);
+
+                if (!result.Ok)
+                {
+                    // 4xx heißt: dieses Paket wird auch beim nächsten Mal nicht angenommen.
+                    // Wegwerfen, sonst verstopft es die Warteschlange für immer.
+                    if ((int)result.Status >= 400 && (int)result.Status < 500)
+                    {
+                        Config.Log($"Warteschlange: {file.Name} endgültig abgelehnt ({(int)result.Status}), verworfen");
+                        try { file.Delete(); } catch { }
+                        continue;
+                    }
+                    break;
+                }
+
+                try { file.Delete(); } catch { }
+                sent++;
+            }
+        }
+        catch (Exception ex)
+        {
+            Config.Log($"Warteschlange: {ex.Message}");
+        }
+        return sent;
+    }
+
+    public static int Count()
+    {
+        try { return Directory.Exists(Config.SpoolDir) ? Directory.GetFiles(Config.SpoolDir, "*.json").Length : 0; }
+        catch { return 0; }
+    }
+}

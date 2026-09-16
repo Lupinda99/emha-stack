@@ -17,9 +17,30 @@ namespace Emha.Collector;
 [SupportedOSPlatform("windows")]
 internal static class Program
 {
-    private const string Version = "1.0.0";
+    // Aus der Assembly gelesen, nicht als Konstante gepflegt. Die Version steht ausschließlich in
+    // der csproj; jede zweite Stelle waere eine Stelle, an der sie irgendwann abweicht — genau das
+    // ist beim ersten Versuch passiert (Code 1.1.0, Paket 1.0.0).
+    public static readonly string Version =
+        System.Reflection.Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.0";
 
-    private static int Main(string[] args)
+    private static async Task<int> Main(string[] args)
+    {
+        // Letzte Sicherung: ein Werkzeug, das beim Kunden mit einer .NET-Stapelüberwachung
+        // abbricht, sagt dem Techniker davor nichts und sieht aus wie ein kaputtes Programm.
+        // Die vollständige Ausnahme geht ins Protokoll, auf den Bildschirm kommt ein Satz.
+        try
+        {
+            return await RunAsync(args);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Abbruch: {ex.Message}");
+            Config.Log($"Unbehandelter Fehler: {ex}");
+            return 9;
+        }
+    }
+
+    private static async Task<int> RunAsync(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
 
@@ -30,10 +51,43 @@ internal static class Program
             return 0;
         }
 
+        // Die Serveradresse kommt aus der Registry (vom MSI gesetzt) und laesst sich pro Aufruf
+        // ueberschreiben — praktisch beim Testen gegen eine andere Umgebung.
+        var serverUrl = options.ServerUrl.Length > 0 ? options.ServerUrl : Config.ServerUrl;
+
+        // Betriebsarten, die mit dem Server sprechen. Alles davon braucht eine Serveradresse;
+        // ohne sie waere jeder Versuch ein Fehlschlag mit unklarer Ursache.
+        if (options.Mode is not Mode.Collect)
+        {
+            if (options.Mode is Mode.Status)
+            {
+                Modes.PrintStatus(serverUrl);
+                return 0;
+            }
+            if (options.Mode is Mode.RemoveTasks) return Modes.Teardown();
+
+            if (serverUrl.Length == 0)
+            {
+                Console.Error.WriteLine("Keine Serveradresse. Entweder --server https://doku.emha.app angeben");
+                Console.Error.WriteLine("oder das MSI-Paket installieren, das sie in der Registry hinterlegt.");
+                return 2;
+            }
+
+            switch (options.Mode)
+            {
+                case Mode.Enroll:
+                    return await Modes.EnrollAsync(options.EnrollToken, serverUrl);
+                case Mode.Metrics:
+                    return await Modes.SendMetricsAsync(serverUrl);
+                case Mode.Setup:
+                    return await Modes.SetupAsync(serverUrl, options.MetricsMinutes);
+            }
+        }
+
         var export = new ExportRoot();
         export.Collector.Version = Version;
         export.Collector.CollectedAt = DateTime.UtcNow.ToString("o");
-        export.Collector.RanAsAdmin = IsElevated();
+        export.Collector.RanAsAdmin = Config.IsElevated();
 
         Log(options, $"EMHA Collector {Version}");
         Log(options, export.Collector.RanAsAdmin
@@ -108,6 +162,15 @@ internal static class Program
         Log(options, "");
         Log(options, $"Geschrieben: {path}");
         Log(options, Summary(export));
+
+        // --upload: dieselben Daten zusaetzlich direkt an emha.app. Die Datei wird trotzdem
+        // geschrieben — geht die Uebertragung schief, hat man sie wenigstens noch von Hand.
+        if (options.Mode == Mode.Upload)
+        {
+            Log(options, "");
+            return await Modes.UploadInventoryAsync(export, serverUrl);
+        }
+
         Log(options, "");
         Log(options, "Weiter in doku: Kunde öffnen → Import → diese Datei hochladen.");
 
@@ -183,19 +246,6 @@ internal static class Program
         return $"emha-export-{safe}-{DateTime.Now:yyyyMMdd-HHmmss}.json";
     }
 
-    private static bool IsElevated()
-    {
-        try
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     // Die einzige ausgehende Verbindung des Collectors — und deshalb nur auf ausdrückliche
     // Anforderung. Ein Werkzeug, das beim Kunden unaufgefordert einen fremden Dienst kontaktiert,
     // ist eine unangenehme Überraschung, egal wie harmlos die Abfrage ist.
@@ -216,24 +266,35 @@ internal static class Program
         Console.WriteLine($"""
             EMHA Collector {Version}
 
-            Sammelt die Inventardaten dieses Windows-Systems und schreibt sie als JSON-Datei,
-            die in doku.emha.app hochgeladen wird.
+            Sammelt die Inventardaten eines Windows-Systems für emha.app.
 
-            Aufruf:
-              EmhaCollector.exe [Optionen]
+            Betriebsarten:
+              (ohne Angabe)    Sammeln und als JSON-Datei ablegen. Braucht keine Registrierung
+                               und keine Netzwerkverbindung.
+              --setup          Einmalige Einrichtung: registrieren und geplante Aufgaben anlegen.
+                               Das ist der Normalfall nach der Installation.
+              --enroll [token] Nur registrieren. Ohne Angabe wird der Token aus der Registry
+                               gelesen (vom MSI-Paket gesetzt).
+              --metrics        Messwerte sammeln und senden. Läuft normalerweise als geplante
+                               Aufgabe im Fünf-Minuten-Takt.
+              --upload         Vollinventar sammeln, als Datei ablegen UND senden.
+              --status         Zeigen, was eingerichtet ist.
+              --remove-tasks   Geplante Aufgaben wieder entfernen.
 
             Optionen:
-              --out <Pfad>     Zieldatei oder Zielordner. Standard: neben der EXE.
-              --skip <Liste>   Quellen auslassen, kommagetrennt:
-                               ad, dhcp, dns, hyperv, printers
-              --public-ip      Öffentliche IP über api.ipify.org ermitteln.
-                               Standard aus — das ist die einzige ausgehende Verbindung.
-              --quiet          Keine Ausgabe außer Fehlern.
-              --help           Diese Hilfe.
+              --server <url>     Serveradresse übersteuern. Standard: aus der Registry.
+              --interval <min>   Takt der Messwerte bei --setup. Standard: 5.
+              --out <Pfad>       Zieldatei oder Zielordner. Standard: neben der EXE.
+              --skip <Liste>     Quellen auslassen: ad, dhcp, dns, hyperv, printers
+              --public-ip        Öffentliche IP über api.ipify.org ermitteln.
+                                 Standard aus — das ist die einzige ausgehende Verbindung
+                                 neben der zu emha.app selbst.
+              --quiet            Keine Ausgabe außer Fehlern.
+              --help             Diese Hilfe.
 
             Hinweise:
               Als Administrator ausführen. Ohne erhöhte Rechte fehlen Rollen-, AD- und
-              Druckerdaten.
+              Druckerdaten, und die geplanten Aufgaben lassen sich nicht anlegen.
 
               Auf einem Domain Controller liefert der Lauf am meisten: Benutzer, Computer,
               DHCP, DNS und Hyper-V auf einmal. Auf einem einzelnen PC beschreibt er nur
@@ -243,9 +304,15 @@ internal static class Program
             """);
     }
 
-    private sealed class Options
+    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks }
+
+    internal sealed class Options
     {
+        public Mode Mode { get; private set; } = Mode.Collect;
         public string? OutPath { get; private set; }
+        public string ServerUrl { get; private set; } = "";
+        public string EnrollToken { get; private set; } = "";
+        public int MetricsMinutes { get; private set; } = 5;
         public HashSet<string> Skip { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool PublicIp { get; private set; }
         public bool Quiet { get; private set; }
@@ -258,6 +325,36 @@ internal static class Program
             {
                 switch (args[i].ToLowerInvariant())
                 {
+                    case "--setup":
+                        o.Mode = Mode.Setup;
+                        break;
+                    case "--enroll":
+                        o.Mode = Mode.Enroll;
+                        // Der Token ist optional: ohne ihn wird der aus der Registry genommen.
+                        // Deshalb nur dann als Wert lesen, wenn das nächste Argument keine
+                        // weitere Option ist.
+                        if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                            o.EnrollToken = args[++i];
+                        break;
+                    case "--metrics":
+                        o.Mode = Mode.Metrics;
+                        break;
+                    case "--upload":
+                        o.Mode = Mode.Upload;
+                        break;
+                    case "--status":
+                        o.Mode = Mode.Status;
+                        break;
+                    case "--remove-tasks":
+                        o.Mode = Mode.RemoveTasks;
+                        break;
+                    case "--server" when i + 1 < args.Length:
+                        o.ServerUrl = args[++i].TrimEnd('/');
+                        break;
+                    case "--interval" when i + 1 < args.Length:
+                        if (int.TryParse(args[++i], out var minutes) && minutes is >= 1 and <= 1440)
+                            o.MetricsMinutes = minutes;
+                        break;
                     case "--out" when i + 1 < args.Length:
                         o.OutPath = args[++i];
                         break;

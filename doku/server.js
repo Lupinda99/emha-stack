@@ -2308,6 +2308,147 @@ app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
   res.status(204).end();
 });
 
+// --- Agenten (Technikerseite) ----------------------------------------------------------------
+
+app.get("/api/customers/:id/agents", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
+            a.general_device_id, a.machine_guid, a.smbios_uuid, a.serial,
+            COALESCE(g.name, '') AS device_name,
+            COALESCE(l.name, '') AS location_name,
+            COALESCE(p.name, '') AS profile_name
+       FROM rmm_agents a
+       LEFT JOIN general_devices g ON g.id = a.general_device_id
+       LEFT JOIN locations l ON l.id = a.location_id
+       LEFT JOIN rmm_enrollment_profiles p ON p.id = a.profile_id
+      WHERE a.customer_id = $1
+      ORDER BY (a.general_device_id IS NULL) DESC, lower(a.hostname)`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+// Einen meldenden Agenten einem dokumentierten Gerät zuordnen. Das ist die Handlung, die den Fall
+// auflöst, in dem das automatische Matching nichts Starkes gefunden hat (Kap. 52) — bewusst ein
+// Mensch und kein Automatismus, denn genau hier entscheidet sich, ob Messwerte am richtigen Gerät
+// landen.
+app.post("/api/agents/:id/link", async (req, res) => {
+  const deviceId = req.body?.generalDeviceId ? Number(req.body.generalDeviceId) : null;
+
+  const agentRes = await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id]);
+  if (agentRes.rows.length === 0) return res.status(404).json({ error: "Agent nicht gefunden" });
+  const agent = agentRes.rows[0];
+
+  if (deviceId !== null) {
+    // Das Gerät muss demselben Kunden gehören — sonst könnte eine Zuordnung die Messwerte eines
+    // Kunden an die Dokumentation eines anderen hängen.
+    const devRes = await pool.query(`SELECT id, name, customer_id FROM general_devices WHERE id = $1`, [deviceId]);
+    if (devRes.rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+    if (devRes.rows[0].customer_id !== agent.customer_id) {
+      return res.status(400).json({ error: "Gerät gehört zu einem anderen Kunden." });
+    }
+
+    // Beim Zuordnen wandert die Identität des Agenten in die Dokumentation — ab dann erkennt auch
+    // der Import dieses Gerät wieder, nicht nur der Agent. Vorhandene Werte werden dabei nicht
+    // überschrieben: steht dort schon eine Seriennummer, ist die von einem früheren Lauf und
+    // gehört nicht stillschweigend ersetzt.
+    await pool.query(
+      `UPDATE general_devices
+          SET machine_guid = CASE WHEN machine_guid = '' THEN $2 ELSE machine_guid END,
+              smbios_uuid  = CASE WHEN smbios_uuid  = '' THEN $3 ELSE smbios_uuid  END,
+              serial       = CASE WHEN serial       = '' THEN $4 ELSE serial       END,
+              last_seen_at = COALESCE($5, last_seen_at),
+              last_source  = 'Collector'
+        WHERE id = $1`,
+      [deviceId, agent.machine_guid, agent.smbios_uuid, agent.serial, agent.last_seen_at]
+    );
+  }
+
+  await pool.query(`UPDATE rmm_agents SET general_device_id = $1 WHERE id = $2`, [deviceId, agent.id]);
+
+  await logAudit(pool, {
+    customerId: agent.customer_id,
+    entityType: "rmm_agents",
+    entityName: agent.hostname,
+    action: deviceId === null ? "unlinked" : "linked",
+    detail: deviceId === null ? "Zuordnung zum Gerät aufgehoben" : "Agent einem Gerät zugeordnet",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+app.post("/api/agents/:id/revoke", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Agenten sperren." });
+  const { rows } = await pool.query(
+    `UPDATE rmm_agents SET status = 'revoked', revoked_at = now()
+      WHERE id = $1 AND status <> 'revoked' RETURNING customer_id, hostname`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden oder bereits gesperrt." });
+  await logAudit(pool, {
+    customerId: rows[0].customer_id,
+    entityType: "rmm_agents",
+    entityName: rows[0].hostname,
+    action: "revoked",
+    detail: "Agent gesperrt — das Credential ist ab sofort ungültig",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Eingegangenes Inventar ------------------------------------------------------------------
+
+app.get("/api/customers/:id/inventory-uploads", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.source_host, u.collector_version, u.status, u.received_at,
+            u.reviewed_at, u.reviewed_by, COALESCE(l.name, '') AS location_name,
+            jsonb_array_length(COALESCE(u.payload->'users', '[]'::jsonb))     AS n_users,
+            jsonb_array_length(COALESCE(u.payload->'computers', '[]'::jsonb)) AS n_computers,
+            jsonb_array_length(COALESCE(u.payload->'vms', '[]'::jsonb))       AS n_vms,
+            jsonb_array_length(COALESCE(u.payload->'printers', '[]'::jsonb))  AS n_printers
+       FROM rmm_inventory_uploads u
+       LEFT JOIN locations l ON l.id = u.location_id
+      WHERE u.customer_id = $1 AND u.status = 'pending'
+      ORDER BY u.received_at DESC
+      LIMIT 50`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+// Dasselbe Review wie beim Hochladen einer Datei — nur dass die Daten schon dastehen.
+app.post("/api/customers/:id/inventory-uploads/:uploadId/preview", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT payload FROM rmm_inventory_uploads WHERE id = $1 AND customer_id = $2`,
+    [req.params.uploadId, req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Eingang nicht gefunden" });
+  try {
+    res.json(await buildWindowsImportPreview(req.params.id, Buffer.from(JSON.stringify(rows[0].payload), "utf8")));
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post("/api/inventory-uploads/:id/status", async (req, res) => {
+  const status = req.body?.status === "discarded" ? "discarded" : "reviewed";
+  const { rows } = await pool.query(
+    `UPDATE rmm_inventory_uploads SET status = $1, reviewed_at = now(), reviewed_by = $2
+      WHERE id = $3 AND status = 'pending' RETURNING customer_id, source_host`,
+    [status, currentUser(req), req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden oder bereits bearbeitet." });
+  await logAudit(pool, {
+    customerId: rows[0].customer_id,
+    entityType: "rmm_inventory_uploads",
+    entityName: rows[0].source_host,
+    action: status === "discarded" ? "discarded" : "reviewed",
+    detail: status === "discarded" ? "Eingegangenes Inventar verworfen" : "Eingegangenes Inventar als geprüft markiert",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 agentApi.register(app, { pool, express, deviceMatch, logAudit });
@@ -2571,39 +2712,45 @@ async function upsertNetworkOverviewPartial(locationId, customerId, customerName
 // included user is automatically linked (it_users.linked_general_device_id) to the server device
 // they came from, so "import a server with all its users" produces one connected picture instead
 // of two disconnected lists the admin would have to cross-reference by hand.
-app.post("/api/customers/:id/windows-import/preview", uploadScan.single("file"), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
-  const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
-  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
-  let parsed;
-  try {
-    parsed = parseWindowsExport(req.file.buffer);
-  } catch (err) {
-    // parseWindowsExport only ever throws its own static, German, first-party validation messages
-    // (no interpolated library internals) — safe to show directly, same as any other 400 here.
-    return res.status(400).json({ error: err.message });
-  }
+// Aus der Route herausgezogen, damit derselbe Ablauf auch fuer ein Inventar gilt, das ein Agent
+// geschickt hat (siehe /inventory-uploads/:id/preview weiter unten). Ein zweiter, fast gleicher
+// Pruefpfad fuer dieselben Daten waere genau die Sorte Verdopplung, die spaeter auseinanderlaeuft.
+async function buildWindowsImportPreview(customerId, buffer) {
+  const parsed = parseWindowsExport(buffer);
   const existingDeviceRes = await pool.query(
     `SELECT id, name FROM general_devices WHERE customer_id = $1 AND lower(name) = lower($2) LIMIT 1`,
-    [req.params.id, parsed.server.name]
+    [customerId, parsed.server.name]
   );
-  const existingUsersRes = await pool.query(`SELECT benutzer FROM it_users WHERE customer_id = $1`, [req.params.id]);
+  const existingUsersRes = await pool.query(`SELECT benutzer FROM it_users WHERE customer_id = $1`, [customerId]);
   const existingUserNames = new Set(existingUsersRes.rows.map((r) => r.benutzer.toLowerCase()));
   const users = parsed.users.map((u) => ({ ...u, alreadyExists: existingUserNames.has(u.benutzer.toLowerCase()) }));
 
   const existingDevicesRes = await pool.query(`SELECT name FROM general_devices WHERE customer_id = $1`, [
-    req.params.id,
+    customerId,
   ]);
   const existingDeviceNames = new Set(existingDevicesRes.rows.map((r) => r.name.toLowerCase()));
   const computers = parsed.computers.map((c) => ({ ...c, alreadyExists: existingDeviceNames.has(c.name.toLowerCase()) }));
 
-  res.json({
+  return {
     server: parsed.server,
     serverExisting: existingDeviceRes.rows[0] || null,
     network: parsed.network,
     users,
     computers,
-  });
+  };
+}
+
+app.post("/api/customers/:id/windows-import/preview", uploadScan.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
+  const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  try {
+    res.json(await buildWindowsImportPreview(req.params.id, req.file.buffer));
+  } catch (err) {
+    // parseWindowsExport wirft ausschliesslich eigene, deutschsprachige Pruefmeldungen ohne
+    // Bibliotheks-Interna — die duerfen direkt angezeigt werden, wie jeder andere 400er hier.
+    res.status(400).json({ error: err.message });
+  }
 });
 
 app.post("/api/customers/:id/windows-import/commit", async (req, res) => {

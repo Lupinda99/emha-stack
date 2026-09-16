@@ -1,0 +1,102 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using System.Text;
+
+namespace Emha.Collector;
+
+// Die beiden geplanten Aufgaben, über die der Collector regelmäßig läuft.
+//
+// Warum keine COM-Automatisierung der Aufgabenplanung: schtasks.exe ist auf jedem Windows seit
+// XP vorhanden, braucht keine zusätzliche Abhängigkeit im Paket und ist bei einem Fehlschlag
+// lesbar — die Fehlermeldung kann man im Protokoll nachlesen und von Hand nachvollziehen.
+//
+// Warum zwei Aufgaben und nicht eine: die beiden Läufe beantworten verschiedene Fragen und haben
+// deshalb verschiedene Takte. Messwerte sind klein und sollen aktuell sein; ein Vollinventar ist
+// groß und ändert sich selten. Beides in einen Fünf-Minuten-Takt zu werfen hieße, bei 3000
+// Geräten täglich ein Vielfaches an Daten zu bewegen, das sich nie geändert hat.
+[SupportedOSPlatform("windows")]
+internal static class ScheduledTasks
+{
+    public const string MetricsTask = @"\EMHA\Collector Messwerte";
+    public const string InventoryTask = @"\EMHA\Collector Inventar";
+
+    public static bool Install(int metricsMinutes, out string error)
+    {
+        var exe = Environment.ProcessPath ?? "";
+        if (exe.Length == 0)
+        {
+            error = "Eigener Programmpfad nicht ermittelbar";
+            return false;
+        }
+
+        // /RU SYSTEM: der Lauf braucht Rechte, die ein angemeldeter Benutzer nicht hat (WMI-
+        // Sicherheitsanbieter, AD-Abfragen auf einem DC), und er soll auch laufen, wenn niemand
+        // angemeldet ist. /RL HIGHEST, damit die Aufgabe nicht in der gefilterten Token-Variante
+        // startet.
+        var ok1 = Run(
+            $"/Create /F /TN \"{MetricsTask}\" /TR \"\\\"{exe}\\\" --metrics\" " +
+            $"/SC MINUTE /MO {metricsMinutes} /RU SYSTEM /RL HIGHEST", out var e1);
+
+        // Vollinventar nachts. Die Minutenangabe ist bewusst krumm: laufen dreitausend Geräte
+        // exakt um 03:00:00 los, trifft das den Server als eine einzige Welle (Kap. 102). Der
+        // Versatz aus dem Rechnernamen verteilt sie über eine Stunde, ohne dass der Server dafür
+        // etwas verteilen müsste.
+        var minute = Math.Abs(Environment.MachineName.GetHashCode()) % 60;
+        var ok2 = Run(
+            $"/Create /F /TN \"{InventoryTask}\" /TR \"\\\"{exe}\\\" --upload\" " +
+            $"/SC DAILY /ST 03:{minute:00} /RU SYSTEM /RL HIGHEST", out var e2);
+
+        error = string.Join(" | ", new[] { e1, e2 }.Where(x => x.Length > 0));
+        return ok1 && ok2;
+    }
+
+    public static void Remove()
+    {
+        Run($"/Delete /F /TN \"{MetricsTask}\"", out _);
+        Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
+    }
+
+    public static bool Exists(string taskName)
+    {
+        return Run($"/Query /TN \"{taskName}\"", out _);
+    }
+
+    private static bool Run(string arguments, out string error)
+    {
+        error = "";
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "schtasks.exe",
+                Arguments = arguments,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null)
+            {
+                error = "schtasks.exe konnte nicht gestartet werden";
+                return false;
+            }
+            var stdout = proc.StandardOutput.ReadToEnd();
+            var stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit(30000);
+            if (proc.ExitCode != 0)
+            {
+                error = (stderr.Trim().Length > 0 ? stderr : stdout).Trim();
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+}

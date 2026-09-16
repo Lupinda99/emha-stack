@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>EMHA Collector</Product>
     <Company>EMHA</Company>
     <AssemblyTitle>EMHA Collector</AssemblyTitle>
@@ -29,7 +29,6 @@
          werden, und das Ergebnis stürzt dann erst beim Kunden ab. Der Größengewinn ist es nicht
          wert. -->
     <PublishTrimmed>false</PublishTrimmed>
-    <DebugType>embedded</DebugType>
 
     <!-- Komprimierung statt Trimming: reduziert die EXE auf etwa ein Drittel, ohne dass ein
          Werkzeug entscheiden muss, welcher Code "unbenutzt" ist. Kostet beim allerersten Start
@@ -59,6 +58,9 @@
          bisherige Skript auf vielen Systemen keine Benutzer und Computer liefern konnte. LDAP kann
          jedes domänengebundene Windows ohne Zusatzinstallation. -->
     <PackageReference Include="System.DirectoryServices" Version="8.0.0" />
+    <!-- DPAPI: schützt das Agent-Credential auf der Platte, gebunden an DIESE Maschine. Eine
+         kopierte Datei ist auf einem anderen Rechner wertlos. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 
 </Project>

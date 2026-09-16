@@ -405,6 +405,8 @@ function route() {
   // Geräteansicht: Liste links, gewähltes Gerät rechts. Die Geräte-ID steckt im Pfad und nicht in
   // einem Zustand im Speicher, damit ein Gerät verlinkbar bleibt — "schau dir mal DC01 an" ist der
   // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "agenten")
+    return dispatchRoute(renderAgentsView(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
     return dispatchRoute(renderDevicesView(parts[1], null));
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete")
@@ -5474,6 +5476,7 @@ async function renderDevicesView(customerId, deviceId) {
         <h1>Geräte</h1>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Als Tabelle</a>
       </div>
     </div>
@@ -5821,7 +5824,10 @@ function agentCardHtml(customerId, info) {
 
   return `
     <section class="dash-card" id="agent">
-      <header class="dash-card-head"><h2>Agent installieren</h2></header>
+      <header class="dash-card-head">
+        <h2>Agent installieren</h2>
+        <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/agenten">Agenten</a>
+      </header>
       <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:60ch;">
         Der EMHA Collector liest Geräte, Benutzer, DHCP, DNS und Hyper-V direkt vom System aus.
         Auf einem Domain Controller genügt ein Lauf für den größten Teil der Dokumentation.
@@ -5876,4 +5882,253 @@ function wireAgentCard() {
       btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
     }
   });
+}
+
+// ============================================================================
+// Agenten und eingegangenes Inventar
+// ----------------------------------------------------------------------------
+// Der Eingangskorb. Zwei Dinge landen hier, und beide warten auf genau eine
+// menschliche Entscheidung:
+//
+//   1. Ein Agent meldet sich, den das automatische Matching keinem
+//      dokumentierten Gerät zuordnen konnte. Bis das jemand tut, gehen seine
+//      Messwerte ins Leere — deshalb steht dieser Fall ganz oben.
+//   2. Ein Vollinventar ist eingegangen und wartet auf Prüfung. Übernommen
+//      wird nichts, bevor es jemand angesehen hat (Masterplan Kap. 54).
+// ============================================================================
+
+async function renderAgentsView(customerId) {
+  view.innerHTML = loadingHtml("Lädt Agenten...");
+  const [customer, agentsRes, uploadsRes, devicesRes] = await Promise.all([
+    api(`/api/customers/${customerId}`),
+    api(`/api/customers/${customerId}/agents`),
+    api(`/api/customers/${customerId}/inventory-uploads`),
+    api(`/api/customers/${customerId}/devices-overview`),
+  ]);
+  setHeaderPath(customer.name, "Agenten");
+
+  const agents = agentsRes.items;
+  const uploads = uploadsRes.items;
+  const devices = devicesRes.items;
+  const unlinked = agents.filter((a) => !a.general_device_id && a.status !== "revoked");
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
+    customer.name
+  )}</a></div>
+        <h1>Agenten</h1>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
+        <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
+      </div>
+    </div>
+
+    ${
+      unlinked.length > 0
+        ? `<section class="dash-card" style="border-left:3px solid var(--accent);">
+             <header class="dash-card-head">
+               <h2>${unlinked.length} ${unlinked.length === 1 ? "Gerät meldet sich" : "Geräte melden sich"} ohne Zuordnung</h2>
+             </header>
+             <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+               Diese Agenten konnten keinem dokumentierten Gerät sicher zugeordnet werden. Solange
+               das offen ist, kommen ihre Messwerte nirgends an. Ordnen Sie sie einem vorhandenen
+               Gerät zu — dessen Identität wird dabei ergänzt, sodass künftige Läufe es von selbst
+               wiedererkennen.
+             </p>
+             <ul class="rel-list">
+               ${unlinked.map((a) => unlinkedAgentRowHtml(a, devices)).join("")}
+             </ul>
+           </section>`
+        : ""
+    }
+
+    <section class="dash-card">
+      <header class="dash-card-head">
+        <h2>Registrierte Agenten</h2>
+        <span class="muted" style="font-size:var(--fs-sm);">${agents.length}</span>
+      </header>
+      ${
+        agents.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+               Noch kein Agent registriert. Der Weg dahin steht unter „Agent installieren".
+             </p>`
+          : `<div class="conn-table-wrap"><table class="conn-table">
+               <thead><tr>
+                 <th>Rechner</th><th>Gerät</th><th>Standort</th>
+                 <th>Version</th><th>Zuletzt gemeldet</th><th></th>
+               </tr></thead>
+               <tbody>${agents.map((a) => agentRowHtml(customerId, a)).join("")}</tbody>
+             </table></div>`
+      }
+    </section>
+
+    <section class="dash-card">
+      <header class="dash-card-head"><h2>Eingegangenes Inventar</h2></header>
+      ${
+        uploads.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+               Nichts offen. Was ein Agent schickt, landet hier und wartet auf Prüfung — übernommen
+               wird nichts von allein.
+             </p>`
+          : `<ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>`
+      }
+    </section>
+  `;
+
+  wireAgentsView(customerId);
+}
+
+function unlinkedAgentRowHtml(agent, devices) {
+  // Vorschlagsreihenfolge: Geräte, die noch keinen Agenten haben, zuerst — und darunter das mit
+  // dem ähnlichsten Namen ganz oben, weil das in der Praxis fast immer das richtige ist.
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const host = norm(agent.hostname);
+  const sorted = [...devices].sort((a, b) => {
+    const sa = norm(a.name) === host ? 0 : norm(a.name).includes(host) || host.includes(norm(a.name)) ? 1 : 2;
+    const sb = norm(b.name) === host ? 0 : norm(b.name).includes(host) || host.includes(norm(b.name)) ? 1 : 2;
+    return sa - sb || a.name.localeCompare(b.name, "de");
+  });
+
+  return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+    <strong>${escapeHtml(agent.hostname)}</strong>
+    <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(agent.serial || agent.machine_guid || "")}</span>
+    <select class="agent-link-select" data-agent-id="${agent.id}" aria-label="Gerät für ${escapeHtml(agent.hostname)}">
+      <option value="">Gerät wählen …</option>
+      ${sorted.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}${d.location_name ? ` — ${escapeHtml(d.location_name)}` : ""}</option>`).join("")}
+    </select>
+    <button type="button" class="btn btn-primary btn-sm agent-link-btn" data-agent-id="${agent.id}">Zuordnen</button>
+  </li>`;
+}
+
+function agentRowHtml(customerId, agent) {
+  const st = deviceStatus({ last_seen_at: agent.last_seen_at });
+  const revoked = agent.status === "revoked";
+  return `<tr${revoked ? ' class="agent-revoked"' : ""}>
+    <td>${escapeHtml(agent.hostname)}</td>
+    <td>${
+      agent.general_device_id
+        ? `<a href="#/kunden/${customerId}/geraete/${agent.general_device_id}">${escapeHtml(agent.device_name)}</a>`
+        : `<span class="muted">nicht zugeordnet</span>`
+    }</td>
+    <td>${escapeHtml(agent.location_name || "—")}</td>
+    <td>${escapeHtml(agent.agent_version || "—")}</td>
+    <td><span class="dev-dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(revoked ? "gesperrt" : st.label)}</td>
+    <td style="text-align:right;">
+      ${
+        revoked || !meState.isAdmin
+          ? ""
+          : `<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
+                     data-name="${escapeHtml(agent.hostname)}">Sperren</button>`
+      }
+    </td>
+  </tr>`;
+}
+
+function uploadRowHtml(customerId, upload) {
+  const parts = [
+    upload.n_computers ? `${upload.n_computers} Computer` : "",
+    upload.n_users ? `${upload.n_users} Benutzer` : "",
+    upload.n_vms ? `${upload.n_vms} VMs` : "",
+    upload.n_printers ? `${upload.n_printers} Drucker` : "",
+  ].filter(Boolean);
+
+  return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+    <strong>${escapeHtml(upload.source_host)}</strong>
+    <span class="muted" style="font-size:var(--fs-xs);">
+      ${new Date(upload.received_at).toLocaleString("de-DE")}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
+    </span>
+    <span style="margin-left:auto; display:flex; gap:6px;">
+      <button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${upload.id}">Prüfen</button>
+      <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${upload.id}"
+              data-name="${escapeHtml(upload.source_host)}">Verwerfen</button>
+    </span>
+  </li>`;
+}
+
+function wireAgentsView(customerId) {
+  const reload = () => renderAgentsView(customerId);
+
+  view.querySelectorAll(".agent-link-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.agentId;
+      const select = view.querySelector(`.agent-link-select[data-agent-id="${id}"]`);
+      const deviceId = select?.value;
+      if (!deviceId) {
+        select?.focus();
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await api(`/api/agents/${id}/link`, {
+          method: "POST",
+          body: JSON.stringify({ generalDeviceId: Number(deviceId) }),
+        });
+        await reload();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message || "Zuordnen fehlgeschlagen");
+      }
+    });
+  });
+
+  view.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig. Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
+      await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" });
+      await reload();
+    });
+  });
+
+  view.querySelectorAll(".upload-discard-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
+      await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: "discarded" }),
+      });
+      await reload();
+    });
+  });
+
+  view.querySelectorAll(".upload-review-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openUploadReview(customerId, btn.dataset.id, reload));
+  });
+}
+
+// Das eingegangene Inventar durch dieselbe Prüfstrecke schicken, die auch eine hochgeladene Datei
+// nimmt — der Server wertet es mit derselben Funktion aus (buildWindowsImportPreview).
+async function openUploadReview(customerId, uploadId, onDone) {
+  let preview;
+  try {
+    preview = await api(`/api/customers/${customerId}/inventory-uploads/${uploadId}/preview`, { method: "POST" });
+  } catch (err) {
+    alert(err.message || "Das eingegangene Inventar ist nicht lesbar.");
+    return;
+  }
+
+  const lines = [
+    `Server: ${preview.server.name}${preview.serverExisting ? " (bereits dokumentiert)" : " (neu)"}`,
+    `Benutzer: ${preview.users.length}`,
+    `Computer: ${preview.computers.length}`,
+    preview.network.domaene ? `Domäne: ${preview.network.domaene}` : "",
+  ].filter(Boolean);
+
+  // Bewusst als Zusammenfassung mit Weiterleitung in den vorhandenen Import und nicht als zweiter,
+  // eigener Übernahmedialog: der Import kann das alles schon, inklusive Konfliktauswahl. Ein
+  // paralleler Weg dafür würde beim ersten Unterschied auseinanderlaufen.
+  const ok = confirm(
+    `Eingegangenes Inventar\n\n${lines.join("\n")}\n\n` +
+      `Zum Übernehmen den Import öffnen. Danach kann dieser Eingang als geprüft abgehakt werden.\n\n` +
+      `Jetzt als geprüft markieren?`
+  );
+  if (!ok) return;
+
+  await api(`/api/inventory-uploads/${uploadId}/status`, {
+    method: "POST",
+    body: JSON.stringify({ status: "reviewed" }),
+  });
+  await onDone();
 }

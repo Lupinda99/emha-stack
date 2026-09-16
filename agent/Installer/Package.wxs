@@ -59,6 +59,7 @@
     </Upgrade>
     <InstallExecuteSequence>
       <RemoveExistingProducts After="InstallInitialize" />
+      <Custom Action="RunSetup" After="InstallFiles">NOT Installed</Custom>
     </InstallExecuteSequence>
 
     <!-- Zieladresse für Stufe 2. Schon jetzt setzbar, damit die Verteilung später nicht angefasst
@@ -75,6 +76,18 @@
          mit /qn kommt ohnehin aus einer bereits erhöhten Eingabeaufforderung. Wer doppelklickt,
          übergibt keine Eigenschaften und bekommt den Vorgabewert unten. -->
     <Property Id="SERVER_URL" Value="https://doku.emha.app" />
+
+    <!-- Der Enrollment-Token aus doku. Leer lassen und spaeter von Hand einrichten geht auch:
+             msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=emha_...
+         Ohne ihn installiert das Paket nur die Dateien; die Registrierung holt man dann mit
+         dem Setup-Aufruf der EXE nach. -->
+    <!-- Bewusst OHNE Property-Element: eine Property-Zeile mit leerem Wert laesst den Build
+         scheitern (wixl meldet dazu nur ein nacktes "libmsi_query_execute"). Eine oeffentliche
+         Eigenschaft braucht ohnehin keine Voreintragung — auf der Kommandozeile uebergeben wirkt
+         sie so oder so, und ohne Uebergabe loest [ENROLLMENT_TOKEN] zu leer auf. -->
+
+    <!-- Takt der Messwerte in Minuten. Fuenf ist der Vorgabewert aus Kap. 101. -->
+    <Property Id="METRICS_INTERVAL" Value="5" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
@@ -93,6 +106,10 @@
                 <RegistryValue Name="ServerUrl" Type="string" Value="[SERVER_URL]" KeyPath="yes" />
                 <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
                 <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
+                <RegistryValue Name="MetricsInterval" Type="string" Value="[METRICS_INTERVAL]" />
+                <!-- Nur voruebergehend: der erste Lauf von den Setup-Schalter entfernt diesen Wert wieder,
+                     sobald er gegen ein geraeteeigenes Credential getauscht ist. -->
+                <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENT_TOKEN]" />
               </RegistryKey>
             </Component>
 
@@ -100,6 +117,22 @@
         </Directory>
       </Directory>
     </Directory>
+
+    <!-- Nach dem Kopieren der Dateien einmal die Einrichtung anstossen: registrieren und die
+         geplanten Aufgaben anlegen. Deferred und mit erhoehten Rechten, weil beides Systemrechte
+         braucht; Impersonate=no laesst sie als SYSTEM laufen.
+
+         Return="ignore" ist Absicht. Schlaegt die Registrierung fehl (Token abgelaufen, Server
+         gerade nicht erreichbar), soll die INSTALLATION trotzdem gelingen — die Dateien sind
+         dann da, und dem Setup-Aufruf der EXE holt es nach. Eine bei jedem Netzwerkhaenger
+         zurueckgerollte GPO-Verteilung waere deutlich aergerlicher als ein Geraet, das sich
+         spaeter meldet. -->
+    <CustomAction Id="RunSetup"
+                  FileKey="EmhaCollectorExe"
+                  ExeCommand="--setup --quiet"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
 
     <Feature Id="Main" Title="EMHA Collector" Level="1">
       <ComponentRef Id="CollectorExe" />

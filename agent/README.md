@@ -3,8 +3,9 @@
 Sammelt die Inventardaten eines Windows-Systems und schreibt sie als JSON-Datei, die in
 doku.emha.app hochgeladen wird.
 
-**Stufe 1** (dieser Stand): sammeln und Datei schreiben.
-**Stufe 2** (geplant): dieselbe EXE lädt selbst hoch. Siehe `docs/phase-1a-collector.md`.
+**Stufe 2** (dieser Stand): registriert sich, sendet alle fünf Minuten Messwerte und einmal täglich
+das Vollinventar. Ohne Registrierung funktioniert weiterhin alles wie in Stufe 1 — sammeln und eine
+Datei schreiben, ganz ohne Netzwerkverbindung.
 
 ## Bauen
 
@@ -27,22 +28,48 @@ Product-Id — derselbe Stand ergibt also immer dasselbe Paket.
 
 ## Verteilen (MSI)
 
-Per Gruppenrichtlinie, Intune oder von Hand:
+Den Enrollment-Token gibt es in doku: Kunde öffnen → **Agent installieren**.
 
 ```
-msiexec /i EmhaCollector.msi /qn
-msiexec /i EmhaCollector.msi /qn SERVER_URL=https://doku.emha.app
-msiexec /x EmhaCollector.msi /qn          # deinstallieren
+msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=emha_...
+msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=emha_... METRICS_INTERVAL=15
+msiexec /i EmhaCollector.msi /qn                     # nur installieren, Einrichtung später
+msiexec /x EmhaCollector.msi /qn                     # deinstallieren
 ```
 
-Installiert nach `C:\Program Files\EMHA\Collector\` (per-machine) und legt
-`HKLM\SOFTWARE\EMHA\Collector` mit `ServerUrl`, `InstallPath` und `Version` an. Eine neue Version
-ersetzt die alte sauber, weil die UpgradeCode konstant bleibt.
+Installiert nach `C:\Program Files\EMHA\Collector\` (per-machine), legt
+`HKLM\SOFTWARE\EMHA\Collector` an und startet danach einmalig die Einrichtung: registrieren und
+die beiden geplanten Aufgaben anlegen. Eine neue Version ersetzt die alte sauber, weil die
+UpgradeCode konstant bleibt.
 
-**In Stufe 1 richtet die MSI bewusst keine geplante Aufgabe ein.** Ein Collector, der auf 200
-Rechnern JSON-Dateien schreibt, die niemand einsammelt, erzeugt nur Müll. Der Zeitplan kommt mit
-Stufe 2, zusammen mit dem Upload. Bis dahin ist die MSI dazu da, die Verteilung selbst zu testen —
-und die EXE ist der Weg, um schon jetzt echte Daten zu bekommen.
+Schlägt die Registrierung fehl (Token abgelaufen, Server gerade nicht erreichbar), **gelingt die
+Installation trotzdem**. Die Dateien sind dann da, und der Setup-Aufruf holt es nach. Eine bei
+jedem Netzwerkhänger zurückgerollte GPO-Verteilung wäre deutlich ärgerlicher als ein Gerät, das
+sich später meldet.
+
+### Geplante Aufgaben
+
+| Aufgabe | Takt | Was |
+|---|---|---|
+| `\EMHA\Collector Messwerte` | alle 5 Minuten | CPU, RAM, Platten, Laufzeit, Sicherheitsstatus |
+| `\EMHA\Collector Inventar` | täglich gegen 03:xx | Vollinventar in die Prüfliste |
+
+Beide laufen als SYSTEM. Die krumme Minute beim Inventar ist Absicht: liefen dreitausend Geräte
+exakt um 03:00:00 los, träfe das den Server als eine einzige Welle (Kap. 102). Der Versatz kommt
+aus dem Rechnernamen, der Server muss dafür nichts verteilen.
+
+### Wo was liegt
+
+```
+C:\Program Files\EMHA\Collector\EmhaCollector.exe
+C:\ProgramData\EMHA\Collector\credential.bin    DPAPI, an diese Maschine gebunden
+C:\ProgramData\EMHA\Collector\spool\            was gerade nicht zugestellt werden konnte
+C:\ProgramData\EMHA\Collector\collector.log      selbstbegrenzt auf 512 KB
+```
+
+Das Credential liegt **nicht** in der Registry: `HKLM\SOFTWARE` ist für jeden angemeldeten Benutzer
+lesbar. Der Enrollment-Token steht dort nur bis zum ersten erfolgreichen Lauf — danach löscht der
+Collector ihn selbst.
 
 ## Benutzen
 
@@ -54,8 +81,20 @@ EmhaCollector.exe
 
 Ohne erhöhte Rechte fehlen Rollen-, AD- und Druckerdaten — das Programm sagt das beim Start.
 
+| Betriebsart | Bedeutung |
+|---|---|
+| (ohne Angabe) | Sammeln und als JSON-Datei ablegen. Braucht keine Registrierung und kein Netz. |
+| `--setup` | Einmalige Einrichtung: registrieren und geplante Aufgaben anlegen. |
+| `--enroll [token]` | Nur registrieren. Ohne Angabe wird der Token aus der Registry gelesen. |
+| `--metrics` | Messwerte sammeln und senden. Läuft normalerweise als geplante Aufgabe. |
+| `--upload` | Vollinventar sammeln, ablegen **und** senden. |
+| `--status` | Zeigen, was eingerichtet ist. |
+| `--remove-tasks` | Geplante Aufgaben wieder entfernen. |
+
 | Option | Bedeutung |
 |---|---|
+| `--server <url>` | Serveradresse übersteuern. Standard: aus der Registry. |
+| `--interval <min>` | Takt der Messwerte bei `--setup`. Standard: 5. |
 | `--out <Pfad>` | Zieldatei oder Zielordner. Standard: neben der EXE. |
 | `--skip <Liste>` | Quellen auslassen: `ad,dhcp,dns,hyperv,printers` |
 | `--public-ip` | Öffentliche IP ermitteln. **Die einzige ausgehende Verbindung**, deshalb standardmäßig aus. |
