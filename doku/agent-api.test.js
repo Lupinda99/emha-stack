@@ -5,13 +5,14 @@
 // Läuft nur mit TEST_DB=1 (siehe test-db.js); sonst wird die Datei übersprungen.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const express = require("express");
 const { enabled, freshDb } = require("./test-db");
-const agentApi = require("./agent-api");
 
 if (!enabled) {
   test("agent-api (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
+  // Abhängigkeiten erst hier: ohne node_modules bleibt die Datei ladbar (siehe test-db.js).
+  const express = require("express");
+  const agentApi = require("./agent-api");
   let db, server, base;
   const audit = [];
   const metricsStub = { inc() {}, observeRequest() {} };

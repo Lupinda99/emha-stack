@@ -8,11 +8,13 @@
 // in Reihenfolge angewendet, am Ende wird sie gelöscht. Die Produktiv-DB wird nie berührt.
 const fs = require("fs");
 const path = require("path");
-const { Pool } = require("pg");
 
 const enabled = process.env.TEST_DB === "1";
 
 async function freshDb() {
+  // Erst hier laden: ohne node_modules (nacktes node:20-alpine in ci.sh) soll die Datei trotzdem
+  // ladbar sein und die Tests sauber überspringen statt an einem fehlenden Modul zu sterben.
+  const { Pool } = require("pg");
   const name = `doku_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
   const admin = new Pool({ database: "postgres" });
   await admin.query(`CREATE DATABASE ${name}`);
