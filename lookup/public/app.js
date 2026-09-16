@@ -645,8 +645,15 @@ async function renderHistoryTab() {
   const compareResultEl = document.getElementById("history-compare-result");
   let selected = [];
 
-  const res = await fetch("/api/history?limit=50");
-  const data = await res.json();
+  let data;
+  try {
+    const res = await fetch("/api/history?limit=50");
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  } catch (err) {
+    listEl.innerHTML = `<p class="field-error">${escapeHtml(err.message || "Verlauf konnte nicht geladen werden.")}</p>`;
+    return;
+  }
   if (data.entries.length === 0) {
     listEl.innerHTML = `
       <div class="empty-state">
@@ -677,10 +684,14 @@ async function renderHistoryTab() {
 
   listEl.querySelectorAll(".history-repeat").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const r = await fetch(`/api/history/${btn.dataset.id}`);
-      if (!r.ok) return;
-      const entry = await r.json();
-      repeatHistoryEntry(entry);
+      try {
+        const r = await fetch(`/api/history/${btn.dataset.id}`);
+        if (!r.ok) return;
+        const entry = await r.json();
+        repeatHistoryEntry(entry);
+      } catch {
+        // Network hiccup on a "repeat" click — nothing to show inline per-row; the user can just click again.
+      }
     });
   });
   listEl.querySelectorAll(".history-select").forEach((cb) => {
