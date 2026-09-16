@@ -47,7 +47,7 @@ Empfohlene Ausführungsreihenfolge: **A2 → A3 → D1 → B1…B5 → D2 → C1
 ## Stand nach dem ersten Lauf (2026-09-16 abends)
 
 **Erledigt und committed (Ende-zu-Ende verifiziert):** A2, A3, B1–B5, C1–C4, C6, C7, C8, D1, D2, D4, D5, D6, E1–E4, F1–F5, A5, C9 (Melde-Stufe).
-**Gebaut, aber nicht auf echtem Windows getestet:** C5 (Agent 2.0.1, MSI in `C:\Users\User\Downloads\`) — die UAC-Abfrage der Installation wurde abgebrochen.
+**C5 verifiziert:** Agent 2.0.2 läuft als Dienst auf dem Test-PC (Heartbeat, Befehl ausgeführt). Entscheidungen 1 (GitHub `Lupinda99/emha-stack`, gepusht), 3 (Staging auf demselben VPS, DNS liegt an) und 4 (Zertifikat wird bestellt) sind gefallen; 2 (Off-Site) zurückgestellt; 6 (MFA) bleibt bei Anmeldung.
 **Wartet auf Entscheidungen:** A1 (Remote), A4 (Off-Site-Backup; Restore-Test-Skript kann unabhängig davon nachgeholt werden), E5 (Staging), C9-Installation (Zertifikat), D3 (siehe unten).
 **Bewusst nicht:** A6 ist durch `docs/masterplan-aenderungen.md` erledigt.
 **Migrationsnummern haben sich verschoben** (008 wurde ein Hotfix): 008 audit_setnull_grant, 009 agent_commands, 010 feature_flags, 011 checks_alerts, 012 soft_delete.

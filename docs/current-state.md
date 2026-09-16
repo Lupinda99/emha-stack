@@ -56,7 +56,7 @@ Produktivstand nach Commit `f37c849` ff. Legende wie unten: EXISTS · PARTIAL ·
 
 - **Remote, Off-Site-Backup, Staging, Code-Signing** — Entscheidungen 1–4 stehen aus (Plan-Kopf „Offen für dich").
 - **Restore-Test-Skript** (A4 Step 5) hängt am Backup-Ziel; kann auch ohne Off-Site laufen — nachholen.
-- **Agent 2.0 auf echtem Windows**: gebaut (2.0.1), aber die UAC-Abfrage der Installation wurde abgebrochen. MSI liegt in `C:\Users\User\Downloads\EmhaCollector-2.0.0.msi` (2.0.1 folgt). Bis dahin ist der Dienstmodus nur gegen die API getestet (Poll/Result/Expiry/Quarantäne per curl und node), nicht als laufender Windows-Dienst.
+- **Agent 2.0 auf echtem Windows**: 2.0.2 auf dem Test-PC (DESKTOP-4DNMTAB) installiert und verifiziert — Dienst RUNNING, Heartbeat mit service_mode, Befehl RUN_METRICS in 6 s ausgeführt. Zwei echte Fehler auf dem Weg: MSI ohne Dateiversion (Upgrade rollte zurück, Aufgaben weg) und Console.OutputEncoding ohne Konsole (Dienst 1053) — beide behoben (build.sh, Program.cs).
 - **Mobile Breite** der neuen Ansichten nur per CSS-Media-Query, nicht im Browser geprüft (Fensterverkleinerung in der Fernsteuerung nicht möglich).
 # EMHA – Bestandsaufnahme (current-state)
 
