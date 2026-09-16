@@ -34,7 +34,7 @@ done
 
 # Named volumes with real uploaded/generated content worth restoring. pg_data is deliberately
 # excluded — it's covered by the pg_dumps above.
-for vol in authentik_media know_uploads speak_library share_files doku_uploads; do
+for vol in authentik_media know_uploads speak_library share_files doku_uploads go_uploads; do
   docker run --rm \
     -v "stack_${vol}:/source:ro" \
     -v "$DEST:/backup" \

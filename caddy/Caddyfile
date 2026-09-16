@@ -391,7 +391,7 @@ go.emha.app {
 	# public paths are matched BEFORE the broader /api/* admin catch-all, and every branch is
 	# wrapped in `handle` (never a bare top-level directive) so Caddy's own directive-priority
 	# sorting can't reorder a forward_auth in front of a path it shouldn't apply to.
-	@public_exact path /pixel.js /gps-redirect.js /api/conversions /api/clicks/*/gps /healthz
+	@public_exact path /t.js /pixel.js /gps-redirect.js /interstitial.js /api/beacon /api/beacon/* /api/conversions /api/hits/*/client /api/hits/*/gps /px/* /i/* /f/* /datenschutz /healthz
 	handle @public_exact {
 		reverse_proxy go:3000 {
 			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}

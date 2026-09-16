@@ -3,8 +3,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js schema.sql ./
+COPY lib ./lib
+COPY routes ./routes
+COPY data ./data
+COPY test ./test
 COPY public ./public
-RUN chown -R node:node /app
+RUN mkdir -p /data/uploads/images /data/uploads/files && chown -R node:node /app /data
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

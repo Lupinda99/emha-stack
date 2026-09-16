@@ -27,6 +27,7 @@ volumes:
   lookup_data:
   status_data:
   doku_uploads:
+  go_uploads:
 
 services:
   caddy:
@@ -356,10 +357,15 @@ services:
       timeout: 5s
     environment:
       INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
+      DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      BASE_URL: https://go.emha.app
+      UPLOAD_ROOT: /data/uploads
       PGHOST: postgresql
       PGUSER: go
       PGPASSWORD: ${GO_PG_PASS}
       PGDATABASE: go
+    volumes:
+      - go_uploads:/data
     networks:
       - internal
       - web

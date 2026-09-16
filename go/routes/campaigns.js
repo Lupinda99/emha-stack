@@ -1,0 +1,66 @@
+// Campaigns group carriers of any type (links, pixels, images, files, sites) + mailings for
+// combined reporting. Aggregates non-bot hits across all of them.
+const { pool } = require("../lib/db");
+const { CARRIER_TABLE, CARRIER_LABEL } = require("../lib/hits");
+const { BASE_URL, currentUser, parseIntOrNull, trimOrNull } = require("../lib/util");
+
+const CARRIER_ORDER = ["link", "pixel", "image", "file", "site"];
+
+async function carrierHitCount(campaignId) {
+  // Sum non-bot hits across all carrier tables belonging to this campaign, in one pass per type.
+  let total = 0;
+  for (const type of CARRIER_ORDER) {
+    const table = CARRIER_TABLE[type];
+    const { rows } = await pool.query(
+      `SELECT COUNT(h.id)::int AS n FROM ${table} c JOIN hits h ON h.carrier_type = $1 AND h.carrier_id = c.id AND h.is_bot = false WHERE c.campaign_id = $2`,
+      [type, campaignId]
+    );
+    total += rows[0].n;
+  }
+  return total;
+}
+
+function mount(app) {
+  app.get("/api/campaigns", async (req, res) => {
+    const camps = (await pool.query("SELECT * FROM campaigns ORDER BY created_at DESC")).rows;
+    const items = [];
+    for (const c of camps) items.push({ ...c, hit_count: await carrierHitCount(c.id) });
+    res.json({ items });
+  });
+
+  app.post("/api/campaigns", async (req, res) => {
+    const name = String((req.body || {}).name || "").trim();
+    if (!name) return res.status(400).json({ error: "Name ist erforderlich" });
+    const { rows } = await pool.query(
+      "INSERT INTO campaigns (name, created_by, customer_id, customer_name) VALUES ($1,$2,$3,$4) RETURNING *",
+      [name, currentUser(req), parseIntOrNull(req.body.customer_id), trimOrNull(req.body.customer_name)]
+    );
+    res.status(201).json({ item: rows[0] });
+  });
+
+  app.get("/api/campaigns/:id", async (req, res) => {
+    const c = await pool.query("SELECT * FROM campaigns WHERE id = $1", [req.params.id]);
+    if (c.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    const carriers = {};
+    for (const type of CARRIER_ORDER) {
+      const table = CARRIER_TABLE[type];
+      const { rows } = await pool.query(
+        `SELECT c.*, COUNT(h.id)::int AS hit_count FROM ${table} c
+         LEFT JOIN hits h ON h.carrier_type = $1 AND h.carrier_id = c.id AND h.is_bot = false
+         WHERE c.campaign_id = $2 AND c.archived_at IS NULL GROUP BY c.id ORDER BY c.created_at DESC`,
+        [type, req.params.id]
+      );
+      carriers[type] = { label: CARRIER_LABEL[type], items: rows };
+    }
+    const mailings = (await pool.query("SELECT id, name FROM mailings WHERE campaign_id = $1 AND archived_at IS NULL ORDER BY created_at DESC", [req.params.id])).rows;
+    res.json({ item: c.rows[0], carriers, mailings });
+  });
+
+  app.delete("/api/campaigns/:id", async (req, res) => {
+    const { rowCount } = await pool.query("DELETE FROM campaigns WHERE id = $1", [req.params.id]);
+    if (rowCount === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    res.status(204).end();
+  });
+}
+
+module.exports = { mount };

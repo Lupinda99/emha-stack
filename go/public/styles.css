@@ -147,3 +147,131 @@
   display: flex;
   gap: var(--space-2);
 }
+
+/* --- v2: Subnavigation, Filter, Tabellen, Badges, Heatmap ------------------ */
+.subnav {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  scrollbar-width: thin;
+}
+.subnav [role="tab"] {
+  padding: var(--space-3) var(--space-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.subnav [role="tab"]:hover { color: var(--text); }
+.subnav [role="tab"][aria-selected="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent-solid);
+}
+
+.filter-bar {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  margin: var(--space-4) 0;
+}
+.filter-input { flex: 1; min-width: 160px; }
+.filter-bar select { width: auto; }
+
+.range-picker {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  margin: var(--space-4) 0 var(--space-2);
+}
+.range-btn {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  font-family: inherit;
+}
+.range-btn.active { background: var(--accent-wash-strong); color: var(--accent); border-color: var(--accent-solid); }
+.bots-toggle { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--fs-sm); color: var(--muted); margin-left: auto; }
+.bots-toggle input { width: auto; }
+
+.chart-wrap { margin-top: var(--space-2); }
+.line-chart { width: 100%; height: 120px; display: block; }
+
+.bar-cell { position: relative; display: inline-flex; align-items: center; flex: 1; min-width: 0; }
+.bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-wash-strong); border-radius: var(--radius-sm); z-index: 0; }
+.bar-label { position: relative; z-index: 1; padding: 2px var(--space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Heatmap: label column + 24 hour cells */
+.heatmap {
+  display: grid;
+  grid-template-columns: auto repeat(24, 1fr);
+  gap: 2px;
+  margin: var(--space-2) 0 var(--space-4);
+  max-width: 640px;
+}
+.heatmap-corner { grid-column: 1; }
+.heatmap-hour { grid-column: span 2; font-size: var(--fs-3xs); color: var(--muted); text-align: left; }
+.heatmap-day { font-size: var(--fs-2xs); color: var(--muted); padding-right: var(--space-1); align-self: center; }
+.heatmap-cell { aspect-ratio: 1; border-radius: 2px; min-height: 10px; }
+
+.table-scroll { overflow-x: auto; margin-top: var(--space-2); }
+.hits-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.hits-table th, .hits-table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.hits-table th { color: var(--muted); font-weight: var(--fw-semibold); }
+.hit-row { cursor: pointer; }
+.hit-row:hover { background: var(--accent-wash); }
+.hit-expand td { background: var(--bg); white-space: normal; }
+.hit-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-1) var(--space-4); font-size: var(--fs-sm); }
+.hit-detail .kv-block { grid-column: 1 / -1; margin-top: var(--space-2); }
+.hits-toolbar { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-3); }
+.pager { display: flex; gap: var(--space-1); flex-wrap: wrap; margin-top: var(--space-3); }
+.page-btn { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); cursor: pointer; font-family: inherit; font-size: var(--fs-sm); }
+.page-btn.active { background: var(--accent-wash-strong); color: var(--accent); }
+
+/* KEINE eigene .badge-Regel mehr. Die Grundform kommt aus tokens.css — vorher
+   stand sie hier noch einmal (display:inline-block statt inline-flex, ohne Rand,
+   gefuellt) und damit sah ein Etikett in go anders aus als dasselbe Etikett in
+   doku und speak. Genau die Kollision, die das gemeinsame System verhindern
+   soll, nur unter demselben Namen.
+
+   Die gefuellte Bauform heisst im System .badge-solid. Hier stehen nur die drei
+   Faelle, die sie brauchen, damit das Markup unveraendert bleiben kann — das
+   Rezept selbst (Fuellung, Rand, themenabhaengige Schriftfarbe) steht in
+   tokens.css und nicht hier. `color: #000` ist dabei entfallen: im hellen Thema
+   war schwarze Schrift auf #8a6400 falsch herum, jetzt dreht sich die
+   Schriftfarbe mit dem Thema. */
+.badge-bot,
+.badge-proxied,
+.badge-forwarded {
+  background: var(--state);
+  border-color: var(--state);
+  color: #fff;
+}
+:root[data-theme="dark"] :is(.badge-bot, .badge-proxied, .badge-forwarded) { color: var(--bg); }
+.badge-bot { --state: var(--warn); }
+.badge-proxied { --state: var(--accent-solid); }
+.badge-forwarded { --state: var(--danger); }
+.badge-mode { --state: var(--accent); background: var(--accent-wash-strong); color: var(--accent); }
+
+.live-feed { display: flex; flex-direction: column; }
+.live-item { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); text-decoration: none; color: inherit; flex-wrap: wrap; }
+.live-item:first-child { border-top: none; }
+.live-time { font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.live-ev { font-weight: var(--fw-semibold); }
+
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
+@media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
+.preview-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: #fff; color: #111; min-height: 120px; overflow: auto; }
+textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--bg); color: var(--text); box-sizing: border-box; }
+
+.edit-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-6) var(--space-4); z-index: 50; overflow-y: auto; }
+.edit-panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-5); max-width: 480px; width: 100%; }

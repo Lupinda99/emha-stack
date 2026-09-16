@@ -1,0 +1,62 @@
+// Campaigns: list + detail aggregating all carrier types.
+(function () {
+  const g = window.go;
+  const esc = g.escapeHtml;
+  const NAV = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
+
+  window.renderCampaignList = async function () {
+    g.view.innerHTML = `<div class="card">
+      <div class="view-header"><h1>Kampagnen</h1><button type="button" class="btn btn-primary" id="new-btn">+ Neue Kampagne</button></div>
+      <p class="muted">Gruppiert Links, Pixel, Bilder, Dateien, Websites und Mailings einer Aktion für gemeinsame Auswertung.</p>
+      <div id="create-slot"></div>
+      <div id="list"><p class="muted">Lade …</p></div></div>`;
+    document.getElementById("new-btn").addEventListener("click", () => {
+      const slot = document.getElementById("create-slot");
+      slot.innerHTML = `<div class="create-fields"><label>Name</label><input type="text" id="c-name"><div class="create-actions"><button type="button" class="btn btn-ghost" id="c-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="c-save">Anlegen</button></div><div id="c-result"></div></div>`;
+      document.getElementById("c-cancel").addEventListener("click", () => (slot.innerHTML = ""));
+      document.getElementById("c-save").addEventListener("click", async () => {
+        try {
+          await g.api("POST", "/api/campaigns", { name: document.getElementById("c-name").value.trim() });
+          slot.innerHTML = "";
+          reload();
+        } catch (e) {
+          document.getElementById("c-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+        }
+      });
+    });
+    await reload();
+  };
+
+  async function reload() {
+    const { items } = await g.api("GET", "/api/campaigns");
+    document.getElementById("list").innerHTML = items.length
+      ? items.map((c) => `<a class="link-row" href="#/campaign/${c.id}"><div class="link-row-main"><div class="link-row-code">${esc(c.name)}</div><div class="muted link-row-target">erstellt ${g.formatDate(c.created_at)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.hit_count)} Treffer</span></div></a>`).join("")
+      : `<p class="muted">Noch keine Kampagnen.</p>`;
+  }
+
+  window.renderCampaignDetail = async function (id) {
+    g.view.innerHTML = `<div class="card"><a href="#/campaigns" class="btn btn-ghost back-link">← Kampagnen</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    let data;
+    try {
+      data = await g.api("GET", `/api/campaigns/${id}`);
+    } catch {
+      document.getElementById("d").innerHTML = `<p class="muted">Nicht gefunden.</p>`;
+      return;
+    }
+    let sections = "";
+    for (const [type, group] of Object.entries(data.carriers)) {
+      if (!group.items.length) continue;
+      sections += `<h3>${esc(group.label)} (${group.items.length})</h3>` + group.items
+        .map((it) => `<a class="link-row" href="#/${NAV[type]}/${it.id}"><div class="link-row-main"><div class="link-row-code">${esc(type === "link" ? it.short_code : it.name)}</div></div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span></div></a>`)
+        .join("");
+    }
+    if (data.mailings.length) sections += `<h3>Mailings (${data.mailings.length})</h3>` + data.mailings.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div></div></a>`).join("");
+    document.getElementById("d").innerHTML = `<h1>${esc(data.item.name)}</h1>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
+      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Kampagne löschen</button></div>`;
+    document.getElementById("delete-btn").addEventListener("click", async () => {
+      if (!confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;
+      await g.api("DELETE", `/api/campaigns/${id}`);
+      window.location.hash = "#/campaigns";
+    });
+  };
+})();

@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>go.emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
-<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <link rel="stylesheet" href="/app/styles.css">
 </head>
@@ -32,6 +31,19 @@
     </nav>
   </header>
 
+  <nav class="subnav" role="tablist" aria-label="Bereiche" id="subnav">
+    <a role="tab" href="#/" data-nav="" id="tab-overview">Übersicht</a>
+    <a role="tab" href="#/links" data-nav="links" id="tab-links">Links</a>
+    <a role="tab" href="#/pixels" data-nav="pixels" id="tab-pixels">Pixel</a>
+    <a role="tab" href="#/images" data-nav="images" id="tab-images">Bilder</a>
+    <a role="tab" href="#/files" data-nav="files" id="tab-files">Dateien</a>
+    <a role="tab" href="#/sites" data-nav="sites" id="tab-sites">Websites</a>
+    <a role="tab" href="#/mailings" data-nav="mailings" id="tab-mailings">Mailings</a>
+    <a role="tab" href="#/campaigns" data-nav="campaigns" id="tab-campaigns">Kampagnen</a>
+    <a role="tab" href="#/live" data-nav="live" id="tab-live">Live</a>
+    <a role="tab" href="#/settings" data-nav="settings" id="tab-settings">Einstellungen</a>
+  </nav>
+
   <main id="view">
     <div class="loading-state" role="status" aria-busy="true">
       <span class="sr-only">Lädt...</span>
@@ -41,8 +53,19 @@
     </div>
   </main>
 
+  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
+  <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
+  <script src="/app/core.js"></script>
+  <script src="/app/charts.js"></script>
+  <script src="/app/widgets.js"></script>
+  <script src="/app/views-overview.js"></script>
+  <script src="/app/views-carriers.js"></script>
+  <script src="/app/views-mailings.js"></script>
+  <script src="/app/views-campaigns.js"></script>
+  <script src="/app/views-hits.js"></script>
+  <script src="/app/views-settings.js"></script>
   <script src="/app/app.js"></script>
 </body>
 </html>

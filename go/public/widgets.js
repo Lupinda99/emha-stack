@@ -1,0 +1,112 @@
+// Reusable UI blocks shared by the overview and every carrier-detail view: the range/bots picker,
+// the full stats widget grid, and the paginated hits table with expandable rows.
+(function () {
+  const esc = (s) => window.go.escapeHtml(s);
+  const C = window.goCharts;
+
+  function rangePicker() {
+    const g = window.go;
+    const opts = [["7d", "7 Tage"], ["30d", "30 Tage"], ["90d", "90 Tage"], ["all", "Alles"]];
+    return `<div class="range-picker">
+      ${opts.map(([v, l]) => `<button type="button" class="range-btn ${g._range === v ? "active" : ""}" data-range="${v}">${l}</button>`).join("")}
+      <label class="bots-toggle"><input type="checkbox" id="bots-toggle" ${g._bots ? "checked" : ""}> Bots/Scanner einblenden</label>
+    </div>`;
+  }
+
+  // Wire a range picker inside `container`; calls onChange() after updating window.go state.
+  function wireRangePicker(container, onChange) {
+    container.querySelectorAll(".range-btn").forEach((b) =>
+      b.addEventListener("click", () => {
+        window.go._range = b.dataset.range;
+        onChange();
+      })
+    );
+    const bt = container.querySelector("#bots-toggle");
+    if (bt) bt.addEventListener("change", () => {
+      window.go._bots = bt.checked;
+      onChange();
+    });
+  }
+
+  function statsWidgets(stats) {
+    const t = stats.totals;
+    const tiles = `
+      <div class="stat-grid">
+        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
+        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.unique_visitors)}</div><div class="muted">Unique Besucher</div></div>
+        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.conversions)}</div><div class="muted">Conversions</div></div>
+        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.bot_count)}</div><div class="muted">Bots/Scanner (gefiltert)</div></div>
+      </div>`;
+    const cols = [
+      ["Länder", stats.by_country], ["Städte", stats.by_city], ["Referrer", stats.by_referrer_host],
+      ["Browser", stats.by_browser], ["Betriebssystem", stats.by_os], ["Gerät", stats.by_device_type],
+      ["Mail-Client", stats.by_email_client], ["Netz-Typ", stats.by_ip_type],
+    ];
+    const colHtml = cols.map(([title, rows]) => `<div><h3>${title}</h3>${C.barList(rows)}</div>`).join("");
+    return `
+      ${tiles}
+      <h3>Verlauf (${stats.range.bucket === "hour" ? "stündlich" : "täglich"})</h3>
+      <div class="chart-wrap">${C.svgLine(stats.series.map((s) => ({ count: s.count })))}</div>
+      <h3>Aktivität nach Wochentag &amp; Stunde</h3>
+      ${C.heatmap(stats.heatmap)}
+      <div class="stat-columns">${colHtml}</div>`;
+  }
+
+  const LABELS = { carrier_type: "Typ", event: "Ereignis", occurred_at: "Zeit", ip: "IP", ip_org: "Provider", ip_type: "Netz-Typ", ip_asn: "ASN", country: "Land", region: "Region", city: "Stadt", timezone: "Zeitzone", referrer_host: "Referrer", browser: "Browser", browser_version: "Browser-Version", os: "OS", os_version: "OS-Version", device_type: "Gerät", device_vendor: "Hersteller", device_model: "Modell", email_client: "Mail-Client", language: "Sprache", bot_reason: "Bot-Grund", page_url: "Seite", page_title: "Titel" };
+
+  function hitRow(h) {
+    const flags = [];
+    if (h.is_bot) flags.push(window.go.badge(h.bot_reason || "Bot", "bot"));
+    if (h.proxied) flags.push(window.go.badge("proxy", "proxied"));
+    const cells = [
+      window.go.formatDate(h.occurred_at), esc(h.event), esc(h.country || "—") + (h.city ? " · " + esc(h.city) : ""),
+      esc(h.ip || "—"), esc(h.ip_org || "—"), esc((h.os || "—") + " · " + (h.browser || "")), esc(h.email_client || "—"),
+      esc(h.recipient_id ? "#" + h.recipient_id : "—"), flags.join(" ") || "—",
+    ];
+    return `<tr class="hit-row" data-id="${h.id}"><td>${cells.join("</td><td>")}</td></tr>`;
+  }
+
+  function hitsTable(data, onPage) {
+    const g = window.go;
+    const rows = data.items.map(hitRow).join("");
+    const pages = Math.ceil(data.total / data.per_page);
+    const html = `
+      <div class="hits-toolbar">
+        <span class="muted">${window.go.fmtNum(data.total)} Treffer</span>
+        <a class="btn btn-ghost" id="csv-btn" href="#">CSV exportieren</a>
+      </div>
+      <div class="table-scroll"><table class="hits-table">
+        <thead><tr><th>Zeit</th><th>Ereignis</th><th>Ort</th><th>IP</th><th>Provider</th><th>Gerät</th><th>Mail</th><th>Empf.</th><th>Flags</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="9" class="muted">Keine Treffer.</td></tr>`}</tbody>
+      </table></div>
+      ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button type="button" class="page-btn ${i + 1 === data.page ? "active" : ""}" data-page="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`;
+    return html;
+  }
+
+  // Attach expand-on-click to hit rows within `root`, fetching full detail lazily.
+  function wireHitRows(root) {
+    root.querySelectorAll(".hit-row").forEach((tr) =>
+      tr.addEventListener("click", async () => {
+        const next = tr.nextElementSibling;
+        if (next && next.classList.contains("hit-expand")) {
+          next.remove();
+          return;
+        }
+        const { item } = await window.go.api("GET", `/api/hits/${tr.dataset.id}`);
+        const kv = Object.keys(LABELS)
+          .filter((k) => item[k] != null && item[k] !== "")
+          .map((k) => `<div><span class="muted">${LABELS[k]}:</span> ${esc(item[k])}</div>`)
+          .join("");
+        const client = item.client ? `<div class="kv-block"><strong>Client</strong>${Object.entries(item.client).map(([k, v]) => `<div><span class="muted">${esc(k)}:</span> ${esc(Array.isArray(v) ? v.join(", ") : v)}</div>`).join("")}</div>` : "";
+        const eng = item.engagement ? `<div class="kv-block"><strong>Engagement</strong>${Object.entries(item.engagement).map(([k, v]) => `<div><span class="muted">${esc(k)}:</span> ${esc(v)}</div>`).join("")}</div>` : "";
+        const gps = item.gps_lat ? `<div class="kv-block"><strong>Standort</strong><div><a href="https://www.openstreetmap.org/?mlat=${item.gps_lat}&mlon=${item.gps_lng}#map=16/${item.gps_lat}/${item.gps_lng}" target="_blank" rel="noopener">${item.gps_lat.toFixed(5)}, ${item.gps_lng.toFixed(5)}</a> (±${Math.round(item.gps_accuracy_m || 0)} m)</div></div>` : "";
+        const exp = document.createElement("tr");
+        exp.className = "hit-expand";
+        exp.innerHTML = `<td colspan="9"><div class="hit-detail">${kv}${client}${eng}${gps}${item.visitor_id ? `<div><a href="#/visitor/${item.visitor_id}">Alle Treffer dieses Besuchers →</a></div>` : ""}</div></td>`;
+        tr.after(exp);
+      })
+    );
+  }
+
+  window.goWidgets = { rangePicker, wireRangePicker, statsWidgets, hitsTable, wireHitRows };
+})();

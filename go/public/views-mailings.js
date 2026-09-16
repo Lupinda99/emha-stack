@@ -1,0 +1,141 @@
+// Mailings: create with live preview, recipient CSV paste, recipient table, ZIP export, recipient
+// timeline with the forwarded-suspected badge.
+(function () {
+  const g = window.go;
+  const esc = g.escapeHtml;
+
+  window.renderMailingList = async function () {
+    g.view.innerHTML = `<div class="card">
+      <div class="view-header"><h1>Mailings</h1><button type="button" class="btn btn-primary" id="new-btn">+ Neues Mailing</button></div>
+      <p class="muted">Personalisierte E-Mails mit Pixel + Links pro Empfänger. Versand: fertiges HTML kopieren oder als ZIP herunterladen (SMTP-Versand folgt).</p>
+      <div id="create-slot"></div>
+      <div id="list"><p class="muted">Lade …</p></div></div>`;
+    document.getElementById("new-btn").addEventListener("click", showCreate);
+    await reload();
+  };
+
+  async function reload() {
+    const { items } = await g.api("GET", "/api/mailings");
+    document.getElementById("list").innerHTML = items.length
+      ? items.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div><div class="muted link-row-target">${esc(m.subject || "")}</div></div><div class="link-row-stats"><span>${g.fmtNum(m.recipient_count)} Empfänger</span><span class="muted">${g.fmtNum(m.open_count)} Öffnungen</span></div></a>`).join("")
+      : `<p class="muted">Noch keine Mailings.</p>`;
+  }
+
+  function showCreate() {
+    const slot = document.getElementById("create-slot");
+    slot.innerHTML = `<div class="create-fields">
+      <label>Name</label><input type="text" id="m-name">
+      <label>Betreff</label><input type="text" id="m-subject">
+      <label>HTML-Vorlage <span class="muted">— Platzhalter: {{name}}, {{email}}, {{link:code}}, {{image:token}}, {{file:token}}, {{pixel}}</span></label>
+      <textarea id="m-body" rows="8" placeholder="Hallo {{name}}, …"></textarea>
+      <div class="create-actions"><button type="button" class="btn btn-ghost" id="m-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="m-save">Erstellen</button></div>
+      <div id="m-result"></div></div>`;
+    document.getElementById("m-cancel").addEventListener("click", () => (slot.innerHTML = ""));
+    document.getElementById("m-save").addEventListener("click", async () => {
+      try {
+        const item = (await g.api("POST", "/api/mailings", { name: v("m-name"), subject: v("m-subject"), body_html: document.getElementById("m-body").value })).item;
+        window.location.hash = `#/mailing/${item.id}`;
+      } catch (e) {
+        document.getElementById("m-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+      }
+    });
+  }
+
+  window.renderMailingDetail = async function (id) {
+    g.view.innerHTML = `<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    let m;
+    try {
+      m = (await g.api("GET", `/api/mailings/${id}`)).item;
+    } catch {
+      document.getElementById("d").innerHTML = `<p class="muted">Nicht gefunden.</p>`;
+      return;
+    }
+    document.getElementById("d").innerHTML = `
+      <h1>${esc(m.name)}</h1>
+      <p class="muted">${esc(m.subject || "")}</p>
+      <div class="two-col">
+        <div>
+          <h3>Vorlage</h3>
+          <textarea id="m-body" rows="10">${esc(m.body_html)}</textarea>
+          <div class="create-actions"><button type="button" class="btn btn-ghost" id="save-body">Vorlage speichern</button><button type="button" class="btn btn-ghost" id="refresh-preview">Vorschau aktualisieren</button></div>
+          <h3>Empfänger einfügen (CSV)</h3>
+          <p class="muted">Format: <code>email;name;feld1…</code> — erste Zeile Kopfzeile. Trennzeichen ; oder ,.</p>
+          <textarea id="rec-csv" rows="5" placeholder="email;name&#10;anna@kunde.de;Anna"></textarea>
+          <button type="button" class="btn btn-primary" id="add-rec">Empfänger hinzufügen</button>
+          <div id="rec-result"></div>
+        </div>
+        <div>
+          <h3>Vorschau</h3>
+          <div class="preview-box" id="preview"><p class="muted">—</p></div>
+          <div id="unknown-slot"></div>
+        </div>
+      </div>
+      <div class="view-header"><h3>Empfänger</h3><a class="btn btn-ghost" id="export-btn" href="/api/mailings/${id}/export.zip">Alle als ZIP</a></div>
+      <div id="rec-list"><p class="muted">Lade …</p></div>
+      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Mailing löschen</button></div>`;
+
+    const preview = async () => {
+      try {
+        const pv = await g.api("POST", `/api/mailings/${id}/preview`, {});
+        document.getElementById("preview").innerHTML = pv.html || `<p class="muted">—</p>`;
+        document.getElementById("unknown-slot").innerHTML = pv.unknown.length ? `<p class="field-error">Unbekannte Platzhalter: ${pv.unknown.map(esc).join(", ")}</p>` : "";
+      } catch (e) {
+        document.getElementById("preview").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+      }
+    };
+    const loadRecs = async () => {
+      const { items } = await g.api("GET", `/api/mailings/${id}/recipients`);
+      document.getElementById("rec-list").innerHTML = items.length
+        ? `<div class="table-scroll"><table class="hits-table"><thead><tr><th>E-Mail</th><th>Name</th><th>Status</th><th>Öffnungen</th><th>Klicks</th><th></th></tr></thead><tbody>${items
+            .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-id="${r.id}">✕</button></td></tr>`)
+            .join("")}</tbody></table></div>`
+        : `<p class="muted">Noch keine Empfänger.</p>`;
+      document.getElementById("rec-list").querySelectorAll(".del-rec").forEach((b) => b.addEventListener("click", async () => {
+        await g.api("DELETE", `/api/mailings/${id}/recipients/${b.dataset.id}`);
+        loadRecs();
+      }));
+    };
+    document.getElementById("save-body").addEventListener("click", async () => {
+      await g.api("PATCH", `/api/mailings/${id}`, { body_html: document.getElementById("m-body").value });
+      preview();
+    });
+    document.getElementById("refresh-preview").addEventListener("click", preview);
+    document.getElementById("add-rec").addEventListener("click", async () => {
+      const r = await g.api("POST", `/api/mailings/${id}/recipients`, { csv: document.getElementById("rec-csv").value });
+      document.getElementById("rec-result").innerHTML = `<p class="muted">${r.added} hinzugefügt.${r.errors.length ? " " + r.errors.length + " Fehler: " + r.errors.map((e) => esc(e.message)).join("; ") : ""}</p>`;
+      document.getElementById("rec-csv").value = "";
+      loadRecs();
+      preview();
+    });
+    document.getElementById("delete-btn").addEventListener("click", async () => {
+      if (!confirm("Mailing löschen?")) return;
+      await g.api("DELETE", `/api/mailings/${id}`);
+      window.location.hash = "#/mailings";
+    });
+    await preview();
+    await loadRecs();
+  };
+
+  window.renderRecipientDetail = async function (mid, rid) {
+    g.view.innerHTML = `<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    let data;
+    try {
+      data = await g.api("GET", `/api/mailings/${mid}/recipient/${rid}`);
+    } catch {
+      document.getElementById("d").innerHTML = `<p class="muted">Nicht gefunden.</p>`;
+      return;
+    }
+    const r = data.recipient;
+    const timeline = data.hits.length
+      ? data.hits.map((h) => `<div class="live-item"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")} · ${esc(h.email_client || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</div>`).join("")
+      : `<p class="muted">Noch keine Aktivität.</p>`;
+    document.getElementById("d").innerHTML = `
+      <h1>${esc(r.email)}</h1>
+      <p class="muted">${esc(r.name || "")} ${data.forwarded_suspected ? g.badge("vermutlich weitergeleitet", "forwarded") : ""}</p>
+      <h3>Zeitleiste</h3><div class="live-feed">${timeline}</div>`;
+  };
+
+  function v(id) {
+    return document.getElementById(id).value.trim();
+  }
+})();

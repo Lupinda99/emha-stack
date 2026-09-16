@@ -1,0 +1,62 @@
+// Overview dashboard + live feed.
+(function () {
+  const g = window.go;
+  const esc = g.escapeHtml;
+  const W = window.goWidgets;
+
+  window.renderOverview = async function () {
+    g.view.innerHTML = `<div class="card"><div class="view-header"><h1>Übersicht</h1></div><div id="range-slot"></div><div id="ov-body"><p class="muted">Lade …</p></div></div>`;
+    const rangeSlot = document.getElementById("range-slot");
+    rangeSlot.innerHTML = W.rangePicker();
+    W.wireRangePicker(rangeSlot, window.renderOverview);
+    let stats;
+    try {
+      stats = await g.api("GET", `/api/stats/overview?${g.rangeQuery()}`);
+    } catch (e) {
+      document.getElementById("ov-body").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
+      return;
+    }
+    const top = (stats.top_carriers || [])
+      .map((c) => `<a class="link-row" href="#/${c.type}/${c.id}"><div class="link-row-main"><div class="link-row-code">${esc(c.name || "—")}</div><div class="muted link-row-target">${esc(c.label)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.count)} Treffer</span></div></a>`)
+      .join("") || `<p class="muted">Noch keine Treffer.</p>`;
+    document.getElementById("ov-body").innerHTML = `
+      ${W.statsWidgets(stats)}
+      <h3>Top-Träger</h3>
+      ${top}
+      <h3>Zuletzt</h3>
+      <div id="live-slot"><p class="muted">Lade …</p></div>`;
+    loadLivePreview(document.getElementById("live-slot"));
+  };
+
+  async function loadLivePreview(el) {
+    try {
+      const { items } = await g.api("GET", `/api/live${g._bots ? "?bots=1" : ""}`);
+      el.innerHTML = liveList(items.slice(0, 15));
+    } catch {
+      el.innerHTML = `<p class="muted">—</p>`;
+    }
+  }
+
+  function liveList(items) {
+    if (!items.length) return `<p class="muted">Noch keine Treffer.</p>`;
+    return `<div class="live-feed">${items
+      .map((h) => `<a class="live-item" href="#/hit/${h.id}"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</a>`)
+      .join("")}</div>`;
+  }
+
+  window.renderLive = async function () {
+    g.view.innerHTML = `<div class="card"><div class="view-header"><h1>Live</h1><label class="bots-toggle"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label></div><p class="muted">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
+    document.getElementById("live-bots").addEventListener("change", (e) => {
+      g._bots = e.target.checked;
+      tick();
+    });
+    async function tick() {
+      try {
+        const { items } = await g.api("GET", `/api/live${g._bots ? "?bots=1" : ""}`);
+        document.getElementById("live-body").innerHTML = liveList(items);
+      } catch {}
+    }
+    await tick();
+    g._timers.push(setInterval(tick, 5000));
+  };
+})();

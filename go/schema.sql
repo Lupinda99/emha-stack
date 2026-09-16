@@ -1,99 +1,168 @@
-CREATE TABLE IF NOT EXISTS links (
-  id SERIAL PRIMARY KEY,
-  short_code TEXT UNIQUE NOT NULL,
-  target_url TEXT NOT NULL,
-  title TEXT,
-  gps_enabled BOOLEAN NOT NULL DEFAULT false,
-  utm_source TEXT,
-  utm_medium TEXT,
-  utm_campaign TEXT,
-  utm_term TEXT,
-  utm_content TEXT,
-  created_by TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ,
-  archived_at TIMESTAMPTZ
-);
+-- go.emha.app schema v2 (2026-09-16). Idempotent: every statement is IF NOT EXISTS / ADD COLUMN IF NOT EXISTS.
+-- Data posture (user decision 2026-09-16): raw IP and a persistent visitor id ARE stored.
 
--- One row per resolved short-link hit. No raw IP is stored (only what geoip-lite derives from it
--- in-process) -- visitor_hash is sha256(ip + user-agent + a day-rotating salt), good enough to
--- approximate "unique visitors" without keeping a persistent per-visitor identifier around.
-CREATE TABLE IF NOT EXISTS clicks (
-  id BIGSERIAL PRIMARY KEY,
-  link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE,
-  token TEXT UNIQUE NOT NULL,
-  clicked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  visitor_hash TEXT NOT NULL,
-  country TEXT,
-  region TEXT,
-  city TEXT,
-  referrer TEXT,
-  user_agent TEXT,
-  utm_source TEXT,
-  utm_medium TEXT,
-  utm_campaign TEXT,
-  utm_term TEXT,
-  utm_content TEXT,
-  gps_lat DOUBLE PRECISION,
-  gps_lng DOUBLE PRECISION,
-  gps_accuracy_m DOUBLE PRECISION,
-  gps_captured_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_clicks_link_id ON clicks(link_id);
-CREATE INDEX IF NOT EXISTS idx_clicks_clicked_at ON clicks(clicked_at);
-
--- click.token is the opaque public identifier appended to the destination URL as a query param
--- so the customer's own page can report a conversion against it -- never the internal serial id,
--- so a conversion can't be forged/guessed by iterating ids.
-CREATE TABLE IF NOT EXISTS conversions (
-  id SERIAL PRIMARY KEY,
-  click_id BIGINT NOT NULL REFERENCES clicks(id) ON DELETE CASCADE,
-  converted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  value NUMERIC,
-  label TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_conversions_click_id ON conversions(click_id);
-
--- Structured browser/OS/device breakdown, added alongside the tracking-pixel feature (2026-09-12)
--- -- was previously flagged as a gap ("raw user_agent stored, nothing parses it into fields").
-ALTER TABLE clicks ADD COLUMN IF NOT EXISTS browser TEXT;
-ALTER TABLE clicks ADD COLUMN IF NOT EXISTS os TEXT;
-ALTER TABLE clicks ADD COLUMN IF NOT EXISTS device_type TEXT;
-
--- Email-open tracking pixel (2026-09-12): one row per created pixel, one row per resolved open.
--- Same no-raw-IP posture as clicks -- only what geoip-lite derives from it in-process is stored.
-CREATE TABLE IF NOT EXISTS pixels (
-  id SERIAL PRIMARY KEY,
-  name TEXT NOT NULL,
-  token TEXT UNIQUE NOT NULL,
-  created_by TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  archived_at TIMESTAMPTZ
-);
-
--- Campaigns (2026-09-12): a way to group several links and/or pixels from one multi-channel push
--- (e.g. an email containing both a tracked link and an open-tracking pixel) so their numbers show
--- up together instead of only as separate, disconnected rows.
 CREATE TABLE IF NOT EXISTS campaigns (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
   created_by TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE links ADD COLUMN IF NOT EXISTS campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
-ALTER TABLE pixels ADD COLUMN IF NOT EXISTS campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL;
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS customer_id INTEGER;
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS customer_name TEXT;
 
-CREATE TABLE IF NOT EXISTS pixel_opens (
-  id BIGSERIAL PRIMARY KEY,
-  pixel_id INTEGER NOT NULL REFERENCES pixels(id) ON DELETE CASCADE,
-  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  visitor_hash TEXT NOT NULL,
-  country TEXT,
-  region TEXT,
-  city TEXT,
-  user_agent TEXT,
-  browser TEXT,
-  os TEXT,
-  device_type TEXT
+CREATE TABLE IF NOT EXISTS links (
+  id SERIAL PRIMARY KEY,
+  short_code TEXT UNIQUE NOT NULL,
+  target_url TEXT NOT NULL,
+  title TEXT,
+  utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_term TEXT, utm_content TEXT,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  archived_at TIMESTAMPTZ,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL
 );
-CREATE INDEX IF NOT EXISTS idx_pixel_opens_pixel_id ON pixel_opens(pixel_id);
+ALTER TABLE links ADD COLUMN IF NOT EXISTS capture_mode TEXT NOT NULL DEFAULT 'redirect';
+ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_id INTEGER;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_name TEXT;
+
+CREATE TABLE IF NOT EXISTS mailings (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  subject TEXT,
+  body_html TEXT NOT NULL DEFAULT '',
+  from_address TEXT,
+  pixel_id INTEGER,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  customer_id INTEGER, customer_name TEXT,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS mailing_recipients (
+  id SERIAL PRIMARY KEY,
+  mailing_id INTEGER NOT NULL REFERENCES mailings(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  name TEXT,
+  fields JSONB NOT NULL DEFAULT '{}'::jsonb,
+  token TEXT UNIQUE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  sent_at TIMESTAMPTZ,
+  send_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_recipients_mailing ON mailing_recipients(mailing_id);
+
+CREATE TABLE IF NOT EXISTS pixels (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  token TEXT UNIQUE NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL
+);
+ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_id INTEGER;
+ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE pixels ADD COLUMN IF NOT EXISTS mailing_id INTEGER REFERENCES mailings(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS images (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  token TEXT UNIQUE NOT NULL,
+  mime TEXT NOT NULL,
+  ext TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  width INTEGER, height INTEGER,
+  storage_path TEXT NOT NULL,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  customer_id INTEGER, customer_name TEXT,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS files (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  token TEXT UNIQUE NOT NULL,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  storage_path TEXT NOT NULL,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  customer_id INTEGER, customer_name TEXT,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS sites (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  domain TEXT,
+  site_key TEXT UNIQUE NOT NULL,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  customer_id INTEGER, customer_name TEXT,
+  created_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  archived_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS visitors (
+  id UUID PRIMARY KEY,
+  first_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+  first_ip INET, last_ip INET,
+  hit_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS hits (
+  id BIGSERIAL PRIMARY KEY,
+  carrier_type TEXT NOT NULL,
+  carrier_id INTEGER NOT NULL,
+  event TEXT NOT NULL,
+  occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  token TEXT UNIQUE,
+  ip INET,
+  ip_asn INTEGER, ip_org TEXT, ip_type TEXT,
+  country TEXT, region TEXT, city TEXT, lat DOUBLE PRECISION, lng DOUBLE PRECISION, timezone TEXT,
+  referrer TEXT, referrer_host TEXT,
+  user_agent TEXT, browser TEXT, browser_version TEXT, os TEXT, os_version TEXT,
+  device_type TEXT, device_vendor TEXT, device_model TEXT,
+  email_client TEXT,
+  language TEXT,
+  is_bot BOOLEAN NOT NULL DEFAULT false, bot_reason TEXT,
+  proxied BOOLEAN NOT NULL DEFAULT false,
+  visitor_id UUID REFERENCES visitors(id) ON DELETE SET NULL,
+  recipient_id INTEGER REFERENCES mailing_recipients(id) ON DELETE SET NULL,
+  utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_term TEXT, utm_content TEXT,
+  gps_lat DOUBLE PRECISION, gps_lng DOUBLE PRECISION, gps_accuracy_m DOUBLE PRECISION, gps_captured_at TIMESTAMPTZ,
+  page_url TEXT, page_title TEXT,
+  client JSONB,
+  engagement JSONB,
+  source_hit_id BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_hits_carrier ON hits(carrier_type, carrier_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hits_occurred ON hits(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hits_visitor ON hits(visitor_id);
+CREATE INDEX IF NOT EXISTS idx_hits_recipient ON hits(recipient_id);
+
+CREATE TABLE IF NOT EXISTS conversions (
+  id SERIAL PRIMARY KEY,
+  hit_id BIGINT REFERENCES hits(id) ON DELETE CASCADE,
+  converted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  value NUMERIC,
+  label TEXT
+);
+-- pre-v2 databases have conversions(click_id); migrateV2() in lib/db.js fills hit_id and drops click_id.
+ALTER TABLE conversions ADD COLUMN IF NOT EXISTS hit_id BIGINT REFERENCES hits(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_conversions_hit ON conversions(hit_id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT INTO settings (key, value) VALUES ('ip_retention_days', '0') ON CONFLICT (key) DO NOTHING;
+INSERT INTO settings (key, value) VALUES ('privacy_text', '') ON CONFLICT (key) DO NOTHING;
