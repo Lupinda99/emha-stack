@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { analyze, buildDictionarySet, leetNormalize, formatDuration } = require("./strength.js");
+const { analyze, buildDictionarySet, leetNormalize, formatDuration } = require("../public/lib/strength.js");
 
 test("empty password is reported as empty", () => {
   const r = analyze("", buildDictionarySet());

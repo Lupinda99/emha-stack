@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isEnabled, setEnabled, recordEntry, decryptEntry, removeEntry, clearAll, loadList, MAX_ENTRIES } = require("./history.js");
+const { isEnabled, setEnabled, recordEntry, decryptEntry, removeEntry, clearAll, loadList, MAX_ENTRIES } = require("../public/lib/history.js");
 
 function fakeStore() {
   const map = new Map();

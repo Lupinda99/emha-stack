@@ -1,5 +1,0 @@
-:80 {
-	templates
-	root * /srv
-	file_server
-}

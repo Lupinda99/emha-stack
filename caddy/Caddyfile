@@ -228,11 +228,23 @@ lookup.emha.app {
 pass.emha.app {
 	import security_headers
 	import hardening
+	import strip_client_identity
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
+	# The /s/:id confirmation page and its reveal POST must work for a recipient with no emha.app
+	# account at all -- deliberately routed around forward_auth, same split pattern as share's
+	# /d/*. Everything else (the generator/checker/create-link UI) still requires a logged-in
+	# session via the second handle block below. See pass/server.js's top comment for the full
+	# trust-boundary reasoning (unguessable id, server never sees the decryption key, etc).
+	@public path /s/*
+	handle @public {
+		reverse_proxy pass:3000 {
+			header_up X-Internal-Auth {env.PASS_INTERNAL_SECRET}
+		}
+	}
+
+	handle {
 		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
 
 		forward_auth authentik-server:9000 {
@@ -241,8 +253,8 @@ pass.emha.app {
 			trusted_proxies private_ranges
 		}
 
-		reverse_proxy pass:80 {
-			header_up X-Internal-Auth {env.INTERNAL_SECRET}
+		reverse_proxy pass:3000 {
+			header_up X-Internal-Auth {env.PASS_INTERNAL_SECRET}
 		}
 	}
 }

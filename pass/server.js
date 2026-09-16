@@ -1,0 +1,199 @@
+// pass.emha.app — password/passphrase generator (static, see public/) plus the Einmal-
+// Geheimnis-Link, which is what turns this into a real backend. Trust boundary: /api/* is only
+// ever reached through Caddy's forward_auth on pass.emha.app — only logged-in staff can create,
+// list or revoke a link. The public /s/:id and /s/:id/reveal routes are DELIBERATELY exempted
+// from forward_auth in the Caddyfile (matched and routed around it, same pattern as share's
+// /d/*) — a recipient with no emha.app account has to be able to open the link. What makes that
+// safe: the id is 192 bits of crypto.randomBytes, unguessable and never enumerable; the server
+// only ever stores AES-GCM ciphertext — the key lives solely in the link's URL fragment and is
+// never sent in any request, so this process can decrypt nothing even if it wanted to; every
+// link has a hard expiry, a read-count budget, and an optional passphrase with a rate-limited
+// attempt cap; and GET /s/:id never consumes a read (so a Teams/Outlook/Slack link-preview bot
+// can't silently burn a single-read link before the real recipient opens it).
+const express = require("express");
+const crypto = require("crypto");
+const path = require("path");
+
+const { getDb } = require("./lib/db");
+const secrets = require("./lib/secrets");
+const { rateLimiter } = require("./lib/ratelimit");
+
+const app = express();
+const db = getDb();
+
+// Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
+// localhost, never reachable from outside it) — registered before the internal-secret gate so
+// it does not need X-Internal-Auth.
+app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+app.use((req, res, next) => {
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(INTERNAL_SECRET);
+  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    return res.status(403).type("text/plain").send("Forbidden");
+  }
+  next();
+});
+app.set("trust proxy", true);
+app.use(express.json({ limit: "256kb" }));
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+
+// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
+// re-decode to fix mangled umlauts etc. in names (same fix as share/convert/server.js).
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+function authUser(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  return {
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
+    isAdmin: groups.includes("admins"),
+  };
+}
+
+app.get("/api/me", (req, res) => {
+  const u = authUser(req);
+  res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin });
+});
+
+app.post("/api/secrets", (req, res) => {
+  const { ciphertext, iv, ttl, maxReads, passphrase } = req.body || {};
+  if (typeof ciphertext !== "string" || !ciphertext || typeof iv !== "string" || !iv) {
+    return res.status(400).json({ error: "ciphertext/iv fehlen." });
+  }
+  if (!secrets.TTL_MS[ttl]) return res.status(400).json({ error: "Ungültige Gültigkeitsdauer." });
+  const user = authUser(req);
+  const result = secrets.createSecret(db, {
+    ciphertext,
+    iv,
+    ttl,
+    maxReads,
+    passphrase: typeof passphrase === "string" && passphrase ? passphrase : undefined,
+    createdBy: user.email || "unbekannt",
+  });
+  res.json({
+    id: result.id,
+    expiresAt: result.expiresAt,
+    maxReads: result.maxReads,
+    hasPassphrase: result.hasPassphrase,
+    url: `${req.protocol}://${req.get("host")}/s/${result.id}`,
+  });
+});
+
+app.get("/api/secrets", (req, res) => {
+  const user = authUser(req);
+  const items = secrets.listActive(db, { createdBy: user.email, isAdmin: user.isAdmin }).map((s) => ({
+    ...s,
+    url: `${req.protocol}://${req.get("host")}/s/${s.id}`,
+  }));
+  res.json({ items });
+});
+
+app.delete("/api/secrets/:id", (req, res) => {
+  const user = authUser(req);
+  const result = secrets.revoke(db, req.params.id, { createdBy: user.email, isAdmin: user.isAdmin });
+  if (!result.ok) return res.status(result.status).json({ error: result.status === 403 ? "Nur eigene Links können widerrufen werden." : "Nicht gefunden." });
+  res.status(204).end();
+});
+
+const EYE_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const COPY_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// Plain server-rendered landing page — the one page on the whole stack a non-staff recipient
+// will open, so (like share's /d/:token) it has to work with no login, no account menu, no
+// assistant widget. Unlike share's download page it does need a little JS (reveal.js): the
+// decryption key lives only in the URL fragment, which never reaches this server at all, so
+// only the browser can turn the ciphertext this page's script fetches into the actual secret.
+function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
+  const body = invalid
+    ? `
+      <div class="center">
+        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
+        <h1>Link nicht mehr gültig</h1>
+        <p class="sub">Dieses Geheimnis wurde bereits vollständig abgerufen, ist abgelaufen oder wurde zurückgezogen.</p>
+      </div>`
+    : `
+      <div class="center" id="reveal-start">
+        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path><circle cx="12" cy="16" r="1.5"></circle></svg></div>
+        <h1>Jemand hat Ihnen ein Geheimnis geschickt</h1>
+        <p class="sub">Es wird erst hier in Ihrem Browser entschlüsselt — der Server sieht den Inhalt nie.<br>Gültig bis ${escapeHtml(new Date(expiresAt).toLocaleString("de-DE"))}.</p>
+        ${hasPassphrase ? `<input type="password" id="reveal-passphrase" placeholder="Zusätzliche Passphrase" class="pw-input" autofocus>` : ""}
+        <p class="pw-error" id="reveal-error" hidden></p>
+        <button type="button" class="btn btn-primary" id="reveal-btn">Geheimnis anzeigen</button>
+      </div>
+      <div class="center hidden" id="reveal-result">
+        <p class="sub" id="reveal-meta"></p>
+        <div class="input-with-actions">
+          <input type="password" id="reveal-value" class="mono" readonly>
+          <button type="button" class="btn-icon" id="reveal-eye-btn" title="Anzeigen">${EYE_ICON}</button>
+          <button type="button" class="btn-icon" id="reveal-copy-btn" title="Kopieren">${COPY_ICON}</button>
+        </div>
+      </div>
+      <div id="reveal-root" data-id="${escapeHtml(id)}" hidden></div>`;
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>emha.app — Geheimnis</title>
+<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<style>
+  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); width: 100%; max-width: 420px; }
+  .center { text-align: center; }
+  .icon-big { display: flex; justify-content: center; margin-bottom: 0.6rem; color: var(--text); }
+  h1 { font-size: 1.15rem; margin: 0 0 0.3rem; word-break: break-word; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 1.2rem; }
+  .btn { width: 100%; margin-top: 0.4rem; cursor: pointer; font-family: inherit; font-size: 0.95rem; font-weight: 600; padding: 0.7rem 1.1rem; border-radius: var(--radius-sm); border: none; }
+  .btn-primary { background: var(--accent-solid); color: white; }
+  .btn-primary:hover { background: var(--accent-solid-hover); }
+  .pw-input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 0.8rem; }
+  .pw-error { color: var(--danger); font-size: 0.82rem; margin: 0 0 0.6rem; }
+  .pw-error:empty { display: none; }
+  .input-with-actions { display: flex; align-items: center; gap: 6px; }
+  .input-with-actions input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 1rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .btn-icon { background: none; border: 1px solid var(--border); border-radius: var(--radius-sm); width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text); flex: none; }
+  .hidden { display: none; }
+  footer { text-align: center; margin-top: var(--space-5); color: var(--muted); font-size: 0.75rem; }
+</style>
+</head>
+<body>
+  <div class="card">
+    ${body}
+    <footer>emha.app</footer>
+  </div>
+  ${invalid ? "" : `<script src="/lib/crypto-envelope.js"></script><script src="/reveal.js"></script>`}
+</body>
+</html>`;
+}
+
+const publicLimiter = rateLimiter({ windowMs: 60000, max: 30 });
+
+app.get("/s/:id", publicLimiter, (req, res) => {
+  const p = secrets.preview(db, req.params.id);
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  res.send(p ? landingPage({ id: req.params.id, hasPassphrase: p.hasPassphrase, expiresAt: p.expiresAt }) : landingPage({ invalid: true }));
+});
+
+app.post("/s/:id/reveal", publicLimiter, (req, res) => {
+  const result = secrets.reveal(db, req.params.id, req.body && req.body.passphrase);
+  if (!result.ok) {
+    return res.status(result.reason === "wrong_passphrase" ? 401 : 410).json({ error: result.reason });
+  }
+  res.json({ ciphertext: result.ciphertext, iv: result.iv });
+});
+
+// Same TTL-sweep pattern as share/server.js — periodic cleanup rather than deleting only at
+// read-time, so an expired link with nobody ever revisiting it doesn't linger.
+setInterval(() => secrets.sweepExpired(db), 10 * 60 * 1000);
+
+app.listen(3000, () => console.log("pass listening on 3000"));
