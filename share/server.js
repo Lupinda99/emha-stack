@@ -626,6 +626,20 @@ function registerDownloadEvent(items, entry, fileIds) {
   }
 }
 
+// Once the download cap is used up, the share is already permanently inaccessible (guardDownload
+// and the preview route both check downloadCount >= maxDownloads) — free the disk space now rather
+// than waiting for the 30-day stale-expired sweep. Metadata (title, counts, timestamps) stays so
+// staff still see it happened; only the bytes are gone. MUST run only after the response that hit
+// the limit has actually finished sending — deleting the file any earlier (e.g. right inside
+// registerDownloadEvent, before res.download()/the zip stream has read it) races the download
+// itself and can turn the one download the limit was supposed to allow into a 404.
+function cleanupIfLimitReached(shareId) {
+  const items = store.loadIndex();
+  const entry = items.find((s) => s.id === shareId);
+  if (!entry || !entry.maxDownloads || entry.downloadCount < entry.maxDownloads) return;
+  for (const f of entry.files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
+}
+
 function guardDownload(req, res) {
   const items = store.loadIndex();
   const entry = shareByToken(items, req.params.token);
@@ -652,6 +666,7 @@ app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), (req, res) => {
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !fs.existsSync(filePath)) return res.status(410).send(render.invalidPage({}));
   registerDownloadEvent(items, entry, [file.id]);
+  res.on("finish", () => cleanupIfLimitReached(entry.id));
   res.set("X-Content-Type-Options", "nosniff");
   res.download(filePath, file.filename);
 });
@@ -686,6 +701,7 @@ app.get("/d/:token/zip", rateLimit(publicGetLimiter), (req, res) => {
     usedNames.add(name);
     archive.file(p, { name });
   }
+  res.on("finish", () => cleanupIfLimitReached(entry.id));
   archive.finalize();
   registerDownloadEvent(items, entry, entry.files.map((f) => f.id));
 });
@@ -694,6 +710,10 @@ app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => 
   const items = store.loadIndex();
   const entry = shareByToken(items, req.params.token);
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry) || !hasGrant(req, entry)) return res.status(404).end();
+  // A download-limited share (e.g. deleteAfterDownload's maxDownloads:1) must stop being viewable
+  // here too once the limit is used up — otherwise the inline preview would keep serving the
+  // content forever after the one real download, defeating the point of the limit.
+  if (entry.maxDownloads && entry.downloadCount >= entry.maxDownloads) return res.status(410).end();
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !isPreviewable(file.mime) || !fs.existsSync(filePath)) return res.status(404).end();
