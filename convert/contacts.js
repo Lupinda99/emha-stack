@@ -11,6 +11,7 @@
 const { parse: parseCsvSync } = require("csv-parse/sync");
 const iconv = require("iconv-lite");
 const ExcelJS = require("exceljs");
+const { isValidUtf8 } = require("./lib");
 
 const TARGET_COLUMNS = [
   "FirstName", "LastName", "Company", "Mobile", "Mobile2", "Home",
@@ -172,24 +173,6 @@ function decodeBuffer(buf) {
   return iconv.decode(body, "windows-1252");
 }
 
-function isValidUtf8(buf) {
-  let i = 0;
-  while (i < buf.length) {
-    const b = buf[i];
-    let n;
-    if (b <= 0x7f) n = 0;
-    else if ((b & 0xe0) === 0xc0) n = 1;
-    else if ((b & 0xf0) === 0xe0) n = 2;
-    else if ((b & 0xf8) === 0xf0) n = 3;
-    else return false;
-    for (let j = 1; j <= n; j++) {
-      if (i + j >= buf.length || (buf[i + j] & 0xc0) !== 0x80) return false;
-    }
-    i += n + 1;
-  }
-  return true;
-}
-
 function parseCsvBuffer(buf) {
   const text = decodeBuffer(buf);
   const delimiter = sniffDelimiter(text.slice(0, 4096));
@@ -342,6 +325,7 @@ async function convertContacts(buf, ext) {
 
 module.exports = {
   convertContacts,
-  // exported for the test file
+  // exported for the test file and for contacts2.js (general vCard/LDIF/Google-CSV converter)
   stripUmlauts, normNumber, isMobile, assignNumbers, dedupe, splitName, normKey, looksLikeHeader, TARGET_COLUMNS,
+  parseCsvBuffer, parseXlsxBuffer,
 };
