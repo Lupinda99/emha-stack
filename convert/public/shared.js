@@ -54,6 +54,14 @@ function renderBusy(message) {
   view.innerHTML = `<div class="card"><p class="muted">${escapeHtml(message)}</p></div>`;
 }
 
+// Rebuilds a sub-panel's idle form after a failed request and shows what went wrong above it —
+// used by every "upload, then submit" panel in the multi-operation tools (pdf.js, certs.js,
+// images.js) so an error never gets silently swallowed by a fresh re-render.
+function resetPanelWithError(panel, renderFn, err) {
+  renderFn(panel);
+  panel.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`);
+}
+
 function toolBackLink() {
   return `<a href="#/" class="btn btn-ghost btn-sm" style="margin-bottom:var(--space-4);">← Zur Übersicht</a>`;
 }

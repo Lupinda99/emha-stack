@@ -32,11 +32,6 @@
     draw();
   }
 
-  function resetPanelWithError(panel, renderFn, err) {
-    renderFn(panel);
-    panel.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`);
-  }
-
   // --- Infos anzeigen ---
   function renderInfo(panel) {
     panel.innerHTML = dropzoneHtml("certinfo-input", "Zertifikat hierher ziehen oder klicken", "PEM, CRT, CER, DER", 'accept=".pem,.crt,.cer,.der"');
