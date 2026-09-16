@@ -101,6 +101,22 @@ function isAdminReq(req) {
   return headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins");
 }
 
+// Schreibt den JETZIGEN Stand als Versionszeile weg, bevor er von einer Bearbeitung/Wiederherstellung
+// überschrieben wird -- changed_by/changed_at dokumentieren also "wer hat DAS HIER geändert und
+// wann", nicht wer es ursprünglich verfasst hat. Gibt die (jetzt historische) Zeile zurück, oder
+// null, wenn der Eintrag gar nicht existiert (Aufrufer soll dann selbst 404 antworten).
+async function snapshotVersion(entryId, changedBy) {
+  const current = await pool.query(`SELECT * FROM entries WHERE id = $1`, [entryId]);
+  if (current.rows.length === 0) return null;
+  const e = current.rows[0];
+  await pool.query(
+    `INSERT INTO entry_versions (entry_id, title, category, tags, context, solution_steps, visibility, customer, template, changed_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [entryId, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.template, changedBy]
+  );
+  return e;
+}
+
 const CATEGORIES = [
   "Telefonanlagen & VoIP",
   "Windows & Systeme",
@@ -588,6 +604,8 @@ app.patch("/api/entries/:id", async (req, res) => {
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
   try {
+    const existing = await snapshotVersion(req.params.id, currentUser(req));
+    if (!existing) return res.status(404).json({ error: "nicht gefunden" });
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
               visibility = $6, customer = $7, template = $8, updated_at = now()
@@ -604,11 +622,49 @@ app.patch("/api/entries/:id", async (req, res) => {
         req.params.id,
       ]
     );
-    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     res.json(result.rows[0]);
   } catch (err) {
     console.error("update error", err);
     res.status(500).json({ error: "Speichern fehlgeschlagen" });
+  }
+});
+
+app.get("/api/entries/:id/versions", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, title, category, tags, context, solution_steps, visibility, customer, template, changed_by, changed_at
+       FROM entry_versions WHERE entry_id = $1 ORDER BY changed_at DESC`,
+      [req.params.id]
+    );
+    res.json({ versions: rows });
+  } catch (err) {
+    console.error("versions list error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+// Stellt eine historische Version wieder her -- snapshotet den JETZIGEN (gleich überschriebenen)
+// Stand zuerst mit weg, damit auch ein Wiederherstellen selbst nichts unwiderruflich verliert.
+app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
+  try {
+    const version = await pool.query(`SELECT * FROM entry_versions WHERE id = $1 AND entry_id = $2`, [
+      req.params.versionId,
+      req.params.id,
+    ]);
+    if (version.rows.length === 0) return res.status(404).json({ error: "Version nicht gefunden" });
+    const v = version.rows[0];
+    const existing = await snapshotVersion(req.params.id, currentUser(req));
+    if (!existing) return res.status(404).json({ error: "nicht gefunden" });
+    const result = await pool.query(
+      `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
+              visibility = $6, customer = $7, template = $8, updated_at = now()
+       WHERE id = $9 RETURNING *`,
+      [v.title, v.category, v.tags, v.context, v.solution_steps, v.visibility, v.customer, v.template, req.params.id]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("version restore error", err);
+    res.status(500).json({ error: "Wiederherstellen fehlgeschlagen" });
   }
 });
 

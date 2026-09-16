@@ -245,6 +245,20 @@ code {
 .link-add-row { display: flex; gap: var(--space-2); }
 .link-add-row input { flex: 1; margin: 0; }
 
+/* --- Verlauf/Wort-Diff ----------------------------------------------------
+   ins/del statt Farbklassen allein: bleibt auch ohne Farbwahrnehmung lesbar
+   (durchgestrichen vs. unterstrichen), Farbe kommt nur zusätzlich obendrauf. */
+.history-entry {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+.history-entry:first-of-type { border-top: none; }
+.history-meta { color: var(--muted); font-size: var(--fs-xs); margin-bottom: var(--space-2); }
+.diff-block { font-size: var(--fs-sm); margin-bottom: var(--space-2); line-height: 1.5; }
+.diff-meta { font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--space-1); }
+.diff-added { background: color-mix(in srgb, var(--ok) 18%, transparent); text-decoration: none; }
+.diff-removed { background: color-mix(in srgb, var(--danger) 15%, transparent); }
+
 .attachment-list { margin-top: var(--space-4); }
 .attachment-row { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-1); }
 .attachment-row a { color: var(--accent); text-decoration: none; }

@@ -130,3 +130,23 @@ CREATE TABLE IF NOT EXISTS entry_links (
   CHECK (entry_id <> linked_entry_id)
 );
 CREATE INDEX IF NOT EXISTS idx_entry_links_linked ON entry_links (linked_entry_id);
+
+-- Versionshistorie (2026-09-16): eine Zeile pro Bearbeitung, mit dem Inhalt VOR dieser Bearbeitung
+-- (nicht danach) -- changed_by/changed_at dokumentieren also "wer hat das hier geändert und
+-- wann", der aktuelle Stand steht weiterhin nur in entries selbst. Server.js schreibt eine Zeile
+-- direkt vor jedem PATCH/Restore (siehe snapshotVersion in server.js).
+CREATE TABLE IF NOT EXISTS entry_versions (
+  id SERIAL PRIMARY KEY,
+  entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  context TEXT NOT NULL DEFAULT '',
+  solution_steps JSONB NOT NULL DEFAULT '[]',
+  visibility TEXT NOT NULL DEFAULT 'intern',
+  customer TEXT NOT NULL DEFAULT '',
+  template TEXT NOT NULL DEFAULT 'stoerung_loesung',
+  changed_by TEXT,
+  changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_entry_versions_entry ON entry_versions (entry_id, changed_at DESC);

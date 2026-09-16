@@ -594,6 +594,7 @@ async function openDetail(id) {
       <a class="btn btn-ghost" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
       <button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
       <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>
+      <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
       <button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>
       ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
     </div>
@@ -602,6 +603,7 @@ async function openDetail(id) {
   // under CSP, and keeping them out is what allows script-src to stay strict.
   document.getElementById("detail-upload-btn").addEventListener("click", () => uploadFile(e.id));
   document.getElementById("detail-edit-btn").addEventListener("click", () => editEntry(e));
+  document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
   document.getElementById("detail-pin-btn").addEventListener("click", () => togglePin(e.id, !e.pinned));
   document.getElementById("verify-btn").addEventListener("click", async () => {
     await fetch(`/api/entries/${e.id}/verify`, { method: "PATCH" });
@@ -637,6 +639,88 @@ async function openDetail(id) {
       document.getElementById("feedback-thanks").textContent = "Danke!";
       document.getElementById("feedback-yes").disabled = true;
       document.getElementById("feedback-no").disabled = true;
+    });
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+
+const HISTORY_FIELD_LABELS = { category: "Kategorie", visibility: "Sichtbarkeit", customer: "Kunde", template: "Vorlage" };
+
+// diffWords kommt aus dem separat geladenen diff.js (siehe index.html) -- dieselbe Datei nutzt
+// auch der node--test-Test, damit die Diff-Logik unabhängig vom DOM geprüft werden kann.
+function renderDiffHtml(tokens) {
+  if (!tokens || tokens.length === 0) return "";
+  return tokens
+    .map((t) => {
+      const val = escapeHtml(t.value);
+      if (t.type === "added") return `<ins class="diff-added">${val}</ins>`;
+      if (t.type === "removed") return `<del class="diff-removed">${val}</del>`;
+      return val;
+    })
+    .join("");
+}
+
+// Verlauf-Tab: reuses the detail overlay like editEntry/openGapsPanel. `versions` sind neueste
+// zuerst; jede Zeile speichert den Stand VOR der jeweiligen Bearbeitung (siehe snapshotVersion in
+// server.js), darum ist der Diff pro Zeile immer (diese Zeile → die davor/darüber in der Liste).
+async function openHistory(entry) {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch(`/api/entries/${entry.id}/versions`);
+  const data = await res.json();
+  const versions = data.versions || [];
+  const timeline = [entry, ...versions];
+  let rowsHtml = "";
+  for (let k = 1; k < timeline.length; k++) {
+    const newer = timeline[k - 1];
+    const older = timeline[k];
+    const titleDiff = renderDiffHtml(diffWords(older.title, newer.title));
+    const contextDiff = renderDiffHtml(diffWords(older.context, newer.context));
+    const stepsDiff = renderDiffHtml(
+      diffWords((older.solution_steps || []).join("\n"), (newer.solution_steps || []).join("\n"))
+    );
+    const metaChanges = Object.keys(HISTORY_FIELD_LABELS)
+      .filter((f) => older[f] !== newer[f])
+      .map(
+        (f) =>
+          `<div class="diff-meta">${HISTORY_FIELD_LABELS[f]}: <del class="diff-removed">${escapeHtml(older[f] || "–")}</del> → <ins class="diff-added">${escapeHtml(newer[f] || "–")}</ins></div>`
+      )
+      .join("");
+    const tInfo = getTemplateInfo(newer.template);
+    rowsHtml += `
+      <div class="history-entry">
+        <div class="history-meta">${escapeHtml(older.changed_by || "unbekannt")} · ${new Date(older.changed_at).toLocaleString("de-DE")}</div>
+        <div class="diff-block"><strong>Titel:</strong> ${titleDiff}</div>
+        <div class="diff-block"><strong>${escapeHtml(tInfo.contextLabel)}:</strong> ${contextDiff || '<span class="muted">(leer)</span>'}</div>
+        <div class="diff-block"><strong>${escapeHtml(tInfo.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong><br>${stepsDiff}</div>
+        ${metaChanges}
+        <button type="button" class="btn btn-ghost history-restore" data-version-id="${older.id}">Diese Version wiederherstellen</button>
+      </div>`;
+  }
+  detailContent.innerHTML = `
+    <h2>Verlauf</h2>
+    ${rowsHtml || '<p class="muted">Noch keine Bearbeitungen -- der Eintrag ist unverändert seit der Erstellung.</p>'}
+    <p class="muted">Ursprünglich erstellt von ${escapeHtml(entry.created_by || "unbekannt")} am ${new Date(entry.created_at).toLocaleDateString("de-DE")}.</p>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="history-back-btn">Zurück</button></div>
+  `;
+  document.getElementById("history-back-btn").addEventListener("click", () => openDetail(entry.id));
+  detailContent.querySelectorAll(".history-restore").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Diese Version wiederherstellen? Der aktuelle Stand wird dabei selbst als neue Verlaufsversion gesichert.")) return;
+      const restoreRes = await fetch(`/api/entries/${entry.id}/versions/${btn.dataset.versionId}/restore`, { method: "POST" });
+      if (restoreRes.ok) {
+        openDetail(entry.id);
+        runSearch();
+      } else {
+        const errData = await restoreRes.json().catch(() => ({}));
+        alert(errData.error || "Wiederherstellen fehlgeschlagen");
+      }
     });
   });
   if (!wasOpen) {
