@@ -2,13 +2,26 @@ const PDFDocument = require("pdfkit");
 const { mmToPt } = require("./formats");
 
 // Largest font size (in pt, stepping down by 0.5) at which `text` still fits within `maxWidthPt`
-// on a single line, using PDFKit's own metrics for the currently-selected font. Never returns
-// below `minSize` — callers decide what to do with text that still doesn't fit (usually: let it
-// overflow at the minimum rather than shrink to unreadable).
-function fitFontSize(doc, text, maxWidthPt, { maxSize = 14, minSize = 6 } = {}) {
+// on a single line. Never returns below `minSize` — callers decide what to do with text that
+// still doesn't fit (usually: let it overflow at the minimum rather than shrink to unreadable).
+//
+// IMPORTANT: doc.widthOfString(text, { size }) does NOT actually measure at `size` — this PDFKit
+// version ignores that option entirely and always measures at whatever doc._fontSize currently
+// is (only doc.fontSize(n) really changes it). Found live: a loop written against the documented-
+// looking `{ size }` option measured every candidate size against the SAME stale width, so it
+// either always passed on iteration 1 (leftover fontSize from a previous, unrelated call, e.g. a
+// bigger port label right after a smaller one) or always failed and bottomed out at minSize
+// regardless of the actual text (the very first measurement on a fresh doc, still at PDFKit's
+// default fontSize 12) — both reproduced on a patch strip where slot 1 rendered correctly and
+// slot 0 came out tiny, or vice versa depending on call order. Calling doc.fontSize(size) for
+// real before every measurement is the only way this document's own state matches what's tested.
+function fitFontSize(doc, text, maxWidthPt, { maxSize = 14, minSize = 6, font = "Helvetica-Bold" } = {}) {
+  doc.font(font);
   let size = maxSize;
-  while (size > minSize && doc.widthOfString(text, { size }) > maxWidthPt) {
-    size -= 0.5;
+  doc.fontSize(size);
+  while (size > minSize && doc.widthOfString(text) > maxWidthPt) {
+    size = Math.max(minSize, size - 0.5);
+    doc.fontSize(size);
   }
   return size;
 }
@@ -26,15 +39,22 @@ function renderQrCell(doc, x, y, w, h, item, opts = {}) {
   const textX = qrX + qrSize + pad;
   const textW = x + w - pad - textX;
   if (textW > 0) {
-    const titleSize = fitFontSize(doc, item.title || "", textW, { maxSize: opts.titleMaxSize || 12, minSize: 6 });
+    const titleSize = fitFontSize(doc, item.title || "", textW, { maxSize: opts.titleMaxSize || 12, minSize: 6, font: "Helvetica-Bold" });
     doc.font("Helvetica-Bold").fontSize(titleSize).fillColor("#000");
     const titleH = doc.heightOfString(item.title || "", { width: textW });
     const subtitleSize = item.subtitle
-      ? fitFontSize(doc, item.subtitle, textW, { maxSize: Math.max(titleSize - 2, 7), minSize: 5 })
+      ? fitFontSize(doc, item.subtitle, textW, { maxSize: Math.max(titleSize - 2, 7), minSize: 5, font: "Helvetica" })
       : 0;
     const subtitleH = item.subtitle ? doc.heightOfString(item.subtitle, { width: textW }) : 0;
     const blockH = titleH + (item.subtitle ? subtitleH + 2 : 0);
     let textY = y + (h - blockH) / 2;
+    // Re-apply the title's font/size right before drawing it: fitFontSize's subtitle measurement
+    // just above really does call doc.font()/doc.fontSize() now (needed for accurate width
+    // checks — see fitFontSize's own comment), which leaves the shared `doc` state on the
+    // subtitle's font/size, not the title's. Found live: any entry with a subtitle rendered its
+    // title in Helvetica at the (smaller) subtitle size instead of bold at the title size;
+    // entries with no subtitle looked fine purely because nothing overwrote the state afterward.
+    doc.font("Helvetica-Bold").fontSize(titleSize).fillColor("#000");
     doc.text(item.title || "", textX, textY, { width: textW, lineBreak: false });
     if (item.subtitle) {
       doc.font("Helvetica").fontSize(subtitleSize).fillColor("#444");
@@ -118,6 +138,122 @@ function measureTapeLengthMm(doc, item, tapeWidthMm) {
   return Math.max(qrSizeMm + 3 * padMm + textWidthMm, tapeWidthMm + 10);
 }
 
+// Purely-text labels (Gerätename, Netzwerkdose, Regal-/Lagerplatz): 1-3 centered lines, no QR,
+// first line larger/bold. Plugs into the same sheet/single/tape engines as renderQrCell.
+function renderTextCell(doc, x, y, w, h, lines, opts = {}) {
+  const pad = Math.min(w, h) * 0.1;
+  const availW = w - 2 * pad;
+  const sizes = lines.map((line, i) =>
+    fitFontSize(doc, line, availW, {
+      maxSize: i === 0 ? opts.maxSize || 20 : (opts.maxSize || 20) - 8,
+      minSize: 5,
+      font: i === 0 ? "Helvetica-Bold" : "Helvetica",
+    })
+  );
+  let totalH = 0;
+  const heights = lines.map((line, i) => {
+    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]);
+    const hh = doc.heightOfString(line, { width: availW });
+    totalH += hh + (i > 0 ? 2 : 0);
+    return hh;
+  });
+  let cy = y + (h - totalH) / 2;
+  lines.forEach((line, i) => {
+    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]).fillColor(i === 0 ? "#000" : "#444");
+    doc.text(line, x + pad, cy, { width: availW, align: "center", lineBreak: false });
+    cy += heights[i] + 2;
+  });
+}
+
+// Tape-length sizing for text-only cells (device/socket/shelf on a continuous band): based on the
+// widest line at the same fixed sizes renderTextCell would use for a generously-sized single-page
+// label, not on fitFontSize's shrink-to-fit (that's for when the length is already fixed).
+function measureTextLengthMm(doc, lines, tapeWidthMm) {
+  const padMm = tapeWidthMm * 0.15;
+  let maxWidthPt = 0;
+  lines.forEach((line, i) => {
+    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(i === 0 ? 14 : 10);
+    maxWidthPt = Math.max(maxWidthPt, doc.widthOfString(line));
+  });
+  const textWidthMm = (maxWidthPt / 72) * 25.4;
+  return Math.max(textWidthMm + 2 * padMm, tapeWidthMm + 10);
+}
+
+// --- Kabel-Etikett -----------------------------------------------------------
+// "Wrap": the identifier repeated evenly along the band so at least one instance faces the viewer
+// once it's wound around a round cable — no fold, so no mirroring needed.
+const CABLE_WRAP_REPEATS = 3;
+const CABLE_WRAP_GAP_MM = 4;
+
+function cableWrapPlan(doc, label, tapeWidthMm) {
+  const fontSize = fitFontSize(doc, label, mmToPt(tapeWidthMm) * 4, { maxSize: Math.max(tapeWidthMm * 1.6, 8), minSize: 5 });
+  doc.font("Helvetica-Bold").fontSize(fontSize);
+  const textWidthMm = (doc.widthOfString(label) / 72) * 25.4;
+  const segmentMm = textWidthMm + CABLE_WRAP_GAP_MM;
+  return { fontSize, segmentMm, totalMm: Math.max(segmentMm * CABLE_WRAP_REPEATS, tapeWidthMm * 4) };
+}
+
+// "Flag": a wrap zone (plain, wound around the cable) between two identical text halves that get
+// folded together face-to-face. The SECOND half is mirrored left-right — folding flips it over, so
+// printing it as a mirror image is what makes it read the right way round once folded, matching
+// how real cable-flag label software (Brother/Dymo "flag" templates) lays this out.
+function cableFlagPlan(doc, label, tapeWidthMm) {
+  const wrapLenMm = Math.max(tapeWidthMm * 1.2, 10);
+  const fontSize = fitFontSize(doc, label, mmToPt(tapeWidthMm) * 3, { maxSize: Math.max(tapeWidthMm * 1.2, 8), minSize: 5 });
+  doc.font("Helvetica-Bold").fontSize(fontSize);
+  const textWidthMm = (doc.widthOfString(label) / 72) * 25.4;
+  const flagLenMm = textWidthMm + tapeWidthMm * 0.6;
+  return { wrapLenMm, flagLenMm, fontSize, totalMm: wrapLenMm + 2 * flagLenMm };
+}
+
+function measureCableLengthMm(doc, item, tapeWidthMm) {
+  return item.layout === "flag" ? cableFlagPlan(doc, item.label, tapeWidthMm).totalMm : cableWrapPlan(doc, item.label, tapeWidthMm).totalMm;
+}
+
+function renderCable(doc, x, y, w, h, item) {
+  const tapeWidthMm = (h / 72) * 25.4;
+  if (item.layout === "flag") {
+    const { wrapLenMm, flagLenMm, fontSize } = cableFlagPlan(doc, item.label, tapeWidthMm);
+    const wrapLenPt = mmToPt(wrapLenMm);
+    const flagLenPt = mmToPt(flagLenMm);
+    [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
+      doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor("#999").lineWidth(0.5).stroke().undash().restore();
+    });
+    doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
+    doc.text(item.label, x + wrapLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
+    doc.save();
+    doc.translate(x + wrapLenPt + 2 * flagLenPt, y).scale(-1, 1);
+    doc.text(item.label, 0, (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
+    doc.restore();
+  } else {
+    const { fontSize, segmentMm } = cableWrapPlan(doc, item.label, tapeWidthMm);
+    const segmentPt = mmToPt(segmentMm);
+    doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
+    for (let cx = x; cx < x + w - 1; cx += segmentPt) {
+      doc.text(item.label, cx, y + (h - fontSize) / 2, { width: segmentPt, align: "center", lineBreak: false });
+    }
+  }
+}
+
+// --- Patchfeld-Streifen -------------------------------------------------------
+// One continuous band, one page, `ports.length` numbered slots — not entry-per-page like the
+// other tape types, so it gets its own render function rather than reusing renderTapePdf.
+function renderPatchStripPdf(format, ports, spacingMm) {
+  const widthPt = mmToPt(ports.length * spacingMm);
+  const heightPt = mmToPt(format.tapeWidth);
+  const doc = withPageCount(new PDFDocument({ size: [widthPt, heightPt], margin: 0, autoFirstPage: false }));
+  doc.addPage({ size: [widthPt, heightPt], margin: 0 });
+  const slotPt = mmToPt(spacingMm);
+  ports.forEach((port, i) => {
+    const slotX = i * slotPt;
+    if (i > 0) doc.moveTo(slotX, 0).lineTo(slotX, heightPt).strokeColor("#ccc").lineWidth(0.5).stroke();
+    const fontSize = fitFontSize(doc, port, slotPt * 0.85, { maxSize: Math.max(format.tapeWidth * 0.55, 6), minSize: 5 });
+    doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
+    doc.text(port, slotX, (heightPt - fontSize) / 2, { width: slotPt, align: "center", lineBreak: false });
+  });
+  return doc;
+}
+
 module.exports = {
   fitFontSize,
   renderQrCell,
@@ -126,4 +262,9 @@ module.exports = {
   renderSinglePdf,
   renderTapePdf,
   measureTapeLengthMm,
+  renderTextCell,
+  measureTextLengthMm,
+  measureCableLengthMm,
+  renderCable,
+  renderPatchStripPdf,
 };

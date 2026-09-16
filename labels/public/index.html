@@ -35,20 +35,34 @@
   <main class="no-print">
     <section class="card">
       <h1>Labels erstellen</h1>
-      <p class="muted">Asset-Etiketten, WLAN-Zugangskarten, Link- oder Kontakt-QR-Codes — druckfertig, einzeln oder als Stapel.</p>
+      <p class="muted">Asset-Etiketten, Kabel- und Patchfeldbeschriftung, WLAN-Zugangskarten, Link- oder Kontakt-QR-Codes — druckfertig, einzeln oder als Stapel.</p>
 
-      <div id="type-tabs" class="tabs"></div>
+      <div class="type-picker">
+        <label for="type-select">Art</label>
+        <select id="type-select"></select>
+      </div>
 
-      <div id="rows"></div>
-      <p id="rows-live-status" class="sr-only" role="status" aria-live="polite"></p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
-        <span id="csv-import-wrap">
-          <label class="btn btn-ghost import-label">
-            CSV importieren
-            <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
-          </label>
-        </span>
+      <div id="rows-wrap">
+        <div id="rows"></div>
+        <p id="rows-live-status" class="sr-only" role="status" aria-live="polite"></p>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
+          <span id="csv-import-wrap">
+            <label class="btn btn-ghost import-label">
+              CSV importieren
+              <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
+            </label>
+          </span>
+        </div>
+      </div>
+
+      <div id="patch-fields" class="hidden">
+        <div class="label-row">
+          <input type="text" id="patch-prefix" placeholder="Präfix (optional, z. B. „Port “)">
+          <input type="number" id="patch-start" placeholder="Start-Port" value="1" min="1" max="9999">
+          <input type="number" id="patch-count" placeholder="Anzahl" value="24" min="1" max="96">
+          <input type="number" id="patch-spacing" placeholder="Portabstand (mm)" value="12.5" min="6" max="50" step="0.5">
+        </div>
       </div>
 
       <div class="format-picker">
@@ -76,7 +90,6 @@
   </main>
 
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
-  <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>
 </body>

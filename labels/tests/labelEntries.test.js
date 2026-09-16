@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { buildEntries, MAX_ENTRIES } = require("../lib/labelEntries");
+const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES } = require("../lib/labelEntries");
 
 test("text type requires a title, subtitle optional", () => {
   const out = buildEntries("text", [{ title: "Switch-01", subtitle: "Serverraum" }, { title: "" }]);
@@ -36,4 +36,59 @@ test("caps at MAX_ENTRIES rows", () => {
 test("unknown type falls back to text behavior", () => {
   const out = buildEntries("bogus", [{ title: "X" }]);
   assert.equal(out.length, 1);
+});
+
+test("asset type requires inventarnummer, folds bezeichnung+eigentuemer into title/subtitle", () => {
+  const out = buildEntries("asset", [
+    { inventarnummer: "INV-042", bezeichnung: "Laptop Dell", eigentuemer: "M. Muster" },
+    { inventarnummer: "" },
+  ]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].title, "Laptop Dell");
+  assert.equal(out[0].subtitle, "Inv.-Nr. INV-042 · Eigentum: M. Muster");
+  assert.equal(out[0].qrContent, "INV-042");
+});
+
+test("asset type falls back to inventarnummer as title when bezeichnung is empty", () => {
+  const out = buildEntries("asset", [{ inventarnummer: "INV-1" }]);
+  assert.equal(out[0].title, "INV-1");
+  assert.equal(out[0].subtitle, "");
+});
+
+test("serial type requires seriennummer", () => {
+  const out = buildEntries("serial", [{ seriennummer: "SN123", geraet: "Switch" }, { seriennummer: "" }]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].title, "Switch");
+  assert.equal(out[0].subtitle, "S/N: SN123");
+  assert.equal(out[0].qrContent, "SN123");
+});
+
+test("buildTextEntries: device needs hostname, ip optional", () => {
+  const out = buildTextEntries("device", [{ hostname: "srv-01", ip: "10.0.0.5" }, { hostname: "" }]);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].lines, ["srv-01", "10.0.0.5"]);
+});
+
+test("buildTextEntries: socket needs doseNr, patchport/raum optional", () => {
+  const out = buildTextEntries("socket", [{ doseNr: "D-12", patchport: "3", raum: "2.14" }]);
+  assert.deepEqual(out[0].lines, ["D-12", "Patchfeld: 3", "Raum: 2.14"]);
+});
+
+test("buildTextEntries: shelf needs code", () => {
+  const out = buildTextEntries("shelf", [{ code: "R3-B2", beschreibung: "Netzwerkkabel" }, { code: "" }]);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0].lines, ["R3-B2", "Netzwerkkabel"]);
+});
+
+test("buildCableEntries requires von and/or nach, defaults to wrap layout", () => {
+  const out = buildCableEntries([{ von: "SW1/P1", nach: "Dose 12" }, { von: "", nach: "" }]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].label, "SW1/P1 -> Dose 12");
+  assert.equal(out[0].layout, "wrap");
+});
+
+test("buildCableEntries accepts a single side and the flag layout", () => {
+  const out = buildCableEntries([{ von: "SW1/P1", layout: "flag" }]);
+  assert.equal(out[0].label, "SW1/P1");
+  assert.equal(out[0].layout, "flag");
 });
