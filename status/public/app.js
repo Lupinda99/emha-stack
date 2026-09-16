@@ -925,7 +925,11 @@ async function renderPublicPages() {
     <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
     <div id="pages-body"></div>
   `;
-  if (me.isAdmin) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(monitorsData.monitors));
+  // Locked monitors (this stack's own internal services, TLS-cert watches, the backup heartbeat)
+  // never belong on a customer-facing page — offering them here would make it one accidental
+  // checkbox away from exposing internal infrastructure to a customer.
+  const selectableMonitors = monitorsData.monitors.filter((m) => !m.locked);
+  if (me.isAdmin) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(selectableMonitors));
   const body = document.getElementById("pages-body");
   if (pages.pages.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p></div>`;
