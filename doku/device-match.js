@@ -29,6 +29,14 @@ const IMPORT_FIELDS = [
   { name: "geraetetyp", label: "Gerätetyp", trust: "hand" },
   { name: "standort", label: "Standort (Freitext)", trust: "hand" },
   { name: "bemerkungen", label: "Bemerkungen", trust: "append" },
+  // Identitätsfelder (2026-09-16, Migration 002). "machine", weil kein Mensch sie pflegt: ändert
+  // sich einer dieser Werte, ist das eine echte technische Aussage (Neuinstallation, Mainboard-
+  // tausch, Neuaufnahme ins AD) und keine Korrektur von Hand. Sie tauchen im Review nur auf, wenn
+  // sie sich tatsächlich unterscheiden — im Normalfall ist ein Re-Import hier still.
+  { name: "machine_guid", label: "Machine GUID", trust: "machine" },
+  { name: "smbios_uuid", label: "SMBIOS UUID", trust: "machine" },
+  { name: "serial", label: "Seriennummer", trust: "machine" },
+  { name: "ad_object_guid", label: "AD ObjectGUID", trust: "machine" },
 ];
 const IMPORT_FIELD_NAMES = IMPORT_FIELDS.map((f) => f.name);
 
@@ -55,12 +63,70 @@ function macsOf(item) {
   return list.map((m) => s(m).toUpperCase()).filter(Boolean);
 }
 
+// Starke Identitätssignale (Masterplan Kap. 52). Reihenfolge = Beweiskraft:
+//   machine_guid   — Windows-Installation. Überlebt Umbenennung und Hardwaretausch, aber NICHT
+//                    eine Neuinstallation.
+//   smbios_uuid    — Mainboard. Überlebt die Neuinstallation, nicht den Mainboardtausch.
+//   serial         — Gehäuse/BIOS. Wie SMBIOS UUID, aber häufiger von Herstellern schlampig gefüllt.
+//   ad_object_guid — Computerkonto im AD. Überlebt Umbenennung, nicht das Löschen+Neuaufnehmen.
+// Keines davon ist für sich allein perfekt; deshalb stehen sie nebeneinander und nicht als ein
+// einzelner "richtiger" Schlüssel.
+const IDENTITY_FIELDS = ["machine_guid", "smbios_uuid", "serial", "ad_object_guid"];
+
+// Werte, die formal ausgefüllt, faktisch aber nichts wert sind. Sehr viele OEMs liefern für
+// Seriennummer und SMBIOS-UUID Platzhalter aus, und zwar auf JEDEM Gerät derselben Baureihe
+// identisch. Ohne diese Liste würde ein Import vierzig Rechner mit "Default string" als
+// Seriennummer für ein und dasselbe Gerät halten und sie reihenweise zusammenführen — der
+// Duplikatfehler, nur andersherum und deutlich schwerer zu reparieren.
+const IDENTITY_JUNK = new Set([
+  "",
+  "0",
+  "NONE",
+  "NULL",
+  "N/A",
+  "NA",
+  "DEFAULT STRING",
+  "TO BE FILLED BY O.E.M.",
+  "TO BE FILLED BY OEM",
+  "SYSTEM SERIAL NUMBER",
+  "SYSTEMSERIALNUMBER",
+  "NOT SPECIFIED",
+  "NOT APPLICABLE",
+  "NOT AVAILABLE",
+  "UNKNOWN",
+  "CHASSIS SERIAL NUMBER",
+  "00000000-0000-0000-0000-000000000000",
+  "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+  "INVALID",
+  "O.E.M.",
+  "OEM",
+]);
+
+// Groß-/Kleinschreibung und geschweifte Klammern unterscheiden sich je nach Quelle: die Registry
+// liefert die MachineGuid ohne Klammern und klein, WMI liefert UUIDs groß, PowerShell setzt bei
+// AD-GUIDs gern Klammern. Alles drei meint denselben Wert.
+function normIdentity(v) {
+  const t = s(v).replace(/^\{|\}$/g, "").toUpperCase();
+  return IDENTITY_JUNK.has(t) ? "" : t;
+}
+
 // Matching runs in strict order of how much a match actually proves:
+//   Identität — dasselbe Gerät, unabhängig von Name, IP und Netzwerkkarte. Kap. 52 "stark".
 //   mac  — the same NIC. As close to proof as this data gets.
 //   name — the same normalized name ("PC-Büro 1" = "pc.buero1"). Reliable in practice.
 //   ip   — only a suspicion, never acted on automatically: DHCP hands the same address to a
 //          different device all the time, so an IP match may well be two unrelated machines.
 function matchExisting(candidate, existingRows) {
+  // Ein starkes Signal schlägt alles darunter: ein umbenanntes Gerät mit getauschter Netzwerkkarte
+  // wird hier wiedererkannt, wo MAC und Name beide danebenliegen würden. Genau das war die Ursache
+  // der doppelten Einträge beim Re-Import.
+  for (const field of IDENTITY_FIELDS) {
+    const candValue = normIdentity(candidate[field]);
+    if (!candValue) continue;
+    const hit = existingRows.find((r) => normIdentity(r[field]) === candValue);
+    if (hit) return { row: hit, reason: field };
+  }
+
   const candMacs = macsOf(candidate);
   if (candMacs.length > 0) {
     const hit = existingRows.find((r) => {
@@ -136,7 +202,18 @@ function findDuplicateGroups(rows) {
     if (seen.has(row.id)) continue;
     const mac = s(row.mac_adresse).toUpperCase();
     const name = normName(row.name);
-    const group =
+    // Dieselbe Leiter wie matchExisting: ein starkes Identitätssignal zuerst. Damit findet die
+    // Duplikatsuche auch die Altlasten, die vor dieser Änderung entstanden sind — sobald der
+    // Collector beide Zeilen einmal gesehen hat, tragen sie dieselbe Identität.
+    let group = null;
+    for (const field of IDENTITY_FIELDS) {
+      const value = normIdentity(row[field]);
+      if (!value) continue;
+      group = groupFor(row, (r) => normIdentity(r[field]) === value, field);
+      if (group) break;
+    }
+    group =
+      group ||
       (mac && groupFor(row, (r) => s(r.mac_adresse).toUpperCase() === mac, "mac")) ||
       (name && groupFor(row, (r) => normName(r.name) === name, "name"));
     if (!group) continue;
@@ -171,6 +248,13 @@ const MERGE_FIELDS = [
   "bemerkungen",
   "linked_device_id",
   "location_id",
+  // Beim Zusammenführen muss die Identität mitwandern — sonst verliert der Keeper genau die Werte,
+  // an denen der nächste Collector-Lauf ihn wiedererkennen würde, und der Duplikatfehler kommt
+  // beim übernächsten Lauf zurück.
+  "machine_guid",
+  "smbios_uuid",
+  "serial",
+  "ad_object_guid",
 ];
 
 // The fields the keeper is missing and one of the other rows can supply. First non-empty value in
@@ -190,6 +274,8 @@ module.exports = {
   IMPORT_FIELDS,
   IMPORT_FIELD_NAMES,
   MERGE_FIELDS,
+  IDENTITY_FIELDS,
+  normIdentity,
   normName,
   macsOf,
   matchExisting,

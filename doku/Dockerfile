@@ -8,7 +8,9 @@ WORKDIR /app
 RUN apk add --no-cache font-dejavu
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js schema.sql crypto-fields.js import-scan.js bulk-import.js windows-import.js rmm-import.js device-match.js ./
+COPY server.js crypto-fields.js import-scan.js bulk-import.js windows-import.js rmm-import.js device-match.js ./
+# schema.sql ist in migrations/001_baseline.sql aufgegangen (Masterplan Kap. 150).
+COPY migrations ./migrations
 COPY data ./data
 COPY public ./public
 RUN mkdir -p /app/uploads && chown -R node:node /app

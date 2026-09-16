@@ -207,9 +207,78 @@ const pool = new Pool({
   database: process.env.PGDATABASE || "doku",
 });
 
+// Schema-Migrationen (Masterplan Kap. 150).
+//
+// Vorher lag das ganze Schema in einer einzigen idempotenten schema.sql, die bei jedem
+// Containerstart komplett neu lief. Das hat für den bisherigen Umfang funktioniert, skaliert aber
+// nicht auf die RMM-Tabellen: jede Änderung musste selbst-schützend formuliert werden
+// ("ADD COLUMN IF NOT EXISTS", "DO $$ IF EXISTS ... $$"), und es gab keine Möglichkeit zu sehen,
+// welcher Stand auf einer Datenbank tatsächlich angewendet ist.
+//
+// Ab hier gilt: nummerierte Dateien in migrations/, jede genau einmal angewendet, jede nach der
+// Anwendung unveränderlich. 001_baseline.sql ist die alte schema.sql unverändert — sie ist
+// idempotent und darf deshalb auch auf der bestehenden Produktionsdatenbank normal durchlaufen;
+// ein Sonderweg "als bereits angewendet markieren" wäre nur eine zusätzliche Fehlerquelle.
+//
+// Jede Migration läuft in genau einer Transaktion zusammen mit ihrem eigenen Eintrag in
+// schema_migrations: bricht sie ab, ist weder die Schemaänderung noch der Eintrag da, und der
+// nächste Start versucht es unverändert erneut. Es gibt bewusst keinen Teilzustand.
+const MIGRATIONS_DIR = path.join(__dirname, "migrations");
+
+async function runMigrations() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version    TEXT PRIMARY KEY,
+      checksum   TEXT NOT NULL DEFAULT '',
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+
+  const files = fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter((f) => /^\d{3}_.+\.sql$/.test(f))
+    .sort();
+
+  const { rows } = await pool.query(`SELECT version, checksum FROM schema_migrations`);
+  const applied = new Map(rows.map((r) => [r.version, r.checksum]));
+
+  for (const file of files) {
+    const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
+    const checksum = nodeCrypto.createHash("sha256").update(sql).digest("hex");
+
+    if (applied.has(file)) {
+      // Eine bereits angewendete Migration nachträglich zu ändern ist der Fehler, den Kap. 150
+      // ausdrücklich verbietet: die Produktionsdatenbank bekommt die Änderung nie zu sehen, eine
+      // frisch aufgesetzte dagegen schon — zwei Datenbanken, die sich stillschweigend
+      // unterscheiden. Lieber hier hart anhalten als mit dem Unterschied weiterlaufen.
+      const known = applied.get(file);
+      if (known && known !== checksum) {
+        throw new Error(
+          `Migration ${file} wurde nach ihrer Anwendung verändert (Prüfsumme weicht ab). ` +
+            `Bereits angewendete Migrationen sind unveränderlich — die Änderung gehört in eine neue Datei.`
+        );
+      }
+      continue;
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(sql);
+      await client.query(`INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2)`, [file, checksum]);
+      await client.query("COMMIT");
+      console.log(`Migration angewendet: ${file}`);
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw new Error(`Migration ${file} fehlgeschlagen: ${err.message}`);
+    } finally {
+      client.release();
+    }
+  }
+}
+
 async function initDb() {
-  const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
-  await pool.query(schema);
+  await runMigrations();
 }
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
