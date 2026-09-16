@@ -15,6 +15,26 @@ namespace Emha.Collector.Collectors;
 [SupportedOSPlatform("windows")]
 internal static class MetricsCollector
 {
+    // Für den Heartbeat: nur die Neustart-Frage, ohne WMI-Rundgang. Liest dieselben Registry-
+    // Schlüssel wie FillPendingReboot, wirft aber nie.
+    public static bool PendingRebootQuick()
+    {
+        try
+        {
+            using var hklm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+            using var cbs = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+            if (cbs is not null) return true;
+            using var wu = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+            if (wu is not null) return true;
+            using var sm = hklm.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager");
+            return sm?.GetValue("PendingFileRenameOperations") is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static MetricsPayload Collect()
     {
         var m = new MetricsPayload { CollectedAt = DateTime.UtcNow.ToString("o") };

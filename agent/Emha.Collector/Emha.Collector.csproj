@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>1.3.0</Version>
+    <Version>2.0.0</Version>
     <Product>EMHA Collector</Product>
     <Company>EMHA</Company>
     <AssemblyTitle>EMHA Collector</AssemblyTitle>
@@ -72,6 +72,7 @@
 
   <ItemGroup>
     <TrimmerRootAssembly Include="System.Management" />
+    <TrimmerRootAssembly Include="System.ServiceProcess.ServiceController" />
     <TrimmerRootAssembly Include="System.DirectoryServices" />
     <TrimmerRootAssembly Include="System.CodeDom" />
     <!-- WmiNetUtilsHelper erzeugt seine COM-Aufrufe zur Laufzeit per Reflection.Emit. Werden
@@ -104,6 +105,10 @@
     <!-- DPAPI: schützt das Agent-Credential auf der Platte, gebunden an DIESE Maschine. Eine
          kopierte Datei ist auf einem anderen Rechner wertlos. -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- Dienst-Hülle (ServiceBase) und Dienststeuerung (RESTART_SERVICE). Ein Paket für beides;
+         kein Microsoft.Extensions.Hosting — das zöge das halbe Framework in eine EXE, die
+         genau eine Schleife fahren soll. -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
   </ItemGroup>
 
 </Project>

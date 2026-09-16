@@ -64,6 +64,22 @@ internal static class ScheduledTasks
         return ok1 && ok2;
     }
 
+    // Nur Messwerte und Inventar — übernimmt der Dienst. Das Symbol bleibt eine Aufgabe, weil
+    // es in der Sitzung des angemeldeten Benutzers laufen muss, nicht als SYSTEM.
+    public static void RemoveDataTasks()
+    {
+        Run($"/Delete /F /TN \"{MetricsTask}\"", out _);
+        Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
+    }
+
+    public static bool InstallTrayOnly(out string error)
+    {
+        var exe = Environment.ProcessPath ?? "";
+        return Run(
+            $"/Create /F /TN \"{TrayTask}\" /TR \"\\\"{exe}\\\" --tray\" " +
+            "/SC ONLOGON /RU \"*S-1-5-32-545\" /RL LIMITED", out error);
+    }
+
     public static void Remove()
     {
         Run($"/Delete /F /TN \"{MetricsTask}\"", out _);

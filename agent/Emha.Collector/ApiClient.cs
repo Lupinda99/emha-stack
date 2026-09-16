@@ -6,8 +6,8 @@ using System.Text.Json;
 
 namespace Emha.Collector;
 
-// Die Verbindung zu emha.app. Outbound-only über HTTPS (Masterplan Kap. 8) — der Collector
-// horcht auf nichts und nimmt keine Befehle entgegen.
+// Die Verbindung zu emha.app. Outbound-only über HTTPS (Masterplan Kap. 8) — der Agent horcht
+// auf nichts. Befehle holt er sich selbst ab (PollCommandsAsync); der Server erreicht ihn nie.
 [SupportedOSPlatform("windows")]
 internal sealed class ApiClient
 {
@@ -140,6 +140,35 @@ internal sealed class ApiClient
 
     public Task<Result> SendInventoryAsync(string credential, string json) =>
         PostWithRetryAsync("/api/agent/v1/inventory", json, credential);
+
+    // --- Dienstmodus (Kap. 9, 103, 127) --------------------------------------------------------
+
+    // Ohne Retry: der nächste Heartbeat kommt ohnehin in einer Minute.
+    public async Task<Result> HeartbeatAsync(string credential, string json)
+    {
+        try { return await PostAsync("/api/agent/v1/heartbeat", json, credential); }
+        catch (Exception ex) { return new Result(false, 0, ex.Message); }
+    }
+
+    public async Task<Result> PollCommandsAsync(string credential)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/agent/v1/commands");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await _http.SendAsync(request);
+            return new Result(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, 0, ex.Message);
+        }
+    }
+
+    // Mit Retry: ein Ergebnis darf nicht an einem Netzhänger verloren gehen. Die resultId macht
+    // die Wiederholung serverseitig unschädlich.
+    public Task<Result> SendResultAsync(string credential, string commandId, string json) =>
+        PostWithRetryAsync($"/api/agent/v1/commands/{Uri.EscapeDataString(commandId)}/result", json, credential);
 
     public static string Describe(Result r) =>
         r.Status == 0 ? $"keine Verbindung ({r.Body})" : $"HTTP {(int)r.Status}: {Trim(r.Body)}";

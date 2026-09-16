@@ -36,6 +36,39 @@ internal static class Config
     // Tray.cs). Sie enthaelt drei Felder und kein Geheimnis.
     public static string StatusFile => Path.Combine(DataDir, "status.json");
 
+    // Ausgeführte Befehls-IDs (Kap. 129). Liegt im geschützten Ordner; die letzten 1000 reichen,
+    // weil der Server Befehle nach spätestens einem Tag als abgelaufen betrachtet.
+    public static string CommandHistoryFile => Path.Combine(DataDir, "commands.json");
+
+    public static HashSet<string> LoadCommandHistory()
+    {
+        try
+        {
+            if (!File.Exists(CommandHistoryFile)) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = System.Text.Json.JsonSerializer.Deserialize<List<string>>(File.ReadAllText(CommandHistoryFile)) ?? new();
+            return new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public static void SaveCommandHistory(HashSet<string> ids)
+    {
+        try
+        {
+            EnsureDataDir();
+            var list = ids.ToList();
+            if (list.Count > 1000) list = list.Skip(list.Count - 1000).ToList();
+            File.WriteAllText(CommandHistoryFile, System.Text.Json.JsonSerializer.Serialize(list), new UTF8Encoding(false));
+        }
+        catch (Exception ex)
+        {
+            Log($"Befehlshistorie: konnte nicht schreiben — {ex.Message}");
+        }
+    }
+
     // --- Registry ---------------------------------------------------------------------------
 
     private static RegistryKey? OpenKey(bool writable = false)

@@ -194,6 +194,23 @@ internal static class Modes
             Console.WriteLine("Bereits registriert.");
         }
 
+        // Erst der Dienst. Läuft er, übernimmt er Messwerte und Inventar selbst; die geplanten
+        // Aufgaben bleiben als Rückfallebene für den Fall, dass der Dienst nicht angelegt werden
+        // kann (z.B. ohne erhöhte Rechte) — dann arbeitet das Gerät wie unter Version 1.x weiter.
+        if (ServiceInstaller.Install(out var serviceError))
+        {
+            Console.WriteLine("Dienst \"EMHA Agent\" eingerichtet und gestartet.");
+            Config.Log("Dienst eingerichtet");
+            ScheduledTasks.RemoveDataTasks();
+            if (ScheduledTasks.InstallTrayOnly(out var trayError))
+                Console.WriteLine("Taskleistensymbol eingerichtet.");
+            else if (trayError.Length > 0)
+                Console.WriteLine($"Taskleistensymbol nicht eingerichtet: {trayError}");
+            return 0;
+        }
+        Console.WriteLine($"Dienst konnte nicht angelegt werden ({serviceError}) — Rückfall auf geplante Aufgaben.");
+        Config.Log($"Dienst nicht angelegt: {serviceError}; Rückfall auf Aufgaben");
+
         if (ScheduledTasks.Install(metricsMinutes, out var error))
         {
             Console.WriteLine($"Geplante Aufgaben eingerichtet: Messwerte alle {metricsMinutes} Minuten, Inventar täglich.");
@@ -213,6 +230,7 @@ internal static class Modes
 
     public static int Teardown()
     {
+        ServiceInstaller.Remove();
         ScheduledTasks.Remove();
         Console.WriteLine("Geplante Aufgaben entfernt. Das Credential bleibt bestehen —");
         Console.WriteLine($"zum vollständigen Entfernen: --uninstall (oder {Config.DataDir} löschen).");
@@ -243,6 +261,10 @@ internal static class Modes
 
         if (!quiet) Console.WriteLine("EMHA Collector wird entfernt:");
 
+        // Der Dienst zuerst und sauber — er IST eine laufende Instanz dieser EXE; ihn per Kill zu
+        // beenden ließe den Dienstmanager mit einem "unerwartet beendet" zurück.
+        ServiceInstaller.Remove();
+        Report("Dienst entfernt.");
         StopRunningInstances(Report);
         ScheduledTasks.Remove();
         Report("Geplante Aufgaben entfernt.");
@@ -313,6 +335,7 @@ internal static class Modes
         Console.WriteLine($"EMHA Collector {Program.Version}");
         Console.WriteLine($"  Server            {(serverUrl.Length > 0 ? serverUrl : "nicht gesetzt")}");
         Console.WriteLine($"  Registriert       {(Config.HasCredential() ? "ja" : "nein")}");
+        Console.WriteLine($"  Dienst EMHA Agent {(ServiceInstaller.Exists() ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Messwerte {(ScheduledTasks.Exists(ScheduledTasks.MetricsTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Inventar  {(ScheduledTasks.Exists(ScheduledTasks.InventoryTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Symbol    {(ScheduledTasks.Exists(ScheduledTasks.TrayTask) ? "eingerichtet" : "fehlt")}");

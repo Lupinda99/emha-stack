@@ -7,13 +7,13 @@ using Emha.Collector.Model;
 
 namespace Emha.Collector;
 
-// EMHA Collector — Stufe 1.
+// EMHA Collector / EMHA Agent.
 //
-// Läuft einmal, sammelt, schreibt eine JSON-Datei. Kein Dienst, keine dauerhafte Identität, keine
-// Netzwerkverbindung nach außen (außer dem ausdrücklich angeforderten --public-ip). Die Datei wird
-// anschließend in doku hochgeladen und geht dort durch dieselbe Review-Strecke wie bisher.
-//
-// Stufe 2 ergänzt den Direktupload; an dem, was hier gesammelt wird, ändert sich dadurch nichts.
+// Ohne Argumente: läuft einmal, sammelt, schreibt eine JSON-Datei — braucht weder Registrierung
+// noch Netz (außer dem ausdrücklich angeforderten --public-ip). Mit --upload/--metrics spricht er
+// mit emha.app. Seit 2.0 gibt es dazu den Dienst (--service, Stufe 1b des Masterplans): dieselbe
+// EXE, dauerhaft laufend, mit Heartbeat und Befehlsabholung (AgentService.cs). Was gesammelt
+// wird, ist in allen Betriebsarten identisch (CollectAll).
 [SupportedOSPlatform("windows")]
 internal static class Program
 {
@@ -84,6 +84,10 @@ internal static class Program
 
             switch (options.Mode)
             {
+                case Mode.Service:
+                    return AgentServiceHost.RunAsService(serverUrl);
+                case Mode.ServiceConsole:
+                    return await AgentServiceHost.RunInConsoleAsync(serverUrl);
                 case Mode.Enroll:
                     return await Modes.EnrollAsync(options.EnrollToken, serverUrl);
                 case Mode.Metrics:
@@ -93,6 +97,52 @@ internal static class Program
             }
         }
 
+        var export = CollectAll(options);
+
+        var path = ResolveOutputPath(options, export.Server.Hostname);
+        try
+        {
+            // BOM-los: PowerShell 5.1 schrieb früher ein BOM, an dem JSON.parse serverseitig
+            // scheiterte. windows-import.js fängt das inzwischen ab, aber die Datei gar nicht erst
+            // mit BOM zu schreiben ist die eigentliche Lösung.
+            var json = JsonSerializer.Serialize(export, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            });
+            File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Datei konnte nicht geschrieben werden: {ex.Message}");
+            return 2;
+        }
+
+        Log(options, "");
+        Log(options, $"Geschrieben: {path}");
+        Log(options, Summary(export));
+
+        // --upload: dieselben Daten zusaetzlich direkt an emha.app. Die Datei wird trotzdem
+        // geschrieben — geht die Uebertragung schief, hat man sie wenigstens noch von Hand.
+        if (options.Mode == Mode.Upload)
+        {
+            Log(options, "");
+            return await Modes.UploadInventoryAsync(export, serverUrl);
+        }
+
+        Log(options, "");
+        Log(options, "Weiter in doku: Kunde öffnen → Import → diese Datei hochladen.");
+
+        // Exitcode 0 auch dann, wenn einzelne Module gescheitert sind: eine Teilmenge ist ein
+        // brauchbares Ergebnis, und der Export sagt selbst, was gefehlt hat. Nur ein Lauf ohne
+        // jedes Ergebnis ist ein echter Fehlschlag.
+        return export.Collector.Modules.Any(m => m.Status == "ok") ? 0 : 3;
+    }
+
+    // Alles sammeln — von der CLI (Datei/Upload), vom Dienst (tägliches Inventar) und vom
+    // Befehl RUN_INVENTORY gleichermaßen benutzt. Eine Quelle für dieselbe Frage.
+    internal static ExportRoot CollectAll(Options options)
+    {
         var export = new ExportRoot();
         export.Collector.Version = Version;
         export.Collector.CollectedAt = DateTime.UtcNow.ToString("o");
@@ -149,44 +199,7 @@ internal static class Program
         else
             Skip(export, options, "Öffentliche IP", "nicht angefordert (--public-ip)");
 
-        var path = ResolveOutputPath(options, export.Server.Hostname);
-        try
-        {
-            // BOM-los: PowerShell 5.1 schrieb früher ein BOM, an dem JSON.parse serverseitig
-            // scheiterte. windows-import.js fängt das inzwischen ab, aber die Datei gar nicht erst
-            // mit BOM zu schreiben ist die eigentliche Lösung.
-            var json = JsonSerializer.Serialize(export, new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            });
-            File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Datei konnte nicht geschrieben werden: {ex.Message}");
-            return 2;
-        }
-
-        Log(options, "");
-        Log(options, $"Geschrieben: {path}");
-        Log(options, Summary(export));
-
-        // --upload: dieselben Daten zusaetzlich direkt an emha.app. Die Datei wird trotzdem
-        // geschrieben — geht die Uebertragung schief, hat man sie wenigstens noch von Hand.
-        if (options.Mode == Mode.Upload)
-        {
-            Log(options, "");
-            return await Modes.UploadInventoryAsync(export, serverUrl);
-        }
-
-        Log(options, "");
-        Log(options, "Weiter in doku: Kunde öffnen → Import → diese Datei hochladen.");
-
-        // Exitcode 0 auch dann, wenn einzelne Module gescheitert sind: eine Teilmenge ist ein
-        // brauchbares Ergebnis, und der Export sagt selbst, was gefehlt hat. Nur ein Lauf ohne
-        // jedes Ergebnis ist ein echter Fehlschlag.
-        return export.Collector.Modules.Any(m => m.Status == "ok") ? 0 : 3;
+        return export;
     }
 
     // --- Ablaufsteuerung ----------------------------------------------------------------------
@@ -317,8 +330,11 @@ internal static class Program
             Betriebsarten:
               (ohne Angabe)    Sammeln und als JSON-Datei ablegen. Braucht keine Registrierung
                                und keine Netzwerkverbindung.
-              --setup          Einmalige Einrichtung: registrieren und geplante Aufgaben anlegen.
-                               Das ist der Normalfall nach der Installation.
+              --setup          Einmalige Einrichtung: registrieren, Dienst "EMHA Agent" anlegen
+                               und starten. Das ist der Normalfall nach der Installation.
+              --service        Als Windows-Dienst laufen (wird vom Dienstmanager aufgerufen):
+                               Heartbeat, Befehle, Messwerte, tägliches Inventar.
+              --service-console  Dieselbe Schleife im Vordergrund, zum Zusehen und Testen.
               --enroll [token] Nur registrieren. Ohne Angabe wird der Token aus der Registry
                                gelesen (vom MSI-Paket gesetzt).
               --metrics        Messwerte sammeln und senden. Läuft normalerweise als geplante
@@ -355,7 +371,7 @@ internal static class Program
             """);
     }
 
-    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks, Uninstall, Tray }
+    internal enum Mode { Collect, Upload, Enroll, Metrics, Setup, Status, RemoveTasks, Uninstall, Tray, Service, ServiceConsole }
 
     internal sealed class Options
     {
@@ -404,6 +420,12 @@ internal static class Program
                         break;
                     case "--tray":
                         o.Mode = Mode.Tray;
+                        break;
+                    case "--service":
+                        o.Mode = Mode.Service;
+                        break;
+                    case "--service-console":
+                        o.Mode = Mode.ServiceConsole;
                         break;
                     case "--server" when i + 1 < args.Length:
                         o.ServerUrl = args[++i].TrimEnd('/');
