@@ -35,12 +35,14 @@ const TAB_LABELS = {
   geoip: "GeoIP",
   subnet: "Subnetz-Rechner",
   watchlist: "SSL-Watchlist",
+  batch: "Batch-Modus",
 };
 // Fachliche Gruppierung statt einer gleichrangigen Button-Wolke — Gesamt-Check zuerst (am
 // häufigsten gebraucht), Rest nach Themenbereich. Reine Anzeige-Reihenfolge; TAB_LABELS bleibt die
 // Quelle für den Text jeder Prüfung.
 const TAB_GROUPS = [
   { label: "Schnellprüfung", modes: ["full"] },
+  { label: "Batch", modes: ["batch"] },
   { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
@@ -104,6 +106,10 @@ function addRecentHost(host) {
 function render() {
   if (mode === "watchlist") {
     renderWatchlistTab();
+    return;
+  }
+  if (mode === "batch") {
+    renderBatchTab();
     return;
   }
   const recent = getRecentHosts();
@@ -404,6 +410,162 @@ async function renderWatchlistTab() {
   });
 
   await loadList();
+}
+
+// --- Batch-Modus ---
+const BATCH_MAX_DOMAINS = 100;
+
+function batchCellClass(status) {
+  return status === "ok" ? "status-ok" : status === "warn" ? "status-warn" : status === "fail" ? "status-fail" : "muted";
+}
+
+function batchSslCell(r) {
+  if (r.error) return { status: null, text: r.error };
+  if (!r.ssl) return { status: null, text: "—" };
+  if (r.ssl.error) return { status: "fail", text: r.ssl.error };
+  return { status: r.ssl.status, text: `${r.ssl.daysRemaining} Tage` };
+}
+function batchEmailCell(r) {
+  if (r.error) return { status: null, text: r.error };
+  if (!r.email) return { status: null, text: "—" };
+  if (r.email.error) return { status: "fail", text: r.email.error };
+  const parts = [];
+  if (r.email.spf) parts.push("SPF");
+  if (r.email.dmarc) parts.push("DMARC");
+  return { status: r.email.status, text: parts.length ? parts.join("+") : "fehlt" };
+}
+function batchHttpCell(r) {
+  if (r.error) return { status: null, text: r.error };
+  if (!r.http) return { status: null, text: "—" };
+  if (r.http.error) return { status: "fail", text: r.http.error };
+  return { status: r.http.status, text: r.http.grade };
+}
+function batchBlacklistCell(r) {
+  if (r.error) return { status: null, text: r.error };
+  if (!r.blacklist) return { status: null, text: "—" };
+  if (r.blacklist.error) return { status: "fail", text: r.blacklist.error };
+  return { status: r.blacklist.status, text: r.blacklist.listed ? "gelistet" : "sauber" };
+}
+
+function renderBatchTable(el, results, checks) {
+  const cols = [
+    checks.ssl ? { label: "SSL", fn: batchSslCell } : null,
+    checks.email ? { label: "E-Mail", fn: batchEmailCell } : null,
+    checks.http ? { label: "HTTP", fn: batchHttpCell } : null,
+    checks.blacklist ? { label: "Blacklist", fn: batchBlacklistCell } : null,
+  ].filter(Boolean);
+  el.innerHTML = `
+    <div class="batch-table-wrap">
+    <table class="batch-table">
+      <thead><tr><th>Domain</th>${cols.map((c) => `<th>${c.label}</th>`).join("")}</tr></thead>
+      <tbody>
+        ${results
+          .map(
+            (r) => `<tr>
+          <td class="mono">${escapeHtml(r.host)}</td>
+          ${cols
+            .map((c) => {
+              const cell = c.fn(r);
+              return `<td class="${batchCellClass(cell.status)}">${escapeHtml(cell.text)}</td>`;
+            })
+            .join("")}
+        </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table>
+    </div>
+  `;
+}
+
+function buildBatchCsv(results, checks) {
+  const cols = [
+    checks.ssl ? { label: "SSL", fn: batchSslCell } : null,
+    checks.email ? { label: "E-Mail", fn: batchEmailCell } : null,
+    checks.http ? { label: "HTTP", fn: batchHttpCell } : null,
+    checks.blacklist ? { label: "Blacklist", fn: batchBlacklistCell } : null,
+  ].filter(Boolean);
+  const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [["Domain", ...cols.map((c) => c.label)].map(esc).join(",")];
+  for (const r of results) {
+    lines.push([r.host, ...cols.map((c) => c.fn(r).text)].map(esc).join(","));
+  }
+  return lines.join("\r\n");
+}
+
+async function renderBatchTab() {
+  view.innerHTML = `
+    <div class="card">
+      <h1>Netzwerk-Diagnose</h1>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      <form id="batch-form">
+        <label for="batch-domains">Domains <span class="muted">(eine pro Zeile oder durch Komma getrennt, max. ${BATCH_MAX_DOMAINS})</span></label>
+        <textarea id="batch-domains" rows="6" placeholder="example.com&#10;example.org&#10;example.net" style="width:100%; font-family:var(--font-mono); font-size:var(--fs-sm);"></textarea>
+        <div class="batch-checks">
+          <label class="batch-check-label"><input type="checkbox" id="batch-check-ssl" checked> SSL-Zertifikat</label>
+          <label class="batch-check-label"><input type="checkbox" id="batch-check-email" checked> E-Mail (SPF/DMARC)</label>
+          <label class="batch-check-label"><input type="checkbox" id="batch-check-http" checked> HTTP-Sicherheit</label>
+          <label class="batch-check-label"><input type="checkbox" id="batch-check-blacklist" checked> Blacklist</label>
+        </div>
+        <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
+        <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
+      </form>
+      <p id="batch-progress" class="muted" role="status" style="margin-top:var(--space-3)"></p>
+      <div id="batch-table"></div>
+      </div>
+    </div>
+  `;
+  wireTabs();
+
+  const progressEl = document.getElementById("batch-progress");
+  const tableEl = document.getElementById("batch-table");
+  const exportBtn = document.getElementById("batch-export-btn");
+  let lastResults = [];
+  let lastChecks = {};
+
+  document.getElementById("batch-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    let domains = document
+      .getElementById("batch-domains")
+      .value.split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (domains.length === 0) return;
+    const truncated = domains.length > BATCH_MAX_DOMAINS;
+    domains = domains.slice(0, BATCH_MAX_DOMAINS);
+    const checks = {
+      ssl: document.getElementById("batch-check-ssl").checked,
+      email: document.getElementById("batch-check-email").checked,
+      http: document.getElementById("batch-check-http").checked,
+      blacklist: document.getElementById("batch-check-blacklist").checked,
+    };
+    const startBtn = document.getElementById("batch-start-btn");
+    startBtn.disabled = true;
+    exportBtn.classList.add("hidden");
+    const results = [];
+    tableEl.innerHTML = "";
+    for (let i = 0; i < domains.length; i++) {
+      progressEl.textContent = `Prüfe ${i + 1} von ${domains.length}: ${domains[i]}${truncated && i === 0 ? ` (auf ${BATCH_MAX_DOMAINS} Domains gekürzt)` : ""}`;
+      let result;
+      try {
+        result = await api("/api/batch-check", { host: domains[i], checks });
+      } catch (err) {
+        result = { host: domains[i], error: err.message };
+      }
+      results.push(result);
+      renderBatchTable(tableEl, results, checks);
+    }
+    progressEl.textContent = `Fertig — ${domains.length} Domain(s) geprüft.`;
+    startBtn.disabled = false;
+    lastResults = results;
+    lastChecks = checks;
+    exportBtn.classList.remove("hidden");
+  });
+
+  exportBtn.addEventListener("click", () => {
+    downloadTextFile(`batch-check-${new Date().toISOString().slice(0, 10)}.csv`, buildBatchCsv(lastResults, lastChecks));
+  });
 }
 
 function severityClass(sev) {

@@ -12,6 +12,7 @@ const emailSecurity = require("./lib/email-security");
 const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
+const { createRateLimiter } = require("./lib/rate-limit");
 
 const app = express();
 
@@ -37,6 +38,11 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json());
+
+// --- Per-user rate limit (batch mode only) ---
+// The single-check endpoints are already rate-limited implicitly by a human clicking "Prüfen" one
+// at a time; batch mode is the first place a user can fire many requests back-to-back.
+const batchRateLimiter = createRateLimiter(60, 60000);
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
 // re-decode to fix mangled umlauts etc. in names.
@@ -1345,6 +1351,98 @@ app.post("/api/watchlist/:id/digest", async (req, res) => {
   list[idx] = await refreshDigestEntry(list[idx]);
   saveWatchlist(list);
   res.json(list[idx]);
+});
+
+// --- Batch-Modus ---
+// One domain per request, driven sequentially by the frontend (it awaits each response before
+// starting the next) — deliberately NOT a single endpoint that fans out to all domains at once,
+// so a 50-domain list doesn't open 200 simultaneous outbound connections. Per domain, the selected
+// checks run in parallel (bounded to at most 4). Reuses the same building blocks as the single-
+// domain tabs — the lighter "does SPF/DMARC exist" check here, not the full email-security chain
+// walk, to keep a large batch reasonably fast.
+async function runBatchCheck(host, checks) {
+  const result = { host };
+  const tasks = [];
+  if (checks.ssl) {
+    tasks.push(
+      (async () => {
+        try {
+          const ip = await resolveTarget(host);
+          const r = await checkSslAsync(ip, net.isIP(host) ? undefined : host, 443, 5000);
+          if (r.error) result.ssl = { status: "fail", error: r.error };
+          else result.ssl = { status: r.daysRemaining <= 14 ? "fail" : r.daysRemaining <= 30 ? "warn" : "ok", daysRemaining: r.daysRemaining, authorized: r.authorized };
+        } catch (err) {
+          result.ssl = { status: "fail", error: err.code === "EBLOCKEDTARGET" ? err.message : err.message || "Fehlgeschlagen" };
+        }
+      })()
+    );
+  }
+  if (checks.email) {
+    tasks.push(
+      (async () => {
+        try {
+          const [spfTxts, dmarcTxts] = await Promise.all([
+            dns.resolveTxt(host).then((r) => r.map((c) => c.join(""))).catch(() => []),
+            dns.resolveTxt(`_dmarc.${host}`).then((r) => r.map((c) => c.join(""))).catch(() => []),
+          ]);
+          const spf = spfTxts.some((t) => /^v=spf1(\s|$)/i.test(t));
+          const dmarc = dmarcTxts.some((t) => /^v=DMARC1(\s|;|$)/i.test(t));
+          result.email = { status: spf && dmarc ? "ok" : !spf && !dmarc ? "fail" : "warn", spf, dmarc };
+        } catch (err) {
+          result.email = { status: "fail", error: err.message || "Fehlgeschlagen" };
+        }
+      })()
+    );
+  }
+  if (checks.http) {
+    tasks.push(
+      (async () => {
+        try {
+          const chain = await followRedirectChain(host);
+          const cookies = httpScore.analyzeCookies(chain.final ? chain.final.setCookie : []);
+          const grade = httpScore.gradeHttpSecurity({
+            reachable: !!chain.final,
+            redirectsToHttps: chain.redirectsToHttps,
+            hsts: chain.final && chain.final.hsts,
+            csp: chain.final && chain.final.csp,
+            xContentTypeOptions: chain.final && chain.final.xContentTypeOptions,
+            xFrameOptions: chain.final && chain.final.xFrameOptions,
+            referrerPolicy: chain.final && chain.final.referrerPolicy,
+            permissionsPolicy: chain.final && chain.final.permissionsPolicy,
+            serverLeaksVersion: httpScore.serverLeaksVersion(chain.final && chain.final.server),
+            insecureCookieFound: cookies.some((c) => !c.secure),
+          });
+          result.http = { status: grade === "A" || grade === "B" ? "ok" : grade === "C" ? "warn" : "fail", grade };
+        } catch (err) {
+          result.http = { status: "fail", error: err.message || "Fehlgeschlagen" };
+        }
+      })()
+    );
+  }
+  if (checks.blacklist) {
+    tasks.push(
+      (async () => {
+        try {
+          const { results } = await checkBlacklistsAsync(host);
+          const listed = results.some((r) => r.listed);
+          result.blacklist = { status: listed ? "fail" : "ok", listed };
+        } catch (err) {
+          result.blacklist = { status: "fail", error: err.message || "Host nicht auflösbar" };
+        }
+      })()
+    );
+  }
+  await Promise.all(tasks);
+  return result;
+}
+
+app.post("/api/batch-check", async (req, res) => {
+  if (!batchRateLimiter.check(currentUser(req))) return res.status(429).json({ error: "Zu viele Anfragen — bitte kurz warten." });
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.json({ host: req.body.host, error: "Ungültiger Host" });
+  const checks = req.body.checks || {};
+  const result = await runBatchCheck(host, { ssl: !!checks.ssl, email: !!checks.email, http: !!checks.http, blacklist: !!checks.blacklist });
+  res.json(result);
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
