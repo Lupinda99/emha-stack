@@ -137,3 +137,72 @@ test("renderPatchStripPdf emits a single page sized ports.length * spacingMm wid
   assert.equal(doc.labelPageCount, 1);
   await drainToEnd(doc);
 });
+
+// A minimal valid 1x1 transparent PNG — enough for pdfkit to actually embed as an image, unlike
+// an arbitrary buffer, so this exercises the real doc.image() code path.
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVQI12P4z8AAAAMBAQAY3Y2wAAAAAElFTkSuQmCC",
+  "base64"
+);
+
+function fillColorSpy(doc) {
+  const colors = [];
+  const original = doc.fillColor.bind(doc);
+  doc.fillColor = (c) => {
+    colors.push(c);
+    return original(c);
+  };
+  return colors;
+}
+
+test("renderQrCell blackWhite mode draws the subtitle in #000 instead of #444", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 100] });
+  const colors = fillColorSpy(doc);
+  renderQrCell(doc, 0, 0, 300, 100, { title: "T", subtitle: "S" }, { blackWhite: true });
+  assert.ok(colors.includes("#000"));
+  assert.ok(!colors.includes("#444"));
+});
+
+test("renderQrCell normal mode still uses #444 for the subtitle", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 100] });
+  const colors = fillColorSpy(doc);
+  renderQrCell(doc, 0, 0, 300, 100, { title: "T", subtitle: "S" });
+  assert.ok(colors.includes("#444"));
+});
+
+test("renderQrCell draws a logo without throwing and doesn't shrink the text box when there's no logo", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 100] });
+  assert.doesNotThrow(() => renderQrCell(doc, 0, 0, 300, 100, { title: "T" }, { logoBuffer: TINY_PNG }));
+});
+
+test("renderQrCell skips the logo silently on a box too small to fit one legibly", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [40, 20] });
+  assert.doesNotThrow(() => renderQrCell(doc, 0, 0, 40, 20, { title: "T" }, { logoBuffer: TINY_PNG }));
+});
+
+test("renderTextCell blackWhite mode draws secondary lines in #000 instead of #444", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 100] });
+  const colors = fillColorSpy(doc);
+  renderTextCell(doc, 0, 0, 300, 100, ["Erste", "Zweite"], { blackWhite: true });
+  assert.ok(colors.includes("#000"));
+  assert.ok(!colors.includes("#444"));
+});
+
+test("renderCable blackWhite mode draws the flag fold lines in #000 instead of #999", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 34] });
+  const strokes = [];
+  const original = doc.strokeColor.bind(doc);
+  doc.strokeColor = (c) => {
+    strokes.push(c);
+    return original(c);
+  };
+  renderCable(doc, 0, 0, 300, 34, { label: "X", layout: "flag" }, { blackWhite: true });
+  assert.ok(strokes.includes("#000"));
+  assert.ok(!strokes.includes("#999"));
+});

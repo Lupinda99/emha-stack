@@ -736,6 +736,8 @@ generateBtn.addEventListener("click", async () => {
             codeType: codetypeSelect.value,
             offsetXMm: Number(offsetXInput.value) || 0,
             offsetYMm: Number(offsetYInput.value) || 0,
+            blackWhite: blackWhiteCheck.checked,
+            templateId: activeTemplateId || undefined,
           }),
         })
       );
@@ -836,6 +838,157 @@ function renderRecent() {
   });
 }
 
+// --- Vorlagen ------------------------------------------------------------------
+const templateSelect = document.getElementById("template-select");
+const templateLoadBtn = document.getElementById("template-load-btn");
+const templateDuplicateBtn = document.getElementById("template-duplicate-btn");
+const templateExportBtn = document.getElementById("template-export-btn");
+const templateDeleteBtn = document.getElementById("template-delete-btn");
+const templateActiveNote = document.getElementById("template-active-note");
+const templateSaveToggleBtn = document.getElementById("template-save-toggle-btn");
+const templateSavePanel = document.getElementById("template-save-panel");
+const templateNameInput = document.getElementById("template-name");
+const templateLogoFile = document.getElementById("template-logo-file");
+const templateLogoNote = document.getElementById("template-logo-note");
+const templateSaveBtn = document.getElementById("template-save-btn");
+const templateImportFile = document.getElementById("template-import-file");
+const blackWhiteCheck = document.getElementById("blackwhite-check");
+
+let activeTemplateId = null;
+
+function clearActiveTemplate() {
+  activeTemplateId = null;
+  templateActiveNote.classList.add("hidden");
+}
+
+async function loadTemplateList() {
+  try {
+    const list = await (await fetch("/api/labels/templates")).json();
+    templateSelect.innerHTML =
+      '<option value="">— keine Vorlage —</option>' +
+      list.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}${t.hasLogo ? " (mit Logo)" : ""}</option>`).join("");
+  } catch {
+    // template list is a convenience — a failed fetch just leaves the placeholder option
+  }
+}
+
+templateLoadBtn.addEventListener("click", async () => {
+  const id = templateSelect.value;
+  if (!id) return;
+  try {
+    const res = await fetch(`/api/labels/templates/${id}`);
+    const tpl = await res.json();
+    if (!res.ok) throw new Error(tpl.error || "Fehler");
+    labelType = tpl.type;
+    typeSelect.value = tpl.type;
+    onTypeChanged();
+    if (tpl.formatId) {
+      formatSelect.value = tpl.formatId;
+      updateFormatUi();
+    }
+    codetypeSelect.value = tpl.codeType || "qr";
+    updateCodetypeUi();
+    blackWhiteCheck.checked = !!tpl.blackWhite;
+    activeTemplateId = tpl.id;
+    templateActiveNote.textContent = `Vorlage „${tpl.name}“ geladen${tpl.logoBase64 ? " (Logo wird mitgedruckt)" : ""}.`;
+    templateActiveNote.classList.remove("hidden");
+  } catch (err) {
+    formStatus.textContent = "Fehler beim Laden der Vorlage: " + err.message;
+  }
+});
+
+templateDuplicateBtn.addEventListener("click", async () => {
+  const id = templateSelect.value;
+  if (!id) return;
+  try {
+    await fetch(`/api/labels/templates/${id}/duplicate`, { method: "POST" });
+    await loadTemplateList();
+    formStatus.textContent = "Vorlage dupliziert.";
+  } catch (err) {
+    formStatus.textContent = "Fehler: " + err.message;
+  }
+});
+
+templateDeleteBtn.addEventListener("click", async () => {
+  const id = templateSelect.value;
+  if (!id) return;
+  try {
+    await fetch(`/api/labels/templates/${id}`, { method: "DELETE" });
+    if (activeTemplateId === id) clearActiveTemplate();
+    await loadTemplateList();
+    formStatus.textContent = "Vorlage gelöscht.";
+  } catch (err) {
+    formStatus.textContent = "Fehler: " + err.message;
+  }
+});
+
+templateExportBtn.addEventListener("click", () => {
+  const id = templateSelect.value;
+  if (!id) return;
+  // A same-origin navigation to an attachment response triggers the browser's normal download —
+  // no need for fetch()+blob just to save a JSON file.
+  window.location.href = `/api/labels/templates/${id}/export`;
+});
+
+templateSaveToggleBtn.addEventListener("click", () => {
+  templateSavePanel.classList.toggle("hidden");
+});
+
+templateLogoFile.addEventListener("change", () => {
+  const file = templateLogoFile.files[0];
+  if (!file) {
+    templateLogoNote.classList.add("hidden");
+    return;
+  }
+  templateLogoNote.textContent = `${file.name} (${Math.round(file.size / 1024)} KB)`;
+  templateLogoNote.classList.remove("hidden");
+});
+
+templateSaveBtn.addEventListener("click", async () => {
+  const fd = new FormData();
+  fd.append("name", templateNameInput.value || "");
+  fd.append("type", labelType);
+  fd.append("formatId", formatSelect.value || "");
+  fd.append("codeType", codetypeSelect.value || "qr");
+  fd.append("blackWhite", blackWhiteCheck.checked ? "true" : "false");
+  if (templateLogoFile.files[0]) fd.append("logo", templateLogoFile.files[0]);
+  try {
+    const res = await fetch("/api/labels/templates", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Fehler");
+    templateSavePanel.classList.add("hidden");
+    templateNameInput.value = "";
+    templateLogoFile.value = "";
+    templateLogoNote.classList.add("hidden");
+    await loadTemplateList();
+    templateSelect.value = data.id;
+    formStatus.textContent = "Vorlage gespeichert.";
+  } catch (err) {
+    formStatus.textContent = "Fehler: " + err.message;
+  }
+});
+
+templateImportFile.addEventListener("change", async () => {
+  const file = templateImportFile.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const res = await fetch("/api/labels/templates/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    const result = await res.json();
+    if (!res.ok) throw new Error(result.error || "Fehler");
+    await loadTemplateList();
+    templateSelect.value = result.id;
+    formStatus.textContent = "Vorlage importiert.";
+  } catch (err) {
+    formStatus.textContent = "Fehler beim Import: " + err.message;
+  }
+  templateImportFile.value = "";
+});
+
 renderTypeSelect();
 addRow();
 addRow();
@@ -843,3 +996,4 @@ renumberRows();
 renderRecent();
 loadFormats();
 updateCodetypeUi();
+loadTemplateList();

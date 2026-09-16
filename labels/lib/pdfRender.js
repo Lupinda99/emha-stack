@@ -39,8 +39,14 @@ function renderQrCell(doc, x, y, w, h, item, opts = {}) {
   const qrY = y + (h - qrSize) / 2;
   if (item.codeBuffer) doc.image(item.codeBuffer, qrX, qrY, { fit: [qrSize, qrSize] });
 
+  // Kundenlogo, oben rechts — die Textspalte wird entsprechend schmaler reserviert (nicht erst
+  // beim Zeichnen verkleinert), damit Titel/Zusatz nie unter das Logo laufen.
+  const logoSize = opts.logoBuffer ? Math.min(w, h) * 0.22 : 0;
+  const showLogo = opts.logoBuffer && logoSize >= 10;
+  const subtitleColor = opts.blackWhite ? "#000" : "#444";
+
   const textX = qrX + qrSize + pad;
-  const textW = x + w - pad - textX;
+  const textW = x + w - pad - textX - (showLogo ? logoSize + pad : 0);
   if (textW > 0) {
     const titleSize = fitFontSize(doc, item.title || "", textW, { maxSize: opts.titleMaxSize || 12, minSize: 6, font: "Helvetica-Bold" });
     doc.font("Helvetica-Bold").fontSize(titleSize).fillColor("#000");
@@ -60,10 +66,11 @@ function renderQrCell(doc, x, y, w, h, item, opts = {}) {
     doc.font("Helvetica-Bold").fontSize(titleSize).fillColor("#000");
     doc.text(item.title || "", textX, textY, { width: textW, lineBreak: false });
     if (item.subtitle) {
-      doc.font("Helvetica").fontSize(subtitleSize).fillColor("#444");
+      doc.font("Helvetica").fontSize(subtitleSize).fillColor(subtitleColor);
       doc.text(item.subtitle, textX, textY + titleH + 2, { width: textW, lineBreak: false });
     }
   }
+  if (showLogo) doc.image(opts.logoBuffer, x + w - pad - logoSize, y + pad, { fit: [logoSize, logoSize] });
 }
 
 // Dashed cut-guide rectangle — only drawn for formats without a real manufacturer die-cut
@@ -161,8 +168,9 @@ function renderTextCell(doc, x, y, w, h, lines, opts = {}) {
     return hh;
   });
   let cy = y + (h - totalH) / 2;
+  const secondaryColor = opts.blackWhite ? "#000" : "#444";
   lines.forEach((line, i) => {
-    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]).fillColor(i === 0 ? "#000" : "#444");
+    doc.font(i === 0 ? "Helvetica-Bold" : "Helvetica").fontSize(sizes[i]).fillColor(i === 0 ? "#000" : secondaryColor);
     doc.text(line, x + pad, cy, { width: availW, align: "center", lineBreak: false });
     cy += heights[i] + 2;
   });
@@ -213,14 +221,15 @@ function measureCableLengthMm(doc, item, tapeWidthMm) {
   return item.layout === "flag" ? cableFlagPlan(doc, item.label, tapeWidthMm).totalMm : cableWrapPlan(doc, item.label, tapeWidthMm).totalMm;
 }
 
-function renderCable(doc, x, y, w, h, item) {
+function renderCable(doc, x, y, w, h, item, opts = {}) {
   const tapeWidthMm = (h / 72) * 25.4;
+  const foldLineColor = opts.blackWhite ? "#000" : "#999";
   if (item.layout === "flag") {
     const { wrapLenMm, flagLenMm, fontSize } = cableFlagPlan(doc, item.label, tapeWidthMm);
     const wrapLenPt = mmToPt(wrapLenMm);
     const flagLenPt = mmToPt(flagLenMm);
     [wrapLenPt, wrapLenPt + flagLenPt].forEach((foldX) => {
-      doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor("#999").lineWidth(0.5).stroke().undash().restore();
+      doc.save().dash(1, { space: 1 }).moveTo(x + foldX, y).lineTo(x + foldX, y + h).strokeColor(foldLineColor).lineWidth(0.5).stroke().undash().restore();
     });
     doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
     doc.text(item.label, x + wrapLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });

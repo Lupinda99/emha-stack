@@ -10,6 +10,8 @@ const { parseCsvRows } = require("./lib/csvImport");
 const { buildEntries, buildTextEntries, buildCableEntries } = require("./lib/labelEntries");
 const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
+const { validateLogo, MAX_LOGO_BYTES } = require("./lib/logo");
+const { createTemplateStore } = require("./lib/templates");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
 const {
   renderQrCell,
@@ -26,6 +28,8 @@ const {
 
 const QR_TYPES = ["text", "wifi", "url", "vcard", "asset", "serial"];
 const TEXT_TYPES = ["device", "socket", "shelf"];
+
+const templateStore = createTemplateStore(process.env.TEMPLATES_FILE || "/data/templates.json");
 
 const app = express();
 
@@ -111,15 +115,25 @@ app.post("/api/labels/pdf", async (req, res) => {
   const offsetX = mmToPt(clampOffsetMm(req.body.offsetXMm));
   const offsetY = mmToPt(clampOffsetMm(req.body.offsetYMm));
 
+  // Logo comes from a saved template (fetched server-side by id) rather than being re-uploaded on
+  // every generate call — keeps the request body small and lets the user tweak rows/format after
+  // loading a template without having to re-attach the logo file.
+  let logoBuffer = null;
+  if (req.body.templateId) {
+    const tpl = templateStore.get(req.body.templateId);
+    if (tpl && tpl.logoBase64) logoBuffer = Buffer.from(tpl.logoBase64, "base64");
+  }
+  const renderOpts = { blackWhite: !!req.body.blackWhite, logoBuffer };
+
   let entries, renderItem, measureLengthMm;
   if (type === "cable") {
     if (format.kind !== "tape") return res.status(400).json({ error: "Kabel-Etiketten benötigen ein Endlosband-Format" });
     entries = buildCableEntries(req.body.entries);
-    renderItem = (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item);
+    renderItem = (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item, renderOpts);
     measureLengthMm = (measureDoc, item) => measureCableLengthMm(measureDoc, item, format.tapeWidth);
   } else if (TEXT_TYPES.includes(type)) {
     entries = buildTextEntries(type, req.body.entries);
-    renderItem = (d, x, y, w, h, item) => renderTextCell(d, x, y, w, h, item.lines);
+    renderItem = (d, x, y, w, h, item) => renderTextCell(d, x, y, w, h, item.lines, renderOpts);
     measureLengthMm = (measureDoc, item) => measureTextLengthMm(measureDoc, item.lines, format.tapeWidth);
   } else {
     const resolvedType = QR_TYPES.includes(type) ? type : "text";
@@ -128,7 +142,7 @@ app.post("/api/labels/pdf", async (req, res) => {
     } catch (err) {
       return res.status(400).json({ error: "Code konnte nicht erzeugt werden: " + err.message });
     }
-    renderItem = (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item);
+    renderItem = (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item, renderOpts);
     measureLengthMm = (measureDoc, item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth);
   }
   if (entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
@@ -210,6 +224,74 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
   }
   if (parsed.rows.length === 0) return res.status(400).json({ error: "CSV enthält keine Zeilen" });
   res.json(parsed);
+});
+
+// --- Gespeicherte Vorlagen (Typ + Format + Layout + Logo + Kundenname) -------
+app.get("/api/labels/templates", (req, res) => {
+  res.json(templateStore.list());
+});
+
+app.get("/api/labels/templates/:id", (req, res) => {
+  const tpl = templateStore.get(req.params.id);
+  if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+  res.json(tpl);
+});
+
+app.post("/api/labels/templates", upload.single("logo"), (req, res) => {
+  if (!req.body.type || !req.body.formatId) {
+    return res.status(400).json({ error: "Typ und Format sind erforderlich" });
+  }
+  let logoMime = null;
+  let logoBase64 = null;
+  if (req.file) {
+    const result = validateLogo(req.file.buffer);
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    logoMime = result.mime;
+    logoBase64 = result.buffer.toString("base64");
+  }
+  const record = templateStore.save({
+    name: req.body.name,
+    type: req.body.type,
+    formatId: req.body.formatId,
+    codeType: req.body.codeType,
+    blackWhite: req.body.blackWhite === "true" || req.body.blackWhite === true,
+    logoMime,
+    logoBase64,
+  });
+  res.json({ id: record.id });
+});
+
+app.delete("/api/labels/templates/:id", (req, res) => {
+  if (!templateStore.remove(req.params.id)) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+  res.json({ ok: true });
+});
+
+app.post("/api/labels/templates/:id/duplicate", (req, res) => {
+  const copy = templateStore.duplicate(req.params.id);
+  if (!copy) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+  res.json({ id: copy.id });
+});
+
+// Export strips id/createdAt so importing the file elsewhere creates a genuinely new template
+// instead of colliding with (or overwriting) one that happens to share the same id.
+app.get("/api/labels/templates/:id/export", (req, res) => {
+  const tpl = templateStore.get(req.params.id);
+  if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+  const { id, createdAt, ...portable } = tpl;
+  const filename = (tpl.name || "vorlage").replace(/[^a-z0-9_-]+/gi, "_").slice(0, 60) || "vorlage";
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}.json"`);
+  res.send(JSON.stringify(portable, null, 2));
+});
+
+app.post("/api/labels/templates/import", (req, res) => {
+  const data = req.body || {};
+  if (!data.type || !data.formatId) return res.status(400).json({ error: "Ungültige Vorlagen-Datei" });
+  if (data.logoBase64 && Buffer.byteLength(data.logoBase64, "base64") > MAX_LOGO_BYTES) {
+    return res.status(400).json({ error: "Logo in der Datei ist zu groß" });
+  }
+  const record = templateStore.save(data);
+  res.json({ id: record.id });
 });
 
 app.get("*", (req, res) => {

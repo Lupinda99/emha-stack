@@ -111,6 +111,10 @@
           <input type="number" id="offset-y" value="0" step="0.5" min="-5" max="5">
           <a id="calibration-link" class="btn btn-ghost btn-sm" href="#" download="kalibrierung.pdf">Kalibrierungsseite</a>
         </div>
+        <label class="row-checkbox" style="flex-basis:100%">
+          <input type="checkbox" id="blackwhite-check">
+          Schwarz-Weiß-Modus (für Thermodrucker, ohne Grautöne)
+        </label>
       </div>
 
       <div class="actions">
@@ -121,6 +125,41 @@
         <a id="pdf-download-link" class="btn btn-ghost" download="labels.pdf">PDF erneut herunterladen</a>
       </div>
       <div id="recent-labels"></div>
+    </section>
+
+    <section class="card">
+      <h2>Vorlagen</h2>
+      <p class="muted">Art, Format, Code-Typ, S/W-Modus und ein Kundenlogo als Vorlage speichern und wiederverwenden.</p>
+      <div class="template-picker">
+        <select id="template-select">
+          <option value="">— keine Vorlage —</option>
+        </select>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-load-btn">Laden</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-duplicate-btn">Duplizieren</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-export-btn">Exportieren</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-delete-btn">Löschen</button>
+      </div>
+      <p id="template-active-note" class="muted hidden"></p>
+
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="template-save-toggle-btn">Aktuelle Einstellungen als Vorlage speichern</button>
+        <label class="btn btn-ghost import-label">
+          Vorlage importieren (JSON)
+          <input type="file" id="template-import-file" accept="application/json" class="sr-only" aria-label="Vorlagen-JSON-Datei importieren">
+        </label>
+      </div>
+
+      <div id="template-save-panel" class="hidden">
+        <div class="label-row">
+          <input type="text" id="template-name" placeholder="Vorlagenname (z. B. Kundenname)">
+          <label class="btn btn-ghost import-label">
+            Logo wählen (PNG/JPG, optional)
+            <input type="file" id="template-logo-file" accept="image/png,image/jpeg" class="sr-only">
+          </label>
+        </div>
+        <p id="template-logo-note" class="muted hidden"></p>
+        <button type="button" class="btn btn-primary btn-sm" id="template-save-btn">Vorlage speichern</button>
+      </div>
     </section>
   </main>
 
