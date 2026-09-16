@@ -175,6 +175,9 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 .detail-card h2 { margin-top: 0; }
 .detail-card ol { padding-left: 1.3rem; }
 .detail-card .meta { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--space-1); }
+/* Checkliste-Vorlage: Häkchen-Symbol statt Nummerierung, ohne eigenen interaktiven Abhak-Zustand
+   (Einträge sind geteilt -- ein "erledigt" wäre pro Kunde/Einsatz verschieden, nicht global sinnvoll). */
+.detail-card ol.checklist { list-style: none; padding-left: 0; }
 .close {
   position: absolute;
   top: var(--space-3);

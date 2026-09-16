@@ -51,6 +51,8 @@
           </div>
         </div>
       </div>
+      <label for="template-select">Vorlage</label>
+      <select id="template-select"></select>
       <p class="muted">Beschreib das Problem und die Lösung in eigenen Worten – die KI strukturiert es automatisch.</p>
       <textarea id="raw-input" rows="5" placeholder="z.B. Beim Kunden X registriert sich der 3CX SIP-Trunk nicht mehr, das liegt meistens an... Lösung: ..." maxlength="10000"></textarea>
       <div class="actions">
@@ -68,9 +70,9 @@
         <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
         <input id="p-tags" type="text">
         <div id="p-tags-suggestions" class="tag-suggestions"></div>
-        <label>Problem <span class="muted">(wie/wann es auftritt)</span></label>
+        <label id="p-context-label">Problem</label>
         <textarea id="p-context" rows="2"></textarea>
-        <label>Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
+        <label id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
         <textarea id="p-solution" rows="5"></textarea>
         <label>Sichtbarkeit</label>
         <select id="p-visibility">

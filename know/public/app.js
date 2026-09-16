@@ -58,6 +58,35 @@ async function loadCategories() {
   }
 }
 
+let templates = [];
+const DEFAULT_TEMPLATE = "stoerung_loesung";
+
+async function loadTemplates() {
+  const res = await fetch("/api/templates");
+  const data = await res.json();
+  templates = data.templates || [];
+  const templateSelect = document.getElementById("template-select");
+  templateSelect.innerHTML = "";
+  for (const t of templates) {
+    const opt = document.createElement("option");
+    opt.value = t.key;
+    opt.textContent = t.label;
+    templateSelect.appendChild(opt);
+  }
+  applyTemplateLabels(templateSelect.value, document.getElementById("p-context-label"), document.getElementById("p-solution-label"));
+  templateSelect.addEventListener("change", () =>
+    applyTemplateLabels(templateSelect.value, document.getElementById("p-context-label"), document.getElementById("p-solution-label"))
+  );
+}
+function getTemplateInfo(key) {
+  return templates.find((t) => t.key === key) || templates[0] || { contextLabel: "Problem", stepsLabel: "Lösung", stepsStyle: "numbered" };
+}
+function applyTemplateLabels(templateKey, contextLabelEl, solutionLabelEl) {
+  const t = getTemplateInfo(templateKey);
+  contextLabelEl.textContent = t.contextLabel;
+  solutionLabelEl.textContent = `${t.stepsLabel}, **fett**, \`code\``;
+}
+
 let knownCustomers = [];
 
 async function loadCustomers() {
@@ -165,11 +194,12 @@ structureBtn.addEventListener("click", async () => {
   }
   structureBtn.disabled = true;
   structureStatus.textContent = "Strukturiere mit KI...";
+  const templateKey = document.getElementById("template-select").value;
   try {
     const res = await fetch("/api/structure", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, template: templateKey }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Fehler");
@@ -187,9 +217,12 @@ structureBtn.addEventListener("click", async () => {
     pTags.value = (data.structured.tags || []).join(", ");
     pContext.value = data.structured.context || "";
     pSolution.value = (data.structured.solution_steps || []).join("\n");
-    pVisibility.value = "intern";
+    // Kundenspezifische Besonderheit legt die Sichtbarkeit sinnvollerweise gleich auf "kunde" --
+    // bleibt aber änderbar, ist nur ein Vorschlag passend zur gewählten Vorlage.
+    pVisibility.value = templateKey === "kunde_besonderheit" ? "kunde" : "intern";
     pCustomer.value = "";
     toggleCustomerRow(pVisibility, pCustomerRow);
+    applyTemplateLabels(templateKey, document.getElementById("p-context-label"), document.getElementById("p-solution-label"));
 
     const dups = [...(data.possible_duplicates || [])];
     if (data.structured.possible_duplicate_of) {
@@ -245,6 +278,7 @@ saveBtn.addEventListener("click", async () => {
     raw_input: rawInput.value,
     visibility: pVisibility.value,
     customer: pCustomer.value.trim(),
+    template: document.getElementById("template-select").value,
   };
   if (!payload.title || payload.solution_steps.length === 0) {
     alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
@@ -349,6 +383,8 @@ const THUMBS_UP_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>';
 const THUMBS_DOWN_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
+const CHECKBOX_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.4rem"><rect x="3" y="3" width="18" height="18" rx="3"></rect></svg>';
 
 // ts_headline liefert \x01/\x02 statt HTML rund um Treffer (siehe server.js) -- erst als Text
 // escapen, dann die Marker durch echte <mark>-Tags ersetzen, statt dem Server-Snippet blind zu
@@ -503,7 +539,9 @@ async function openDetail(id) {
   const wasOpen = !overlay.classList.contains("hidden");
   const res = await fetch(`/api/entries/${id}`);
   const e = await res.json();
-  const steps = (e.solution_steps || []).map((s) => `<li>${renderInline(s)}</li>`).join("");
+  const tInfo = getTemplateInfo(e.template);
+  const isChecklist = tInfo.stepsStyle === "checklist";
+  const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderInline(s)}</li>`).join("");
   const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
   const attachments = (e.attachments || [])
     .map(
@@ -524,9 +562,9 @@ async function openDetail(id) {
       <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
     </div>
     <div>${tags}</div>
-    ${e.context ? `<p><strong>Problem:</strong> ${renderInline(e.context)}</p>` : ""}
-    <p><strong>Lösung:</strong></p>
-    <ol>${steps}</ol>
+    ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong> ${renderInline(e.context)}</p>` : ""}
+    <p><strong>${escapeHtml(tInfo.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong></p>
+    <ol class="${isChecklist ? "checklist" : ""}">${steps}</ol>
     <div class="attachment-list">${attachments}</div>
     <div class="links-section">
       <label>Siehe auch</label>
@@ -617,18 +655,23 @@ function editEntry(e) {
   const catOptions = categories
     .map((c) => `<option value="${escapeHtml(c)}" ${c === e.category ? "selected" : ""}>${escapeHtml(c)}</option>`)
     .join("");
+  const templateOptions = templates
+    .map((t) => `<option value="${escapeHtml(t.key)}" ${t.key === e.template ? "selected" : ""}>${escapeHtml(t.label)}</option>`)
+    .join("");
   detailContent.innerHTML = `
     <h2>Eintrag bearbeiten</h2>
     <label>Titel</label>
     <input id="edit-title" type="text" maxlength="70" value="${escapeHtml(e.title)}">
     <label>Kategorie</label>
     <select id="edit-category">${catOptions}</select>
+    <label>Vorlage</label>
+    <select id="edit-template">${templateOptions}</select>
     <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
     <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}">
     <div id="edit-tags-suggestions" class="tag-suggestions"></div>
-    <label>Problem <span class="muted">(wie/wann es auftritt)</span></label>
+    <label id="edit-context-label">Problem</label>
     <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
-    <label>Lösung (ein Schritt pro Zeile, **fett**, \`code\`)</label>
+    <label id="edit-solution-label">Lösung</label>
     <textarea id="edit-solution" rows="6">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
     <label>Sichtbarkeit</label>
     <select id="edit-visibility">
@@ -648,6 +691,10 @@ function editEntry(e) {
   document.getElementById("edit-visibility").addEventListener("change", (ev) =>
     toggleCustomerRow(ev.target, document.getElementById("edit-customer-row"))
   );
+  applyTemplateLabels(e.template, document.getElementById("edit-context-label"), document.getElementById("edit-solution-label"));
+  document.getElementById("edit-template").addEventListener("change", (ev) =>
+    applyTemplateLabels(ev.target.value, document.getElementById("edit-context-label"), document.getElementById("edit-solution-label"))
+  );
   renderTagSuggestions(document.getElementById("edit-tags-suggestions"), document.getElementById("edit-tags"));
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-save-btn").addEventListener("click", async () => {
@@ -663,6 +710,7 @@ function editEntry(e) {
         .filter(Boolean),
       visibility: document.getElementById("edit-visibility").value,
       customer: document.getElementById("edit-customer").value.trim(),
+      template: document.getElementById("edit-template").value,
     };
     if (!payload.title || payload.solution_steps.length === 0) {
       alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
@@ -995,7 +1043,7 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-Promise.all([loadCategories(), loadCustomers(), loadTags(), loadMe()]).then(() => runSearch());
+Promise.all([loadCategories(), loadCustomers(), loadTags(), loadTemplates(), loadMe()]).then(() => runSearch());
 
 // --- Assistant chat ---
 const assistantFab = document.getElementById("assistant-fab");

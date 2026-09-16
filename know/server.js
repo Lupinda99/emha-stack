@@ -11,6 +11,7 @@ const pdfParse = require("pdf-parse");
 const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
+const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 
 const app = express();
 
@@ -128,6 +129,20 @@ app.get("/api/categories", (req, res) => {
   res.json({ categories: CATEGORIES });
 });
 
+// Nur die Feldbeschriftungen/Darstellung fürs Frontend -- aiContext/aiSteps sind intern für den
+// KI-Strukturierer und werden bewusst nicht mit ausgeliefert.
+app.get("/api/templates", (req, res) => {
+  res.json({
+    templates: TEMPLATES.map(({ key, label, contextLabel, stepsLabel, stepsStyle }) => ({
+      key,
+      label,
+      contextLabel,
+      stepsLabel,
+      stepsStyle,
+    })),
+  });
+});
+
 // Bekannte Kundennamen fürs Autocomplete beim Erfassen + für den Kundenfilter in Liste/Assistent.
 app.get("/api/customers", async (req, res) => {
   try {
@@ -159,7 +174,8 @@ app.get("/api/tags", async (req, res) => {
 
 // AI-structure a freeform problem/solution description, plus duplicate check.
 app.post("/api/structure", async (req, res) => {
-  const { text } = req.body;
+  const { text, template } = req.body;
+  const tpl = getTemplate(template);
   if (!text || typeof text !== "string") return res.status(400).json({ error: "text fehlt" });
   const trimmed = text.trim();
   if (trimmed.length < MIN_INPUT_LEN) {
@@ -189,9 +205,11 @@ app.post("/api/structure", async (req, res) => {
         "Regeln:\n" +
         '- "title": max. 70 Zeichen, Format "System – Problem", z.B. "3CX – SIP-Trunk registriert sich nicht"\n' +
         `- "category": eine aus: ${CATEGORIES.join(", ")}\n` +
-        '- "context": PFLICHTFELD, niemals leer. 1-2 Sätze, die das Problem/Symptom beschreiben — WIE es sich zeigt bzw. WANN es auftritt (z.B. "Beim Wählen einer externen Nummer bricht der Anruf nach 2 Sekunden ab."). ' +
-        "Jeder Eintrag muss dieselbe Struktur haben: erst das Problem (dieses Feld), dann die Lösung (solution_steps) — das ist wichtiger als Kürze, wiederhole notfalls sinngemäß, was im Titel schon steht.\n" +
-        '- "solution_steps": Lösung IMMER als nummerierte Einzelschritte (Array von Strings). Menüpunkte/UI-Begriffe in Markdown fett hervorheben (**so**). Literale Befehle, Dateipfade, Konfigurationswerte, IP-Adressen und Fehlercodes IMMER in Backticks setzen (`so`), niemals fett. Erfinde KEINE Schritte, die nicht im Text stehen oder sich zwingend daraus ergeben.\n' +
+        `- "context": PFLICHTFELD, niemals leer. ${tpl.aiContext} ` +
+        "Jeder Eintrag muss dieselbe Struktur haben: erst dieses Feld, dann solution_steps — das ist wichtiger als Kürze, wiederhole notfalls sinngemäß, was im Titel schon steht.\n" +
+        '- "solution_steps": ' +
+        tpl.aiSteps +
+        ' Array von Strings. Menüpunkte/UI-Begriffe in Markdown fett hervorheben (**so**). Literale Befehle, Dateipfade, Konfigurationswerte, IP-Adressen und Fehlercodes IMMER in Backticks setzen (`so`), niemals fett. Erfinde KEINE Schritte, die nicht im Text stehen oder sich zwingend daraus ergeben.\n' +
         '- "tags": maximal 5 Stichworte. Das ERSTE Tag ist immer die Marke/das Produkt (z.B. Snom, Mitel, 3CX, Microsoft, Lancom, HP, Konica Minolta, Fortinet). Falls keine Marke erkennbar ist, nimm das Hauptsystem als erstes Tag.\n' +
         '- "possible_duplicate_of": falls einer der folgenden bestehenden Einträge inhaltlich (nicht nur wortgleich) das gleiche Problem behandelt, gib dessen exakten Titel als String zurück, sonst null.\n\n' +
         "Bestehende Einträge (nur Titel + Tags, zum Abgleich):\n" +
@@ -375,7 +393,7 @@ app.get("/api/assistant-log/gaps", async (req, res) => {
 });
 
 app.post("/api/entries", async (req, res) => {
-  const { title, category, tags, context, solution_steps, raw_input, visibility, customer } = req.body;
+  const { title, category, tags, context, solution_steps, raw_input, visibility, customer, template } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
@@ -383,8 +401,8 @@ app.post("/api/entries", async (req, res) => {
   if (vis.error) return res.status(400).json({ error: vis.error });
   try {
     const result = await pool.query(
-      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, template)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -395,6 +413,7 @@ app.post("/api/entries", async (req, res) => {
         currentUser(req),
         vis.visibility,
         vis.customer,
+        getTemplate(template).key,
       ]
     );
     res.json(result.rows[0]);
@@ -562,7 +581,7 @@ app.delete("/api/entries/:id/links/:linkedId", async (req, res) => {
 });
 
 app.patch("/api/entries/:id", async (req, res) => {
-  const { title, category, tags, context, solution_steps, visibility, customer } = req.body;
+  const { title, category, tags, context, solution_steps, visibility, customer, template } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
@@ -571,8 +590,8 @@ app.patch("/api/entries/:id", async (req, res) => {
   try {
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
-              visibility = $6, customer = $7, updated_at = now()
-       WHERE id = $8 RETURNING *`,
+              visibility = $6, customer = $7, template = $8, updated_at = now()
+       WHERE id = $9 RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -581,6 +600,7 @@ app.patch("/api/entries/:id", async (req, res) => {
         JSON.stringify(solution_steps || []),
         vis.visibility,
         vis.customer,
+        getTemplate(template).key,
         req.params.id,
       ]
     );
@@ -959,6 +979,7 @@ app.get("/api/export.csv", async (req, res) => {
       "originaleingabe",
       "sichtbarkeit",
       "kunde",
+      "vorlage",
     ];
     const lines = [header.join(";")];
     for (const e of result.rows) {
@@ -974,6 +995,7 @@ app.get("/api/export.csv", async (req, res) => {
           csvEscape(e.raw_input),
           csvEscape(e.visibility),
           csvEscape(e.customer),
+          csvEscape(e.template),
         ].join(";")
       );
     }
@@ -1042,13 +1064,14 @@ async function insertEntryIfNew({
   created_at,
   visibility,
   customer,
+  template,
 }) {
   const dup = await pool.query(`SELECT 1 FROM entries WHERE lower(title) = lower($1) LIMIT 1`, [title]);
   if (dup.rows.length > 0) return false;
   const vis = normalizeVisibility(visibility, customer);
   await pool.query(
-    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer, template)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       title,
       category || "Sonstiges",
@@ -1061,6 +1084,7 @@ async function insertEntryIfNew({
       created_at || new Date(),
       vis.error ? "intern" : vis.visibility,
       vis.error ? "" : vis.customer,
+      getTemplate(template).key,
     ]
   );
   return true;
@@ -1083,6 +1107,7 @@ async function importCsv(buffer) {
   const iRaw = idx("originaleingabe");
   const iVisibility = idx("sichtbarkeit");
   const iCustomer = idx("kunde");
+  const iTemplate = idx("vorlage");
   if (iTitle === -1) throw Object.assign(new Error("Spalte 'title' fehlt in der CSV"), { status: 400 });
 
   let imported = 0;
@@ -1110,6 +1135,7 @@ async function importCsv(buffer) {
       created_at: isNaN(createdAt.getTime()) ? new Date() : createdAt,
       visibility: iVisibility >= 0 ? r[iVisibility] || "intern" : "intern",
       customer: iCustomer >= 0 ? r[iCustomer] || "" : "",
+      template: iTemplate >= 0 ? r[iTemplate] || "" : "",
     });
     if (inserted) imported++;
     else skipped++;

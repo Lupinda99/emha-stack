@@ -26,6 +26,11 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'intern';
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS customer TEXT NOT NULL DEFAULT '';
 
+-- Eintragsvorlagen (2026-09-16, siehe lib/templates.js): steuert nur Feldbeschriftung/Darstellung
+-- (z.B. Checkliste statt nummerierter Liste) und das Zielschema für den KI-Strukturierer -- das
+-- gespeicherte Feldschema selbst bleibt für alle Vorlagen gleich.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS template TEXT NOT NULL DEFAULT 'stoerung_loesung';
+
 CREATE INDEX IF NOT EXISTS idx_entries_search_trgm ON entries USING gin (search_text gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries (category);
 CREATE INDEX IF NOT EXISTS idx_entries_tags ON entries USING gin (tags);
