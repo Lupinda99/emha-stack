@@ -8,7 +8,7 @@ const { pool, getSetting } = require("../lib/db");
 const { recordHit, resolveRecipient } = require("../lib/hits");
 const { touchVisitor, touchVisitorById } = require("../lib/visitors");
 const { sanitizeClient, sanitizeEngagement, parseJsonBody, isUuid } = require("../lib/client-data");
-const { rateLimit } = require("../lib/ratelimit");
+const { rateLimit, softRateLimit, createDebounce } = require("../lib/ratelimit");
 const { notFoundPage, interstitialPage, privacyPage } = require("../lib/pages");
 const { BASE_URL, appendParam } = require("../lib/util");
 
@@ -16,6 +16,9 @@ const TRANSPARENT_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64"
 );
+
+// Ein Modul-Zustand, kein Request-Zustand: die Entprellung muss ueber Anfragen hinweg greifen.
+const pixelSeen = createDebounce(60000);
 
 const DOWNLOAD_MIME_WHITELIST = new Set([
   "application/pdf", "text/plain", "text/csv", "image/png", "image/jpeg", "image/gif", "image/webp",
@@ -83,6 +86,12 @@ const GPS_JS = `(function(){
 
 function mount(app) {
   const limiter = rateLimit(60);
+  // Public GET carriers (pixel/image/file): every one of these triggers a full recordHit INSERT
+  // with GeoIP/ASN/UA enrichment, so they were the cheapest way to hammer the database. 300/min per
+  // IP is roughly 60x above anything real: a mail client fetches one pixel per open, a page a
+  // handful of tracked images, a download is a single request — even a whole office behind one NAT
+  // address stays far below it, while a flood is cut off after five seconds.
+  const carrierLimiter = rateLimit(300);
   const jsonPub = express.json({ limit: "16kb" });
 
   // --- static browser scripts (CORS-open, cacheable) ---
@@ -114,6 +123,15 @@ function mount(app) {
         if (!Number.isFinite(value)) return res.status(400).json({ error: "ungültiger Wert" });
       }
       const label = typeof b.label === "string" ? b.label.slice(0, 200) : null;
+      // Eine Konversion je Treffer und Bezeichnung. goTrack() laeuft im Browser des Besuchers, der
+      // Token steht in der URL — ohne Obergrenze liesse sich die Kundenauswertung durch blosses
+      // Neuladen beliebig aufblasen. Ein Wiederholungsaufruf ist kein Fehler (der Browser darf
+      // ruhig zweimal senden), er zaehlt nur nicht noch einmal.
+      const dup = await pool.query(
+        "SELECT 1 FROM conversions WHERE hit_id = $1 AND label IS NOT DISTINCT FROM $2 LIMIT 1",
+        [rows[0].id, label]
+      );
+      if (dup.rows.length > 0) return res.status(200).json({ ok: true, duplicate: true });
       await pool.query("INSERT INTO conversions (hit_id, value, label) VALUES ($1, $2, $3)", [rows[0].id, value, label]);
       res.status(201).json({ ok: true });
     } catch {
@@ -199,8 +217,18 @@ function mount(app) {
       if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
         return res.status(400).json({ error: "ungültige Koordinaten" });
       }
+      // Wie die Geschwisterrouten /client und /engagement nur im Ein-Stunden-Fenster nach dem
+      // Treffer, und zusaetzlich nur fuer Links, die ueberhaupt im GPS-Modus laufen. Der
+      // Treffer-Token ist nur bedingt geheim — er reist als ?_gk=<uuid> an die Ziel-URL mit und
+      // steht damit in fremden Zugriffsprotokollen und in der Browser-Historie. Ohne diese beiden
+      // Bedingungen koennte damit jederzeit eine beliebige Position an einen beliebigen alten
+      // Treffer geschrieben werden.
       const { rowCount } = await pool.query(
-        "UPDATE hits SET gps_lat = $1, gps_lng = $2, gps_accuracy_m = $3, gps_captured_at = now() WHERE token = $4",
+        `UPDATE hits h SET gps_lat = $1, gps_lng = $2, gps_accuracy_m = $3, gps_captured_at = now()
+           FROM links l
+          WHERE h.token = $4
+            AND h.occurred_at > now() - interval '1 hour'
+            AND h.carrier_type = 'link' AND l.id = h.carrier_id AND l.capture_mode = 'gps'`,
         [lat, lng, Number.isFinite(accuracy) ? accuracy : null, req.params.token]
       );
       if (rowCount === 0) return res.status(404).json({ error: "unbekannter Treffer" });
@@ -211,14 +239,19 @@ function mount(app) {
   });
 
   // --- pixel delivery ---
-  app.get("/px/:tokenpng", async (req, res) => {
+  app.get("/px/:tokenpng", carrierLimiter, async (req, res) => {
     res.set("Content-Type", "image/png");
     res.set("Cache-Control", "no-store, no-cache, must-revalidate");
     res.set("Pragma", "no-cache");
     try {
       const token = String(req.params.tokenpng).replace(/\.png$/i, "");
       const { rows } = await pool.query("SELECT id FROM pixels WHERE token = $1 AND archived_at IS NULL", [token]);
-      if (rows.length > 0) await recordHit(pool, { req, res, carrierType: "pixel", carrierId: rows[0].id, event: "open" });
+      // Entprellung je (Pixel, IP, Minute): ein Mailprogramm laedt dasselbe Pixel beim erneuten
+      // Anzeigen der Nachricht wieder — das ist dieselbe Oeffnung, keine zweite. Das Bild wird
+      // trotzdem immer ausgeliefert, nur der Treffer nicht doppelt geschrieben.
+      if (rows.length > 0 && !pixelSeen(`${token}|${req.ip || "?"}`)) {
+        await recordHit(pool, { req, res, carrierType: "pixel", carrierId: rows[0].id, event: "open" });
+      }
     } catch {
       // never let a logging failure surface as a broken image
     }
@@ -226,7 +259,7 @@ function mount(app) {
   });
 
   // --- tracked image delivery ---
-  app.get("/i/:tokenext", async (req, res) => {
+  app.get("/i/:tokenext", carrierLimiter, async (req, res) => {
     try {
       const raw = String(req.params.tokenext);
       const token = raw.replace(/\.[a-z0-9]+$/i, "");
@@ -245,7 +278,7 @@ function mount(app) {
   });
 
   // --- tracked file delivery ---
-  app.get("/f/:token/:filename", async (req, res) => {
+  app.get("/f/:token/:filename", carrierLimiter, async (req, res) => {
     try {
       const { rows } = await pool.query("SELECT * FROM files WHERE token = $1 AND archived_at IS NULL", [req.params.token]);
       if (rows.length === 0) {
@@ -280,7 +313,12 @@ function mount(app) {
 // The short-code redirect is registered LAST (after the SPA static + every /api admin router) so
 // it can never shadow them. server.js calls this after all other mounts.
 function mountCatchAll(app) {
-  app.get("/:code", async (req, res) => {
+  // Deliberately the SOFT limiter: a click on a short link is the one thing here a human sees fail,
+  // so it must never be answered with 429. Above 300 requests/min/IP the redirect still happens,
+  // only the expensive recordHit is skipped — the flood loses its amplification, the customer
+  // keeps his link.
+  const clickLimiter = softRateLimit(300);
+  app.get("/:code", clickLimiter, async (req, res) => {
     try {
       const { rows } = await pool.query("SELECT * FROM links WHERE short_code = $1", [req.params.code]);
       const link = rows[0];
@@ -288,7 +326,7 @@ function mountCatchAll(app) {
         noindex(res);
         return res.status(404).send(notFoundPage());
       }
-      const hit = await recordHit(pool, {
+      const hit = req.overLimit ? null : await recordHit(pool, {
         req, res, carrierType: "link", carrierId: link.id, event: "click",
         extra: {
           utm_source: req.query.utm_source ? String(req.query.utm_source) : link.utm_source,
@@ -298,10 +336,13 @@ function mountCatchAll(app) {
           utm_content: req.query.utm_content ? String(req.query.utm_content) : link.utm_content,
         },
       });
-      const targetWithToken = appendParam(link.target_url, "_gk", hit.token);
+      // Ohne Treffer (Bremse aktiv) gibt es keinen Treffer-Token: dann faellt auch die
+      // Zwischenseite weg und es wird direkt weitergeleitet — lieber ein Klick ohne Messung als
+      // ein toter Link.
+      const targetWithToken = hit ? appendParam(link.target_url, "_gk", hit.token) : link.target_url;
       noindex(res);
-      if (link.capture_mode === "gps") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "gps" }));
-      if (link.capture_mode === "beacon") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "beacon" }));
+      if (hit && link.capture_mode === "gps") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "gps" }));
+      if (hit && link.capture_mode === "beacon") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "beacon" }));
       res.redirect(302, targetWithToken);
     } catch {
       noindex(res);

@@ -10,7 +10,9 @@
 // "Ausführen" on — at which point THIS SCRIPT (running as the logged-in user, same session
 // cookies) calls the real REST endpoint, identically to a manual UI action. The server decides
 // the real api.method/path from a fixed action->endpoint table server-side; it never trusts a
-// path coming out of the model.
+// path coming out of the model. The confirmation card shows that method, path and the params next
+// to the description, and this script checks the call against its own allowlist before it offers a
+// confirm button at all — see the block around DEFAULT_ALLOWED_ACTIONS below.
 //
 // Deliberately not added to know.emha.app — it already has its own distinct KI-Assistent FAB
 // (💬, bottom-right) for KB question-answering; a second competing floating button in the same
@@ -61,7 +63,14 @@
     .ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
     .ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
     .ops-assistant-proposal { background: var(--bg); border: 1px solid var(--accent-solid); border-radius: var(--radius-sm); padding: 0.7rem 0.8rem; align-self: flex-start; max-width: 92%; }
-    .ops-assistant-proposal .desc { font-size: 0.88rem; margin-bottom: 0.6rem; }
+    .ops-assistant-proposal .desc { font-size: 0.88rem; margin-bottom: 0.5rem; }
+    .ops-assistant-proposal .call { margin-bottom: 0.6rem; font-size: 0.78rem; }
+    .ops-assistant-proposal .call summary { cursor: pointer; color: var(--muted); }
+    .ops-assistant-proposal .call summary code { font-size: 0.78rem; word-break: break-all; }
+    .ops-assistant-proposal .call pre {
+      margin: 0.4rem 0 0; padding: 0.5rem; background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); max-height: 11rem; overflow: auto; white-space: pre-wrap; word-break: break-all;
+    }
     .ops-assistant-proposal .actions { display: flex; gap: 0.5rem; }
     .ops-assistant-proposal button { font-size: 0.82rem; padding: 0.35rem 0.7rem; }
     .ops-assistant-form { display: flex; gap: 0.5rem; padding: 0.8rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
@@ -86,6 +95,50 @@
     const d = document.createElement("div");
     d.textContent = str ?? "";
     return d.innerHTML;
+  }
+
+  // --- Was der Mensch bestätigt, muss das sein, was gesendet wird ---------------------------------
+  // Die Bestätigungskarte zeigte bis hierher nur `description` — reine Modellausgabe. Abgefeuert
+  // wurden aber `api.method`, `api.path` und `params`, die niemand zu sehen bekam. Beschreibung und
+  // Aktion können auseinanderlaufen (Halluzination oder Prompt-Injection über gespeicherte Inhalte),
+  // und dann bestätigt der Mensch etwas anderes, als er liest. Zwei Gegenmaßnahmen:
+  // 1. Die Karte zeigt Methode, Pfad und Parameter — kompakt, aufklappbar, Geheimnisse maskiert.
+  // 2. Diese Freigabeliste: passt der (Methode, Pfadmuster)-Aufruf zu keinem bekannten Eintrag,
+  //    wird gar keine Karte gebaut. Serverseitig entscheidet weiterhin die feste Aktionstabelle,
+  //    das hier ist die zweite Instanz auf dem Rechner des Nutzers, keine Ablösung.
+  // Eine Anwendung mit eigenen Assistenten-Aktionen ergänzt sie über
+  // `window.opsAssistantAllowedActions = [{ method: "POST", pattern: /^\/api\/x$/ }]`.
+  const DEFAULT_ALLOWED_ACTIONS = [
+    { method: "POST", pattern: /^\/api\/connections$/ },
+    { method: "DELETE", pattern: /^\/api\/connections\/\d+$/ },
+    { method: "PATCH", pattern: /^\/api\/devices\/\d+$/ },
+    { method: "POST", pattern: /^\/api\/racks\/\d+\/devices$/ },
+  ];
+  function allowedActions() {
+    const extra = Array.isArray(window.opsAssistantAllowedActions) ? window.opsAssistantAllowedActions : [];
+    return DEFAULT_ALLOWED_ACTIONS.concat(extra.filter((a) => a && typeof a.method === "string" && a.pattern instanceof RegExp));
+  }
+  function isAllowedCall(api) {
+    if (!api || typeof api.method !== "string" || typeof api.path !== "string") return false;
+    // Muss ein relativer Pfad auf dieser Herkunft bleiben: kein Schema, kein "//host", kein ".."
+    // (Pfadauflösung normalisiert ".." weg und könnte so ein anderes Ziel treffen als angezeigt).
+    if (!api.path.startsWith("/") || api.path.startsWith("//") || api.path.includes("..")) return false;
+    const method = api.method.toUpperCase();
+    return allowedActions().some((a) => a.method.toUpperCase() === method && a.pattern.test(api.path));
+  }
+
+  // Zugangsdaten gehören nicht sichtbar in eine Chat-Karte, die auch mal auf einem geteilten
+  // Bildschirm steht — der Wert wird nur maskiert, gesendet wird unverändert data.params.
+  const SECRET_KEY_RE = /(pass|passwort|secret|token|key|credential|geheim)/i;
+  function maskParams(params) {
+    if (!params || typeof params !== "object") return {};
+    const out = Array.isArray(params) ? [] : {};
+    for (const [k, v] of Object.entries(params)) {
+      if (SECRET_KEY_RE.test(k) && v !== null && v !== undefined && v !== "") out[k] = "••••••";
+      else if (v && typeof v === "object") out[k] = maskParams(v);
+      else out[k] = v;
+    }
+    return out;
   }
 
   function init() {
@@ -159,9 +212,15 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
     function addProposal(data) {
+      const method = String(data.api.method).toUpperCase();
+      const paramsJson = method === "DELETE" ? "" : JSON.stringify(maskParams(data.params), null, 2);
       const card = el(`
         <div class="ops-assistant-proposal">
           <div class="desc">${escapeHtml(data.description)}</div>
+          <details class="call">
+            <summary><code>${escapeHtml(method)} ${escapeHtml(data.api.path)}</code></summary>
+            <pre>${escapeHtml(paramsJson || "(kein Inhalt)")}</pre>
+          </details>
           <div class="actions">
             <button type="button" class="btn btn-ghost cancel-btn">Verwerfen</button>
             <button type="button" class="btn btn-primary confirm-btn">Ausführen</button>
@@ -228,6 +287,16 @@
         }
         const data = await res.json().catch(() => ({}));
         if (data.understood && data.api) {
+          if (!isAllowedCall(data.api)) {
+            // Bewusst nicht als Karte: für einen Aufruf, den diese Seite nicht kennt, darf es gar
+            // keinen Bestätigen-Knopf geben. Der Aufruf wird im Klartext genannt, damit ein
+            // Fehlverhalten sichtbar und meldbar ist statt still zu verschwinden.
+            addBotMessage(
+              "Abgelehnt: Der Assistent hat eine Aktion vorgeschlagen, die diese Seite nicht erlaubt (" +
+                String(data.api.method).toUpperCase() + " " + String(data.api.path) + "). Es wurde nichts ausgeführt."
+            );
+            return;
+          }
           history.push({ role: "assistant", content: data.description });
           addProposal(data);
         } else if (data.understood && data.source === "know") {

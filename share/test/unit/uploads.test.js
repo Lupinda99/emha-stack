@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const archiver = require("archiver");
 const {
+  extOf,
   isBlockedExtension,
   sniffDangerousBuffer,
   sniffDangerousFile,
@@ -25,6 +26,52 @@ test("isBlockedExtension matches the stack's example list (.exe/.js/.vbs) case-i
   assert.ok(isBlockedExtension("run.PS1"));
   assert.ok(!isBlockedExtension("rechnung.pdf"));
   assert.ok(!isBlockedExtension("no-extension"));
+});
+
+test("isBlockedExtension is not fooled by a trailing dot, trailing space or bidi override", () => {
+  // Windows drops trailing dots/spaces when saving, so these all land on disk as executables.
+  assert.ok(isBlockedExtension("x.exe."));
+  assert.ok(isBlockedExtension("x.hta. "));
+  assert.ok(isBlockedExtension("x.ps1"));
+  assert.ok(isBlockedExtension("x.exe..  ."));
+  assert.ok(isBlockedExtension("x.exe‮"));
+  assert.ok(isBlockedExtension("x.exe:harmlos.pdf")); // Windows alternate data stream
+  assert.ok(!isBlockedExtension("rechnung.pdf."));
+});
+
+test("extOf normalizes before reading the extension", () => {
+  assert.equal(extOf("x.zip."), "zip"); // sonst entfaellt die ZIP-Inhaltspruefung
+  assert.equal(extOf("x.EXE. "), "exe");
+  assert.equal(extOf("/tmp/../x.hta."), "hta");
+  assert.equal(extOf("ohne-endung."), "");
+});
+
+test("sanitizeFilename strips trailing dots/spaces, invisible marks and stream separators", () => {
+  assert.equal(sanitizeFilename("evil.hta."), "evil.hta");
+  assert.equal(sanitizeFilename("evil.exe. "), "evil.exe");
+  assert.equal(sanitizeFilename("re‮cht.pdf"), "recht.pdf");
+  assert.equal(sanitizeFilename("evil.exe:harmlos.pdf"), "evil.exe_harmlos.pdf");
+  assert.equal(sanitizeFilename("..."), "Datei");
+});
+
+test("rejectReason blocks a trailing-dot executable and still checks a trailing-dot zip", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "share-reject-dot-"));
+  const harmless = path.join(dir, "x");
+  fs.writeFileSync(harmless, "%PDF-1.4\n");
+  assert.ok(rejectReason(harmless, "evil.hta."));
+  assert.ok(rejectReason(harmless, "evil.exe. "));
+
+  const zipPath = path.join(dir, "with-exe.zip");
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(zipPath);
+    const archive = archiver("zip");
+    out.on("close", resolve);
+    archive.on("error", reject);
+    archive.pipe(out);
+    archive.append("data", { name: "hidden.exe" });
+    archive.finalize();
+  });
+  assert.ok(rejectReason(zipPath, "bundle.zip."));
 });
 
 test("sniffDangerousBuffer recognizes PE, ELF and shebang headers", () => {

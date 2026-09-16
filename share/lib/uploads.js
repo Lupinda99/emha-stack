@@ -14,8 +14,31 @@ const BLOCKED_EXTENSIONS = new Set([
   "hta", "jar", "gadget", "application", "lnk", "inf", "reg", "scf", "sct", "shs", "pif", "apk", "sh",
 ]);
 
+// Invisible formatting characters (bidi overrides, zero-width marks, BOM). U+202E in particular
+// lets "annexe<RLO>fdp.exe" render as "annexe exe.pdf" while the real extension stays .exe, so
+// they are removed before anything looks at the name.
+const INVISIBLE_CHARS = /[​-‏‪-‮⁦-⁩﻿]/g;
+
+// Shared normalization: last path segment only (defends against ../ traversal whichever separator
+// style the client sends), no control/invisible characters, no leading dots, and — the important
+// part — no TRAILING dots or whitespace. Windows silently drops those when saving, so "evil.hta."
+// arrives here with extension "" but lands on disk as evil.hta.
+function normalizeFilename(name) {
+  return (String(name || "").split(/[\\/]+/).pop() || "")
+    .replace(/[\x00-\x1f\x7f]/g, "")
+    .replace(INVISIBLE_CHARS, "")
+    .replace(/^[\s.]+/, "")
+    .slice(0, 255)
+    .replace(/[\s.]+$/, "");
+}
+
 function extOf(filename) {
-  const m = /\.([^.]+)$/.exec(filename || "");
+  // Windows alternate data streams: saving "evil.exe:harmlos.pdf" creates evil.exe and writes the
+  // payload into a stream, so only the part before the first ":" decides the extension. The
+  // display name keeps the colon (replaced, see sanitizeFilename) — cutting it there would mangle
+  // legitimate names like "Meeting: Notizen.pdf".
+  const base = normalizeFilename(filename).split(":")[0].replace(/[\s.]+$/, "");
+  const m = /\.([^.]+)$/.exec(base);
   return m ? m[1].toLowerCase() : "";
 }
 
@@ -44,16 +67,11 @@ function sniffDangerousFile(filePath) {
   }
 }
 
-// Keeps only the final path segment (defends against ../ traversal regardless of which
-// separator style the client sends), then strips control characters and leading dots.
+// The stored/displayed name. Same normalization the extension check uses, so name and check can
+// never disagree; ":" is not a valid Windows name character and would otherwise open a stream, so
+// it is replaced rather than kept.
 function sanitizeFilename(name) {
-  const parts = String(name || "").split(/[\\/]+/);
-  const base = (parts[parts.length - 1] || "")
-    .replace(/[\x00-\x1f\x7f]/g, "")
-    .trim()
-    .replace(/^\.+/, "")
-    .slice(0, 255);
-  return base || "Datei";
+  return normalizeFilename(name).replace(/:/g, "_") || "Datei";
 }
 
 // Minimal ZIP central-directory reader: lists entry filenames without decompressing anything, so

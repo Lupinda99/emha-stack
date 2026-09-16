@@ -15,6 +15,22 @@ const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 
 const app = express();
+
+// Express 4 faengt eine abgelehnte Zusage aus einem async-Handler nicht: die Anfrage haengt dann
+// stillschweigend, statt sauber zu scheitern. Einmal hier, vor jeder Routenregistrierung, werden
+// die Routenmethoden umhuellt, damit jede Ablehnung bei der Fehler-Middleware unten landet.
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
+
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Bereitschaft getrennt von Lebendigkeit (Masterplan Kap. 158): ohne Datenbank kein Verkehr.
 app.get("/readyz", async (req, res) => {
@@ -53,6 +69,21 @@ app.use("/app", express.static(path.join(__dirname, "public"), { maxAge: "5m" })
 // Short-code redirect + carrier delivery catch-alls (/:code) MUST be last so they never shadow
 // /app, /api or the static assets above.
 publicRoutes.mountCatchAll(app);
+
+// Zentrale Fehler-Middleware (vierstellige Signatur, zuletzt registriert, wie Express es verlangt).
+// Gibt niemals err.message nach aussen: was hier ankommt, hat keine Route in eine eigene klare
+// Meldung uebersetzt, enthaelt also Interna (Stack, SQL-Fragmente, Pfade). Oeffentliche Traeger
+// sind ueber diese Routen erreichbar — dort darf nichts durchsickern.
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage.";
+  if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+    return res.status(status).json({ error: message });
+  }
+  res.status(status).type("text/plain").send(message);
+});
 
 process.on("unhandledRejection", (err) => console.error("Unhandled rejection (request failed, service kept running):", err));
 

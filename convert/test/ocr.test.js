@@ -73,3 +73,29 @@ test("ocrPdf enforces the max-pages limit", async (t) => {
   const pdf = await imagesToPdf(pages);
   await assert.rejects(() => ocr.ocrPdf(pdf, ["eng"], "text"), new RegExp(`${ocr.MAX_OCR_PAGES} Seiten`));
 });
+
+test("pdfPageCount liest die Seitenzahl, ohne zu rastern (skipped without pdfinfo)", async (t) => {
+  if (!hasBinary("pdfinfo")) {
+    t.skip("pdfinfo not available in this environment (present in the Docker image)");
+    return;
+  }
+  const png = await sharp({ create: { width: 50, height: 50, channels: 3, background: "white" } }).png().toBuffer();
+  const pdf = await imagesToPdf(new Array(3).fill(png));
+  const dir = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "ocr-pages-"));
+  const p = path.join(dir, "in.pdf");
+  await require("node:fs/promises").writeFile(p, pdf);
+  assert.equal(await ocr.pdfPageCount(p), 3);
+});
+
+test("ocrPdf lehnt ein zu grosses PDF ab, bevor es gerastert wird (skipped without pdfinfo)", async (t) => {
+  if (!hasBinary("pdfinfo")) {
+    t.skip("pdfinfo not available in this environment (present in the Docker image)");
+    return;
+  }
+  const png = await sharp({ create: { width: 50, height: 50, channels: 3, background: "white" } }).png().toBuffer();
+  const pdf = await imagesToPdf(new Array(ocr.MAX_OCR_PAGES + 1).fill(png));
+  const started = Date.now();
+  await assert.rejects(() => ocr.ocrPdf(pdf, ["eng"], "text"), new RegExp(`${ocr.MAX_OCR_PAGES} Seiten`));
+  // Die Ablehnung kommt aus pdfinfo, nicht aus einem kompletten pdftoppm-Lauf — deshalb schnell.
+  assert.ok(Date.now() - started < 15000, "Ablehnung dauerte zu lange, es wurde offenbar doch gerastert");
+});

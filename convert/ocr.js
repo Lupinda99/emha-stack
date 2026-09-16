@@ -47,16 +47,36 @@ async function ocrImage(buf, ext, langs, outputType) {
   }
 }
 
+// Liest nur den Seitenbaum (Poppler, im Image vorhanden), rastert nichts. Gibt null zurueck, wenn
+// pdfinfo keine Seitenzahl liefert (kaputtes oder verschluesseltes PDF) — dann greift die
+// nachgelagerte Pruefung.
+async function pdfPageCount(inPath) {
+  const { stdout } = await runProcess("pdfinfo", [inPath], { timeoutMs: 15000 });
+  const m = /^Pages:\s+(\d+)\s*$/m.exec(stdout);
+  return m ? Number(m[1]) : null;
+}
+
 async function ocrPdf(buf, langs, outputType) {
   const dir = tmpSubdir();
   const inPath = path.join(dir, "in.pdf");
   await fsp.writeFile(inPath, buf);
   try {
-    await runProcess("pdftoppm", ["-png", "-r", "200", inPath, path.join(dir, "page")], { timeoutMs: 180000 });
+    // Die Seitengrenze griff bisher zu spaet: pdftoppm rasterte erst das komplette PDF (bis zu
+    // 180 s Rechenzeit und entsprechend viele PNGs auf der Platte) und erst danach wurde gezaehlt
+    // und abgelehnt — die Grenze kostete also genau das, was sie verhindern soll. pdfinfo klaert
+    // das vorher fuer einen Bruchteil davon.
+    const declaredPages = await pdfPageCount(inPath).catch(() => null);
+    if (declaredPages !== null && declaredPages > MAX_OCR_PAGES) {
+      throw userErr(`PDF hat ${declaredPages} Seiten — OCR ist auf ${MAX_OCR_PAGES} Seiten pro Lauf begrenzt.`);
+    }
+    // Zusaetzlich deckelt "-l" pdftoppm selbst, falls pdfinfo nichts liefern konnte. Bewusst
+    // MAX+1: so entsteht eine Seite mehr als erlaubt, die Ablehnung unten greift also weiterhin,
+    // statt ein zu grosses PDF still auf die ersten MAX Seiten zu kuerzen.
+    await runProcess("pdftoppm", ["-png", "-r", "200", "-l", String(MAX_OCR_PAGES + 1), inPath, path.join(dir, "page")], { timeoutMs: 180000 });
     const pages = (await fsp.readdir(dir)).filter((f) => f.startsWith("page") && f.endsWith(".png")).sort();
     if (pages.length === 0) throw userErr("Keine Seiten gefunden — ist die Datei wirklich ein PDF?");
     if (pages.length > MAX_OCR_PAGES) {
-      throw userErr(`PDF hat ${pages.length} Seiten — OCR ist auf ${MAX_OCR_PAGES} Seiten pro Lauf begrenzt.`);
+      throw userErr(`PDF hat mehr als ${MAX_OCR_PAGES} Seiten — OCR ist auf ${MAX_OCR_PAGES} Seiten pro Lauf begrenzt.`);
     }
 
     if (outputType === "text") {
@@ -80,4 +100,4 @@ async function ocrPdf(buf, langs, outputType) {
   }
 }
 
-module.exports = { ocrImage, ocrPdf, MAX_OCR_PAGES, ALLOWED_LANGS };
+module.exports = { ocrImage, ocrPdf, pdfPageCount, MAX_OCR_PAGES, ALLOWED_LANGS };

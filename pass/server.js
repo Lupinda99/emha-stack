@@ -17,9 +17,16 @@ const path = require("path");
 const { getDb } = require("./lib/db");
 const secrets = require("./lib/secrets");
 const { rateLimiter } = require("./lib/ratelimit");
+const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 
 const app = express();
 const db = getDb();
+
+// Siehe lib/route-safety.js: leitet eine abgelehnte Zusage aus einem async-Handler an die
+// Fehler-Middleware am Dateiende weiter, statt die Anfrage haengen zu lassen. Synchrone Handler
+// — also auch /s/:id/reveal mit dem unterbrechungsfreien Lese-und-Loesch-Block von
+// secrets.reveal() — bleiben unveraendert synchron.
+wrapRouteMethods(app);
 
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
@@ -193,6 +200,17 @@ app.post("/s/:id/reveal", publicLimiter, (req, res) => {
     return res.status(result.reason === "wrong_passphrase" ? 401 : 410).json({ error: result.reason });
   }
   res.json({ ciphertext: result.ciphertext, iv: result.iv });
+});
+
+// Zentrale Fehler-Middleware, als letztes registriert. Gibt nie etwas aus dem Fehlerobjekt
+// heraus — hier besonders wichtig: nichts darf auf ein Geheimnis, seine Existenz oder die Zahl
+// der Fehlversuche schliessen lassen (siehe lib/route-safety.js).
+app.use(errorHandler);
+
+// Letztes Netz fuer eine Ablehnung ausserhalb jeder Anfrage (Aufraeumjob, verirrte Zusage).
+// Unter Node >= 15 beendet eine unbehandelte Ablehnung sonst den Prozess.
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (outside any request, service kept running):", err);
 });
 
 // Same TTL-sweep pattern as share/server.js — periodic cleanup rather than deleting only at

@@ -13,6 +13,7 @@ const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
 const { createRateLimiter } = require("./lib/rate-limit");
+const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
 const reportPdf = require("./lib/report-pdf");
@@ -21,6 +22,11 @@ const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 
 const app = express();
+
+// Siehe lib/route-safety.js: leitet eine abgelehnte Zusage aus einem async-Handler an die
+// Fehler-Middleware am Dateiende weiter, statt die Anfrage haengen zu lassen. Muss vor der
+// ersten Routenregistrierung stehen.
+wrapRouteMethods(app);
 
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
@@ -1710,6 +1716,10 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
+
+// Zentrale Fehler-Middleware, als letztes registriert (siehe lib/route-safety.js): antwortet mit
+// 500 statt die Anfrage haengen zu lassen, und gibt dabei nie err.message nach aussen.
+app.use(errorHandler);
 
 // Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
 // catch a rejected promise inside an async route handler, so one bad query would otherwise take

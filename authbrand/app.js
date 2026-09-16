@@ -15,12 +15,23 @@ function escapeHtml(str) {
 // The identification stage's query string carries the OAuth `redirect_uri` of the app that
 // triggered this login (set by Authentik's forward_auth redirect chain) — its hostname is the
 // actual app being logged into, not always emha.app itself (e.g. know.emha.app, doku.emha.app).
+//
+// The value is attacker-controlled: anyone can hand out a link to the real, TLS-valid
+// auth.emha.app carrying any redirect_uri they like. Shown unchecked, that turns our own login
+// screen into a convincing "Bei <fremde-marke.example> anmelden" phishing page. It is therefore
+// only displayed when it is one of ours — emha.app itself or any subdomain, which keeps the
+// staging hosts (*.staging.emha.app) working — and otherwise falls back to the neutral default.
+// URL.hostname is already lowercased and punycoded, so a homograph host arrives as xn--… and
+// simply fails the check.
+function isOwnHost(host) {
+  return host === "emha.app" || host.endsWith(".emha.app");
+}
 function getTargetHost() {
   try {
     const redirectUri = new URLSearchParams(location.search).get("redirect_uri");
     if (redirectUri) {
       const host = new URL(redirectUri).hostname;
-      if (host) return host;
+      if (host && isOwnHost(host)) return host;
     }
   } catch (e) {
     /* fall through to default below */

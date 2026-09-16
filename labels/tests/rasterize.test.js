@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("child_process");
 const PDFDocument = require("pdfkit");
-const { rasterizePdfToPngs } = require("../lib/rasterize");
+const { rasterizePdfToPngs, GS_TIMEOUT_MS } = require("../lib/rasterize");
 
 // Ghostscript is an apk system package installed in the real Docker image, not an npm
 // dependency — a plain `node:20-alpine` dev/test container won't have it. Skip gracefully rather
@@ -55,4 +55,18 @@ itif("a higher DPI produces a larger PNG file", async () => {
   const [low] = await rasterizePdfToPngs(pdfBuffer, 72);
   const [high] = await rasterizePdfToPngs(pdfBuffer, 300);
   assert.ok(high.length > low.length);
+});
+
+itif("bricht Ghostscript beim Zeitlimit ab statt ewig zu warten", async () => {
+  const doc = new PDFDocument({ size: [100, 50], margin: 0 });
+  doc.text("Test", 10, 10);
+  const pdfBuffer = await docToBuffer(doc);
+  // 1 ms ist kürzer als jeder Prozessstart — der Lauf muss abgebrochen werden und mit einer
+  // klaren Meldung scheitern, nicht hängen bleiben.
+  await assert.rejects(() => rasterizePdfToPngs(pdfBuffer, 300, { timeoutMs: 1 }), /Zeitlimit/);
+});
+
+test("das voreingestellte Zeitlimit ist gesetzt und großzügig", () => {
+  assert.equal(typeof GS_TIMEOUT_MS, "number");
+  assert.ok(GS_TIMEOUT_MS >= 10000, "unter 10s wäre für ein echtes Etikettenblatt zu knapp");
 });

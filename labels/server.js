@@ -36,6 +36,23 @@ const templateStore = createTemplateStore(process.env.TEMPLATES_FILE || "/data/t
 
 const app = express();
 
+// Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
+// request just hangs forever with no response ever sent, and the process-wide unhandledRejection net
+// below only keeps the *process* alive, it does nothing for the *request*. Wrapping the route
+// methods here, once and before any route is registered, forwards every async rejection to the
+// central error middleware at the bottom of this file instead (same pattern as doku).
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
+
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
@@ -397,6 +414,21 @@ app.post("/api/labels/templates/import", (req, res) => {
 
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Central error handler (4-arg signature, registered last as Express requires). It never returns
+// err.message: anything arriving here is by definition an error no route turned into its own clear
+// message, so it carries internal detail (stack fragments, paths, library internals) that must not
+// reach a client.
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage.";
+  if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+    return res.status(status).json({ error: message });
+  }
+  res.status(status).type("text/plain").send(message);
 });
 
 // Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't

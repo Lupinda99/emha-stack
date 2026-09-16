@@ -28,6 +28,22 @@ const render = require("./lib/render");
 
 const app = express();
 
+// Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
+// request just hangs forever with no response ever sent. Wrapping the route methods here, once and
+// before any route is registered below, forwards every async rejection to the central error
+// middleware at the bottom of this file instead (same pattern as doku).
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
+
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
@@ -549,7 +565,12 @@ app.post("/api/shares/:id/uploads", (req, res) => {
   res.status(201).json({ uploadId });
 });
 
+// Die drei Chunk-Routen pruefen zusaetzlich findOwnedShare: die uploadId allein sagt nur, dass die
+// Sitzung zu dieser Freigabe gehoert, nicht dass der Aufrufer die Freigabe besitzen darf. Ohne das
+// koennte ein angemeldeter Mitarbeiter mit Kenntnis einer fremden uploadId in eine fremde Freigabe
+// schreiben — dieselbe Eigentuemerpruefung wie bei allen anderen /api/shares/:id-Routen.
 app.put("/api/shares/:id/uploads/:uploadId", (req, res) => {
+  if (!findOwnedShare(req, res, { includeTrash: true })) return;
   const u = pendingUploads.get(req.params.uploadId);
   if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
   const offset = Number(req.header("X-Chunk-Offset")) || 0;
@@ -559,12 +580,14 @@ app.put("/api/shares/:id/uploads/:uploadId", (req, res) => {
 });
 
 app.get("/api/shares/:id/uploads/:uploadId", (req, res) => {
+  if (!findOwnedShare(req, res, { includeTrash: true })) return;
   const u = pendingUploads.get(req.params.uploadId);
   if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
   res.json({ receivedBytes: u.receivedBytes });
 });
 
 app.post("/api/shares/:id/uploads/:uploadId/complete", (req, res) => {
+  if (!findOwnedShare(req, res, { includeTrash: true })) return;
   const u = pendingUploads.get(req.params.uploadId);
   if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
   let file;
@@ -728,10 +751,14 @@ app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => 
   }
 });
 
+// Same publicly-servable gate as every other public route: a logo is share content too, and kept
+// being delivered after expiry, after the disable switch and after the password lockout while the
+// page itself was already 404. It stays reachable without the password grant on purpose — the
+// password form (line "Passwort noetig") shows the branding before anything is entered.
 function serveLogo(kindExpected) {
   return (req, res) => {
     const entry = shareByToken(store.loadIndex(), req.params.token);
-    if (!entry || entry.kind !== kindExpected || entry.deletedAt || !entry.brandingLogo) return res.status(404).end();
+    if (!entry || entry.kind !== kindExpected || !isPubliclyServable(entry) || !entry.brandingLogo) return res.status(404).end();
     const p = path.join(BRANDING_DIR, entry.brandingLogo);
     if (!fs.existsSync(p)) return res.status(404).end();
     res.set("Content-Type", entry.brandingLogoMime || "image/png");
@@ -740,12 +767,13 @@ function serveLogo(kindExpected) {
     fs.createReadStream(p).pipe(res);
   };
 }
-app.get("/d/:token/logo", serveLogo("send"));
-app.get("/u/:token/logo", serveLogo("request"));
+// Was the only public route with no rate limit at all, although it hits the index and the disk.
+app.get("/d/:token/logo", rateLimit(publicGetLimiter), serveLogo("send"));
+app.get("/u/:token/logo", rateLimit(publicGetLimiter), serveLogo("request"));
 
 app.get("/d/:token/qr.png", rateLimit(publicGetLimiter), async (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
-  if (!entry || entry.kind !== "send" || entry.deletedAt) return res.status(404).end();
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).end();
   const url = `${req.protocol}://${req.get("host")}/d/${entry.token}`;
   res.set("Content-Type", "image/png");
   res.set("Cache-Control", "public, max-age=300");
@@ -926,5 +954,26 @@ setInterval(() => {
     console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${purgedStale} lange abgelaufene Freigabe(n) entfernt.`);
   }
 }, 10 * 60 * 1000);
+
+// Central error handler (4-arg signature, registered last as Express requires). It never returns
+// err.message: an error arriving here is by definition one no route turned into its own clear
+// message, so it carries internal detail (stack fragments, paths, library internals) that must not
+// reach a client — least of all on the publicly reachable /d and /u routes.
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungueltige Anfrage.";
+  const wantsJson = req.path.startsWith("/api/") || (req.get("accept") || "").includes("application/json");
+  if (wantsJson) return res.status(status).json({ error: message });
+  res.status(status).type("text/plain").send(message);
+});
+
+// Last-resort net for a rejection genuinely outside any request (background jobs, stray promises).
+// Node >= 15 terminates the process on an unhandled rejection; the cleanup interval above must not
+// be able to take the whole service down.
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (outside any request, service kept running):", err);
+});
 
 app.listen(3000, () => console.log("share listening on 3000"));

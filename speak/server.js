@@ -12,8 +12,26 @@ const holidaysMod = require("./holidays");
 const presetsMod = require("./presets");
 const pricingMod = require("./pricing");
 const { CATEGORIES, fillTemplate } = require("./templates-data");
+const { PIPER_VOICES, isPiperVoice } = require("./voices");
 
 const app = express();
+
+// Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
+// request just hangs forever with no response ever sent, and the process-wide unhandledRejection net
+// below only keeps the *process* alive, it does nothing for the *request*. Wrapping the route
+// methods here, once and before any route is registered, forwards every async rejection to the
+// central error middleware at the bottom of this file instead (same pattern as doku).
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
 
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
@@ -54,13 +72,6 @@ const LEGACY_JSON_PATH = path.join(LIBRARY_DIR, "library.json");
 const db = createDb(DB_PATH);
 migrateJsonLibrary(db, LEGACY_JSON_PATH);
 
-// Fully local fallback engine — every voice is an ONNX model baked into the image at build time
-// (see Dockerfile), so this path never makes a network call. Used when ElevenLabs isn't
-// configured/available, or when the user explicitly wants a no-cost/offline render.
-const PIPER_VOICES = {
-  "de_DE-thorsten-high": { label: "Thorsten (männlich)", lang: "de", langLabel: "Deutsch" },
-  "de_DE-kerstin-low": { label: "Kerstin (weiblich)", lang: "de", langLabel: "Deutsch" },
-};
 
 // Azure Neural TTS — the default engine. Purpose-built for telephony/IVR, very natural German
 // voices, generous free tier (500k characters/month on the F0 Speech resource tier as of this
@@ -349,7 +360,7 @@ function validateSpeakInput(body, preset) {
   if (!text) return "Text fehlt";
   if (text.length > 2000) return "Text zu lang (max. 2000 Zeichen)";
   const engine = resolveEngine(body);
-  if (engine === "piper" && !PIPER_VOICES[body.voice]) return "Ungültige Stimme";
+  if (engine === "piper" && !isPiperVoice(body.voice)) return "Ungültige Stimme";
   if ((engine === "azure" || engine === "elevenlabs") && !String(body.voice || "").trim()) return "Ungültige Stimme";
   if (body.bitDepth !== undefined && !["8", "16"].includes(String(body.bitDepth))) return "Ungültige Bit-Tiefe";
   return null;
@@ -447,7 +458,7 @@ app.post("/api/holiday-sets", async (req, res) => {
   const engine = resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
   const voice = req.body.voice;
-  if (engine === "piper" && !PIPER_VOICES[voice]) return res.status(400).json({ error: "Ungültige Stimme" });
+  if (engine === "piper" && !isPiperVoice(voice)) return res.status(400).json({ error: "Ungültige Stimme" });
   if ((engine === "azure" || engine === "elevenlabs") && !String(voice || "").trim()) {
     return res.status(400).json({ error: "Ungültige Stimme" });
   }
@@ -664,6 +675,28 @@ app.delete("/api/library/:id", (req, res) => {
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Central error handler (4-arg signature, registered last as Express requires). It never returns
+// err.message: anything arriving here is by definition an error no route turned into its own clear
+// message, so it carries internal detail (stack fragments, paths, library internals) that must not
+// reach a client.
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage.";
+  if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+    return res.status(status).json({ error: message });
+  }
+  res.status(status).type("text/plain").send(message);
+});
+
+// Safety net: under Node >= 15 an unhandled rejection terminates the process outright. The error
+// middleware above covers the request path; this only catches a rejection genuinely outside any
+// request (a background job, a stray promise).
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (outside any request, service kept running):", err);
 });
 
 const PORT = process.env.PORT || 3000;

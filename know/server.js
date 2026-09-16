@@ -15,8 +15,25 @@ const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
+const rateLimit = require("./lib/rateLimit");
 
 const app = express();
+
+// Express 4 fängt eine abgelehnte Zusage aus einem async-Handler nicht: die Anfrage hängt dann
+// stillschweigend, statt sauber mit 500 zu scheitern. Einmal hier, vor jeder Routenregistrierung,
+// werden die Routenmethoden umhüllt, damit jede Ablehnung bei der Fehler-Middleware am Dateiende
+// landet (gleiche Bauart wie in doku).
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
 
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
@@ -203,7 +220,8 @@ app.get("/api/tags", async (req, res) => {
 });
 
 // AI-structure a freeform problem/solution description, plus duplicate check.
-app.post("/api/structure", async (req, res) => {
+// Gleiche Begrenzung wie der Assistent: derselbe kostenpflichtige Modellaufruf, dieselbe Gefahr.
+app.post("/api/structure", rateLimit.perUser(15, "structure", currentUser), async (req, res) => {
   const { text, template } = req.body;
   const tpl = getTemplate(template);
   if (!text || typeof text !== "string") return res.status(400).json({ error: "text fehlt" });
@@ -278,7 +296,11 @@ const MAX_HISTORY_TURNS = 20;
 const MAX_HISTORY_CHARS = 20000;
 const LINKED_CONTEXT_LIMIT = 10;
 
-app.post("/api/assistant", async (req, res) => {
+// 15 Anfragen je Minute und Nutzer — dieselbe Grenze, die doku für seinen Assistenten fährt. Die
+// Längengrenzen oben deckeln eine einzelne Anfrage, nicht ihre Zahl: ohne Zähler kann ein
+// angemeldeter Nutzer (oder ein Skript in einer Schleife) das Modellbudget beliebig schnell
+// verbrauchen. 15/min liegt weit über jedem echten Chatverlauf.
+app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   const { question, customer } = req.body;
   let { history } = req.body;
   if (!question || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
@@ -910,12 +932,20 @@ app.delete("/api/attachments/:id", async (req, res) => {
 });
 
 // --- Read-only-Freigabelinks ("an Kunden schicken, ohne SSO-Login") ---
+// Erstellen ist auf Ersteller oder Admin beschränkt, aus demselben Grund wie das Löschen weiter
+// oben: Pin/Verify/Bearbeiten sind absichtlich für alle offen (gemeinsames Pflegen der KB), aber
+// ein Freigabelink macht einen Eintrag dauerhaft ohne Anmeldung lesbar — und Einträge mit
+// visibility='kunde' gehören einem bestimmten Kunden. Das ist eine Veröffentlichung fremder
+// Inhalte, keine Pflege. Widerrufen bleibt für alle offen: das nimmt nur Zugriff weg.
 app.post("/api/entries/:id/share", async (req, res) => {
   const valid = validateExpiresInDays(req.body.expires_in_days);
   if (valid.error) return res.status(400).json({ error: valid.error });
   try {
-    const entry = await pool.query(`SELECT id FROM entries WHERE id = $1`, [req.params.id]);
+    const entry = await pool.query(`SELECT id, created_by FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    if (!isAdminReq(req) && entry.rows[0].created_by !== currentUser(req)) {
+      return res.status(403).json({ error: "Nur der Ersteller oder Admins können einen Freigabelink erstellen." });
+    }
     const token = generateToken();
     const expiresAt = valid.days ? new Date(Date.now() + valid.days * 24 * 60 * 60 * 1000) : null;
     const result = await pool.query(
@@ -1506,7 +1536,10 @@ async function bulkStructureEntries(text) {
   return Array.isArray(parsed.entries) ? parsed.entries : [];
 }
 
-app.post("/api/import", importUpload.single("file"), async (req, res) => {
+// Enger gefasst (10/min): ein Import schickt ein ganzes Dokument an das Modell und lässt bis zu
+// 8000 Token erzeugen — der mit Abstand teuerste Aufruf in dieser Anwendung. Von Hand importiert
+// niemand zehn Dateien in einer Minute.
+app.post("/api/import", rateLimit.perUser(10, "import", currentUser), importUpload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "keine Datei" });
   const ext = path.extname(req.file.originalname).toLowerCase();
   try {
@@ -1578,6 +1611,21 @@ app.post("/api/import/commit", async (req, res) => {
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Zentrale Fehler-Middleware (vierstellige Signatur, zuletzt registriert, wie Express es verlangt).
+// Fängt alles auf, was die Umhüllung oben weiterreicht, und antwortet sauber mit 500, statt die
+// Anfrage hängen zu lassen. Gibt niemals err.message nach aussen: was hier ankommt, hat keine
+// Route in eine eigene klare Meldung übersetzt, enthält also Interna (Stack, SQL-Fragmente).
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage.";
+  if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+    return res.status(status).json({ error: message });
+  }
+  res.status(status).type("text/plain").send(message);
 });
 
 // Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
