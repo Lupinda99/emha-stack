@@ -322,13 +322,21 @@ function render() {
   });
 }
 
+// wireTablist only adds keyboard/focus behavior — it deliberately never touches aria-selected or
+// the active class itself (see shared/tablist.js), on the assumption that the caller's onActivate
+// re-renders the tablist markup too. Replacing only the panel below it (as an earlier version of
+// this code did) left the tab buttons permanently showing "send" as selected even after switching
+// to "request": found live in the browser, aria-selected and the roving tabindex both stayed
+// wrong. Fixed by re-rendering the tablist's own outerHTML on every activation and re-wiring it.
 function wireCreateTabs() {
   const tablist = view.querySelector('[aria-label="Art der Freigabe"]');
   wireTablist(tablist, (tab) => {
     createKind = tab.dataset.kind;
+    tablist.outerHTML = createTabsHtml();
     document.getElementById("create-panel").outerHTML = renderCreatePanel();
     wirePasswordFields(view);
     wireCreateForm();
+    wireCreateTabs();
     document.getElementById(tab.id)?.focus();
   });
 }
@@ -336,8 +344,11 @@ function wireFilterTabs() {
   const tablist = view.querySelector('[aria-label="Freigaben filtern"]');
   wireTablist(tablist, (tab) => {
     filters.status = tab.dataset.status;
+    tablist.outerHTML = tabsHtml();
     document.getElementById("share-list").innerHTML = `<div class="loading-state" role="status" aria-busy="true"><div class="skeleton-line" style="width:40%"></div></div>`;
+    wireFilterTabs();
     loadShares();
+    document.getElementById(tab.id)?.focus();
   });
 }
 
