@@ -20,6 +20,13 @@ for app in doku know go profile; do
     || $PG -d postgres -c "CREATE ROLE $app LOGIN PASSWORD '$pass'"
   $PG -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname = '$app'" | grep -q 1 \
     || $PG -d postgres -c "CREATE DATABASE $app OWNER $app"
+  # Erweiterungen wie in der Produktion (z.B. pg_trgm fuer know) — nur der Superuser darf das,
+  # deshalb hier und nicht in den Apps.
+  PROD_PASS="$(grep '^PG_PASS=' $PROD/.env | cut -d= -f2-)"
+  for ext in $(docker exec -e PGPASSWORD="$PROD_PASS" stack-postgresql-1 psql -U authentik -d "$app" -Atc "SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'"); do
+    $PG -d "$app" -c "CREATE EXTENSION IF NOT EXISTS \"$ext\"" >/dev/null
+    echo "  $app: Erweiterung $ext"
+  done
   echo "  $app ok"
 done
 
