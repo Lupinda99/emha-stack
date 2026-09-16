@@ -1,0 +1,68 @@
+// The original fixed, code-defined check of this stack's own services — never derived from user
+// input, so it needs none of lib/ssrf.js's guard (see server.js's original header comment, kept
+// below). Now just one more "kind" of monitor feeding the same monitors/checks_raw tables, but
+// the list of which services exist is still hardcoded here, not editable via the UI.
+const INTERNAL_SERVICES = [
+  { name: "dashboard", label: "dashboard", url: "http://dashboard:80/" },
+  { name: "authbrand", label: "auth (Login-UI)", url: "http://authbrand:80/" },
+  { name: "shared", label: "shared (Design-Tokens)", url: "http://shared:80/tokens.css" },
+  { name: "know", label: "know", url: "http://know:3000/readyz" },
+  { name: "doku", label: "doku", url: "http://doku:3000/readyz" },
+  { name: "convert", label: "convert", url: "http://convert:3000/healthz" },
+  { name: "lookup", label: "lookup", url: "http://lookup:3000/healthz" },
+  { name: "speak", label: "speak", url: "http://speak:3000/healthz" },
+  { name: "pass", label: "pass", url: "http://pass:80/" },
+  { name: "share", label: "share", url: "http://share:3000/healthz" },
+  { name: "go", label: "go", url: "http://go:3000/readyz" },
+  { name: "profile", label: "profile", url: "http://profile:3000/readyz" },
+];
+
+async function checkOne(svc) {
+  const start = Date.now();
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const r = await fetch(svc.url, { signal: controller.signal });
+    clearTimeout(timeout);
+    return { up: r.status >= 200 && r.status < 400, latencyMs: Date.now() - start, detail: `HTTP ${r.status} · ${Date.now() - start} ms`, meta: { statusCode: r.status } };
+  } catch (err) {
+    return { up: false, latencyMs: Date.now() - start, detail: err.name === "AbortError" ? "Zeitüberschreitung" : "nicht erreichbar", meta: null };
+  }
+}
+
+// doku's command queue (Masterplan Kap. 158) as its own tile — "gestört" once a command has sat
+// queued for more than ten minutes (either the agent isn't picking it up, or doku itself is down).
+async function checkRmmQueue() {
+  const secret = process.env.DOKU_INTERNAL_SECRET || "";
+  if (!secret) return { up: false, latencyMs: null, detail: "kein Zugang konfiguriert", meta: null };
+  const start = Date.now();
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    const r = await fetch("http://doku:3000/metrics", { signal: controller.signal, headers: { "X-Internal-Auth": secret } });
+    clearTimeout(timeout);
+    const text = await r.text();
+    const num = (n) => Number((text.match(new RegExp(`^${n} (\\d+)`, "m")) || [])[1] || 0);
+    const queued = num("commands_queued");
+    const oldest = num("commands_oldest_queued_seconds");
+    return {
+      up: r.ok && oldest < 600,
+      latencyMs: Date.now() - start,
+      detail: queued === 0 ? "leer" : `${queued} wartend, ältester seit ${Math.round(oldest / 60)} min`,
+      meta: { queued, oldest },
+    };
+  } catch (err) {
+    return { up: false, latencyMs: Date.now() - start, detail: err.name === "AbortError" ? "Zeitüberschreitung" : "nicht erreichbar", meta: null };
+  }
+}
+
+const INTERNAL_NAMES = [...INTERNAL_SERVICES.map((s) => s.name), "rmm-queue"];
+
+async function runInternalCheck(name) {
+  if (name === "rmm-queue") return checkRmmQueue();
+  const svc = INTERNAL_SERVICES.find((s) => s.name === name);
+  if (!svc) return { up: false, latencyMs: null, detail: "Unbekannter interner Dienst", meta: null };
+  return checkOne(svc);
+}
+
+module.exports = { INTERNAL_SERVICES, INTERNAL_NAMES, runInternalCheck };

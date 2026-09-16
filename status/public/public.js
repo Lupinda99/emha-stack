@@ -1,0 +1,60 @@
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML;
+}
+
+const STATE_LABELS = { up: "Betriebsbereit", down: "Gestört", flapping: "Instabil", unknown: "Unbekannt" };
+const STATE_BADGE = { up: "badge-ok", down: "badge-danger", flapping: "badge-warn", unknown: "" };
+
+function barColor(percent) {
+  if (percent == null) return "var(--border)";
+  if (percent >= 99.5) return "var(--ok)";
+  if (percent >= 95) return "var(--warn)";
+  return "var(--danger)";
+}
+
+function dailyBarHtml(bars) {
+  return `<div class="uptime-bar" role="img" aria-label="Verfügbarkeit der letzten ${bars.length} Tage">
+    ${bars.map((b) => `<span class="uptime-bar-seg" style="background:${barColor(b.percent)}" title="${new Date(b.dayStart).toLocaleDateString("de-DE")}: ${b.percent == null ? "keine Daten" : b.percent.toFixed(1) + "%"}"></span>`).join("")}
+  </div>`;
+}
+
+async function init() {
+  const token = location.pathname.split("/").filter(Boolean).pop();
+  const main = document.getElementById("public-main");
+  try {
+    const res = await fetch(`/api/public/${token}`);
+    if (!res.ok) throw new Error(res.status === 404 ? "Diese Statusseite gibt es nicht (mehr)." : `Fehler (${res.status})`);
+    const data = await res.json();
+    document.title = data.title;
+    document.getElementById("page-title").textContent = data.title;
+
+    const maintenanceActive = data.maintenance.filter((m) => m.active);
+    main.innerHTML = `
+      ${data.incidents.length > 0 ? `<div class="callout callout-danger" style="margin-bottom:var(--space-4);"><strong>Aktuelle Störung${data.incidents.length > 1 ? "en" : ""}</strong>${data.incidents.map((i) => `<div>${escapeHtml(i.title)}</div>`).join("")}</div>` : ""}
+      ${maintenanceActive.length > 0 ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);"><strong>Geplante Wartung läuft</strong>${maintenanceActive.map((m) => `<div>${escapeHtml(m.title)}</div>`).join("")}</div>` : ""}
+      ${
+        data.monitors.length === 0
+          ? `<div class="empty-state"><h2>Keine Dienste sichtbar</h2></div>`
+          : data.monitors
+              .map(
+                (m) => `<section class="card" style="margin-bottom:var(--space-3);">
+          <div class="toolbar">
+            <strong>${escapeHtml(m.name)}</strong>
+            <span class="badge ${STATE_BADGE[m.state] || ""}">${STATE_LABELS[m.state] || m.state}</span>
+            <span class="spacer"></span>
+            <span class="muted">${m.availability.d90 != null ? m.availability.d90.toFixed(2) + "% (90 Tage)" : ""}</span>
+          </div>
+          ${dailyBarHtml(m.dailyBars)}
+        </section>`
+              )
+              .join("")
+      }
+    `;
+  } catch (err) {
+    main.innerHTML = `<div class="empty-state"><h2>Nicht verfügbar</h2><p>${escapeHtml(err.message)}</p></div>`;
+  }
+}
+
+init();

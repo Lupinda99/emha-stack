@@ -33,23 +33,23 @@
   </header>
 
   <main>
-    <section class="card">
-      <div class="status-header">
-        <h1>Dienst-Status</h1>
-        <span class="muted" id="last-checked"></span>
-      </div>
-      <ul id="status-grid" class="status-grid" aria-busy="true"><li class="muted status-loading-item">Prüfe...</li></ul>
-      <p id="status-change-announce" class="sr-only" role="status" aria-live="polite"></p>
-    </section>
-
-    <section class="card" style="margin-top: var(--space-5);">
-      <h2>Verfügbarkeit (7 Tage)</h2>
-      <p class="muted">Wird alle 5 Minuten im Hintergrund geprüft, unabhängig davon ob diese Seite offen ist.</p>
-      <div id="uptime-grid" role="status" aria-busy="true"><p class="muted">Lade...</p></div>
-    </section>
+    <div class="view-header">
+      <h1>Status &amp; Überwachung</h1>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Bereich">
+      <button type="button" role="tab" id="tab-overview" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="overview">Übersicht</button>
+      <button type="button" role="tab" id="tab-monitors" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="monitors">Monitore</button>
+      <button type="button" role="tab" id="tab-heartbeats" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="heartbeats">Heartbeats</button>
+      <button type="button" role="tab" id="tab-alerts" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="alerts">Alarme</button>
+      <button type="button" role="tab" id="tab-maintenance" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="maintenance">Wartung &amp; Störungen</button>
+      <button type="button" role="tab" id="tab-public" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="public">Kunden-Seiten</button>
+      <button type="button" role="tab" id="tab-reports" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="reports">Berichte</button>
+    </div>
+    <div id="view"></div>
   </main>
 
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
+  <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>
 </body>

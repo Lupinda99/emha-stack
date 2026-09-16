@@ -1,0 +1,160 @@
+// Drives the whole check loop: works out which monitors are due, runs them (bounded concurrency,
+// no N+1 — one batch of parallel checks per tick, not one query per monitor per tick), advances
+// each monitor's state machine, opens/closes incidents, fires alerts, and periodically compacts
+// history. A single setInterval tick; every step below is cheap enough that a stack of this size
+// (dozens, not thousands, of monitors) never needs a worker pool.
+const { runCheck } = require("./checkers");
+const { runInternalCheck } = require("./internal-checks");
+const { heartbeatFreshness } = require("./heartbeat");
+const { advance } = require("./state");
+const { isInMaintenance, loadActiveWindows } = require("./maintenance");
+const { compact } = require("./availability");
+const { sendToChannel } = require("./alerts");
+
+const TICK_MS = 20000;
+const MAX_CONCURRENT = 8;
+
+// Deterministic per-monitor jitter (0–10% of its interval, capped at 5s) so monitors sharing an
+// interval don't all fire in the same tick forever.
+function jitterMs(monitorId, intervalMs) {
+  const h = (monitorId * 2654435761) % 100000;
+  return Math.round((h / 100000) * Math.min(intervalMs * 0.1, 5000));
+}
+
+async function runWithConcurrency(items, limit, fn) {
+  const results = [];
+  let i = 0;
+  async function worker() {
+    while (i < items.length) {
+      const idx = i++;
+      results[idx] = await fn(items[idx]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+function loadState(db, monitorId) {
+  const row = db.prepare("SELECT state, consecutive_fail as consecutiveFail, consecutive_ok as consecutiveOk, flap_transitions as flapTransitions FROM monitor_state WHERE monitor_id = ?").get(monitorId);
+  if (!row) return { state: "unknown", consecutiveFail: 0, consecutiveOk: 0, flapTransitions: [] };
+  return { state: row.state, consecutiveFail: row.consecutiveFail, consecutiveOk: row.consecutiveOk, flapTransitions: JSON.parse(row.flapTransitions || "[]") };
+}
+
+async function dispatchAlerts(db, monitor, kind, detail, now) {
+  const rules = db.prepare("SELECT * FROM alert_rules WHERE monitor_id = ? OR monitor_id IS NULL").all(monitor.id);
+  if (rules.length === 0) return;
+  let customerName = null;
+  if (monitor.customer_id) {
+    const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(monitor.customer_id);
+    customerName = c ? c.name : null;
+  }
+  const event = { kind, monitorName: monitor.name, customerName, detail, ts: now };
+  const logInsert = db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, ?, ?, ?, ?, ?)");
+  for (const rule of rules) {
+    const channel = db.prepare("SELECT * FROM alert_channels WHERE id = ? AND active = 1").get(rule.channel_id);
+    if (!channel) continue;
+    try {
+      await sendToChannel(channel, event);
+      logInsert.run(monitor.id, channel.id, kind, now, 1, null);
+    } catch (err) {
+      logInsert.run(monitor.id, channel.id, kind, now, 0, String(err.message || err));
+    }
+  }
+}
+
+// Escalation/repeat reminders for incidents that are still open. Runs once per tick over all
+// currently-down/flapping monitors that have an escalate_after_minutes or repeat_minutes rule.
+async function runEscalations(db, now) {
+  const downMonitors = db.prepare("SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1").all();
+  for (const monitor of downMonitors) {
+    const rules = db.prepare("SELECT * FROM alert_rules WHERE (monitor_id = ? OR monitor_id IS NULL) AND (escalate_after_minutes IS NOT NULL OR repeat_minutes IS NOT NULL)").all(monitor.id);
+    if (rules.length === 0) continue;
+    const incident = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id);
+    if (!incident) continue;
+    for (const rule of rules) {
+      const lastAlert = db.prepare("SELECT ts FROM alert_log WHERE monitor_id = ? AND channel_id = ? ORDER BY ts DESC LIMIT 1").get(monitor.id, rule.channel_id);
+      const sinceIncidentMin = (now - incident.started_at) / 60000;
+      const sinceLastAlertMin = lastAlert ? (now - lastAlert.ts) / 60000 : Infinity;
+      const dueEscalation = rule.escalate_after_minutes != null && sinceIncidentMin >= rule.escalate_after_minutes && sinceLastAlertMin >= rule.escalate_after_minutes;
+      const dueRepeat = rule.repeat_minutes != null && sinceLastAlertMin >= rule.repeat_minutes;
+      if (dueEscalation || dueRepeat) {
+        const state = db.prepare("SELECT last_detail FROM monitor_state WHERE monitor_id = ?").get(monitor.id);
+        await dispatchAlerts(db, monitor, "escalation", state ? state.last_detail : "", now);
+        break; // one escalation dispatch per monitor per tick is enough even with several matching rules
+      }
+    }
+  }
+}
+
+async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
+  let result;
+  if (monitor.kind === "internal") {
+    result = await runInternalCheck(monitor.target);
+  } else if (monitor.kind === "heartbeat") {
+    const hb = db.prepare("SELECT last_beat_at FROM heartbeat_state WHERE monitor_id = ?").get(monitor.id);
+    const config = JSON.parse(monitor.config || "{}");
+    result = heartbeatFreshness(config, hb ? hb.last_beat_at : null, now);
+  } else {
+    const config = JSON.parse(monitor.config || "{}");
+    result = await runCheck(monitor.kind, monitor.target, config);
+  }
+
+  const inMaintenance = isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now);
+
+  db.prepare("INSERT INTO checks_raw (monitor_id, ts, up, latency_ms, detail, meta, counted) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+    monitor.id, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, inMaintenance ? 0 : 1
+  );
+
+  if (inMaintenance) {
+    db.prepare("UPDATE monitor_state SET last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ? WHERE monitor_id = ?").run(
+      now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, monitor.id
+    );
+    return;
+  }
+
+  const prevState = loadState(db, monitor.id);
+  const retries = monitor.retries_before_down || 1;
+  const { next, transition } = advance(prevState, result.up, retries, now);
+
+  db.prepare(
+    `UPDATE monitor_state SET state = ?, consecutive_fail = ?, consecutive_ok = ?, last_change_at = ?, last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ?, flap_transitions = ? WHERE monitor_id = ?`
+  ).run(next.state, next.consecutiveFail, next.consecutiveOk, next.lastChangeAt || null, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, JSON.stringify(next.flapTransitions), monitor.id);
+
+  if (transition === "down") {
+    db.prepare("INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)").run(monitor.id, now, result.detail || null);
+    await dispatchAlerts(db, monitor, "down", result.detail, now);
+  } else if (transition === "up") {
+    db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
+    await dispatchAlerts(db, monitor, "up", result.detail, now);
+  }
+}
+
+async function tick(db) {
+  const now = Date.now();
+  const monitors = db.prepare("SELECT * FROM monitors WHERE active = 1").all();
+  const maintenanceWindows = loadActiveWindows(db);
+  const due = monitors.filter((m) => {
+    if (m.kind === "heartbeat") return true; // freshness check is free, always re-evaluate
+    const state = db.prepare("SELECT last_check_at FROM monitor_state WHERE monitor_id = ?").get(m.id);
+    const lastCheckAt = state ? state.last_check_at : null;
+    if (!lastCheckAt) return true;
+    const intervalMs = Math.max(m.interval_seconds, 10) * 1000;
+    return now - lastCheckAt >= intervalMs + jitterMs(m.id, intervalMs);
+  });
+
+  await runWithConcurrency(due, MAX_CONCURRENT, (m) => evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err)));
+  await runEscalations(db, now).catch((err) => console.error("escalation sweep failed", err));
+
+  const lastCompact = db.prepare("SELECT value FROM meta WHERE key = 'last_compact_at'").get();
+  if (!lastCompact || now - Number(lastCompact.value) >= 60 * 60 * 1000) {
+    compact(db, now);
+    db.prepare("INSERT INTO meta (key, value) VALUES ('last_compact_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(now));
+  }
+}
+
+function start(db) {
+  tick(db).catch((err) => console.error("initial tick failed", err));
+  return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
+}
+
+module.exports = { start, tick, evaluateMonitor, jitterMs };

@@ -1,0 +1,16 @@
+/* Öffentliche Kunden-Statusseite (/p/:token) — kein account-menu, kein assistant-widget, keine
+   Navigation zurück zu emha.app: ein Besucher hier hat kein Konto und soll nichts sehen, was
+   Rückschlüsse auf den internen Stack zulässt. */
+:root { --page-max: 760px; }
+
+.uptime-bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+  margin-top: var(--space-3);
+}
+.uptime-bar-seg {
+  flex: 1;
+  border-radius: 2px;
+  min-width: 2px;
+}

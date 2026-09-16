@@ -1,0 +1,27 @@
+// Simple in-memory fixed-window rate limiter for the public, unauthenticated paths (/h/*, /p/*).
+// No shared store needed — a single container, and the consequence of a reset on redeploy is
+// "a few more requests allowed", not a security hole.
+function rateLimiter({ windowMs, max }) {
+  const hits = new Map(); // key -> { count, resetAt }
+  setInterval(() => {
+    const now = Date.now();
+    for (const [key, v] of hits) if (v.resetAt <= now) hits.delete(key);
+  }, windowMs).unref();
+
+  return (req, res, next) => {
+    const key = req.ip || "unknown";
+    const now = Date.now();
+    let entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      return res.status(429).type("text/plain").send("Zu viele Anfragen");
+    }
+    next();
+  };
+}
+
+module.exports = { rateLimiter };

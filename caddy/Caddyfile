@@ -338,7 +338,21 @@ status.emha.app {
 	import app_csp
 	import perf
 
-	route {
+	# Heartbeat pings (/h/<token>) and customer-facing status pages (/p/<token>, its JSON API
+	# and its two static assets) have to work for callers with no emha.app account at all —
+	# a cron job, an agent, or a customer with a shared link. Same split pattern as share.emha.app's
+	# @public/@d handle. Everything else on this host still requires a logged-in session via the
+	# second handle block below. `handle` blocks must not be mixed with bare top-level directives
+	# in the same site block (see share.emha.app's own comment on this) — every branch here is
+	# wrapped in `handle` so Caddy's block-level mutual exclusivity actually applies.
+	@public path /h/* /p/* /api/public/* /public.css /public.js
+	handle @public {
+		reverse_proxy status:3000 {
+			header_up X-Internal-Auth {env.STATUS_INTERNAL_SECRET}
+		}
+	}
+
+	handle {
 		import strip_client_identity
 		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
 
