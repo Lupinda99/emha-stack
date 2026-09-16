@@ -1,0 +1,11 @@
+-- 008_audit_setnull_grant.sql — Fremdschluessel-Aktion trotz append-only (Nachtrag zu 006)
+--
+-- 006 hat der App-Rolle UPDATE auf audit_log entzogen. Uebersehen: audit_log.customer_id hat
+-- ON DELETE SET NULL, und Postgres fuehrt diese Aktion mit den Rechten des Tabellenbesitzers
+-- (doku) aus — fuer JEDEN, der einen Kunden loescht, auch den Superuser. Ergebnis: "permission
+-- denied for table audit_log" beim Loeschen eines Kunden. Im Ende-zu-Ende-Test am 2026-09-16
+-- aufgefallen, bevor es einen echten Kunden traf.
+--
+-- Loesung: UPDATE nur auf genau die eine Spalte, die SET NULL braucht. Inhalt, Zeitpunkt,
+-- Akteur und Ergebnis eines Eintrags bleiben fuer die App-Rolle unveraenderbar (Kap. 113).
+GRANT UPDATE (customer_id) ON audit_log TO doku;
