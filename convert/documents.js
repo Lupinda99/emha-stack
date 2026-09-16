@@ -31,7 +31,8 @@ function categoryFor(ext) {
 }
 function targetsFor(ext) {
   const cat = categoryFor(ext);
-  return cat ? CATEGORY_TARGETS[cat] : [];
+  const e = (ext || "").toLowerCase().replace(/^\./, "");
+  return cat ? CATEGORY_TARGETS[cat].filter((t) => t !== e) : [];
 }
 function labelFor(ext) {
   return CATEGORY_LABELS[categoryFor(ext)] || "";

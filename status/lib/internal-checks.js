@@ -11,8 +11,9 @@ const INTERNAL_SERVICES = [
   { name: "convert", label: "convert", url: "http://convert:3000/healthz" },
   { name: "lookup", label: "lookup", url: "http://lookup:3000/healthz" },
   { name: "speak", label: "speak", url: "http://speak:3000/healthz" },
-  { name: "pass", label: "pass", url: "http://pass:80/" },
+  { name: "pass", label: "pass", url: "http://pass:3000/healthz" },
   { name: "share", label: "share", url: "http://share:3000/healthz" },
+  { name: "labels", label: "labels", url: "http://labels:3000/healthz" },
   { name: "go", label: "go", url: "http://go:3000/readyz" },
   { name: "profile", label: "profile", url: "http://profile:3000/readyz" },
 ];

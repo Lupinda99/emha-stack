@@ -14,9 +14,10 @@ function hasBinary(cmd) {
 
 test("categoryFor/targetsFor cover the supported office formats", () => {
   assert.equal(documents.categoryFor("docx"), "text");
-  assert.deepEqual(documents.targetsFor("docx"), ["pdf", "docx", "odt"]);
+  assert.deepEqual(documents.targetsFor("docx"), ["pdf", "odt"]);
   assert.equal(documents.categoryFor("xlsx"), "sheet");
   assert.deepEqual(documents.targetsFor("xls"), ["pdf", "xlsx", "ods"]);
+  assert.deepEqual(documents.targetsFor("xlsx"), ["pdf", "ods"]);
   assert.equal(documents.categoryFor("pptx"), "slide");
   assert.equal(documents.categoryFor("pdf"), "pdf");
   assert.deepEqual(documents.targetsFor("pdf"), ["docx"]);
