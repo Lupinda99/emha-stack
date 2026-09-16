@@ -18,13 +18,16 @@ async function api(path, body) {
 }
 
 const DNS_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME", SOA: "SOA" };
+const PROPAGATION_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME" };
 const TAB_LABELS = {
   full: "Gesamt-Check",
   emailsec: "E-Mail-Sicherheit",
   dns: "DNS",
+  dnsprop: "DNS-Propagation",
   ptr: "Reverse DNS",
   port: "Port-Check",
   ssl: "SSL-Zertifikat",
+  tlsdeep: "TLS-Tiefenprüfung",
   httpcheck: "HTTP-Sicherheit",
   whois: "Whois",
   blacklist: "Blacklist",
@@ -39,9 +42,9 @@ const TAB_LABELS = {
 const TAB_GROUPS = [
   { label: "Schnellprüfung", modes: ["full"] },
   { label: "E-Mail", modes: ["emailsec"] },
-  { label: "DNS", modes: ["dns", "ptr"] },
+  { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
-  { label: "Web & Sicherheit", modes: ["ssl", "httpcheck", "blacklist", "watchlist"] },
+  { label: "Web & Sicherheit", modes: ["ssl", "tlsdeep", "httpcheck", "blacklist", "watchlist"] },
   { label: "Informationen", modes: ["whois"] },
 ];
 
@@ -132,13 +135,23 @@ function render() {
             : ""
         }
         ${
+          mode === "dnsprop"
+            ? `<label for="lf-type">Record-Typ</label>
+               <select id="lf-type" name="type">
+                 ${Object.keys(PROPAGATION_TYPE_LABELS)
+                   .map((t) => `<option value="${t}">${PROPAGATION_TYPE_LABELS[t]}</option>`)
+                   .join("")}
+               </select>`
+            : ""
+        }
+        ${
           mode === "port"
             ? `<label for="lf-port">Port</label>
                <input id="lf-port" name="port" type="number" min="1" max="65535" value="443" required>`
             : ""
         }
         ${
-          mode === "ssl"
+          mode === "ssl" || mode === "tlsdeep"
             ? `<label for="lf-port">Port <span class="muted">(optional, Standard 443)</span></label>
                <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443">`
             : ""
@@ -176,6 +189,8 @@ function render() {
         ? " (DNS, Ports, TLS, HTTP, Whois, Blacklists — kann einige Sekunden dauern)"
         : mode === "emailsec"
         ? " (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, MX — kann einige Sekunden dauern)"
+        : mode === "dnsprop"
+        ? " (mehrere Resolver parallel)"
         : ""
     }</p>`;
     try {
@@ -188,6 +203,9 @@ function render() {
       } else if (mode === "dns") {
         const data = await api("/api/dns", { host, type: fd.get("type") });
         renderDnsResult(resultEl, data);
+      } else if (mode === "dnsprop") {
+        const data = await api("/api/dns-propagation", { host, type: fd.get("type") });
+        renderDnsPropagationResult(resultEl, data);
       } else if (mode === "ptr") {
         const data = await api("/api/reverse-dns", { host });
         renderReverseDnsResult(resultEl, data);
@@ -197,6 +215,9 @@ function render() {
       } else if (mode === "ssl") {
         const data = await api("/api/ssl", { host, port: fd.get("port") || 443 });
         renderSslResult(resultEl, data);
+      } else if (mode === "tlsdeep") {
+        const data = await api("/api/tls-deep", { host, port: fd.get("port") || 443 });
+        renderTlsDeepResult(resultEl, data);
       } else if (mode === "httpcheck") {
         const data = await api("/api/http-check", { host });
         renderHttpCheckResult(resultEl, data);
@@ -733,6 +754,43 @@ function renderDnsResult(el, data) {
   `;
 }
 
+function propagationRow(entry) {
+  if (entry.error) {
+    return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="status-fail">${escapeHtml(entry.error)}</span></div>`;
+  }
+  const valueClass = entry.matchesConsensus === false ? "status-warn" : "";
+  const value = (entry.records.join(", ") || "—") + (entry.ttl != null ? ` (TTL ${entry.ttl}s)` : "");
+  return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="mono ${valueClass}">${escapeHtml(value)}</span></div>`;
+}
+
+function renderDnsPropagationResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const all = [...data.resolvers, ...data.authoritative];
+  const anyDivergence = all.some((e) => e.matchesConsensus === false);
+  const summaryClass = anyDivergence ? "status-warn" : "status-ok";
+  const summaryText = anyDivergence
+    ? "Abweichungen zwischen den Resolvern — die Änderung ist noch nicht überall verteilt."
+    : "Alle geprüften Resolver liefern denselben Stand.";
+
+  el.innerHTML = `
+    <h2>${escapeHtml(data.type)}-Propagation für ${escapeHtml(data.host)}</h2>
+    <p class="summary-line ${summaryClass}">${summaryText}</p>
+
+    <h3>Öffentliche Resolver</h3>
+    ${data.resolvers.map(propagationRow).join("")}
+
+    <h3>Autoritative Nameserver</h3>
+    ${
+      data.authoritative.length === 0
+        ? `<p class="muted">Keine eigenen Nameserver gefunden (evtl. eine Subdomain ohne eigene Zone — die übergeordnete Domain prüfen).</p>`
+        : data.authoritative.map(propagationRow).join("")
+    }
+  `;
+}
+
 function renderReverseDnsResult(el, data) {
   if (data.error) {
     el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
@@ -777,27 +835,106 @@ function renderSslResult(el, data) {
   `;
 }
 
-function renderHttpCheckResult(el, data) {
-  const h = data.https;
-  const r = data.httpRedirect;
-  if (!h.reachable) {
-    el.innerHTML = `<p class="field-error">HTTPS nicht erreichbar${h.error ? " — " + escapeHtml(h.error) : ""}</p>`;
+function gradeClass(grade) {
+  return grade === "A" || grade === "B" ? "status-ok" : grade === "C" ? "status-warn" : "status-fail";
+}
+
+function renderTlsDeepResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
     return;
   }
+  el.innerHTML = `
+    <h2>TLS-Tiefenprüfung: ${escapeHtml(data.host)}:${data.port}</h2>
+    <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
+    ${
+      data.issues.length > 0
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+    }
+
+    <h3>Zertifikatskette (${data.chain.length})</h3>
+    ${data.chain
+      .map(
+        (c, i) => `
+      <div class="result-row"><span>${i === 0 ? "Endzertifikat" : c.selfSigned ? "Root" : "Zwischenzertifikat"}</span><span>${escapeHtml(c.subject)}</span></div>
+      <div class="result-row"><span>Aussteller</span><span>${escapeHtml(c.issuer)}</span></div>
+      <div class="result-row"><span>Gültig</span><span class="mono">${new Date(c.validFrom).toLocaleDateString("de-DE")} – ${new Date(
+          c.validTo
+        ).toLocaleDateString("de-DE")}</span></div>
+      ${
+        i === 0 && c.san
+          ? `<div class="result-row"><span>SAN</span><span class="mono">${escapeHtml(c.san)}</span></div>`
+          : ""
+      }
+    `
+      )
+      .join("")}
+
+    <h3>Unterstützte Protokolle</h3>
+    ${data.protocols
+      .map(
+        (p) =>
+          `<div class="result-row"><span>${escapeHtml(p.version)}</span><span class="${
+            p.supported ? ((p.version === "TLSv1" || p.version === "TLSv1.1") ? "status-fail" : "status-ok") : "muted"
+          }">${p.supported ? `unterstützt${p.cipher ? " (" + escapeHtml(p.cipher) + ")" : ""}` : "nicht unterstützt"}</span></div>`
+      )
+      .join("")}
+
+    <h3>OCSP-Stapling</h3>
+    <div class="result-row"><span>Status</span><span class="${data.ocspStapled ? "status-ok" : "muted"}">${data.ocspStapled ? "Aktiv" : "Nicht aktiv"}</span></div>
+  `;
+}
+
+function renderHttpCheckResult(el, data) {
+  if (!data.final) {
+    const lastHop = data.chain[data.chain.length - 1];
+    el.innerHTML = `<p class="field-error">${escapeHtml((lastHop && lastHop.error) || "Keine Antwort erhalten.")}</p>`;
+    return;
+  }
+  const f = data.final;
   const row = (label, ok, extra) =>
     `<div class="result-row"><span>${label}</span><span class="${ok ? "status-ok" : "status-fail"}">${
       ok ? "Ja" : "Nein"
     }${extra ? " " + extra : ""}</span></div>`;
   el.innerHTML = `
-    <h2>${escapeHtml(data.host)}</h2>
-    <div class="result-row"><span>HTTP-Status</span><span class="mono">${h.statusCode}</span></div>
-    ${row("HTTP → HTTPS Weiterleitung", r.redirectsToHttps)}
-    ${row("Strict-Transport-Security (HSTS)", h.hsts)}
-    ${row("X-Content-Type-Options", h.xContentTypeOptions)}
-    ${row("X-Frame-Options", h.xFrameOptions)}
-    ${row("Content-Security-Policy", h.csp)}
-    ${row("Referrer-Policy", h.referrerPolicy)}
-    ${h.server ? `<div class="result-row"><span>Server-Header</span><span class="mono">${escapeHtml(h.server)}</span></div>` : ""}
+    <h2>HTTP-Sicherheit: ${escapeHtml(data.host)}</h2>
+    <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
+    ${
+      data.issues.length > 0
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+    }
+
+    <h3>Weiterleitungskette</h3>
+    <ul class="result-list">
+      ${data.chain
+        .map((hop) => `<li class="mono">${escapeHtml(hop.url)} ${hop.error ? "— " + escapeHtml(hop.error) : "→ " + hop.statusCode}</li>`)
+        .join("")}
+    </ul>
+
+    <h3>Security-Header (Endpunkt: ${escapeHtml(f.host)})</h3>
+    ${row("HTTP → HTTPS Weiterleitung", data.redirectsToHttps)}
+    ${row("Strict-Transport-Security (HSTS)", f.hsts)}
+    ${row("Content-Security-Policy", f.csp)}
+    ${row("X-Content-Type-Options", f.xContentTypeOptions)}
+    ${row("X-Frame-Options", f.xFrameOptions)}
+    ${row("Referrer-Policy", f.referrerPolicy)}
+    ${row("Permissions-Policy", f.permissionsPolicy)}
+    ${f.server ? `<div class="result-row"><span>Server-Header</span><span class="mono">${escapeHtml(f.server)}</span></div>` : ""}
+
+    <h3>Cookies (${data.cookies.length})</h3>
+    ${
+      data.cookies.length === 0
+        ? `<p class="muted">Keine Cookies gesetzt.</p>`
+        : data.cookies
+            .map(
+              (c) => `<div class="result-row"><span>${escapeHtml(c.name)}</span><span class="mono">Secure: ${c.secure ? "Ja" : "Nein"} · HttpOnly: ${
+                c.httpOnly ? "Ja" : "Nein"
+              } · SameSite: ${escapeHtml(c.sameSite || "—")}</span></div>`
+            )
+            .join("")
+    }
   `;
 }
 

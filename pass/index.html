@@ -34,6 +34,10 @@
 
   <main id="view"></main>
 
+  <div id="dialog-overlay" class="overlay hidden">
+    <div class="dialog-card" role="dialog" aria-modal="true" id="dialog-content"></div>
+  </div>
+
   <!-- Identity from the forward_auth headers, injected server-side by Caddy's `templates`
        directive and read by account-menu.js. This app has no backend, so there's no /api/me to
        fall back to. `html` escapes the values for an attribute context — without it a display
@@ -46,6 +50,15 @@
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
+  <script src="/lib/generators.js"></script>
+  <script src="/lib/presets.js"></script>
+  <script src="/lib/username.js"></script>
+  <script src="/lib/strength.js"></script>
+  <script src="/lib/history.js"></script>
+  <script src="/lib/qrcode.js"></script>
+  <script src="/checker.js"></script>
+  <script src="/secret.js"></script>
+  <script src="/handout.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -9,6 +9,9 @@ const http = require("http");
 const https = require("https");
 const geoip = require("geoip-lite");
 const emailSecurity = require("./lib/email-security");
+const dnsPropagation = require("./lib/dns-propagation");
+const tlsDeep = require("./lib/tls-deep");
+const httpScore = require("./lib/http-security-score");
 
 const app = express();
 
@@ -192,6 +195,85 @@ app.post("/api/dns", async (req, res) => {
   } catch (err) {
     res.json({ host, type, records: [], error: mapDnsError(err) });
   }
+});
+
+// --- DNS-Propagation ---
+// Same query, run in parallel against a fixed set of well-known public resolvers plus the
+// domain's own authoritative nameservers, so a "did my change actually roll out" check doesn't
+// depend on this server's own (possibly cached) resolver. Each resolver gets its own short-lived
+// dns.promises.Resolver pointed at a single IP — tries:1 keeps the worst case bounded to the
+// timeout instead of Node's default of retrying 4x.
+const PUBLIC_RESOLVERS = [
+  { label: "Google", ip: "8.8.8.8" },
+  { label: "Cloudflare", ip: "1.1.1.1" },
+  { label: "Quad9", ip: "9.9.9.9" },
+  { label: "Deutsche Telekom", ip: "194.25.0.60" },
+];
+const PROPAGATION_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME"];
+
+function formatPropagationRecords(type, raw) {
+  if (type === "A" || type === "AAAA") {
+    return { records: raw.map((r) => r.address), ttl: raw.length > 0 ? raw[0].ttl : null };
+  }
+  if (type === "MX") return { records: raw.map((r) => `${r.priority} ${r.exchange}`), ttl: null };
+  if (type === "TXT") return { records: raw.map((chunks) => chunks.join("")), ttl: null };
+  return { records: raw, ttl: null }; // NS, CNAME
+}
+
+async function queryAt(serverIp, host, type) {
+  const resolver = new dns.Resolver({ timeout: 4000, tries: 1 });
+  resolver.setServers([serverIp]);
+  let raw;
+  if (type === "A") raw = await resolver.resolve4(host, { ttl: true });
+  else if (type === "AAAA") raw = await resolver.resolve6(host, { ttl: true });
+  else if (type === "MX") raw = await resolver.resolveMx(host);
+  else if (type === "TXT") raw = await resolver.resolveTxt(host);
+  else if (type === "NS") raw = await resolver.resolveNs(host);
+  else if (type === "CNAME") raw = await resolver.resolveCname(host);
+  return formatPropagationRecords(type, raw);
+}
+
+app.post("/api/dns-propagation", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const type = String(req.body.type || "A").toUpperCase();
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!PROPAGATION_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Record-Typ" });
+
+  const publicResults = await Promise.all(
+    PUBLIC_RESOLVERS.map(async (r) => {
+      try {
+        const { records, ttl } = await queryAt(r.ip, host, type);
+        return { label: r.label, server: r.ip, records, ttl, error: null };
+      } catch (err) {
+        return { label: r.label, server: r.ip, records: [], ttl: null, error: mapDnsError(err) };
+      }
+    })
+  );
+
+  let nsNames = [];
+  try {
+    nsNames = (await dns.resolveNs(host)).slice(0, 4);
+  } catch {
+    // No own NS (common for a subdomain without a delegated zone) — authoritative section stays empty.
+  }
+  const authResults = await Promise.all(
+    nsNames.map(async (ns) => {
+      try {
+        const ip = await resolveTarget(ns); // SSRF guard: an attacker-controlled NS record must not point us at an internal host
+        const { records, ttl } = await queryAt(ip, host, type);
+        return { label: ns, server: ip, records, ttl, error: null };
+      } catch (err) {
+        return { label: ns, server: null, records: [], ttl: null, error: err.code === "EBLOCKEDTARGET" ? err.message : mapDnsError(err) };
+      }
+    })
+  );
+
+  res.json({
+    host,
+    type,
+    resolvers: dnsPropagation.annotateConsensus(publicResults),
+    authoritative: dnsPropagation.annotateConsensus(authResults),
+  });
 });
 
 // --- Reverse DNS (PTR) ---
@@ -431,6 +513,187 @@ app.post("/api/ssl", async (req, res) => {
   res.status(result.error ? 502 : 200).json({ host, port, ...result });
 });
 
+// --- TLS-Tiefenprüfung ---
+// Walks the full certificate chain the server presents (via the linked issuerCertificate field
+// Node exposes on a detailed getPeerCertificate()), then separately probes which protocol
+// versions the server accepts. Probing TLS 1.0/1.1 requires lowering *our own* OpenSSL 3.x
+// client's default security level (SECLEVEL=0) — without it, Node refuses to even attempt the
+// legacy handshake regardless of what the remote supports, which would make every site look like
+// it had already dropped TLS 1.0/1.1. This only loosens the outbound probe socket, nothing else.
+const TLS_PROTOCOL_VERSIONS = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+
+function getFullChain(ip, servername, port, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const socket = tls.connect({ host: ip, port, servername, rejectUnauthorized: false, timeout: timeoutMs }, () => {
+      if (done) return;
+      done = true;
+      const leaf = socket.getPeerCertificate(true);
+      const authorized = socket.authorized;
+      const authorizationError = socket.authorizationError ? String(socket.authorizationError) : null;
+      const protocol = socket.getProtocol();
+      const cipher = socket.getCipher();
+      let hostnameMismatch = false;
+      if (servername && leaf && Object.keys(leaf).length > 0) {
+        hostnameMismatch = !!tls.checkServerIdentity(servername, leaf);
+      }
+      const chain = [];
+      let cur = leaf;
+      const seen = new Set();
+      while (cur && Object.keys(cur).length > 0 && cur.fingerprint256 && !seen.has(cur.fingerprint256)) {
+        seen.add(cur.fingerprint256);
+        chain.push({
+          subject: (cur.subject && (cur.subject.CN || cur.subject.O)) || "",
+          issuer: (cur.issuer && (cur.issuer.CN || cur.issuer.O)) || "",
+          validFrom: cur.valid_from,
+          validTo: cur.valid_to,
+          san: cur.subjectaltname || null,
+          selfSigned: !!(cur.issuer && cur.subject && cur.issuer.CN === cur.subject.CN && cur.issuer.O === cur.subject.O),
+        });
+        if (chain.length >= 8 || cur.issuerCertificate === cur) break; // root cert self-references
+        cur = cur.issuerCertificate;
+      }
+      socket.destroy();
+      resolve({ chain, authorized, authorizationError, protocol, cipher: cipher && cipher.name, hostnameMismatch });
+    });
+    socket.on("timeout", () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      reject(new Error("Zeitüberschreitung"));
+    });
+    socket.on("error", (err) => {
+      if (done) return;
+      done = true;
+      reject(err);
+    });
+  });
+}
+
+function probeProtocol(ip, servername, port, version, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = tls.connect(
+      { host: ip, port, servername, minVersion: version, maxVersion: version, rejectUnauthorized: false, ciphers: "DEFAULT:@SECLEVEL=0", timeout: timeoutMs },
+      () => {
+        if (done) return;
+        done = true;
+        const cipher = socket.getCipher();
+        socket.destroy();
+        resolve({ version, supported: true, cipher: cipher && cipher.name });
+      }
+    );
+    const finishUnsupported = () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve({ version, supported: false, cipher: null });
+    };
+    socket.on("timeout", finishUnsupported);
+    socket.on("error", finishUnsupported);
+  });
+}
+
+// Best-effort: fires the 'OCSPResponse' event with a non-null buffer only if the server actually
+// stapled a response. TLS 1.3 moved status requests into extensions Node doesn't surface the same
+// way, so this is deliberately pinned to TLS 1.2 for a reliable signal either way.
+function checkOcspStapling(ip, servername, port, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    let done = false;
+    let stapled = null;
+    const socket = tls.connect(
+      { host: ip, port, servername, rejectUnauthorized: false, requestOCSP: true, maxVersion: "TLSv1.2", timeout: timeoutMs },
+      () => {
+        setTimeout(() => {
+          if (done) return;
+          done = true;
+          socket.destroy();
+          resolve(stapled === true);
+        }, 400); // OCSPResponse (if any) arrives as part of the handshake, just after the connect callback fires
+      }
+    );
+    socket.on("OCSPResponse", (resp) => {
+      stapled = resp !== null;
+    });
+    const finish = () => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(false);
+    };
+    socket.on("timeout", finish);
+    socket.on("error", finish);
+  });
+}
+
+app.post("/api/tls-deep", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const port = parseInt(req.body.port, 10) || 443;
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  const sni = net.isIP(host) ? undefined : host;
+
+  let chainResult;
+  try {
+    chainResult = await getFullChain(ip, sni, port);
+  } catch (err) {
+    return res.status(502).json({ error: err.message || "TLS-Verbindung fehlgeschlagen" });
+  }
+
+  const [protocolResults, ocspStapled] = await Promise.all([
+    Promise.all(TLS_PROTOCOL_VERSIONS.map((v) => probeProtocol(ip, sni, port, v))),
+    checkOcspStapling(ip, sni, port),
+  ]);
+
+  const leaf = chainResult.chain[0] || null;
+  const now = Date.now();
+  const expired = leaf ? new Date(leaf.validTo).getTime() < now : false;
+  const daysRemaining = leaf ? Math.round((new Date(leaf.validTo).getTime() - now) / (1000 * 60 * 60 * 24)) : null;
+  const missingIntermediate = tlsDeep.detectChainGap(chainResult.chain);
+  const legacyProtocols = protocolResults.filter((p) => (p.version === "TLSv1" || p.version === "TLSv1.1") && p.supported);
+  const weakCiphers = protocolResults.filter((p) => p.supported && tlsDeep.isWeakCipher(p.cipher));
+
+  const grade = tlsDeep.gradeTls({
+    selfSigned: leaf ? leaf.selfSigned : false,
+    hostnameMismatch: chainResult.hostnameMismatch,
+    expired,
+    missingIntermediate,
+    supportsLegacyProtocol: legacyProtocols.length > 0,
+    weakCipherFound: weakCiphers.length > 0,
+    trusted: chainResult.authorized,
+  });
+
+  const issues = [];
+  if (leaf && leaf.selfSigned) issues.push("Zertifikat ist selbstsigniert — kein Browser/Client vertraut dem automatisch.");
+  if (chainResult.hostnameMismatch) issues.push("Zertifikat passt nicht zum angefragten Hostnamen (SAN/CN stimmt nicht überein).");
+  if (expired) issues.push(`Zertifikat ist abgelaufen (seit ${Math.abs(daysRemaining)} Tag(en)).`);
+  if (missingIntermediate) issues.push("Zwischenzertifikat fehlt in der Kette — viele Clients können die Vertrauenskette dadurch nicht aufbauen.");
+  legacyProtocols.forEach((p) => issues.push(`Veraltetes Protokoll ${p.version} wird noch akzeptiert.`));
+  weakCiphers.forEach((p) => issues.push(`Schwache Cipher-Suite unter ${p.version}: ${p.cipher}`));
+  if (!chainResult.authorized && !leaf?.selfSigned && !missingIntermediate) {
+    issues.push(`Zertifikat ist nicht vertrauenswürdig: ${chainResult.authorizationError || "unbekannter Grund"}`);
+  }
+  if (!ocspStapled) issues.push("Kein OCSP-Stapling aktiv (optional — inzwischen bei vielen großen Anbietern ohnehin abgeschaltet).");
+
+  res.json({
+    host,
+    port,
+    grade,
+    chain: chainResult.chain,
+    daysRemaining,
+    authorized: chainResult.authorized,
+    protocols: protocolResults,
+    ocspStapled,
+    issues,
+  });
+});
+
 // --- HTTP security check ---
 
 function checkHttpsHeaders(ip, hostname) {
@@ -476,43 +739,123 @@ function checkHttpsHeaders(ip, hostname) {
   });
 }
 
-function checkHttpRedirect(ip, hostname) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (result) => {
-      if (done) return;
-      done = true;
-      resolve(result);
-    };
-    const req = http.request({ host: ip, port: 80, path: "/", method: "GET", timeout: 5000, headers: { Host: hostname } }, (response) => {
-      response.resume();
-      const location = response.headers.location || "";
-      finish({
-        statusCode: response.statusCode,
-        redirectsToHttps: response.statusCode >= 300 && response.statusCode < 400 && location.startsWith("https://"),
-      });
-    });
+
+// Full redirect chain HTTP → HTTPS → (www or not) — each hop re-validated through the SSRF guard
+// since a redirect target is attacker-controlled (a malicious site could redirect us anywhere).
+// Capped at 5 hops; a chain that doesn't resolve, isn't allowed, or times out just ends the chain
+// early with an error entry rather than failing the whole check.
+function requestOnce(ip, hostname, port, path, useHttps, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const mod = useHttps ? https : http;
+    const req = mod.request(
+      { host: ip, servername: useHttps && !net.isIP(hostname) ? hostname : undefined, port, path, method: "GET", timeout: timeoutMs, rejectUnauthorized: false, headers: { Host: hostname, "User-Agent": "emha-lookup" } },
+      (response) => {
+        response.resume();
+        resolve({ statusCode: response.statusCode, headers: response.headers });
+      }
+    );
     req.on("timeout", () => {
       req.destroy();
-      finish({ redirectsToHttps: false, error: "Zeitüberschreitung" });
+      reject(new Error("Zeitüberschreitung"));
     });
-    req.on("error", (err) => finish({ redirectsToHttps: false, error: err.message }));
+    req.on("error", (err) => reject(new Error(err.message)));
     req.end();
   });
+}
+
+async function followRedirectChain(startHost, maxHops = 5) {
+  let protocol = "http";
+  let host = startHost;
+  let port = 80;
+  let path = "/";
+  const hops = [];
+  for (let i = 0; i < maxHops; i++) {
+    let ip;
+    try {
+      ip = await resolveTarget(host);
+    } catch (err) {
+      hops.push({ url: `${protocol}://${host}${path}`, error: err.code === "EBLOCKEDTARGET" ? err.message : "Host nicht auflösbar" });
+      return { hops, final: null, redirectsToHttps: false };
+    }
+    let result;
+    try {
+      result = await requestOnce(ip, host, port, path, protocol === "https");
+    } catch (err) {
+      hops.push({ url: `${protocol}://${host}${path}`, error: err.message });
+      return { hops, final: null, redirectsToHttps: false };
+    }
+    hops.push({ url: `${protocol}://${host}${path}`, statusCode: result.statusCode });
+    if (result.statusCode >= 300 && result.statusCode < 400 && result.headers.location) {
+      try {
+        const parsed = new URL(result.headers.location, `${protocol}://${host}${path}`);
+        protocol = parsed.protocol.replace(":", "");
+        host = parsed.hostname;
+        port = parsed.port ? Number(parsed.port) : protocol === "https" ? 443 : 80;
+        path = parsed.pathname + parsed.search;
+        continue;
+      } catch {
+        return { hops, final: null, redirectsToHttps: false };
+      }
+    }
+    const h = result.headers;
+    return {
+      hops,
+      final: {
+        host,
+        statusCode: result.statusCode,
+        hsts: !!h["strict-transport-security"],
+        csp: !!h["content-security-policy"],
+        xContentTypeOptions: (h["x-content-type-options"] || "").toLowerCase() === "nosniff",
+        xFrameOptions: !!h["x-frame-options"],
+        referrerPolicy: !!h["referrer-policy"],
+        permissionsPolicy: !!h["permissions-policy"],
+        server: h["server"] || null,
+        setCookie: h["set-cookie"] || [],
+      },
+      redirectsToHttps: protocol === "https",
+    };
+  }
+  hops.push({ url: `${protocol}://${host}${path}`, error: "Zu viele Weiterleitungen (>5)" });
+  return { hops, final: null, redirectsToHttps: false };
 }
 
 app.post("/api/http-check", async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
-  let ip;
-  try {
-    ip = await resolveTarget(host);
-  } catch (err) {
-    if (handleTargetError(err, res)) return;
-    throw err;
+
+  const chain = await followRedirectChain(host);
+  const cookies = httpScore.analyzeCookies(chain.final ? chain.final.setCookie : []);
+  const insecureCookieFound = cookies.some((c) => !c.secure);
+  const leaksVersion = httpScore.serverLeaksVersion(chain.final && chain.final.server);
+  const grade = httpScore.gradeHttpSecurity({
+    reachable: !!chain.final,
+    redirectsToHttps: chain.redirectsToHttps,
+    hsts: chain.final && chain.final.hsts,
+    csp: chain.final && chain.final.csp,
+    xContentTypeOptions: chain.final && chain.final.xContentTypeOptions,
+    xFrameOptions: chain.final && chain.final.xFrameOptions,
+    referrerPolicy: chain.final && chain.final.referrerPolicy,
+    permissionsPolicy: chain.final && chain.final.permissionsPolicy,
+    serverLeaksVersion: leaksVersion,
+    insecureCookieFound,
+  });
+
+  const issues = [];
+  if (!chain.final) issues.push("Konnte keine finale Antwort ermitteln (Weiterleitungskette fehlgeschlagen oder blockiert).");
+  else {
+    if (!chain.redirectsToHttps) issues.push("Die Weiterleitungskette endet nicht auf HTTPS — Zugriffe können unverschlüsselt bleiben.");
+    if (!chain.final.hsts) issues.push("Kein Strict-Transport-Security-Header (HSTS) gesetzt.");
+    if (!chain.final.csp) issues.push("Keine Content-Security-Policy gesetzt.");
+    if (!chain.final.xContentTypeOptions) issues.push("X-Content-Type-Options fehlt oder ist nicht auf „nosniff“ gesetzt.");
+    if (!chain.final.xFrameOptions) issues.push("X-Frame-Options fehlt — die Seite kann in ein fremdes iframe eingebettet werden (Clickjacking).");
+    if (!chain.final.referrerPolicy) issues.push("Keine Referrer-Policy gesetzt.");
+    if (!chain.final.permissionsPolicy) issues.push("Keine Permissions-Policy gesetzt.");
+    if (leaksVersion) issues.push(`Server-Header verrät eine Versionsnummer: „${chain.final.server}“ — erleichtert gezielte Angriffe auf bekannte Schwachstellen dieser Version.`);
+    if (insecureCookieFound) issues.push("Mindestens ein Cookie wird ohne „Secure“-Flag gesetzt — kann über eine unverschlüsselte Verbindung mitgelesen werden.");
+    cookies.filter((c) => !c.httpOnly).forEach((c) => issues.push(`Cookie „${c.name}“ hat kein HttpOnly-Flag (per JavaScript auslesbar — nur relevant, falls es sich um ein Session-/Auth-Cookie handelt).`));
   }
-  const [httpsResult, redirectResult] = await Promise.all([checkHttpsHeaders(ip, host), checkHttpRedirect(ip, host)]);
-  res.json({ host, https: httpsResult, httpRedirect: redirectResult });
+
+  res.json({ host, grade, chain: chain.hops, redirectsToHttps: chain.redirectsToHttps, final: chain.final, cookies, issues });
 });
 
 // --- E-Mail-Sicherheits-Check ---

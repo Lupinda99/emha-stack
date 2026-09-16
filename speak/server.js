@@ -3,6 +3,15 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
+const archiver = require("archiver");
+
+const { createDb, migrateJsonLibrary } = require("./db");
+const libraryDb = require("./library");
+const templatesDb = require("./templates");
+const holidaysMod = require("./holidays");
+const presetsMod = require("./presets");
+const pricingMod = require("./pricing");
+const { CATEGORIES, fillTemplate } = require("./templates-data");
 
 const app = express();
 
@@ -35,28 +44,15 @@ if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
 const PIPER_BIN = "/opt/piper/piper";
 const VOICES_DIR = "/opt/voices";
 
-// Persistent (named Docker volume) — the "Bibliothek" of saved phone announcements, kept across
-// container rebuilds/restarts so a prompt generated once can be reused without regenerating it
-// (and, for the ElevenLabs engine, without spending credits again).
+// Persistent (named Docker volume) — die "Bibliothek" gespeicherter Telefonansagen, WAV-Dateien
+// plus die SQLite-Datenbank (Kunden-Ordner, Vorlagen, Metadaten/Versionen/Tags), beides im selben
+// Volume, damit sie bei Container-Neubau/-Neustart erhalten bleiben.
 const LIBRARY_DIR = "/data/library";
-const LIBRARY_META = path.join(LIBRARY_DIR, "library.json");
 if (!fs.existsSync(LIBRARY_DIR)) fs.mkdirSync(LIBRARY_DIR, { recursive: true });
-if (!fs.existsSync(LIBRARY_META)) fs.writeFileSync(LIBRARY_META, "[]");
-
-function loadLibrary() {
-  try {
-    return JSON.parse(fs.readFileSync(LIBRARY_META, "utf8"));
-  } catch {
-    return [];
-  }
-}
-// Atomic write (temp + rename): a crash mid-write, or a read racing a write, can otherwise leave
-// or observe a truncated library.json and lose every saved announcement.
-function saveLibraryMeta(list) {
-  const tmp = LIBRARY_META + ".tmp-" + process.pid + "-" + Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
-  fs.renameSync(tmp, LIBRARY_META);
-}
+const DB_PATH = path.join(LIBRARY_DIR, "speak.db");
+const LEGACY_JSON_PATH = path.join(LIBRARY_DIR, "library.json");
+const db = createDb(DB_PATH);
+migrateJsonLibrary(db, LEGACY_JSON_PATH);
 
 // Fully local fallback engine — every voice is an ONNX model baked into the image at build time
 // (see Dockerfile), so this path never makes a network call. Used when ElevenLabs isn't
@@ -86,6 +82,10 @@ const ELEVENLABS_DEFAULT_VOICE_LABEL = "Daniel – Corporate Narration (männlic
 
 function escapeXml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+}
+
+function sanitizeFilename(name) {
+  return String(name || "").replace(/[^a-zA-Z0-9-_ äöüÄÖÜß]/g, "").trim();
 }
 
 function headerUtf8(req, name) {
@@ -261,9 +261,9 @@ async function synthesizeElevenLabs(text, voiceId) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-// Fixed target format is the whole point of this app: WAV · Mono · 8 kHz · 16-bit PCM (or 8-bit
-// on request) for telephone systems — enforced here regardless of which engine produced the raw
-// audio, then independently verified via ffprobe (verifyPhoneFormat) rather than just trusted.
+// Zielformat ist jetzt je Preset (Telefonanlagen-Presets, presets.js) unterschiedlich — der
+// "generic"-Preset ist das bisherige Verhalten (8 kHz/mono/PCM, 8- oder 16-bit per Checkbox),
+// alle anderen legen Samplerate/Codec fest nach Herstellervorgabe vor.
 function buildAudioFilter(volume) {
   const v = parseFloat(volume);
   const filters = ["loudnorm=I=-16:TP=-1.5:LRA=11"];
@@ -271,20 +271,25 @@ function buildAudioFilter(volume) {
   return filters.join(",");
 }
 
-function enforcePhoneFormat(inputPath, outputPath, bitDepth, volume) {
-  const codec = bitDepth === "8" ? "pcm_u8" : "pcm_s16le";
+function codecForPreset(preset, bitDepth) {
+  if (preset.id === "generic") return bitDepth === "8" ? "pcm_u8" : "pcm_s16le";
+  return preset.codec;
+}
+
+function enforcePhoneFormat(inputPath, outputPath, preset, bitDepth, volume) {
+  const codec = codecForPreset(preset, bitDepth);
   const af = buildAudioFilter(volume);
   return new Promise((resolve, reject) => {
     execFile(
       "ffmpeg",
-      ["-y", "-loglevel", "error", "-i", inputPath, "-ar", "8000", "-ac", "1", "-acodec", codec, "-af", af, outputPath],
+      ["-y", "-loglevel", "error", "-i", inputPath, "-ar", String(preset.sampleRate), "-ac", String(preset.channels), "-acodec", codec, "-af", af, outputPath],
       (err) => (err ? reject(err) : resolve())
     );
   });
 }
 
-function verifyPhoneFormat(filePath, bitDepth) {
-  const expectedCodec = bitDepth === "8" ? "pcm_u8" : "pcm_s16le";
+function verifyPhoneFormat(filePath, preset, bitDepth) {
+  const expectedCodec = codecForPreset(preset, bitDepth);
   return new Promise((resolve, reject) => {
     execFile(
       "ffprobe",
@@ -297,7 +302,12 @@ function verifyPhoneFormat(filePath, bitDepth) {
         } catch {
           return reject(new Error("ffprobe-Ausgabe unlesbar"));
         }
-        if (!info || info.codec_name !== expectedCodec || String(info.sample_rate) !== "8000" || info.channels !== 1) {
+        if (
+          !info ||
+          info.codec_name !== expectedCodec ||
+          String(info.sample_rate) !== String(preset.sampleRate) ||
+          info.channels !== preset.channels
+        ) {
           return reject(
             new Error(
               `Format-Verifikation fehlgeschlagen: ${info ? `${info.codec_name}, ${info.sample_rate} Hz, ${info.channels} Kanal/Kanäle` : "keine Audiospur"}`
@@ -319,8 +329,8 @@ function resolveEngine(body) {
 }
 
 async function synthesizePhoneAnnouncement(opts, finalPath) {
-  const { engine, text, voice, speed, volume, bitDepth } = opts;
-  const rawPath = finalPath + (engine === "piper" ? ".raw.wav" : engine === "azure" ? ".raw.wav" : ".raw.mp3");
+  const { engine, text, voice, speed, volume, preset, bitDepth } = opts;
+  const rawPath = finalPath + (engine === "elevenlabs" ? ".raw.mp3" : ".raw.wav");
   if (engine === "azure") {
     fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
   } else if (engine === "elevenlabs") {
@@ -328,13 +338,13 @@ async function synthesizePhoneAnnouncement(opts, finalPath) {
   } else {
     await runPiper(text, voice, speed, rawPath);
   }
-  await enforcePhoneFormat(rawPath, finalPath, bitDepth, volume);
-  const info = await verifyPhoneFormat(finalPath, bitDepth);
+  await enforcePhoneFormat(rawPath, finalPath, preset, bitDepth, volume);
+  const info = await verifyPhoneFormat(finalPath, preset, bitDepth);
   if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
   return info;
 }
 
-function validateSpeakInput(body) {
+function validateSpeakInput(body, preset) {
   const text = String(body.text || "").trim();
   if (!text) return "Text fehlt";
   if (text.length > 2000) return "Text zu lang (max. 2000 Zeichen)";
@@ -350,16 +360,17 @@ function errorStatus(err) {
 }
 
 app.post("/api/speak", async (req, res) => {
-  const error = validateSpeakInput(req.body);
+  const preset = presetsMod.resolvePreset(req.body.preset);
+  const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });
   const engine = resolveEngine(req.body);
-  const bitDepth = req.body.bitDepth === "8" ? "8" : "16";
+  const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
 
   const jobId = crypto.randomUUID();
   const outPath = path.join(TMP_DIR, `${jobId}.wav`);
   try {
     await synthesizePhoneAnnouncement(
-      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: req.body.volume, bitDepth },
+      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
       outPath
     );
   } catch (err) {
@@ -367,30 +378,198 @@ app.post("/api/speak", async (req, res) => {
     if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
     return res.status(errorStatus(err)).json({ error: err.message || "Sprachausgabe fehlgeschlagen" });
   }
-  res.download(outPath, "ansage.wav", () => {
+  const base = sanitizeFilename(req.body.name) || "ansage";
+  const filename = preset.id === "generic" ? `${base}.wav` : `${base}-${preset.id}.wav`;
+  res.download(outPath, filename, () => {
     if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
   });
 });
 
-// --- Saved announcements library (persistent, shared across all users) ---
+// --- Telefonanlagen-Presets ---
+app.get("/api/presets", (req, res) => res.json({ items: presetsMod.listPresets() }));
+
+// --- Vorlagen mit Platzhaltern ---
+app.get("/api/templates", (req, res) => {
+  res.json({ items: templatesDb.listTemplates(db), categories: CATEGORIES });
+});
+
+app.post("/api/templates", (req, res) => {
+  try {
+    const t = templatesDb.createTemplate(db, {
+      category: req.body.category,
+      name: req.body.name,
+      body: req.body.body,
+      createdBy: currentUser(req),
+    });
+    res.status(201).json({ item: t });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/templates/:id", (req, res) => {
+  try {
+    const ok = templatesDb.deleteTemplate(db, req.params.id);
+    if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
+    res.status(204).end();
+  } catch (err) {
+    res.status(err.code === "FORBIDDEN" ? 403 : 500).json({ error: err.message });
+  }
+});
+
+// --- Feiertage (lokal berechnet, keine externe API) ---
+app.get("/api/holiday-states", (req, res) => res.json({ items: holidaysMod.listStates() }));
+
+app.get("/api/holidays", (req, res) => {
+  try {
+    res.json({ items: holidaysMod.computeHolidays(req.query.state, req.query.year) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Erzeugt für jeden Feiertag eines Bundeslands/Jahres eine Ansage aus einer Vorlage und speichert
+// sie direkt in der Bibliothek (optional unter einem Kunden, mit Tag "feiertage-<jahr>").
+app.post("/api/holiday-sets", async (req, res) => {
+  const { state, year, templateId, placeholders, customerId } = req.body;
+  let holidays;
+  try {
+    holidays = holidaysMod.computeHolidays(state, year);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const template = db.prepare("SELECT * FROM templates WHERE id = ?").get(templateId);
+  if (!template) return res.status(400).json({ error: "Vorlage nicht gefunden" });
+  if (customerId && !db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) {
+    return res.status(400).json({ error: "Kunde nicht gefunden" });
+  }
+  const preset = presetsMod.resolvePreset(req.body.preset);
+  const engine = resolveEngine(req.body);
+  const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+  const voice = req.body.voice;
+  if (engine === "piper" && !PIPER_VOICES[voice]) return res.status(400).json({ error: "Ungültige Stimme" });
+  if ((engine === "azure" || engine === "elevenlabs") && !String(voice || "").trim()) {
+    return res.status(400).json({ error: "Ungültige Stimme" });
+  }
+
+  const tag = `feiertage-${year}`;
+  const created = [];
+  for (const h of holidays) {
+    const text = fillTemplate(template.body, { ...placeholders, Feiertag: h.name, Datum: holidaysMod.formatGermanDate(h.date) });
+    if (!text.trim() || text.length > 2000) continue;
+    const id = crypto.randomUUID();
+    const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
+    try {
+      await synthesizePhoneAnnouncement({ engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth }, finalPath);
+    } catch (err) {
+      console.error("holiday-set error", h.name, err);
+      if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+      return res.status(errorStatus(err)).json({ error: `${h.name}: ${err.message || "Erzeugung fehlgeschlagen"}`, created });
+    }
+    const entry = libraryDb.insertLibraryItem(db, {
+      id,
+      name: `${h.name} ${year}`,
+      text,
+      engine,
+      voice,
+      bitDepth,
+      speed: parseFloat(req.body.speed),
+      volume: parseFloat(req.body.volume),
+      preset: preset.id,
+      tags: [tag],
+      customerId: customerId || null,
+      createdBy: currentUser(req),
+    });
+    created.push(entry);
+  }
+  res.status(201).json({ items: created });
+});
+
+// --- Kosten/Kontingent-Schätzung ---
+app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
+
+// --- Kunden-Ordner ---
+app.get("/api/customers", (req, res) => res.json({ items: libraryDb.listCustomers(db) }));
+
+app.post("/api/customers", (req, res) => {
+  try {
+    const c = libraryDb.createCustomer(db, req.body.name);
+    res.status(201).json({ item: c });
+  } catch (err) {
+    res.status(err.code === "DUPLICATE" ? 409 : 400).json({ error: err.message });
+  }
+});
+
+app.delete("/api/customers/:id", (req, res) => {
+  const ok = libraryDb.deleteCustomer(db, req.params.id);
+  if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
+  res.status(204).end();
+});
+
+app.get("/api/customers/:id/zip", (req, res) => {
+  const customer = db.prepare("SELECT name FROM customers WHERE id = ?").get(req.params.id);
+  if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+  const items = libraryDb.listLibrary(db, { customerId: req.params.id });
+  if (items.length === 0) return res.status(404).json({ error: "Keine Ansagen für diesen Kunden" });
+
+  res.attachment(`${sanitizeFilename(customer.name) || "kunde"}.zip`);
+  const archive = archiver("zip", { zlib: { level: 9 } });
+  archive.on("error", (err) => {
+    console.error("zip error", err);
+    res.status(500).end();
+  });
+  archive.pipe(res);
+  const usedNames = new Set();
+  for (const item of items) {
+    const filePath = path.join(LIBRARY_DIR, `${item.id}.wav`);
+    if (!fs.existsSync(filePath)) continue;
+    const base = sanitizeFilename(item.name) || "ansage";
+    let name = `${base}.wav`;
+    let n = 2;
+    while (usedNames.has(name)) {
+      name = `${base}-${n}.wav`;
+      n += 1;
+    }
+    usedNames.add(name);
+    archive.file(filePath, { name });
+  }
+  archive.finalize();
+});
+
+// --- Bibliothek (persistent, für alle Nutzer der App sichtbar) ---
 
 app.get("/api/library", (req, res) => {
-  res.json({ items: loadLibrary() });
+  res.json({ items: libraryDb.listLibrary(db, { customerId: req.query.customerId, tag: req.query.tag, q: req.query.q }) });
+});
+
+app.get("/api/library/tags", (req, res) => res.json({ items: libraryDb.distinctTags(db) }));
+
+app.get("/api/library/:id/versions", (req, res) => {
+  const head = libraryDb.getLibraryItem(db, req.params.id);
+  if (!head) return res.status(404).json({ error: "Nicht gefunden" });
+  res.json({ items: libraryDb.listVersions(db, req.params.id) });
 });
 
 app.post("/api/library", async (req, res) => {
-  const error = validateSpeakInput(req.body);
+  const preset = presetsMod.resolvePreset(req.body.preset);
+  const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });
   const name = String(req.body.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name fehlt" });
+  if (req.body.customerId && !db.prepare("SELECT 1 FROM customers WHERE id = ?").get(req.body.customerId)) {
+    return res.status(400).json({ error: "Kunde nicht gefunden" });
+  }
   const engine = resolveEngine(req.body);
-  const bitDepth = req.body.bitDepth === "8" ? "8" : "16";
+  const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+  const tags = Array.isArray(req.body.tags)
+    ? Array.from(new Set(req.body.tags.map((t) => String(t).trim()).filter(Boolean)))
+    : [];
 
   const id = crypto.randomUUID();
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
   try {
     await synthesizePhoneAnnouncement(
-      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: req.body.volume, bitDepth },
+      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
       finalPath
     );
   } catch (err) {
@@ -399,41 +578,86 @@ app.post("/api/library", async (req, res) => {
     return res.status(errorStatus(err)).json({ error: err.message || "Erzeugung fehlgeschlagen" });
   }
 
-  const entry = {
+  let entry;
+  try {
+    entry = libraryDb.insertLibraryItem(db, {
+      id,
+      name,
+      text: req.body.text.trim(),
+      engine,
+      voice: req.body.voice,
+      bitDepth,
+      speed: parseFloat(req.body.speed),
+      volume: parseFloat(req.body.volume),
+      preset: preset.id,
+      tags,
+      customerId: req.body.customerId || null,
+      parentId: req.body.parentId || null,
+      createdBy: currentUser(req),
+    });
+  } catch (err) {
+    if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+    return res.status(err.code === "NOT_FOUND" ? 400 : 500).json({ error: err.message });
+  }
+  res.status(201).json({ item: entry });
+});
+
+// Text geändert -> neue Version anlegen: die alte Zeile bleibt unverändert erhalten, die neue
+// referenziert sie per parent_id und wird zur neuen "Head"-Version in der Liste.
+app.post("/api/library/:id/new-version", async (req, res) => {
+  const parent = libraryDb.getLibraryItem(db, req.params.id);
+  if (!parent) return res.status(404).json({ error: "Nicht gefunden" });
+  const preset = presetsMod.resolvePreset(req.body.preset || parent.preset);
+  const error = validateSpeakInput(req.body, preset);
+  if (error) return res.status(400).json({ error });
+  const engine = resolveEngine(req.body);
+  const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+
+  const id = crypto.randomUUID();
+  const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
+  try {
+    await synthesizePhoneAnnouncement(
+      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
+      finalPath
+    );
+  } catch (err) {
+    console.error("new-version error", err);
+    if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+    return res.status(errorStatus(err)).json({ error: err.message || "Erzeugung fehlgeschlagen" });
+  }
+  const entry = libraryDb.insertLibraryItem(db, {
     id,
-    name,
+    name: parent.name,
     text: req.body.text.trim(),
     engine,
     voice: req.body.voice,
     bitDepth,
-    speed: parseFloat(req.body.speed) || 1,
-    volume: parseFloat(req.body.volume) || 1,
-    createdAt: new Date().toISOString(),
+    speed: parseFloat(req.body.speed),
+    volume: parseFloat(req.body.volume),
+    preset: preset.id,
+    tags: parent.tags,
+    customerId: parent.customer_id,
+    parentId: parent.id,
     createdBy: currentUser(req),
-  };
-  const list = loadLibrary();
-  list.unshift(entry);
-  saveLibraryMeta(list);
+  });
   res.status(201).json({ item: entry });
 });
 
 app.get("/api/library/:id/download", (req, res) => {
-  const entry = loadLibrary().find((e) => e.id === req.params.id);
+  const entry = libraryDb.getLibraryItem(db, req.params.id);
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Datei fehlt" });
-  const safeName = entry.name.replace(/[^a-zA-Z0-9-_ äöüÄÖÜß]/g, "").trim() || "ansage";
+  const safeName = sanitizeFilename(entry.name) || "ansage";
   res.download(filePath, `${safeName}.wav`);
 });
 
 app.delete("/api/library/:id", (req, res) => {
-  const list = loadLibrary();
-  const idx = list.findIndex((e) => e.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden" });
-  const [entry] = list.splice(idx, 1);
+  const entry = libraryDb.getLibraryItem(db, req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
+  libraryDb.deleteLibraryItem(db, entry.id);
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-  saveLibraryMeta(list);
   res.status(204).end();
 });
 

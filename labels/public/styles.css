@@ -64,7 +64,16 @@
 
 .recent-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
-#print-area { display: none; }
+/* --- Format & Kalibrierung -------------------------------------------------- */
+.format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.format-picker label { font-size: var(--fs-sm); color: var(--muted); }
+.format-picker select { min-width: 260px; }
+.format-picker #format-note { flex-basis: 100%; margin: 0; }
+#calibration-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex-basis: 100%; }
+#calibration-wrap input[type="number"] { width: 80px; }
+
+/* --- PDF-Ergebnis ----------------------------------------------------------- */
+#pdf-result { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-2); }
 
 /* Drei und mehr Felder in einer Zeile (WLAN: SSID + Passwort + Verschlüsselung)
    schrumpfen auf schmalen Schirmen unter ihre eigene Platzhalterbreite, statt
@@ -75,27 +84,4 @@
   .label-row input,
   .label-row select,
   .label-row .input-with-actions { min-width: 0; width: 100%; }
-}
-
-/* --- Druck ---------------------------------------------------------------
-   Der Zweck dieser App. Millimeter statt rem, weil das Ergebnis auf echtes
-   Etikettenpapier muss. */
-@media print {
-  #print-area { display: block; }
-  .label-sheet {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8mm;
-  }
-  .label {
-    display: flex;
-    align-items: center;
-    gap: 3mm;
-    border: 1px dashed #999;
-    padding: 3mm;
-    break-inside: avoid;
-  }
-  .label-qr { width: 20mm; height: 20mm; flex-shrink: 0; }
-  .label-title { font-weight: 700; font-size: 11pt; }
-  .label-subtitle { font-size: 9pt; color: #444; }
 }

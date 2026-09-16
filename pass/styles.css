@@ -1,18 +1,20 @@
 /* pass.emha.app — nur was es ausschließlich hier gibt.
-   Seitenrahmen, Karte, Reiter, Felder, .btn-icon, .muted und Schaltflächen
+   Seitenrahmen, Karte, Reiter, Felder, .btn-icon, .muted, .chip, .dialog-card und Schaltflächen
    kommen aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
 :root { --page-max: var(--w-tool); }
 
-#pass-options label:not(.checkbox-row label) {
+#pass-options label:not(.checkbox-row label),
+#pass-panel label:not(.checkbox-row label) {
   display: block;
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);
   margin: var(--space-3) 0 5px;
 }
-#pass-options select,
-#pass-options input[type="range"] { width: 100%; }
-#pass-options input[type="range"] {
+#pass-panel select,
+#pass-panel input[type="range"],
+#pass-panel input[type="text"] { width: 100%; }
+#pass-panel input[type="range"] {
   padding: 0;
   border: 0;
   background: none;
@@ -57,8 +59,27 @@ label[for="opt-count"] {
   min-height: 1.4em;
 }
 .pass-meta { margin-top: var(--space-2); font-size: var(--fs-xs); }
-.pass-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+.pass-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); align-items: center; }
 .pass-actions .btn { flex: 1; }
+
+/* Stärke-Anzeige: die Textangabe (".pass-meta") bleibt die eigentliche Information — dieser
+   Balken ist rein dekorativ (aria-hidden) und färbt sich nie allein als einziger Hinweis. */
+.pass-strength-bar {
+  --fill: 0%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  margin-top: var(--space-2);
+  overflow: hidden;
+}
+.pass-strength-bar::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: var(--fill);
+  background: var(--accent-solid);
+  transition: width var(--dur-1) var(--ease-out);
+}
 
 /* Stapelerzeugung: eine Zeile je Passwort, damit man sie einzeln kopieren kann. */
 .batch-row {
@@ -76,3 +97,66 @@ label[for="opt-count"] {
 }
 .batch-value { word-break: break-all; }
 .batch-actions .btn { flex: 1; }
+
+/* --- Aufklappbare Abschnitte (Presets, Verlauf) --------------------------- */
+.card-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0;
+  background: var(--bg);
+}
+.card-section > summary {
+  cursor: pointer;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-sm);
+  list-style: none;
+}
+.card-section > summary::-webkit-details-marker { display: none; }
+.card-section > summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: var(--space-2);
+  transition: transform var(--dur-1) var(--ease-out);
+  color: var(--muted);
+}
+.card-section[open] > summary::before { transform: rotate(90deg); }
+.card-section > summary + * { margin-top: var(--space-3); }
+
+.preset-group { margin-top: var(--space-3); }
+.preset-group:first-of-type { margin-top: 0; }
+.preset-group-label { font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--space-1); }
+.preset-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.preset-why { margin-top: var(--space-3); }
+.preset-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+.file-btn { cursor: pointer; }
+.custom-preset-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.custom-preset-list li { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); }
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-normal);
+  margin-top: var(--space-4);
+  cursor: pointer;
+}
+.switch-row input[type="checkbox"] { width: auto; }
+
+.history-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.history-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-sm); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.history-meta { flex: 1 1 100%; font-size: var(--fs-xs); }
+.history-value { font-family: var(--font-mono); flex: 1; word-break: break-all; }
+
+.qr-wrap { display: flex; justify-content: center; padding: var(--space-4) 0; }
+.qr-wrap svg { background: #fff; padding: var(--space-3); border-radius: var(--radius-sm); }
+
+/* --- Prüfer ---------------------------------------------------------------- */
+.checker-summary { margin: var(--space-4) 0; }
+.checker-label { margin: var(--space-2) 0 0; }
+.crack-times { width: 100%; border-collapse: collapse; margin: var(--space-4) 0; font-size: var(--fs-sm); }
+.crack-times th, .crack-times td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
+.crack-times caption { text-align: left; font-size: var(--fs-xs); margin-bottom: var(--space-2); }
+.finding-list { margin: var(--space-2) 0 var(--space-4); padding-left: 1.2em; font-size: var(--fs-sm); }
+.finding-list li { margin-bottom: var(--space-1); }
