@@ -79,7 +79,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   async function profileFromToken(token) {
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
     const { rows } = await pool.query(
-      `SELECT * FROM rmm_enrollment_profiles WHERE token_hash = $1`,
+      `SELECT p.* FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
+        WHERE p.token_hash = $1`,
       [sha256(token)]
     );
     const profile = rows[0];

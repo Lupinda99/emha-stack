@@ -506,6 +506,7 @@ app.get("/api/customers", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.id, c.name, c.notes, c.created_at, count(r.id)::int AS rack_count
      FROM customers c LEFT JOIN racks r ON r.customer_id = c.id
+     WHERE c.deleted_at IS NULL
      GROUP BY c.id ORDER BY c.name`
   );
   res.json({ customers: rows });
@@ -531,7 +532,7 @@ app.post("/api/customers", async (req, res) => {
 });
 
 app.get("/api/customers/:id", async (req, res) => {
-  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1`, [
+  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1 AND deleted_at IS NULL`, [
     req.params.id,
   ]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -576,31 +577,79 @@ app.patch("/api/customers/:id", async (req, res) => {
 // documentation — racks, devices, credentials, providers, licenses — in one shot with no
 // recovery path), so it's the one delete restricted to admins; every other delete here stays open
 // to any staff member since it's individually recoverable and already fully audit-logged.
+// Seit A5 (Kap. 34) wird hier nur markiert. Alles bleibt in der Datenbank, verschwindet aber aus
+// jeder Liste und jedem Detail; ein Admin holt den Kunden 30 Tage lang zurück. Danach räumt
+// purgeDeletedCustomers() endgültig auf — inklusive der Anhänge auf der Platte.
+const CUSTOMER_PURGE_DAYS = 30;
 app.delete("/api/customers/:id", async (req, res) => {
   if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden löschen." });
-  const existing = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
-  if (existing.rows.length === 0) return res.status(204).end();
-  // Racks/devices cascade-delete at the DB level, but their attachments have no FK (see schema
-  // comment) and were previously left orphaned on disk forever — clean them up explicitly first,
-  // same as the rack DELETE route already does for a single rack.
-  const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [req.params.id]);
-  for (const r of racks.rows) {
-    const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
-    for (const d of devices.rows) {
-      await deleteAttachmentsFor("device", d.id);
-    }
-    await deleteAttachmentsFor("rack", r.id);
-  }
-  await pool.query(`DELETE FROM customers WHERE id = $1`, [req.params.id]);
+  const { rows } = await pool.query(
+    `UPDATE customers SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, name`,
+    [req.params.id, currentUser(req)]
+  );
+  if (rows.length === 0) return res.status(204).end();
   await logAudit(pool, {
-    customerId: null,
-    customerName: existing.rows[0].name,
+    customerId: rows[0].id,
+    customerName: rows[0].name,
     entityType: "customer",
-    entityName: existing.rows[0].name,
+    entityName: rows[0].name,
     action: "deleted",
+    detail: `In den Papierkorb — ${CUSTOMER_PURGE_DAYS} Tage wiederherstellbar`,
     actor: currentUser(req),
   });
   res.status(204).end();
+});
+
+app.get("/api/customers-deleted", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur für Admins." });
+  const { rows } = await pool.query(
+    `SELECT id, name, deleted_at, deleted_by,
+            (deleted_at + ($1 || ' days')::interval) AS purge_at,
+            (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id) AS device_count
+       FROM customers c WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`,
+    [String(CUSTOMER_PURGE_DAYS)]
+  );
+  res.json({ items: rows });
+});
+
+app.post("/api/customers/:id/restore", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden wiederherstellen." });
+  const { rows } = await pool.query(
+    `UPDATE customers SET deleted_at = NULL, deleted_by = '' WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, name`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Nicht im Papierkorb." });
+  await logAudit(pool, { customerId: rows[0].id, customerName: rows[0].name, entityType: "customer", entityName: rows[0].name,
+    action: "restored", detail: "Aus dem Papierkorb zurückgeholt", actor: currentUser(req) });
+  res.json({ customer: rows[0] });
+});
+
+// Endgültig: erst die Anhänge (kein FK, sonst Leichen auf der Platte — der alte Löschpfad hatte
+// genau das gelernt), dann der Kunde per CASCADE. Läuft aus dem Aufräumjob.
+async function purgeDeletedCustomers() {
+  const due = await pool.query(
+    `SELECT id, name FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < now() - ($1 || ' days')::interval`,
+    [String(CUSTOMER_PURGE_DAYS)]
+  );
+  for (const c of due.rows) {
+    const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [c.id]);
+    for (const r of racks.rows) {
+      const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
+      for (const d of devices.rows) await deleteAttachmentsFor("device", d.id);
+      await deleteAttachmentsFor("rack", r.id);
+    }
+    await pool.query(`DELETE FROM customers WHERE id = $1`, [c.id]);
+    await logAudit(pool, { customerId: null, customerName: c.name, entityType: "customer", entityName: c.name,
+      action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen`, actor: "system" });
+  }
+  return due.rows.length;
+}
+
+// "Jetzt endgültig aufräumen" — für Admins, die nicht bis zum nächsten Stundenlauf warten wollen,
+// und für Tests. Entfernt nur, was die 30 Tage bereits hinter sich hat.
+app.post("/api/customers-deleted/purge", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur für Admins." });
+  res.json({ purged: await purgeDeletedCustomers() });
 });
 
 // --- Standorte (locations) ---
@@ -1873,7 +1922,7 @@ app.patch("/api/note-steps/:id", async (req, res) => {
 // every record just to produce a handful of numbers. Nothing here returns a credential field at all.
 app.get("/api/customers/:id/dashboard", async (req, res) => {
   const customerId = req.params.id;
-  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1`, [customerId]);
+  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
 
   const [locationsRes, countsRes, unassignedRes, typesRes, expiringRes, recentRes, tagsRes] = await Promise.all([
@@ -3451,7 +3500,8 @@ setInterval(async () => {
 setInterval(async () => {
   try {
     const out = await rmmMonitor.runRetention(pool);
-    if (out) console.log(`Aufräumen: ${out.join(", ")}`);
+    const purged = await purgeDeletedCustomers();
+    if (out) console.log(`Aufräumen: ${out.join(", ")}${purged ? `, Kunden endgültig ${purged}` : ""}`);
   } catch (err) {
     console.error("Aufräumen fehlgeschlagen:", err.message);
   }
@@ -4700,7 +4750,7 @@ app.get("/api/search", async (req, res) => {
   const results = [];
 
   const customerRows = await pool.query(
-    `SELECT id, name FROM customers WHERE name ILIKE $1 OR notes ILIKE $1 LIMIT 10`,
+    `SELECT id, name FROM customers WHERE deleted_at IS NULL AND (name ILIKE $1 OR notes ILIKE $1) LIMIT 10`,
     [like]
   );
   customerRows.rows.forEach((c) =>
@@ -4902,7 +4952,7 @@ async function searchKnow(question) {
 async function buildAssistantContext(scopeCustomerId) {
   const scoped = Number.isInteger(scopeCustomerId) && scopeCustomerId > 0;
   const [customers, racks, devices, ports, connections] = await Promise.all([
-    pool.query(`SELECT id, name FROM customers ORDER BY name`),
+    pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`),
     scoped
       ? pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, [scopeCustomerId])
       : pool.query(`SELECT id, customer_id, name, height_u FROM racks ORDER BY customer_id, name`),
@@ -5620,7 +5670,7 @@ function sanitizeExportFilename(name) {
 }
 
 app.get("/api/customers/:id/export-all", rateLimit.perUser(3, "export", currentUser), async (req, res) => {
-  const customerRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
+  const customerRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [req.params.id]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const customer = customerRes.rows[0];
   const racksRes = await pool.query(`SELECT id, name FROM racks WHERE customer_id = $1 ORDER BY name`, [req.params.id]);

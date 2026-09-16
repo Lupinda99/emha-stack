@@ -636,6 +636,28 @@ async function renderCustomerList() {
     </div>
   `;
   document.getElementById("new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
+
+  // Papierkorb (A5, Kap. 34): gelöschte Kunden 30 Tage lang zurückholen — nur Admins sehen ihn.
+  if (meState.isAdmin) {
+    api("/api/customers-deleted").then(({ items }) => {
+      if (!items.length || !view.contains(document.getElementById("new-customer-btn") || view.firstElementChild)) return;
+      const section = document.createElement("section");
+      section.className = "dash-card";
+      section.style.marginTop = "var(--space-5)";
+      section.innerHTML = `
+        <header class="dash-card-head"><h2>Papierkorb</h2><span class="muted">${items.length}</span></header>
+        <ul class="rel-list">${items.map((c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+          <strong>${escapeHtml(c.name)}</strong>
+          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${new Date(c.deleted_at).toLocaleString("de-DE")} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${new Date(c.purge_at).toLocaleDateString("de-DE")}</span>
+          <button type="button" class="btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" style="margin-left:auto;">Wiederherstellen</button>
+        </li>`).join("")}</ul>`;
+      view.appendChild(section);
+      section.querySelectorAll(".customer-restore-btn").forEach((b) => b.addEventListener("click", async () => {
+        try { await api(`/api/customers/${b.dataset.id}/restore`, { method: "POST" }); renderCustomerList(); }
+        catch (err) { alert(err.message || "Wiederherstellen fehlgeschlagen."); }
+      }));
+    }).catch(() => {});
+  }
   document.getElementById("empty-new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
   wireToolsMenu();
 
