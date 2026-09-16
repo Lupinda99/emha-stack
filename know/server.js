@@ -12,6 +12,7 @@ const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibilit
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
+const { buildConfidencePhrase } = require("./lib/confidence");
 
 const app = express();
 
@@ -383,10 +384,9 @@ app.post("/api/assistant", async (req, res) => {
     const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
 
     const sourceIds = parsed.source_entry_ids || [];
-    const sources =
-      sourceIds.length > 0
-        ? candidates.rows.filter((r) => sourceIds.includes(r.id)).map((r) => ({ id: r.id, title: r.title }))
-        : [];
+    const sourceRows = sourceIds.length > 0 ? candidates.rows.filter((r) => sourceIds.includes(r.id)) : [];
+    const sources = sourceRows.map((r) => ({ id: r.id, title: r.title, verified: !!r.last_verified_at }));
+    const confidence = buildConfidencePhrase(sources);
 
     pool
       .query(`INSERT INTO assistant_log (question, found, source_count, asked_by) VALUES ($1, $2, $3, $4)`, [
@@ -397,7 +397,7 @@ app.post("/api/assistant", async (req, res) => {
       ])
       .catch((err) => console.error("assistant_log insert failed (non-fatal)", err));
 
-    res.json({ answer: parsed.answer, found: !!parsed.found, sources });
+    res.json({ answer: parsed.answer, found: !!parsed.found, sources, confidence });
   } catch (err) {
     console.error("assistant error", err);
     res.status(500).json({ error: "Assistent fehlgeschlagen" });

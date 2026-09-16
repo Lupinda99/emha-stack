@@ -1296,7 +1296,7 @@ aiSearchBtn.addEventListener("click", async () => {
       data.sources && data.sources.length > 0
         ? `<div class="ai-sources">${data.sources
             .map((s) => `<button type="button" class="link-btn" data-id="${s.id}">${escapeHtml(s.title)}</button>`)
-            .join("")}</div>`
+            .join("")}${data.confidence ? `<span class="ai-confidence muted">${escapeHtml(data.confidence)}</span>` : ""}</div>`
         : "";
     aiAnswerBox.innerHTML =
       '<span class="ai-label">KI-Antwort</span>' + escapeHtml(data.answer).replace(/\n/g, "<br>") + sourcesHtml;
@@ -1363,7 +1363,7 @@ function closeAssistantPanel() {
   assistantPreviouslyFocused = null;
 }
 
-function addAssistantMessage(text, role, sources) {
+function addAssistantMessage(text, role, sources, confidence) {
   const div = document.createElement("div");
   div.className = "assistant-msg " + (role === "user" ? "assistant-msg-user" : "assistant-msg-bot");
   div.innerHTML = escapeHtml(text).replace(/\n/g, "<br>");
@@ -1380,6 +1380,12 @@ function addAssistantMessage(text, role, sources) {
         openDetail(s.id);
       };
       srcDiv.appendChild(btn);
+    }
+    if (confidence) {
+      const confSpan = document.createElement("span");
+      confSpan.className = "ai-confidence muted";
+      confSpan.textContent = confidence;
+      srcDiv.appendChild(confSpan);
     }
     div.appendChild(srcDiv);
   }
@@ -1411,7 +1417,7 @@ assistantForm.addEventListener("submit", async (ev) => {
       addAssistantMessage("Fehler: " + (data.error || "unbekannt"), "bot");
       return;
     }
-    addAssistantMessage(data.answer, "bot", data.sources);
+    addAssistantMessage(data.answer, "bot", data.sources, data.confidence);
     chatHistory.push({ role: "assistant", content: data.answer });
   } catch (err) {
     typing.remove();
