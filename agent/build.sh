@@ -89,6 +89,14 @@ docker run --rm -v "$(pwd):/src" -w /src emha-wixl \
   -D "ProductId=$PRODUCT_ID" \
   -o dist/EmhaCollector.msi Installer/Package.wxs
 
+# wixl schreibt KEINE Dateiversion in die File-Tabelle. Ohne sie haelt Windows Installer eine
+# bereits installierte, versionierte EXE fuer "neuer" und ueberspringt die Datei beim Upgrade —
+# die Setup-Aktion scheitert dann mit 2753 und die Installation rollt zurueck (2026-09-16,
+# 1.3.0 → 2.0.1 auf dem Test-PC). Deshalb die Version aus der csproj nachtragen.
+docker run --rm --entrypoint msibuild -v "$(pwd):/src" -w /src emha-wixl \
+  dist/EmhaCollector.msi -q "UPDATE File SET Version = '$VERSION.0' WHERE File = 'EmhaCollectorExe'"
+echo "  File-Version gesetzt: $VERSION.0"
+
 sign_if_possible dist/EmhaCollector.msi
 
 echo
