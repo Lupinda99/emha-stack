@@ -1,0 +1,181 @@
+openapi: 3.1.0
+info:
+  title: EMHA Agent-API
+  version: "1.2"
+  license: { name: "proprietär — EMHA, intern" }
+  description: |
+    Vertrag zwischen EMHA Collector/Agent und doku.emha.app (Masterplan Kap. 152).
+    Prefix `/api/agent/v1/`. Additiv erweiterbar; unbekannte JSON-Felder werden ignoriert.
+    Keine Feldbedeutung ändert sich stillschweigend — ein Bruch bekäme `/v2/`.
+
+    Änderungen am Vertrag:
+    - 1.0 (2026-09-16, Collector 1.1): enroll, metrics, inventory
+    - 1.1 (2026-09-16, Collector 1.2): enroll trägt os/deviceType/ipAddress/macAddress
+    - 1.2 (2026-09-16, Agent 2.0): heartbeat, commands (GET), commands/{id}/result; inventory-Antwort trägt `suggestions`
+servers:
+  - url: https://doku.emha.app
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: |
+        `emha_` + 43 Zeichen base64url. Zwei Arten: der Enrollment-Token (nur für `enroll`, gilt
+        für einen Standort) und das Agent-Credential (alles andere, gilt für genau ein Gerät).
+        Gespeichert wird serverseitig nur der SHA-256-Hash.
+  responses:
+    Unauthorized:
+      description: Credential ungültig, widerrufen oder gesperrt (`revoked`/`disabled`).
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    TooMany:
+      description: Mehr als 30 Anfragen pro Minute mit diesem Credential.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: string } }
+    EnrollRequest:
+      type: object
+      required: [hostname]
+      properties:
+        hostname: { type: string, maxLength: 200 }
+        machineGuid: { type: string, description: "HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid" }
+        smbiosUuid: { type: string, description: "Win32_ComputerSystemProduct.UUID" }
+        serialNumber: { type: string }
+        adObjectGuid: { type: string }
+        collectorVersion: { type: string, maxLength: 40 }
+        os: { type: string, maxLength: 200 }
+        deviceType: { type: string, maxLength: 60 }
+        ipAddress: { type: string, maxLength: 45 }
+        macAddress: { type: string, maxLength: 17 }
+      description: Mindestens machineGuid oder smbiosUuid muss belegt sein.
+    EnrollResponse:
+      type: object
+      properties:
+        agentId: { type: integer }
+        credential: { type: string, description: "Einmalig im Klartext. Danach nur noch als Hash." }
+        deviceLinked: { type: boolean, description: "true nur bei starkem Identitätstreffer (GUID/UUID/Serial/AD-GUID), nie über den Namen." }
+        metricsIntervalSeconds: { type: integer }
+    Metrics:
+      type: object
+      properties:
+        collectedAt: { type: string, format: date-time }
+        cpuPercent: { type: number }
+        memPercent: { type: number }
+        memTotalGb: { type: number }
+        disks:
+          type: array
+          maxItems: 16
+          items: { type: object, properties: { drive: { type: string }, freeGb: { type: number }, totalGb: { type: number } } }
+        uptimeSeconds: { type: integer }
+        loggedOnUser: { type: string, maxLength: 200 }
+        pendingReboot: { type: boolean }
+        defenderOk: { type: boolean }
+        firewallOk: { type: boolean }
+        bitlocker: { type: string, maxLength: 60 }
+    Inventory:
+      type: object
+      required: [server]
+      description: Das Export-Format des Collectors (agent/Emha.Collector/Model/ExportModel.cs). `scriptVersion` = Schemaversion.
+      properties:
+        scriptVersion: { type: integer }
+        collector: { type: object, properties: { version: { type: string }, collectedAt: { type: string } } }
+        server: { type: object, required: [hostname], properties: { hostname: { type: string } } }
+        network: { type: object }
+        users: { type: array, items: { type: object } }
+        computers: { type: array, items: { type: object } }
+        vms: { type: array, items: { type: object } }
+        printers: { type: array, items: { type: object } }
+        dhcpReservations: { type: array, items: { type: object } }
+        dnsRecords: { type: array, items: { type: object } }
+    Heartbeat:
+      type: object
+      properties:
+        agentVersion: { type: string, maxLength: 40 }
+        state: { type: string, enum: [ok, pending_reboot, degraded] }
+        serviceMode: { type: boolean, description: "true = läuft als Dienst (Agent 2.0)" }
+    HeartbeatResponse:
+      type: object
+      properties:
+        ok: { type: boolean }
+        versionStatus: { type: string, enum: [current, update_available, outdated, unsupported] }
+        intervals:
+          type: object
+          properties: { heartbeatSeconds: { type: integer }, pollSeconds: { type: integer }, metricsSeconds: { type: integer } }
+        quarantined: { type: boolean }
+    Command:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, enum: [RUN_INVENTORY, RUN_METRICS, RESTART_SERVICE, REBOOT] }
+        params: { type: object, description: "RESTART_SERVICE: {service: string}; sonst leer" }
+        expiresAt: { type: string, format: date-time, description: "Danach nicht mehr ausführen (Kap. 128)." }
+    CommandResult:
+      type: object
+      required: [resultId, status]
+      properties:
+        resultId: { type: string, maxLength: 80, description: "Vom Agent erzeugt; gleiche ID erneut = keine Änderung (Kap. 127)." }
+        status: { type: string, enum: [running, success, failed] }
+        exitCode: { type: integer }
+        output: { type: string, description: "Wird serverseitig auf 16 KB gekürzt." }
+paths:
+  /api/agent/v1/enroll:
+    post:
+      summary: Registrierung mit Enrollment-Token
+      description: Rate-Limit je Token-Hash. Dieselbe Maschine (gleiche GUID/UUID) bekommt ein neues Credential auf denselben Datensatz.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/EnrollRequest" } } } }
+      responses:
+        "200": { description: Registriert, content: { application/json: { schema: { $ref: "#/components/schemas/EnrollResponse" } } } }
+        "400": { description: "hostname fehlt oder keine belastbare Identität" }
+        "401": { description: "Enrollment-Token ungültig, abgelaufen, widerrufen oder verbraucht" }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /api/agent/v1/heartbeat:
+    post:
+      summary: Lebenszeichen (Agent 2.0)
+      description: Body höchstens 4 KB. Auch in Quarantäne erlaubt (Kap. 116).
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Heartbeat" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/HeartbeatResponse" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooMany" }
+  /api/agent/v1/metrics:
+    post:
+      summary: Messwerte
+      description: Body höchstens 64 KB. Ohne verknüpftes Gerät antwortet der Server 202 `{accepted:false, reason:"device_not_linked"}` und verwirft die Werte.
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Metrics" } } } }
+      responses:
+        "200": { description: Gespeichert, content: { application/json: { schema: { type: object, properties: { accepted: { type: boolean } } } } } }
+        "202": { description: "Angenommen, aber nicht gespeichert (Gerät nicht zugeordnet)" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/inventory:
+    post:
+      summary: Vollinventar
+      description: Body höchstens 8 MB. Landet in `rmm_inventory_uploads`; am verknüpften Gerät entstehen Vorschläge (Kap. 55), geschrieben wird nur über Feldregeln (Kap. 54).
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Inventory" } } } }
+      responses:
+        "200": { description: Angenommen, content: { application/json: { schema: { type: object, properties: { accepted: { type: boolean }, uploadId: { type: integer }, suggestions: { type: integer } } } } } }
+        "400": { description: Kein gültiges Inventar (server fehlt) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/commands:
+    get:
+      summary: Wartende Befehle abholen (Agent 2.0)
+      description: |
+        Liefert `queued` UND `delivered` — der Agent entscheidet anhand seiner lokalen Historie, ob er
+        einen Befehl schon ausgeführt hat (Kap. 129). Abgelaufenes wird serverseitig auf `expired`
+        gesetzt und nie zugestellt. In Quarantäne immer leer.
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { commands: { type: array, items: { $ref: "#/components/schemas/Command" } } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/commands/{id}/result:
+    post:
+      summary: Ergebnis melden (Agent 2.0)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CommandResult" } } } }
+      responses:
+        "200": { description: Übernommen (oder `duplicate:true` bei Wiederholung), content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, duplicate: { type: boolean } } } } } }
+        "400": { description: resultId oder status fehlt }
+        "404": { description: Befehl unbekannt oder gehört einem anderen Agenten (bewusst kein 403) }
+        "409": { description: Übergang im aktuellen Zustand nicht erlaubt (Kap. 103) }
+        "401": { $ref: "#/components/responses/Unauthorized" }

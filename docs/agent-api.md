@@ -147,3 +147,41 @@ Nicht erschöpfend — das ist der Punkt der Übung. Aber wer prüft, soll hier 
 8. **DPAPI `LocalMachine` schützt nicht gegen den lokalen Administrator.** Das ist bekannt und
    hingenommen: wer auf dem Rechner Administrator ist, kommt an das Credential. Es ist deshalb je
    Gerät verschieden und einzeln sperrbar.
+
+
+## Maschinenlesbarer Vertrag (Kap. 152)
+
+Die verbindliche Beschreibung aller Endpunkte liegt als OpenAPI 3.1 in
+`docs/agent-api.openapi.yaml` und wird mit `docker run --rm -v "$PWD/docs:/d:ro" redocly/cli lint /d/agent-api.openapi.yaml`
+geprüft. Dieser Text hier erklärt das Warum; die YAML sagt das Was.
+
+## Änderungen am Vertrag
+
+| Version | Datum | Agent | Änderung | Art |
+|---|---|---|---|---|
+| 1.0 | 2026-09-16 | Collector 1.1 | `enroll`, `metrics`, `inventory` | — |
+| 1.1 | 2026-09-16 | Collector 1.2 | `enroll` trägt zusätzlich `os`, `deviceType`, `ipAddress`, `macAddress` | additiv |
+| 1.2 | 2026-09-16 | Agent 2.0 | `heartbeat`, `GET commands`, `POST commands/{id}/result`; `inventory`-Antwort trägt `suggestions` | additiv |
+
+Regel: additive Felder brechen keinen alten Agenten (Collector 1.x ignoriert `suggestions` und
+kennt `heartbeat` nicht — er läuft weiter wie bisher). Eine Änderung, die ein Feld umdeutet oder
+entfernt, bekäme `/api/agent/v2/`.
+
+## Seit Agent 2.0 (Dienstmodus)
+
+Der Kopfkommentar von `agent-api.js` sagte bis Version 1.x „es gibt keine Befehlswarteschlange".
+Das stimmt nicht mehr. Die Sicherheitsgrenze heißt jetzt:
+
+1. Befehle **entstehen** nur mit SSO-Nutzer und Recht `rmm.command.<typ>` (permissions.js), aus
+   einem festen Katalog (command-state.js: `RUN_INVENTORY`, `RUN_METRICS`, `RESTART_SERVICE`,
+   `REBOOT`) mit Ablauf je Typ. `REBOOT` verlangt zusätzlich das Feature Flag `reboot_command`.
+2. Der Agent **holt** Befehle ab (Poll alle 20 s), der Server erreicht ihn nie. Ein gestohlenes
+   Credential kann Befehle abholen, die ein Berechtigter für genau diesen Agenten angelegt hat,
+   und Ergebnisse melden — sonst nichts.
+3. Jeder Befehl hat UUID, Ziel-Agent und `expires_at`; der Agent führt eine ID genau einmal aus
+   (lokale Historie `commands.json`, VOR der Ausführung geschrieben). Ergebnisse tragen eine
+   `resultId`; eine Wiederholung ändert nichts.
+4. `quarantined` bekommt leere Befehlslisten, meldet aber weiter (Kap. 116). `revoked` bekommt
+   überall 401, offene Befehle werden beim Sperren abgebrochen (Kap. 115).
+
+Tests: `doku/agent-api.test.js` (11 Fälle gegen eine Wegwerf-Datenbank, `scripts/ci.sh`).
