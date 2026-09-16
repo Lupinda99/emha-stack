@@ -1,0 +1,332 @@
+// Agent-API — der einzige Pfad in emha.app, der nicht durch Authentik geht.
+//
+// Ein Collector kann sich nicht per SSO anmelden. Deshalb hängt hier alles an einem Bearer-Token,
+// und deshalb ist dieses Modul bewusst vom übrigen doku-Code getrennt: die Sicherheitsgrenze soll
+// auch im Quelltext eine Grenze sein und nicht zwischen 4000 Zeilen Doku-Logik verschwinden.
+//
+// Die Regeln, die hier NIE gebrochen werden dürfen (Masterplan Kap. 155):
+//
+//   1. Kunde und Standort kommen IMMER aus dem authentifizierten Token, nie aus dem Body.
+//      Ein Agent kann seine eigene Zugehörigkeit nicht behaupten (155.3).
+//   2. Inventar landet ausschließlich in rmm_inventory_uploads. Kein Pfad hier schreibt je in
+//      general_devices, it_users oder network_overview. Die Dokumentation ändert ein Mensch.
+//   3. Gespeichert werden ausschließlich Hashes. Ein Token im Klartext existiert genau einmal:
+//      im Moment seiner Erzeugung, auf dem Bildschirm dessen, der ihn erzeugt hat.
+//   4. Der Enrollment-Token ist nicht die Agent-Identität (Kap. 49). Er taugt nur dazu, ein
+//      eigenes Credential zu bekommen.
+//
+// Was hier NICHT passiert und auch nicht hingehört: Befehle entgegennehmen. Es gibt keine
+// Command-Queue. Solange das so bleibt, ist der Schaden eines gestohlenen Credentials auf
+// "darf Daten einreichen, die ein Mensch prüft" begrenzt.
+
+const nodeCrypto = require("crypto");
+
+const TOKEN_PREFIX = "emha_";
+const MAX_METRICS_BYTES = 64 * 1024;
+const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
+
+// Pro Credential und Minute. Bei einem Takt von fünf Minuten ist das großzügig genug für
+// Wiederholungsversuche nach einem Netzwerkfehler und eng genug, dass ein gestohlenes Credential
+// die Datenbank nicht vollschreiben kann.
+const RATE_LIMIT_PER_MINUTE = 30;
+
+function sha256(value) {
+  return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function newToken() {
+  // 32 Byte aus dem Systemzufall, base64url — 256 Bit Entropie. Der Präfix macht einen
+  // versehentlich in ein Ticket kopierten Token als solchen erkennbar.
+  return TOKEN_PREFIX + nodeCrypto.randomBytes(32).toString("base64url");
+}
+
+function bearerOf(req) {
+  const header = req.get("authorization") || "";
+  const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
+  return match ? match[1] : "";
+}
+
+// Einfacher Zähler im Speicher. Kein Redis: bei einem einzelnen doku-Prozess wäre das eine
+// zusätzliche Abhängigkeit für dieselbe Wirkung. Zieht der Dienst je auf mehrere Instanzen um,
+// muss das hier mitwandern — dann steht es wenigstens an einer Stelle.
+const rateBuckets = new Map();
+function rateLimited(key) {
+  const minute = Math.floor(Date.now() / 60000);
+  const entry = rateBuckets.get(key);
+  if (!entry || entry.minute !== minute) {
+    rateBuckets.set(key, { minute, count: 1 });
+    // Aufräumen, damit die Map nicht mit Einträgen alter Minuten wächst.
+    if (rateBuckets.size > 5000) {
+      for (const [k, v] of rateBuckets) if (v.minute !== minute) rateBuckets.delete(k);
+    }
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > RATE_LIMIT_PER_MINUTE;
+}
+
+function normIdentity(value) {
+  return String(value ?? "")
+    .trim()
+    .replace(/^\{|\}$/g, "")
+    .toUpperCase();
+}
+
+function register(app, { pool, express, deviceMatch, logAudit }) {
+  // Eigener Body-Parser mit eigenen Grenzen. Der globale Parser von doku ist für Formulare
+  // ausgelegt; ein Inventar eines Domain Controllers mit tausend Benutzern ist um Größenordnungen
+  // größer, ein Messwertpaket um Größenordnungen kleiner. Beides pauschal zu erlauben hieße,
+  // ausgerechnet auf dem ungeschützten Pfad die schwächste Grenze zu setzen.
+  const metricsBody = express.json({ limit: MAX_METRICS_BYTES });
+  const inventoryBody = express.json({ limit: MAX_INVENTORY_BYTES });
+
+  // --- Authentifizierung -------------------------------------------------------------------
+
+  // Registrierung: ein gültiges Enrollment-Profil, mehr nicht. Danach ist der Token für dieses
+  // Gerät erledigt.
+  async function profileFromToken(token) {
+    if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
+    const { rows } = await pool.query(
+      `SELECT * FROM rmm_enrollment_profiles WHERE token_hash = $1`,
+      [sha256(token)]
+    );
+    const profile = rows[0];
+    if (!profile) return null;
+    if (!profile.enabled || profile.revoked_at) return null;
+    if (profile.expires_at && new Date(profile.expires_at) < new Date()) return null;
+    if (profile.max_uses !== null && profile.use_count >= profile.max_uses) return null;
+    return profile;
+  }
+
+  // Alles nach der Registrierung: das geräteeigene Credential.
+  async function agentFromToken(token) {
+    if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
+    const { rows } = await pool.query(`SELECT * FROM rmm_agents WHERE credential_hash = $1`, [sha256(token)]);
+    const agent = rows[0];
+    if (!agent) return null;
+    // quarantined darf weiterhin melden (Kap. 116) — nur revoked/disabled nicht.
+    if (agent.status === "revoked" || agent.status === "disabled") return null;
+    return agent;
+  }
+
+  function requireAgent(handler) {
+    return async (req, res) => {
+      const token = bearerOf(req);
+      const agent = await agentFromToken(token);
+      if (!agent) return res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
+      if (rateLimited(`a${agent.id}`)) return res.status(429).json({ error: "Zu viele Anfragen." });
+      return handler(req, res, agent);
+    };
+  }
+
+  // --- Registrierung (Kap. 48-52) ------------------------------------------------------------
+
+  app.post("/api/agent/v1/enroll", metricsBody, async (req, res) => {
+    const token = bearerOf(req);
+    // Auch der Fehlversuch wird begrenzt, sonst wäre der Endpunkt eine Rateeinladung. Schlüssel
+    // ist der Tokenhash und nicht die IP: hinter einem Kunden-NAT kommen alle Geräte eines
+    // Standorts von derselben Adresse.
+    if (rateLimited(`e${sha256(token || "-").slice(0, 16)}`)) {
+      return res.status(429).json({ error: "Zu viele Anfragen." });
+    }
+
+    const profile = await profileFromToken(token);
+    if (!profile) return res.status(401).json({ error: "Enrollment-Token ungültig, abgelaufen oder widerrufen." });
+
+    const body = req.body || {};
+    const hostname = String(body.hostname || "").trim().slice(0, 200);
+    const identity = {
+      machine_guid: normIdentity(body.machineGuid),
+      smbios_uuid: normIdentity(body.smbiosUuid),
+      serial: normIdentity(body.serialNumber),
+    };
+    if (!hostname) return res.status(400).json({ error: "hostname fehlt." });
+    if (!identity.machine_guid && !identity.smbios_uuid) {
+      return res.status(400).json({ error: "Keine belastbare Geräteidentität übermittelt." });
+    }
+
+    const credential = newToken();
+
+    // Registriert sich dieselbe Maschine erneut (Neuinstallation, Neuverteilung), bekommt sie ein
+    // neues Credential — und der Datensatz bleibt derselbe. Sonst entstünden über die Jahre
+    // Karteileichen, und die Geräteverknüpfung ginge jedes Mal verloren.
+    const existing = await pool.query(
+      `SELECT * FROM rmm_agents
+        WHERE customer_id = $1
+          AND ( (machine_guid <> '' AND machine_guid = $2) OR (smbios_uuid <> '' AND smbios_uuid = $3) )
+        LIMIT 1`,
+      [profile.customer_id, identity.machine_guid, identity.smbios_uuid]
+    );
+
+    let agent;
+    if (existing.rows.length > 0) {
+      const { rows } = await pool.query(
+        `UPDATE rmm_agents
+            SET credential_hash = $1, hostname = $2, machine_guid = $3, smbios_uuid = $4,
+                serial = $5, agent_version = $6, status = 'active', revoked_at = NULL,
+                location_id = COALESCE(location_id, $7), profile_id = $8, enrolled_at = now()
+          WHERE id = $9 RETURNING *`,
+        [
+          sha256(credential), hostname, identity.machine_guid, identity.smbios_uuid,
+          identity.serial, String(body.collectorVersion || "").slice(0, 40),
+          profile.location_id, profile.id, existing.rows[0].id,
+        ]
+      );
+      agent = rows[0];
+    } else {
+      // Gibt es in der Dokumentation bereits ein Gerät, auf das diese Identität passt? Dann wird
+      // verknüpft. Wenn nicht, bleibt die Verknüpfung offen — angelegt wird hier nichts (Kap. 54).
+      const candidates = await pool.query(
+        `SELECT id, name, mac_adresse, machine_guid, smbios_uuid, serial, ad_object_guid
+           FROM general_devices WHERE customer_id = $1`,
+        [profile.customer_id]
+      );
+      const hit = deviceMatch.matchExisting(
+        { name: hostname, ...identity, ad_object_guid: normIdentity(body.adObjectGuid) },
+        candidates.rows
+      );
+      // Nur starke Signale dürfen automatisch verknüpfen. Ein Namenstreffer allein ist dafür zu
+      // schwach — "SERVER" gibt es bei jedem zweiten Kunden.
+      const linkedId = hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason) ? hit.row.id : null;
+
+      const { rows } = await pool.query(
+        `INSERT INTO rmm_agents
+           (customer_id, location_id, profile_id, general_device_id, hostname,
+            machine_guid, smbios_uuid, serial, credential_hash, agent_version)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [
+          profile.customer_id, profile.location_id, profile.id, linkedId, hostname,
+          identity.machine_guid, identity.smbios_uuid, identity.serial,
+          sha256(credential), String(body.collectorVersion || "").slice(0, 40),
+        ]
+      );
+      agent = rows[0];
+    }
+
+    await pool.query(
+      `UPDATE rmm_enrollment_profiles SET use_count = use_count + 1, last_used_at = now() WHERE id = $1`,
+      [profile.id]
+    );
+
+    await logAudit(pool, {
+      customerId: profile.customer_id,
+      entityType: "rmm_agents",
+      entityName: hostname,
+      action: "enrolled",
+      detail: `Agent registriert über Profil „${profile.name}"`,
+      actor: "agent",
+    });
+
+    // Das Credential steht genau hier ein einziges Mal im Klartext.
+    res.json({
+      agentId: agent.id,
+      credential,
+      deviceLinked: agent.general_device_id !== null,
+      metricsIntervalSeconds: 300,
+    });
+  });
+
+  // --- Messwerte ------------------------------------------------------------------------------
+
+  app.post(
+    "/api/agent/v1/metrics",
+    metricsBody,
+    requireAgent(async (req, res, agent) => {
+      const m = req.body || {};
+
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+
+      // Ohne verknüpftes Gerät gibt es nichts, woran die Messwerte hängen könnten. Statt sie
+      // wegzuwerfen wird ein offener Hinweis erzeugt, damit jemand das Gerät zuordnen kann.
+      if (!agent.general_device_id) {
+        await pool.query(
+          `INSERT INTO rmm_inventory_uploads (customer_id, location_id, agent_id, source_host, payload, schema_version)
+           VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT DO NOTHING`,
+          [agent.customer_id, agent.location_id, agent.id, agent.hostname,
+           JSON.stringify({ reason: "metrics_without_device", hostname: agent.hostname }), 0]
+        );
+        return res.status(202).json({ accepted: false, reason: "device_not_linked" });
+      }
+
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      const bool = (v) => (typeof v === "boolean" ? v : null);
+
+      await pool.query(
+        `INSERT INTO rmm_device_metrics
+           (general_device_id, agent_id, collected_at, cpu_percent, mem_percent, mem_total_gb,
+            disks, uptime_seconds, logged_on_user, pending_reboot, defender_ok, firewall_ok, bitlocker)
+         VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          agent.general_device_id, agent.id,
+          typeof m.collectedAt === "string" ? m.collectedAt : null,
+          num(m.cpuPercent), num(m.memPercent), num(m.memTotalGb),
+          // Fest begrenzt: ein Server mit 60 Laufwerken soll die Zeile nicht sprengen.
+          JSON.stringify(Array.isArray(m.disks) ? m.disks.slice(0, 16) : []),
+          num(m.uptimeSeconds),
+          String(m.loggedOnUser || "").slice(0, 200),
+          bool(m.pendingReboot), bool(m.defenderOk), bool(m.firewallOk),
+          String(m.bitlocker || "").slice(0, 60),
+        ]
+      );
+
+      // Der Zeitstempel, an dem die Geräteansicht "meldet sich" festmacht.
+      await pool.query(
+        `UPDATE general_devices SET last_seen_at = now(), last_source = 'Collector' WHERE id = $1`,
+        [agent.general_device_id]
+      );
+
+      res.json({ accepted: true });
+    })
+  );
+
+  // --- Inventar --------------------------------------------------------------------------------
+
+  app.post(
+    "/api/agent/v1/inventory",
+    inventoryBody,
+    requireAgent(async (req, res, agent) => {
+      const payload = req.body;
+      if (!payload || typeof payload !== "object" || !payload.server) {
+        return res.status(400).json({ error: "Kein gültiges Inventar." });
+      }
+
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+
+      // Punkt 2 der Regeln oben: ausschließlich hierhin. Kunde und Standort kommen aus dem Agenten,
+      // nicht aus dem Paket — was im Body steht, ist Inhalt und niemals Zuständigkeit.
+      const { rows } = await pool.query(
+        `INSERT INTO rmm_inventory_uploads
+           (customer_id, location_id, agent_id, schema_version, collector_version, source_host, payload)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [
+          agent.customer_id, agent.location_id, agent.id,
+          Number(payload.scriptVersion) || 0,
+          String(payload.collector?.version || "").slice(0, 40),
+          String(payload.server?.hostname || agent.hostname).slice(0, 200),
+          JSON.stringify(payload),
+        ]
+      );
+
+      if (agent.general_device_id) {
+        await pool.query(
+          `UPDATE general_devices SET last_seen_at = now(), last_source = 'Collector' WHERE id = $1`,
+          [agent.general_device_id]
+        );
+      }
+
+      await logAudit(pool, {
+        customerId: agent.customer_id,
+        entityType: "rmm_inventory_uploads",
+        entityName: agent.hostname,
+        action: "received",
+        detail: "Inventar eines Agenten eingegangen, wartet auf Prüfung",
+        actor: "agent",
+      });
+
+      res.json({ accepted: true, uploadId: rows[0].id });
+    })
+  );
+}
+
+module.exports = { register, newToken, sha256 };

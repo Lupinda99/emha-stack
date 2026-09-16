@@ -12,6 +12,7 @@ const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./impor
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
+const agentApi = require("./agent-api");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 
@@ -65,7 +66,16 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "1mb" }));
+// 1 MB reicht für alles, was ein Formular dieser App je sendet, und ist gleichzeitig die Grenze,
+// die ein versehentlich oder absichtlich riesiger Request nicht überschreiten soll. Das Inventar
+// eines Domain Controllers mit tausend Benutzern ist um Größenordnungen größer und bringt seine
+// eigene, ausdrückliche Grenze mit (siehe agent-api.js) — es muss diesen Parser deshalb umgehen,
+// sonst würde es hier abgewiesen, bevor die zuständige Stelle es überhaupt sieht.
+const globalJson = express.json({ limit: "1mb" });
+app.use((req, res, next) => {
+  if (req.path === "/api/agent/v1/inventory") return next();
+  return globalJson(req, res, next);
+});
 
 // Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
 // once, instead of at each of the ~30 individual routes below (missing even one there would be a
@@ -80,6 +90,10 @@ app.use((req, res, next) => {
     WRITE_METHODS.has(req.method) &&
     req.path.startsWith("/api/") &&
     req.path !== "/api/assistant/interpret" &&
+    // Die Agent-API hat ihre eigene Authentifizierung und kennt keine Authentik-Benutzer. Ohne
+    // diese Ausnahme entschiede hier die Auswertung leerer Gruppen-Header darüber, ob ein Agent
+    // schreiben darf — das ergibt zufällig das richtige Ergebnis und wäre trotzdem falsch.
+    !req.path.startsWith("/api/agent/v1/") &&
     !getPermissions(req).canWrite
   ) {
     return res.status(403).json({ error: "Keine Schreibrechte." });
@@ -2126,7 +2140,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     device.passwort = decryptField(device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
   }
 
-  const [relations, tags, audit] = await Promise.all([
+  const [relations, tags, audit, metrics] = await Promise.all([
     pool.query(
       `SELECT dr.id, dr.label, dr.related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
          FROM device_relations dr JOIN general_devices gd ON gd.id = dr.related_device_id
@@ -2146,6 +2160,12 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
         ORDER BY created_at DESC LIMIT 15`,
       [device.customer_id, device.name]
     ),
+    // Der jeweils neueste Messwert — mehr braucht die Geräteansicht nicht. Ein Verlauf über die
+    // letzten Stunden kommt, wenn es etwas zu zeichnen gibt; jetzt wäre es eine leere Kurve.
+    pool.query(
+      `SELECT * FROM rmm_device_metrics WHERE general_device_id = $1 ORDER BY collected_at DESC LIMIT 1`,
+      [device.id]
+    ),
   ]);
 
   res.json({
@@ -2153,6 +2173,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     relations: relations.rows,
     tags: tags.rows,
     audit: audit.rows,
+    metrics: metrics.rows[0] || null,
     canViewSecrets: perms.canViewSecrets,
   });
 });
@@ -2200,6 +2221,115 @@ app.get("/api/agent/download/:kind", async (req, res) => {
   res.type(info.type);
   res.download(info.full, info.file);
 });
+
+// --- Enrollment-Token verwalten (Technikerseite) ---------------------------------------------
+//
+// Der Token bestimmt, welchem Kunden und Standort sich ein Gerät zuordnet. Ihn auszustellen ist
+// damit eine Rechtevergabe und keine Kleinigkeit — deshalb admin-gebunden, und deshalb wird jede
+// Ausstellung und jeder Widerruf auditiert.
+
+app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
+            p.last_used_at, p.revoked_at, p.created_by, p.created_at,
+            COALESCE(l.name, '') AS location_name,
+            (SELECT count(*) FROM rmm_agents a WHERE a.profile_id = p.id) AS agent_count
+       FROM rmm_enrollment_profiles p
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.customer_id = $1
+      ORDER BY p.created_at DESC`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+app.post("/api/customers/:id/enrollment-profiles", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Enrollment-Token ausstellen." });
+
+  const customerId = Number(req.params.id);
+  const { rows: cust } = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
+  if (cust.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+
+  const name = String(req.body?.name || "").trim().slice(0, 120) || "Standard";
+  const locationId = req.body?.locationId ? Number(req.body.locationId) : null;
+  // Ein Standort muss zu diesem Kunden gehören — sonst könnte ein Token Geräte in die
+  // Dokumentation eines fremden Kunden einliefern.
+  if (locationId) {
+    const { rows } = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [
+      locationId, customerId,
+    ]);
+    if (rows.length === 0) return res.status(400).json({ error: "Standort gehört nicht zu diesem Kunden." });
+  }
+
+  const days = Number(req.body?.expiresInDays);
+  const expiresAt = Number.isFinite(days) && days > 0 ? new Date(Date.now() + days * 86400000) : null;
+  const maxUses = Number.isFinite(Number(req.body?.maxUses)) && Number(req.body.maxUses) > 0
+    ? Number(req.body.maxUses) : null;
+
+  const token = agentApi.newToken();
+  const { rows } = await pool.query(
+    `INSERT INTO rmm_enrollment_profiles (customer_id, location_id, name, token_hash, expires_at, max_uses, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+    [customerId, locationId, name, agentApi.sha256(token), expiresAt, maxUses, currentUser(req)]
+  );
+
+  await logAudit(pool, {
+    customerId,
+    customerName: cust[0].name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: name,
+    action: "created",
+    detail: `Enrollment-Token ausgestellt${expiresAt ? `, gültig bis ${expiresAt.toISOString().slice(0, 10)}` : ""}`,
+    actor: currentUser(req),
+  });
+
+  // Der Klartext existiert nur in dieser einen Antwort. Gespeichert ist ausschließlich der Hash;
+  // ein verlorener Token lässt sich nicht nachschlagen, nur ersetzen.
+  res.json({ id: rows[0].id, token });
+});
+
+app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Enrollment-Token widerrufen." });
+  const { rows } = await pool.query(
+    `UPDATE rmm_enrollment_profiles SET enabled = false, revoked_at = now()
+      WHERE id = $1 AND revoked_at IS NULL RETURNING customer_id, name`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden oder bereits widerrufen." });
+
+  await logAudit(pool, {
+    customerId: rows[0].customer_id,
+    entityType: "rmm_enrollment_profiles",
+    entityName: rows[0].name,
+    action: "revoked",
+    detail: "Enrollment-Token widerrufen — bereits registrierte Agenten bleiben davon unberührt",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Die Agent-API selbst --------------------------------------------------------------------
+// Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
+agentApi.register(app, { pool, express, deviceMatch, logAudit });
+
+// --- Aufbewahrung der Messwerte (Kap. 131) ---------------------------------------------------
+// Rohwerte 30 Tage. Bei 3000 Geräten im Fünf-Minuten-Takt sind das rund 26 Millionen Zeilen —
+// ohne Löschen wächst die Tabelle unbegrenzt weiter. Verdichtung auf Stundenmittel kommt, wenn
+// es die ersten echten Zahlen gibt; vorher wäre sie geraten. Bewusst hier und nicht in einem
+// eigenen Worker: es gibt noch keinen, und ein Intervall im laufenden Prozess ist für eine
+// einzelne Löschabfrage pro Tag die ehrlichere Lösung als ein Dienst, der sonst nichts tut.
+const METRICS_RETENTION_DAYS = 30;
+setInterval(async () => {
+  try {
+    const { rowCount } = await pool.query(
+      `DELETE FROM rmm_device_metrics WHERE collected_at < now() - ($1 || ' days')::interval`,
+      [METRICS_RETENTION_DAYS]
+    );
+    if (rowCount > 0) console.log(`Messwerte aufgeräumt: ${rowCount} Zeilen älter als ${METRICS_RETENTION_DAYS} Tage`);
+  } catch (err) {
+    console.error("Aufräumen der Messwerte fehlgeschlagen:", err.message);
+  }
+}, 24 * 60 * 60 * 1000).unref();
 
 // Distinct domain names documented across a customer's Standorte — used purely as a display hint
 // on the Geräte tab (prefixing a plain "jdoe" username as "CONTOSO\jdoe" so the full logon name is

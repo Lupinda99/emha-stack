@@ -5584,7 +5584,7 @@ async function renderDeviceDetail(deviceId) {
   if (!target) return;
   target.innerHTML = loadingHtml("Lädt Gerät...");
 
-  const { device, relations, tags, audit, canViewSecrets } = await api(`/api/general-devices/${deviceId}/detail`);
+  const { device, relations, tags, audit, metrics, canViewSecrets } = await api(`/api/general-devices/${deviceId}/detail`);
   const st = deviceStatus(device);
   const customerId = deviceViewState.customerId || device.customer_id;
 
@@ -5615,7 +5615,7 @@ async function renderDeviceDetail(deviceId) {
       </div>
     </div>
 
-    ${healthSectionHtml(device, customerId)}
+    ${healthSectionHtml(device, customerId, metrics)}
 
     <section class="dash-card">
       <header class="dash-card-head"><h2>Dokumentation</h2></header>
@@ -5693,10 +5693,11 @@ async function renderDeviceDetail(deviceId) {
   `;
 }
 
-// Die Zustandsleiste. Solange kein Collector auf dem Gerät gelaufen ist, gibt es
-// nichts zu messen — und statt vier Kacheln mit Gedankenstrichen steht hier
-// dann, woran es liegt und was zu tun ist.
-function healthSectionHtml(device, customerId) {
+// Die Zustandsleiste — die eine Stelle auf dieser Seite, die laut sein darf.
+//
+// Solange kein Collector auf dem Gerät gelaufen ist, gibt es nichts zu messen. Dann stehen hier
+// keine vier Kacheln mit Gedankenstrichen, sondern was fehlt und was zu tun ist.
+function healthSectionHtml(device, customerId, metrics) {
   if (!device.last_seen_at) {
     return `
       <div class="dev-empty">
@@ -5708,28 +5709,88 @@ function healthSectionHtml(device, customerId) {
       </div>`;
   }
 
-  // Ab hier gibt es einen letzten Kontakt, aber noch keine Messwerte: die kommen
-  // mit dem regelmäßigen Lauf (Stufe 2). Bis dahin zeigt die Leiste, was wirklich
-  // bekannt ist, statt Platzhalterzahlen zu erfinden.
+  if (!metrics) {
+    // Das Gerät war schon einmal da, hat aber noch keine Messwerte geschickt — etwa weil bisher
+    // nur ein einmaliger Inventarlauf stattgefunden hat.
+    return `
+      <div class="dev-empty">
+        <p><strong>Noch keine Messwerte.</strong>
+           Das Gerät wurde erfasst, meldet aber noch keine laufenden Werte. Die kommen, sobald der
+           Collector dort regelmäßig läuft.</p>
+      </div>`;
+  }
+
+  // BIGINT kommt aus node-postgres als Zeichenkette zurück, damit bei sehr großen Zahlen keine
+  // Genauigkeit verloren geht. Ohne diese Umwandlung würde aus der Laufzeit eine Textaddition.
+  const uptimeDays = Math.floor(Number(metrics.uptime_seconds || 0) / 86400);
+  const uptimeHours = Math.floor((Number(metrics.uptime_seconds || 0) % 86400) / 3600);
+
+  const disks = Array.isArray(metrics.disks) ? metrics.disks : [];
+  // Das Systemlaufwerk ist das, worauf es ankommt; die übrigen stehen weiter unten im Detail.
+  const sys = disks.find((d) => String(d.drive || "").toUpperCase().startsWith("C")) || disks[0] || null;
+  const freePercent = sys && sys.totalGb ? (sys.freeGb / sys.totalGb) * 100 : null;
+
+  const cells = [
+    gaugeCellHtml("Prozessor", metrics.cpu_percent, "%", metrics.cpu_percent, 80, 92),
+    gaugeCellHtml(
+      "Arbeitsspeicher",
+      metrics.mem_percent,
+      "%",
+      metrics.mem_percent,
+      85,
+      95,
+      metrics.mem_total_gb ? `von ${Math.round(metrics.mem_total_gb)} GB` : ""
+    ),
+    sys
+      ? gaugeCellHtml(
+          `Laufwerk ${escapeHtml(sys.drive || "C:")}`,
+          Math.round(sys.freeGb),
+          "GB frei",
+          // Beim Speicherplatz ist WENIG der Alarmfall — die Schwellen sind deshalb gespiegelt:
+          // gezeigt wird die Belegung, gewarnt wird ab wenig freiem Platz.
+          freePercent === null ? null : 100 - freePercent,
+          85,
+          92
+        )
+      : "",
+    `<div class="health-cell">
+       <span class="health-label">Laufzeit</span>
+       <span class="health-value">${uptimeDays}<span class="unit">d</span> ${uptimeHours}<span class="unit">h</span></span>
+     </div>`,
+  ].filter(Boolean);
+
+  const chips = [
+    metrics.pending_reboot === true ? { label: "Neustart erforderlich", tone: "warn" } : null,
+    metrics.defender_ok === false ? { label: "Defender aus", tone: "fail" } : null,
+    metrics.firewall_ok === false ? { label: "Firewall aus", tone: "fail" } : null,
+    metrics.bitlocker ? { label: `BitLocker: ${metrics.bitlocker}`, tone: "" } : null,
+    metrics.logged_on_user ? { label: `Angemeldet: ${metrics.logged_on_user}`, tone: "" } : null,
+  ].filter(Boolean);
+
   return `
-    <div class="health-strip">
-      <div class="health-cell">
-        <span class="health-label">Letzter Kontakt</span>
-        <span class="health-value">${escapeHtml(relativeTimeDe(Date.now() - new Date(device.last_seen_at).getTime()))}</span>
-      </div>
-      <div class="health-cell">
-        <span class="health-label">Quelle</span>
-        <span class="health-value" style="font-size:var(--fs-base);">${escapeHtml(device.last_source || "unbekannt")}</span>
-      </div>
-      <div class="health-cell">
-        <span class="health-label">Betriebssystem</span>
-        <span class="health-value" style="font-size:var(--fs-base);">${escapeHtml(device.os || "unbekannt")}</span>
-      </div>
-      <div class="health-cell">
-        <span class="health-label">Auslastung</span>
-        <span class="health-value" style="font-size:var(--fs-base); color:var(--muted);">noch nicht erfasst</span>
-      </div>
-    </div>`;
+    <div class="health-strip">${cells.join("")}</div>
+    ${
+      chips.length > 0
+        ? `<div class="health-chips">${chips
+            .map((c) => `<span class="health-chip ${c.tone ? "is-" + c.tone : ""}">${escapeHtml(c.label)}</span>`)
+            .join("")}</div>`
+        : ""
+    }`;
+}
+
+// Eine Kachel mit Wert und Balken. `level` ist der Wert, an dem die Warnschwellen hängen — der ist
+// nicht immer derselbe wie der angezeigte (beim Speicherplatz wird "frei" gezeigt, aber auf
+// "belegt" gewarnt).
+function gaugeCellHtml(label, value, unit, level, warnAt, failAt, sub) {
+  if (value === null || value === undefined) return "";
+  const pct = level === null || level === undefined ? null : Math.max(0, Math.min(100, level));
+  const tone = pct === null ? "" : pct >= failAt ? "is-fail" : pct >= warnAt ? "is-warn" : "";
+  return `<div class="health-cell">
+    <span class="health-label">${escapeHtml(label)}</span>
+    <span class="health-value">${Math.round(value)}<span class="unit">${escapeHtml(unit)}</span></span>
+    ${pct === null ? "" : `<div class="health-bar ${tone}"><span style="width:${pct.toFixed(0)}%"></span></div>`}
+    ${sub ? `<span class="health-label">${escapeHtml(sub)}</span>` : ""}
+  </div>`;
 }
 
 function fieldHtml(label, value, extraClass) {

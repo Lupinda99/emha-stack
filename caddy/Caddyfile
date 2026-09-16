@@ -140,18 +140,41 @@ doku.emha.app {
 	import app_csp
 	import perf
 
-	route {
+	# Die Agent-API. Ein Collector auf einem Kundenserver kann sich nicht per SSO anmelden, also
+	# muss dieser eine Pfad an forward_auth vorbei — er bringt seine eigene Authentifizierung mit
+	# (Bearer-Token, siehe doku/agent-api.js). Alles andere auf diesem Host bleibt SSO-pflichtig.
+	#
+	# WICHTIG: sobald ein Host unterschiedliche Auth-Anforderungen pro Pfad hat, muessen ALLE
+	# Zweige in `handle`-Bloecken stehen und es darf keine nackte Direktive (forward_auth,
+	# reverse_proxy) daneben geben. Caddy sortiert Direktiven nach eigener interner Rangfolge und
+	# nicht nach der Reihenfolge in der Datei — ein nacktes forward_auth wuerde sonst auch fuer den
+	# Agent-Pfad gelten und die Trennung stillschweigend aushebeln. Dieselbe Falle hat bei
+	# share.emha.app schon einmal zugeschlagen; der Block dort ist die Vorlage.
+	#
+	# strip_client_identity bleibt auch hier drin: der Agent darf keine X-Authentik-*-Header
+	# mitschicken und sich damit als angemeldeter Techniker ausgeben (Masterplan Kap. 7).
+	@agent path /api/agent/v1/*
+	handle @agent {
 		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
 		reverse_proxy doku:3000 {
 			header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+		}
+	}
+
+	handle {
+		route {
+			import strip_client_identity
+			reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+			forward_auth authentik-server:9000 {
+				uri /outpost.goauthentik.io/auth/caddy
+				copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+				trusted_proxies private_ranges
+			}
+
+			reverse_proxy doku:3000 {
+				header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+			}
 		}
 	}
 }
