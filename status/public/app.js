@@ -237,7 +237,7 @@ async function renderMonitors() {
         ${customersCache.map((c) => `<option value="${c.id}" ${monitorsFilter.customerId === String(c.id) ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
       </select>
       <span class="spacer"></span>
-      ${me.isAdmin ? `<button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
+      ${me.isAdmin ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button><button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
     </div>
     <div id="monitors-body"></div>
   `;
@@ -245,7 +245,10 @@ async function renderMonitors() {
     monitorsFilter.customerId = e.target.value;
     renderMonitors();
   });
-  if (me.isAdmin) document.getElementById("add-monitor-btn").addEventListener("click", () => openMonitorDialog(null));
+  if (me.isAdmin) {
+    document.getElementById("add-monitor-btn").addEventListener("click", () => openMonitorDialog(null));
+    document.getElementById("manage-customers-btn").addEventListener("click", () => openCustomersDialog());
+  }
 
   const body = document.getElementById("monitors-body");
   if (filtered.length === 0) {
@@ -366,6 +369,54 @@ function confirmDialog(message) {
     const finish = (result) => { overlay.remove(); resolve(result); };
     overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
     overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
+  });
+}
+
+// Every dialog across the app (monitor, heartbeat, maintenance window, incident, public page)
+// picks a customer from a <select>, but nothing ever creates one — this is the one place that
+// does, reachable from the "Kunden verwalten" button next to the customer filter on the
+// Monitore tab.
+async function openCustomersDialog() {
+  await loadCustomers();
+  const overlay = openDialog(`
+    <h2>Kunden verwalten</h2>
+    <div id="customers-list"></div>
+    <form id="customer-add-form" class="field-group" style="margin-top:var(--space-4);">
+      ${field(`<label for="customer-name">Neuer Kunde</label>`, `<input id="customer-name" required placeholder="Kunde Beispiel GmbH">`)}
+      <p id="customer-error" class="field-error"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="customers-close">Schließen</button>
+        <button type="submit" class="btn btn-primary">Anlegen</button>
+      </div>
+    </form>
+  `);
+  function renderList() {
+    const listEl = overlay.querySelector("#customers-list");
+    listEl.innerHTML =
+      customersCache.length === 0
+        ? `<p class="muted">Noch keine Kunden.</p>`
+        : `<ul class="list">${customersCache.map((c) => `<li class="list-row">${escapeHtml(c.name)} <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}" style="float:right;">Löschen</button></li>`).join("")}</ul>`;
+    listEl.querySelectorAll(".customer-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Kunden wirklich löschen? Zugehörige Monitore verlieren die Kundenzuordnung."))) return;
+        await api(`/api/customers/${btn.dataset.id}`, { method: "DELETE" });
+        await loadCustomers();
+        renderList();
+      })
+    );
+  }
+  renderList();
+  overlay.querySelector("#customers-close").addEventListener("click", () => { overlay.remove(); render(); });
+  overlay.querySelector("#customer-add-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
+      document.getElementById("customer-name").value = "";
+      await loadCustomers();
+      renderList();
+    } catch (err) {
+      overlay.querySelector("#customer-error").textContent = err.message;
+    }
   });
 }
 
