@@ -9,6 +9,7 @@ const http = require("http");
 const https = require("https");
 const geoip = require("geoip-lite");
 const emailSecurity = require("./lib/email-security");
+const dnsPropagation = require("./lib/dns-propagation");
 
 const app = express();
 
@@ -192,6 +193,85 @@ app.post("/api/dns", async (req, res) => {
   } catch (err) {
     res.json({ host, type, records: [], error: mapDnsError(err) });
   }
+});
+
+// --- DNS-Propagation ---
+// Same query, run in parallel against a fixed set of well-known public resolvers plus the
+// domain's own authoritative nameservers, so a "did my change actually roll out" check doesn't
+// depend on this server's own (possibly cached) resolver. Each resolver gets its own short-lived
+// dns.promises.Resolver pointed at a single IP — tries:1 keeps the worst case bounded to the
+// timeout instead of Node's default of retrying 4x.
+const PUBLIC_RESOLVERS = [
+  { label: "Google", ip: "8.8.8.8" },
+  { label: "Cloudflare", ip: "1.1.1.1" },
+  { label: "Quad9", ip: "9.9.9.9" },
+  { label: "Deutsche Telekom", ip: "194.25.0.60" },
+];
+const PROPAGATION_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME"];
+
+function formatPropagationRecords(type, raw) {
+  if (type === "A" || type === "AAAA") {
+    return { records: raw.map((r) => r.address), ttl: raw.length > 0 ? raw[0].ttl : null };
+  }
+  if (type === "MX") return { records: raw.map((r) => `${r.priority} ${r.exchange}`), ttl: null };
+  if (type === "TXT") return { records: raw.map((chunks) => chunks.join("")), ttl: null };
+  return { records: raw, ttl: null }; // NS, CNAME
+}
+
+async function queryAt(serverIp, host, type) {
+  const resolver = new dns.Resolver({ timeout: 4000, tries: 1 });
+  resolver.setServers([serverIp]);
+  let raw;
+  if (type === "A") raw = await resolver.resolve4(host, { ttl: true });
+  else if (type === "AAAA") raw = await resolver.resolve6(host, { ttl: true });
+  else if (type === "MX") raw = await resolver.resolveMx(host);
+  else if (type === "TXT") raw = await resolver.resolveTxt(host);
+  else if (type === "NS") raw = await resolver.resolveNs(host);
+  else if (type === "CNAME") raw = await resolver.resolveCname(host);
+  return formatPropagationRecords(type, raw);
+}
+
+app.post("/api/dns-propagation", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const type = String(req.body.type || "A").toUpperCase();
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!PROPAGATION_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Record-Typ" });
+
+  const publicResults = await Promise.all(
+    PUBLIC_RESOLVERS.map(async (r) => {
+      try {
+        const { records, ttl } = await queryAt(r.ip, host, type);
+        return { label: r.label, server: r.ip, records, ttl, error: null };
+      } catch (err) {
+        return { label: r.label, server: r.ip, records: [], ttl: null, error: mapDnsError(err) };
+      }
+    })
+  );
+
+  let nsNames = [];
+  try {
+    nsNames = (await dns.resolveNs(host)).slice(0, 4);
+  } catch {
+    // No own NS (common for a subdomain without a delegated zone) — authoritative section stays empty.
+  }
+  const authResults = await Promise.all(
+    nsNames.map(async (ns) => {
+      try {
+        const ip = await resolveTarget(ns); // SSRF guard: an attacker-controlled NS record must not point us at an internal host
+        const { records, ttl } = await queryAt(ip, host, type);
+        return { label: ns, server: ip, records, ttl, error: null };
+      } catch (err) {
+        return { label: ns, server: null, records: [], ttl: null, error: err.code === "EBLOCKEDTARGET" ? err.message : mapDnsError(err) };
+      }
+    })
+  );
+
+  res.json({
+    host,
+    type,
+    resolvers: dnsPropagation.annotateConsensus(publicResults),
+    authoritative: dnsPropagation.annotateConsensus(authResults),
+  });
 });
 
 // --- Reverse DNS (PTR) ---

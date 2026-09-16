@@ -18,10 +18,12 @@ async function api(path, body) {
 }
 
 const DNS_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME", SOA: "SOA" };
+const PROPAGATION_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME" };
 const TAB_LABELS = {
   full: "Gesamt-Check",
   emailsec: "E-Mail-Sicherheit",
   dns: "DNS",
+  dnsprop: "DNS-Propagation",
   ptr: "Reverse DNS",
   port: "Port-Check",
   ssl: "SSL-Zertifikat",
@@ -39,7 +41,7 @@ const TAB_LABELS = {
 const TAB_GROUPS = [
   { label: "Schnellprüfung", modes: ["full"] },
   { label: "E-Mail", modes: ["emailsec"] },
-  { label: "DNS", modes: ["dns", "ptr"] },
+  { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
   { label: "Web & Sicherheit", modes: ["ssl", "httpcheck", "blacklist", "watchlist"] },
   { label: "Informationen", modes: ["whois"] },
@@ -132,6 +134,16 @@ function render() {
             : ""
         }
         ${
+          mode === "dnsprop"
+            ? `<label for="lf-type">Record-Typ</label>
+               <select id="lf-type" name="type">
+                 ${Object.keys(PROPAGATION_TYPE_LABELS)
+                   .map((t) => `<option value="${t}">${PROPAGATION_TYPE_LABELS[t]}</option>`)
+                   .join("")}
+               </select>`
+            : ""
+        }
+        ${
           mode === "port"
             ? `<label for="lf-port">Port</label>
                <input id="lf-port" name="port" type="number" min="1" max="65535" value="443" required>`
@@ -176,6 +188,8 @@ function render() {
         ? " (DNS, Ports, TLS, HTTP, Whois, Blacklists — kann einige Sekunden dauern)"
         : mode === "emailsec"
         ? " (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, MX — kann einige Sekunden dauern)"
+        : mode === "dnsprop"
+        ? " (mehrere Resolver parallel)"
         : ""
     }</p>`;
     try {
@@ -188,6 +202,9 @@ function render() {
       } else if (mode === "dns") {
         const data = await api("/api/dns", { host, type: fd.get("type") });
         renderDnsResult(resultEl, data);
+      } else if (mode === "dnsprop") {
+        const data = await api("/api/dns-propagation", { host, type: fd.get("type") });
+        renderDnsPropagationResult(resultEl, data);
       } else if (mode === "ptr") {
         const data = await api("/api/reverse-dns", { host });
         renderReverseDnsResult(resultEl, data);
@@ -729,6 +746,43 @@ function renderDnsResult(el, data) {
       data.records.length === 0
         ? `<p class="muted">Keine Einträge gefunden.</p>`
         : `<ul class="result-list">${data.records.map((r) => `<li class="mono">${escapeHtml(r)}</li>`).join("")}</ul>`
+    }
+  `;
+}
+
+function propagationRow(entry) {
+  if (entry.error) {
+    return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="status-fail">${escapeHtml(entry.error)}</span></div>`;
+  }
+  const valueClass = entry.matchesConsensus === false ? "status-warn" : "";
+  const value = (entry.records.join(", ") || "—") + (entry.ttl != null ? ` (TTL ${entry.ttl}s)` : "");
+  return `<div class="result-row"><span>${escapeHtml(entry.label)}</span><span class="mono ${valueClass}">${escapeHtml(value)}</span></div>`;
+}
+
+function renderDnsPropagationResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const all = [...data.resolvers, ...data.authoritative];
+  const anyDivergence = all.some((e) => e.matchesConsensus === false);
+  const summaryClass = anyDivergence ? "status-warn" : "status-ok";
+  const summaryText = anyDivergence
+    ? "Abweichungen zwischen den Resolvern — die Änderung ist noch nicht überall verteilt."
+    : "Alle geprüften Resolver liefern denselben Stand.";
+
+  el.innerHTML = `
+    <h2>${escapeHtml(data.type)}-Propagation für ${escapeHtml(data.host)}</h2>
+    <p class="summary-line ${summaryClass}">${summaryText}</p>
+
+    <h3>Öffentliche Resolver</h3>
+    ${data.resolvers.map(propagationRow).join("")}
+
+    <h3>Autoritative Nameserver</h3>
+    ${
+      data.authoritative.length === 0
+        ? `<p class="muted">Keine eigenen Nameserver gefunden (evtl. eine Subdomain ohne eigene Zone — die übergeordnete Domain prüfen).</p>`
+        : data.authoritative.map(propagationRow).join("")
     }
   `;
 }
