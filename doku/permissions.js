@@ -1,0 +1,43 @@
+// Rechte-Matrix (Masterplan Kap. 28, 78, 123, 124).
+//
+// Gruppen kommen aus Authentik (Header X-Authentik-Groups, von Caddy nach forward_auth gesetzt,
+// vom Client nicht setzbar — strip_client_identity). Die Auswertung passiert ausschließlich hier
+// und serverseitig; das Frontend blendet damit nur Knöpfe aus, entscheiden tut der Server.
+//
+// "admins" ist Superuser und bekommt alles — Standing Rule: jede Policy hat einen Superuser-Bypass,
+// damit für den Admin nie ein manueller Gruppenschritt nötig wird.
+//
+// Bestehende Gruppen behalten ihre Bedeutung:
+//   doku-readonly    nimmt jedes Schreibrecht weg, auch die rmm.*-Aktionen
+//   doku-no-secrets  nimmt das Recht, Passwörter zu sehen
+// Neu für RMM (D2, 2026-09-16):
+//   rmm-operator     darf Agenten zuordnen und Inventar/Messwerte/Dienst-Neustart anstoßen
+//   rmm-admin        zusätzlich Neustart, Sperren, Quarantäne, Versionsmatrix, Feature Flags,
+//                    Checks und Alerts
+const GROUP_GRANTS = {
+  "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link"],
+  "rmm-admin": [
+    "rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.command.reboot",
+    "rmm.agent.link", "rmm.agent.revoke", "rmm.agent.quarantine", "rmm.enrollment.manage",
+    "rmm.versions.edit", "rmm.flags.edit", "rmm.checks.edit", "rmm.alerts.ack",
+  ],
+};
+
+const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets"]);
+
+// Alles außer reinem Ansehen zählt als Schreibrecht und fällt mit doku-readonly weg.
+const READ_ONLY_SAFE = new Set(["rmm.view", "doku.secrets"]);
+
+function permissionsFor(groups) {
+  const list = Array.isArray(groups) ? groups : [];
+  if (list.includes("admins")) return new Set(ALL);
+
+  const set = new Set(["rmm.view"]);
+  for (const g of list) for (const p of GROUP_GRANTS[g] || []) set.add(p);
+  if (!list.includes("doku-readonly")) set.add("doku.write");
+  else for (const p of [...set]) if (!READ_ONLY_SAFE.has(p)) set.delete(p);
+  if (!list.includes("doku-no-secrets")) set.add("doku.secrets");
+  return set;
+}
+
+module.exports = { permissionsFor, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };

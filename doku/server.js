@@ -13,6 +13,7 @@ const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
+const permissions = require("./permissions");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -325,12 +326,31 @@ function isAdminReq(req) {
 // check in this file.
 function getPermissions(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
-  const isAdmin = groups.includes("admins");
+  // Seit D2 (2026-09-16) kommt alles aus der Matrix in permissions.js; die drei bekannten Flags
+  // bleiben als Abkürzung erhalten, damit keine der bestehenden Aufrufstellen umgebaut werden muss.
+  const set = permissions.permissionsFor(groups);
   return {
-    isAdmin,
-    canWrite: isAdmin || !groups.includes("doku-readonly"),
-    canViewSecrets: isAdmin || !groups.includes("doku-no-secrets"),
+    isAdmin: groups.includes("admins"),
+    canWrite: set.has("doku.write"),
+    canViewSecrets: set.has("doku.secrets"),
+    set,
   };
+}
+
+function hasPermission(req, name) {
+  return getPermissions(req).set.has(name);
+}
+
+// Prüft ein Recht, antwortet bei Ablehnung selbst (403) und schreibt die Ablehnung in den Verlauf
+// (Kap. 155.15). Rückgabe false = Handler muss sofort mit `return;` aussteigen.
+function requirePermission(req, res, name) {
+  if (hasPermission(req, name)) return true;
+  logAudit(pool, {
+    entityType: "request", entityName: `${req.method} ${req.path}`, action: "denied",
+    detail: `Recht ${name} fehlt`, actor: currentUser(req), result: "denied",
+  }).catch((e) => console.error("audit:", e.message));
+  res.status(403).json({ error: "Dafür fehlt das Recht." });
+  return false;
 }
 
 const SECRET_PLACEHOLDER = "•••••• (kein Zugriff)";
@@ -412,6 +432,8 @@ app.get("/api/me", (req, res) => {
     isAdmin: perms.isAdmin,
     canWrite: perms.canWrite,
     canViewSecrets: perms.canViewSecrets,
+    // Nur zum Ein-/Ausblenden von Knöpfen — entscheiden tut jede Route selbst.
+    permissions: [...perms.set].sort(),
   });
 });
 
@@ -2395,7 +2417,7 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
 });
 
 app.post("/api/customers/:id/enrollment-profiles", async (req, res) => {
-  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Enrollment-Token ausstellen." });
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
 
   const customerId = Number(req.params.id);
   const { rows: cust } = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
@@ -2448,7 +2470,7 @@ app.post("/api/customers/:id/enrollment-profiles", async (req, res) => {
 });
 
 app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
-  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Enrollment-Token widerrufen." });
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const { rows } = await pool.query(
     `UPDATE rmm_enrollment_profiles SET enabled = false, revoked_at = now()
       WHERE id = $1 AND revoked_at IS NULL RETURNING customer_id, name`,
@@ -2493,6 +2515,7 @@ app.get("/api/customers/:id/agents", async (req, res) => {
 // Mensch und kein Automatismus, denn genau hier entscheidet sich, ob Messwerte am richtigen Gerät
 // landen.
 app.post("/api/agents/:id/link", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.link")) return;
   const deviceId = req.body?.generalDeviceId ? Number(req.body.generalDeviceId) : null;
 
   const agentRes = await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id]);
@@ -2615,8 +2638,31 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
   res.json({ id: device.id, name: device.name });
 });
 
+
+// Quarantäne (Kap. 116): das Gerät meldet weiter (Heartbeat, Messwerte, Inventar), bekommt aber
+// keine Befehle mehr. Für "das kommt mir komisch vor" — ohne gleich das Credential zu verbrennen.
+app.post("/api/agents/:id/quarantine", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.quarantine")) return;
+  const on = req.body?.quarantined !== false;
+  const { rows } = await pool.query(
+    `UPDATE rmm_agents SET status = $1
+      WHERE id = $2 AND status IN ('active', 'quarantined') AND status <> $1
+      RETURNING customer_id, hostname, general_device_id`,
+    [on ? "quarantined" : "active", req.params.id]
+  );
+  if (rows.length === 0) return res.status(409).json({ error: "Agent nicht gefunden oder Zustand unverändert." });
+  await logAudit(pool, {
+    customerId: rows[0].customer_id, entityType: "rmm_agents", entityName: rows[0].hostname,
+    action: on ? "quarantined" : "unquarantined", agentId: Number(req.params.id),
+    deviceId: rows[0].general_device_id || undefined,
+    detail: on ? "Agent in Quarantäne: meldet weiter, führt nichts mehr aus" : "Quarantäne aufgehoben",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
 app.post("/api/agents/:id/revoke", async (req, res) => {
-  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können Agenten sperren." });
+  if (!requirePermission(req, res, "rmm.agent.revoke")) return;
   const { rows } = await pool.query(
     `UPDATE rmm_agents SET status = 'revoked', revoked_at = now()
       WHERE id = $1 AND status <> 'revoked' RETURNING customer_id, hostname`,

@@ -1,10 +1,13 @@
 // Safest failure mode for a permission check: if /api/me fails, stay non-admin and assume the
 // most restrictive doku-readonly/doku-no-secrets state rather than the most permissive one.
-let meState = { isAdmin: false, canWrite: false, canViewSecrets: false };
+let meState = { isAdmin: false, canWrite: false, canViewSecrets: false, permissions: new Set() };
+// Nur fürs Ein-/Ausblenden — der Server prüft jede Aktion selbst (Kap. 124).
+function can(name) { return meState.permissions.has(name); }
 async function loadMe() {
   try {
     const data = await api("/api/me");
-    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets };
+    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets,
+      permissions: new Set(Array.isArray(data.permissions) ? data.permissions : []) };
   } catch {
     // stays maximally restricted — see comment above
   }

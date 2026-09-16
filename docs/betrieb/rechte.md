@@ -1,0 +1,59 @@
+# Rechte in doku.emha.app
+
+Stand 2026-09-16 (D2 aus dem Rundumschlag-Plan). Quelle der Wahrheit: `doku/permissions.js`,
+Tests in `doku/permissions.test.js`. Die Auswertung passiert **nur serverseitig** (Masterplan
+Kap. 124); das Frontend blendet damit lediglich Knöpfe aus.
+
+## Gruppen (Authentik)
+
+| Gruppe | Bedeutung |
+|---|---|
+| `admins` | Superuser — alles, immer, ohne weiteren Gruppenschritt (Standing Rule). |
+| `doku-readonly` | nimmt **jedes** Schreibrecht, auch alle `rmm.*`-Aktionen. Ansehen bleibt. |
+| `doku-no-secrets` | nimmt das Recht, Passwörter zu sehen (`doku.secrets`). |
+| `rmm-operator` | Agenten zuordnen; Inventar, Messwerte, Dienst-Neustart anstoßen. |
+| `rmm-admin` | zusätzlich Neustart, Sperren, Quarantäne, Enrollment-Token, Versionsmatrix, Feature Flags, Checks, Alerts. |
+| `tool-*` | Zugang zur jeweiligen App (Authentik-Policy), kein Recht innerhalb von doku. |
+
+Gruppen sind frei kombinierbar; `doku-readonly` gewinnt gegen alles außer `admins`.
+
+## Rechte
+
+| Recht | ohne Gruppe | rmm-operator | rmm-admin | Wirkung |
+|---|:-:|:-:|:-:|---|
+| `doku.write` | ✔ | ✔ | ✔ | Schreiben in der Dokumentation (globale Sperre für POST/PUT/PATCH/DELETE) |
+| `doku.secrets` | ✔ | ✔ | ✔ | Passwörter im Klartext sehen |
+| `rmm.view` | ✔ | ✔ | ✔ | Agenten, Messwerte, Live-Inventar ansehen |
+| `rmm.agent.link` | – | ✔ | ✔ | Agent einem Gerät zuordnen |
+| `rmm.command.inventory` | – | ✔ | ✔ | `RUN_INVENTORY`, `RUN_METRICS` |
+| `rmm.command.service` | – | ✔ | ✔ | `RESTART_SERVICE` |
+| `rmm.command.reboot` | – | – | ✔ | `REBOOT` (zusätzlich Feature Flag `reboot_command`, D4) |
+| `rmm.agent.revoke` | – | – | ✔ | Credential sperren |
+| `rmm.agent.quarantine` | – | – | ✔ | Quarantäne setzen/aufheben |
+| `rmm.enrollment.manage` | – | – | ✔ | Enrollment-Token erzeugen/widerrufen |
+| `rmm.versions.edit` | – | – | ✔ | Agent-Versionsmatrix (C6) |
+| `rmm.flags.edit` | – | – | ✔ | Feature Flags (D4) |
+| `rmm.checks.edit` | – | – | ✔ | Checks und Gruppen (F) |
+| `rmm.alerts.ack` | – | – | ✔ | Alerts bestätigen/auflösen (F) |
+
+## Wie eine Route prüft
+
+```js
+app.post("/api/agents/:id/revoke", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+  …
+});
+```
+
+`requirePermission` antwortet bei Ablehnung selbst mit 403 **und** schreibt die Ablehnung mit
+`result = 'denied'`, Anfragekennung und Herkunft in den Verlauf (Kap. 155.15). Die Ablehnung ist
+im Verlauf unter „abgelehnt" sichtbar und über `#/verlauf?request=<id>` auffindbar.
+
+## Neues Recht hinzufügen
+
+1. In `permissions.js` bei der passenden Gruppe eintragen.
+2. Test in `permissions.test.js` ergänzen (positiv und negativ).
+3. Route mit `requirePermission` absichern.
+4. Diese Tabelle nachziehen.
+
+Kein Recht wird je aus dem Request-Body oder aus Query-Parametern abgeleitet.
