@@ -24,3 +24,9 @@ authentik/media/*
 /opt/backups/
 *.sql.gz
 *.tar.gz
+
+# Build-Artefakte des Collectors: entstehen reproduzierbar aus dem Quellcode
+# (agent/build.sh) und sind zusammen 64 MB — die gehören nicht in die Historie.
+agent/dist/
+agent/**/bin/
+agent/**/obj/

@@ -37,6 +37,19 @@ function stripBom(text) {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+// Identitätsfelder (ab scriptVersion 3, erzeugt vom EMHA Collector — siehe agent/Emha.Collector).
+// Ältere Exporte kennen sie nicht; dann bleiben die Felder leer und alles verhält sich wie vorher.
+// Die Namen wechseln hier bewusst von camelCase (JSON) auf snake_case (Datenbankspalten), damit
+// device-match.js sie ohne weitere Übersetzung gegen den Bestand halten kann.
+function identityOf(raw) {
+  return {
+    machine_guid: s(raw.machineGuid),
+    smbios_uuid: s(raw.smbiosUuid),
+    serial: s(raw.serialNumber),
+    ad_object_guid: s(raw.adObjectGuid),
+  };
+}
+
 function parseWindowsExport(buf) {
   let data;
   try {
@@ -75,8 +88,12 @@ function parseWindowsExport(buf) {
     mac_adresse: serverMacs[0] || "",
     macList: serverMacs,
     os: s(rawServer.os),
-    geraetetyp: "Server",
+    // Bis scriptVersion 2 lief der Export ausschließlich auf Servern, deshalb war der Typ fest
+    // verdrahtet. Der Collector (ab v3) läuft auch auf Arbeitsplätzen und sagt selbst, was er ist —
+    // ohne diesen Fallback landet jedes Notebook als "Server" in der Dokumentation.
+    geraetetyp: s(rawServer.deviceType) || "Server",
     bemerkungen: remarks,
+    ...identityOf(rawServer),
   };
   if (!server.name) {
     throw new Error("Export enthält keinen Servernamen (server.hostname) — Skript-Version prüfen.");
@@ -158,6 +175,7 @@ function parseWindowsExport(buf) {
       bemerkungen: bemerkungenParts.join(" · "),
       inactiveDays: daysSince(c.lastLogon),
       disabled: !enabled,
+      ...identityOf(c),
     });
   }
 
@@ -194,6 +212,10 @@ function parseWindowsExport(buf) {
       bemerkungen: [`VM auf ${server.name}`, ...specs].join(" · "),
       hostName: server.name,
       isVm: true,
+      // Die BIOS-GUID der VM ist dieselbe UUID, die der Collector INNERHALB des Gastes als
+      // smbios_uuid liest. Dadurch erkennen Host-Sicht und Gast-Sicht desselben Systems einander,
+      // statt zwei Geräte zu erzeugen.
+      ...identityOf(v),
     });
   }
 
@@ -297,6 +319,11 @@ function normName(v) {
 // same reasoning) or, failing that, have the same normalized name. Later sources fill in blanks
 // left by earlier ones rather than overwriting anything already present, and every contributing
 // source's Bemerkungen text is kept (deduplicated) rather than the later one winning outright.
+// Absichtlich hier dupliziert statt aus device-match.js importiert: dieses Modul ist der Parser für
+// EIN Exportformat und soll nicht vom Abgleichmodul abhängen. Die Liste ist vier Zeilen lang und
+// ändert sich praktisch nie; ein Test in device-match.test.js hält beide Seiten zusammen.
+const IDENTITY_MERGE_FIELDS = ["machine_guid", "smbios_uuid", "serial", "ad_object_guid"];
+
 function mergeDeviceSources(sourceLists) {
   const merged = [];
   function findMatch(cand) {
@@ -304,6 +331,13 @@ function mergeDeviceSources(sourceLists) {
     const cnorm = normName(cand.name);
     const cip = String(cand.ip_adresse || "").trim();
     for (const m of merged) {
+      // Identität zuerst, aus demselben Grund wie in device-match.js: sie schlägt jedes andere
+      // Signal. Relevant vor allem für den Fall Hyper-V-Host meldet eine VM + dieselbe VM steht als
+      // AD-Computerobjekt — beide kennen die SMBIOS-UUID, sonst nichts Gemeinsames.
+      for (const field of IDENTITY_MERGE_FIELDS) {
+        const v = String(cand[field] || "").trim().toUpperCase();
+        if (v && String(m[field] || "").trim().toUpperCase() === v) return m;
+      }
       if (cmac && m.macList.includes(cmac)) return m;
       if (cnorm && normName(m.name) === cnorm) return m;
       // Gleiche IP innerhalb EINES Import-Laufs: anders als beim Abgleich gegen den Bestand (siehe
@@ -345,6 +379,10 @@ function mergeDeviceSources(sourceLists) {
           staticLease: !!item.staticLease,
           inactiveDays: item.inactiveDays ?? null,
           disabled: !!item.disabled,
+          machine_guid: item.machine_guid || "",
+          smbios_uuid: item.smbios_uuid || "",
+          serial: item.serial || "",
+          ad_object_guid: item.ad_object_guid || "",
           sources: [label],
         });
         continue;
@@ -360,6 +398,11 @@ function mergeDeviceSources(sourceLists) {
       match.lastLogonUser = match.lastLogonUser || item.lastLogonUser || "";
       match.hostName = match.hostName || item.hostName || "";
       match.isVm = match.isVm || !!item.isVm;
+      // Identität nur ergänzen, nie ersetzen: die erste Quelle, die sie kennt, hat sie direkt vom
+      // System gelesen. Eine spätere Quelle, die denselben Wert anders schreibt, brächte nur Rauschen.
+      for (const field of IDENTITY_MERGE_FIELDS) {
+        match[field] = match[field] || item[field] || "";
+      }
       // A device that is a DHCP reservation in ANY source has a static address — one source saying
       // so is enough to keep it out of the dynamic-lease filter.
       match.staticLease = match.staticLease || !!item.staticLease;

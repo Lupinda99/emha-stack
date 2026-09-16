@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  MSI-Paket für den EMHA Collector.
+
+  Zweck: Verteilung per GPO, Intune oder `msiexec /i EmhaCollector.msi /qn`. Eine nackte EXE lässt
+  sich nicht flächendeckend ausrollen, nicht zentral deinstallieren und nicht sauber versionieren —
+  eine MSI schon.
+
+  Dialekt: WiX v3 (Namespace .../wix/2006/wi), gebaut mit wixl aus den msitools. Das offizielle
+  WiX-Toolset ab v4 läuft ausdrücklich nur unter Windows ("All behavior after this point is
+  undefined") und scheitert beim Linux-Build schon an einem einzelnen Verzeichnisnamen. wixl ist
+  genau für diesen Weg gemacht und erzeugt eine reguläre MSI, die msiexec und GPO wie jede andere
+  behandeln.
+
+  Was dieses Paket in Stufe 1 bewusst NICHT tut:
+
+  - Es legt keine geplante Aufgabe an. Ein Collector, der auf 200 Rechnern regelmäßig eine
+    JSON-Datei schreibt, die niemand einsammelt, erzeugt nur Müll. Der Zeitplan kommt mit Stufe 2,
+    wenn es einen Upload gibt, an den die Daten gehen.
+
+  - Es nimmt keinen Enrollment-Token entgegen. Der Masterplan (Kap. 48) sieht das vor und es kommt
+    auch — aber ein Token als Klartext in der Registry wäre die falsche Umsetzung davon. In Stufe 2
+    wird er DPAPI-geschützt und an die Maschine gebunden abgelegt.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+
+  <!-- Version und Product-Id kommen aus build.sh, das beide aus der csproj ableitet. Stünden sie
+       hier fest, müssten sie bei jeder neuen Version an zwei Stellen gepflegt werden — und genau
+       das läuft irgendwann auseinander, mit dem Ergebnis, dass Windows ein Update nicht als Update
+       erkennt. Die Product-Id wird pro Version neu erzeugt (das verlangt Windows Installer bei
+       geänderter Version), die UpgradeCode unten bleibt für immer dieselbe. -->
+  <Product
+      Id="$(var.ProductId)"
+      Name="EMHA Collector"
+      Language="1031"
+      Version="$(var.Version)"
+      Manufacturer="EMHA"
+      UpgradeCode="7C4F1B2E-5A93-4D18-9E6C-2B8F0A3D7E51">
+
+    <!-- UpgradeCode ist die dauerhafte Identität des Produkts und darf sich NIE ändern. Ändert sie
+         sich, erkennt Windows eine neue Version nicht als Update der alten und installiert beide
+         nebeneinander. Die Product-Id dagegen wird pro Version neu vergeben. -->
+
+    <Package
+        InstallerVersion="200"
+        Compressed="yes"
+        InstallScope="perMachine"
+        Description="EMHA Collector — Inventarisierung für emha.app"
+        Comments="Sammelt Inventardaten und schreibt sie als JSON-Datei." />
+
+    <Media Id="1" Cabinet="collector.cab" EmbedCab="yes" />
+
+    <!-- Ältere Version bei einem Update sauber entfernen, statt zwei Installationen zu hinterlassen. -->
+    <Upgrade Id="7C4F1B2E-5A93-4D18-9E6C-2B8F0A3D7E51">
+      <UpgradeVersion
+          Minimum="0.0.0" IncludeMinimum="yes"
+          Maximum="$(var.Version)" IncludeMaximum="no"
+          Property="OLDERVERSIONBEINGUPGRADED" />
+    </Upgrade>
+    <InstallExecuteSequence>
+      <RemoveExistingProducts After="InstallInitialize" />
+    </InstallExecuteSequence>
+
+    <!-- Zieladresse für Stufe 2. Schon jetzt setzbar, damit die Verteilung später nicht angefasst
+         werden muss:
+              msiexec /i EmhaCollector.msi /qn SERVER_URL=https://doku.emha.app -->
+    <!-- Kein Secure="yes" und kein SecureCustomProperties-Eintrag: wixl kennt das Attribut nicht,
+         und die Zeile von Hand nachzubauen lässt den Build an einem doppelten Eintrag scheitern
+         (wixl pflegt die Eigenschaft selbst).
+
+         Praktisch fehlt dadurch nichts. Die Kennzeichnung ist nur dann nötig, wenn eine
+         Installation ohne erhöhte Rechte startet und MITTENDRIN nach UAC fragt — dann gehen auf
+         der Kommandozeile übergebene öffentliche Eigenschaften verloren. Genau dieser Fall tritt
+         hier nicht auf: per GPO und Intune läuft der Installer als SYSTEM, und ein manueller Lauf
+         mit /qn kommt ohnehin aus einer bereits erhöhten Eingabeaufforderung. Wer doppelklickt,
+         übergibt keine Eigenschaften und bekommt den Vorgabewert unten. -->
+    <Property Id="SERVER_URL" Value="https://doku.emha.app" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="EMHAFOLDER" Name="EMHA">
+          <Directory Id="INSTALLFOLDER" Name="Collector">
+
+            <Component Id="CollectorExe" Guid="3E8A6D40-19B7-4C52-B0A1-6F5D2C948B73" Win64="yes">
+              <File Id="EmhaCollectorExe" Name="EmhaCollector.exe" Source="dist/EmhaCollector.exe" KeyPath="yes" />
+            </Component>
+
+            <Component Id="CollectorConfig" Guid="9B2D70F5-4E61-4A83-8D27-C1E5A0847F69" Win64="yes">
+              <!-- HKLM\SOFTWARE ist für Administratoren schreibbar und für normale Benutzer nur
+                   lesbar — richtig für eine Einstellung, die zentral gesetzt und lokal nicht
+                   verändert werden soll. -->
+              <RegistryKey Root="HKLM" Key="SOFTWARE\EMHA\Collector">
+                <RegistryValue Name="ServerUrl" Type="string" Value="[SERVER_URL]" KeyPath="yes" />
+                <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
+                <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
+              </RegistryKey>
+            </Component>
+
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="EMHA Collector" Level="1">
+      <ComponentRef Id="CollectorExe" />
+      <ComponentRef Id="CollectorConfig" />
+    </Feature>
+
+  </Product>
+</Wix>
