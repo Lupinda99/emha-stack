@@ -15,6 +15,7 @@ const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const commandState = require("./command-state");
+const featureFlags = require("./feature-flags");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -2651,6 +2652,64 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
 });
 
 
+// --- Feature Flags (Kap. 154) ------------------------------------------------------------------
+app.get("/api/rmm/flags", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT f.*, CASE f.scope WHEN 'customer' THEN c.name WHEN 'location' THEN l.name WHEN 'device' THEN g.name ELSE '' END AS scope_name
+       FROM rmm_feature_flags f
+       LEFT JOIN customers c ON f.scope = 'customer' AND c.id = f.scope_id
+       LEFT JOIN locations l ON f.scope = 'location' AND l.id = f.scope_id
+       LEFT JOIN general_devices g ON f.scope = 'device' AND g.id = f.scope_id
+      ORDER BY f.flag, f.scope, f.scope_id`
+  );
+  res.json({ flags: featureFlags.FLAGS, scopes: featureFlags.SCOPES, items: rows });
+});
+
+app.put("/api/rmm/flags", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.flags.edit")) return;
+  const flag = String(req.body?.flag || "");
+  const scope = String(req.body?.scope || "global");
+  const scopeId = scope === "global" ? null : Number(req.body?.scope_id);
+  const enabled = req.body?.enabled === true;
+  if (!featureFlags.FLAGS[flag]) return res.status(400).json({ error: "Unbekanntes Flag." });
+  if (!featureFlags.SCOPES.includes(scope)) return res.status(400).json({ error: "Unbekannte Ebene." });
+  if (scope !== "global" && !Number.isInteger(scopeId)) return res.status(400).json({ error: "Kennung der Ebene fehlt." });
+  if (scope !== "global") {
+    const table = { customer: "customers", location: "locations", device: "general_devices" }[scope];
+    const exists = (await pool.query(`SELECT 1 FROM ${table} WHERE id = $1`, [scopeId])).rows.length > 0;
+    if (!exists) return res.status(404).json({ error: "Diese Kennung gibt es nicht." });
+  }
+  const { rows } = await pool.query(
+    scope === "global"
+      ? `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ($1, 'global', NULL, $2, $3)
+         ON CONFLICT (flag) WHERE scope = 'global' DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()
+         RETURNING *`
+      : `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ($1, $4, $5, $2, $3)
+         ON CONFLICT (flag, scope, scope_id) WHERE scope_id IS NOT NULL DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()
+         RETURNING *`,
+    scope === "global" ? [flag, enabled, currentUser(req)] : [flag, enabled, currentUser(req), scope, scopeId]
+  );
+  await logAudit(pool, {
+    customerId: scope === "customer" ? scopeId : undefined,
+    entityType: "rmm_feature_flags", entityName: flag, action: enabled ? "enabled" : "disabled",
+    deviceId: scope === "device" ? scopeId : undefined, locationId: scope === "location" ? scopeId : undefined,
+    detail: `${scope}${scopeId ? " " + scopeId : ""}`, actor: currentUser(req),
+  });
+  res.json(rows[0]);
+});
+
+app.delete("/api/rmm/flags/:id", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.flags.edit")) return;
+  const { rows } = await pool.query(`DELETE FROM rmm_feature_flags WHERE id = $1 AND scope <> 'global' RETURNING flag, scope, scope_id`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: "Ausnahme nicht gefunden (globale Einträge werden umgeschaltet, nicht gelöscht)." });
+  await logAudit(pool, {
+    entityType: "rmm_feature_flags", entityName: rows[0].flag, action: "deleted",
+    detail: `Ausnahme ${rows[0].scope} ${rows[0].scope_id} entfernt`, actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+
 // --- Befehle an Agenten (Kap. 18/19, 103, 162) -----------------------------------------------
 //
 // Ein Befehl entsteht nur hier: mit SSO-Nutzer, geprüftem Recht je Typ, Parametern aus dem
@@ -2669,6 +2728,17 @@ app.post("/api/agents/:id/commands", async (req, res) => {
   if (agent.status !== "active") return res.status(409).json({ error: `Agent ist ${agent.status}.` });
   if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") {
     return res.status(409).json({ error: "Dieser Agent läuft nur als geplante Aufgabe — für diesen Befehl ist der Dienst-Modus nötig." });
+  }
+  // Feature Flag (Kap. 154): der Neustart ist standardmäßig aus und wird je Kunde, Standort oder
+  // Gerät freigeschaltet. Zusätzlich zum Recht — beides muss stimmen.
+  const flagFor = { REBOOT: "reboot_command", RESTART_SERVICE: "service_restart_command" }[type];
+  if (flagFor) {
+    const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
+    if (!(await featureFlags.isEnabled(pool, flagFor, ctx))) {
+      await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
+        action: "denied", detail: `${type}: Funktion ${flagFor} für dieses Gerät nicht freigeschaltet`, actor: currentUser(req), result: "denied" });
+      return res.status(403).json({ error: "Diese Funktion ist für dieses Gerät nicht freigeschaltet (Feature Flag)." });
+    }
   }
   // Massenschaden-Bremse (Kap. 162): nicht mehr als 20 offene Neustarts je Kunde.
   if (type === "REBOOT") {

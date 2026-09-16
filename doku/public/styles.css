@@ -1207,3 +1207,8 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .cmd-success .cmd-status { color: var(--success, #2e9e5b); }
 .cmd-queued .cmd-status, .cmd-delivered .cmd-status, .cmd-running .cmd-status { color: var(--accent); }
 @media (max-width: 720px) { .cmd-row { grid-template-columns: 1fr; } }
+
+/* Feature Flags (Kap. 154) */
+.flag-card + .flag-card { margin-top: var(--space-4); }
+.flag-global { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
+.flag-card h2 code { font-size: var(--fs-xs); font-weight: 400; margin-left: var(--space-2); }

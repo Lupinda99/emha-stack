@@ -405,6 +405,7 @@ function route() {
   if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1], query.get("request") || ""));
   if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
+  if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -6176,6 +6177,7 @@ async function renderAgentsView(customerId) {
         <h1>Agenten</h1>
       </div>
       <div class="cluster">
+        ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
         ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
@@ -6235,6 +6237,86 @@ async function renderAgentsView(customerId) {
   `;
 
   wireAgentsView(customerId);
+}
+
+
+// Feature Flags (Kap. 154): eine Tabelle je Flag — globaler Schalter plus Ausnahmen je Kunde,
+// Standort oder Gerät. Die spezifischste Ebene gewinnt.
+async function renderFeatureFlags() {
+  view.innerHTML = loadingHtml("Lädt...");
+  const [{ flags, items }, { customers }] = await Promise.all([api("/api/rmm/flags"), api("/api/customers")]);
+  setHeaderPath("Feature Flags");
+  const editable = can("rmm.flags.edit");
+  const scopeLabel = { customer: "Kunde", location: "Standort", device: "Gerät" };
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Feature Flags</h1></div>
+    </div>
+    <p class="muted" style="max-width:62ch;">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
+      Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p>
+    ${Object.entries(flags).map(([key, def]) => {
+      const rows = items.filter((i) => i.flag === key);
+      const global = rows.find((r) => r.scope === "global");
+      const overrides = rows.filter((r) => r.scope !== "global");
+      return `<section class="dash-card flag-card" data-flag="${key}">
+        <header class="dash-card-head">
+          <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
+          <label class="flag-global">
+            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" ${global?.enabled ? "checked" : ""} ${editable ? "" : "disabled"}>
+            global ${global?.enabled ? "an" : "aus"}
+          </label>
+        </header>
+        <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
+        ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="rel-item" style="gap:var(--space-3);">
+            <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
+            <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(o.updated_by || "")}</span>
+            ${editable ? `<button type="button" class="btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}" style="margin-left:auto;">Entfernen</button>` : ""}
+          </li>`).join("")}</ul>` : `<p class="muted" style="font-size:var(--fs-sm);">Keine Ausnahmen.</p>`}
+        ${editable ? `<form class="flag-add-form cluster" data-flag="${key}" style="margin-top:var(--space-3); flex-wrap:wrap; gap:var(--space-2);">
+          <select name="scope" aria-label="Ebene">
+            <option value="customer">Kunde</option><option value="location">Standort (ID)</option><option value="device">Gerät (ID)</option>
+          </select>
+          <select name="customer_id" aria-label="Kunde">${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
+          <input name="scope_id" type="number" min="1" placeholder="ID" aria-label="Kennung" style="width:7rem;" class="hidden">
+          <select name="enabled" aria-label="Zustand"><option value="true">an</option><option value="false">aus</option></select>
+          <button type="submit" class="btn btn-ghost btn-sm">Ausnahme hinzufügen</button>
+        </form>` : ""}
+      </section>`;
+    }).join("")}`;
+
+  view.querySelectorAll(".flag-global-toggle").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try {
+        await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: cb.dataset.flag, scope: "global", enabled: cb.checked }) });
+        await renderFeatureFlags();
+      } catch (err) { cb.checked = !cb.checked; alert(err.message || "Konnte nicht gespeichert werden."); }
+    })
+  );
+  view.querySelectorAll(".flag-del-btn").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      try { await api(`/api/rmm/flags/${btn.dataset.id}`, { method: "DELETE" }); await renderFeatureFlags(); }
+      catch (err) { alert(err.message || "Entfernen fehlgeschlagen."); }
+    })
+  );
+  view.querySelectorAll(".flag-add-form").forEach((form) => {
+    const scopeSel = form.querySelector('[name="scope"]');
+    const custSel = form.querySelector('[name="customer_id"]');
+    const idInput = form.querySelector('[name="scope_id"]');
+    scopeSel.addEventListener("change", () => {
+      const isCustomer = scopeSel.value === "customer";
+      custSel.classList.toggle("hidden", !isCustomer);
+      idInput.classList.toggle("hidden", isCustomer);
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const scope = scopeSel.value;
+      const scope_id = Number(scope === "customer" ? custSel.value : idInput.value);
+      try {
+        await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: form.dataset.flag, scope, scope_id, enabled: form.querySelector('[name="enabled"]').value === "true" }) });
+        await renderFeatureFlags();
+      } catch (err) { alert(err.message || "Konnte nicht gespeichert werden."); }
+    });
+  });
 }
 
 // Kompatibilitätsmatrix (Kap. 153): drei Versionen, vom Betreiber gepflegt. Aus ihr entsteht
