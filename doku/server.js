@@ -2082,6 +2082,125 @@ app.get("/api/customers/:id/general-devices-list", async (req, res) => {
   res.json({ items: rows });
 });
 
+// --- Geräteansicht (Master-Detail) --------------------------------------------------------
+//
+// Zwei Endpunkte statt einem: die linke Liste braucht wenige Felder von VIELEN Geräten, die rechte
+// Detailansicht viele Felder von EINEM. Beides in einer Abfrage zu liefern hieße, bei 3000 Geräten
+// (Masterplan Kap. 161) jedes Mal alles mitzuschicken, damit eine Seitenleiste einen Punkt in der
+// richtigen Farbe malen kann.
+
+// Die Liste links. Bewusst schlank gehalten und ohne Passwortfelder — hier wird nur ausgewählt.
+app.get("/api/customers/:id/devices-overview", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
+            gd.last_seen_at, gd.last_source,
+            COALESCE(l.name, '') AS location_name
+       FROM general_devices gd
+       LEFT JOIN locations l ON l.id = gd.location_id
+      WHERE gd.customer_id = $1
+      ORDER BY COALESCE(l.name, 'ZZZ') , lower(gd.name)`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+// Ein Gerät mit allem, was die Detailansicht zeigt. Die Zugangsdaten hängen an der
+// canViewSecrets-Berechtigung wie überall sonst auch (siehe getPermissions).
+app.get("/api/general-devices/:id/detail", async (req, res) => {
+  const perms = getPermissions(req);
+  const { rows } = await pool.query(
+    `SELECT gd.*, COALESCE(l.name, '') AS location_name, c.name AS customer_name
+       FROM general_devices gd
+       LEFT JOIN locations l ON l.id = gd.location_id
+       JOIN customers c ON c.id = gd.customer_id
+      WHERE gd.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+  const device = rows[0];
+
+  if (!perms.canViewSecrets) {
+    device.passwort = "";
+    device.username = "";
+  } else if (device.passwort) {
+    device.passwort = decryptField(device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
+  }
+
+  const [relations, tags, audit] = await Promise.all([
+    pool.query(
+      `SELECT dr.id, dr.label, dr.related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
+         FROM device_relations dr JOIN general_devices gd ON gd.id = dr.related_device_id
+        WHERE dr.general_device_id = $1 ORDER BY dr.id`,
+      [device.id]
+    ),
+    pool.query(
+      `SELECT t.id, t.name FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id
+        WHERE ta.entity_type = 'general_devices' AND ta.entity_id = $1 ORDER BY lower(t.name)`,
+      [device.id]
+    ),
+    // Der Verlauf dieses einen Geräts. entity_name statt einer Fremdschlüsselbeziehung, weil das
+    // Audit bewusst denormalisiert ist und einen Löschvorgang überleben soll (Kap. 113).
+    pool.query(
+      `SELECT action, detail, actor, created_at FROM audit_log
+        WHERE customer_id = $1 AND entity_type = 'general_devices' AND entity_name = $2
+        ORDER BY created_at DESC LIMIT 15`,
+      [device.customer_id, device.name]
+    ),
+  ]);
+
+  res.json({
+    device,
+    relations: relations.rows,
+    tags: tags.rows,
+    audit: audit.rows,
+    canViewSecrets: perms.canViewSecrets,
+  });
+});
+
+// --- Agent-Download -------------------------------------------------------------------------
+//
+// Die Dateien werden nicht ins Image gebacken, sondern als Verzeichnis eingehängt (siehe
+// docker-compose.yml). Sonst müsste doku bei jedem Collector-Build neu gebaut und neu gestartet
+// werden — für zwei Dateien, die den Code von doku überhaupt nicht berühren.
+const AGENT_DIST_DIR = process.env.AGENT_DIST_DIR || "/app/agent-dist";
+const AGENT_FILES = {
+  msi: { file: "EmhaCollector.msi", type: "application/x-msi" },
+  exe: { file: "EmhaCollector.exe", type: "application/vnd.microsoft.portable-executable" },
+};
+
+function agentFileInfo(kind) {
+  const entry = AGENT_FILES[kind];
+  if (!entry) return null;
+  const full = path.join(AGENT_DIST_DIR, entry.file);
+  if (!fs.existsSync(full)) return null;
+  const stat = fs.statSync(full);
+  return { ...entry, full, size: stat.size, mtime: stat.mtime };
+}
+
+// Was die Oberfläche über die verfügbaren Dateien wissen muss, damit sie nicht einen Download
+// anbietet, den es gar nicht gibt. Die Prüfsumme steht mit dabei: wer eine Installationsdatei auf
+// Kundensysteme verteilt, will sie vergleichen können.
+app.get("/api/agent/info", async (req, res) => {
+  const out = {};
+  for (const kind of Object.keys(AGENT_FILES)) {
+    const info = agentFileInfo(kind);
+    if (!info) continue;
+    out[kind] = {
+      size: info.size,
+      built: info.mtime.toISOString(),
+      sha256: nodeCrypto.createHash("sha256").update(fs.readFileSync(info.full)).digest("hex"),
+    };
+  }
+  res.json({ files: out, available: Object.keys(out).length > 0 });
+});
+
+app.get("/api/agent/download/:kind", async (req, res) => {
+  const info = agentFileInfo(req.params.kind);
+  if (!info) return res.status(404).send("Diese Datei steht derzeit nicht bereit.");
+  res.type(info.type);
+  res.download(info.full, info.file);
+});
+
 // Distinct domain names documented across a customer's Standorte — used purely as a display hint
 // on the Geräte tab (prefixing a plain "jdoe" username as "CONTOSO\jdoe" so the full logon name is
 // visible without retyping the domain into every single username field). Usually one value; a

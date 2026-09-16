@@ -264,6 +264,10 @@ services:
       PUBLIC_BASE_URL: https://doku.emha.app
     volumes:
       - doku_uploads:/app/uploads
+      # Die gebauten Collector-Dateien, nur lesbar. Als Bind-Mount statt im Image, damit ein neuer
+      # Collector-Build (agent/build.sh) nicht bedeutet, dass doku neu gebaut und neu gestartet
+      # werden muss — der Code von doku ist davon überhaupt nicht betroffen.
+      - ./agent/dist:/app/agent-dist:ro
     networks:
       - internal
       - web

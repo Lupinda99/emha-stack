@@ -878,3 +878,355 @@ table.conn-table.sortable-table th { padding: 0; }
   .print-table { break-inside: auto; }
   .print-table tr { break-inside: avoid; }
 }
+
+/* ============================================================================
+   Geräteansicht (Master-Detail) und Agent-Installation
+   ----------------------------------------------------------------------------
+   Bewusst innerhalb der vorhandenen Designsprache gebaut: IBM Plex, salbeigrauer
+   Grund, tiefes Marineblau als einziger Akzent, 10-14px Radien, Hairline-Ränder.
+   Eine zweite Formensprache für einen neuen Bereich wäre hier kein Mut, sondern
+   ein Bruch — die Geräteansicht ist derselbe Arbeitsplatz wie der Rest.
+
+   Neu ist genau eine Achse: der Meldestatus eines Geräts. Dafür braucht es eine
+   Farbe, die "läuft" heißt und nicht schon für etwas anderes steht. Grün sitzt
+   auf dem salbeigrauen Grund ruhig, solange es gedämpft bleibt — ein Signalgrün
+   würde neben dem Marineblau schreien und wäre außerdem der Griff zur nächsten
+   Dashboard-Schablone.
+   ========================================================================= */
+
+:root {
+  --ok: #3f7d4e;
+  --ok-soft: rgba(63, 125, 78, 0.12);
+}
+:root[data-theme="dark"] {
+  --ok: #6aae7c;
+  --ok-soft: rgba(106, 174, 124, 0.16);
+}
+
+/* --- Aufteilung ----------------------------------------------------------
+   Links die Liste, rechts das gewählte Gerät. Die Liste bleibt stehen und
+   scrollt für sich: wer vierzig Geräte durchgeht, will nicht nach jedem Klick
+   zurück an den Anfang der Seite. */
+.dev-split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .dev-split { grid-template-columns: 300px minmax(0, 1fr); }
+  .dev-rail {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100vh - var(--space-7));
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+.dev-rail {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.dev-rail-head {
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.dev-rail-head input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.dev-rail-count {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.dev-rail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+/* Standortüberschrift: klebt beim Scrollen oben an, damit bei langen Listen
+   immer sichtbar bleibt, wo man gerade ist. */
+.dev-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.dev-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-left: 3px solid transparent;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.dev-item:hover { background: rgba(31, 78, 121, 0.07); }
+.dev-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dev-item[aria-current="true"] {
+  border-left-color: var(--accent);
+  background: rgba(31, 78, 121, 0.1);
+  font-weight: 600;
+}
+:root[data-theme="dark"] .dev-item:hover,
+:root[data-theme="dark"] .dev-item[aria-current="true"] { background: rgba(91, 155, 213, 0.14); }
+.dev-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dev-item-type {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* --- Meldestatus ---------------------------------------------------------
+   Gefüllt = meldet sich. Hohl = meldet sich nicht mehr. Gestrichelt = war noch
+   nie da. Die Form trägt die Aussage, nicht nur die Farbe — sonst wäre der
+   Status für farbfehlsichtige Nutzer schlicht nicht lesbar. */
+.dev-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.dev-dot.is-online { background: var(--ok); }
+.dev-dot.is-stale { background: transparent; border: 2px solid var(--muted); }
+/* Gestrichelt war hier falsch: bei 9px rendert ein 1px-Strichrand als unruhiger Kringel und
+   liest sich wie ein Ladeindikator — also ausgerechnet wie "gleich passiert etwas", wo das
+   Gegenteil gemeint ist. Ein zurückgenommener voller Ring sagt dasselbe ruhiger. */
+.dev-dot.is-never { background: transparent; border: 1.5px solid var(--border); }
+
+/* --- Detailseite --------------------------------------------------------- */
+.dev-detail {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.dev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.dev-title { margin: 0; font-size: var(--fs-xl); line-height: 1.15; }
+.dev-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.dev-meta .sep { opacity: 0.5; }
+.dev-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.dev-status.is-online { color: var(--ok); font-weight: 600; }
+
+/* --- Zustandsleiste ------------------------------------------------------
+   Das eine Element, das laut sein darf. Alles andere auf dieser Seite bleibt
+   ruhig, damit "wie geht es diesem Gerät" beim Öffnen sofort beantwortet ist.
+
+   Ziffern hier tabellarisch, anders als bei .kpi-value: das sind nebeneinander
+   liegende Messwerte, die sich beim Aktualisieren ändern. Proportionale Ziffern
+   würden bei jedem Wert die Spaltenbreite verschieben — sichtbares Zappeln,
+   sobald die Werte wirklich live nachlaufen. */
+.health-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.health-cell {
+  padding: var(--space-4);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.health-cell:first-child { border-left: 0; }
+.health-label { font-size: var(--fs-xs); color: var(--muted); }
+.health-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-lg);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.health-value .unit { font-size: var(--fs-sm); color: var(--muted); margin-left: 2px; }
+.health-bar {
+  height: 3px;
+  margin-top: var(--space-2);
+  background: var(--border);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.health-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent-solid);
+  border-radius: inherit;
+}
+.health-bar.is-warn > span { background: #b8860b; }
+.health-bar.is-fail > span { background: var(--danger); }
+
+/* --- Leerzustand ---------------------------------------------------------
+   Kein trauriges "keine Daten". Ein leerer Bildschirm ist hier eine Aufforderung:
+   das Gerät meldet sich nicht, weil noch kein Collector darauf gelaufen ist —
+   und der Weg dahin steht direkt daneben. */
+.dev-empty {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.dev-empty p { margin: 0; color: var(--muted); font-size: var(--fs-sm); max-width: 52ch; }
+.dev-empty strong { color: var(--text); display: block; font-size: var(--fs-base); margin-bottom: 2px; }
+
+.dev-placeholder {
+  background: var(--card);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+  color: var(--muted);
+}
+
+/* --- Felder -------------------------------------------------------------- */
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3) var(--space-5);
+}
+.field-grid > div { min-width: 0; }
+.field-grid dt {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-bottom: 1px;
+}
+.field-grid dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.field-grid dd.is-empty { color: var(--muted); }
+.field-grid dd.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+
+/* --- Agent-Installation (Kundenübersicht) --------------------------------
+   Steht bewusst als eigene Karte und nicht im Werkzeuge-Menü: das ist der
+   Einstieg, mit dem ein Kunde überhaupt erst Daten bekommt. Im Menü wäre er
+   genau dann unauffindbar, wenn man ihn zum ersten Mal braucht. */
+.agent-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.agent-hint {
+  margin: var(--space-3) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.agent-cmd {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.agent-cmd code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+/* Rückweg zur Liste, nur auf schmalen Schirmen — dort belegt das Detail die
+   ganze Breite und die Liste ist dann nicht mehr zu sehen. */
+.dev-back { display: none; }
+@media (max-width: 899px) {
+  .dev-back { display: inline-flex; }
+  .dev-split.has-selection .dev-rail { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dev-detail { animation: dev-fade 160ms ease-out; }
+  @keyframes dev-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
+/* Beziehungen: "hostet DC" ist ein Satz und gehört zusammen. .loc-item (space-between) hat den
+   Gerätenamen an den rechten Rand geschoben, sodass zwischen Aussage und Gegenstand 600px Nichts
+   standen. */
+.rel-list { list-style: none; margin: 0; padding: 0; }
+.rel-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.rel-item:first-child { border-top: 0; }
+.rel-verb { color: var(--muted); flex-shrink: 0; }
+.rel-type { color: var(--muted); font-size: var(--fs-xs); margin-left: auto; }
+
+/* Diese App setzt keine globale Linkfarbe — jede Komponente bringt ihre eigene mit. Ohne diese
+   Regel fallen die Links in der Geräteansicht auf das Browser-Standardblau zurück, das auf dem
+   dunklen Kartengrund praktisch unlesbar ist (live nachgeprüft, nicht vermutet). Unterstreichung
+   mit Abstand statt Farbe allein, damit der Link auch ohne Farbwahrnehmung als solcher erkennbar
+   bleibt. */
+.dev-detail a:not(.btn) {
+  color: var(--accent-solid);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+:root[data-theme="dark"] .dev-detail a:not(.btn) { color: var(--accent); }
+.dev-detail a:not(.btn):hover { text-decoration-thickness: 2px; }
+.dev-detail a:not(.btn):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }

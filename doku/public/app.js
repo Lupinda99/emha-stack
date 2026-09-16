@@ -400,8 +400,15 @@ function route() {
       window.location.hash = `/kunden/${parts[1]}/it-doku?${queryString}`;
       return;
     }
-    return dispatchRoute(renderCustomerDashboard(parts[1]));
+    return dispatchRoute(renderCustomerDashboard(parts[1], { scrollToAgent: query.get("agent") === "1" }));
   }
+  // Geräteansicht: Liste links, gewähltes Gerät rechts. Die Geräte-ID steckt im Pfad und nicht in
+  // einem Zustand im Speicher, damit ein Gerät verlinkbar bleibt — "schau dir mal DC01 an" ist der
+  // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
+    return dispatchRoute(renderDevicesView(parts[1], null));
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete")
+    return dispatchRoute(renderDevicesView(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
     return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location")));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") return dispatchRoute(renderCustomerDetail(parts[1]));
@@ -847,11 +854,15 @@ function kpiTileHtml({ label, value, sub, subClass, href }) {
   </a>`;
 }
 
-async function renderCustomerDashboard(customerId) {
+async function renderCustomerDashboard(customerId, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
-  const { customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags } = await api(
-    `/api/customers/${customerId}/dashboard`
-  );
+  // Die Agent-Info kommt parallel mit und darf scheitern, ohne die Seite mitzunehmen: sie beschreibt
+  // nur, welche Installationsdateien bereitliegen.
+  const [{ customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags }, agentInfo] =
+    await Promise.all([
+      api(`/api/customers/${customerId}/dashboard`),
+      api(`/api/agent/info`).catch(() => null),
+    ]);
   setHeaderPath(customer.name);
   const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
   // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
@@ -870,6 +881,7 @@ async function renderCustomerDashboard(customerId) {
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
         ${toolsMenuHtml([
@@ -889,7 +901,10 @@ async function renderCustomerDashboard(customerId) {
       ${kpiTileHtml({
         label: "Geräte",
         value: counts.devices,
-        href: `#/kunden/${customerId}/it-doku?tab=general-devices`,
+        // Führt jetzt in die Geräteansicht statt in die Tabelle: wer auf die Gerätezahl klickt,
+        // will ein Gerät ansehen, nicht eine Zeile bearbeiten. Die Tabelle bleibt einen Klick
+        // entfernt und ist aus der Geräteansicht heraus erreichbar.
+        href: `#/kunden/${customerId}/geraete`,
         sub:
           counts.devices_without_location > 0
             ? `${counts.devices_without_location} ohne Standort`
@@ -1051,10 +1066,19 @@ async function renderCustomerDashboard(customerId) {
         </ul>`
         }
       </section>
+
+      ${agentCardHtml(customerId, agentInfo)}
     </div>
   `;
 
   wireToolsMenu();
+  wireAgentCard();
+  // Der Weg von "Dieses Gerät meldet sich noch nicht" zur Installationsdatei: die Geräteansicht
+  // verlinkt hierher mit ?agent=1, und dann soll die Karte auch im Blick sein und nicht irgendwo
+  // weiter unten auf der Seite stehen.
+  if (opts.scrollToAgent) {
+    document.getElementById("agent")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
   wireExportAllButton("dash-export-all-btn", customerId, customer.name);
   const redrawDashboard = () => renderCustomerDashboard(customerId);
   document.getElementById("dash-new-location-btn")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
@@ -5380,3 +5404,415 @@ async function renderAuditLog(customerId) {
 }
 
 loadMe().then(route);
+
+// ============================================================================
+// Geräteansicht (Master-Detail) und Agent-Installation
+// ----------------------------------------------------------------------------
+// Links die Geräte des Kunden, rechts das gewählte Gerät — das Muster, das jedes
+// größere RMM benutzt, und aus einem guten Grund: wer ein Problem sucht, klickt
+// sich durch Geräte, und eine eigene Seite pro Gerät bedeutet nach jedem Klick
+// zurück zur Liste und erneut scrollen.
+// ============================================================================
+
+let deviceViewState = { customerId: null, items: [], filter: "" };
+
+// Wann gilt ein Gerät als "meldet sich"? Bis der Collector regelmäßig läuft
+// (Stufe 2) ist last_seen_at der Zeitpunkt des letzten Importlaufs, danach der
+// des letzten Kontakts. Die Schwellen sind absichtlich großzügig: ein Gerät,
+// das sich alle fünf Minuten melden soll, ist nach zehn Minuten Stille
+// auffällig, nicht nach sechs.
+const DEVICE_ONLINE_MINUTES = 10;
+const DEVICE_STALE_HOURS = 24;
+
+function deviceStatus(device) {
+  if (!device.last_seen_at) {
+    return { key: "never", dot: "is-never", label: "Noch nie gemeldet" };
+  }
+  const ageMs = Date.now() - new Date(device.last_seen_at).getTime();
+  const minutes = ageMs / 60000;
+  if (minutes <= DEVICE_ONLINE_MINUTES) {
+    return { key: "online", dot: "is-online", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
+  }
+  if (minutes <= DEVICE_STALE_HOURS * 60) {
+    return { key: "recent", dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
+  }
+  return { key: "stale", dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
+}
+
+// Deutsche Relativzeit ohne Bibliothek. Intl.RelativeTimeFormat kann das zwar,
+// braucht aber für jede Einheit eine eigene Entscheidung — und "vor 90 Minuten"
+// statt "vor 2 Stunden" ist genau die Art Detail, die man dann doch von Hand
+// nachbessert.
+function relativeTimeDe(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return "vor wenigen Sekunden";
+  const m = Math.round(s / 60);
+  if (m < 60) return `vor ${m} Minute${m === 1 ? "" : "n"}`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `vor ${h} Stunde${h === 1 ? "" : "n"}`;
+  const d = Math.round(h / 24);
+  if (d < 31) return `vor ${d} Tag${d === 1 ? "" : "en"}`;
+  const mo = Math.round(d / 30);
+  if (mo < 12) return `vor ${mo} Monat${mo === 1 ? "" : "en"}`;
+  return `vor über einem Jahr`;
+}
+
+async function renderDevicesView(customerId, deviceId) {
+  view.innerHTML = loadingHtml("Lädt Geräte...");
+  const { items } = await api(`/api/customers/${customerId}/devices-overview`);
+  deviceViewState = { customerId, items, filter: deviceViewState.filter || "" };
+
+  const customer = await api(`/api/customers/${customerId}`);
+  setHeaderPath(customer.name, "Geräte");
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
+    customer.name
+  )}</a></div>
+        <h1>Geräte</h1>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Als Tabelle</a>
+      </div>
+    </div>
+
+    <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
+      <aside class="dev-rail">
+        <div class="dev-rail-head">
+          <input type="search" id="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
+                 value="${escapeHtml(deviceViewState.filter)}">
+          <span class="dev-rail-count" id="dev-count"></span>
+        </div>
+        <ul class="dev-rail-list" id="dev-list"></ul>
+      </aside>
+      <div class="dev-detail" id="dev-detail"></div>
+    </div>
+  `;
+
+  renderDeviceRail(deviceId);
+
+  const search = document.getElementById("dev-search");
+  search.addEventListener("input", () => {
+    deviceViewState.filter = search.value;
+    renderDeviceRail(deviceId);
+  });
+
+  if (deviceId) {
+    await renderDeviceDetail(deviceId);
+  } else {
+    document.getElementById("dev-detail").innerHTML = `
+      <div class="dev-placeholder">
+        <p>Wählen Sie links ein Gerät aus.</p>
+      </div>`;
+  }
+}
+
+function renderDeviceRail(selectedId) {
+  const list = document.getElementById("dev-list");
+  if (!list) return;
+  const q = deviceViewState.filter.trim().toLowerCase();
+  const items = q
+    ? deviceViewState.items.filter(
+        (d) =>
+          d.name.toLowerCase().includes(q) ||
+          (d.ip_adresse || "").toLowerCase().includes(q) ||
+          (d.geraetetyp || "").toLowerCase().includes(q)
+      )
+    : deviceViewState.items;
+
+  document.getElementById("dev-count").textContent =
+    items.length === deviceViewState.items.length
+      ? `${items.length} ${items.length === 1 ? "Gerät" : "Geräte"}`
+      : `${items.length} von ${deviceViewState.items.length}`;
+
+  if (items.length === 0) {
+    list.innerHTML = `<li class="dev-group">Kein Treffer</li>`;
+    return;
+  }
+
+  // Nach Standort gruppiert, Geräte ohne Standort am Ende — das ist die
+  // Reihenfolge, in der auch das Backend sortiert.
+  const groups = new Map();
+  for (const d of items) {
+    const key = d.location_name || "Ohne Standort";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(d);
+  }
+
+  list.innerHTML = [...groups.entries()]
+    .map(([location, devices]) => {
+      const rows = devices
+        .map((d) => {
+          const st = deviceStatus(d);
+          const selected = String(d.id) === String(selectedId);
+          return `<li><button type="button" class="dev-item" data-device-id="${d.id}"
+                       aria-current="${selected}" title="${escapeHtml(st.label)}">
+            <span class="dev-dot ${st.dot}" aria-hidden="true"></span>
+            <span class="dev-item-name">${escapeHtml(d.name)}</span>
+            <span class="dev-item-type">${escapeHtml(d.geraetetyp || "")}</span>
+          </button></li>`;
+        })
+        .join("");
+      return `<li class="dev-group">${escapeHtml(location)}</li>${rows}`;
+    })
+    .join("");
+
+  // Ein Direktlink auf ein Gerät soll die Liste dorthin mitnehmen — sonst steht links der
+  // Anfang des Alphabets, während rechts ein Gerät aus der Mitte steht, und man sucht sich
+  // die Auswahl von Hand zusammen. "nearest" statt "center", damit die Liste nicht springt,
+  // wenn der Eintrag ohnehin schon sichtbar ist.
+  // scrollIntoView war hier falsch: es scrollt auch alle übergeordneten Container mit, und damit
+  // rutschte die Seitenüberschrift aus dem Bild — man landete auf einem Gerät, dessen Name man
+  // nicht mehr sah. Stattdessen gezielt nur den Scrollbereich der Liste setzen.
+  const current = list.querySelector('.dev-item[aria-current="true"]');
+  if (current) {
+    const top = current.offsetTop - list.clientHeight / 2 + current.offsetHeight / 2;
+    list.scrollTop = Math.max(0, top);
+  }
+
+  for (const btn of list.querySelectorAll(".dev-item")) {
+    btn.addEventListener("click", () => {
+      window.location.hash = `/kunden/${deviceViewState.customerId}/geraete/${btn.dataset.deviceId}`;
+    });
+  }
+}
+
+async function renderDeviceDetail(deviceId) {
+  const target = document.getElementById("dev-detail");
+  if (!target) return;
+  target.innerHTML = loadingHtml("Lädt Gerät...");
+
+  const { device, relations, tags, audit, canViewSecrets } = await api(`/api/general-devices/${deviceId}/detail`);
+  const st = deviceStatus(device);
+  const customerId = deviceViewState.customerId || device.customer_id;
+
+  const identity = [
+    ["Seriennummer", device.serial, true],
+    ["Machine GUID", device.machine_guid, true],
+    ["SMBIOS UUID", device.smbios_uuid, true],
+    ["AD ObjectGUID", device.ad_object_guid, true],
+  ].filter(([, v]) => v);
+
+  target.innerHTML = `
+    <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
+
+    <div class="dev-head">
+      <div>
+        <h1 class="dev-title">${escapeHtml(device.name || "(ohne Namen)")}</h1>
+        <div class="dev-meta">
+          <span class="dev-status ${st.key === "online" ? "is-online" : ""}">
+            <span class="dev-dot ${st.dot}" aria-hidden="true"></span>${escapeHtml(st.label)}
+          </span>
+          ${device.geraetetyp ? `<span class="sep">·</span><span>${escapeHtml(device.geraetetyp)}</span>` : ""}
+          ${device.location_name ? `<span class="sep">·</span><span>${escapeHtml(device.location_name)}</span>` : ""}
+          ${device.ip_adresse ? `<span class="sep">·</span><span>${escapeHtml(device.ip_adresse)}</span>` : ""}
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=general-devices">In der Tabelle bearbeiten</a>
+      </div>
+    </div>
+
+    ${healthSectionHtml(device, customerId)}
+
+    <section class="dash-card">
+      <header class="dash-card-head"><h2>Dokumentation</h2></header>
+      <dl class="field-grid">
+        ${fieldHtml("Name", device.name)}
+        ${fieldHtml("Gerätetyp", device.geraetetyp)}
+        ${fieldHtml("IP-Adresse", device.ip_adresse)}
+        ${fieldHtml("MAC-Adresse", device.mac_adresse, "mono")}
+        ${fieldHtml("Betriebssystem", device.os)}
+        ${fieldHtml("Standort", device.location_name || device.standort)}
+        ${fieldHtml("Benutzername", canViewSecrets ? device.username : "—")}
+        ${fieldHtml("Bemerkungen", device.bemerkungen)}
+      </dl>
+      ${
+        tags.length > 0
+          ? `<div class="dash-subsection"><h3>Tags</h3><div class="tag-badges">${tags
+              .map((t) => `<span class="tag-badge">${escapeHtml(t.name)}</span>`)
+              .join("")}</div></div>`
+          : ""
+      }
+    </section>
+
+    ${
+      identity.length > 0
+        ? `<section class="dash-card">
+             <header class="dash-card-head"><h2>Identität</h2></header>
+             <p class="agent-hint" style="margin-top:0;">Woran dieses Gerät bei einem erneuten Lauf
+                wiedererkannt wird — auch nach Umbenennung oder Hardwaretausch.</p>
+             <dl class="field-grid">
+               ${identity.map(([label, value]) => fieldHtml(label, value, "mono")).join("")}
+             </dl>
+           </section>`
+        : ""
+    }
+
+    ${
+      relations.length > 0
+        ? `<section class="dash-card">
+             <header class="dash-card-head"><h2>Beziehungen</h2></header>
+             <ul class="rel-list">
+               ${relations
+                 .map(
+                   (r) =>
+                     `<li class="rel-item"><span class="rel-verb">${escapeHtml(r.label)}</span>
+                      <a href="#/kunden/${customerId}/geraete/${r.related_device_id}">${escapeHtml(
+                       r.related_name
+                     )}</a>${r.related_type ? `<span class="rel-type">${escapeHtml(r.related_type)}</span>` : ""}</li>`
+                 )
+                 .join("")}
+             </ul>
+           </section>`
+        : ""
+    }
+
+    <section class="dash-card">
+      <header class="dash-card-head">
+        <h2>Verlauf</h2>
+        <a class="btn btn-ghost btn-sm" href="#/verlauf/${customerId}">Alle Änderungen</a>
+      </header>
+      ${
+        audit.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Für dieses Gerät wurde noch keine Änderung aufgezeichnet.</p>`
+          : `<ul class="dash-list">${audit
+              .map(
+                (a) =>
+                  `<li class="loc-item"><span>${escapeHtml(a.action)}</span>
+                   ${a.detail ? `<span class="muted"> — ${escapeHtml(a.detail)}</span>` : ""}
+                   <div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(
+                     a.actor || "unbekannt"
+                   )} · ${new Date(a.created_at).toLocaleString("de-DE")}</div></li>`
+              )
+              .join("")}</ul>`
+      }
+    </section>
+  `;
+}
+
+// Die Zustandsleiste. Solange kein Collector auf dem Gerät gelaufen ist, gibt es
+// nichts zu messen — und statt vier Kacheln mit Gedankenstrichen steht hier
+// dann, woran es liegt und was zu tun ist.
+function healthSectionHtml(device, customerId) {
+  if (!device.last_seen_at) {
+    return `
+      <div class="dev-empty">
+        <p><strong>Dieses Gerät meldet sich noch nicht.</strong>
+           Sobald der EMHA Collector einmal darauf gelaufen ist, stehen hier Auslastung,
+           Laufzeit und Sicherheitsstatus — und das Gerät wird bei jedem weiteren Lauf
+           zuverlässig wiedererkannt statt doppelt angelegt.</p>
+        <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
+      </div>`;
+  }
+
+  // Ab hier gibt es einen letzten Kontakt, aber noch keine Messwerte: die kommen
+  // mit dem regelmäßigen Lauf (Stufe 2). Bis dahin zeigt die Leiste, was wirklich
+  // bekannt ist, statt Platzhalterzahlen zu erfinden.
+  return `
+    <div class="health-strip">
+      <div class="health-cell">
+        <span class="health-label">Letzter Kontakt</span>
+        <span class="health-value">${escapeHtml(relativeTimeDe(Date.now() - new Date(device.last_seen_at).getTime()))}</span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">Quelle</span>
+        <span class="health-value" style="font-size:var(--fs-base);">${escapeHtml(device.last_source || "unbekannt")}</span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">Betriebssystem</span>
+        <span class="health-value" style="font-size:var(--fs-base);">${escapeHtml(device.os || "unbekannt")}</span>
+      </div>
+      <div class="health-cell">
+        <span class="health-label">Auslastung</span>
+        <span class="health-value" style="font-size:var(--fs-base); color:var(--muted);">noch nicht erfasst</span>
+      </div>
+    </div>`;
+}
+
+function fieldHtml(label, value, extraClass) {
+  const has = value !== null && value !== undefined && String(value).trim() !== "";
+  return `<div>
+    <dt>${escapeHtml(label)}</dt>
+    <dd class="${has ? extraClass || "" : "is-empty"}">${has ? escapeHtml(String(value)) : "nicht dokumentiert"}</dd>
+  </div>`;
+}
+
+// --- Agent-Installation (Karte auf der Kundenübersicht) ---------------------
+
+function agentCardHtml(customerId, info) {
+  if (!info || !info.available) {
+    return `
+      <section class="dash-card" id="agent">
+        <header class="dash-card-head"><h2>Agent installieren</h2></header>
+        <p class="muted" style="margin:0; font-size:var(--fs-sm);">
+          Die Installationsdateien stehen auf diesem Server gerade nicht bereit.
+          Sie entstehen mit <code>agent/build.sh</code>.
+        </p>
+      </section>`;
+  }
+
+  const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
+  const msi = info.files.msi;
+  const exe = info.files.exe;
+
+  return `
+    <section class="dash-card" id="agent">
+      <header class="dash-card-head"><h2>Agent installieren</h2></header>
+      <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:60ch;">
+        Der EMHA Collector liest Geräte, Benutzer, DHCP, DNS und Hyper-V direkt vom System aus.
+        Auf einem Domain Controller genügt ein Lauf für den größten Teil der Dokumentation.
+      </p>
+
+      <div class="agent-card-row">
+        ${
+          msi
+            ? `<a class="btn btn-primary" href="/api/agent/download/msi" download>MSI herunterladen</a>`
+            : ""
+        }
+        ${exe ? `<a class="btn btn-ghost" href="/api/agent/download/exe" download>EXE herunterladen</a>` : ""}
+      </div>
+
+      <p class="agent-hint">
+        ${msi ? `MSI ${mb(msi.size)} — für die Verteilung per Gruppenrichtlinie oder Intune.` : ""}
+        ${exe ? `EXE ${mb(exe.size)} — einmalig ausführen, als Administrator.` : ""}
+      </p>
+
+      ${
+        msi
+          ? `<div class="agent-cmd">
+               <code id="agent-cmd-text">msiexec /i EmhaCollector.msi /qn</code>
+               <button type="button" class="btn btn-ghost btn-sm" id="agent-copy-cmd">Kopieren</button>
+             </div>`
+          : ""
+      }
+
+      <div class="dash-subsection">
+        <h3>Prüfsumme</h3>
+        <dl class="field-grid">
+          ${msi ? fieldHtml("MSI (SHA-256)", msi.sha256, "mono") : ""}
+          ${exe ? fieldHtml("EXE (SHA-256)", exe.sha256, "mono") : ""}
+        </dl>
+      </div>
+    </section>`;
+}
+
+function wireAgentCard() {
+  const btn = document.getElementById("agent-copy-cmd");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const text = document.getElementById("agent-cmd-text")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      const before = btn.textContent;
+      btn.textContent = "Kopiert";
+      setTimeout(() => (btn.textContent = before), 1500);
+    } catch {
+      // Gleiches Verhalten wie bei den Passwortfeldern weiter oben: Rückmeldung am Knopf
+      // selbst, statt eine Meldung einzuführen, die es in dieser App sonst nirgends gibt.
+      btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
+    }
+  });
+}

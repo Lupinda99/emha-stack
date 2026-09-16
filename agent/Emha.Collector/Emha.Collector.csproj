@@ -29,6 +29,7 @@
          werden, und das Ergebnis stürzt dann erst beim Kunden ab. Der Größengewinn ist es nicht
          wert. -->
     <PublishTrimmed>false</PublishTrimmed>
+    <DebugType>embedded</DebugType>
 
     <!-- Komprimierung statt Trimming: reduziert die EXE auf etwa ein Drittel, ohne dass ein
          Werkzeug entscheiden muss, welcher Code "unbenutzt" ist. Kostet beim allerersten Start
