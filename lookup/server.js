@@ -11,6 +11,7 @@ const geoip = require("geoip-lite");
 const emailSecurity = require("./lib/email-security");
 const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
+const httpScore = require("./lib/http-security-score");
 
 const app = express();
 
@@ -738,43 +739,123 @@ function checkHttpsHeaders(ip, hostname) {
   });
 }
 
-function checkHttpRedirect(ip, hostname) {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (result) => {
-      if (done) return;
-      done = true;
-      resolve(result);
-    };
-    const req = http.request({ host: ip, port: 80, path: "/", method: "GET", timeout: 5000, headers: { Host: hostname } }, (response) => {
-      response.resume();
-      const location = response.headers.location || "";
-      finish({
-        statusCode: response.statusCode,
-        redirectsToHttps: response.statusCode >= 300 && response.statusCode < 400 && location.startsWith("https://"),
-      });
-    });
+
+// Full redirect chain HTTP → HTTPS → (www or not) — each hop re-validated through the SSRF guard
+// since a redirect target is attacker-controlled (a malicious site could redirect us anywhere).
+// Capped at 5 hops; a chain that doesn't resolve, isn't allowed, or times out just ends the chain
+// early with an error entry rather than failing the whole check.
+function requestOnce(ip, hostname, port, path, useHttps, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const mod = useHttps ? https : http;
+    const req = mod.request(
+      { host: ip, servername: useHttps && !net.isIP(hostname) ? hostname : undefined, port, path, method: "GET", timeout: timeoutMs, rejectUnauthorized: false, headers: { Host: hostname, "User-Agent": "emha-lookup" } },
+      (response) => {
+        response.resume();
+        resolve({ statusCode: response.statusCode, headers: response.headers });
+      }
+    );
     req.on("timeout", () => {
       req.destroy();
-      finish({ redirectsToHttps: false, error: "Zeitüberschreitung" });
+      reject(new Error("Zeitüberschreitung"));
     });
-    req.on("error", (err) => finish({ redirectsToHttps: false, error: err.message }));
+    req.on("error", (err) => reject(new Error(err.message)));
     req.end();
   });
+}
+
+async function followRedirectChain(startHost, maxHops = 5) {
+  let protocol = "http";
+  let host = startHost;
+  let port = 80;
+  let path = "/";
+  const hops = [];
+  for (let i = 0; i < maxHops; i++) {
+    let ip;
+    try {
+      ip = await resolveTarget(host);
+    } catch (err) {
+      hops.push({ url: `${protocol}://${host}${path}`, error: err.code === "EBLOCKEDTARGET" ? err.message : "Host nicht auflösbar" });
+      return { hops, final: null, redirectsToHttps: false };
+    }
+    let result;
+    try {
+      result = await requestOnce(ip, host, port, path, protocol === "https");
+    } catch (err) {
+      hops.push({ url: `${protocol}://${host}${path}`, error: err.message });
+      return { hops, final: null, redirectsToHttps: false };
+    }
+    hops.push({ url: `${protocol}://${host}${path}`, statusCode: result.statusCode });
+    if (result.statusCode >= 300 && result.statusCode < 400 && result.headers.location) {
+      try {
+        const parsed = new URL(result.headers.location, `${protocol}://${host}${path}`);
+        protocol = parsed.protocol.replace(":", "");
+        host = parsed.hostname;
+        port = parsed.port ? Number(parsed.port) : protocol === "https" ? 443 : 80;
+        path = parsed.pathname + parsed.search;
+        continue;
+      } catch {
+        return { hops, final: null, redirectsToHttps: false };
+      }
+    }
+    const h = result.headers;
+    return {
+      hops,
+      final: {
+        host,
+        statusCode: result.statusCode,
+        hsts: !!h["strict-transport-security"],
+        csp: !!h["content-security-policy"],
+        xContentTypeOptions: (h["x-content-type-options"] || "").toLowerCase() === "nosniff",
+        xFrameOptions: !!h["x-frame-options"],
+        referrerPolicy: !!h["referrer-policy"],
+        permissionsPolicy: !!h["permissions-policy"],
+        server: h["server"] || null,
+        setCookie: h["set-cookie"] || [],
+      },
+      redirectsToHttps: protocol === "https",
+    };
+  }
+  hops.push({ url: `${protocol}://${host}${path}`, error: "Zu viele Weiterleitungen (>5)" });
+  return { hops, final: null, redirectsToHttps: false };
 }
 
 app.post("/api/http-check", async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
-  let ip;
-  try {
-    ip = await resolveTarget(host);
-  } catch (err) {
-    if (handleTargetError(err, res)) return;
-    throw err;
+
+  const chain = await followRedirectChain(host);
+  const cookies = httpScore.analyzeCookies(chain.final ? chain.final.setCookie : []);
+  const insecureCookieFound = cookies.some((c) => !c.secure);
+  const leaksVersion = httpScore.serverLeaksVersion(chain.final && chain.final.server);
+  const grade = httpScore.gradeHttpSecurity({
+    reachable: !!chain.final,
+    redirectsToHttps: chain.redirectsToHttps,
+    hsts: chain.final && chain.final.hsts,
+    csp: chain.final && chain.final.csp,
+    xContentTypeOptions: chain.final && chain.final.xContentTypeOptions,
+    xFrameOptions: chain.final && chain.final.xFrameOptions,
+    referrerPolicy: chain.final && chain.final.referrerPolicy,
+    permissionsPolicy: chain.final && chain.final.permissionsPolicy,
+    serverLeaksVersion: leaksVersion,
+    insecureCookieFound,
+  });
+
+  const issues = [];
+  if (!chain.final) issues.push("Konnte keine finale Antwort ermitteln (Weiterleitungskette fehlgeschlagen oder blockiert).");
+  else {
+    if (!chain.redirectsToHttps) issues.push("Die Weiterleitungskette endet nicht auf HTTPS — Zugriffe können unverschlüsselt bleiben.");
+    if (!chain.final.hsts) issues.push("Kein Strict-Transport-Security-Header (HSTS) gesetzt.");
+    if (!chain.final.csp) issues.push("Keine Content-Security-Policy gesetzt.");
+    if (!chain.final.xContentTypeOptions) issues.push("X-Content-Type-Options fehlt oder ist nicht auf „nosniff“ gesetzt.");
+    if (!chain.final.xFrameOptions) issues.push("X-Frame-Options fehlt — die Seite kann in ein fremdes iframe eingebettet werden (Clickjacking).");
+    if (!chain.final.referrerPolicy) issues.push("Keine Referrer-Policy gesetzt.");
+    if (!chain.final.permissionsPolicy) issues.push("Keine Permissions-Policy gesetzt.");
+    if (leaksVersion) issues.push(`Server-Header verrät eine Versionsnummer: „${chain.final.server}“ — erleichtert gezielte Angriffe auf bekannte Schwachstellen dieser Version.`);
+    if (insecureCookieFound) issues.push("Mindestens ein Cookie wird ohne „Secure“-Flag gesetzt — kann über eine unverschlüsselte Verbindung mitgelesen werden.");
+    cookies.filter((c) => !c.httpOnly).forEach((c) => issues.push(`Cookie „${c.name}“ hat kein HttpOnly-Flag (per JavaScript auslesbar — nur relevant, falls es sich um ein Session-/Auth-Cookie handelt).`));
   }
-  const [httpsResult, redirectResult] = await Promise.all([checkHttpsHeaders(ip, host), checkHttpRedirect(ip, host)]);
-  res.json({ host, https: httpsResult, httpRedirect: redirectResult });
+
+  res.json({ host, grade, chain: chain.hops, redirectsToHttps: chain.redirectsToHttps, final: chain.final, cookies, issues });
 });
 
 // --- E-Mail-Sicherheits-Check ---

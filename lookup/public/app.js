@@ -887,26 +887,54 @@ function renderTlsDeepResult(el, data) {
 }
 
 function renderHttpCheckResult(el, data) {
-  const h = data.https;
-  const r = data.httpRedirect;
-  if (!h.reachable) {
-    el.innerHTML = `<p class="field-error">HTTPS nicht erreichbar${h.error ? " — " + escapeHtml(h.error) : ""}</p>`;
+  if (!data.final) {
+    const lastHop = data.chain[data.chain.length - 1];
+    el.innerHTML = `<p class="field-error">${escapeHtml((lastHop && lastHop.error) || "Keine Antwort erhalten.")}</p>`;
     return;
   }
+  const f = data.final;
   const row = (label, ok, extra) =>
     `<div class="result-row"><span>${label}</span><span class="${ok ? "status-ok" : "status-fail"}">${
       ok ? "Ja" : "Nein"
     }${extra ? " " + extra : ""}</span></div>`;
   el.innerHTML = `
-    <h2>${escapeHtml(data.host)}</h2>
-    <div class="result-row"><span>HTTP-Status</span><span class="mono">${h.statusCode}</span></div>
-    ${row("HTTP → HTTPS Weiterleitung", r.redirectsToHttps)}
-    ${row("Strict-Transport-Security (HSTS)", h.hsts)}
-    ${row("X-Content-Type-Options", h.xContentTypeOptions)}
-    ${row("X-Frame-Options", h.xFrameOptions)}
-    ${row("Content-Security-Policy", h.csp)}
-    ${row("Referrer-Policy", h.referrerPolicy)}
-    ${h.server ? `<div class="result-row"><span>Server-Header</span><span class="mono">${escapeHtml(h.server)}</span></div>` : ""}
+    <h2>HTTP-Sicherheit: ${escapeHtml(data.host)}</h2>
+    <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
+    ${
+      data.issues.length > 0
+        ? `<ul class="issue-list">${data.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : `<p class="status-ok">Keine Probleme gefunden.</p>`
+    }
+
+    <h3>Weiterleitungskette</h3>
+    <ul class="result-list">
+      ${data.chain
+        .map((hop) => `<li class="mono">${escapeHtml(hop.url)} ${hop.error ? "— " + escapeHtml(hop.error) : "→ " + hop.statusCode}</li>`)
+        .join("")}
+    </ul>
+
+    <h3>Security-Header (Endpunkt: ${escapeHtml(f.host)})</h3>
+    ${row("HTTP → HTTPS Weiterleitung", data.redirectsToHttps)}
+    ${row("Strict-Transport-Security (HSTS)", f.hsts)}
+    ${row("Content-Security-Policy", f.csp)}
+    ${row("X-Content-Type-Options", f.xContentTypeOptions)}
+    ${row("X-Frame-Options", f.xFrameOptions)}
+    ${row("Referrer-Policy", f.referrerPolicy)}
+    ${row("Permissions-Policy", f.permissionsPolicy)}
+    ${f.server ? `<div class="result-row"><span>Server-Header</span><span class="mono">${escapeHtml(f.server)}</span></div>` : ""}
+
+    <h3>Cookies (${data.cookies.length})</h3>
+    ${
+      data.cookies.length === 0
+        ? `<p class="muted">Keine Cookies gesetzt.</p>`
+        : data.cookies
+            .map(
+              (c) => `<div class="result-row"><span>${escapeHtml(c.name)}</span><span class="mono">Secure: ${c.secure ? "Ja" : "Nein"} · HttpOnly: ${
+                c.httpOnly ? "Ja" : "Nein"
+              } · SameSite: ${escapeHtml(c.sameSite || "—")}</span></div>`
+            )
+            .join("")
+    }
   `;
 }
 
