@@ -35,15 +35,32 @@ CREATE INDEX IF NOT EXISTS idx_entries_customer ON entries (customer) WHERE cust
 
 -- Richtige Volltextsuche (2026-09-16) neben dem bisherigen Trigram-Index: gewichtet Titel am
 -- staerksten, dann Tags, dann Problem/Loesung, dann Kategorie/Kunde. solution_steps ist JSONB --
--- generierte Spalten duerfen keine Subqueries enthalten, darum ::text (die JSON-Syntaxzeichen sind
--- fuer den Textsuche-Parser ohnehin nur Trennzeichen und stoeren nicht).
-ALTER TABLE entries ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
-  setweight(to_tsvector('german', coalesce(title, '')), 'A') ||
-  setweight(to_tsvector('german', coalesce(array_to_string(tags, ' '), '')), 'B') ||
-  setweight(to_tsvector('german', coalesce(context, '') || ' ' || coalesce(solution_steps::text, '')), 'C') ||
-  setweight(to_tsvector('german', coalesce(category, '') || ' ' || coalesce(customer, '')), 'D')
-) STORED;
+-- ::text reicht zum Durchsuchen, die JSON-Syntaxzeichen sind fuer den Textsuche-Parser ohnehin nur
+-- Trennzeichen. Kein GENERATED-Spalte: to_tsvector(regconfig, text) ist STABLE, keine IMMUTABLE
+-- Funktion (die Textsuchekonfiguration koennte sich theoretisch aendern) -- Postgres verweigert das
+-- als Generierungsausdruck ("generation expression is not immutable"). Trigger statt dessen.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS search_tsv tsvector;
+
+CREATE OR REPLACE FUNCTION entries_search_tsv_update() RETURNS trigger AS $$
+BEGIN
+  NEW.search_tsv :=
+    setweight(to_tsvector('german', coalesce(NEW.title, '')), 'A') ||
+    setweight(to_tsvector('german', coalesce(array_to_string(NEW.tags, ' '), '')), 'B') ||
+    setweight(to_tsvector('german', coalesce(NEW.context, '') || ' ' || coalesce(NEW.solution_steps::text, '')), 'C') ||
+    setweight(to_tsvector('german', coalesce(NEW.category, '') || ' ' || coalesce(NEW.customer, '')), 'D');
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_entries_search_tsv ON entries;
+CREATE TRIGGER trg_entries_search_tsv BEFORE INSERT OR UPDATE ON entries
+  FOR EACH ROW EXECUTE FUNCTION entries_search_tsv_update();
+
 CREATE INDEX IF NOT EXISTS idx_entries_search_tsv ON entries USING gin (search_tsv);
+
+-- Einmaliger Nachtrag für vor diesem Trigger angelegte Zeilen (No-Op-Update stößt ihn an, ohne den
+-- Suchausdruck ein zweites Mal hier zu duplizieren); danach betrifft die WHERE-Bedingung keine Zeile mehr.
+UPDATE entries SET id = id WHERE search_tsv IS NULL;
 
 CREATE TABLE IF NOT EXISTS attachments (
   id SERIAL PRIMARY KEY,
