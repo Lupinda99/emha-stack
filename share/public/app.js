@@ -385,8 +385,12 @@ function renderQueueHtml(fileQueue) {
 
 function wireFileQueue(fileInput, dropZone, queueEl, shareId, announceEl) {
   const localQueue = [];
+  const maxSize = me.limits && me.limits.maxFileSizeBytes;
   function addFiles(list) {
-    for (const f of list) localQueue.push({ file: f, pct: 0, status: "wartet" });
+    for (const f of list) {
+      const tooBig = maxSize && f.size > maxSize;
+      localQueue.push({ file: f, pct: 0, status: tooBig ? `zu groß (max. ${formatSize(maxSize)})` : "wartet", skip: tooBig });
+    }
     queueEl.innerHTML = renderQueueHtml(localQueue);
     if (announceEl) announceEl.textContent = `${list.length} Datei(en) zur Warteschlange hinzugefügt.`;
     runQueue();
@@ -407,7 +411,7 @@ function wireFileQueue(fileInput, dropZone, queueEl, shareId, announceEl) {
     if (running) return;
     running = true;
     for (const item of localQueue) {
-      if (item.status === "fertig") continue;
+      if (item.status === "fertig" || item.skip) continue;
       item.status = "läuft…";
       queueEl.innerHTML = renderQueueHtml(localQueue);
       try {
