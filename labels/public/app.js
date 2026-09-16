@@ -14,7 +14,6 @@ const offsetXInput = document.getElementById("offset-x");
 const offsetYInput = document.getElementById("offset-y");
 const pdfResult = document.getElementById("pdf-result");
 const pdfDownloadLink = document.getElementById("pdf-download-link");
-const pdfPreview = document.getElementById("pdf-preview");
 
 const TYPE_LABELS = {
   text: "Asset-Label",
@@ -344,9 +343,9 @@ generateBtn.addEventListener("click", async () => {
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     pdfDownloadLink.href = url;
-    pdfPreview.src = url;
     pdfResult.classList.remove("hidden");
-    formStatus.textContent = "PDF erzeugt.";
+    pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-PDF-Viewer in jedem Chrome (Policy "PDFs immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
+    formStatus.textContent = "PDF heruntergeladen.";
     addRecent(labelType, entries);
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
