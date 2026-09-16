@@ -591,7 +591,19 @@ select {
   color: var(--danger);
   font-weight: var(--fw-semibold);
 }
-.field-error::before { content: "! "; }
+/* Nur wenn wirklich ein Fehler dasteht. Fast jeder Dialog schreibt sein
+   Fehlerfeld leer auf Vorrat ins Markup (`<div class="field-error"></div>`,
+   allein in doku 22 Mal) und füllt es erst, wenn etwas schiefgeht. Ohne diese
+   beiden Zeilen stand in jedem dieser Dialoge von Anfang an ein nacktes rotes
+   „!" — im Beziehungs-Dialog gleich zweimal untereinander, und es sah aus, als
+   sei schon beim Öffnen etwas kaputt. Live gemeldet, 2026-09-16.
+
+   `:empty` greift nur bei wirklich leerem Inhalt: schon ein Leerzeichen im
+   Markup zählt als Textknoten. Deshalb wird das Feld im Markup ohne Inhalt
+   geschrieben und beim Zurücksetzen mit `textContent = ""` geleert, nicht mit
+   einem Leerzeichen. */
+.field-error:empty { display: none; }
+.field-error:not(:empty)::before { content: "! "; }
 
 .field input[aria-invalid="true"],
 .field textarea[aria-invalid="true"],
