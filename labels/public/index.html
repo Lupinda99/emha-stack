@@ -58,12 +58,36 @@
         <p id="rows-live-status" class="sr-only" role="status" aria-live="polite"></p>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
+          <button type="button" class="btn btn-ghost" id="series-toggle-btn">Serie erzeugen</button>
           <span id="csv-import-wrap">
             <label class="btn btn-ghost import-label">
               CSV importieren
               <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
             </label>
           </span>
+        </div>
+
+        <div id="series-panel" class="hidden">
+          <div class="label-row">
+            <input type="text" id="series-prefix" placeholder="Präfix (optional)">
+            <input type="number" id="series-start" placeholder="Start" value="1">
+            <input type="number" id="series-end" placeholder="Ende" value="10">
+            <input type="number" id="series-step" placeholder="Schrittweite" value="1" min="1">
+            <input type="number" id="series-padding" placeholder="Stellen (0 = ohne)" value="0" min="0" max="6">
+          </div>
+          <p id="series-preview" class="muted"></p>
+          <button type="button" class="btn btn-ghost btn-sm" id="series-apply-btn">Zeilen erzeugen</button>
+        </div>
+
+        <div id="csv-mapping" class="hidden">
+          <p class="muted">Spalten zuordnen:</p>
+          <div id="csv-mapping-cols"></div>
+          <p id="csv-mapping-preview" class="muted"></p>
+          <div class="actions">
+            <button type="button" class="btn btn-primary btn-sm" id="csv-apply-btn">Übernehmen</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="csv-cancel-btn">Abbrechen</button>
+          </div>
+          <ul id="csv-errors" class="hidden"></ul>
         </div>
       </div>
 

@@ -46,6 +46,66 @@ const CODETYPE_NOTES = {
   code39: "Nur Großbuchstaben, Ziffern und - . $ / + % sowie Leerzeichen — ungültige Zeilen werden übersprungen.",
 };
 
+// Which fields each type's rows actually have, for the CSV column-mapping UI and the series
+// generator (which fills whichever field is marked required — the row's natural identifier).
+// wifi's encryption/hidden aren't listed: they're rarely present in a CSV export and already
+// have sane defaults (WPA, not hidden) baked into the row template itself.
+const TYPE_FIELDS = {
+  text: [
+    { key: "title", label: "Titel", required: true },
+    { key: "subtitle", label: "Zusatz", required: false },
+  ],
+  wifi: [
+    { key: "ssid", label: "WLAN-Name (SSID)", required: true },
+    { key: "password", label: "Passwort", required: false },
+  ],
+  url: [
+    { key: "title", label: "Titel", required: false },
+    { key: "url", label: "URL", required: true },
+  ],
+  vcard: [
+    { key: "name", label: "Name", required: true },
+    { key: "company", label: "Firma", required: false },
+    { key: "phone", label: "Telefon", required: false },
+    { key: "email", label: "E-Mail", required: false },
+  ],
+  asset: [
+    { key: "inventarnummer", label: "Inventarnummer", required: true },
+    { key: "bezeichnung", label: "Bezeichnung", required: false },
+    { key: "eigentuemer", label: "Eigentum von", required: false },
+  ],
+  serial: [
+    { key: "seriennummer", label: "Seriennummer", required: true },
+    { key: "geraet", label: "Gerät", required: false },
+  ],
+  device: [
+    { key: "hostname", label: "Hostname", required: true },
+    { key: "ip", label: "IP-Adresse", required: false },
+  ],
+  socket: [
+    { key: "doseNr", label: "Dosen-Nr.", required: true },
+    { key: "patchport", label: "Patchfeld-Port", required: false },
+    { key: "raum", label: "Raum", required: false },
+  ],
+  shelf: [
+    { key: "code", label: "Code", required: true },
+    { key: "beschreibung", label: "Beschreibung", required: false },
+  ],
+  cable: [
+    { key: "von", label: "Von", required: false },
+    { key: "nach", label: "Nach", required: false },
+  ],
+};
+
+// Client-side safety cap matching the server's MAX_ENTRIES — kept in sync manually since this is
+// the only place on the client that needs to know it (series generator, CSV import row count).
+const MAX_CLIENT_ROWS = 200;
+
+function primaryFieldFor(type) {
+  const fields = TYPE_FIELDS[type] || [];
+  return (fields.find((f) => f.required) || fields[0] || {}).key;
+}
+
 let labelType = "text";
 
 const EYE_ICON =
@@ -284,7 +344,10 @@ function onTypeChanged() {
   const isPatch = labelType === "patch";
   rowsWrap.classList.toggle("hidden", isPatch);
   patchFields.classList.toggle("hidden", !isPatch);
-  csvImportWrap.classList.toggle("hidden", labelType !== "text");
+  csvImportWrap.classList.toggle("hidden", isPatch);
+  seriesPanel.classList.add("hidden");
+  csvMapping.classList.add("hidden");
+  csvParsed = null;
   if (!isPatch) {
     rowsEl.innerHTML = "";
     addRow();
@@ -359,6 +422,88 @@ function readRow(row) {
 
 addRowBtn.addEventListener("click", addRowInteractive);
 
+// --- Serie erzeugen (Nummernkreis) ------------------------------------------
+const seriesToggleBtn = document.getElementById("series-toggle-btn");
+const seriesPanel = document.getElementById("series-panel");
+const seriesPrefix = document.getElementById("series-prefix");
+const seriesStart = document.getElementById("series-start");
+const seriesEnd = document.getElementById("series-end");
+const seriesStep = document.getElementById("series-step");
+const seriesPadding = document.getElementById("series-padding");
+const seriesPreview = document.getElementById("series-preview");
+const seriesApplyBtn = document.getElementById("series-apply-btn");
+
+function formatSeriesNumber(n, padding) {
+  const s = String(n);
+  return padding > 0 ? s.padStart(padding, "0") : s;
+}
+
+function seriesPlan() {
+  const prefix = seriesPrefix.value || "";
+  const start = parseInt(seriesStart.value, 10);
+  const end = parseInt(seriesEnd.value, 10);
+  const step = Math.max(1, parseInt(seriesStep.value, 10) || 1);
+  const padding = Math.max(0, parseInt(seriesPadding.value, 10) || 0);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  return { prefix, start, step, padding, count: Math.floor((end - start) / step) + 1 };
+}
+
+function updateSeriesPreview() {
+  const plan = seriesPlan();
+  if (!plan) {
+    seriesPreview.textContent = "Ungültiger Bereich (Ende muss ≥ Start sein).";
+    return;
+  }
+  if (plan.count > MAX_CLIENT_ROWS) {
+    seriesPreview.textContent = `Zu viele Zeilen (${plan.count}) — maximal ${MAX_CLIENT_ROWS}.`;
+    return;
+  }
+  const first = plan.prefix + formatSeriesNumber(plan.start, plan.padding);
+  const last = plan.prefix + formatSeriesNumber(plan.start + (plan.count - 1) * plan.step, plan.padding);
+  seriesPreview.textContent = `${plan.count} Zeile(n): erste „${first}“, letzte „${last}“.`;
+}
+
+[seriesPrefix, seriesStart, seriesEnd, seriesStep, seriesPadding].forEach((el) =>
+  el.addEventListener("input", updateSeriesPreview)
+);
+
+seriesToggleBtn.addEventListener("click", () => {
+  seriesPanel.classList.toggle("hidden");
+  if (!seriesPanel.classList.contains("hidden")) updateSeriesPreview();
+});
+
+seriesApplyBtn.addEventListener("click", () => {
+  const plan = seriesPlan();
+  const field = primaryFieldFor(labelType);
+  if (!plan || !field) {
+    formStatus.textContent = "Ungültiger Nummernkreis.";
+    return;
+  }
+  if (plan.count > MAX_CLIENT_ROWS) {
+    formStatus.textContent = `Maximal ${MAX_CLIENT_ROWS} Zeilen auf einmal.`;
+    return;
+  }
+  rowsEl.innerHTML = "";
+  for (let i = 0; i < plan.count; i++) {
+    const n = plan.start + i * plan.step;
+    addRow();
+    const input = rowsEl.lastElementChild.querySelector(`.f-${field}`);
+    if (input) input.value = plan.prefix + formatSeriesNumber(n, plan.padding);
+  }
+  renumberRows();
+  formStatus.textContent = `${plan.count} Zeile(n) erzeugt.`;
+});
+
+// --- CSV-Import mit Spaltenzuordnung -----------------------------------------
+const csvMapping = document.getElementById("csv-mapping");
+const csvMappingCols = document.getElementById("csv-mapping-cols");
+const csvMappingPreview = document.getElementById("csv-mapping-preview");
+const csvApplyBtn = document.getElementById("csv-apply-btn");
+const csvCancelBtn = document.getElementById("csv-cancel-btn");
+const csvErrorsEl = document.getElementById("csv-errors");
+
+let csvParsed = null; // { headers: string[]|null, rows: string[][] }
+
 csvFile.addEventListener("change", async () => {
   if (!csvFile.files[0]) return;
   const fd = new FormData();
@@ -368,18 +513,104 @@ csvFile.addEventListener("change", async () => {
     const res = await fetch("/api/labels/parse-csv", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Fehler");
-    data.entries.forEach((e) => {
-      addRow();
-      const last = rowsEl.lastElementChild;
-      last.querySelector(".f-title").value = e.title;
-      last.querySelector(".f-subtitle").value = e.subtitle;
-    });
-    renumberRows();
-    formStatus.textContent = `${data.entries.length} Zeile(n) aus CSV übernommen.`;
+    csvParsed = data;
+    renderCsvMapping();
+    formStatus.textContent = `${data.rows.length} Zeile(n) gelesen — Spalten unten zuordnen.`;
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
   }
   csvFile.value = "";
+});
+
+// Best-effort default mapping: match a header's text to a field's key/label, else (no header, or
+// no match) fall back to positional order — a header-less export is common enough that position
+// is the only signal left in that case.
+function guessCsvMapping(fields, headers, columnCount) {
+  const used = new Set();
+  const mapping = [];
+  for (let i = 0; i < columnCount; i++) {
+    const header = headers ? String(headers[i] || "").trim().toLowerCase() : "";
+    let match = fields.find((f) => !used.has(f.key) && (f.key.toLowerCase() === header || f.label.toLowerCase() === header));
+    if (!match && !headers && fields[i] && !used.has(fields[i].key)) match = fields[i];
+    if (match) used.add(match.key);
+    mapping.push(match ? match.key : "");
+  }
+  return mapping;
+}
+
+function renderCsvMapping() {
+  if (!csvParsed) return;
+  const fields = TYPE_FIELDS[labelType] || [];
+  const columnCount = Math.max(csvParsed.headers ? csvParsed.headers.length : 0, ...csvParsed.rows.map((r) => r.length), 1);
+  const guessed = guessCsvMapping(fields, csvParsed.headers, columnCount);
+  csvMappingCols.innerHTML = Array.from({ length: columnCount }, (_, i) => {
+    const headerLabel = (csvParsed.headers && csvParsed.headers[i]) || `Spalte ${i + 1}`;
+    const sample = (csvParsed.rows[0] || [])[i] || "";
+    return `
+      <div class="csv-col-row">
+        <label>${escapeHtml(headerLabel)}${sample ? ` <span class="muted">(z. B. „${escapeHtml(sample)}“)</span>` : ""}</label>
+        <select class="csv-col-select" data-col="${i}">
+          <option value="">— ignorieren —</option>
+          ${fields
+            .map((f) => `<option value="${f.key}" ${guessed[i] === f.key ? "selected" : ""}>${escapeHtml(f.label)}${f.required ? " *" : ""}</option>`)
+            .join("")}
+        </select>
+      </div>`;
+  }).join("");
+  csvMappingPreview.textContent = `${csvParsed.rows.length} Zeile(n) in der Datei. * = Pflichtfeld.`;
+  csvErrorsEl.classList.add("hidden");
+  csvErrorsEl.innerHTML = "";
+  csvMapping.classList.remove("hidden");
+}
+
+csvCancelBtn.addEventListener("click", () => {
+  csvMapping.classList.add("hidden");
+  csvParsed = null;
+  formStatus.textContent = "";
+});
+
+csvApplyBtn.addEventListener("click", () => {
+  if (!csvParsed) return;
+  const fields = TYPE_FIELDS[labelType] || [];
+  const colToField = Array.from(csvMappingCols.querySelectorAll(".csv-col-select")).map((s) => s.value);
+  const requiredKeys = fields.filter((f) => f.required).map((f) => f.key);
+  const imported = [];
+  const errors = [];
+  csvParsed.rows.slice(0, MAX_CLIENT_ROWS).forEach((row, i) => {
+    const values = {};
+    colToField.forEach((key, col) => {
+      if (key) values[key] = row[col] || "";
+    });
+    const missing = requiredKeys.filter((k) => !values[k]);
+    // Cable has no single required field — either "von" or "nach" is enough.
+    const cableOk = labelType !== "cable" || !!(values.von || values.nach);
+    if (missing.length > 0 || !cableOk) {
+      const reason = !cableOk
+        ? "„Von“ oder „Nach“ erforderlich"
+        : missing.map((k) => `„${(fields.find((f) => f.key === k) || {}).label}“`).join(", ") + " fehlt";
+      errors.push(`Zeile ${i + 1}: ${reason}`);
+      return;
+    }
+    imported.push(values);
+  });
+  csvErrorsEl.innerHTML = errors.map((e) => `<li>${escapeHtml(e)}</li>`).join("");
+  csvErrorsEl.classList.toggle("hidden", errors.length === 0);
+  if (imported.length === 0) {
+    formStatus.textContent = "Keine gültigen Zeilen gefunden.";
+    return;
+  }
+  rowsEl.innerHTML = "";
+  imported.forEach((values) => {
+    addRow();
+    const row = rowsEl.lastElementChild;
+    Object.entries(values).forEach(([key, val]) => {
+      const input = row.querySelector(`.f-${key}`);
+      if (input) input.value = val;
+    });
+  });
+  renumberRows();
+  if (errors.length === 0) csvMapping.classList.add("hidden"); // keep it open on partial success so the errors stay visible
+  formStatus.textContent = `${imported.length} Zeile(n) übernommen${errors.length ? `, ${errors.length} übersprungen` : ""}.`;
 });
 
 // --- Bogen-/Band-/Rollenformate --------------------------------------------
@@ -583,7 +814,11 @@ function renderRecent() {
       rowsEl.innerHTML = "";
       rowsWrap.classList.remove("hidden");
       patchFields.classList.add("hidden");
-      csvImportWrap.classList.toggle("hidden", labelType !== "text");
+      csvImportWrap.classList.remove("hidden");
+      seriesPanel.classList.add("hidden");
+      csvMapping.classList.add("hidden");
+      csvParsed = null;
+      updateCodetypeUi();
       refilterFormatsForType();
       entry.entries.forEach((values) => {
         addRow();

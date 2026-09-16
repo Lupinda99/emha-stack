@@ -74,6 +74,18 @@
 
 #patch-fields { margin-top: var(--space-3); }
 
+/* --- Serie erzeugen ---------------------------------------------------------- */
+#series-panel { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+#series-panel .label-row { margin-top: 0; }
+#series-preview { margin-top: var(--space-2); }
+
+/* --- CSV-Spaltenzuordnung ----------------------------------------------------- */
+#csv-mapping { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.csv-col-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.csv-col-row label { flex: 0 0 auto; font-size: var(--fs-sm); color: var(--muted); min-width: 140px; }
+.csv-col-row select { flex: 1; min-width: 160px; }
+#csv-errors { margin-top: var(--space-2); padding-left: var(--space-4); color: var(--danger); font-size: var(--fs-sm); }
+
 /* --- Format & Kalibrierung -------------------------------------------------- */
 .format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .format-picker label { font-size: var(--fs-sm); color: var(--muted); }

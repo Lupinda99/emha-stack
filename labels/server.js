@@ -6,8 +6,8 @@ const path = require("path");
 const multer = require("multer");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
-const { parse } = require("csv-parse/sync");
-const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES } = require("./lib/labelEntries");
+const { parseCsvRows } = require("./lib/csvImport");
+const { buildEntries, buildTextEntries, buildCableEntries } = require("./lib/labelEntries");
 const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
@@ -56,8 +56,6 @@ app.get("/api/me", (req, res) => {
     isAdmin: groups.includes("admins"),
   });
 });
-
-const MAX_FIELD_LEN = 120;
 
 // Just the fields the format picker needs to render itself — the full geometry (margins, pitch)
 // stays server-side, the client only ever passes a formatId back.
@@ -190,9 +188,10 @@ app.get("/api/labels/calibration.pdf", (req, res) => {
   doc.end();
 });
 
-// CSV upload only ever produces the {title, subtitle} rows the form itself accepts — this is a
-// parse step, not a write anywhere, so the multer memory limit and 5MB cap are the only guards
-// this needs (same "internal, trusted staff, small files" posture as the rest of this app).
+// This is a parse step, not a write anywhere, so the multer memory limit and 5MB cap are the
+// only guards this needs (same "internal, trusted staff, small files" posture as the rest of
+// this app). Column MEANING (which CSV column becomes which field) is decided client-side, since
+// it depends on which label type the user has selected — this route only extracts raw cells.
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
@@ -203,22 +202,14 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
   } catch {
     return res.status(400).json({ error: "Datei konnte nicht gelesen werden" });
   }
-  let rows;
+  let parsed;
   try {
-    rows = parse(text, { skip_empty_lines: true, trim: true, relax_column_count: true });
+    parsed = parseCsvRows(text);
   } catch (err) {
     return res.status(400).json({ error: "CSV konnte nicht gelesen werden: " + err.message });
   }
-  // Tolerate an optional header row (first cell not looking like it's meant as a real label title
-  // is impossible to detect reliably, so just check for common header words instead).
-  if (rows.length > 0 && /^(titel|title|name|bezeichnung)$/i.test((rows[0][0] || "").trim())) {
-    rows = rows.slice(1);
-  }
-  const entries = rows
-    .filter((r) => r[0] && String(r[0]).trim())
-    .slice(0, MAX_ENTRIES)
-    .map((r) => ({ title: String(r[0]).trim().slice(0, MAX_FIELD_LEN), subtitle: String(r[1] || "").trim().slice(0, MAX_FIELD_LEN) }));
-  res.json({ entries });
+  if (parsed.rows.length === 0) return res.status(400).json({ error: "CSV enthält keine Zeilen" });
+  res.json(parsed);
 });
 
 app.get("*", (req, res) => {
