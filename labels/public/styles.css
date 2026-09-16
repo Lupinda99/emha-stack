@@ -64,6 +64,16 @@
 
 .recent-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
+/* --- Art (Labeltyp) --------------------------------------------------------- */
+.type-picker { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+.type-picker label { font-size: var(--fs-sm); color: var(--muted); }
+#type-select { min-width: 260px; }
+#codetype-wrap { display: flex; align-items: center; gap: var(--space-2); }
+#codetype-select { min-width: 140px; }
+#codetype-note { margin-top: calc(-1 * var(--space-2)); margin-bottom: var(--space-3); }
+
+#patch-fields { margin-top: var(--space-3); }
+
 /* --- Format & Kalibrierung -------------------------------------------------- */
 .format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .format-picker label { font-size: var(--fs-sm); color: var(--muted); }

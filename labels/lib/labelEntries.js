@@ -31,6 +31,22 @@ function buildEntries(type, rawEntries) {
       title = name;
       subtitle = company || clean(e.phone);
       qrContent = buildVcardQrContent({ name, company, phone: clean(e.phone), email: clean(e.email) });
+    } else if (type === "asset") {
+      const inventarnummer = clean(e.inventarnummer);
+      if (!inventarnummer) continue;
+      const bezeichnung = clean(e.bezeichnung);
+      const eigentuemer = clean(e.eigentuemer);
+      title = bezeichnung || inventarnummer;
+      subtitle = bezeichnung ? `Inv.-Nr. ${inventarnummer}` : "";
+      if (eigentuemer) subtitle = subtitle ? `${subtitle} · Eigentum: ${eigentuemer}` : `Eigentum: ${eigentuemer}`;
+      qrContent = inventarnummer;
+    } else if (type === "serial") {
+      const seriennummer = clean(e.seriennummer);
+      if (!seriennummer) continue;
+      const geraet = clean(e.geraet);
+      title = geraet || "Seriennummer";
+      subtitle = `S/N: ${seriennummer}`;
+      qrContent = seriennummer;
     } else {
       title = clean(e.title);
       if (!title) continue;
@@ -42,4 +58,57 @@ function buildEntries(type, rawEntries) {
   return results;
 }
 
-module.exports = { MAX_ENTRIES, buildEntries };
+// Types that are read directly (Gerätename, Netzwerkdose, Regal-/Lagerplatz) — no QR/Barcode,
+// just 1-3 lines of text sized to fill the label. Kept separate from buildEntries() above since
+// there's no qrContent to produce and the "line count" shape differs per type.
+function buildTextEntries(type, rawEntries) {
+  const entries = Array.isArray(rawEntries) ? rawEntries.slice(0, MAX_ENTRIES) : [];
+  const results = [];
+  for (const e of entries) {
+    let lines;
+    if (type === "socket") {
+      const doseNr = clean(e.doseNr);
+      if (!doseNr) continue;
+      lines = [doseNr];
+      const patchport = clean(e.patchport);
+      if (patchport) lines.push(`Patchfeld: ${patchport}`);
+      const raum = clean(e.raum);
+      if (raum) lines.push(`Raum: ${raum}`);
+    } else if (type === "shelf") {
+      const code = clean(e.code);
+      if (!code) continue;
+      lines = [code];
+      const beschreibung = clean(e.beschreibung);
+      if (beschreibung) lines.push(beschreibung);
+    } else {
+      const hostname = clean(e.hostname);
+      if (!hostname) continue;
+      lines = [hostname];
+      const ip = clean(e.ip);
+      if (ip) lines.push(ip);
+    }
+    results.push({ lines });
+  }
+  return results;
+}
+
+// Kabel-Etikett: "Von" and/or "Nach" (at least one required), plus which physical layout to print
+// it as (renderer decides the geometry — see renderCableWrap/renderCableFlag in pdfRender.js).
+function buildCableEntries(rawEntries) {
+  const entries = Array.isArray(rawEntries) ? rawEntries.slice(0, MAX_ENTRIES) : [];
+  const results = [];
+  for (const e of entries) {
+    const von = clean(e.von);
+    const nach = clean(e.nach);
+    if (!von && !nach) continue;
+    const layout = e.layout === "flag" ? "flag" : "wrap";
+    // "->" not "→": this text is drawn directly with PDFKit's standard Helvetica (WinAnsi
+    // encoding), which has no glyph for U+2192 and renders it as garbage — found live on a
+    // generated cable label, not just in theory.
+    const label = von && nach ? `${von} -> ${nach}` : von || nach;
+    results.push({ label, layout });
+  }
+  return results;
+}
+
+module.exports = { MAX_ENTRIES, buildEntries, buildTextEntries, buildCableEntries };

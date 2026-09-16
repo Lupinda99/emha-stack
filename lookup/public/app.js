@@ -285,15 +285,64 @@ function buildDigestReportText(host, digest) {
   return lines.join("\n");
 }
 
+function buildGroupDigestReportText(customerLabel, results) {
+  const lines = [`Gruppen-Bericht: ${customerLabel}`, `Erzeugt am: ${new Date().toLocaleString("de-DE")}`, ""];
+  for (const r of results) {
+    lines.push(`--- ${r.host} ---`);
+    if (r.digest && r.digest.error) lines.push(`Fehler: ${r.digest.error}`);
+    else if (!r.digest || r.digest.issues.length === 0) lines.push("Keine Probleme gefunden.");
+    else lines.push(...r.digest.issues.map((i) => `  [${i.severity.toUpperCase()}] ${i.text}`));
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+const WATCHLIST_TYPE_LABELS = { ssl: "SSL-Ablauf", domain: "Domain-Ablauf" };
+
+// Groups entries by their free-text customer name; entries without one land in a fixed
+// "Ohne Kunde" bucket that always sorts last so a growing customer list stays alphabetical above it.
+function groupWatchlist(entries) {
+  const groups = new Map();
+  for (const e of entries) {
+    const key = e.customer || "Ohne Kunde";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  return [...groups.entries()].sort((a, b) => {
+    if (a[0] === "Ohne Kunde") return 1;
+    if (b[0] === "Ohne Kunde") return -1;
+    return a[0].localeCompare(b[0], "de");
+  });
+}
+
+function watchlistRowValue(e) {
+  if (e.error) return { cls: "status-fail", text: e.error };
+  if (e.type === "domain") {
+    if (!e.domainExpiry) return { cls: "muted", text: "—" };
+    if (e.domainExpiry.daysRemaining == null) return { cls: "muted", text: e.domainExpiry.raw || "—" };
+    return { cls: daysClass(e.domainExpiry.daysRemaining), text: `${e.domainExpiry.daysRemaining} Tage (${new Date(e.domainExpiry.date).toLocaleDateString("de-DE")})` };
+  }
+  if (!e.ssl) return { cls: "muted", text: "—" };
+  return { cls: daysClass(e.ssl.daysRemaining), text: `${e.ssl.daysRemaining} Tage (${new Date(e.ssl.validTo).toLocaleDateString("de-DE")})` };
+}
+
 async function renderWatchlistTab() {
   view.innerHTML = `
     <div class="card">
       <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
-      <form id="watchlist-add-form" class="responsive-row" style="display:flex; gap:0.6rem;">
-        <label for="wl-host" class="sr-only">Host für SSL-Watchlist</label>
-        <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:1">
+      <form id="watchlist-add-form" class="responsive-row" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+        <label for="wl-host" class="sr-only">Host</label>
+        <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:2; min-width:160px">
+        <label for="wl-customer" class="sr-only">Kunde</label>
+        <input id="wl-customer" type="text" placeholder="Kunde (optional)" style="flex:1; min-width:140px">
+        <label for="wl-type" class="sr-only">Typ</label>
+        <select id="wl-type" style="flex:0 0 auto">
+          ${Object.keys(WATCHLIST_TYPE_LABELS)
+            .map((t) => `<option value="${t}">${WATCHLIST_TYPE_LABELS[t]}</option>`)
+            .join("")}
+        </select>
         <button type="submit" class="btn btn-primary">Hinzufügen</button>
       </form>
       <p id="wl-status" class="muted" role="status"></p>
@@ -306,6 +355,40 @@ async function renderWatchlistTab() {
   const statusEl = document.getElementById("wl-status");
   const tableEl = document.getElementById("wl-table");
 
+  async function runGroupDigest(customerLabel, entries, resultEl) {
+    resultEl.classList.remove("hidden");
+    const results = [];
+    for (const e of entries) {
+      resultEl.innerHTML = `<p class="muted">Prüfe ${results.length + 1} von ${entries.length}: ${escapeHtml(e.host)}...</p>`;
+      try {
+        const res = await fetch(`/api/watchlist/${e.id}/digest`, { method: "POST" });
+        results.push(await res.json());
+      } catch (err) {
+        results.push({ host: e.host, digest: { issues: [], error: err.message } });
+      }
+    }
+    const totalIssues = results.reduce((sum, r) => sum + (r.digest && r.digest.issues ? r.digest.issues.length : 0), 0);
+    resultEl.innerHTML = `
+      <p class="${totalIssues > 0 ? "status-warn" : "status-ok"}">${
+      totalIssues > 0 ? `${totalIssues} Problem(e) insgesamt` : "Keine Probleme gefunden"
+    } — ${results.length} Domain(s) geprüft.</p>
+      <ul class="result-list">
+        ${results
+          .map(
+            (r) =>
+              `<li class="mono">${escapeHtml(r.host)}: ${
+                r.digest && r.digest.error ? escapeHtml(r.digest.error) : r.digest && r.digest.issues.length > 0 ? `${r.digest.issues.length} Problem(e)` : "OK"
+              }</li>`
+          )
+          .join("")}
+      </ul>
+      <button type="button" class="btn btn-ghost wl-group-export">Als Text herunterladen</button>
+    `;
+    resultEl.querySelector(".wl-group-export").addEventListener("click", () => {
+      downloadTextFile(`gruppen-bericht-${customerLabel}.txt`, buildGroupDigestReportText(customerLabel, results));
+    });
+  }
+
   async function loadList() {
     const res = await fetch("/api/watchlist");
     const data = await res.json();
@@ -313,27 +396,28 @@ async function renderWatchlistTab() {
       tableEl.innerHTML = `
         <div class="empty-state">
           <h2>Noch keine Domains auf der Watchlist</h2>
-          <p>Füg oben eine Domain hinzu, um ihr SSL-Zertifikat im Blick zu behalten.</p>
+          <p>Füg oben eine Domain hinzu, um ihr SSL-Zertifikat oder ihren Domain-Ablauf im Blick zu behalten.</p>
         </div>
       `;
       return;
     }
-    tableEl.innerHTML = `
-      <div class="wl-rows">
-        ${data.entries
-          .map(
-            (e) => `
+    const groups = groupWatchlist(data.entries);
+    tableEl.innerHTML = groups
+      .map(
+        ([customer, entries], gi) => `
+      <div class="wl-group">
+        <div class="wl-group-header">
+          <h3>${escapeHtml(customer)}</h3>
+          <button type="button" class="btn btn-ghost wl-group-digest-btn" data-gi="${gi}">Bericht für Gruppe</button>
+        </div>
+        <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
+        ${entries
+          .map((e) => {
+            const value = watchlistRowValue(e);
+            return `
           <div class="result-row wl-row">
-            <span>${escapeHtml(e.host)}</span>
-            <span class="${e.error ? "status-fail" : daysClass(e.ssl && e.ssl.daysRemaining)}">
-              ${
-                e.error
-                  ? escapeHtml(e.error)
-                  : e.ssl
-                  ? `${e.ssl.daysRemaining} Tage (${new Date(e.ssl.validTo).toLocaleDateString("de-DE")})`
-                  : "—"
-              }
-            </span>
+            <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
+            <span class="${value.cls}">${escapeHtml(value.text)}</span>
             <button type="button" class="btn-icon wl-recheck" data-id="${e.id}" title="Erneut prüfen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
             <button type="button" class="btn-icon wl-remove" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
           </div>
@@ -344,11 +428,21 @@ async function renderWatchlistTab() {
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}
-      </div>
-    `;
+      </div>`
+      )
+      .join("");
+
+    tableEl.querySelectorAll(".wl-group-digest-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gi = Number(btn.dataset.gi);
+        const [customerLabel, entries] = groups[gi];
+        btn.disabled = true;
+        runGroupDigest(customerLabel, entries, document.getElementById(`wl-group-digest-${gi}`)).finally(() => (btn.disabled = false));
+      });
+    });
     tableEl.querySelectorAll(".wl-recheck").forEach((btn) => {
       btn.addEventListener("click", async () => {
         btn.disabled = true;
@@ -397,17 +491,20 @@ async function renderWatchlistTab() {
   document.getElementById("watchlist-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const hostInput = document.getElementById("wl-host");
+    const customerInput = document.getElementById("wl-customer");
+    const typeInput = document.getElementById("wl-type");
     const host = hostInput.value.trim();
     statusEl.textContent = "Prüfe...";
     try {
       const res = await fetch("/api/watchlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host }),
+        body: JSON.stringify({ host, customer: customerInput.value.trim(), type: typeInput.value }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Fehler");
       hostInput.value = "";
+      customerInput.value = "";
       statusEl.textContent = "";
       await loadList();
     } catch (err) {

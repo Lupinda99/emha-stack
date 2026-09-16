@@ -1,11 +1,16 @@
 const rowsEl = document.getElementById("rows");
+const rowsWrap = document.getElementById("rows-wrap");
 const rowsLiveStatus = document.getElementById("rows-live-status");
 const addRowBtn = document.getElementById("add-row-btn");
 const generateBtn = document.getElementById("generate-btn");
 const csvFile = document.getElementById("csv-file");
 const csvImportWrap = document.getElementById("csv-import-wrap");
 const formStatus = document.getElementById("form-status");
-const tabsEl = document.getElementById("type-tabs");
+const typeSelect = document.getElementById("type-select");
+const codetypeWrap = document.getElementById("codetype-wrap");
+const codetypeSelect = document.getElementById("codetype-select");
+const codetypeNote = document.getElementById("codetype-note");
+const patchFields = document.getElementById("patch-fields");
 const formatSelect = document.getElementById("format-select");
 const formatNote = document.getElementById("format-note");
 const calibrationWrap = document.getElementById("calibration-wrap");
@@ -15,11 +20,30 @@ const offsetYInput = document.getElementById("offset-y");
 const pdfResult = document.getElementById("pdf-result");
 const pdfDownloadLink = document.getElementById("pdf-download-link");
 
-const TYPE_LABELS = {
-  text: "Asset-Label",
-  wifi: "WLAN-Zugang",
-  url: "URL",
-  vcard: "Kontakt (vCard)",
+// Gruppiert (statt einer flachen Reiterleiste) — bei 11 Arten würden Reiter auf 375px Breite
+// mehrzeilig umbrechen oder abgeschnitten werden, ein <select> skaliert dafür sauber.
+const TYPE_GROUPS = [
+  {
+    label: "QR-Code",
+    types: { text: "Asset-Label", wifi: "WLAN-Zugang", url: "URL", vcard: "Kontakt (vCard)", asset: "Asset-Tag", serial: "Seriennummer" },
+  },
+  { label: "Text-Etikett", types: { device: "Gerätename", socket: "Netzwerkdose", shelf: "Regal-/Lagerplatz" } },
+  { label: "Kabel", types: { cable: "Kabel-Etikett" } },
+  { label: "Sonderformat", types: { patch: "Patchfeld-Streifen" } },
+];
+const TYPE_LABELS = Object.fromEntries(TYPE_GROUPS.flatMap((g) => Object.entries(g.types)));
+
+// Kabel- und Patchfeld-Etiketten sind auf ein durchgehendes Endlosband angewiesen (variable
+// Länge/Fahnen-Geometrie bzw. ein einziger fortlaufender Streifen) — auf einem Bogen oder
+// Einzeletikett fester Größe ergeben sie keinen Sinn.
+const TAPE_ONLY_TYPES = new Set(["cable", "patch"]);
+
+// Nur diese Arten tragen überhaupt einen QR-Code/Barcode — Text-Etiketten (device/socket/shelf)
+// und Kabel/Patch haben kein Code-Feld, das man umschalten könnte.
+const CODE_CAPABLE_TYPES = new Set(["text", "wifi", "url", "vcard", "asset", "serial"]);
+const CODETYPE_NOTES = {
+  ean13: "Nur 12- oder 13-stellige Ziffern — ungültige Zeilen werden übersprungen. Bei 12 Ziffern wird die Prüfziffer automatisch ergänzt.",
+  code39: "Nur Großbuchstaben, Ziffern und - . $ / + % sowie Leerzeichen — ungültige Zeilen werden übersprungen.",
 };
 
 let labelType = "text";
@@ -51,6 +75,21 @@ const FIELD_LABELS = {
   "f-company": "Firma",
   "f-phone": "Telefon",
   "f-email": "E-Mail",
+  "f-inventarnummer": "Inventarnummer",
+  "f-bezeichnung": "Bezeichnung",
+  "f-eigentuemer": "Eigentum von",
+  "f-seriennummer": "Seriennummer",
+  "f-geraet": "Gerät",
+  "f-hostname": "Hostname",
+  "f-ip": "IP-Adresse",
+  "f-doseNr": "Dosen-Nr.",
+  "f-patchport": "Patchfeld-Port",
+  "f-raum": "Raum",
+  "f-code": "Code",
+  "f-beschreibung": "Beschreibung",
+  "f-von": "Von",
+  "f-nach": "Nach",
+  "f-layout": "Layout",
 };
 
 // Every row's fields otherwise share the exact same accessible name ("Titel", "Zusatz", ...) across
@@ -110,6 +149,48 @@ function fieldRowHtml(type) {
       <input type="text" class="f-company" placeholder="Firma (optional)">
       <input type="text" class="f-phone" placeholder="Telefon (optional)">
       <input type="text" class="f-email" placeholder="E-Mail (optional)">
+    `;
+  }
+  if (type === "asset") {
+    return `
+      <input type="text" class="f-inventarnummer" placeholder="Inventarnummer">
+      <input type="text" class="f-bezeichnung" placeholder="Bezeichnung (optional)">
+      <input type="text" class="f-eigentuemer" placeholder="Eigentum von (optional)">
+    `;
+  }
+  if (type === "serial") {
+    return `
+      <input type="text" class="f-seriennummer" placeholder="Seriennummer">
+      <input type="text" class="f-geraet" placeholder="Gerät (optional)">
+    `;
+  }
+  if (type === "device") {
+    return `
+      <input type="text" class="f-hostname" placeholder="Hostname">
+      <input type="text" class="f-ip" placeholder="IP-Adresse (optional)">
+    `;
+  }
+  if (type === "socket") {
+    return `
+      <input type="text" class="f-doseNr" placeholder="Dosen-Nr.">
+      <input type="text" class="f-patchport" placeholder="Patchfeld-Port (optional)">
+      <input type="text" class="f-raum" placeholder="Raum (optional)">
+    `;
+  }
+  if (type === "shelf") {
+    return `
+      <input type="text" class="f-code" placeholder="Code (z. B. R3-B2)">
+      <input type="text" class="f-beschreibung" placeholder="Beschreibung (optional)">
+    `;
+  }
+  if (type === "cable") {
+    return `
+      <input type="text" class="f-von" placeholder="Von">
+      <input type="text" class="f-nach" placeholder="Nach (optional)">
+      <select class="f-layout">
+        <option value="wrap">Wickel-Etikett</option>
+        <option value="flag">Fahnen-Etikett</option>
+      </select>
     `;
   }
   return `
@@ -181,31 +262,44 @@ function addRowInteractive() {
   rowsLiveStatus.textContent = `Zeile ${rowsEl.children.length} hinzugefügt.`;
 }
 
-function renderTabs() {
-  tabsEl.setAttribute("role", "tablist");
-  tabsEl.setAttribute("aria-label", "Labelart");
-  tabsEl.innerHTML = Object.keys(TYPE_LABELS)
-    .map(
-      (t) =>
-        `<button type="button" role="tab" id="tab-${t}" aria-selected="${labelType === t}" aria-controls="rows"
-          class="tab-btn ${labelType === t ? "active" : ""}" data-type="${t}">${TYPE_LABELS[t]}</button>`
-    )
-    .join("");
-  rowsEl.setAttribute("role", "tabpanel");
-  rowsEl.setAttribute("aria-labelledby", "tab-" + labelType);
-  wireTablist(tabsEl, (tab) => {
-      labelType = tab.dataset.type;
-      const targetId = tab.id;
-      rowsEl.innerHTML = "";
-      renderTabs();
-      csvImportWrap.classList.toggle("hidden", labelType !== "text");
-      addRow();
-      addRow();
-      renumberRows();
-      formStatus.textContent = "";
-      document.getElementById(targetId)?.focus();
-  });
+function renderTypeSelect() {
+  typeSelect.innerHTML = TYPE_GROUPS.map(
+    (g) =>
+      `<optgroup label="${escapeHtml(g.label)}">${Object.entries(g.types)
+        .map(([id, label]) => `<option value="${id}" ${id === labelType ? "selected" : ""}>${escapeHtml(label)}</option>`)
+        .join("")}</optgroup>`
+  ).join("");
 }
+
+function updateCodetypeUi() {
+  codetypeWrap.classList.toggle("hidden", !CODE_CAPABLE_TYPES.has(labelType));
+  const note = CODETYPE_NOTES[codetypeSelect.value];
+  codetypeNote.textContent = note || "";
+  codetypeNote.classList.toggle("hidden", !note);
+}
+
+codetypeSelect.addEventListener("change", updateCodetypeUi);
+
+function onTypeChanged() {
+  const isPatch = labelType === "patch";
+  rowsWrap.classList.toggle("hidden", isPatch);
+  patchFields.classList.toggle("hidden", !isPatch);
+  csvImportWrap.classList.toggle("hidden", labelType !== "text");
+  if (!isPatch) {
+    rowsEl.innerHTML = "";
+    addRow();
+    addRow();
+    renumberRows();
+  }
+  formStatus.textContent = "";
+  refilterFormatsForType();
+  updateCodetypeUi();
+}
+
+typeSelect.addEventListener("change", () => {
+  labelType = typeSelect.value;
+  onTypeChanged();
+});
 
 function readRow(row) {
   if (labelType === "wifi") {
@@ -225,6 +319,39 @@ function readRow(row) {
       company: row.querySelector(".f-company").value.trim(),
       phone: row.querySelector(".f-phone").value.trim(),
       email: row.querySelector(".f-email").value.trim(),
+    };
+  }
+  if (labelType === "asset") {
+    return {
+      inventarnummer: row.querySelector(".f-inventarnummer").value.trim(),
+      bezeichnung: row.querySelector(".f-bezeichnung").value.trim(),
+      eigentuemer: row.querySelector(".f-eigentuemer").value.trim(),
+    };
+  }
+  if (labelType === "serial") {
+    return {
+      seriennummer: row.querySelector(".f-seriennummer").value.trim(),
+      geraet: row.querySelector(".f-geraet").value.trim(),
+    };
+  }
+  if (labelType === "device") {
+    return { hostname: row.querySelector(".f-hostname").value.trim(), ip: row.querySelector(".f-ip").value.trim() };
+  }
+  if (labelType === "socket") {
+    return {
+      doseNr: row.querySelector(".f-doseNr").value.trim(),
+      patchport: row.querySelector(".f-patchport").value.trim(),
+      raum: row.querySelector(".f-raum").value.trim(),
+    };
+  }
+  if (labelType === "shelf") {
+    return { code: row.querySelector(".f-code").value.trim(), beschreibung: row.querySelector(".f-beschreibung").value.trim() };
+  }
+  if (labelType === "cable") {
+    return {
+      von: row.querySelector(".f-von").value.trim(),
+      nach: row.querySelector(".f-nach").value.trim(),
+      layout: row.querySelector(".f-layout").value,
     };
   }
   return { title: row.querySelector(".f-title").value.trim(), subtitle: row.querySelector(".f-subtitle").value.trim() };
@@ -265,19 +392,33 @@ async function loadFormats() {
   } catch {
     formats = [];
   }
+  refilterFormatsForType();
+}
+
+// Kabel-/Patchfeld-Typen können nur auf ein Endlosband gedruckt werden — beim Wechsel dorthin
+// (und zurück) die Optionsliste entsprechend ein-/ausblenden, statt eine Auswahl zuzulassen, die
+// die PDF-Route ohnehin mit 400 ablehnen würde.
+function visibleFormats() {
+  return TAPE_ONLY_TYPES.has(labelType) ? formats.filter((f) => f.kind === "tape") : formats;
+}
+
+function refilterFormatsForType() {
+  const list = visibleFormats();
   const byKind = { sheet: [], tape: [], single: [] };
-  formats.forEach((f) => byKind[f.kind]?.push(f));
+  list.forEach((f) => byKind[f.kind]?.push(f));
+  const previous = formatSelect.value;
   formatSelect.innerHTML = Object.entries(byKind)
-    .filter(([, list]) => list.length)
+    .filter(([, l]) => l.length)
     .map(
-      ([kind, list]) =>
-        `<optgroup label="${KIND_LABELS[kind] || kind}">${list
+      ([kind, l]) =>
+        `<optgroup label="${KIND_LABELS[kind] || kind}">${l
           .map((f) => `<option value="${f.id}">${escapeHtml(f.brand ? `${f.brand} ${f.name}` : f.name)}</option>`)
           .join("")}</optgroup>`
     )
     .join("");
   const savedId = localStorage.getItem("labels_format");
-  if (savedId && formats.some((f) => f.id === savedId)) formatSelect.value = savedId;
+  if (list.some((f) => f.id === previous)) formatSelect.value = previous;
+  else if (savedId && list.some((f) => f.id === savedId)) formatSelect.value = savedId;
   updateFormatUi();
 }
 
@@ -314,8 +455,20 @@ formatSelect.addEventListener("change", updateFormatUi);
 offsetXInput.addEventListener("input", updateCalibrationLink);
 offsetYInput.addEventListener("input", updateCalibrationLink);
 
+async function downloadPdf(res) {
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || "Fehler");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  pdfDownloadLink.href = url;
+  pdfResult.classList.remove("hidden");
+  pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-PDF-Viewer in jedem Chrome (Policy "PDFs immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
+  formStatus.textContent = "PDF heruntergeladen.";
+}
+
 generateBtn.addEventListener("click", async () => {
-  const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
   const format = currentFormat();
   if (!format) {
     formStatus.textContent = "Bitte zuerst ein Format wählen.";
@@ -325,28 +478,38 @@ generateBtn.addEventListener("click", async () => {
   formStatus.textContent = "Erzeuge PDF...";
   pdfResult.classList.add("hidden");
   try {
-    const res = await fetch("/api/labels/pdf", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: labelType,
-        entries,
-        formatId: format.id,
-        offsetXMm: Number(offsetXInput.value) || 0,
-        offsetYMm: Number(offsetYInput.value) || 0,
-      }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "Fehler");
+    if (labelType === "patch") {
+      await downloadPdf(
+        await fetch("/api/labels/patch-pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            formatId: format.id,
+            prefix: document.getElementById("patch-prefix").value,
+            portStart: document.getElementById("patch-start").value,
+            portCount: document.getElementById("patch-count").value,
+            spacingMm: document.getElementById("patch-spacing").value,
+          }),
+        })
+      );
+    } else {
+      const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
+      await downloadPdf(
+        await fetch("/api/labels/pdf", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: labelType,
+            entries,
+            formatId: format.id,
+            codeType: codetypeSelect.value,
+            offsetXMm: Number(offsetXInput.value) || 0,
+            offsetYMm: Number(offsetYInput.value) || 0,
+          }),
+        })
+      );
+      addRecent(labelType, entries);
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    pdfDownloadLink.href = url;
-    pdfResult.classList.remove("hidden");
-    pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-PDF-Viewer in jedem Chrome (Policy "PDFs immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
-    formStatus.textContent = "PDF heruntergeladen.";
-    addRecent(labelType, entries);
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
   } finally {
@@ -382,7 +545,19 @@ function addRecent(type, entries) {
 
 function recentSummary(entry) {
   const first = entry.entries[0] || {};
-  const label = first.title || first.ssid || first.name || first.url || "(leer)";
+  const label =
+    first.title ||
+    first.ssid ||
+    first.name ||
+    first.url ||
+    first.inventarnummer ||
+    first.seriennummer ||
+    first.hostname ||
+    first.doseNr ||
+    first.code ||
+    first.von ||
+    first.nach ||
+    "(leer)";
   const extra = entry.entries.length > 1 ? ` +${entry.entries.length - 1}` : "";
   return `${TYPE_LABELS[entry.type]}: ${label}${extra}`;
 }
@@ -404,9 +579,12 @@ function renderRecent() {
     btn.addEventListener("click", () => {
       const entry = recent[Number(btn.dataset.i)];
       labelType = entry.type;
+      renderTypeSelect();
       rowsEl.innerHTML = "";
-      renderTabs();
+      rowsWrap.classList.remove("hidden");
+      patchFields.classList.add("hidden");
       csvImportWrap.classList.toggle("hidden", labelType !== "text");
+      refilterFormatsForType();
       entry.entries.forEach((values) => {
         addRow();
         const row = rowsEl.lastElementChild;
@@ -423,9 +601,10 @@ function renderRecent() {
   });
 }
 
-renderTabs();
+renderTypeSelect();
 addRow();
 addRow();
 renumberRows();
 renderRecent();
 loadFormats();
+updateCodetypeUi();

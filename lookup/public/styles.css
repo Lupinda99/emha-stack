@@ -101,6 +101,10 @@
 .recent-chips .chip { font-family: var(--font-mono); }
 
 /* --- Watchlist ------------------------------------------------------------ */
+.wl-group { margin-bottom: var(--space-4); }
+.wl-group-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-3) 0 var(--space-1); }
+.wl-group-header h3 { margin: 0; font-size: var(--fs-md); }
+.wl-group-digest-result { margin: var(--space-1) 0 var(--space-2); }
 .wl-row {
   display: grid;
   grid-template-columns: 1fr auto auto auto;

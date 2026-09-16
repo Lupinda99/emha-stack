@@ -7,9 +7,25 @@ const multer = require("multer");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
 const { parse } = require("csv-parse/sync");
-const { buildEntries, MAX_ENTRIES } = require("./lib/labelEntries");
+const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES } = require("./lib/labelEntries");
+const { buildPatchPorts } = require("./lib/patchStrip");
+const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
-const { renderQrCell, renderSheetPdf, renderSinglePdf, renderTapePdf, measureTapeLengthMm } = require("./lib/pdfRender");
+const {
+  renderQrCell,
+  renderTextCell,
+  renderCable,
+  renderSheetPdf,
+  renderSinglePdf,
+  renderTapePdf,
+  renderPatchStripPdf,
+  measureTapeLengthMm,
+  measureTextLengthMm,
+  measureCableLengthMm,
+} = require("./lib/pdfRender");
+
+const QR_TYPES = ["text", "wifi", "url", "vcard", "asset", "serial"];
+const TEXT_TYPES = ["device", "socket", "shelf"];
 
 const app = express();
 
@@ -58,10 +74,25 @@ app.get("/api/formats", (req, res) => {
   );
 });
 
-async function qrEntriesWithBuffers(type, rawEntries) {
+const BARCODE_TYPES = ["code128", "code39", "ean13", "datamatrix"];
+
+// Builds the validated {title, subtitle, qrContent} entries and attaches the actual code image
+// (`codeBuffer`) — either a QR (the default) or one of the barcode symbologies. A barcode entry
+// whose content doesn't fit the chosen symbology (e.g. non-numeric text picked for EAN-13) is
+// dropped rather than failing the whole batch, same as any other per-row validation here.
+async function codeEntriesWithBuffers(type, rawEntries, codeType) {
   const entries = buildEntries(type, rawEntries);
+  if (BARCODE_TYPES.includes(codeType)) {
+    const valid = [];
+    for (const e of entries) {
+      if (!isValidForSymbology(codeType, e.qrContent)) continue;
+      e.codeBuffer = await generateBarcodeBuffer(codeType, e.qrContent);
+      valid.push(e);
+    }
+    return valid;
+  }
   for (const e of entries) {
-    e.qrBuffer = await QRCode.toBuffer(e.qrContent, { margin: 1, width: 300 });
+    e.codeBuffer = await QRCode.toBuffer(e.qrContent, { margin: 1, width: 300 });
   }
   return entries;
 }
@@ -75,42 +106,64 @@ function clampOffsetMm(v) {
 }
 
 app.post("/api/labels/pdf", async (req, res) => {
-  const type = ["text", "wifi", "url", "vcard"].includes(req.body.type) ? req.body.type : "text";
+  const type = req.body.type;
   const format = getFormat(req.body.formatId);
   if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
 
-  let entries;
-  try {
-    entries = await qrEntriesWithBuffers(type, req.body.entries);
-  } catch (err) {
-    return res.status(400).json({ error: "QR-Code konnte nicht erzeugt werden: " + err.message });
+  const offsetX = mmToPt(clampOffsetMm(req.body.offsetXMm));
+  const offsetY = mmToPt(clampOffsetMm(req.body.offsetYMm));
+
+  let entries, renderItem, measureLengthMm;
+  if (type === "cable") {
+    if (format.kind !== "tape") return res.status(400).json({ error: "Kabel-Etiketten benötigen ein Endlosband-Format" });
+    entries = buildCableEntries(req.body.entries);
+    renderItem = (d, x, y, w, h, item) => renderCable(d, x, y, w, h, item);
+    measureLengthMm = (measureDoc, item) => measureCableLengthMm(measureDoc, item, format.tapeWidth);
+  } else if (TEXT_TYPES.includes(type)) {
+    entries = buildTextEntries(type, req.body.entries);
+    renderItem = (d, x, y, w, h, item) => renderTextCell(d, x, y, w, h, item.lines);
+    measureLengthMm = (measureDoc, item) => measureTextLengthMm(measureDoc, item.lines, format.tapeWidth);
+  } else {
+    const resolvedType = QR_TYPES.includes(type) ? type : "text";
+    try {
+      entries = await codeEntriesWithBuffers(resolvedType, req.body.entries, req.body.codeType);
+    } catch (err) {
+      return res.status(400).json({ error: "Code konnte nicht erzeugt werden: " + err.message });
+    }
+    renderItem = (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item);
+    measureLengthMm = (measureDoc, item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth);
   }
   if (entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
 
-  const offsetXMm = clampOffsetMm(req.body.offsetXMm);
-  const offsetYMm = clampOffsetMm(req.body.offsetYMm);
-  const offsetX = mmToPt(offsetXMm);
-  const offsetY = mmToPt(offsetYMm);
-
   let doc;
   if (format.kind === "sheet") {
-    doc = renderSheetPdf(format, entries, (d, x, y, w, h, item) => renderQrCell(d, x + offsetX, y + offsetY, w, h, item));
+    doc = renderSheetPdf(format, entries, renderItem);
   } else if (format.kind === "single") {
-    doc = renderSinglePdf(format, entries, (d, x, y, w, h, item) => renderQrCell(d, x, y, w, h, item));
+    doc = renderSinglePdf(format, entries, renderItem);
   } else {
     // Measuring text width doesn't need the actual output document — a throwaway one avoids the
     // chicken-and-egg problem of needing `doc` (for measurement) before renderTapePdf returns it.
     const measureDoc = new PDFDocument();
-    doc = renderTapePdf(
-      format,
-      entries,
-      (item) => measureTapeLengthMm(measureDoc, item, format.tapeWidth),
-      (d, x, y, w, h, item) => renderQrCell(d, x, y, w, h, item)
-    );
+    doc = renderTapePdf(format, entries, (item) => measureLengthMm(measureDoc, item), renderItem);
   }
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", 'attachment; filename="labels.pdf"');
+  doc.pipe(res);
+  doc.end();
+});
+
+// Patchfeld-Streifen ist kein Satz einzelner Einträge, sondern EIN durchgehendes Band mit
+// fortlaufender Portnummerierung — eigene Route statt eines weiteren /api/labels/pdf-Zweigs.
+app.post("/api/labels/patch-pdf", (req, res) => {
+  const format = getFormat(req.body.formatId);
+  if (!format || format.kind !== "tape") {
+    return res.status(400).json({ error: "Patchfeld-Streifen benötigen ein Endlosband-Format" });
+  }
+  const { ports, spacingMm } = buildPatchPorts(req.body);
+  const doc = renderPatchStripPdf(format, ports, spacingMm);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", 'attachment; filename="patchfeld.pdf"');
   doc.pipe(res);
   doc.end();
 });

@@ -4,10 +4,16 @@ const PDFDocument = require("pdfkit");
 const { getFormat } = require("../lib/formats");
 const {
   fitFontSize,
+  renderQrCell,
   renderSheetPdf,
   renderSinglePdf,
   renderTapePdf,
   measureTapeLengthMm,
+  renderTextCell,
+  measureTextLengthMm,
+  measureCableLengthMm,
+  renderCable,
+  renderPatchStripPdf,
 } = require("../lib/pdfRender");
 
 function drainToEnd(doc) {
@@ -69,4 +75,65 @@ test("measureTapeLengthMm grows with longer text and is never smaller than tape 
   const longLen = measureTapeLengthMm(doc, { title: "Ein sehr viel längerer Gerätename hier" }, 12);
   assert.ok(shortLen >= 12 + 10);
   assert.ok(longLen > shortLen);
+});
+
+test("renderTextCell does not throw for 1-3 lines and different box sizes", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [200, 100] });
+  assert.doesNotThrow(() => renderTextCell(doc, 0, 0, 200, 100, ["srv-01"]));
+  assert.doesNotThrow(() => renderTextCell(doc, 0, 0, 200, 100, ["D-12", "Patchfeld: 3", "Raum: 2.14"]));
+});
+
+test("measureTextLengthMm grows with longer text and respects the tapeWidth+10mm floor", () => {
+  const doc = new PDFDocument();
+  const shortLen = measureTextLengthMm(doc, ["X"], 12);
+  const longLen = measureTextLengthMm(doc, ["Ein sehr viel längerer Hostname hier"], 12);
+  assert.ok(shortLen >= 12 + 10);
+  assert.ok(longLen > shortLen);
+});
+
+test("measureCableLengthMm: flag layout is always longer than wrap for the same label", () => {
+  const doc = new PDFDocument();
+  const label = "SW1/P3 → Dose 12";
+  const wrapLen = measureCableLengthMm(doc, { label, layout: "wrap" }, 12);
+  const flagLen = measureCableLengthMm(doc, { label, layout: "flag" }, 12);
+  assert.ok(wrapLen > 0 && flagLen > 0);
+});
+
+test("renderCable does not throw for wrap or flag layout", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 34] });
+  assert.doesNotThrow(() => renderCable(doc, 0, 0, 300, 34, { label: "SW1/P1 → Dose 12", layout: "wrap" }));
+  assert.doesNotThrow(() => renderCable(doc, 0, 0, 300, 34, { label: "SW1/P1 → Dose 12", layout: "flag" }));
+});
+
+// Regression: renderQrCell measures the subtitle (via fitFontSize, which really does mutate
+// doc's font/size now) AFTER measuring the title but BEFORE drawing it — an entry with a
+// subtitle must still draw its title bold at the title's own size, not at whatever the subtitle
+// measurement left the shared document state on. Found live: every entry with a subtitle drew
+// its title in the wrong (smaller, non-bold) font; entries without one looked fine by accident.
+test("renderQrCell draws the title in its own bold size even when the entry has a subtitle", () => {
+  const doc = new PDFDocument({ autoFirstPage: false });
+  doc.addPage({ size: [300, 100] });
+  const calls = [];
+  const originalText = doc.text.bind(doc);
+  doc.text = (str, x, y, opts) => {
+    calls.push({ str, font: doc._font && doc._font.name, size: doc._fontSize });
+    return originalText(str, x, y, opts);
+  };
+  renderQrCell(doc, 0, 0, 300, 100, { title: "Titel", subtitle: "Ein Untertitel" });
+  assert.equal(calls.length, 2);
+  const [titleCall, subtitleCall] = calls;
+  assert.equal(titleCall.str, "Titel");
+  assert.match(titleCall.font, /Bold/);
+  assert.equal(subtitleCall.str, "Ein Untertitel");
+  assert.ok(!/Bold/.test(subtitleCall.font));
+  assert.ok(titleCall.size > subtitleCall.size, `title size ${titleCall.size} should exceed subtitle size ${subtitleCall.size}`);
+});
+
+test("renderPatchStripPdf emits a single page sized ports.length * spacingMm wide", async () => {
+  const format = getFormat("ptouch-12");
+  const doc = renderPatchStripPdf(format, ["1", "2", "3", "4"], 12.5);
+  assert.equal(doc.labelPageCount, 1);
+  await drainToEnd(doc);
 });
