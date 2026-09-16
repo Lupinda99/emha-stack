@@ -1032,7 +1032,7 @@ app.get("/share/:token", async (req, res) => {
   }
 });
 
-app.get("/share/:token/attachments/:attachmentId", async (req, res) => {
+app.get("/share/:token/attachments/:attachmentId/download", async (req, res) => {
   try {
     const linkRes = await pool.query(`SELECT * FROM share_links WHERE token = $1`, [req.params.token]);
     if (linkRes.rows.length === 0 || shareLinkStatus(linkRes.rows[0]) !== "aktiv") {
