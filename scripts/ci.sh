@@ -3,22 +3,29 @@
 # "Docker Build erfolgreich"). Läuft identisch als pre-push-Hook, in einer späteren CI und vor
 # jedem Staging-Deploy — eine Definition, mehrere Aufrufer.
 #
-# Aufruf: scripts/ci.sh            (prüft gegen HEAD~1: nur geänderte Apps werden gebaut)
+# Aufruf: scripts/ci.sh            (prüft gegen HEAD~1: nur geänderte Apps werden neu gebaut)
 #         CI_BASE=<ref> scripts/ci.sh   (anderer Vergleichspunkt)
 #         CI_BUILD_ALL=1 scripts/ci.sh  (alle Apps bauen)
+#         CI_SKIP_APPS=1 scripts/ci.sh  (nur doku/go, ohne die übrigen App-Tests)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Welche Apps haben sich geändert? Wird unten sowohl für die Builds als auch dafür gebraucht,
+# ob ein Test-Image neu gebaut werden muss.
+CHANGED="$(git diff --name-only "${CI_BASE:-HEAD~1}" HEAD 2>/dev/null | cut -d/ -f1 | sort -u || true)"
+
+# Baut das Image einer App, wenn sie sich geändert hat oder noch gar kein Image da ist.
+# Sonst wird das vorhandene benutzt — ein Cache-Treffer kostet zwar wenig, aber die 2-GB-Images
+# (convert, speak) summieren sich bei jedem Push.
+image_bereit() {
+  local app="$1"
+  if [ -n "${CI_BUILD_ALL:-}" ] || grep -qx "$app" <<<"$CHANGED" || ! docker image inspect "stack-$app" >/dev/null 2>&1; then
+    docker build -q -t "stack-$app" "$app" >/dev/null
+  fi
+}
+
 echo "== doku: node --test =="
 docker run --rm -v "$PWD/doku:/app:ro" -w /app node:20-alpine node --test
-
-echo "== go: node --test (falls vorhanden) =="
-# Die Abhängigkeiten von go liegen nur im Image (npm ci im Dockerfile), nicht auf dem Host —
-# deshalb laufen die Tests im frisch gebauten Image, nur das Testverzeichnis wird eingehängt.
-if [ -d go/test/unit ]; then
-  docker build -q -t stack-go go >/dev/null
-  docker run --rm -v "$PWD/go/test:/app/test:ro" -w /app stack-go node --test test/unit/
-fi
 
 echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 # Braucht den Superuser (legt eine Datenbank an) und das doku-Image (npm ci steckt dort).
@@ -29,10 +36,29 @@ docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PG
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
   -w /app stack-doku node --test agent-api.test.js
 
+# Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
+# Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
+# das Testverzeichnis wird aus dem Arbeitsbaum darübergehängt (schreibgeschützt: kein Test darf
+# ins Repo zurückschreiben).
+#
+# Die Tests laufen bei JEDEM Push, nicht nur bei geänderten Apps — eine Änderung an shared/ oder
+# am Caddyfile trifft alle Apps, und genau so ist in der Parallelrunde am 16.09. der Portwechsel
+# in pass unbemerkt an status vorbeigelaufen. Reine Node-Tests, zusammen wenige Sekunden.
+# Eintragsformat: <App>:<Testverzeichnis im Container>:<Pfad für node --test>
+if [ -z "${CI_SKIP_APPS:-}" ]; then
+  for eintrag in know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
+                 pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/; do
+    app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
+    [ -d "$app/$dir" ] || continue
+    echo "== $app: node --test $ziel =="
+    image_bereit "$app"
+    docker run --rm -v "$PWD/$app/$dir:/app/$dir:ro" -w /app "stack-$app" node --test "$ziel"
+  done
+fi
+
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
-CHANGED="$(git diff --name-only "${CI_BASE:-HEAD~1}" HEAD 2>/dev/null | cut -d/ -f1 | sort -u || true)"
 for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass; do
   [ -f "$app/Dockerfile" ] || continue
   if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
@@ -53,5 +79,11 @@ docker compose exec -T postgresql psql -U authentik -d doku -Atc "SELECT version
      actual="$(sha256sum "doku/migrations/$v" | cut -d' ' -f1)"
      [ "$actual" = "$c" ] || { echo "GEÄNDERT nach Anwendung: $v (Kap. 150 verletzt)"; exit 1; }
    done
+
+echo "== Backup-Umfang: kein Volume und keine Datenbank ohne Sicherung =="
+# Nur die Vollständigkeitsprüfung aus dem Restore-Test (kein echter Restore — der läuft monatlich
+# per Cron). Fängt genau den Fall ab, dass eine neue App ein Volume bekommt und niemand
+# scripts/backup-scope.sh nachzieht.
+scripts/backup-scope-check.sh
 
 echo "CI grün"

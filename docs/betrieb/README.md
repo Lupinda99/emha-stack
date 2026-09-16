@@ -5,6 +5,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Thema | Datei | Kurz |
 |---|---|---|
 | Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
+| Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
 | Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
 | Collector/Agent | [../funktionsweise.txt](../funktionsweise.txt), `agent/README.md` | Betriebsarten, Dienst, Befehle |
@@ -31,7 +32,7 @@ cd agent && ./build.sh                # EmhaCollector.exe + .msi nach agent/dist
   docker compose exec -T postgresql psql -U authentik -d postgres -c "DROP DATABASE doku_migtest"
   ```
 - `audit_log` ist für die App-Rolle append-only. Aufräumen nur bewusst als Superuser.
-- Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal). **Off-Site fehlt noch.**
+- Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal), monatlicher Restore-Test am 1. um 04:00. Umfang steht in `scripts/backup-scope.sh`, Einzelheiten in [betrieb/backup.md](betrieb/backup.md). **Off-Site fehlt noch.**
 
 ## Hintergrundjobs (im doku-Prozess)
 

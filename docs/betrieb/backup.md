@@ -1,0 +1,146 @@
+# Backup und Wiederherstellung
+
+Stand 2026-09-16. Masterplan Kap. 159.
+
+## Was gesichert wird
+
+Maßgeblich ist **`scripts/backup-scope.sh`** — eine Datei, aus der sowohl das Sichern als auch die
+Prüfung liest. Was dort nicht steht, wird nicht gesichert; und was im laufenden System existiert,
+aber dort fehlt, lässt `scripts/ci.sh` bei jedem Push rot werden.
+
+| | Inhalt | Datei im Backup |
+|---|---|---|
+| Datenbanken | authentik, doku, know, go, profile (je `pg_dump`) | `<name>.sql.gz` |
+| Cluster-Globals | Login-Rollen samt Passwort-Hashes | `globals.sql.gz` (0600) |
+| Volumes | authentik_media, know_uploads, speak_library, share_files, doku_uploads, go_uploads, pass_data, labels_data, status_data, lookup_data | `<name>.tar.gz` |
+| Stack selbst | `/opt/stack` inkl. `.env`, `.git`, `agent/dist` | `stack-config.tar.gz` (0600) |
+
+Bewusst **nicht** gesichert, jeweils mit Begründung in `backup-scope.sh`: `pg_data` (durch die
+Dumps abgedeckt), `caddy_data`/`caddy_config` (Zertifikate werden neu ausgestellt),
+`authentik_certs`/`authentik_templates` (leer), `redis_data` (reiner Cache). Ebenfalls draußen:
+`node_modules` und `agent/**/{bin,obj}` — reproduzierbar, und sie hatten das Archiv von 35 MB auf
+136 MB aufgebläht.
+
+`.env` ist der wichtigste Teil des ganzen Backups: ohne `DOKU_ENCRYPTION_KEY` ist jedes
+verschlüsselte Kundenpasswort in doku dauerhaft unlesbar, auch bei perfekt wiederhergestellter
+Datenbank.
+
+## Wann, wohin, wie lange
+
+- **Täglich 03:15** per Cron: `/opt/stack/scripts/backup.sh`, Protokoll `/var/log/stack-backup.log`.
+- Ziel: `/opt/backups/<JJJJMMTT-HHMMSS>/`, aktuell rund 61 MB pro Nacht.
+- **14 Tage** Aufbewahrung. Gelöscht werden nur die Zeitstempel-Ordner — von Hand angelegte
+  Sicherungen (`pre-migration-…`, `authentik-pre-…`) bleiben liegen.
+- **Monatlich am 1. um 04:00**: `scripts/backup-restore-test.sh`, Protokoll
+  `/var/log/stack-restore-test.log`.
+
+### Offen: Off-Site
+
+**Alle Kopien liegen bis heute auf demselben VPS.** Ein Totalverlust des Servers (Ausfall,
+Kompromittierung, versehentliche Kündigung) bedeutet Totalverlust der Daten. Das ist die einzige
+offene Lücke in diesem Dokument und wartet auf eine Entscheidung über das Ziel — Empfehlung
+Hetzner Storage Box mit aktivierten Snapshots, weil die auch eine Ransomware-Löschung überleben
+(Kap. 159 verlangt eine gegen Löschung geschützte Kopie).
+
+## RPO und RTO
+
+| | Wert | Begründung |
+|---|---|---|
+| RPO (maximaler Datenverlust) | **24 h** | tägliches Backup um 03:15 |
+| RTO (Zeit bis wieder online) | **2 h** | Schritte unten, gemessen an einem Neuaufbau ohne Überraschungen |
+
+## Wiederherstellung: einzelne Datenbank
+
+```bash
+cd /opt/stack
+BACKUP=/opt/backups/20260916-031501          # gewünschten Stand wählen
+set -a; source .env; set +a
+docker compose stop doku                      # App anhalten, sonst schreibt sie dazwischen
+docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 psql -U authentik -d postgres \
+  -c "DROP DATABASE doku" -c "CREATE DATABASE doku OWNER doku"
+gunzip -c "$BACKUP/doku.sql.gz" | docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 \
+  psql -U authentik -d doku -v ON_ERROR_STOP=1
+docker compose start doku
+```
+
+## Wiederherstellung: einzelnes Volume
+
+```bash
+BACKUP=/opt/backups/20260916-031501
+docker compose stop status
+docker run --rm -v stack_status_data:/ziel -v "$BACKUP:/backup:ro" alpine \
+  sh -c 'rm -rf /ziel/* && tar xzf /backup/status_data.tar.gz -C /ziel'
+docker compose start status
+```
+
+## Wiederherstellung: kompletter Server
+
+1. **Neuen Server aufsetzen** (Debian 12), Docker Engine + Compose-Plugin installieren.
+2. **Backup dorthin bringen** — solange es kein Off-Site-Ziel gibt, geht das nur, wenn der alte
+   Server noch erreichbar ist. Genau das ist die Lücke oben.
+3. **Stack auspacken** (enthält Quellcode, `docker-compose.yml`, Caddyfile, `.env`, `.git`):
+   ```bash
+   tar xzf stack-config.tar.gz -C /
+   cd /opt/stack
+   ```
+4. **Nur Postgres starten**, damit die Apps nicht gegen leere Datenbanken laufen:
+   ```bash
+   docker compose up -d postgresql
+   docker compose exec postgresql pg_isready -U authentik      # warten bis "accepting connections"
+   ```
+5. **Zuerst die Rollen**, sonst scheitert jeder Dump an `OWNER TO doku`:
+   ```bash
+   set -a; source .env; set +a
+   gunzip -c globals.sql.gz | docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 \
+     psql -U authentik -d postgres
+   ```
+6. **Datenbanken anlegen und einspielen**:
+   ```bash
+   for db in authentik doku know go profile; do
+     docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 psql -U authentik -d postgres \
+       -c "CREATE DATABASE $db OWNER $db" || true
+     gunzip -c "$db.sql.gz" | docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 \
+       psql -U authentik -d "$db" -v ON_ERROR_STOP=1 -q
+   done
+   ```
+   (`authentik` gehört der Rolle `authentik`, die Schritt 5 mitbringt.)
+7. **Volumes zurückspielen**:
+   ```bash
+   for vol in authentik_media know_uploads speak_library share_files doku_uploads go_uploads \
+              pass_data labels_data status_data lookup_data; do
+     docker volume create "stack_$vol"
+     docker run --rm -v "stack_$vol:/ziel" -v "$PWD:/backup:ro" alpine \
+       tar xzf "/backup/$vol.tar.gz" -C /ziel
+   done
+   ```
+8. **DNS umziehen** — erst jetzt, sonst holt Caddy Zertifikate für einen Server ohne Daten.
+9. **Stack hochfahren**: `docker compose up -d`, danach `docker compose ps` (alle healthy).
+10. **Prüfen**: `scripts/backup-restore-test.sh` gegen dasselbe Backup, `curl -I https://emha.app`,
+    Anmeldung über Authentik, in doku einen Kunden öffnen, in pass ein Geheimnis anlegen.
+11. **Agent**: `cd agent && ./build.sh`, falls `agent/dist` neu gebaut werden muss. Die Agenten auf
+    den Kundenrechnern melden sich von selbst wieder, sobald der DNS-Name wieder antwortet — ihre
+    Zugangsdaten liegen lokal per DPAPI, nicht auf dem Server.
+
+## Der Restore-Test
+
+`scripts/backup-restore-test.sh` (monatlich per Cron, jederzeit von Hand aufrufbar) prüft vier Dinge:
+
+1. **Umfang** — jede Datenbank und jedes Volume im laufenden System ist gesichert oder begründet
+   ausgenommen (`scripts/backup-scope-check.sh`, läuft auch in der CI).
+2. **Lesbarkeit** — jedes Archiv lässt sich entpacken, `globals.sql.gz` enthält alle Login-Rollen,
+   `stack-config.tar.gz` enthält `.env`.
+3. **Echter Restore** — jeder Dump wird in eine Wegwerf-Datenbank `restoretest_<name>` eingespielt,
+   Zeilen werden exakt gezählt und mit dem laufenden Betrieb verglichen; danach wird sie gelöscht
+   (auch bei Abbruch, per `trap`).
+4. **Stichproben** — `customers`, `general_devices` und `schema_migrations` sind gefüllt, und ein
+   Passwortfeld liegt weiterhin als Chiffrat `v<n>:<base64>` vor und nicht im Klartext.
+
+Ein Lauf dauert rund 12 Sekunden und fasst die Produktivdatenbanken nicht an.
+
+## Was dieses Vorgehen schon gefunden hat
+
+- **16.09.2026** — `pass_data`, `labels_data`, `status_data` und `lookup_data` waren nie gesichert.
+  Die vier Volumes entstanden im Parallel-Durchlauf am selben Tag, `backup.sh` wusste nichts davon:
+  Passwort-Tresor, Etikettenvorlagen, Verfügbarkeitshistorie und SSL-Wachliste wären weg gewesen.
+- **16.09.2026** — die Login-Rollen fehlten im Backup komplett (`pg_dump` sichert sie nicht). Eine
+  Wiederherstellung auf einem frischen Cluster wäre an der ersten `OWNER TO doku`-Zeile gescheitert.

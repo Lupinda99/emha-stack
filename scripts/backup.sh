@@ -7,7 +7,10 @@
 # encrypted customer credential in doku becomes permanently undecryptable even with a perfect
 # DB restore). This protects against data mistakes (bad migration, accidental delete, app bug,
 # total VPS loss) on this VPS; it is NOT yet off-site — that's a separate, deliberately deferred
-# step (FTPS target TBD).
+# step (target TBD, see docs/betrieb/backup.md).
+#
+# What is backed up is defined in scripts/backup-scope.sh, which scripts/backup-restore-test.sh
+# reads as well and checks back against the running cluster once a month.
 set -euo pipefail
 
 STACK_DIR=/opt/stack
@@ -16,6 +19,9 @@ RETENTION_DAYS=14
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 DEST="$BACKUP_ROOT/$TIMESTAMP"
 mkdir -p "$DEST"
+
+# shellcheck disable=SC1091
+source "$STACK_DIR/scripts/backup-scope.sh"
 
 # Source PG_PASS from the same .env file docker compose itself reads — never echoed, only used
 # in-process by pg_dump below.
@@ -27,14 +33,23 @@ set +a
 # The "authentik" Postgres role is the cluster superuser (created via POSTGRES_USER at first
 # init), so it can dump every app database, not just its own — no need for DOKU_PG_PASS/
 # KNOW_PG_PASS here.
-for db in authentik doku know go profile; do
+for db in $BACKUP_DATABASES; do
   docker exec -e PGPASSWORD="$PG_PASS" stack-postgresql-1 pg_dump -U authentik -d "$db" \
     | gzip > "$DEST/${db}.sql.gz"
 done
 
+# Cluster-Globals: die Login-Rollen (doku, know, go, profile) samt Passwort-Hashes. pg_dump legt
+# die NICHT mit ab — jeder Dump oben enthält zwar "ALTER TABLE ... OWNER TO doku", aber kein
+# "CREATE ROLE doku". Auf einem frischen Cluster bricht das Einspielen deshalb sofort ab. Diese
+# Datei ist die fehlende erste Zeile jeder Wiederherstellung (2026-09-16 beim Restore-Test
+# aufgefallen). Enthält Passwort-Hashes → 600, wie stack-config.tar.gz.
+docker exec -e PGPASSWORD="$PG_PASS" stack-postgresql-1 pg_dumpall -U authentik --globals-only \
+  | gzip > "$DEST/globals.sql.gz"
+chmod 600 "$DEST/globals.sql.gz"
+
 # Named volumes with real uploaded/generated content worth restoring. pg_data is deliberately
-# excluded — it's covered by the pg_dumps above.
-for vol in authentik_media know_uploads speak_library share_files doku_uploads go_uploads; do
+# excluded — it's covered by the pg_dumps above. See backup-scope.sh for the full reasoning.
+for vol in $BACKUP_VOLUMES; do
   docker run --rm \
     -v "stack_${vol}:/source:ro" \
     -v "$DEST:/backup" \
@@ -43,13 +58,24 @@ done
 
 # Stack config/code/.env — everything needed to rebuild the app from nothing on a fresh server:
 # every app's source (server.js, Dockerfiles, public/), docker-compose.yml, Caddyfile, and .env
-# (INTERNAL_SECRET, DOKU_ENCRYPTION_KEY, PG_PASS, API keys). Excludes stale manual .bak-* dirs
-# left over from past sessions (not current state, just clutter) and this backup dir itself.
+# (INTERNAL_SECRET, DOKU_ENCRYPTION_KEY, PG_PASS, API keys), plus the full .git history.
+#
+# Excluded: stale manual .bak-* dirs (clutter from before version control), node_modules (comes
+# from npm ci during the image build) and the C#/.NET intermediates under agent/**/{bin,obj} —
+# the same things .gitignore keeps out, for the same reason: they are reproducible and they are
+# large. Leaving bin/obj in made this archive 136 MB instead of 35 MB. agent/dist IS kept on
+# purpose (29 MB): it holds the signed installer customers download, so a restored server can
+# hand out the agent immediately instead of first rebuilding it.
 tar czf "$DEST/stack-config.tar.gz" \
   --exclude='doku.bak-*' \
+  --exclude='*.bak-*' \
+  --exclude='node_modules' \
+  --exclude='opt/stack/agent/*/bin' \
+  --exclude='opt/stack/agent/*/obj' \
+  --exclude='opt/stack/backups' \
   -C / opt/stack
 chmod 600 "$DEST/stack-config.tar.gz"
 
-find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -mtime +"$RETENTION_DAYS" -exec rm -rf {} +
+find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*-[0-9]*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} +
 
 echo "$(date -Iseconds) backup complete: $DEST ($(du -sh "$DEST" | cut -f1))"
