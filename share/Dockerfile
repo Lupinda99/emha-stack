@@ -5,6 +5,7 @@ RUN npm ci --omit=dev
 COPY server.js ./
 COPY lib ./lib
 COPY public ./public
+COPY test ./test
 # Pre-create the shares mount point owned by node — a named volume mounted here on first run
 # inherits an empty directory's permissions from the image, so this avoids a root-owned volume
 # the app can't write into. tmp/ holds in-progress chunked uploads, branding/ holds per-share logos.
