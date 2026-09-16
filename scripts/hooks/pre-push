@@ -1,0 +1,3 @@
+#!/bin/bash
+# Versionierte Vorlage für .git/hooks/pre-push (Symlink, siehe scripts/ci.sh).
+exec /opt/stack/scripts/ci.sh
