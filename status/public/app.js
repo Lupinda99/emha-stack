@@ -115,10 +115,27 @@ function sparklineSvg(points, width = 240, height = 40) {
 const TABS = ["overview", "monitors", "heartbeats", "alerts", "maintenance", "public", "reports"];
 let activeTab = "overview";
 
+// The top-level tab bar lives in index.html and is wired once at boot (unlike each render()'s
+// tab bars further down, which rebuild their own markup from scratch every time and so get fresh
+// aria-selected/active state for free). wireTablist only adds keyboard/click behavior — it never
+// touches aria-selected, the .active class or tabIndex itself (see shared/tablist.js) — so a
+// static bar like this one has to update those by hand on every activation, or the underline
+// would freeze on whichever tab was current at page load.
 function wireTabs() {
   const tablist = document.querySelector('[role="tablist"]');
+  const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+  function syncTabAttrs() {
+    tabs.forEach((btn) => {
+      const selected = btn.dataset.tab === activeTab;
+      btn.setAttribute("aria-selected", String(selected));
+      btn.classList.toggle("active", selected);
+      btn.tabIndex = selected ? 0 : -1;
+    });
+  }
+  syncTabAttrs();
   wireTablist(tablist, (tab) => {
     activeTab = tab.dataset.tab;
+    syncTabAttrs();
     render();
     document.getElementById(tab.id)?.focus();
   });
@@ -257,53 +274,50 @@ async function renderMonitors() {
   body.querySelectorAll(".monitor-row").forEach((row) => row.addEventListener("click", () => openMonitorDetail(Number(row.dataset.id))));
 }
 
+// Every dialog form in this file builds its fields with this helper — shared/tokens.css's .field
+// (display:flex column) is what actually stacks a label above its control and gives the control
+// full width; a bare <label> next to an <input> with neither wrapped just flows inline. Learned
+// this live: the first version of every dialog here rendered as a jumbled single-line mess.
+function field(labelHtml, controlHtml) {
+  return `<div class="field">${labelHtml}${controlHtml}</div>`;
+}
+
 function monitorFormFields(kind, m) {
   const cfg = m?.config || {};
   if (kind === "http") {
-    return `
-      <label for="mf-target">URL</label>
-      <input id="mf-target" type="url" required placeholder="https://kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">
-      <label for="mf-method">Methode</label>
-      <select id="mf-method"><option ${cfg.method !== "POST" && cfg.method !== "HEAD" ? "selected" : ""}>GET</option><option ${cfg.method === "POST" ? "selected" : ""}>POST</option><option ${cfg.method === "HEAD" ? "selected" : ""}>HEAD</option></select>
-      <label for="mf-keyword">Schlüsselwort im Inhalt (optional)</label>
-      <input id="mf-keyword" value="${escapeHtml(cfg.keyword || "")}">
-      <label for="mf-basic-user">Basic-Auth Benutzer (optional)</label>
-      <input id="mf-basic-user" value="${escapeHtml(cfg.basicAuthUser || "")}">
-      <label for="mf-basic-pass">Basic-Auth Passwort (optional)</label>
-      <input id="mf-basic-pass" type="password" value="${escapeHtml(cfg.basicAuthPass || "")}">
-      <label for="mf-latency">Max. Antwortzeit in ms (optional)</label>
-      <input id="mf-latency" type="number" min="0" value="${cfg.maxLatencyMs || ""}">
-    `;
+    return (
+      field(`<label for="mf-target">URL</label>`, `<input id="mf-target" type="url" required placeholder="https://kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      field(
+        `<label for="mf-method">Methode</label>`,
+        `<select id="mf-method"><option ${cfg.method !== "POST" && cfg.method !== "HEAD" ? "selected" : ""}>GET</option><option ${cfg.method === "POST" ? "selected" : ""}>POST</option><option ${cfg.method === "HEAD" ? "selected" : ""}>HEAD</option></select>`
+      ) +
+      field(`<label for="mf-keyword">Schlüsselwort im Inhalt (optional)</label>`, `<input id="mf-keyword" value="${escapeHtml(cfg.keyword || "")}">`) +
+      field(`<label for="mf-basic-user">Basic-Auth Benutzer (optional)</label>`, `<input id="mf-basic-user" value="${escapeHtml(cfg.basicAuthUser || "")}">`) +
+      field(`<label for="mf-basic-pass">Basic-Auth Passwort (optional)</label>`, `<input id="mf-basic-pass" type="password" value="${escapeHtml(cfg.basicAuthPass || "")}">`) +
+      field(`<label for="mf-latency">Max. Antwortzeit in ms (optional)</label>`, `<input id="mf-latency" type="number" min="0" value="${cfg.maxLatencyMs || ""}">`)
+    );
   }
   if (kind === "tcp") {
-    return `
-      <label for="mf-target">Ziel (host:port)</label>
-      <input id="mf-target" required placeholder="mail.kunde.de:993" value="${escapeHtml(m?.target || "")}">
-    `;
+    return field(`<label for="mf-target">Ziel (host:port)</label>`, `<input id="mf-target" required placeholder="mail.kunde.de:993" value="${escapeHtml(m?.target || "")}">`);
   }
   if (kind === "ping") {
-    return `
-      <label for="mf-target">Host oder IP</label>
-      <input id="mf-target" required placeholder="router.kunde.de" value="${escapeHtml(m?.target || "")}">
-    `;
+    return field(`<label for="mf-target">Host oder IP</label>`, `<input id="mf-target" required placeholder="router.kunde.de" value="${escapeHtml(m?.target || "")}">`);
   }
   if (kind === "dns") {
-    return `
-      <label for="mf-target">Hostname</label>
-      <input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">
-      <label for="mf-dnstype">Eintragstyp</label>
-      <select id="mf-dnstype">${["A", "AAAA", "MX", "TXT", "NS", "CNAME"].map((t) => `<option ${cfg.dnsType === t ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <label for="mf-dnsexpected">Erwarteter Wert enthält (optional)</label>
-      <input id="mf-dnsexpected" value="${escapeHtml(cfg.dnsExpected || "")}">
-    `;
+    return (
+      field(`<label for="mf-target">Hostname</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      field(
+        `<label for="mf-dnstype">Eintragstyp</label>`,
+        `<select id="mf-dnstype">${["A", "AAAA", "MX", "TXT", "NS", "CNAME"].map((t) => `<option ${cfg.dnsType === t ? "selected" : ""}>${t}</option>`).join("")}</select>`
+      ) +
+      field(`<label for="mf-dnsexpected">Erwarteter Wert enthält (optional)</label>`, `<input id="mf-dnsexpected" value="${escapeHtml(cfg.dnsExpected || "")}">`)
+    );
   }
   if (kind === "tls") {
-    return `
-      <label for="mf-target">Host[:Port]</label>
-      <input id="mf-target" required placeholder="kunde-beispiel.de:443" value="${escapeHtml(m?.target || "")}">
-      <label for="mf-warndays">Warnung ab wie vielen Tagen vor Ablauf</label>
-      <input id="mf-warndays" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">
-    `;
+    return (
+      field(`<label for="mf-target">Host[:Port]</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de:443" value="${escapeHtml(m?.target || "")}">`) +
+      field(`<label for="mf-warndays">Warnung ab wie vielen Tagen vor Ablauf</label>`, `<input id="mf-warndays" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">`)
+    );
   }
   return "";
 }
@@ -340,19 +354,15 @@ function openMonitorDialog(monitor) {
   const overlay = openDialog(`
     <h2>${monitor ? "Monitor bearbeiten" : "Neuer Monitor"}</h2>
     <form id="monitor-form" class="field-group">
-      <label for="mf-name">Name</label>
-      <input id="mf-name" required value="${escapeHtml(monitor?.name || "")}">
-      <label for="mf-customer">Kunde</label>
-      <select id="mf-customer">${customerOptionsHtml(monitor?.customerId)}</select>
-      <label for="mf-kind">Typ</label>
-      <select id="mf-kind" ${monitor ? "disabled" : ""}>
-        ${["http", "tcp", "ping", "dns", "tls"].map((k) => `<option value="${k}" ${monitor?.kind === k ? "selected" : ""}>${KIND_LABELS[k]}</option>`).join("")}
-      </select>
+      ${field(`<label for="mf-name">Name</label>`, `<input id="mf-name" required value="${escapeHtml(monitor?.name || "")}">`)}
+      ${field(`<label for="mf-customer">Kunde</label>`, `<select id="mf-customer">${customerOptionsHtml(monitor?.customerId)}</select>`)}
+      ${field(
+        `<label for="mf-kind">Typ</label>`,
+        `<select id="mf-kind" ${monitor ? "disabled" : ""}>${["http", "tcp", "ping", "dns", "tls"].map((k) => `<option value="${k}" ${monitor?.kind === k ? "selected" : ""}>${KIND_LABELS[k]}</option>`).join("")}</select>`
+      )}
       <div id="mf-kind-fields"></div>
-      <label for="mf-interval">Intervall (Minuten)</label>
-      <input id="mf-interval" type="number" min="1" max="60" value="${monitor ? Math.round(monitor.intervalSeconds / 60) : 5}">
-      <label for="mf-retries">Wiederholungen vor „gestört“</label>
-      <input id="mf-retries" type="number" min="1" max="10" value="${monitor?.retriesBeforeDown || 2}">
+      ${field(`<label for="mf-interval">Intervall (Minuten)</label>`, `<input id="mf-interval" type="number" min="1" max="60" value="${monitor ? Math.round(monitor.intervalSeconds / 60) : 5}">`)}
+      ${field(`<label for="mf-retries">Wiederholungen vor „gestört“</label>`, `<input id="mf-retries" type="number" min="1" max="10" value="${monitor?.retriesBeforeDown || 2}">`)}
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
         <button type="button" class="btn" id="mf-test-btn">Verbindung testen</button>
@@ -490,14 +500,10 @@ function openHeartbeatDialog() {
   const overlay = openDialog(`
     <h2>Neuer Heartbeat</h2>
     <form id="hb-form" class="field-group">
-      <label for="hb-name">Name</label>
-      <input id="hb-name" required placeholder="Backup Kunde XY">
-      <label for="hb-customer">Kunde</label>
-      <select id="hb-customer">${customerOptionsHtml(null)}</select>
-      <label for="hb-interval">Erwartet alle (Minuten)</label>
-      <input id="hb-interval" type="number" min="1" value="1440">
-      <label for="hb-grace">Kulanz (Minuten)</label>
-      <input id="hb-grace" type="number" min="1" value="60">
+      ${field(`<label for="hb-name">Name</label>`, `<input id="hb-name" required placeholder="Backup Kunde XY">`)}
+      ${field(`<label for="hb-customer">Kunde</label>`, `<select id="hb-customer">${customerOptionsHtml(null)}</select>`)}
+      ${field(`<label for="hb-interval">Erwartet alle (Minuten)</label>`, `<input id="hb-interval" type="number" min="1" value="1440">`)}
+      ${field(`<label for="hb-grace">Kulanz (Minuten)</label>`, `<input id="hb-grace" type="number" min="1" value="60">`)}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="hb-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -622,10 +628,8 @@ function openChannelDialog(emailAvailable) {
   const overlay = openDialog(`
     <h2>Neuer Alarmkanal</h2>
     <form id="ch-form" class="field-group">
-      <label for="ch-name">Name</label>
-      <input id="ch-name" required placeholder="Teams — IT-Team">
-      <label for="ch-type">Typ</label>
-      <select id="ch-type">${types.map((t) => `<option value="${t}">${CHANNEL_TYPE_LABELS[t]}</option>`).join("")}</select>
+      ${field(`<label for="ch-name">Name</label>`, `<input id="ch-name" required placeholder="Teams — IT-Team">`)}
+      ${field(`<label for="ch-type">Typ</label>`, `<select id="ch-type">${types.map((t) => `<option value="${t}">${CHANNEL_TYPE_LABELS[t]}</option>`).join("")}</select>`)}
       <div id="ch-target-field"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ch-cancel">Abbrechen</button>
@@ -638,8 +642,8 @@ function openChannelDialog(emailAvailable) {
   function refresh() {
     targetField.innerHTML =
       typeSelect.value === "email"
-        ? `<label for="ch-to">Empfänger-E-Mail</label><input id="ch-to" type="email" required>`
-        : `<label for="ch-url">Webhook-URL</label><input id="ch-url" type="url" required placeholder="https://...">`;
+        ? field(`<label for="ch-to">Empfänger-E-Mail</label>`, `<input id="ch-to" type="email" required>`)
+        : field(`<label for="ch-url">Webhook-URL</label>`, `<input id="ch-url" type="url" required placeholder="https://...">`);
   }
   refresh();
   typeSelect.addEventListener("change", refresh);
@@ -661,14 +665,10 @@ function openRuleDialog(monitors, channels) {
   const overlay = openDialog(`
     <h2>Neue Alarmregel</h2>
     <form id="rule-form" class="field-group">
-      <label for="rule-monitor">Monitor</label>
-      <select id="rule-monitor"><option value="">Alle Monitore</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>
-      <label for="rule-channel">Kanal</label>
-      <select id="rule-channel">${channels.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
-      <label for="rule-escalate">Eskalation nach (Minuten, optional)</label>
-      <input id="rule-escalate" type="number" min="1">
-      <label for="rule-repeat">Wiederholung alle (Minuten, optional)</label>
-      <input id="rule-repeat" type="number" min="1">
+      ${field(`<label for="rule-monitor">Monitor</label>`, `<select id="rule-monitor"><option value="">Alle Monitore</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`)}
+      ${field(`<label for="rule-channel">Kanal</label>`, `<select id="rule-channel">${channels.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>`)}
+      ${field(`<label for="rule-escalate">Eskalation nach (Minuten, optional)</label>`, `<input id="rule-escalate" type="number" min="1">`)}
+      ${field(`<label for="rule-repeat">Wiederholung alle (Minuten, optional)</label>`, `<input id="rule-repeat" type="number" min="1">`)}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rule-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -746,14 +746,13 @@ function openWindowDialog(monitors) {
   const overlay = openDialog(`
     <h2>Neues Wartungsfenster</h2>
     <form id="win-form" class="field-group">
-      <label for="win-title">Titel</label>
-      <input id="win-title" required placeholder="Firmware-Update Firewall">
-      <label for="win-customer">Kunde (optional, sonst nur der gewählte Monitor)</label>
-      <select id="win-customer">${customerOptionsHtml(null)}</select>
-      <label for="win-monitor">Monitor (optional, sonst ganzer Kunde)</label>
-      <select id="win-monitor"><option value="">— alle Monitore des Kunden —</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>
-      <label for="win-kind">Art</label>
-      <select id="win-kind"><option value="once">Einmalig</option><option value="weekly">Wöchentlich</option></select>
+      ${field(`<label for="win-title">Titel</label>`, `<input id="win-title" required placeholder="Firmware-Update Firewall">`)}
+      ${field(`<label for="win-customer">Kunde (optional, sonst nur der gewählte Monitor)</label>`, `<select id="win-customer">${customerOptionsHtml(null)}</select>`)}
+      ${field(
+        `<label for="win-monitor">Monitor (optional, sonst ganzer Kunde)</label>`,
+        `<select id="win-monitor"><option value="">— alle Monitore des Kunden —</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`
+      )}
+      ${field(`<label for="win-kind">Art</label>`, `<select id="win-kind"><option value="once">Einmalig</option><option value="weekly">Wöchentlich</option></select>`)}
       <div id="win-kind-fields"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="win-cancel">Abbrechen</button>
@@ -765,11 +764,14 @@ function openWindowDialog(monitors) {
   const fieldsEl = overlay.querySelector("#win-kind-fields");
   function refresh() {
     if (kindSelect.value === "once") {
-      fieldsEl.innerHTML = `<label for="win-start">Beginn</label><input id="win-start" type="datetime-local" required><label for="win-end">Ende</label><input id="win-end" type="datetime-local" required>`;
+      fieldsEl.innerHTML =
+        field(`<label for="win-start">Beginn</label>`, `<input id="win-start" type="datetime-local" required>`) +
+        field(`<label for="win-end">Ende</label>`, `<input id="win-end" type="datetime-local" required>`);
     } else {
-      fieldsEl.innerHTML = `<label for="win-weekday">Wochentag</label><select id="win-weekday">${WEEKDAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")}</select>
-        <label for="win-time">Beginn (UTC)</label><input id="win-time" type="time" required value="02:00">
-        <label for="win-duration">Dauer (Minuten)</label><input id="win-duration" type="number" min="1" required value="60">`;
+      fieldsEl.innerHTML =
+        field(`<label for="win-weekday">Wochentag</label>`, `<select id="win-weekday">${WEEKDAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")}</select>`) +
+        field(`<label for="win-time">Beginn (UTC)</label>`, `<input id="win-time" type="time" required value="02:00">`) +
+        field(`<label for="win-duration">Dauer (Minuten)</label>`, `<input id="win-duration" type="number" min="1" required value="60">`);
     }
   }
   refresh();
@@ -801,14 +803,10 @@ function openIncidentDialog() {
   const overlay = openDialog(`
     <h2>Störung melden</h2>
     <form id="inc-form" class="field-group">
-      <label for="inc-title">Titel</label>
-      <input id="inc-title" required placeholder="Internetausfall Kunde XY">
-      <label for="inc-customer">Kunde</label>
-      <select id="inc-customer">${customerOptionsHtml(null)}</select>
-      <label for="inc-status">Status</label>
-      <select id="inc-status">${Object.entries(INCIDENT_STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-      <label for="inc-message">Beschreibung</label>
-      <textarea id="inc-message" rows="3"></textarea>
+      ${field(`<label for="inc-title">Titel</label>`, `<input id="inc-title" required placeholder="Internetausfall Kunde XY">`)}
+      ${field(`<label for="inc-customer">Kunde</label>`, `<select id="inc-customer">${customerOptionsHtml(null)}</select>`)}
+      ${field(`<label for="inc-status">Status</label>`, `<select id="inc-status">${Object.entries(INCIDENT_STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>`)}
+      ${field(`<label for="inc-message">Beschreibung</label>`, `<textarea id="inc-message" rows="3"></textarea>`)}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="inc-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Melden</button>
@@ -829,10 +827,8 @@ function openIncidentUpdateDialog(id) {
   const overlay = openDialog(`
     <h2>Update hinzufügen</h2>
     <form id="incu-form" class="field-group">
-      <label for="incu-status">Status</label>
-      <select id="incu-status">${Object.entries(INCIDENT_STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-      <label for="incu-message">Nachricht</label>
-      <textarea id="incu-message" rows="3"></textarea>
+      ${field(`<label for="incu-status">Status</label>`, `<select id="incu-status">${Object.entries(INCIDENT_STATUS_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>`)}
+      ${field(`<label for="incu-message">Nachricht</label>`, `<textarea id="incu-message" rows="3"></textarea>`)}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="incu-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
@@ -896,12 +892,12 @@ function openPageDialog(monitors) {
   const overlay = openDialog(`
     <h2>Neue Kunden-Statusseite</h2>
     <form id="page-form" class="field-group">
-      <label for="page-title">Titel</label>
-      <input id="page-title" required placeholder="Status — Kunde XY">
-      <label for="page-customer">Kunde</label>
-      <select id="page-customer">${customerOptionsHtml(null)}</select>
-      <label>Sichtbare Monitore</label>
-      <div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" style="margin-right:5px;">${escapeHtml(m.name)}</label>`).join("")}</div>
+      ${field(`<label for="page-title">Titel</label>`, `<input id="page-title" required placeholder="Status — Kunde XY">`)}
+      ${field(`<label for="page-customer">Kunde</label>`, `<select id="page-customer">${customerOptionsHtml(null)}</select>`)}
+      ${field(
+        `<label>Sichtbare Monitore</label>`,
+        `<div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" style="margin-right:5px;">${escapeHtml(m.name)}</label>`).join("")}</div>`
+      )}
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="page-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -926,17 +922,14 @@ async function renderReports() {
     <section class="card">
       <h2>SLA-Bericht</h2>
       <form id="sla-form" class="field-group">
-        <label for="sla-customer">Kunde</label>
-        <select id="sla-customer">${customerOptionsHtml(null)}</select>
-        <label for="sla-preset">Zeitraum</label>
-        <select id="sla-preset">
-          <option value="month">Letzter Monat</option>
-          <option value="quarter">Letztes Quartal</option>
-          <option value="custom">Frei wählen</option>
-        </select>
+        ${field(`<label for="sla-customer">Kunde</label>`, `<select id="sla-customer">${customerOptionsHtml(null)}</select>`)}
+        ${field(
+          `<label for="sla-preset">Zeitraum</label>`,
+          `<select id="sla-preset"><option value="month">Letzter Monat</option><option value="quarter">Letztes Quartal</option><option value="custom">Frei wählen</option></select>`
+        )}
         <div id="sla-custom-range" class="hidden">
-          <label for="sla-from">Von</label><input id="sla-from" type="date">
-          <label for="sla-to">Bis</label><input id="sla-to" type="date">
+          ${field(`<label for="sla-from">Von</label>`, `<input id="sla-from" type="date">`)}
+          ${field(`<label for="sla-to">Bis</label>`, `<input id="sla-to" type="date">`)}
         </div>
         <div class="actions">
           <button type="submit" class="btn btn-primary">Als PDF herunterladen</button>
