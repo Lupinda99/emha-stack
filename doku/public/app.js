@@ -926,10 +926,14 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         // will ein Gerät ansehen, nicht eine Zeile bearbeiten. Die Tabelle bleibt einen Klick
         // entfernt und ist aus der Geräteansicht heraus erreichbar.
         href: `#/kunden/${customerId}/geraete`,
+        // Offene Vorschläge des Agenten zuerst (Kap. 122) — das ist die Zahl, die eine Handlung
+        // verlangt; "ohne Standort" und "im Schrank" sind nur Beschreibung.
         sub:
-          counts.devices_without_location > 0
-            ? `${counts.devices_without_location} ohne Standort`
-            : `${counts.rack_devices} davon im Schrank`,
+          counts.pending_suggestions > 0
+            ? `${counts.pending_suggestions} erkannte ${counts.pending_suggestions === 1 ? "Änderung" : "Änderungen"}`
+            : counts.devices_without_location > 0
+              ? `${counts.devices_without_location} ohne Standort`
+              : `${counts.rack_devices} davon im Schrank`,
       })}
       ${kpiTileHtml({
         label: "Benutzer",
@@ -5599,6 +5603,7 @@ function renderDeviceRail(selectedId) {
             <span class="dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(d.name)}</span>
             ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
+            ${d.pending_suggestions ? `<span class="dev-item-badge" title="${d.pending_suggestions} erkannte Änderungen">${d.pending_suggestions}</span>` : ""}
           </button></li>`;
         })
         .join("");
@@ -5692,6 +5697,31 @@ async function renderDeviceDetail(deviceId, keepTab) {
     deviceTab = tab.dataset.tab;
     renderDeviceDetail(deviceId, true).then(() => document.getElementById(tab.id)?.focus());
   });
+
+  target.querySelectorAll(".sugg-row [data-decide]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const row = btn.closest(".sugg-row");
+      row.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      try {
+        await api(`/api/suggestions/${row.dataset.id}/decide`, {
+          method: "POST",
+          body: JSON.stringify({ decision: btn.dataset.decide }),
+        });
+      } catch (err) {
+        row.querySelectorAll("button").forEach((b) => (b.disabled = false));
+        alert(err.message || "Konnte nicht gespeichert werden.");
+        return;
+      }
+      // Liste links und Gerät rechts neu — der Zähler am Listeneintrag und die Doku-Felder
+      // haben sich beide geändert.
+      await renderDeviceDetail(deviceId, true);
+      if (deviceViewState.customerId) {
+        const { items } = await api(`/api/customers/${deviceViewState.customerId}/devices-overview`);
+        deviceViewState.items = items;
+        renderDeviceRail(deviceId);
+      }
+    });
+  });
 }
 
 function deviceTabPanelHtml(data, customerId) {
@@ -5702,8 +5732,78 @@ function deviceTabPanelHtml(data, customerId) {
 
 // --- Überblick -------------------------------------------------------------------------------
 
-function deviceUeberblickHtml({ device, metrics, relations, audit }, customerId) {
+
+// --- Doku-Vorschläge am Gerät (Masterplan Kap. 54/122) ---------------------------------------
+//
+// Was der Agent anders sieht als die Dokumentation, liegt hier als Vorschlag. Drei Antworten
+// (Kap. 54): übernehmen, ignorieren, oder dieses Feld künftig ohne Rückfrage vom Agenten nehmen.
+// Bis jemand antwortet, ändert sich in der Dokumentation nichts.
+const SUGGESTION_FIELD_LABELS = {
+  name: "Name", ip_adresse: "IP-Adresse", mac_adresse: "MAC-Adresse", os: "Betriebssystem",
+  geraetetyp: "Gerätetyp", standort: "Standort (Freitext)", bemerkungen: "Bemerkungen",
+  machine_guid: "Machine GUID", smbios_uuid: "SMBIOS UUID", serial: "Seriennummer", ad_object_guid: "AD ObjectGUID",
+};
+
+function suggestionsPanelHtml(suggestions) {
+  if (!suggestions || suggestions.length === 0) return "";
+  const n = suggestions.length;
   return `
+    <section class="dash-card sugg-panel" aria-labelledby="sugg-title">
+      <header class="dash-card-head">
+        <h2 id="sugg-title">${n} erkannte ${n === 1 ? "Änderung" : "Änderungen"}</h2>
+        <span class="muted">vom Agenten gemeldet — noch nichts davon übernommen</span>
+      </header>
+      <ul class="sugg-list">
+        ${suggestions
+          .map(
+            (s) => `<li class="sugg-row" data-id="${s.id}">
+              <div class="sugg-field">${escapeHtml(SUGGESTION_FIELD_LABELS[s.field_name] || s.field_name)}</div>
+              <div class="sugg-values">
+                <span class="sugg-old">${escapeHtml(s.documented_value || "—")}</span>
+                <span class="sugg-arrow" aria-hidden="true">→</span>
+                <span class="sugg-new">${escapeHtml(s.kind === "append" && s.documented_value ? `${s.documented_value} · ${s.detected_value}` : s.detected_value)}</span>
+              </div>
+              <div class="cluster sugg-actions">
+                <button type="button" class="btn btn-sm btn-primary" data-decide="accept">Übernehmen</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-decide="ignore">Ignorieren</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-decide="accept_always"
+                        title="Dieses Feld künftig ohne Rückfrage vom Agenten übernehmen">Künftig automatisch</button>
+              </div>
+            </li>`
+          )
+          .join("")}
+      </ul>
+    </section>`;
+}
+
+// Live-Inventar (Kap. 56): das, was der Agent zuletzt über sich gemeldet hat — als eigene Ebene,
+// schreibgeschützt, ohne Kopieren in Doku-Felder.
+function liveInventoryHtml(inv) {
+  if (!inv || !inv.server) return "";
+  const srv = inv.server;
+  const list = (a) => (Array.isArray(a) && a.length ? a.join(", ") : "");
+  return `<div class="dash-subsection live-inv">
+    <h3>Live-Inventar <span class="muted">schreibgeschützt, vom Agenten am ${new Date(inv.received_at).toLocaleString("de-DE")}</span></h3>
+    <dl class="facts">
+      ${factHtml("Hersteller / Modell", [srv.manufacturer, srv.model].filter(Boolean).join(" "))}
+      ${factHtml("Seriennummer", srv.serialNumber, true)}
+      ${factHtml("Betriebssystem", srv.os)}
+      ${factHtml("Domäne", srv.domain)}
+      ${factHtml("Rollen", list(srv.roles))}
+      ${factHtml("IP-Adressen", list(srv.ipAddresses), true)}
+      ${factHtml("MAC-Adressen", list(srv.macAddresses), true)}
+      ${factHtml("Gerätetyp (erkannt)", srv.deviceType)}
+      ${inv.n_vms ? factHtml("Virtuelle Maschinen", String(inv.n_vms)) : ""}
+      ${inv.n_printers ? factHtml("Drucker", String(inv.n_printers)) : ""}
+      ${inv.n_computers ? factHtml("Computer im AD", String(inv.n_computers)) : ""}
+      ${factHtml("Collector", inv.collector_version)}
+    </dl>
+  </div>`;
+}
+
+function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory }, customerId) {
+  return `
+    ${suggestionsPanelHtml(suggestions)}
     <div class="ov-grid">
       <div class="ov-col">${resourcesHtml(device, metrics, customerId)}</div>
 
@@ -5734,6 +5834,7 @@ function deviceUeberblickHtml({ device, metrics, relations, audit }, customerId)
                </div>`
             : ""
         }
+        ${liveInventoryHtml(liveInventory)}
       </section>
 
       <section class="dash-card ov-activity">

@@ -1809,6 +1809,7 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
     pool.query(
       `SELECT
          (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) AS devices,
+         (SELECT count(*)::int FROM rmm_sync_suggestions WHERE customer_id = $1 AND status = 'pending') AS pending_suggestions,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1) AS users,
          (SELECT count(*)::int FROM licenses WHERE customer_id = $1) AS licenses,
          (SELECT count(*)::int FROM providers WHERE customer_id = $1) AS providers,
@@ -2127,7 +2128,9 @@ app.get("/api/customers/:id/devices-overview", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT gd.id, gd.name, gd.geraetetyp, gd.ip_adresse, gd.location_id,
             gd.last_seen_at, gd.last_source,
-            COALESCE(l.name, '') AS location_name
+            COALESCE(l.name, '') AS location_name,
+            (SELECT count(*)::int FROM rmm_sync_suggestions s
+              WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions
        FROM general_devices gd
        LEFT JOIN locations l ON l.id = gd.location_id
       WHERE gd.customer_id = $1
