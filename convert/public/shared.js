@@ -86,11 +86,14 @@ function wireDropzone(dropzoneEl, inputEl, onFiles) {
 }
 
 function dropzoneHtml(id, title, hint, opts = "") {
+  // aria-label directly on the (visually hidden) input, not just the wrapping <label> — a plain
+  // <label for> association here doesn't reliably reach assistive tech for file inputs (the same
+  // gap was found and fixed the same way in share's upload dropzone).
   return `
     <label for="${id}" class="dropzone" id="${id}-zone">
       <span class="dropzone-title">${escapeHtml(title)}</span>
       <span class="muted">${hint}</span>
-      <input id="${id}" type="file" class="sr-only" ${opts}>
+      <input id="${id}" type="file" class="sr-only" aria-label="${escapeHtml(title)}" ${opts}>
     </label>
   `;
 }
