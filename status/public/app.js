@@ -350,6 +350,25 @@ function openDialog(html) {
   return overlay;
 }
 
+// Never window.confirm()/alert() — those are native, block the whole tab (including any script
+// trying to read the page, browser automation included) until a human clicks them, and don't
+// match the rest of the app's look. Same .overlay/.dialog-card as every other dialog here.
+function confirmDialog(message) {
+  return new Promise((resolve) => {
+    const overlay = openDialog(`
+      <h2>Bestätigen</h2>
+      <p>${escapeHtml(message)}</p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
+        <button type="button" class="btn btn-danger" id="confirm-yes">Löschen</button>
+      </div>
+    `);
+    const finish = (result) => { overlay.remove(); resolve(result); };
+    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
+    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
+  });
+}
+
 function openMonitorDialog(monitor) {
   const overlay = openDialog(`
     <h2>${monitor ? "Monitor bearbeiten" : "Neuer Monitor"}</h2>
@@ -449,7 +468,7 @@ async function openMonitorDetail(id) {
       render();
     });
     overlay.querySelector("#md-delete").addEventListener("click", async () => {
-      if (!confirm(`„${m.name}“ wirklich löschen?`)) return;
+      if (!(await confirmDialog(`„${m.name}“ wirklich löschen?`))) return;
       await api(`/api/monitors/${m.id}`, { method: "DELETE" });
       overlay.remove();
       render();
@@ -489,7 +508,7 @@ async function renderHeartbeats() {
   body.querySelectorAll(".hb-url-btn").forEach((btn) => btn.addEventListener("click", () => openHeartbeatUrlDialog(Number(btn.dataset.id))));
   body.querySelectorAll(".hb-delete-btn").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      if (!confirm("Heartbeat wirklich löschen?")) return;
+      if (!(await confirmDialog("Heartbeat wirklich löschen?"))) return;
       await api(`/api/monitors/${btn.dataset.id}`, { method: "DELETE" });
       renderHeartbeats();
     })
@@ -631,6 +650,7 @@ function openChannelDialog(emailAvailable) {
       ${field(`<label for="ch-name">Name</label>`, `<input id="ch-name" required placeholder="Teams — IT-Team">`)}
       ${field(`<label for="ch-type">Typ</label>`, `<select id="ch-type">${types.map((t) => `<option value="${t}">${CHANNEL_TYPE_LABELS[t]}</option>`).join("")}</select>`)}
       <div id="ch-target-field"></div>
+      <p id="ch-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ch-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -656,7 +676,7 @@ function openChannelDialog(emailAvailable) {
       overlay.remove();
       renderAlerts();
     } catch (err) {
-      alert(err.message);
+      overlay.querySelector("#ch-error").textContent = err.message;
     }
   });
 }
@@ -754,6 +774,7 @@ function openWindowDialog(monitors) {
       )}
       ${field(`<label for="win-kind">Art</label>`, `<select id="win-kind"><option value="once">Einmalig</option><option value="weekly">Wöchentlich</option></select>`)}
       <div id="win-kind-fields"></div>
+      <p id="win-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="win-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -794,7 +815,7 @@ function openWindowDialog(monitors) {
       overlay.remove();
       renderMaintenance();
     } catch (err) {
-      alert(err.message);
+      overlay.querySelector("#win-error").textContent = err.message;
     }
   });
 }
@@ -880,7 +901,7 @@ async function renderPublicPages() {
     );
     body.querySelectorAll(".page-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        if (!confirm("Seite wirklich löschen? Der Link funktioniert danach nicht mehr.")) return;
+        if (!(await confirmDialog("Seite wirklich löschen? Der Link funktioniert danach nicht mehr."))) return;
         await api(`/api/public-pages/${btn.dataset.id}`, { method: "DELETE" });
         renderPublicPages();
       })
@@ -931,6 +952,7 @@ async function renderReports() {
           ${field(`<label for="sla-from">Von</label>`, `<input id="sla-from" type="date">`)}
           ${field(`<label for="sla-to">Bis</label>`, `<input id="sla-to" type="date">`)}
         </div>
+        <p id="sla-error" class="field-error"></p>
         <div class="actions">
           <button type="submit" class="btn btn-primary">Als PDF herunterladen</button>
           <button type="button" class="btn" id="sla-preview-btn">Vorschau anzeigen</button>
@@ -958,16 +980,19 @@ async function renderReports() {
     return { from, to };
   }
 
+  const slaError = document.getElementById("sla-error");
   document.getElementById("sla-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const customerId = document.getElementById("sla-customer").value;
-    if (!customerId) return alert("Bitte Kunden wählen.");
+    if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
+    slaError.textContent = "";
     const { from, to } = computeRange();
     window.open(`/api/sla?customerId=${customerId}&from=${from}&to=${to}&format=pdf`, "_blank");
   });
   document.getElementById("sla-preview-btn").addEventListener("click", async () => {
     const customerId = document.getElementById("sla-customer").value;
-    if (!customerId) return alert("Bitte Kunden wählen.");
+    if (!customerId) { slaError.textContent = "Bitte Kunden wählen."; return; }
+    slaError.textContent = "";
     const { from, to } = computeRange();
     const previewEl = document.getElementById("sla-preview");
     previewEl.innerHTML = `<div class="skeleton-line"></div>`;
