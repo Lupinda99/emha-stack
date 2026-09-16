@@ -14,6 +14,7 @@ const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
 const { createRateLimiter } = require("./lib/rate-limit");
 const historyDiff = require("./lib/history-diff");
+const domainExpiry = require("./lib/domain-expiry");
 
 const app = express();
 
@@ -1262,20 +1263,40 @@ function saveWatchlist(list) {
 }
 
 async function refreshWatchlistEntry(entry) {
+  entry.lastChecked = new Date().toISOString();
   try {
-    const ip = await resolveTarget(entry.host);
-    const result = await checkSslAsync(ip, entry.host, 443, 5000);
-    entry.lastChecked = new Date().toISOString();
-    if (result.error) {
+    if (entry.type === "domain") {
+      const raw = await checkWhoisAsync(entry.host);
+      const fields = extractWhoisFields(raw);
       entry.ssl = null;
-      entry.error = result.error;
+      if (!fields.expiryDate) {
+        entry.domainExpiry = null;
+        entry.error = "Kein Ablaufdatum im Whois-Eintrag gefunden";
+      } else {
+        const parsed = domainExpiry.parseWhoisExpiry(fields.expiryDate);
+        if (!parsed.valid) {
+          entry.domainExpiry = { raw: fields.expiryDate };
+          entry.error = `Ablaufdatum konnte nicht interpretiert werden: ${fields.expiryDate}`;
+        } else {
+          entry.domainExpiry = { date: parsed.date, daysRemaining: domainExpiry.daysUntil(parsed.date), registrar: fields.registrar };
+          entry.error = null;
+        }
+      }
     } else {
-      entry.ssl = { issuer: result.issuer, validTo: result.validTo, daysRemaining: result.daysRemaining, authorized: result.authorized };
-      entry.error = null;
+      const ip = await resolveTarget(entry.host);
+      const result = await checkSslAsync(ip, entry.host, 443, 5000);
+      entry.domainExpiry = null;
+      if (result.error) {
+        entry.ssl = null;
+        entry.error = result.error;
+      } else {
+        entry.ssl = { issuer: result.issuer, validTo: result.validTo, daysRemaining: result.daysRemaining, authorized: result.authorized };
+        entry.error = null;
+      }
     }
   } catch (err) {
-    entry.lastChecked = new Date().toISOString();
     entry.ssl = null;
+    entry.domainExpiry = null;
     entry.error = err.message || "Prüfung fehlgeschlagen";
   }
   return entry;
@@ -1285,11 +1306,19 @@ app.get("/api/watchlist", (req, res) => {
   res.json({ entries: readWatchlist() });
 });
 
+const WATCHLIST_TYPES = ["ssl", "domain"];
+
 app.post("/api/watchlist", async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  const type = WATCHLIST_TYPES.includes(req.body.type) ? req.body.type : "ssl";
+  const customer = String(req.body.customer || "").trim().slice(0, 100) || null;
   const list = readWatchlist();
-  if (list.some((e) => e.host === host)) return res.status(400).json({ error: "Host ist bereits auf der Watchlist" });
+  // Same host can appear once per type (SSL-Ablauf and Domain-Ablauf are independent things worth
+  // watching separately), just not twice with the same type.
+  if (list.some((e) => e.host === host && (e.type || "ssl") === type)) {
+    return res.status(400).json({ error: "Host ist mit diesem Typ bereits auf der Watchlist" });
+  }
   // Validate the target is even allowed BEFORE adding it — a blocked target must be rejected
   // outright, not silently added with a permanent error state sitting on the watchlist forever.
   try {
@@ -1298,7 +1327,18 @@ app.post("/api/watchlist", async (req, res) => {
     if (handleTargetError(err, res)) return;
     throw err;
   }
-  let entry = { id: nodeCrypto.randomUUID(), host, addedBy: currentUser(req), addedAt: new Date().toISOString(), lastChecked: null, ssl: null, error: null };
+  let entry = {
+    id: nodeCrypto.randomUUID(),
+    host,
+    type,
+    customer,
+    addedBy: currentUser(req),
+    addedAt: new Date().toISOString(),
+    lastChecked: null,
+    ssl: null,
+    domainExpiry: null,
+    error: null,
+  };
   entry = await refreshWatchlistEntry(entry);
   list.push(entry);
   saveWatchlist(list);
