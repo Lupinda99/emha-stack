@@ -48,6 +48,19 @@ internal static class Modes
             return 2;
         }
 
+        // Die roh gebaute Installationsdatei traegt einen Platzhalter statt eines Zugangs. Sie ist
+        // in doku nirgends mehr verlinkt, laesst sich aber weiterhin von Hand besorgen — und dann
+        // waere die Fehlermeldung ein nichtssagendes "Token ungueltig". Lieber hier benennen, was
+        // wirklich los ist.
+        if (token.StartsWith("emha_TOKENPLACEHOLDER", StringComparison.Ordinal))
+        {
+            Config.Log("Registrierung abgebrochen: Platzhalter statt Zugang — Rohdatei installiert.");
+            Console.Error.WriteLine("Diese Installationsdatei enthaelt keinen Zugang, nur einen Platzhalter.");
+            Console.Error.WriteLine("In doku unter Kunde -> Agent installieren die Datei fuer den richtigen");
+            Console.Error.WriteLine("Standort herunterladen — dort steckt der Zugang bereits darin.");
+            return 2;
+        }
+
         var server = new ServerInfo();
         SystemCollector.Fill(server);
 

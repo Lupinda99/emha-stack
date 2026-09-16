@@ -972,6 +972,8 @@ async function renderCustomerDashboard(customerId, opts = {}) {
                 <div class="loc-main">
                   <div class="loc-head">
                     <a class="loc-name" href="#/kunden/${customerId}/it-doku?location=${l.id}">${escapeHtml(l.name)}</a>
+                    <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-msi"
+                       download title="Installationsdatei für diesen Standort">Agent</a>
                     ${
                       meState.canWrite
                         ? `<button type="button" class="btn btn-ghost btn-sm loc-import-btn" data-id="${l.id}" data-name="${escapeHtml(
@@ -5918,21 +5920,28 @@ function fieldHtml(label, value, extraClass) {
 
 // --- Agent-Installation (Karte auf der Kundenübersicht) ---------------------
 
+// Die Agent-Karte. Kern der Aussage: pro Standort eine Datei, sonst nichts.
+//
+// Vorher standen hier zwei Knoepfe mit der Aufschrift "MSI" — einer fuer die rohe Datei ohne
+// Token, einer beim Token. Wer den falschen nahm, installierte einen Collector, der sich nie
+// melden konnte, und merkte es erst, wenn nichts ankam. Die rohe Datei ist deshalb aus der
+// Oberflaeche verschwunden, und der Zugang ist kein Gegenstand mehr, den jemand anlegt: er
+// entsteht beim ersten Download fuer einen Standort und wird danach wiederverwendet.
 function agentCardHtml(customerId, info, tokens, locations) {
   if (!info || !info.available) {
     return `
       <section class="dash-card" id="agent">
         <header class="dash-card-head"><h2>Agent installieren</h2></header>
         <p class="muted" style="margin:0; font-size:var(--fs-sm);">
-          Die Installationsdateien stehen auf diesem Server gerade nicht bereit.
-          Sie entstehen mit <code>agent/build.sh</code>.
+          Die Installationsdatei steht auf diesem Server gerade nicht bereit.
+          Sie entsteht mit <code>agent/build.sh</code>.
         </p>
       </section>`;
   }
 
   const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
-  const msi = info.files.msi;
-  const exe = info.files.exe;
+  const size = info.files.msi ? `, ${mb(info.files.msi.size)}` : "";
+  const list = locations || [];
 
   return `
     <section class="dash-card" id="agent">
@@ -5940,87 +5949,62 @@ function agentCardHtml(customerId, info, tokens, locations) {
         <h2>Agent installieren</h2>
         <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/agenten">Agenten</a>
       </header>
-      <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:60ch;">
-        Der EMHA Collector liest Geräte, Benutzer, DHCP, DNS und Hyper-V direkt vom System aus.
-        Auf einem Domain Controller genügt ein Lauf für den größten Teil der Dokumentation.
-      </p>
 
-      <div class="agent-card-row">
-        ${
-          msi
-            ? `<a class="btn btn-primary" href="/api/agent/download/msi" download>MSI herunterladen</a>`
-            : ""
-        }
-        ${exe ? `<a class="btn btn-ghost" href="/api/agent/download/exe" download>EXE herunterladen</a>` : ""}
-      </div>
-
-      <p class="agent-hint">
-        ${msi ? `MSI ${mb(msi.size)} — für die Verteilung per Gruppenrichtlinie oder Intune.` : ""}
-        ${exe ? `EXE ${mb(exe.size)} — einmalig ausführen, als Administrator.` : ""}
+      <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+        Eine Datei je Standort, der Zugang steckt darin. Auf den Rechner legen und doppelklicken,
+        oder per Gruppenrichtlinie zuweisen. Auf einem Domain Controller genügt ein Lauf für den
+        größten Teil der Dokumentation.
       </p>
 
       ${
-        msi
-          ? `<div class="agent-cmd">
-               <code id="agent-cmd-text">msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=&lt;Token&gt;</code>
-               <button type="button" class="btn btn-ghost btn-sm" id="agent-copy-cmd">Kopieren</button>
-             </div>`
-          : ""
+        list.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+               Dieser Kunde hat noch keinen Standort —
+               <a href="/api/customers/${customerId}/agent-msi" download>Datei ohne Standortbezug</a>.
+             </p>`
+          : `<ul class="agent-loc-list">
+               ${list
+                 .map(
+                   (l) => `<li class="agent-loc">
+                     <span class="agent-loc-name">${escapeHtml(l.name)}</span>
+                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-msi" download>Installationsdatei</a>
+                   </li>`
+                 )
+                 .join("")}
+             </ul>`
       }
 
-      <div class="dash-subsection">
-        <h3>Enrollment-Token</h3>
-        <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm); max-width:60ch;">
-          Ohne Token kann sich kein Gerät registrieren — es installiert sich dann zwar, meldet sich
-          aber nie. Der Token gehört beim Verteilen an die Befehlszeile.
-        </p>
-        ${enrollTokenListHtml(tokens || [])}
-        ${
-          meState.isAdmin
-            ? `<button type="button" class="btn btn-primary btn-sm" id="agent-new-token"
-                       style="margin-top:var(--space-3);">Token erzeugen</button>`
-            : `<p class="muted" style="margin-top:var(--space-3); font-size:var(--fs-xs);">
-                 Token ausstellen dürfen nur Admins.</p>`
-        }
-      </div>
+      <p class="agent-hint">
+        Windows meldet beim Start „unbekannter Herausgeber" — die Datei ist noch nicht signiert${size}.
+      </p>
 
-      <div class="dash-subsection">
-        <h3>Prüfsumme</h3>
-        <dl class="facts-grid">
-          ${msi ? fieldHtml("MSI (SHA-256)", msi.sha256, "mono") : ""}
-          ${exe ? fieldHtml("EXE (SHA-256)", exe.sha256, "mono") : ""}
-        </dl>
-      </div>
+      ${
+        (tokens || []).length > 0 && meState.isAdmin
+          ? `<details class="agent-advanced">
+               <summary>Zugänge verwalten</summary>
+               <p class="muted" style="margin:var(--space-3) 0; font-size:var(--fs-sm); max-width:60ch;">
+                 Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download und wird
+                 wiederverwendet. Widerrufen sperrt nur neue Installationen — bereits gemeldete
+                 Geräte laufen weiter, und beim nächsten Download entsteht ein neuer Zugang.
+               </p>
+               ${enrollTokenListHtml(tokens)}
+             </details>`
+          : ""
+      }
     </section>`;
 }
 
 function wireAgentCard(customerId, locations, reload) {
-  document.getElementById("agent-new-token")?.addEventListener("click", () => {
-    openEnrollTokenDialog(customerId, locations || [], reload);
-  });
-
+  // Kein "Token erzeugen" mehr und kein Befehlszeilen-Kopierknopf: der Zugang entsteht beim
+  // ersten Download je Standort von selbst, und die Datei traegt ihn bereits in sich.
   view.querySelectorAll(".token-revoke-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!confirm(`Token „${b.dataset.name}" widerrufen?\n\nBereits registrierte Geräte melden sich weiter — nur neue Registrierungen mit diesem Token werden abgelehnt.`)) return;
+      if (!confirm(`Zugang „${b.dataset.name}" widerrufen?
+
+Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Zugang werden abgelehnt. Beim nächsten Download entsteht ein neuer.`)) return;
       await api(`/api/enrollment-profiles/${b.dataset.id}/revoke`, { method: "POST" });
       if (reload) await reload();
     });
-  });
-
-  const btn = document.getElementById("agent-copy-cmd");
-  if (!btn) return;
-  btn.addEventListener("click", async () => {
-    const text = document.getElementById("agent-cmd-text")?.textContent || "";
-    try {
-      await navigator.clipboard.writeText(text);
-      const before = btn.textContent;
-      btn.textContent = "Kopiert";
-      setTimeout(() => (btn.textContent = before), 1500);
-    } catch {
-      // Gleiches Verhalten wie bei den Passwortfeldern weiter oben: Rückmeldung am Knopf
-      // selbst, statt eine Meldung einzuführen, die es in dieser App sonst nirgends gibt.
-      btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
-    }
   });
 }
 

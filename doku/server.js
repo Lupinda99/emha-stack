@@ -2215,6 +2215,10 @@ app.get("/api/agent/info", async (req, res) => {
   res.json({ files: out, available: Object.keys(out).length > 0 });
 });
 
+// Die ROHE Datei, noch mit dem Platzhalter statt einem Token. Wird vom Installationsskript
+// benutzt und ist absichtlich NICHT mehr in der Oberflaeche verlinkt: wer sie von Hand
+// installiert, bekommt einen Collector, der sich nie melden kann — genau das ist am 2026-09-16
+// passiert, weil zwei Knoepfe "MSI" hiessen und nur einer einen Token enthielt.
 app.get("/api/agent/download/:kind", async (req, res) => {
   const info = agentFileInfo(req.params.kind);
   if (!info) return res.status(404).send("Diese Datei steht derzeit nicht bereit.");
@@ -2497,21 +2501,131 @@ app.get("/api/agent/v1/installer/:kind", async (req, res) => {
 //
 // Genau dafuer gibt es das: ohne Paket zieht jeder einzelne Rechner dieselben 12 MB ueber die
 // Internetleitung des Kunden — bei vierzig Arbeitsplaetzen vierzigmal dieselbe Datei.
-// --- Eine fertige MSI pro Kunde und Standort -------------------------------------------------
+// --- Installationsdatei je Standort ----------------------------------------------------------
 //
-// Das ist der Weg, den ein Techniker tatsächlich will: eine Datei, doppelklicken, fertig. Kein
-// Archiv entpacken, kein Skript, keine Befehlszeile, kein Token von Hand einsetzen.
+// Der Weg, den ein Techniker tatsächlich geht: Standort aufmachen, eine Datei herunterladen,
+// auf dem Rechner doppelklicken. Der Enrollment-Token ist dabei kein Thema, das jemand verwaltet
+// — er wird beim ersten Download für diesen Standort angelegt und danach wiederverwendet.
 //
-// Wie der Token hineinkommt: die gebaute MSI enthält an genau einer Stelle einen Platzhalter,
-// der exakt so lang ist wie ein echter Token. Hier werden die Zeichen eins zu eins ersetzt.
-//
-// Warum nicht pro Standort neu bauen: doku läuft in einem Container ohne Zugriff auf Docker und
-// kann wixl nicht aufrufen. Eine Ersetzung gleicher Länge lässt den Zeichenvorrat der MSI und
-// alle Offsets darin unangetastet — die Datei bleibt gültig, ohne dass etwas neu erzeugt wird.
-// Prüfsummen über den Inhalt gibt es in einer MSI nicht, nur die spätere Signatur (und die käme
-// ohnehin erst nach dieser Ersetzung).
+// Vorher gab es hier zwei Knöpfe mit der Aufschrift "MSI": einen für die rohe Datei ohne Token
+// und einen beim Token. Wer den falschen erwischte, installierte etwas, das sich nie melden
+// konnte — und merkte es erst, wenn nichts ankam. Die rohe Datei ist deshalb aus der Oberfläche
+// verschwunden.
+
 const MSI_TOKEN_PLACEHOLDER = "emha_TOKENPLACEHOLDER000000000000000000000000000";
 
+// Baut die Installationsdatei mit eingesetztem Token. Wirft, statt etwas Halbfertiges zu liefern:
+// eine beschädigte MSI beim Kunden kostet mehr als ein Fehler hier.
+function buildTokenizedMsi(token) {
+  const base = agentFileInfo("msi");
+  if (!base) throw new Error("Das Installationspaket steht auf dem Server gerade nicht bereit.");
+  if (token.length !== MSI_TOKEN_PLACEHOLDER.length) {
+    throw new Error(`Token hat ${token.length} statt ${MSI_TOKEN_PLACEHOLDER.length} Zeichen.`);
+  }
+
+  const buf = fs.readFileSync(base.full);
+  const needle = Buffer.from(MSI_TOKEN_PLACEHOLDER, "latin1");
+  const at = buf.indexOf(needle);
+  if (at === -1) throw new Error("Das Installationspaket enthält keinen Platzhalter — bitte neu bauen.");
+  if (buf.indexOf(needle, at + 1) !== -1) throw new Error("Der Platzhalter kommt mehrfach vor.");
+
+  buf.write(token, at, "latin1");
+  return buf;
+}
+
+// Holt den gültigen Token dieses Standorts oder legt einen an. Genau ein aktiver Token je
+// Standort: mehrere brächten nichts und machten die Widerrufsliste unübersichtlich.
+async function tokenForLocation(customerId, locationId, actor, isAdmin) {
+  const { rows } = await pool.query(
+    `SELECT * FROM rmm_enrollment_profiles
+      WHERE customer_id = $1
+        AND location_id IS NOT DISTINCT FROM $2
+        AND enabled AND revoked_at IS NULL
+        AND (expires_at IS NULL OR expires_at > now())
+        AND token_enc <> ''
+      ORDER BY created_at DESC LIMIT 1`,
+    [customerId, locationId]
+  );
+  if (rows.length > 0) {
+    return decryptField(rows[0].token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", customerId));
+  }
+
+  // Einen Token auszustellen ist eine Rechtevergabe — deshalb bleibt das den Admins vorbehalten,
+  // auch wenn es hier beiläufig im Download passiert.
+  if (!isAdmin) {
+    const err = new Error("Für diesen Standort gibt es noch keinen Agent-Zugang. Ein Admin muss ihn einmal anlegen.");
+    err.status = 403;
+    throw err;
+  }
+
+  const token = agentApi.newToken();
+  const name = locationId ? "Standort" : "Kundenweit";
+  await pool.query(
+    `INSERT INTO rmm_enrollment_profiles
+       (customer_id, location_id, name, token_hash, token_enc, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [
+      customerId, locationId, name,
+      agentApi.sha256(token),
+      encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
+      actor,
+    ]
+  );
+  return token;
+}
+
+async function serveAgentMsi(req, res, { customerId, locationId }) {
+  const custRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
+  if (custRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const customerName = custRes.rows[0].name;
+
+  let locationName = "";
+  if (locationId) {
+    const locRes = await pool.query(`SELECT name FROM locations WHERE id = $1 AND customer_id = $2`, [
+      locationId, customerId,
+    ]);
+    if (locRes.rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+    locationName = locRes.rows[0].name;
+  }
+
+  let buf;
+  try {
+    const token = await tokenForLocation(customerId, locationId, currentUser(req), isAdminReq(req));
+    buf = buildTokenizedMsi(token);
+  } catch (err) {
+    console.error("Agent-MSI:", err.message);
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+
+  await logAudit(pool, {
+    customerId,
+    customerName,
+    entityType: "rmm_enrollment_profiles",
+    entityName: locationName || customerName,
+    action: "msi_downloaded",
+    detail: `Installationsdatei heruntergeladen für ${[customerName, locationName].filter(Boolean).join(" – ")}`,
+    actor: currentUser(req),
+  });
+
+  const name = `EMHA-Collector-${slugForFile(customerName)}${locationName ? "-" + slugForFile(locationName) : ""}.msi`;
+  res.setHeader("Content-Type", "application/x-msi");
+  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+  res.setHeader("Content-Length", String(buf.length));
+  res.end(buf);
+}
+
+app.get("/api/locations/:id/agent-msi", async (req, res) => {
+  const { rows } = await pool.query(`SELECT customer_id FROM locations WHERE id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+  return serveAgentMsi(req, res, { customerId: rows[0].customer_id, locationId: Number(req.params.id) });
+});
+
+app.get("/api/customers/:id/agent-msi", async (req, res) =>
+  serveAgentMsi(req, res, { customerId: Number(req.params.id), locationId: null })
+);
+
+// Dieselbe Datei ueber einen bestimmten Token — fuer den Fall, dass jemand mehrere Zugaenge je
+// Standort fuehren will (etwa einen befristeten fuer eine einmalige Aktion).
 app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
@@ -2521,56 +2635,22 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
       WHERE p.id = $1`,
     [req.params.id]
   );
-  if (rows.length === 0) return res.status(404).json({ error: "Token nicht gefunden" });
+  if (rows.length === 0) return res.status(404).json({ error: "Zugang nicht gefunden" });
   const p = rows[0];
   if (!p.token_enc) {
-    return res.status(409).json({
-      error: "Für diesen Token lässt sich keine MSI erzeugen — er wurde vor dieser Funktion ausgestellt. Bitte neu ausstellen.",
-    });
+    return res.status(409).json({ error: "Fuer diesen Zugang laesst sich keine Datei mehr erzeugen — bitte neu anlegen." });
   }
-  if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
+  if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Zugang ist widerrufen." });
 
-  const base = agentFileInfo("msi");
-  if (!base) return res.status(503).json({ error: "Das Installationspaket steht auf dem Server gerade nicht bereit." });
-
-  const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
-
-  // Lieber gar nichts ausliefern als eine beschädigte Installationsdatei. Beide Prüfungen sind
-  // absichtlich hart: eine MSI, die halb gepatcht beim Kunden landet, ist deutlich teurer als ein
-  // Fehler hier.
-  if (token.length !== MSI_TOKEN_PLACEHOLDER.length) {
-    console.error(`MSI: Token hat ${token.length} statt ${MSI_TOKEN_PLACEHOLDER.length} Zeichen`);
-    return res.status(500).json({ error: "Token und Platzhalter sind unterschiedlich lang — bitte melden." });
+  let buf;
+  try {
+    buf = buildTokenizedMsi(decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id)));
+  } catch (err) {
+    console.error("Agent-MSI:", err.message);
+    return res.status(500).json({ error: err.message });
   }
 
-  const buf = fs.readFileSync(base.full);
-  const needle = Buffer.from(MSI_TOKEN_PLACEHOLDER, "latin1");
-  const at = buf.indexOf(needle);
-  if (at === -1) {
-    console.error("MSI: Platzhalter nicht gefunden — wurde das Paket ohne ENROLLMENT_TOKEN gebaut?");
-    return res.status(500).json({ error: "Das Installationspaket enthält keinen Platzhalter — bitte neu bauen." });
-  }
-  if (buf.indexOf(needle, at + 1) !== -1) {
-    console.error("MSI: Platzhalter kommt mehrfach vor");
-    return res.status(500).json({ error: "Das Installationspaket ist nicht eindeutig — bitte melden." });
-  }
-
-  buf.write(token, at, "latin1");
-
-  const name = `EMHA-Collector-${slugForFile(p.customer_name)}${
-    p.location_name ? "-" + slugForFile(p.location_name) : ""
-  }.msi`;
-
-  await logAudit(pool, {
-    customerId: p.customer_id,
-    customerName: p.customer_name,
-    entityType: "rmm_enrollment_profiles",
-    entityName: p.name,
-    action: "msi_downloaded",
-    detail: `Installationsdatei erzeugt (${[p.customer_name, p.location_name].filter(Boolean).join(" – ")})`,
-    actor: currentUser(req),
-  });
-
+  const name = `EMHA-Collector-${slugForFile(p.customer_name)}${p.location_name ? "-" + slugForFile(p.location_name) : ""}.msi`;
   res.setHeader("Content-Type", "application/x-msi");
   res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
   res.setHeader("Content-Length", String(buf.length));
