@@ -1,6 +1,9 @@
 FROM node:20-bookworm-slim
 WORKDIR /app
 
+# Kein wget/curl auf diesem Debian-Basisimage (anders als das vorherige Alpine-Image) — der
+# Healthcheck in docker-compose.yml ruft daher node selbst auf statt eines externen Tools.
+
 # Debian statt Alpine: LibreOffice/Tesseract/Ghostscript/qpdf/poppler/libheif gibt es hier in
 # vernünftigen, gepflegten Paketen; --no-install-recommends und gezielte LibreOffice-Komponenten
 # (nur writer/calc/impress statt der vollen Suite) halten das Image kleiner.
