@@ -1,0 +1,170 @@
+// Bausteine, die jedes Werkzeug unten braucht — eine Kopie statt zwölf.
+const view = document.getElementById("view");
+
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML;
+}
+
+function formatBytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Fehler (${res.status})`);
+  }
+  return res;
+}
+
+// Uploads a file (or several under the same field name) with extra form fields and returns the
+// response — used by almost every tool below for its "convert" call.
+async function apiUpload(path, { file, files, fields } = {}) {
+  const fd = new FormData();
+  if (file) fd.append("file", file);
+  if (files) files.forEach((f) => fd.append("files", f));
+  if (fields) for (const [k, v] of Object.entries(fields)) if (v !== undefined && v !== null && v !== "") fd.append(k, v);
+  return api(path, { method: "POST", body: fd });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function downloadResponse(res, fallbackName) {
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  const filename = match ? decodeURIComponent(match[1]) : fallbackName;
+  downloadBlob(await res.blob(), filename);
+}
+
+function renderBusy(message) {
+  view.innerHTML = `<div class="card"><p class="muted">${escapeHtml(message)}</p></div>`;
+}
+
+function toolBackLink() {
+  return `<a href="#/" class="btn btn-ghost btn-sm" style="margin-bottom:var(--space-4);">← Zur Übersicht</a>`;
+}
+
+// Standard dropzone wiring shared by every file-based tool: one visible drop target, one hidden
+// file input, drag-over styling, and a single onFiles(fileList) callback.
+function wireDropzone(dropzoneEl, inputEl, onFiles) {
+  inputEl.addEventListener("change", () => onFiles(inputEl.files));
+  ["dragover", "dragenter"].forEach((evt) =>
+    dropzoneEl.addEventListener(evt, (ev) => {
+      ev.preventDefault();
+      dropzoneEl.classList.add("drag-over");
+    })
+  );
+  ["dragleave", "drop"].forEach((evt) =>
+    dropzoneEl.addEventListener(evt, (ev) => {
+      ev.preventDefault();
+      dropzoneEl.classList.remove("drag-over");
+    })
+  );
+  dropzoneEl.addEventListener("drop", (ev) => onFiles(ev.dataTransfer.files));
+}
+
+function dropzoneHtml(id, title, hint, opts = "") {
+  return `
+    <label for="${id}" class="dropzone" id="${id}-zone">
+      <span class="dropzone-title">${escapeHtml(title)}</span>
+      <span class="muted">${hint}</span>
+      <input id="${id}" type="file" class="sr-only" ${opts}>
+    </label>
+  `;
+}
+
+const EYE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-7-11-7a20.3 20.3 0 0 1 5.06-5.94M9.9 4.24A10.94 10.94 0 0 1 12 4c7 0 11 7 11 7a20.4 20.4 0 0 1-2.16 3.19"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><path d="M1 1l22 22"></path></svg>`;
+
+// Masked-by-default password field with an eye toggle — the stack's standing pattern for any
+// credential/passphrase input (see e.g. PFX passwords below).
+function passwordFieldHtml(id, label) {
+  return `
+    <div class="options-row">
+      <label for="${id}">${escapeHtml(label)}</label>
+      <div style="display:flex; gap:var(--space-2);">
+        <input id="${id}" type="password" autocomplete="new-password" style="flex:1;">
+        <button type="button" class="icon-btn" id="${id}-toggle" aria-label="Passwort anzeigen">${EYE_SVG}</button>
+      </div>
+    </div>
+  `;
+}
+
+function wirePasswordToggle(id) {
+  const input = document.getElementById(id);
+  const btn = document.getElementById(`${id}-toggle`);
+  if (!input || !btn) return;
+  btn.addEventListener("click", () => {
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    btn.innerHTML = showing ? EYE_SVG : EYE_OFF_SVG;
+    btn.setAttribute("aria-label", showing ? "Passwort anzeigen" : "Passwort verbergen");
+  });
+}
+
+// Drag-and-drop-reorderable file list, used by PDF-Zusammenführen and Aus-Bildern-PDF. Returns
+// {getFiles(), html} — call renderList() after the caller injects `html` into the DOM.
+function makeReorderableFileList(initialFiles) {
+  let files = [...initialFiles];
+  function html(containerId) {
+    return `
+      <ul class="result-list" id="${containerId}" style="max-height:none;">
+        ${files
+          .map(
+            (f, i) => `
+          <li draggable="true" data-index="${i}" style="display:flex; align-items:center; justify-content:space-between; cursor:grab;">
+            <span>${escapeHtml(f.name)} <span class="muted">(${formatBytes(f.size)})</span></span>
+            <button type="button" class="btn-icon" data-remove="${i}" aria-label="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+          </li>`
+          )
+          .join("")}
+      </ul>
+    `;
+  }
+  function wire(containerId, onChange) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    let dragIndex = null;
+    container.querySelectorAll("li").forEach((li) => {
+      li.addEventListener("dragstart", () => {
+        dragIndex = Number(li.dataset.index);
+      });
+      li.addEventListener("dragover", (ev) => ev.preventDefault());
+      li.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        const dropIndex = Number(li.dataset.index);
+        if (dragIndex === null || dragIndex === dropIndex) return;
+        const moved = files.splice(dragIndex, 1)[0];
+        files.splice(dropIndex, 0, moved);
+        onChange();
+      });
+    });
+    container.querySelectorAll("[data-remove]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        files.splice(Number(btn.dataset.remove), 1);
+        onChange();
+      });
+    });
+  }
+  return {
+    getFiles: () => files,
+    setFiles: (f) => (files = [...f]),
+    addFiles: (f) => (files = [...files, ...f]),
+    html,
+    wire,
+  };
+}
