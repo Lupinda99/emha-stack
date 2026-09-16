@@ -1,15 +1,26 @@
-// status.emha.app — internal service-health dashboard. Polls a FIXED, server-side-only list of
-// this stack's own internal service URLs (never a user-supplied target) — deliberately not a
-// general-purpose "check any host" tool, so it needs none of lookup's SSRF guard: there is no
-// input here an attacker could redirect anywhere.
+// status.emha.app — internal + external monitoring for the whole stack and its customers'
+// endpoints. See lib/ for the actual logic; this file is routes + wiring only.
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
-const fs = require("fs");
+
+const { getDb } = require("./lib/db");
+const { start: startScheduler } = require("./lib/scheduler");
+const { runCheck } = require("./lib/checkers");
+const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
+const { summarizeMonitor, dailySeries } = require("./lib/availability");
+const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
+const { touchHeartbeat } = require("./lib/heartbeat");
+const { sendToChannel, emailAvailable } = require("./lib/alerts");
+const { renderSlaPdf } = require("./lib/sla");
+const { diskUsage } = require("./lib/disk");
+const { rateLimiter } = require("./lib/ratelimit");
 
 const app = express();
+const db = getDb();
 
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
+app.get("/readyz", (req, res) => res.status(200).send("ok"));
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
@@ -21,157 +32,453 @@ app.use((req, res, next) => {
   next();
 });
 app.set("trust proxy", true);
+app.use(express.json({ limit: "256kb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
 function headerUtf8(req, name) {
   const val = req.header(name);
   return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
-
-// Fixed inventory of this stack's own services — hardcoded, never derived from request input.
-const SERVICES = [
-  { name: "dashboard", label: "dashboard", url: "http://dashboard:80/" },
-  { name: "authbrand", label: "auth (Login-UI)", url: "http://authbrand:80/" },
-  { name: "shared", label: "shared (Design-Tokens)", url: "http://shared:80/tokens.css" },
-  { name: "know", label: "know", url: "http://know:3000/readyz" },
-  { name: "doku", label: "doku", url: "http://doku:3000/readyz" },
-  { name: "convert", label: "convert", url: "http://convert:3000/healthz" },
-  { name: "lookup", label: "lookup", url: "http://lookup:3000/healthz" },
-  { name: "speak", label: "speak", url: "http://speak:3000/healthz" },
-  { name: "pass", label: "pass", url: "http://pass:80/" },
-  { name: "share", label: "share", url: "http://share:3000/healthz" },
-  { name: "go", label: "go", url: "http://go:3000/readyz" },
-  { name: "profile", label: "profile", url: "http://profile:3000/readyz" },
-];
-
-async function checkOne(svc) {
-  const start = Date.now();
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
-    const r = await fetch(svc.url, { signal: controller.signal });
-    clearTimeout(timeout);
-    return {
-      name: svc.name,
-      label: svc.label,
-      up: r.status >= 200 && r.status < 400,
-      statusCode: r.status,
-      latencyMs: Date.now() - start,
-    };
-  } catch (err) {
-    return { name: svc.name, label: svc.label, up: false, error: err.name === "AbortError" ? "Zeitüberschreitung" : "nicht erreichbar" };
-  }
-}
-
-// Die Befehlswarteschlange von doku (Kap. 158: "command queue depth", "oldest queued command")
-// als eigene Kachel. Sie zaehlt als "gestoert", wenn ein Befehl laenger als zehn Minuten wartet —
-// dann holt der Agent nicht ab, oder der Dienst laeuft nicht.
-async function checkRmmQueue() {
-  const label = "doku Befehlswarteschlange";
-  const secret = process.env.DOKU_INTERNAL_SECRET || "";
-  if (!secret) return { name: "rmm-queue", label, up: false, error: "kein Zugang konfiguriert" };
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
-    const r = await fetch("http://doku:3000/metrics", { signal: controller.signal, headers: { "X-Internal-Auth": secret } });
-    clearTimeout(timeout);
-    const text = await r.text();
-    const num = (n) => Number((text.match(new RegExp(`^${n} (\\d+)`, "m")) || [])[1] || 0);
-    const queued = num("commands_queued"), oldest = num("commands_oldest_queued_seconds");
-    return { name: "rmm-queue", label, up: r.ok && oldest < 600, statusCode: r.status,
-      detail: queued === 0 ? "leer" : `${queued} wartend, ältester seit ${Math.round(oldest / 60)} min` };
-  } catch (err) {
-    return { name: "rmm-queue", label, up: false, error: err.name === "AbortError" ? "Zeitüberschreitung" : "nicht erreichbar" };
-  }
-}
-
-app.get("/api/status", async (req, res) => {
-  const results = await Promise.all([...SERVICES.map(checkOne), checkRmmQueue()]);
-  res.json({ checkedAt: new Date().toISOString(), services: results });
-});
-
-// --- Uptime history ---
-// Polled independently of the frontend (every 5 min, server-side) so the % is accurate even if
-// nobody has the page open. Flat JSON file on a named volume, same pattern as lookup's
-// watchlist.json and speak's library.json — this doesn't need a real database, and a compact
-// {t, s:{name:up}} record per cycle at 5-min resolution for 7 days is ~2000 tiny records, trivial
-// for a JSON file.
-const DATA_DIR = "/data";
-const HISTORY_FILE = path.join(DATA_DIR, "history.json");
-const HISTORY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(HISTORY_FILE)) fs.writeFileSync(HISTORY_FILE, "[]");
-
-function readHistory() {
-  try {
-    return JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
-  } catch {
-    return [];
-  }
-}
-function saveHistory(list) {
-  const tmp = HISTORY_FILE + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(list));
-  fs.renameSync(tmp, HISTORY_FILE);
-}
-
-async function recordHistoryCycle() {
-  const results = await Promise.all(SERVICES.map(checkOne));
-  const record = { t: Date.now(), s: {} };
-  results.forEach((r) => (record.s[r.name] = r.up));
-  const cutoff = Date.now() - HISTORY_RETENTION_MS;
-  const history = readHistory().filter((r) => r.t >= cutoff);
-  history.push(record);
-  saveHistory(history);
-}
-recordHistoryCycle().catch((err) => console.error("initial history cycle failed", err));
-setInterval(() => recordHistoryCycle().catch((err) => console.error("history cycle failed", err)), 5 * 60 * 1000);
-
-app.get("/api/uptime", (req, res) => {
-  const history = readHistory();
-  const summary = SERVICES.map((svc) => {
-    const samples = history.filter((r) => svc.name in r.s);
-    const upCount = samples.filter((r) => r.s[svc.name]).length;
-    const uptimePercent = samples.length > 0 ? (upCount / samples.length) * 100 : null;
-
-    // Incidents: consecutive down-samples collapsed into one {start, end} span each.
-    const incidents = [];
-    let current = null;
-    for (const r of samples) {
-      if (!r.s[svc.name]) {
-        if (!current) current = { start: r.t, end: r.t };
-        else current.end = r.t;
-      } else if (current) {
-        incidents.push(current);
-        current = null;
-      }
-    }
-    if (current) incidents.push(current);
-
-    return { name: svc.name, label: svc.label, uptimePercent, sampleCount: samples.length, incidents: incidents.slice(-5).reverse() };
-  });
-  res.json({ retentionDays: HISTORY_RETENTION_MS / (24 * 60 * 60 * 1000), services: summary });
-});
-
-app.get("/api/me", (req, res) => {
+function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
-  res.json({
-    name: headerUtf8(req, "X-Authentik-Name"),
-    email: headerUtf8(req, "X-Authentik-Email"),
-    isAdmin: groups.includes("admins"),
+  return { name: headerUtf8(req, "X-Authentik-Name"), email: headerUtf8(req, "X-Authentik-Email"), isAdmin: groups.includes("admins") };
+}
+function requireAdmin(req, res, next) {
+  if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+  next();
+}
+
+app.get("/api/me", (req, res) => res.json(authUser(req)));
+
+// --- Monitors ------------------------------------------------------------------------------
+function monitorRow(row) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    customerId: row.customer_id,
+    target: row.target,
+    config: JSON.parse(row.config || "{}"),
+    intervalSeconds: row.interval_seconds,
+    retriesBeforeDown: row.retries_before_down,
+    active: !!row.active,
+    locked: !!row.locked,
+    sortOrder: row.sort_order,
+  };
+}
+function stateRow(row) {
+  if (!row) return { state: "unknown", lastCheckAt: null, lastUp: null, lastLatencyMs: null, lastDetail: null, lastMeta: null };
+  return {
+    state: row.state,
+    lastCheckAt: row.last_check_at,
+    lastUp: row.last_up == null ? null : !!row.last_up,
+    lastLatencyMs: row.last_latency_ms,
+    lastDetail: row.last_detail,
+    lastMeta: row.last_meta ? JSON.parse(row.last_meta) : null,
+  };
+}
+
+// Never expose a heartbeat token or webhook secret through the listing endpoint — only the
+// detail endpoint (still admin-gated) does, and only there for the masked+eye+copy UI to reveal.
+function redactConfig(kind, config) {
+  const out = { ...config };
+  if (kind === "heartbeat" && out.heartbeatToken) out.heartbeatToken = null;
+  if (out.basicAuthPass) out.basicAuthPass = null;
+  return out;
+}
+
+app.get("/api/monitors", (req, res) => {
+  let rows = db.prepare("SELECT * FROM monitors ORDER BY locked DESC, sort_order ASC, id ASC").all();
+  if (req.query.kind) rows = rows.filter((r) => r.kind === req.query.kind);
+  if (req.query.locked != null) rows = rows.filter((r) => String(!!r.locked) === req.query.locked);
+  if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
+  const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
+  const out = rows.map((r) => {
+    const m = monitorRow(r);
+    m.config = redactConfig(m.kind, m.config);
+    m.state = stateRow(getState.get(r.id));
+    m.availability = summarizeMonitor(db, r.id);
+    return m;
   });
+  res.json({ monitors: out });
+});
+
+app.get("/api/monitors/:id", (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  const m = monitorRow(row);
+  if (!authUser(req).isAdmin) m.config = redactConfig(m.kind, m.config);
+  m.state = stateRow(db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?").get(row.id));
+  m.availability = summarizeMonitor(db, row.id);
+  m.recentChecks = db.prepare("SELECT ts, up, latency_ms as latencyMs FROM checks_raw WHERE monitor_id = ? ORDER BY ts DESC LIMIT 100").all(row.id).reverse();
+  m.incidents = db.prepare("SELECT id, started_at as startedAt, resolved_at as resolvedAt, cause FROM incidents WHERE monitor_id = ? ORDER BY started_at DESC LIMIT 20").all(row.id);
+  res.json(m);
+});
+
+const MONITOR_KINDS = ["http", "tcp", "ping", "dns", "tls", "heartbeat"];
+
+function validateMonitorInput(body, existingKind) {
+  const kind = existingKind || body.kind;
+  if (!MONITOR_KINDS.includes(kind)) return "Unbekannter Monitor-Typ";
+  const name = String(body.name || "").trim();
+  if (!name) return "Name erforderlich";
+  if (kind !== "heartbeat") {
+    const target = String(body.target || "").trim();
+    if (!target) return "Ziel erforderlich";
+  }
+  const interval = Number(body.intervalSeconds);
+  if (kind !== "heartbeat" && (!Number.isFinite(interval) || interval < 60 || interval > 3600)) {
+    return "Intervall muss zwischen 1 und 60 Minuten liegen";
+  }
+  return null;
+}
+
+app.post("/api/monitors", requireAdmin, (req, res) => {
+  const err = validateMonitorInput(req.body);
+  if (err) return res.status(400).json({ error: err });
+  const now = Date.now();
+  const kind = req.body.kind;
+  const config = { ...(req.body.config || {}) };
+  if (kind === "heartbeat") {
+    config.heartbeatToken = crypto.randomBytes(24).toString("hex");
+    config.heartbeatIntervalSec = Math.min(Math.max(Number(config.heartbeatIntervalSec) || 3600, 60), 7 * 24 * 60 * 60);
+    config.heartbeatGraceSec = Math.min(Math.max(Number(config.heartbeatGraceSec) || 300, 30), 24 * 60 * 60);
+  }
+  const info = db
+    .prepare(
+      `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`
+    )
+    .run(kind, req.body.name.trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || 300), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
+  db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+
+app.put("/api/monitors/:id", requireAdmin, (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht bearbeitet werden" });
+  const err = validateMonitorInput(req.body, row.kind);
+  if (err) return res.status(400).json({ error: err });
+  const existingConfig = JSON.parse(row.config || "{}");
+  const config = { ...existingConfig, ...(req.body.config || {}) };
+  // Never let a client overwrite the heartbeat token via a normal edit — regenerate.js/route below is the only way.
+  if (row.kind === "heartbeat") config.heartbeatToken = existingConfig.heartbeatToken;
+  db.prepare(
+    `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, updated_at = ? WHERE id = ?`
+  ).run(
+    req.body.name.trim(),
+    req.body.customerId || null,
+    row.kind === "heartbeat" ? null : String(req.body.target).trim(),
+    JSON.stringify(config),
+    Math.round(Number(req.body.intervalSeconds) || row.interval_seconds),
+    Math.min(Math.max(Number(req.body.retriesBeforeDown) || row.retries_before_down, 1), 10),
+    req.body.active === false ? 0 : 1,
+    Date.now(),
+    row.id
+  );
+  res.json({ ok: true });
+});
+
+app.delete("/api/monitors/:id", requireAdmin, (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht gelöscht werden" });
+  db.prepare("DELETE FROM monitors WHERE id = ?").run(row.id);
+  res.json({ ok: true });
+});
+
+app.post("/api/monitors/:id/test", requireAdmin, async (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  if (row.kind === "internal") return res.json(await runInternalCheck(row.target));
+  if (row.kind === "heartbeat") return res.status(400).json({ error: "Heartbeat-Monitore lassen sich nicht aktiv testen" });
+  const config = JSON.parse(row.config || "{}");
+  res.json(await runCheck(row.kind, row.target, config));
+});
+
+app.post("/api/monitors/preview-test", requireAdmin, async (req, res) => {
+  const { kind, target, config } = req.body || {};
+  if (!MONITOR_KINDS.includes(kind) || kind === "heartbeat") return res.status(400).json({ error: "Ungültiger Typ" });
+  res.json(await runCheck(kind, target, config || {}));
+});
+
+app.get("/api/monitors/:id/heartbeat-url", requireAdmin, (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ? AND kind = 'heartbeat'").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  const config = JSON.parse(row.config || "{}");
+  const base = `https://status.emha.app/h/${config.heartbeatToken}`;
+  res.json({
+    url: base,
+    snippets: {
+      bash: `curl -fsS -m 10 "${base}" >/dev/null`,
+      powershell: `Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 "${base}" | Out-Null`,
+      curl: `curl "${base}"`,
+    },
+  });
+});
+
+// --- Customers ------------------------------------------------------------------------------
+app.get("/api/customers", (req, res) => {
+  res.json({ customers: db.prepare("SELECT id, name FROM customers ORDER BY name ASC").all() });
+});
+app.post("/api/customers", requireAdmin, (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name erforderlich" });
+  try {
+    const info = db.prepare("INSERT INTO customers (name, created_at) VALUES (?, ?)").run(name, Date.now());
+    res.status(201).json({ id: info.lastInsertRowid });
+  } catch (err) {
+    if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde existiert bereits" });
+    throw err;
+  }
+});
+app.delete("/api/customers/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM customers WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+
+// --- Heartbeat public ping -------------------------------------------------------------------
+const heartbeatLimiter = rateLimiter({ windowMs: 60000, max: 120 });
+app.all("/h/:token", heartbeatLimiter, (req, res) => {
+  const row = db.prepare("SELECT id FROM monitors WHERE kind = 'heartbeat' AND json_extract(config, '$.heartbeatToken') = ?").get(req.params.token);
+  if (!row) return res.status(404).type("text/plain").send("Unbekanntes Token");
+  const detail = req.query.msg ? String(req.query.msg).slice(0, 200) : null;
+  touchHeartbeat(db, row.id, detail);
+  res.status(200).type("text/plain").send("OK");
+});
+
+// --- Maintenance windows ----------------------------------------------------------------------
+app.get("/api/maintenance", (req, res) => {
+  const rows = db.prepare("SELECT * FROM maintenance_windows ORDER BY created_at DESC").all();
+  res.json({
+    windows: rows.map((w) => ({
+      id: w.id, monitorId: w.monitor_id, customerId: w.customer_id, title: w.title, kind: w.kind,
+      startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes,
+      active: windowIsActive({ kind: w.kind, startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes }, Date.now()),
+    })),
+  });
+});
+app.post("/api/maintenance", requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (!b.title || !b.kind) return res.status(400).json({ error: "Titel und Art erforderlich" });
+  if (b.kind === "once" && (!b.startTs || !b.endTs || b.endTs <= b.startTs)) return res.status(400).json({ error: "Ungültiger Zeitraum" });
+  if (b.kind === "weekly" && (b.weekday == null || b.startMinute == null || !b.durationMinutes)) return res.status(400).json({ error: "Ungültige wöchentliche Angaben" });
+  const info = db
+    .prepare(
+      `INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, start_ts, end_ts, weekday, start_minute, duration_minutes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(b.monitorId || null, b.customerId || null, String(b.title).trim(), b.kind, b.startTs || null, b.endTs || null, b.weekday ?? null, b.startMinute ?? null, b.durationMinutes || null, Date.now());
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+app.delete("/api/maintenance/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM maintenance_windows WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+
+// --- Manual incidents -------------------------------------------------------------------------
+app.get("/api/incidents/manual", (req, res) => {
+  let rows = db.prepare("SELECT * FROM manual_incidents ORDER BY created_at DESC LIMIT 100").all();
+  if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
+  const getUpdates = db.prepare("SELECT status, message, ts FROM manual_incident_updates WHERE incident_id = ? ORDER BY ts ASC");
+  res.json({
+    incidents: rows.map((r) => ({
+      id: r.id, customerId: r.customer_id, title: r.title, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+      updates: getUpdates.all(r.id),
+    })),
+  });
+});
+app.post("/api/incidents/manual", requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (!b.title || !b.status) return res.status(400).json({ error: "Titel und Status erforderlich" });
+  const now = Date.now();
+  const info = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(b.customerId || null, String(b.title).trim(), b.status, now, now);
+  db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, ?, ?, ?)").run(info.lastInsertRowid, b.status, b.message || null, now);
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+app.post("/api/incidents/manual/:id/updates", requireAdmin, (req, res) => {
+  const incident = db.prepare("SELECT * FROM manual_incidents WHERE id = ?").get(req.params.id);
+  if (!incident) return res.status(404).json({ error: "Nicht gefunden" });
+  const b = req.body || {};
+  if (!b.status) return res.status(400).json({ error: "Status erforderlich" });
+  const now = Date.now();
+  db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, ?, ?, ?)").run(incident.id, b.status, b.message || null, now);
+  db.prepare("UPDATE manual_incidents SET status = ?, updated_at = ? WHERE id = ?").run(b.status, now, incident.id);
+  res.status(201).json({ ok: true });
+});
+
+// --- Alerts -------------------------------------------------------------------------------------
+app.get("/api/alerts/email-available", (req, res) => res.json({ available: emailAvailable() }));
+
+function redactChannel(row, isAdmin) {
+  const config = JSON.parse(row.config || "{}");
+  return { id: row.id, name: row.name, type: row.type, active: !!row.active, config: isAdmin ? config : { ...config, url: config.url ? "***" : undefined } };
+}
+app.get("/api/alert-channels", requireAdmin, (req, res) => {
+  res.json({ channels: db.prepare("SELECT * FROM alert_channels ORDER BY id ASC").all().map((r) => redactChannel(r, true)) });
+});
+app.post("/api/alert-channels", requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const validTypes = ["webhook_teams", "webhook_slack", "webhook_discord", "webhook_generic", "email"];
+  if (!validTypes.includes(b.type)) return res.status(400).json({ error: "Unbekannter Kanaltyp" });
+  if (b.type === "email" && !emailAvailable()) return res.status(400).json({ error: "E-Mail-Versand ist nicht eingerichtet" });
+  if (b.type.startsWith("webhook") && !b.config?.url) return res.status(400).json({ error: "Webhook-URL erforderlich" });
+  if (b.type === "email" && !b.config?.to) return res.status(400).json({ error: "Empfängeradresse erforderlich" });
+  const info = db.prepare("INSERT INTO alert_channels (name, type, config, active, created_at) VALUES (?, ?, ?, 1, ?)").run(String(b.name || b.type).trim(), b.type, JSON.stringify(b.config || {}), Date.now());
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+app.put("/api/alert-channels/:id", requireAdmin, (req, res) => {
+  const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  const b = req.body || {};
+  const config = { ...JSON.parse(row.config || "{}"), ...(b.config || {}) };
+  db.prepare("UPDATE alert_channels SET name = ?, config = ?, active = ? WHERE id = ?").run(String(b.name || row.name).trim(), JSON.stringify(config), b.active === false ? 0 : 1, row.id);
+  res.json({ ok: true });
+});
+app.delete("/api/alert-channels/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM alert_channels WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+app.post("/api/alert-channels/:id/test", requireAdmin, async (req, res) => {
+  const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  try {
+    await sendToChannel(row, { kind: "test", monitorName: "Testalarm", customerName: null, detail: "Dies ist ein Testalarm von status.emha.app.", ts: Date.now() });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ error: String(err.message || err) });
+  }
+});
+
+app.get("/api/alert-rules", requireAdmin, (req, res) => {
+  res.json({ rules: db.prepare("SELECT id, monitor_id as monitorId, channel_id as channelId, escalate_after_minutes as escalateAfterMinutes, repeat_minutes as repeatMinutes FROM alert_rules ORDER BY id ASC").all() });
+});
+app.post("/api/alert-rules", requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (!b.channelId) return res.status(400).json({ error: "Kanal erforderlich" });
+  const info = db.prepare("INSERT INTO alert_rules (monitor_id, channel_id, escalate_after_minutes, repeat_minutes, created_at) VALUES (?, ?, ?, ?, ?)").run(b.monitorId || null, b.channelId, b.escalateAfterMinutes || null, b.repeatMinutes || null, Date.now());
+  res.status(201).json({ id: info.lastInsertRowid });
+});
+app.delete("/api/alert-rules/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM alert_rules WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+app.get("/api/alert-log", requireAdmin, (req, res) => {
+  let rows = db.prepare("SELECT * FROM alert_log ORDER BY ts DESC LIMIT 200").all();
+  if (req.query.monitorId) rows = rows.filter((r) => String(r.monitor_id) === req.query.monitorId);
+  res.json({ log: rows.map((r) => ({ id: r.id, monitorId: r.monitor_id, channelId: r.channel_id, kind: r.kind, ts: r.ts, success: !!r.success, detail: r.detail })) });
+});
+
+// --- Public customer status pages ---------------------------------------------------------------
+app.get("/api/public-pages", requireAdmin, (req, res) => {
+  const rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
+  const getMonitors = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?");
+  res.json({ pages: rows.map((r) => ({ id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at, url: `https://status.emha.app/p/${r.token}`, monitors: getMonitors.all(r.id) })) });
+});
+app.post("/api/public-pages", requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (!b.title) return res.status(400).json({ error: "Titel erforderlich" });
+  const token = crypto.randomBytes(20).toString("hex");
+  const info = db.prepare("INSERT INTO public_pages (customer_id, token, title, created_at) VALUES (?, ?, ?, ?)").run(b.customerId || null, token, String(b.title).trim(), Date.now());
+  const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
+  for (const m of b.monitorIds || []) insertM.run(info.lastInsertRowid, m.monitorId ?? m, m.displayName || null);
+  res.status(201).json({ id: info.lastInsertRowid, token });
+});
+app.put("/api/public-pages/:id", requireAdmin, (req, res) => {
+  const row = db.prepare("SELECT * FROM public_pages WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  const b = req.body || {};
+  db.prepare("UPDATE public_pages SET title = ?, revoked_at = ? WHERE id = ?").run(String(b.title || row.title).trim(), b.revoked ? Date.now() : null, row.id);
+  if (b.monitorIds) {
+    db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
+    const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
+    for (const m of b.monitorIds) insertM.run(row.id, m.monitorId ?? m, m.displayName || null);
+  }
+  res.json({ ok: true });
+});
+app.delete("/api/public-pages/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM public_pages WHERE id = ?").run(req.params.id);
+  res.json({ ok: true });
+});
+
+const publicPageLimiter = rateLimiter({ windowMs: 60000, max: 60 });
+app.get("/api/public/:token", publicPageLimiter, (req, res) => {
+  const page = db.prepare("SELECT * FROM public_pages WHERE token = ?").get(req.params.token);
+  if (!page || page.revoked_at) return res.status(404).json({ error: "Nicht gefunden" });
+  const monitorLinks = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?").all(page.id);
+  const getMonitor = db.prepare("SELECT * FROM monitors WHERE id = ?");
+  const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
+  const monitors = monitorLinks
+    .map((l) => {
+      const m = getMonitor.get(l.monitorId);
+      if (!m) return null;
+      const s = getState.get(m.id);
+      return { name: l.displayName || m.name, state: s ? s.state : "unknown", availability: summarizeMonitor(db, m.id), dailyBars: dailySeries(db, m.id, 90) };
+    })
+    .filter(Boolean);
+  const customerIncidents = page.customer_id
+    ? db.prepare("SELECT id, title, status, created_at as createdAt FROM manual_incidents WHERE customer_id = ? AND status != 'resolved' ORDER BY created_at DESC").all(page.customer_id)
+    : [];
+  const maintenance = loadActiveWindows(db)
+    .filter((w) => w.customerId === page.customer_id || monitorLinks.some((l) => l.monitorId === w.monitorId))
+    .map((w) => ({ title: w.title, active: windowIsActive(w, Date.now()) }));
+  res.json({ title: page.title, monitors, incidents: customerIncidents, maintenance });
+});
+app.get("/p/:token", publicPageLimiter, (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "public.html"));
+});
+
+// --- SLA reports ----------------------------------------------------------------------------
+function slaReportData(monitorIds, fromTs, toTs) {
+  const monitors = [];
+  for (const id of monitorIds) {
+    const m = db.prepare("SELECT * FROM monitors WHERE id = ?").get(id);
+    if (!m) continue;
+    const availabilityPercent = require("./lib/availability").windowAvailability(db, id, fromTs, toTs);
+    const incidents = db
+      .prepare("SELECT started_at as startedAt, resolved_at as resolvedAt, cause FROM incidents WHERE monitor_id = ? AND started_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY started_at ASC")
+      .all(id, toTs, fromTs);
+    monitors.push({ name: m.name, availabilityPercent, incidents });
+  }
+  return monitors;
+}
+app.get("/api/sla", (req, res) => {
+  const fromTs = Number(req.query.from);
+  const toTs = Number(req.query.to);
+  if (!Number.isFinite(fromTs) || !Number.isFinite(toTs) || toTs <= fromTs) return res.status(400).json({ error: "Ungültiger Zeitraum" });
+  let monitorIds = [];
+  let customerName = null;
+  if (req.query.customerId) {
+    const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(req.query.customerId);
+    customerName = c ? c.name : null;
+    monitorIds = db.prepare("SELECT id FROM monitors WHERE customer_id = ?").all(req.query.customerId).map((r) => r.id);
+  } else if (req.query.monitorId) {
+    monitorIds = [Number(req.query.monitorId)];
+  } else {
+    return res.status(400).json({ error: "customerId oder monitorId erforderlich" });
+  }
+  const monitors = slaReportData(monitorIds, fromTs, toTs);
+  const periodLabel = `${new Date(fromTs).toLocaleDateString("de-DE")} – ${new Date(toTs).toLocaleDateString("de-DE")}`;
+  const report = { customerName, periodLabel, generatedAt: Date.now(), monitors };
+  if (req.query.format === "pdf") return renderSlaPdf(res, report);
+  res.json(report);
+});
+
+// --- Stack overview extras -------------------------------------------------------------------
+app.get("/api/stack-extra", (req, res) => {
+  res.json({ disk: diskUsage() });
 });
 
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-// Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
-// catch a rejected promise inside an async route handler, so one bad query would otherwise take
-// the whole process down for every request, not just the one that triggered it.
 process.on("unhandledRejection", (err) => {
   console.error("Unhandled rejection (request failed, service kept running):", err);
 });
+
+startScheduler(db);
 
 const PORT = 3000;
 app.listen(PORT, () => console.log(`status listening on ${PORT}`));
