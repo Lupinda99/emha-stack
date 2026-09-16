@@ -20,6 +20,7 @@ async function api(path, body) {
 const DNS_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME", SOA: "SOA" };
 const TAB_LABELS = {
   full: "Gesamt-Check",
+  emailsec: "E-Mail-Sicherheit",
   dns: "DNS",
   ptr: "Reverse DNS",
   port: "Port-Check",
@@ -37,6 +38,7 @@ const TAB_LABELS = {
 // Quelle für den Text jeder Prüfung.
 const TAB_GROUPS = [
   { label: "Schnellprüfung", modes: ["full"] },
+  { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
   { label: "Web & Sicherheit", modes: ["ssl", "httpcheck", "blacklist", "watchlist"] },
@@ -141,6 +143,12 @@ function render() {
                <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443">`
             : ""
         }
+        ${
+          mode === "emailsec"
+            ? `<label for="lf-selector">DKIM-Selector <span class="muted">(optional, falls bekannt — sonst werden gängige Selectoren automatisch versucht)</span></label>
+               <input id="lf-selector" name="selector" type="text" placeholder="z.B. selector1">`
+            : ""
+        }
         <button type="submit" class="btn btn-primary" id="lf-submit">Prüfen</button>
       </form>
       <div id="lookup-result"></div>
@@ -163,11 +171,20 @@ function render() {
     const resultEl = document.getElementById("lookup-result");
     const submitBtn = document.getElementById("lf-submit");
     submitBtn.disabled = true;
-    resultEl.innerHTML = `<p class="muted">Prüfe...${mode === "full" ? " (DNS, Ports, TLS, HTTP, Whois, Blacklists — kann einige Sekunden dauern)" : ""}</p>`;
+    resultEl.innerHTML = `<p class="muted">Prüfe...${
+      mode === "full"
+        ? " (DNS, Ports, TLS, HTTP, Whois, Blacklists — kann einige Sekunden dauern)"
+        : mode === "emailsec"
+        ? " (SPF, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, MX — kann einige Sekunden dauern)"
+        : ""
+    }</p>`;
     try {
       if (mode === "full") {
         const data = await api("/api/fullcheck", { host });
         renderFullCheckResult(resultEl, data);
+      } else if (mode === "emailsec") {
+        const data = await api("/api/email-security", { host, selector: fd.get("selector") });
+        renderEmailSecurityResult(resultEl, data);
       } else if (mode === "dns") {
         const data = await api("/api/dns", { host, type: fd.get("type") });
         renderDnsResult(resultEl, data);
@@ -523,6 +540,131 @@ function renderFullCheckResult(el, data) {
   `;
   document.getElementById("fullcheck-export-btn").addEventListener("click", () => {
     downloadTextFile(`gesamt-check-${data.host}.txt`, buildFullCheckReportText(data));
+  });
+}
+
+function emailStatusClass(s) {
+  return s === "ok" ? "status-ok" : s === "warn" ? "status-warn" : s === "fail" ? "status-fail" : "status-info";
+}
+function emailStatusLabel(s) {
+  return s === "ok" ? "OK" : s === "warn" ? "Warnung" : s === "fail" ? "Fehler" : "Info";
+}
+
+function buildEmailSecurityReportText(data) {
+  const section = (title, s) => {
+    const lines = [`${title}: ${emailStatusLabel(s.status)}`];
+    if (s.recommendation) lines.push(`  ${s.recommendation}`);
+    (s.issues || []).forEach((i) => lines.push(`  - ${i}`));
+    return lines.join("\n");
+  };
+  return [
+    `E-Mail-Sicherheits-Check: ${data.host}`,
+    `Erzeugt am: ${new Date().toLocaleString("de-DE")}`,
+    "",
+    section("SPF", data.spf),
+    "",
+    section("DKIM", data.dkim),
+    "",
+    section("DMARC", data.dmarc),
+    "",
+    section("MTA-STS", data.mtaSts),
+    "",
+    section("TLS-RPT", data.tlsRpt),
+    "",
+    section("BIMI", data.bimi),
+    "",
+    section("MX / STARTTLS", data.mx),
+  ].join("\n");
+}
+
+function emailSection(title, s, extraRows) {
+  return `
+    <h3>${escapeHtml(title)}</h3>
+    <div class="result-row"><span>Status</span><span class="${emailStatusClass(s.status)}">${emailStatusLabel(s.status)}</span></div>
+    ${extraRows || ""}
+    ${s.recommendation ? `<p class="muted">${escapeHtml(s.recommendation)}</p>` : ""}
+    ${
+      (s.issues || []).length > 0
+        ? `<ul class="issue-list">${s.issues.map((i) => `<li class="status-warn">${escapeHtml(i)}</li>`).join("")}</ul>`
+        : ""
+    }
+  `;
+}
+
+function renderEmailSecurityResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const critical = [data.spf, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "fail").length;
+  const warn = [data.spf, data.dkim, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "warn").length;
+  const summaryClass = critical > 0 ? "status-fail" : warn > 0 ? "status-warn" : "status-ok";
+  const summaryText = critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden";
+
+  el.innerHTML = `
+    <div class="result-header-row">
+      <h2>E-Mail-Sicherheit: ${escapeHtml(data.host)}</h2>
+      <button type="button" class="btn btn-ghost" id="emailsec-export-btn">Als Text herunterladen</button>
+    </div>
+    <p class="summary-line ${summaryClass}">${summaryText}</p>
+
+    ${emailSection(
+      "SPF",
+      data.spf,
+      data.spf.found
+        ? `<div class="result-row"><span>Eintrag</span><span class="mono">${escapeHtml(data.spf.record)}</span></div>
+           <div class="result-row"><span>DNS-Lookups</span><span class="mono">${data.spf.lookupCount} / 10</span></div>`
+        : ""
+    )}
+
+    ${emailSection(
+      "DKIM",
+      data.dkim,
+      data.dkim.found
+        ? `<ul class="result-list">${data.dkim.records
+            .map((r) => `<li class="mono">Selector „${escapeHtml(r.selector)}“ — ${r.hasPublicKey ? "Schlüssel vorhanden" : "Schlüssel leer/widerrufen"}</li>`)
+            .join("")}</ul>`
+        : `<p class="muted">Geprüfte Selectoren: ${escapeHtml(data.dkim.selectorsChecked.join(", "))}</p>`
+    )}
+
+    ${emailSection(
+      "DMARC",
+      data.dmarc,
+      data.dmarc.found
+        ? `<div class="result-row"><span>Policy</span><span class="mono">p=${escapeHtml(data.dmarc.parsed.p || "—")}</span></div>
+           <div class="result-row"><span>Anteil (pct)</span><span class="mono">${data.dmarc.parsed.pct}%</span></div>
+           <div class="result-row"><span>Berichte (rua)</span><span class="mono">${escapeHtml(data.dmarc.parsed.rua || "—")}</span></div>`
+        : ""
+    )}
+
+    ${emailSection(
+      "MTA-STS",
+      data.mtaSts,
+      data.mtaSts.found && data.mtaSts.policy
+        ? `<div class="result-row"><span>Modus</span><span class="mono">${escapeHtml(data.mtaSts.policy.mode || "—")}</span></div>
+           <div class="result-row"><span>MX in Policy</span><span class="mono">${escapeHtml((data.mtaSts.policy.mx || []).join(", ") || "—")}</span></div>`
+        : ""
+    )}
+
+    ${emailSection("TLS-RPT", data.tlsRpt)}
+
+    ${emailSection("BIMI", data.bimi)}
+
+    ${emailSection(
+      "MX / STARTTLS",
+      data.mx,
+      `<div class="result-row"><span>MX-Records</span><span class="mono">${escapeHtml(data.mx.records.join(", ") || "—")}</span></div>
+       ${
+         data.mx.starttls
+           ? `<div class="result-row"><span>STARTTLS (${escapeHtml(data.mx.starttls.mxHost || "")})</span><span class="mono">${
+               data.mx.starttls.supported === true ? "unterstützt" : data.mx.starttls.supported === false ? "nicht unterstützt" : "nicht prüfbar"
+             }${data.mx.starttls.error ? " — " + escapeHtml(data.mx.starttls.error) : ""}</span></div>`
+           : ""
+       }`
+    )}
+  `;
+  document.getElementById("emailsec-export-btn").addEventListener("click", () => {
+    downloadTextFile(`email-sicherheit-${data.host}.txt`, buildEmailSecurityReportText(data));
   });
 }
 
