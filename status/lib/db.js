@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS heartbeat_state (
 const LEGACY_LABELS = {
   dashboard: "dashboard", authbrand: "auth (Login-UI)", shared: "shared (Design-Tokens)",
   know: "know", doku: "doku", convert: "convert", lookup: "lookup", speak: "speak",
-  pass: "pass", share: "share", go: "go", profile: "profile", "rmm-queue": "doku Befehlswarteschlange",
+  pass: "pass", share: "share", labels: "labels", go: "go", profile: "profile", "rmm-queue": "doku Befehlswarteschlange",
 };
 
 // Runs on every start (idempotent via INSERT OR IGNORE) so a fresh install without any legacy
