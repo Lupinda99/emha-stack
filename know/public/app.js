@@ -359,6 +359,73 @@ function renderSnippet(snippet) {
   return `<div class="snippet">${safe}</div>`;
 }
 
+// removable=true fuer "Siehe auch" (selbst gesetzt, darf entfernt werden), false fuer "Verlinkt
+// von" (automatischer Backlink der Gegenseite -- entfernen muesste dort geschehen, nicht hier).
+function renderLinkRows(links, removable) {
+  if (!links || links.length === 0) return `<p class="muted">Keine Verknüpfungen.</p>`;
+  return links
+    .map(
+      (l) => `
+      <div class="link-row">
+        <button type="button" class="link-btn link-open" data-id="${l.id}">${escapeHtml(l.title)}</button>
+        ${removable ? `<button type="button" class="link-btn link-remove" data-id="${l.id}" aria-label="Verknüpfung entfernen">×</button>` : ""}
+      </div>`
+    )
+    .join("");
+}
+
+// Autocomplete-Feld zum Verknüpfen: die Vorschläge kommen live von /api/entries/lookup, ein
+// Titel->ID-Cache merkt sich die zuletzt gesehenen Treffer, damit der Klick auf "Verknüpfen" die
+// eingetippte Titel-Zeichenkette wieder in eine ID auflösen kann (ein <datalist> liefert nur Text).
+function wireLinkAdd(entryId) {
+  const input = document.getElementById("link-add-input");
+  const addBtn = document.getElementById("link-add-btn");
+  const suggestList = document.getElementById("link-suggest-list");
+  let titleToId = new Map();
+  let lookupTimeout;
+  input.addEventListener("input", () => {
+    clearTimeout(lookupTimeout);
+    const q = input.value.trim();
+    if (!q) {
+      suggestList.innerHTML = "";
+      return;
+    }
+    lookupTimeout = setTimeout(async () => {
+      const res = await fetch(`/api/entries/lookup?q=${encodeURIComponent(q)}&exclude=${entryId}`);
+      const data = await res.json();
+      titleToId = new Map((data.entries || []).map((it) => [it.title, it.id]));
+      suggestList.innerHTML = (data.entries || [])
+        .map((it) => `<option value="${escapeHtml(it.title)}">`)
+        .join("");
+    }, 250);
+  });
+  const commit = async () => {
+    const linkedId = titleToId.get(input.value.trim());
+    if (!linkedId) {
+      alert("Bitte einen Eintrag aus der Liste auswählen.");
+      return;
+    }
+    const res = await fetch(`/api/entries/${entryId}/links`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ linked_entry_id: linkedId }),
+    });
+    if (res.ok) {
+      openDetail(entryId);
+    } else {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "Verknüpfen fehlgeschlagen");
+    }
+  };
+  addBtn.addEventListener("click", commit);
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      commit();
+    }
+  });
+}
+
 function visibilityLabel(e) {
   if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}`;
   if (e.visibility === "alle") return "Gilt für alle Kunden";
@@ -461,6 +528,21 @@ async function openDetail(id) {
     <p><strong>Lösung:</strong></p>
     <ol>${steps}</ol>
     <div class="attachment-list">${attachments}</div>
+    <div class="links-section">
+      <label>Siehe auch</label>
+      <div id="links-outgoing" class="links-list">${renderLinkRows(e.links?.outgoing, true)}</div>
+      <div class="link-add-row">
+        <label for="link-add-input" class="sr-only">Eintrag verknüpfen</label>
+        <input id="link-add-input" type="text" list="link-suggest-list" placeholder="Eintrag suchen und verknüpfen...">
+        <datalist id="link-suggest-list"></datalist>
+        <button type="button" class="btn btn-ghost" id="link-add-btn">Verknüpfen</button>
+      </div>
+      ${
+        (e.links?.incoming || []).length > 0
+          ? `<label class="muted">Verlinkt von</label><div id="links-incoming" class="links-list">${renderLinkRows(e.links.incoming, false)}</div>`
+          : ""
+      }
+    </div>
     <div class="feedback-row">
       <span class="muted">War das hilfreich?</span>
       <button type="button" class="btn-icon feedback-btn" id="feedback-yes" title="Hilfreich" aria-label="Hilfreich">${THUMBS_UP_ICON}</button>
@@ -497,6 +579,16 @@ async function openDetail(id) {
       openDetail(e.id);
     });
   });
+  detailContent.querySelectorAll(".link-open").forEach((btn) => {
+    btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+  });
+  detailContent.querySelectorAll(".link-remove").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await fetch(`/api/entries/${e.id}/links/${btn.dataset.id}`, { method: "DELETE" });
+      openDetail(e.id);
+    });
+  });
+  wireLinkAdd(e.id);
   ["feedback-yes", "feedback-no"].forEach((btnId, i) => {
     document.getElementById(btnId).addEventListener("click", async () => {
       await fetch(`/api/entries/${e.id}/feedback`, {

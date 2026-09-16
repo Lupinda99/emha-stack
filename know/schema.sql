@@ -112,3 +112,16 @@ CREATE TABLE IF NOT EXISTS import_cache (
   candidates JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- "Siehe auch"-Verknüpfungen zwischen Einträgen (2026-09-16). Eine Richtung wird gespeichert (wer
+-- verlinkt hat), die Gegenseite ("Verlinkt von") wird in server.js beim Lesen automatisch aus
+-- derselben Zeile abgeleitet statt einer zweiten, symmetrischen Zeile -- eine Verknüpfung, ein
+-- Datensatz. Löschen eines der beiden Einträge räumt die Verknüpfung per CASCADE mit auf.
+CREATE TABLE IF NOT EXISTS entry_links (
+  entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  linked_entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (entry_id, linked_entry_id),
+  CHECK (entry_id <> linked_entry_id)
+);
+CREATE INDEX IF NOT EXISTS idx_entry_links_linked ON entry_links (linked_entry_id);

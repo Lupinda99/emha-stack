@@ -10,6 +10,7 @@ const ExcelJS = require("exceljs");
 const pdfParse = require("pdf-parse");
 const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
 const { parseSearchQuery } = require("./lib/search");
+const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 
 const app = express();
 
@@ -227,6 +228,7 @@ app.post("/api/structure", async (req, res) => {
 const MAX_QUESTION_LEN = 2000;
 const MAX_HISTORY_TURNS = 20;
 const MAX_HISTORY_CHARS = 20000;
+const LINKED_CONTEXT_LIMIT = 10;
 
 app.post("/api/assistant", async (req, res) => {
   const { question, customer } = req.body;
@@ -276,6 +278,22 @@ app.post("/api/assistant", async (req, res) => {
       );
       const seen = new Set(candidates.rows.map((r) => r.id));
       candidates = { rows: [...candidates.rows, ...recent.rows.filter((r) => !seen.has(r.id))] };
+    }
+
+    // "Siehe auch"-Verknüpfungen der bisherigen Kandidaten als Zusatzkontext -- derselbe
+    // Kundenfilter gilt auch hier, ein verlinkter Eintrag eines anderen Kunden darf nicht durchsickern.
+    if (candidates.rows.length > 0) {
+      const candidateIds = candidates.rows.map((r) => r.id);
+      const linkedVisClause = visibilityFilterClause(customer, null, 2);
+      const linked = await pool.query(
+        `SELECT DISTINCT e.id, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.last_verified_at
+         FROM entry_links l
+         JOIN entries e ON e.id = CASE WHEN l.entry_id = ANY($1::int[]) THEN l.linked_entry_id ELSE l.entry_id END
+         WHERE (l.entry_id = ANY($1::int[]) OR l.linked_entry_id = ANY($1::int[]))
+           AND ${linkedVisClause.sql}`,
+        [candidateIds, ...linkedVisClause.params]
+      );
+      candidates = { rows: dedupeAppend(candidates.rows, linked.rows, LINKED_CONTEXT_LIMIT) };
     }
 
     if (candidates.rows.length === 0) {
@@ -456,6 +474,25 @@ app.get("/api/entries", async (req, res) => {
   }
 });
 
+// Autocomplete beim Verknüpfen: leichte Titelsuche statt der vollen /api/entries-Maschinerie
+// (Operatoren/Ranking/Snippets werden hier nicht gebraucht), schließt den aktuellen Eintrag aus.
+// Muss VOR /api/entries/:id registriert sein, sonst faengt dessen :id-Platzhalter "lookup" ab.
+app.get("/api/entries/lookup", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const exclude = parseInt(req.query.exclude, 10) || 0;
+  if (!q) return res.json({ entries: [] });
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, title FROM entries WHERE id <> $1 AND title ILIKE '%' || $2 || '%' ORDER BY title LIMIT 10`,
+      [exclude, q]
+    );
+    res.json({ entries: rows });
+  } catch (err) {
+    console.error("lookup error", err);
+    res.status(500).json({ error: "Suche fehlgeschlagen" });
+  }
+});
+
 app.get("/api/entries/:id", async (req, res) => {
   try {
     const entry = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
@@ -470,10 +507,57 @@ app.get("/api/entries/:id", async (req, res) => {
        FROM entry_feedback WHERE entry_id = $1`,
       [req.params.id]
     );
-    res.json({ ...entry.rows[0], attachments: attachments.rows, feedback: feedback.rows[0] });
+    const outgoingLinks = await pool.query(
+      `SELECT e.id, e.title FROM entry_links l JOIN entries e ON e.id = l.linked_entry_id
+       WHERE l.entry_id = $1 ORDER BY e.title`,
+      [req.params.id]
+    );
+    const incomingLinks = await pool.query(
+      `SELECT e.id, e.title FROM entry_links l JOIN entries e ON e.id = l.entry_id
+       WHERE l.linked_entry_id = $1 ORDER BY e.title`,
+      [req.params.id]
+    );
+    res.json({
+      ...entry.rows[0],
+      attachments: attachments.rows,
+      feedback: feedback.rows[0],
+      links: { outgoing: outgoingLinks.rows, incoming: incomingLinks.rows },
+    });
   } catch (err) {
     console.error("get error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.post("/api/entries/:id/links", async (req, res) => {
+  const entryId = parseInt(req.params.id, 10);
+  const linkedEntryId = parseInt(req.body.linked_entry_id, 10);
+  const valid = validateLinkTarget(entryId, linkedEntryId);
+  if (valid.error) return res.status(400).json({ error: valid.error });
+  try {
+    const both = await pool.query(`SELECT id FROM entries WHERE id IN ($1, $2)`, [entryId, linkedEntryId]);
+    if (both.rows.length < 2) return res.status(404).json({ error: "Eintrag nicht gefunden" });
+    await pool.query(
+      `INSERT INTO entry_links (entry_id, linked_entry_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [entryId, linkedEntryId]
+    );
+    res.status(204).end();
+  } catch (err) {
+    console.error("link create error", err);
+    res.status(500).json({ error: "Verknüpfen fehlgeschlagen" });
+  }
+});
+
+app.delete("/api/entries/:id/links/:linkedId", async (req, res) => {
+  try {
+    await pool.query(`DELETE FROM entry_links WHERE entry_id = $1 AND linked_entry_id = $2`, [
+      req.params.id,
+      req.params.linkedId,
+    ]);
+    res.status(204).end();
+  } catch (err) {
+    console.error("link delete error", err);
+    res.status(500).json({ error: "Entfernen fehlgeschlagen" });
   }
 });
 
