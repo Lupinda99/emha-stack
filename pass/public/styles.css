@@ -170,3 +170,38 @@ label[for="opt-count"] {
   background: var(--bg);
 }
 #secret-text { resize: vertical; }
+
+/* --- Übergabe-Zettel --------------------------------------------------------
+   Auf dem Bildschirm eine Vorschau in der normalen Kartenoptik; im Druck (siehe
+   @media print unten) zwei Spalten mit gestrichelter Trennlinie zum Ausschneiden —
+   shared/tokens.css' globales @media print blendet alles mit .no-print bereits aus. */
+.handout-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+}
+.handout-sheet {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  background: var(--card);
+}
+.handout-sheet-header { font-weight: var(--fw-semibold); font-size: var(--fs-md); margin-bottom: var(--space-3); }
+.handout-sheet-row { display: flex; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1); font-size: var(--fs-sm); }
+.handout-sheet-label { color: var(--muted); }
+.handout-sheet-password {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  word-break: break-all;
+  text-align: right;
+}
+.handout-sheet-notes { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-2); }
+.handout-sheet-qr { display: flex; justify-content: center; margin-top: var(--space-3); }
+.handout-sheet-qr svg { width: 96px; height: 96px; background: #fff; padding: 4px; border-radius: 4px; }
+.handout-sheet-hint { margin-top: var(--space-3); font-size: var(--fs-xs); text-align: center; padding: 0.4rem; border-radius: var(--radius-sm); background: var(--bg); }
+
+@media print {
+  .handout-preview { grid-template-columns: repeat(2, 1fr); gap: 0; }
+  .handout-sheet { border: 1px dashed #999; border-radius: 0; break-inside: avoid; }
+}
