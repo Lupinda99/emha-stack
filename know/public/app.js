@@ -385,6 +385,8 @@ const THUMBS_DOWN_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
 const CHECKBOX_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.4rem"><rect x="3" y="3" width="18" height="18" rx="3"></rect></svg>';
+const WARN_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.4rem"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
 
 // ts_headline liefert \x01/\x02 statt HTML rund um Treffer (siehe server.js) -- erst als Text
 // escapen, dann die Marker durch echte <mark>-Tags ersetzen, statt dem Server-Snippet blind zu
@@ -553,12 +555,22 @@ async function openDetail(id) {
     )
     .join("");
   const canDelete = meState.isAdmin || (e.created_by && e.created_by === meState.user);
+  const reviewReference = e.last_verified_at || e.created_at;
+  const reviewOverdue = isReviewDue(reviewReference, e.review_interval_months);
+  const verifiedLine = e.last_verified_at
+    ? `Zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}${e.last_verified_by ? ` von ${escapeHtml(e.last_verified_by)}` : ""}`
+    : "Noch nie geprüft";
   detailContent.innerHTML = `
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
     <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(e.created_by || "")} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
     <div class="meta">${visibilityLabel(e)}</div>
+    ${
+      reviewOverdue
+        ? `<div class="review-overdue-banner">${WARN_ICON}Prüfung überfällig (Intervall: ${e.review_interval_months} Monate)</div>`
+        : ""
+    }
     <div class="meta verify-row">
-      <span>${e.last_verified_at ? `Zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "Noch nie geprüft"}</span>
+      <span>${verifiedLine}</span>
       <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
     </div>
     <div>${tags}</div>
@@ -949,6 +961,109 @@ async function openLowFeedbackPanel() {
 document.getElementById("low-feedback-btn").addEventListener("click", () => {
   closeToolsMenu();
   openLowFeedbackPanel();
+});
+
+// Triage-Liste für den Review-Zyklus: (zuletzt geprüft, sonst erstellt) + Kategorie-Intervall
+// liegt in der Vergangenheit. "Bestätigen" direkt in der Zeile, kein Umweg über den Eintrag.
+async function openReviewDuePanel() {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch("/api/entries-review-due");
+  const data = await res.json();
+  const rows = (data.items || [])
+    .map(
+      (e) => `
+      <div class="result-row">
+        <span>
+          <button type="button" class="link-btn review-due-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
+          <span class="muted"> · ${escapeHtml(e.category)} · ${e.last_verified_at ? `zuletzt geprüft ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "noch nie geprüft"}</span>
+        </span>
+        <button type="button" class="btn btn-ghost review-due-confirm" data-id="${e.id}">Bestätigen</button>
+      </div>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Prüfung fällig</h2>
+    <p class="muted">Einträge, deren Kategorie-Prüfintervall seit der letzten Prüfung (oder Erstellung) abgelaufen ist.</p>
+    ${rows || `<p class="muted">Nichts fällig — alle Einträge wurden rechtzeitig geprüft.</p>`}
+  `;
+  detailContent.querySelectorAll(".review-due-open").forEach((btn) => {
+    btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+  });
+  detailContent.querySelectorAll(".review-due-confirm").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      await fetch(`/api/entries/${btn.dataset.id}/verify`, { method: "PATCH" });
+      openReviewDuePanel();
+    });
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+document.getElementById("review-due-btn").addEventListener("click", () => {
+  closeToolsMenu();
+  openReviewDuePanel();
+});
+
+// Prüfintervalle je Kategorie -- fehlt eine Zeile serverseitig, kommt "12" als Vorgabe zurück
+// (siehe /api/review-intervals in server.js), kein separater "noch nicht konfiguriert"-Zustand hier.
+async function openReviewIntervalsPanel() {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch("/api/review-intervals");
+  const data = await res.json();
+  const rows = (data.intervals || [])
+    .map(
+      (i) => `
+      <div class="result-row">
+        <span>${escapeHtml(i.category)}</span>
+        <span class="interval-edit">
+          <input type="number" min="1" max="60" value="${i.months}" data-category="${escapeHtml(i.category)}" class="interval-input">
+          <span class="muted">Monate</span>
+          <button type="button" class="btn btn-ghost interval-save" data-category="${escapeHtml(i.category)}">Speichern</button>
+        </span>
+      </div>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Prüfintervalle</h2>
+    <p class="muted">Nach wie vielen Monaten ein Eintrag dieser Kategorie erneut geprüft werden sollte (Standard 12).</p>
+    ${rows}
+  `;
+  detailContent.querySelectorAll(".interval-save").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = detailContent.querySelector(`.interval-input[data-category="${CSS.escape(btn.dataset.category)}"]`);
+      const months = parseInt(input.value, 10);
+      const saveRes = await fetch(`/api/review-intervals/${encodeURIComponent(btn.dataset.category)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ months }),
+      });
+      if (saveRes.ok) {
+        btn.textContent = "Gespeichert";
+        setTimeout(() => (btn.textContent = "Speichern"), 1500);
+      } else {
+        const errData = await saveRes.json().catch(() => ({}));
+        alert(errData.error || "Speichern fehlgeschlagen");
+      }
+    });
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+document.getElementById("review-intervals-btn").addEventListener("click", () => {
+  closeToolsMenu();
+  openReviewIntervalsPanel();
 });
 
 // --- "Werkzeuge" overflow menu (Export/Import/Wissenslücken/Kritisches Feedback) ---

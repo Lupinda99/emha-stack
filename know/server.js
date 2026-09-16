@@ -563,11 +563,15 @@ app.get("/api/entries/:id", async (req, res) => {
        WHERE l.linked_entry_id = $1 ORDER BY e.title`,
       [req.params.id]
     );
+    const interval = await pool.query(`SELECT months FROM review_intervals WHERE category = $1`, [
+      entry.rows[0].category,
+    ]);
     res.json({
       ...entry.rows[0],
       attachments: attachments.rows,
       feedback: feedback.rows[0],
       links: { outgoing: outgoingLinks.rows, incoming: incomingLinks.rows },
+      review_interval_months: interval.rows[0]?.months ?? DEFAULT_REVIEW_MONTHS,
     });
   } catch (err) {
     console.error("get error", err);
@@ -719,14 +723,71 @@ app.get("/api/entries-low-feedback", async (req, res) => {
 app.patch("/api/entries/:id/verify", async (req, res) => {
   try {
     const result = await pool.query(
-      `UPDATE entries SET last_verified_at = now() WHERE id = $1 RETURNING id, last_verified_at`,
-      [req.params.id]
+      `UPDATE entries SET last_verified_at = now(), last_verified_by = $2
+       WHERE id = $1 RETURNING id, last_verified_at, last_verified_by`,
+      [req.params.id, currentUser(req)]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     res.json(result.rows[0]);
   } catch (err) {
     console.error("verify error", err);
     res.status(500).json({ error: "Markieren fehlgeschlagen" });
+  }
+});
+
+// Prüfintervall je Kategorie: fehlende Zeilen fallen auf 12 Monate zurück (siehe schema.sql).
+const DEFAULT_REVIEW_MONTHS = 12;
+app.get("/api/review-intervals", async (req, res) => {
+  try {
+    const { rows } = await pool.query(`SELECT category, months FROM review_intervals`);
+    const byCategory = new Map(rows.map((r) => [r.category, r.months]));
+    res.json({ intervals: CATEGORIES.map((c) => ({ category: c, months: byCategory.get(c) ?? DEFAULT_REVIEW_MONTHS })) });
+  } catch (err) {
+    console.error("review-intervals list error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.patch("/api/review-intervals/:category", async (req, res) => {
+  const category = req.params.category;
+  const months = parseInt(req.body.months, 10);
+  if (!CATEGORIES.includes(category)) return res.status(400).json({ error: "Unbekannte Kategorie" });
+  if (!Number.isInteger(months) || months < 1 || months > 60) {
+    return res.status(400).json({ error: "Monate müssen zwischen 1 und 60 liegen." });
+  }
+  try {
+    await pool.query(
+      `INSERT INTO review_intervals (category, months) VALUES ($1, $2)
+       ON CONFLICT (category) DO UPDATE SET months = excluded.months`,
+      [category, months]
+    );
+    res.json({ category, months });
+  } catch (err) {
+    console.error("review-intervals update error", err);
+    res.status(500).json({ error: "Speichern fehlgeschlagen" });
+  }
+});
+
+// Fällig, wenn (zuletzt geprüft, sonst erstellt) + Kategorie-Intervall in der Vergangenheit liegt --
+// nie geprüfte Einträge zählen ab ihrem Erstelldatum, nicht als sofort "schon lange überfällig".
+app.get("/api/entries-review-due", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT e.id, e.title, e.category, e.last_verified_at, e.last_verified_by, e.created_at,
+              COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) AS interval_months,
+              COALESCE(e.last_verified_at, e.created_at)
+                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval AS due_since
+       FROM entries e
+       LEFT JOIN review_intervals ri ON ri.category = e.category
+       WHERE COALESCE(e.last_verified_at, e.created_at)
+               + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+       ORDER BY due_since ASC
+       LIMIT 100`
+    );
+    res.json({ items: rows });
+  } catch (err) {
+    console.error("review-due error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
 

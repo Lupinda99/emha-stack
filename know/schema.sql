@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS entries (
 -- "Zuletzt geprüft" (2026-09-12) -- lets staff mark an entry as still-accurate; with no value it's
 -- simply "never verified", not a false "verified at creation time" default.
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;
+-- Wer zuletzt geprüft hat (2026-09-16, Review-Zyklus-Ausbau) -- vorher nur "wann", nicht "von wem".
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS last_verified_by TEXT;
 
 -- Mandantenfähigkeit light (2026-09-16): "visibility" ist intern/kunde/alle (siehe VISIBILITIES in
 -- server.js), "customer" ein reines Freitextfeld mit Autocomplete aus vorhandenen Werten im
@@ -150,3 +152,11 @@ CREATE TABLE IF NOT EXISTS entry_versions (
   changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_entry_versions_entry ON entry_versions (entry_id, changed_at DESC);
+
+-- Prüfintervall je Kategorie (2026-09-16), Standard 12 Monate wenn keine Zeile existiert (siehe
+-- server.js) -- absichtlich keine feste Kategorie-Liste/FK hier, CATEGORIES lebt in server.js und
+-- eine hier fehlende Kategorie fällt einfach auf 12 zurück statt einen Fehler zu werfen.
+CREATE TABLE IF NOT EXISTS review_intervals (
+  category TEXT PRIMARY KEY,
+  months INTEGER NOT NULL DEFAULT 12
+);
