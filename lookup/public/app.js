@@ -853,6 +853,49 @@ function downloadTextFile(filename, text) {
   URL.revokeObjectURL(url);
 }
 
+// PDF is rendered server-side (pdfkit) from this normalized {title, host, summaryLine, sections}
+// shape — one payload format shared by every report type, so the server needs exactly one
+// rendering code path instead of one per check.
+async function downloadPdfReport(payload) {
+  const res = await fetch("/api/report-pdf", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Fehler (${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `bericht-${(payload.host || "bericht").replace(/[^a-z0-9.-]/gi, "_")}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function wirePdfButton(btn, buildPayload) {
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    const originalText = btn.textContent;
+    btn.textContent = "Erzeuge PDF...";
+    try {
+      await downloadPdfReport(buildPayload());
+      btn.textContent = originalText;
+    } catch (err) {
+      btn.textContent = "Fehler: " + err.message;
+      setTimeout(() => {
+        btn.textContent = originalText;
+      }, 4000);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 function buildFullCheckReportText(data) {
   const issues = data.issues || [];
   const lines = [
@@ -892,6 +935,64 @@ function buildFullCheckReportText(data) {
   return lines.join("\n");
 }
 
+function buildFullCheckPdfPayload(data) {
+  const issues = data.issues || [];
+  const critical = issues.filter((i) => i.severity === "critical").length;
+  const warn = issues.filter((i) => i.severity === "warn").length;
+  const anyListed = (data.blacklist.results || []).some((r) => r.listed);
+  return {
+    title: "Gesamt-Check",
+    host: data.host,
+    generatedAt: new Date().toISOString(),
+    summaryLine: {
+      text: critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden",
+      status: critical > 0 ? "fail" : warn > 0 ? "warn" : "ok",
+    },
+    sections: [
+      {
+        heading: "DNS",
+        rows: [
+          { label: "A-Records", value: data.dns.a.join(", ") || "—" },
+          { label: "MX-Records", value: data.dns.mx.join(", ") || "—" },
+          { label: "NS-Records", value: data.dns.ns.join(", ") || "—" },
+          { label: "SPF", value: data.dns.spf ? "vorhanden" : "fehlt" },
+          { label: "DMARC", value: data.dns.dmarc ? "vorhanden" : "fehlt" },
+        ],
+      },
+      {
+        heading: "TLS-Zertifikat",
+        rows:
+          data.ssl && !data.ssl.error
+            ? [
+                { label: "Aussteller", value: data.ssl.issuer },
+                { label: "Gültig bis", value: `${new Date(data.ssl.validTo).toLocaleDateString("de-DE")} (${data.ssl.daysRemaining} Tage)` },
+                { label: "Vertrauenswürdig", value: data.ssl.authorized ? "Ja" : "Nein" },
+              ]
+            : [{ label: "Status", value: (data.ssl && data.ssl.error) || "Nicht verfügbar" }],
+      },
+      {
+        heading: "HTTP-Header",
+        rows: data.http.reachable
+          ? [
+              { label: "HSTS", value: data.http.hsts ? "Ja" : "Nein" },
+              { label: "Content-Security-Policy", value: data.http.csp ? "Ja" : "Nein" },
+            ]
+          : [{ label: "Status", value: "HTTPS nicht erreichbar" }],
+      },
+      { heading: "Offene Ports", rows: data.ports.map((p) => ({ label: `${p.port} (${p.label})`, value: p.open ? "offen" : "geschlossen" })) },
+      {
+        heading: "Whois",
+        rows: [
+          { label: "Registrar", value: data.whois.registrar || "unbekannt" },
+          { label: "Läuft ab", value: data.whois.expiryDate || "unbekannt" },
+        ],
+      },
+      { heading: "Blacklists", rows: [{ label: "Status", value: anyListed ? "Auf mindestens einer Liste gelistet" : "Sauber" }] },
+      { heading: "Probleme", issues: issues.map((i) => `[${i.severity.toUpperCase()}] ${i.text}`) },
+    ],
+  };
+}
+
 function renderFullCheckResult(el, data) {
   if (data.error) {
     el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
@@ -912,7 +1013,10 @@ function renderFullCheckResult(el, data) {
   el.innerHTML = `
     <div class="result-header-row">
       <h2>Gesamt-Check: ${escapeHtml(data.host)}</h2>
-      <button type="button" class="btn btn-ghost" id="fullcheck-export-btn">Als Text herunterladen</button>
+      <div class="result-header-actions">
+        <button type="button" class="btn btn-ghost" id="fullcheck-export-btn">Als Text herunterladen</button>
+        <button type="button" class="btn btn-ghost" id="fullcheck-pdf-btn">Als PDF herunterladen</button>
+      </div>
     </div>
     <p class="summary-line ${summaryClass}">${summaryText}</p>
     ${
@@ -981,6 +1085,7 @@ function renderFullCheckResult(el, data) {
   document.getElementById("fullcheck-export-btn").addEventListener("click", () => {
     downloadTextFile(`gesamt-check-${data.host}.txt`, buildFullCheckReportText(data));
   });
+  wirePdfButton(document.getElementById("fullcheck-pdf-btn"), () => buildFullCheckPdfPayload(data));
 }
 
 function emailStatusClass(s) {
@@ -1031,6 +1136,34 @@ function emailSection(title, s, extraRows) {
   `;
 }
 
+function buildEmailSecurityPdfPayload(data) {
+  const section = (heading, s) => ({
+    heading,
+    rows: [{ label: "Status", value: emailStatusLabel(s.status) }],
+    issues: [s.recommendation, ...(s.issues || [])].filter(Boolean),
+  });
+  const critical = [data.spf, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "fail").length;
+  const warn = [data.spf, data.dkim, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "warn").length;
+  return {
+    title: "E-Mail-Sicherheit",
+    host: data.host,
+    generatedAt: new Date().toISOString(),
+    summaryLine: {
+      text: critical > 0 ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme gefunden",
+      status: critical > 0 ? "fail" : warn > 0 ? "warn" : "ok",
+    },
+    sections: [
+      section("SPF", data.spf),
+      section("DKIM", data.dkim),
+      section("DMARC", data.dmarc),
+      section("MTA-STS", data.mtaSts),
+      section("TLS-RPT", data.tlsRpt),
+      section("BIMI", data.bimi),
+      section("MX / STARTTLS", data.mx),
+    ],
+  };
+}
+
 function renderEmailSecurityResult(el, data) {
   if (data.error) {
     el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
@@ -1044,7 +1177,10 @@ function renderEmailSecurityResult(el, data) {
   el.innerHTML = `
     <div class="result-header-row">
       <h2>E-Mail-Sicherheit: ${escapeHtml(data.host)}</h2>
-      <button type="button" class="btn btn-ghost" id="emailsec-export-btn">Als Text herunterladen</button>
+      <div class="result-header-actions">
+        <button type="button" class="btn btn-ghost" id="emailsec-export-btn">Als Text herunterladen</button>
+        <button type="button" class="btn btn-ghost" id="emailsec-pdf-btn">Als PDF herunterladen</button>
+      </div>
     </div>
     <p class="summary-line ${summaryClass}">${summaryText}</p>
 
@@ -1106,6 +1242,7 @@ function renderEmailSecurityResult(el, data) {
   document.getElementById("emailsec-export-btn").addEventListener("click", () => {
     downloadTextFile(`email-sicherheit-${data.host}.txt`, buildEmailSecurityReportText(data));
   });
+  wirePdfButton(document.getElementById("emailsec-pdf-btn"), () => buildEmailSecurityPdfPayload(data));
 }
 
 function renderMacVendorResult(el, data) {
@@ -1258,13 +1395,41 @@ function gradeClass(grade) {
   return grade === "A" || grade === "B" ? "status-ok" : grade === "C" ? "status-warn" : "status-fail";
 }
 
+function buildTlsDeepPdfPayload(data) {
+  return {
+    title: "TLS-Tiefenprüfung",
+    host: `${data.host}:${data.port}`,
+    generatedAt: new Date().toISOString(),
+    summaryLine: { text: `Bewertung: ${data.grade}`, status: data.grade === "A" || data.grade === "B" ? "ok" : data.grade === "C" ? "warn" : "fail" },
+    sections: [
+      {
+        heading: `Zertifikatskette (${data.chain.length})`,
+        rows: data.chain.flatMap((c, i) => [
+          { label: i === 0 ? "Endzertifikat" : c.selfSigned ? "Root" : "Zwischenzertifikat", value: c.subject },
+          { label: "Aussteller", value: c.issuer },
+          { label: "Gültig", value: `${new Date(c.validFrom).toLocaleDateString("de-DE")} – ${new Date(c.validTo).toLocaleDateString("de-DE")}` },
+        ]),
+      },
+      {
+        heading: "Unterstützte Protokolle",
+        rows: data.protocols.map((p) => ({ label: p.version, value: p.supported ? `unterstützt${p.cipher ? " (" + p.cipher + ")" : ""}` : "nicht unterstützt" })),
+      },
+      { heading: "OCSP-Stapling", rows: [{ label: "Status", value: data.ocspStapled ? "Aktiv" : "Nicht aktiv" }] },
+      { heading: "Probleme", issues: data.issues },
+    ],
+  };
+}
+
 function renderTlsDeepResult(el, data) {
   if (data.error) {
     el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
     return;
   }
   el.innerHTML = `
-    <h2>TLS-Tiefenprüfung: ${escapeHtml(data.host)}:${data.port}</h2>
+    <div class="result-header-row">
+      <h2>TLS-Tiefenprüfung: ${escapeHtml(data.host)}:${data.port}</h2>
+      <button type="button" class="btn btn-ghost" id="tlsdeep-pdf-btn">Als PDF herunterladen</button>
+    </div>
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${
       data.issues.length > 0
@@ -1303,6 +1468,38 @@ function renderTlsDeepResult(el, data) {
     <h3>OCSP-Stapling</h3>
     <div class="result-row"><span>Status</span><span class="${data.ocspStapled ? "status-ok" : "muted"}">${data.ocspStapled ? "Aktiv" : "Nicht aktiv"}</span></div>
   `;
+  wirePdfButton(document.getElementById("tlsdeep-pdf-btn"), () => buildTlsDeepPdfPayload(data));
+}
+
+function buildHttpCheckPdfPayload(data) {
+  const f = data.final;
+  return {
+    title: "HTTP-Sicherheit",
+    host: data.host,
+    generatedAt: new Date().toISOString(),
+    summaryLine: { text: `Bewertung: ${data.grade}`, status: data.grade === "A" || data.grade === "B" ? "ok" : data.grade === "C" ? "warn" : "fail" },
+    sections: [
+      { heading: "Weiterleitungskette", rows: data.chain.map((hop) => ({ label: hop.url, value: hop.error || `→ ${hop.statusCode}` })) },
+      {
+        heading: `Security-Header (Endpunkt: ${f.host})`,
+        rows: [
+          { label: "HTTP → HTTPS Weiterleitung", value: data.redirectsToHttps ? "Ja" : "Nein" },
+          { label: "Strict-Transport-Security (HSTS)", value: f.hsts ? "Ja" : "Nein" },
+          { label: "Content-Security-Policy", value: f.csp ? "Ja" : "Nein" },
+          { label: "X-Content-Type-Options", value: f.xContentTypeOptions ? "Ja" : "Nein" },
+          { label: "X-Frame-Options", value: f.xFrameOptions ? "Ja" : "Nein" },
+          { label: "Referrer-Policy", value: f.referrerPolicy ? "Ja" : "Nein" },
+          { label: "Permissions-Policy", value: f.permissionsPolicy ? "Ja" : "Nein" },
+          ...(f.server ? [{ label: "Server-Header", value: f.server }] : []),
+        ],
+      },
+      {
+        heading: `Cookies (${data.cookies.length})`,
+        rows: data.cookies.map((c) => ({ label: c.name, value: `Secure: ${c.secure ? "Ja" : "Nein"} · HttpOnly: ${c.httpOnly ? "Ja" : "Nein"} · SameSite: ${c.sameSite || "—"}` })),
+      },
+      { heading: "Probleme", issues: data.issues },
+    ],
+  };
 }
 
 function renderHttpCheckResult(el, data) {
@@ -1317,7 +1514,10 @@ function renderHttpCheckResult(el, data) {
       ok ? "Ja" : "Nein"
     }${extra ? " " + extra : ""}</span></div>`;
   el.innerHTML = `
-    <h2>HTTP-Sicherheit: ${escapeHtml(data.host)}</h2>
+    <div class="result-header-row">
+      <h2>HTTP-Sicherheit: ${escapeHtml(data.host)}</h2>
+      <button type="button" class="btn btn-ghost" id="httpcheck-pdf-btn">Als PDF herunterladen</button>
+    </div>
     <p class="summary-line ${gradeClass(data.grade)}">Bewertung: ${escapeHtml(data.grade)}</p>
     ${
       data.issues.length > 0
@@ -1355,6 +1555,7 @@ function renderHttpCheckResult(el, data) {
             .join("")
     }
   `;
+  wirePdfButton(document.getElementById("httpcheck-pdf-btn"), () => buildHttpCheckPdfPayload(data));
 }
 
 function renderWhoisResult(el, data) {

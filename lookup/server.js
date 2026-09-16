@@ -15,6 +15,8 @@ const httpScore = require("./lib/http-security-score");
 const { createRateLimiter } = require("./lib/rate-limit");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
+const reportPdf = require("./lib/report-pdf");
+const PDFDocument = require("pdfkit");
 
 const app = express();
 
@@ -1606,6 +1608,57 @@ app.post("/api/batch-check", async (req, res) => {
   const checks = req.body.checks || {};
   const result = await runBatchCheck(host, { ssl: !!checks.ssl, email: !!checks.email, http: !!checks.http, blacklist: !!checks.blacklist });
   res.json(result);
+});
+
+// --- Teilbarer PDF-Bericht ---
+// One shared renderer for every check's "hand this to the customer" report, instead of one PDF
+// builder per check type: the frontend already knows how to turn its own result into the generic
+// {title, host, summaryLine, sections} shape (see build*PdfPayload() in app.js), so the server side
+// only needs to know how to lay that shape out on a page. Reserves a logo box at the top — no
+// upload/branding config exists yet, so it's just visually reserved space for now.
+const REPORT_STATUS_COLORS = { ok: "#16a34a", warn: "#d97706", fail: "#dc2626", info: "#475569" };
+
+app.post("/api/report-pdf", (req, res) => {
+  const report = reportPdf.sanitizeReportPayload(req.body);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="bericht-${(report.host || "bericht").replace(/[^a-z0-9.-]/gi, "_")}.pdf"`);
+
+  const doc = new PDFDocument({ size: "A4", margin: 50 });
+  doc.pipe(res);
+
+  doc.rect(50, 40, 110, 45).strokeColor("#cbd5e1").stroke();
+  doc.fontSize(8).fillColor("#94a3b8").text("Firmenlogo", 50, 58, { width: 110, align: "center" });
+
+  doc.y = 40;
+  doc.fontSize(18).fillColor("#111827").text(report.title, { align: "right" });
+  doc.fontSize(11).fillColor("#4b5563").text(report.host, { align: "right" });
+  doc.fontSize(9).fillColor("#9ca3af").text(new Date(report.generatedAt).toLocaleString("de-DE"), { align: "right" });
+
+  doc.y = 100;
+  doc.moveTo(50, doc.y).lineTo(545, doc.y).strokeColor("#e5e7eb").stroke();
+  doc.moveDown();
+
+  if (report.summaryLine) {
+    doc.fontSize(13).fillColor(REPORT_STATUS_COLORS[report.summaryLine.status] || "#111827").text(report.summaryLine.text);
+    doc.moveDown();
+  }
+
+  for (const section of report.sections) {
+    if (section.heading) {
+      doc.fontSize(13).fillColor("#111827").text(section.heading);
+      doc.moveTo(50, doc.y + 2).lineTo(545, doc.y + 2).strokeColor("#e5e7eb").stroke();
+      doc.moveDown(0.5);
+    }
+    for (const row of section.rows) {
+      doc.fontSize(10).fillColor("#111827").text(`${row.label}: ${row.value}`);
+    }
+    for (const issue of section.issues) {
+      doc.fontSize(9).fillColor("#dc2626").text(`• ${issue}`);
+    }
+    doc.moveDown();
+  }
+
+  doc.end();
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));

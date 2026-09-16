@@ -287,7 +287,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
       start_period: 10s
       interval: 30s
       retries: 3
@@ -415,6 +415,13 @@ services:
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
       # Nur zum Lesen von doku:3000/metrics (Warteschlangentiefe fuer die Statusseite).
       DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      # Optional: E-Mail-Alarmkanal. Fehlt eine dieser Variablen in .env, bleibt der Kanaltyp in
+      # der UI schlicht ausgeblendet (lib/alerts.js) -- kein Fehler, kein Crash.
+      STATUS_SMTP_HOST: ${STATUS_SMTP_HOST:-}
+      STATUS_SMTP_PORT: ${STATUS_SMTP_PORT:-}
+      STATUS_SMTP_USER: ${STATUS_SMTP_USER:-}
+      STATUS_SMTP_PASS: ${STATUS_SMTP_PASS:-}
+      STATUS_SMTP_FROM: ${STATUS_SMTP_FROM:-}
     volumes:
       - status_data:/data
       # Disk-usage reporting (Punkt 7) without a Docker socket or a full host-root mount: statfs()
