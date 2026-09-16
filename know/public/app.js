@@ -672,6 +672,7 @@ async function openDetail(id) {
       <button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
       <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>
       <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
+      <button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>
       <button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>
       ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
     </div>
@@ -681,6 +682,7 @@ async function openDetail(id) {
   document.getElementById("detail-upload-btn").addEventListener("click", () => uploadFile(e.id));
   document.getElementById("detail-edit-btn").addEventListener("click", () => editEntry(e));
   document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
+  document.getElementById("detail-share-btn").addEventListener("click", () => openSharePanel(e));
   document.getElementById("detail-pin-btn").addEventListener("click", () => togglePin(e.id, !e.pinned));
   document.getElementById("verify-btn").addEventListener("click", async () => {
     await fetch(`/api/entries/${e.id}/verify`, { method: "PATCH" });
@@ -799,6 +801,92 @@ async function openHistory(entry) {
         alert(errData.error || "Wiederherstellen fehlgeschlagen");
       }
     });
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+
+const SHARE_STATUS_LABELS = { aktiv: "Aktiv", abgelaufen: "Abgelaufen", widerrufen: "Widerrufen" };
+
+// Freigabelinks: Verwaltung (erstellen/widerrufen) für den Ersteller -- die eigentliche, oeffentliche
+// Leseseite ist server.js' /share/:token, kein Teil dieser (SSO-geschuetzten) SPA.
+async function openSharePanel(entry) {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch(`/api/entries/${entry.id}/share`);
+  const data = await res.json();
+  const links = data.links || [];
+  const rows = links
+    .map((l) => {
+      const url = `${location.origin}/share/${l.token}`;
+      const expiry = l.expires_at ? `läuft ab am ${new Date(l.expires_at).toLocaleDateString("de-DE")}` : "kein Ablauf";
+      return `
+      <div class="share-row">
+        <div class="share-row-main">
+          <span class="tag share-status-${l.status}">${SHARE_STATUS_LABELS[l.status]}</span>
+          <span class="muted">${expiry} · ${l.view_count} Aufruf${l.view_count === 1 ? "" : "e"}${l.last_viewed_at ? `, zuletzt am ${new Date(l.last_viewed_at).toLocaleDateString("de-DE")}` : ""}</span>
+        </div>
+        ${
+          l.status === "aktiv"
+            ? `<div class="share-row-actions">
+                 <input type="text" readonly value="${escapeHtml(url)}" class="share-url-input">
+                 <button type="button" class="btn btn-ghost share-copy" data-url="${escapeHtml(url)}">Kopieren</button>
+                 <button type="button" class="btn btn-ghost share-revoke" data-id="${l.id}">Widerrufen</button>
+               </div>`
+            : ""
+        }
+      </div>`;
+    })
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Freigabelink</h2>
+    <p class="muted">Read-only-Link ohne Login, z.B. für Kunden. Läuft nach Ablauf automatisch ab oder kann jederzeit widerrufen werden.</p>
+    ${rows || '<p class="muted">Noch kein Freigabelink für diesen Eintrag.</p>'}
+    <div class="share-create-row">
+      <label for="share-expires-input">Ablauf in Tagen (leer = kein Ablauf)</label>
+      <input type="number" id="share-expires-input" min="1" max="365" value="30">
+      <button type="button" class="btn btn-primary" id="share-create-btn">Neuen Link erstellen</button>
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="share-back-btn">Zurück</button></div>
+  `;
+  document.getElementById("share-back-btn").addEventListener("click", () => openDetail(entry.id));
+  detailContent.querySelectorAll(".share-copy").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      navigator.clipboard
+        .writeText(btn.dataset.url)
+        .then(() => {
+          const original = btn.textContent;
+          btn.textContent = "Kopiert!";
+          setTimeout(() => (btn.textContent = original), 1200);
+        })
+        .catch(() => {});
+    });
+  });
+  detailContent.querySelectorAll(".share-revoke").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Diesen Freigabelink wirklich widerrufen? Er funktioniert danach nicht mehr.")) return;
+      await fetch(`/api/entries/${entry.id}/share/${btn.dataset.id}`, { method: "DELETE" });
+      openSharePanel(entry);
+    });
+  });
+  document.getElementById("share-create-btn").addEventListener("click", async () => {
+    const raw = document.getElementById("share-expires-input").value.trim();
+    const createRes = await fetch(`/api/entries/${entry.id}/share`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expires_in_days: raw === "" ? null : Number(raw) }),
+    });
+    if (createRes.ok) {
+      openSharePanel(entry);
+    } else {
+      const errData = await createRes.json().catch(() => ({}));
+      alert(errData.error || "Erstellen fehlgeschlagen");
+    }
   });
   if (!wasOpen) {
     detailPreviouslyFocused = document.activeElement;

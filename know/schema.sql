@@ -160,3 +160,19 @@ CREATE TABLE IF NOT EXISTS review_intervals (
   category TEXT PRIMARY KEY,
   months INTEGER NOT NULL DEFAULT 12
 );
+
+-- Read-only-Freigabelinks (2026-09-16): eigener öffentlicher Pfad /share/:token in server.js +
+-- eigenem Caddy-Block, KEINE Anbindung an share.emha.app/go.emha.app. token trägt die Berechtigung
+-- (kein SSO), Widerruf/Ablauf machen ihn ungültig, view_count/last_viewed_at sind der Zähler.
+CREATE TABLE IF NOT EXISTS share_links (
+  id SERIAL PRIMARY KEY,
+  entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  view_count INTEGER NOT NULL DEFAULT 0,
+  last_viewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_share_links_entry ON share_links (entry_id);

@@ -14,6 +14,11 @@ test("renderInlineMd renders an attachment image reference", () => {
   assert.equal(renderInlineMd("![Screenshot](attachment:42)"), '<img class="md-image" src="/api/attachments/42/download" alt="Screenshot" loading="lazy">');
 });
 
+test("renderInlineMd uses a custom attachmentUrlBase when given (public share page)", () => {
+  const out = renderInlineMd("![Screenshot](attachment:42)", { attachmentUrlBase: "/share/abc123/attachments" });
+  assert.equal(out, '<img class="md-image" src="/share/abc123/attachments/42/download" alt="Screenshot" loading="lazy">');
+});
+
 test("renderInlineMd escapes raw HTML in the input (no XSS passthrough)", () => {
   const out = renderInlineMd('<img src=x onerror=alert(1)>');
   assert.ok(!out.includes("<img src=x"));

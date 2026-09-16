@@ -13,6 +13,8 @@ const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 const { buildConfidencePhrase } = require("./lib/confidence");
+const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
+const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 
 const app = express();
 
@@ -904,6 +906,148 @@ app.delete("/api/attachments/:id", async (req, res) => {
   } catch (err) {
     console.error("attachment delete error", err);
     res.status(500).json({ error: "Löschen fehlgeschlagen" });
+  }
+});
+
+// --- Read-only-Freigabelinks ("an Kunden schicken, ohne SSO-Login") ---
+app.post("/api/entries/:id/share", async (req, res) => {
+  const valid = validateExpiresInDays(req.body.expires_in_days);
+  if (valid.error) return res.status(400).json({ error: valid.error });
+  try {
+    const entry = await pool.query(`SELECT id FROM entries WHERE id = $1`, [req.params.id]);
+    if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const token = generateToken();
+    const expiresAt = valid.days ? new Date(Date.now() + valid.days * 24 * 60 * 60 * 1000) : null;
+    const result = await pool.query(
+      `INSERT INTO share_links (entry_id, token, created_by, expires_at) VALUES ($1, $2, $3, $4) RETURNING *`,
+      [req.params.id, token, currentUser(req), expiresAt]
+    );
+    res.json({ ...result.rows[0], status: shareLinkStatus(result.rows[0]) });
+  } catch (err) {
+    console.error("share create error", err);
+    res.status(500).json({ error: "Freigabelink konnte nicht erstellt werden" });
+  }
+});
+
+app.get("/api/entries/:id/share", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT * FROM share_links WHERE entry_id = $1 ORDER BY created_at DESC`,
+      [req.params.id]
+    );
+    res.json({ links: rows.map((l) => ({ ...l, status: shareLinkStatus(l) })) });
+  } catch (err) {
+    console.error("share list error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.delete("/api/entries/:id/share/:linkId", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE share_links SET revoked_at = now() WHERE id = $1 AND entry_id = $2 RETURNING id`,
+      [req.params.linkId, req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("share revoke error", err);
+    res.status(500).json({ error: "Widerrufen fehlgeschlagen" });
+  }
+});
+
+// Farben/Fonts an shared/tokens.css angelehnt (siehe PDF-Export weiter unten für dieselbe Palette),
+// aber als eigenständige, minimale Seite -- kein Bezug zur SSO-geschützten SPA, keine Scripts (CSP
+// braucht hier ohnehin nichts, die Seite ist rein lesend).
+function renderSharePage({ title, bodyHtml, statusCode }) {
+  return `<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} – know.emha.app</title>
+<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<style>
+  body { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; background: var(--bg); color: var(--text); font-family: var(--font-sans, system-ui, sans-serif); line-height: var(--lh-base, 1.55); }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 1.5rem; }
+  header .brand { color: var(--muted); font-size: 0.85rem; }
+  h1 { margin: 0.3rem 0 0; }
+  .tag { display: inline-block; font-family: var(--font-mono); font-size: 0.72rem; color: var(--accent); border: 1px solid var(--accent); padding: 1px 6px; border-radius: 4px; margin: 0.2rem 0.3rem 0 0; }
+  table { border-collapse: collapse; width: 100%; margin: 0.5rem 0; }
+  th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; }
+  pre { background: color-mix(in srgb, var(--text) 5%, transparent); border: 1px solid var(--border); border-radius: 6px; padding: 0.8rem; overflow-x: auto; }
+  img { max-width: 100%; border-radius: 6px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">know.emha.app · freigegebene Anleitung</div>
+    ${statusCode ? "" : `<h1>${title}</h1>`}
+  </header>
+  ${bodyHtml}
+</body>
+</html>`;
+}
+
+app.get("/share/:token", async (req, res) => {
+  try {
+    const linkRes = await pool.query(`SELECT * FROM share_links WHERE token = $1`, [req.params.token]);
+    if (linkRes.rows.length === 0) {
+      return res.status(404).send(renderSharePage({ title: "Nicht gefunden", statusCode: 404, bodyHtml: `<p class="empty">Dieser Link existiert nicht.</p>` }));
+    }
+    const link = linkRes.rows[0];
+    const status = shareLinkStatus(link);
+    if (status !== "aktiv") {
+      const msg = status === "widerrufen" ? "Dieser Link wurde widerrufen." : "Dieser Link ist abgelaufen.";
+      return res.status(410).send(renderSharePage({ title: "Nicht mehr verfügbar", statusCode: 410, bodyHtml: `<p class="empty">${msg}</p>` }));
+    }
+    const entryRes = await pool.query(`SELECT * FROM entries WHERE id = $1`, [link.entry_id]);
+    if (entryRes.rows.length === 0) {
+      return res.status(404).send(renderSharePage({ title: "Nicht gefunden", statusCode: 404, bodyHtml: `<p class="empty">Der zugehörige Eintrag existiert nicht mehr.</p>` }));
+    }
+    const e = entryRes.rows[0];
+    pool
+      .query(`UPDATE share_links SET view_count = view_count + 1, last_viewed_at = now() WHERE id = $1`, [link.id])
+      .catch((err) => console.error("share view count update failed (non-fatal)", err));
+
+    const tpl = getTemplate(e.template);
+    const attachmentUrlBase = `/share/${req.params.token}/attachments`;
+    const tags = (e.tags || []).map((t) => `<span class="tag">${mdEscapeHtml(t)}</span>`).join("");
+    const contextHtml = e.context ? `<p><strong>${mdEscapeHtml(tpl.contextLabel)}:</strong></p>${renderMarkdown(e.context, { attachmentUrlBase })}` : "";
+    const stepsHtml = (e.solution_steps || [])
+      .map((s) => `<li>${renderMarkdown(s, { attachmentUrlBase })}</li>`)
+      .join("");
+    const bodyHtml = `
+      <h1>${mdEscapeHtml(e.title)}</h1>
+      <div>${tags}</div>
+      ${contextHtml}
+      <p><strong>${mdEscapeHtml(tpl.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong></p>
+      <ol>${stepsHtml}</ol>
+    `;
+    res.send(renderSharePage({ title: mdEscapeHtml(e.title), bodyHtml }));
+  } catch (err) {
+    console.error("share view error", err);
+    res.status(500).send(renderSharePage({ title: "Fehler", statusCode: 500, bodyHtml: `<p class="empty">Etwas ist schiefgelaufen.</p>` }));
+  }
+});
+
+app.get("/share/:token/attachments/:attachmentId", async (req, res) => {
+  try {
+    const linkRes = await pool.query(`SELECT * FROM share_links WHERE token = $1`, [req.params.token]);
+    if (linkRes.rows.length === 0 || shareLinkStatus(linkRes.rows[0]) !== "aktiv") {
+      return res.status(404).send("nicht gefunden");
+    }
+    const attRes = await pool.query(`SELECT * FROM attachments WHERE id = $1 AND entry_id = $2`, [
+      req.params.attachmentId,
+      linkRes.rows[0].entry_id,
+    ]);
+    if (attRes.rows.length === 0) return res.status(404).send("nicht gefunden");
+    const att = attRes.rows[0];
+    res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
+  } catch (err) {
+    console.error("share attachment error", err);
+    res.status(500).send("Fehler");
   }
 });
 
