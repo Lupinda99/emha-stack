@@ -14,6 +14,7 @@ const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
+const commandState = require("./command-state");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -2492,8 +2493,11 @@ app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
 // --- Agenten (Technikerseite) ----------------------------------------------------------------
 
 app.get("/api/customers/:id/agents", async (req, res) => {
+  const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
   const { rows } = await pool.query(
     `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
+            a.last_heartbeat_at, a.heartbeat_state, a.service_mode,
+            (SELECT count(*)::int FROM rmm_commands c WHERE c.agent_id = a.id AND c.status IN ('queued','delivered','running')) AS open_commands,
             a.general_device_id, a.machine_guid, a.smbios_uuid, a.serial,
             a.os, a.device_type, a.ip_address, a.mac_address,
             COALESCE(g.name, '') AS device_name,
@@ -2507,7 +2511,8 @@ app.get("/api/customers/:id/agents", async (req, res) => {
       ORDER BY (a.general_device_id IS NULL) DESC, lower(a.hostname)`,
     [req.params.id]
   );
-  res.json({ items: rows });
+  for (const r of rows) r.version_status = commandState.versionStatus(r.agent_version, matrix);
+  res.json({ items: rows, matrix });
 });
 
 // Einen meldenden Agenten einem dokumentierten Gerät zuordnen. Das ist die Handlung, die den Fall
@@ -2636,6 +2641,107 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
   });
 
   res.json({ id: device.id, name: device.name });
+});
+
+
+// --- Befehle an Agenten (Kap. 18/19, 103, 162) -----------------------------------------------
+//
+// Ein Befehl entsteht nur hier: mit SSO-Nutzer, geprüftem Recht je Typ, Parametern aus dem
+// Katalog und einem Ablauf. Der Agent holt ihn sich beim nächsten Poll.
+
+app.post("/api/agents/:id/commands", async (req, res) => {
+  const type = String(req.body?.type || "");
+  const def = commandState.COMMAND_TYPES[type];
+  if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
+  if (!requirePermission(req, res, def.permission)) return;
+  const paramError = commandState.validateParams(type, req.body?.params);
+  if (paramError) return res.status(400).json({ error: paramError });
+
+  const agent = (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id])).rows[0];
+  if (!agent) return res.status(404).json({ error: "Agent nicht gefunden" });
+  if (agent.status !== "active") return res.status(409).json({ error: `Agent ist ${agent.status}.` });
+  if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") {
+    return res.status(409).json({ error: "Dieser Agent läuft nur als geplante Aufgabe — für diesen Befehl ist der Dienst-Modus nötig." });
+  }
+  // Massenschaden-Bremse (Kap. 162): nicht mehr als 20 offene Neustarts je Kunde.
+  if (type === "REBOOT") {
+    const open = (await pool.query(
+      `SELECT count(*)::int AS n FROM rmm_commands
+        WHERE customer_id = $1 AND type = 'REBOOT' AND status IN ('queued', 'delivered', 'running')`,
+      [agent.customer_id]
+    )).rows[0].n;
+    if (open >= 20) return res.status(429).json({ error: "Zu viele offene Neustarts für diesen Kunden." });
+  }
+  const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
+  const { rows } = await pool.query(
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at)
+     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval)
+     RETURNING id, expires_at`,
+    [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req), String(def.expiresMinutes)]
+  );
+  await logAudit(pool, {
+    customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
+    action: "command-created", agentId: agent.id, deviceId: agent.general_device_id || undefined,
+    detail: `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`,
+    actor: currentUser(req),
+  });
+  res.json({ id: rows[0].id, expiresAt: rows[0].expires_at });
+});
+
+app.get("/api/agents/:id/commands", async (req, res) => {
+  const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+  const { rows } = await pool.query(
+    `SELECT id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at, exit_code, output
+       FROM rmm_commands WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    [req.params.id, limit]
+  );
+  res.json({ items: rows, types: commandState.COMMAND_TYPES });
+});
+
+app.post("/api/commands/:id/cancel", async (req, res) => {
+  if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Befehl nicht gefunden." });
+  const cur = (await pool.query(
+    `SELECT c.*, a.hostname FROM rmm_commands c JOIN rmm_agents a ON a.id = c.agent_id WHERE c.id = $1`, [req.params.id]
+  )).rows[0];
+  if (!cur) return res.status(404).json({ error: "Befehl nicht gefunden." });
+  if (!requirePermission(req, res, commandState.COMMAND_TYPES[cur.type]?.permission || "rmm.command.reboot")) return;
+  const { rows } = await pool.query(
+    `UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status = 'queued' RETURNING id`,
+    [cur.id]
+  );
+  if (rows.length === 0) return res.status(409).json({ error: "Nur wartende Befehle lassen sich abbrechen." });
+  await logAudit(pool, {
+    customerId: cur.customer_id, entityType: "rmm_commands", entityName: cur.hostname,
+    action: "command-cancelled", agentId: cur.agent_id, detail: cur.type, actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// Kompatibilitätsmatrix (Kap. 153) — eine Zeile, vom Betreiber gepflegt.
+app.get("/api/rmm/agent-versions", async (req, res) => {
+  const { rows } = await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`);
+  res.json(rows[0]);
+});
+
+app.put("/api/rmm/agent-versions", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.versions.edit")) return;
+  const v = (x) => String(x || "").trim().slice(0, 20);
+  const body = { current: v(req.body?.current_version), recommended: v(req.body?.recommended_version), minimum: v(req.body?.minimum_version) };
+  for (const [k, val] of Object.entries(body)) {
+    if (val && !/^\d+\.\d+\.\d+$/.test(val)) return res.status(400).json({ error: `Version ${k} muss wie 1.2.3 aussehen.` });
+  }
+  if (!body.minimum) return res.status(400).json({ error: "Mindestversion ist Pflicht." });
+  const { rows } = await pool.query(
+    `UPDATE rmm_agent_versions SET current_version = $1, recommended_version = $2, minimum_version = $3,
+            updated_by = $4, updated_at = now() WHERE id = 1 RETURNING *`,
+    [body.current, body.recommended, body.minimum, currentUser(req)]
+  );
+  await logAudit(pool, {
+    entityType: "rmm_agent_versions", entityName: "Matrix", action: "updated",
+    detail: `current=${body.current || "–"} recommended=${body.recommended || "–"} minimum=${body.minimum}`,
+    actor: currentUser(req),
+  });
+  res.json(rows[0]);
 });
 
 
@@ -3151,7 +3257,7 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions });
+agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState });
 
 // --- Aufbewahrung der Messwerte (Kap. 131) ---------------------------------------------------
 // Rohwerte 30 Tage. Bei 3000 Geräten im Fünf-Minuten-Takt sind das rund 26 Millionen Zeilen —

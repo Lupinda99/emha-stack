@@ -18,9 +18,11 @@
 //   4. Der Enrollment-Token ist nicht die Agent-Identität (Kap. 49). Er taugt nur dazu, ein
 //      eigenes Credential zu bekommen.
 //
-// Was hier NICHT passiert und auch nicht hingehört: Befehle entgegennehmen. Es gibt keine
-// Command-Queue. Solange das so bleibt, ist der Schaden eines gestohlenen Credentials auf
-// "darf Daten einreichen, die ein Mensch prüft" begrenzt.
+// Befehle (seit C3, 2026-09-16): Es gibt eine Warteschlange, aber der Agent holt sich Befehle nur
+// ab — der Server erreicht ihn nie aktiv. Was ein gestohlenes Credential damit kann: Befehle
+// ABHOLEN, die ein berechtigter Techniker für genau diesen Agenten angelegt hat, und Ergebnisse
+// dafür melden. Es kann keine Befehle anlegen (das ist SSO + Recht rmm.command.*), und der Katalog
+// in command-state.js enthält nichts, womit sich ein Gerät fernsteuern ließe.
 
 const nodeCrypto = require("crypto");
 
@@ -75,7 +77,7 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions }) {
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState }) {
   // Eigener Body-Parser mit eigenen Grenzen. Der globale Parser von doku ist für Formulare
   // ausgelegt; ein Inventar eines Domain Controllers mit tausend Benutzern ist um Größenordnungen
   // größer, ein Messwertpaket um Größenordnungen kleiner. Beides pauschal zu erlauben hieße,
@@ -402,6 +404,102 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions }
       });
 
       res.json({ accepted: true, uploadId: rows[0].id, suggestions: suggestionCount });
+    })
+  );
+
+  // --- Heartbeat (Kap. 9, 101, 153) -----------------------------------------------------------
+  //
+  // Klein und getrennt vom Inventar: "ich lebe, so geht es mir, welche Version bin ich". Der
+  // Server antwortet mit den Intervallen (Kap. 101: policyfähig — heute fest, später aus Policy)
+  // und dem Versionsstatus nach der Kompatibilitätsmatrix.
+  const heartbeatBody = express.json({ limit: 4 * 1024 });
+  app.post(
+    "/api/agent/v1/heartbeat",
+    heartbeatBody,
+    requireAgent(async (req, res, agent) => {
+      const b = req.body || {};
+      const version = String(b.agentVersion || "").slice(0, 40);
+      const state = ["ok", "pending_reboot", "degraded"].includes(b.state) ? b.state : "";
+      await pool.query(
+        `UPDATE rmm_agents
+            SET last_heartbeat_at = now(), last_seen_at = now(),
+                agent_version = COALESCE(NULLIF($1, ''), agent_version),
+                heartbeat_state = $2, service_mode = $3
+          WHERE id = $4`,
+        [version, state, b.serviceMode === true, agent.id]
+      );
+      const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
+      res.json({
+        ok: true,
+        versionStatus: commandState.versionStatus(version || agent.agent_version, matrix),
+        intervals: { heartbeatSeconds: 60, pollSeconds: 20, metricsSeconds: 300 },
+        quarantined: agent.status === "quarantined",
+      });
+    })
+  );
+
+  // --- Befehle abrufen (Kap. 103, 116, 128) ---------------------------------------------------
+  //
+  // Liefert queued UND delivered: nach einem Netzfehler holt der Agent denselben Befehl noch
+  // einmal — und entscheidet anhand seiner lokalen Historie, ob er ihn schon ausgeführt hat
+  // (Kap. 129). Abgelaufenes wird hier serverseitig auf expired gesetzt, bevor es je zugestellt
+  // werden könnte (Kap. 128).
+  app.get(
+    "/api/agent/v1/commands",
+    requireAgent(async (req, res, agent) => {
+      if (agent.status === "quarantined") return res.json({ commands: [] }); // Kap. 116
+      await pool.query(
+        `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+          WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at < now()`,
+        [agent.id]
+      );
+      const { rows } = await pool.query(
+        `UPDATE rmm_commands SET status = 'delivered', delivered_at = COALESCE(delivered_at, now())
+          WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
+          RETURNING id, type, params, expires_at`,
+        [agent.id]
+      );
+      res.json({ commands: rows.map((c) => ({ id: c.id, type: c.type, params: c.params, expiresAt: c.expires_at })) });
+    })
+  );
+
+  // --- Ergebnis melden (Kap. 127, 130) --------------------------------------------------------
+  const MAX_OUTPUT_BYTES = 16 * 1024;
+  app.post(
+    "/api/agent/v1/commands/:id/result",
+    metricsBody,
+    requireAgent(async (req, res, agent) => {
+      const b = req.body || {};
+      const resultId = String(b.resultId || "").slice(0, 80);
+      const next = ["running", "success", "failed"].includes(b.status) ? b.status : null;
+      if (!resultId || !next) return res.status(400).json({ error: "resultId und status sind Pflicht." });
+      if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Unbekannter Befehl." });
+      // Fremder Agent sieht 404, nicht 403 — kein Orakel, ob eine Befehls-ID existiert.
+      const cur = (await pool.query(`SELECT * FROM rmm_commands WHERE id = $1 AND agent_id = $2`, [req.params.id, agent.id])).rows[0];
+      if (!cur) return res.status(404).json({ error: "Unbekannter Befehl." });
+      // Gleiche resultId noch einmal (Wiederholung nach Timeout): nichts ändern, freundlich bestätigen.
+      if (cur.result_id && cur.result_id === resultId && cur.status === next) return res.json({ ok: true, duplicate: true });
+      if (!commandState.canTransition(cur.status, next)) {
+        return res.status(409).json({ error: `Übergang ${cur.status} → ${next} nicht erlaubt.` });
+      }
+      const output = String(b.output || "").slice(0, MAX_OUTPUT_BYTES);
+      await pool.query(
+        `UPDATE rmm_commands
+            SET status = $1, exit_code = $2, output = $3, result_id = $4,
+                finished_at = CASE WHEN $1 IN ('success', 'failed') THEN now() ELSE finished_at END
+          WHERE id = $5`,
+        [next, Number.isInteger(b.exitCode) ? b.exitCode : null, output, resultId, cur.id]
+      );
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+      if (next !== "running") {
+        await logAudit(pool, {
+          customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
+          action: `command-${next}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,
+          detail: `${cur.type} (${String(cur.id).slice(0, 8)}) exit=${Number.isInteger(b.exitCode) ? b.exitCode : "–"}`,
+          actor: "agent", result: next === "failed" ? "error" : "ok",
+        });
+      }
+      res.json({ ok: true });
     })
   );
 }
