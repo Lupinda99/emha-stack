@@ -74,8 +74,10 @@
         <div id="p-tags-suggestions" class="tag-suggestions"></div>
         <label id="p-context-label">Problem</label>
         <textarea id="p-context" rows="2"></textarea>
+        <div class="md-preview" id="p-context-preview"></div>
         <label id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
         <textarea id="p-solution" rows="5"></textarea>
+        <div class="md-preview" id="p-solution-preview"></div>
         <label>Sichtbarkeit</label>
         <select id="p-visibility">
           <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
@@ -154,6 +156,7 @@
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="/diff.js"></script>
   <script src="/review.js"></script>
+  <script src="/markdown.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

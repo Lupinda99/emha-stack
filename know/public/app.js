@@ -84,7 +84,79 @@ function getTemplateInfo(key) {
 function applyTemplateLabels(templateKey, contextLabelEl, solutionLabelEl) {
   const t = getTemplateInfo(templateKey);
   contextLabelEl.textContent = t.contextLabel;
-  solutionLabelEl.textContent = `${t.stepsLabel}, **fett**, \`code\``;
+  solutionLabelEl.textContent = `${t.stepsLabel}, **fett**, \`code\`, Tabellen, \`\`\`Codeblöcke\`\`\``;
+}
+
+// Live-Vorschau in Composer/Bearbeiten-Formular: renderMarkdown kommt aus markdown.js, das jeder
+// Detail-Ansicht ohnehin schon lädt -- dieselbe Darstellung, bevor gespeichert wird.
+function renderContextPreview(text) {
+  const t = text.trim();
+  return t ? renderMarkdown(t) : '<p class="muted">(leer)</p>';
+}
+function renderStepsPreview(text) {
+  const steps = text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (steps.length === 0) return '<p class="muted">(leer)</p>';
+  return `<ol>${steps.map((s) => `<li>${renderMarkdown(s)}</li>`).join("")}</ol>`;
+}
+function wireMarkdownPreview(textarea, previewEl, renderFn) {
+  const update = () => {
+    previewEl.innerHTML = renderFn(textarea.value);
+  };
+  textarea.addEventListener("input", update);
+  update();
+}
+wireMarkdownPreview(pContext, document.getElementById("p-context-preview"), renderContextPreview);
+wireMarkdownPreview(pSolution, document.getElementById("p-solution-preview"), renderStepsPreview);
+
+// Codeblöcke sind in jeder gerenderten Ansicht (Vorschau hier, Detailansicht) mit demselben
+// Kopieren-Button versehen -- ein einziger delegierter Listener statt Wiring pro Render-Aufruf.
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest(".md-copy-btn");
+  if (!btn) return;
+  const code = btn.parentElement.querySelector("code");
+  if (!code) return;
+  navigator.clipboard
+    .writeText(code.textContent)
+    .then(() => {
+      const original = btn.textContent;
+      btn.textContent = "Kopiert!";
+      setTimeout(() => (btn.textContent = original), 1200);
+    })
+    .catch(() => {});
+});
+
+// Bild aus der Zwischenablage direkt als Anhang hochladen und als Markdown-Bildreferenz einfügen --
+// nur im Bearbeiten-Formular, wo der Eintrag (und damit eine entry_id für den Anhang) schon
+// existiert; der Composer legt den Eintrag erst beim Speichern an, siehe Zusammenfassung.
+function wireImagePaste(textarea, entryId, onInserted) {
+  textarea.addEventListener("paste", async (ev) => {
+    const items = Array.from(ev.clipboardData?.items || []);
+    const imageItem = items.find((it) => it.type.startsWith("image/"));
+    if (!imageItem) return;
+    ev.preventDefault();
+    const file = imageItem.getAsFile();
+    if (!file) return;
+    const ext = (file.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
+    const fd = new FormData();
+    fd.append("file", file, `eingefuegt-${Date.now()}.${ext}`);
+    const res = await fetch(`/api/entries/${entryId}/attachments`, { method: "POST", body: fd });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.error || "Bild-Upload fehlgeschlagen.");
+      return;
+    }
+    const att = await res.json();
+    const placeholder = `![${att.original_name}](attachment:${att.id})`;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    textarea.value = textarea.value.slice(0, start) + placeholder + textarea.value.slice(end);
+    textarea.selectionStart = textarea.selectionEnd = start + placeholder.length;
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    if (onInserted) onInserted();
+  });
 }
 
 let knownCustomers = [];
@@ -367,13 +439,6 @@ async function loadMoreResults() {
   await runSearch(false);
 }
 
-// Minimal, safe **bold** renderer: escapes HTML first, then re-introduces <strong> for **..**.
-function renderInline(str) {
-  const escaped = escapeHtml(str ?? "");
-  return escaped
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`(.+?)`/g, "<code>$1</code>");
-}
 
 const PIN_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.25rem"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
@@ -543,7 +608,7 @@ async function openDetail(id) {
   const e = await res.json();
   const tInfo = getTemplateInfo(e.template);
   const isChecklist = tInfo.stepsStyle === "checklist";
-  const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderInline(s)}</li>`).join("");
+  const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderMarkdown(s)}</li>`).join("");
   const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
   const attachments = (e.attachments || [])
     .map(
@@ -574,7 +639,7 @@ async function openDetail(id) {
       <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
     </div>
     <div>${tags}</div>
-    ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong> ${renderInline(e.context)}</p>` : ""}
+    ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong></p>${renderMarkdown(e.context)}` : ""}
     <p><strong>${escapeHtml(tInfo.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong></p>
     <ol class="${isChecklist ? "checklist" : ""}">${steps}</ol>
     <div class="attachment-list">${attachments}</div>
@@ -767,8 +832,11 @@ function editEntry(e) {
     <div id="edit-tags-suggestions" class="tag-suggestions"></div>
     <label id="edit-context-label">Problem</label>
     <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
+    <div class="md-preview" id="edit-context-preview"></div>
     <label id="edit-solution-label">Lösung</label>
     <textarea id="edit-solution" rows="6">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
+    <div class="md-preview" id="edit-solution-preview"></div>
+    <p class="muted">Bild aus der Zwischenablage einfügen (Strg+V) fügt es direkt als Anhang ein.</p>
     <label>Sichtbarkeit</label>
     <select id="edit-visibility">
       <option value="intern" ${e.visibility === "intern" ? "selected" : ""}>Intern (allgemein, kein Kundenbezug)</option>
@@ -792,6 +860,12 @@ function editEntry(e) {
     applyTemplateLabels(ev.target.value, document.getElementById("edit-context-label"), document.getElementById("edit-solution-label"))
   );
   renderTagSuggestions(document.getElementById("edit-tags-suggestions"), document.getElementById("edit-tags"));
+  const editContextEl = document.getElementById("edit-context");
+  const editSolutionEl = document.getElementById("edit-solution");
+  wireMarkdownPreview(editContextEl, document.getElementById("edit-context-preview"), renderContextPreview);
+  wireMarkdownPreview(editSolutionEl, document.getElementById("edit-solution-preview"), renderStepsPreview);
+  wireImagePaste(editContextEl, e.id);
+  wireImagePaste(editSolutionEl, e.id);
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-save-btn").addEventListener("click", async () => {
     const payload = {
