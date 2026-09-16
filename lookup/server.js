@@ -13,6 +13,7 @@ const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
 const { createRateLimiter } = require("./lib/rate-limit");
+const historyDiff = require("./lib/history-diff");
 
 const app = express();
 
@@ -516,7 +517,9 @@ app.post("/api/ssl", async (req, res) => {
   }
   // SNI must carry a name, never an IP literal — omitted when the user typed an address.
   const result = await checkSslAsync(ip, net.isIP(host) ? undefined : host, port, 5000);
-  res.status(result.error ? 502 : 200).json({ host, port, ...result });
+  const responseBody = { host, port, ...result };
+  logHistory("ssl", host, currentUser(req), { port }, responseBody);
+  res.status(result.error ? 502 : 200).json(responseBody);
 });
 
 // --- TLS-Tiefenprüfung ---
@@ -687,7 +690,7 @@ app.post("/api/tls-deep", async (req, res) => {
   }
   if (!ocspStapled) issues.push("Kein OCSP-Stapling aktiv (optional — inzwischen bei vielen großen Anbietern ohnehin abgeschaltet).");
 
-  res.json({
+  const responseBody = {
     host,
     port,
     grade,
@@ -697,7 +700,9 @@ app.post("/api/tls-deep", async (req, res) => {
     protocols: protocolResults,
     ocspStapled,
     issues,
-  });
+  };
+  logHistory("tlsdeep", host, currentUser(req), { port }, responseBody);
+  res.json(responseBody);
 });
 
 // --- HTTP security check ---
@@ -861,7 +866,9 @@ app.post("/api/http-check", async (req, res) => {
     cookies.filter((c) => !c.httpOnly).forEach((c) => issues.push(`Cookie „${c.name}“ hat kein HttpOnly-Flag (per JavaScript auslesbar — nur relevant, falls es sich um ein Session-/Auth-Cookie handelt).`));
   }
 
-  res.json({ host, grade, chain: chain.hops, redirectsToHttps: chain.redirectsToHttps, final: chain.final, cookies, issues });
+  const responseBody = { host, grade, chain: chain.hops, redirectsToHttps: chain.redirectsToHttps, final: chain.final, cookies, issues };
+  logHistory("httpcheck", host, currentUser(req), {}, responseBody);
+  res.json(responseBody);
 });
 
 // --- E-Mail-Sicherheits-Check ---
@@ -1020,7 +1027,9 @@ app.post("/api/email-security", async (req, res) => {
   }
   const mx = { records: mxList, starttls, status: mxStatus, recommendation: mxRecommendation, issues: [] };
 
-  res.json({ host, spf, dkim, dmarc, mtaSts, tlsRpt, bimi, mx });
+  const responseBody = { host, spf, dkim, dmarc, mtaSts, tlsRpt, bimi, mx };
+  logHistory("emailsec", host, currentUser(req), { selector: customSelector || null }, responseBody);
+  res.json(responseBody);
 });
 
 // --- Whois ---
@@ -1072,7 +1081,9 @@ app.post("/api/whois", async (req, res) => {
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   try {
     const raw = await checkWhoisAsync(host);
-    res.json({ host, raw: raw.slice(0, 8000) });
+    const responseBody = { host, raw: raw.slice(0, 8000) };
+    logHistory("whois", host, currentUser(req), {}, responseBody);
+    res.json(responseBody);
   } catch (err) {
     res.status(502).json({ error: err.message || "Whois-Abfrage fehlgeschlagen" });
   }
@@ -1118,7 +1129,9 @@ app.post("/api/blacklist", async (req, res) => {
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   try {
     const { ip, results } = await checkBlacklistsAsync(host);
-    res.json({ host, ip, results });
+    const responseBody = { host, ip, results };
+    logHistory("blacklist", host, currentUser(req), {}, responseBody);
+    res.json(responseBody);
   } catch (err) {
     res.status(502).json({ error: err.message || "Blacklist-Prüfung fehlgeschlagen (Host nicht auflösbar?)" });
   }
@@ -1219,7 +1232,9 @@ app.post("/api/fullcheck", async (req, res) => {
     if (handleTargetError(err, res)) return;
     throw err;
   }
-  res.json(await runFullCheck(host, ip));
+  const responseBody = await runFullCheck(host, ip);
+  logHistory("full", host, currentUser(req), {}, responseBody);
+  res.json(responseBody);
 });
 
 // --- SSL-Watchlist ---
@@ -1351,6 +1366,114 @@ app.post("/api/watchlist/:id/digest", async (req, res) => {
   list[idx] = await refreshDigestEntry(list[idx]);
   saveWatchlist(list);
   res.json(list[idx]);
+});
+
+// --- Verlauf ---
+// Every domain-security check (not the quick network utilities like port/subnet/MAC) is logged
+// here: who ran it, when, a short ampel summary, and the full result for later comparison. Same
+// flat-JSON-on-the-volume pattern as the watchlist — capped at the newest 500 entries so it can't
+// grow unbounded without needing a real retention job.
+const HISTORY_FILE = path.join(DATA_DIR, "history.json");
+if (!fs.existsSync(HISTORY_FILE)) fs.writeFileSync(HISTORY_FILE, "[]");
+const HISTORY_MAX_ENTRIES = 500;
+
+function readHistory() {
+  try {
+    return JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+function saveHistory(list) {
+  const tmp = HISTORY_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(list));
+  fs.renameSync(tmp, HISTORY_FILE);
+}
+function appendHistory(entry) {
+  const list = readHistory();
+  list.unshift(entry);
+  if (list.length > HISTORY_MAX_ENTRIES) list.length = HISTORY_MAX_ENTRIES;
+  saveHistory(list);
+}
+
+const HISTORY_TYPE_LABELS = {
+  full: "Gesamt-Check",
+  emailsec: "E-Mail-Sicherheit",
+  tlsdeep: "TLS-Tiefenprüfung",
+  httpcheck: "HTTP-Sicherheit",
+  ssl: "SSL-Zertifikat",
+  whois: "Whois",
+  blacklist: "Blacklist",
+};
+
+function logHistory(type, host, user, params, data) {
+  let status = "info";
+  let summary = "";
+  try {
+    if (type === "full") {
+      const critical = (data.issues || []).filter((i) => i.severity === "critical").length;
+      const warn = (data.issues || []).filter((i) => i.severity === "warn").length;
+      status = critical > 0 ? "fail" : warn > 0 ? "warn" : "ok";
+      summary = critical > 0 ? `${critical} kritisch, ${warn} Warnung(en)` : warn > 0 ? `${warn} Warnung(en)` : "Keine Probleme";
+    } else if (type === "emailsec") {
+      const statuses = [data.spf.status, data.dmarc.status, data.mtaSts.status, data.tlsRpt.status, data.bimi.status, data.mx.status];
+      status = statuses.includes("fail") ? "fail" : statuses.includes("warn") ? "warn" : "ok";
+      summary = `SPF ${data.spf.status}, DMARC ${data.dmarc.status}`;
+    } else if (type === "tlsdeep") {
+      status = data.grade === "A" || data.grade === "B" ? "ok" : data.grade === "C" ? "warn" : "fail";
+      summary = `Bewertung ${data.grade}`;
+    } else if (type === "httpcheck") {
+      status = data.grade === "A" || data.grade === "B" ? "ok" : data.grade === "C" ? "warn" : "fail";
+      summary = `Bewertung ${data.grade}`;
+    } else if (type === "ssl") {
+      if (data.error) {
+        status = "fail";
+        summary = data.error;
+      } else {
+        status = data.daysRemaining <= 14 ? "fail" : data.daysRemaining <= 30 ? "warn" : "ok";
+        summary = `${data.daysRemaining} Tage gültig`;
+      }
+    } else if (type === "whois") {
+      status = "info";
+      summary = "Whois abgefragt";
+    } else if (type === "blacklist") {
+      const listed = (data.results || []).some((r) => r.listed);
+      status = listed ? "fail" : "ok";
+      summary = listed ? "Gelistet" : "Sauber";
+    }
+  } catch {
+    // Summarizing is best-effort cosmetics for the history list — never let it block logging or
+    // (worse) the actual API response the user is waiting on.
+  }
+  appendHistory({ id: nodeCrypto.randomUUID(), type, host, params: params || {}, user, timestamp: new Date().toISOString(), status, summary, result: data });
+}
+
+app.get("/api/history", (req, res) => {
+  const host = req.query.host ? normalizeHost(String(req.query.host)) : null;
+  const type = req.query.type || null;
+  const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
+  let list = readHistory();
+  if (host) list = list.filter((e) => e.host === host);
+  if (type) list = list.filter((e) => e.type === type);
+  res.json({
+    entries: list.slice(0, limit).map((e) => ({ id: e.id, type: e.type, typeLabel: HISTORY_TYPE_LABELS[e.type] || e.type, host: e.host, params: e.params, user: e.user, timestamp: e.timestamp, status: e.status, summary: e.summary })),
+  });
+});
+
+app.get("/api/history/:id", (req, res) => {
+  const entry = readHistory().find((e) => e.id === req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  res.json(entry);
+});
+
+app.post("/api/history/compare", (req, res) => {
+  const list = readHistory();
+  const a = list.find((e) => e.id === req.body.idA);
+  const b = list.find((e) => e.id === req.body.idB);
+  if (!a || !b) return res.status(404).json({ error: "Eintrag nicht gefunden" });
+  const diff = historyDiff.diffResults(a.result, b.result);
+  const meta = (e) => ({ id: e.id, type: e.type, typeLabel: HISTORY_TYPE_LABELS[e.type] || e.type, host: e.host, timestamp: e.timestamp, summary: e.summary });
+  res.json({ a: meta(a), b: meta(b), diff });
 });
 
 // --- Batch-Modus ---
