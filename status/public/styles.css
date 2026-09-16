@@ -1,21 +1,40 @@
-main {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-8);
+/* status.emha.app — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Überschriften, .dot, .status-ok/-warn/-fail und die Karten
+   kommen aus shared/tokens.css.
+   Siehe https://auth.emha.app/shared/design.html
+
+   Der Zustandspunkt war hier vorher eigenes Grün (#16a34a) — eine dritte
+   Variante neben doku und lookup. Jetzt derselbe --ok-Ton wie überall, und die
+   Aussage steht wie bisher zusätzlich als Wort daneben ("Betriebsbereit" /
+   "Nicht erreichbar"): der Punkt allein wäre für farbfehlsichtige Nutzer keine
+   Information. */
+
+:root { --page-max: var(--w-page); }
+
+.status-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
 }
-.status-header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--space-4); }
-.status-header h1 { margin: 0; font-size: 1.4rem; }
-main h2 { margin: 0 0 0.3rem; font-size: 1.1rem; }
+.status-header h1 { margin: 0; }
+
+/* Ein echtes <ul>, damit ein Screenreader "N Einträge" ansagt — die
+   Listenpunkte werden nur optisch entfernt. */
 .status-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: var(--space-3);
-  /* Now a real <ul> for screen-reader list semantics ("N Einträge") — list-style/margin/padding
-     reset since it must keep reading visually as the same tile grid, not a bulleted list. */
   list-style: none;
   margin: 0;
   padding: 0;
 }
+@media (max-width: 640px) {
+  .status-grid { grid-template-columns: 1fr; }
+}
+
 .status-tile {
   display: flex;
   align-items: center;
@@ -24,37 +43,35 @@ main h2 { margin: 0 0 0.3rem; font-size: 1.1rem; }
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
+  box-shadow: var(--shadow-sm);
   flex-wrap: wrap;
 }
 .status-loading-item { grid-column: 1 / -1; }
-.status-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-.status-up .status-dot { background: #16a34a; }
-.status-down .status-dot { background: var(--danger); }
-.status-name { font-weight: 600; }
-/* The text state is the actual WCAG 1.4.1 fix (color is never the only signal); still colored to
-   match the dot for sighted users, but "Betriebsbereit"/"Nicht erreichbar" reads fine in grayscale
-   or to a screen reader with no color at all. */
-.status-state { font-size: 0.8rem; font-weight: 600; }
-.status-up .status-state { color: #16a34a; }
+
+.status-name { font-weight: var(--fw-semibold); }
+.status-state { font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.status-up .status-state { color: var(--ok); }
 .status-down .status-state { color: var(--danger); }
-.status-detail { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); margin-left: auto; }
+.status-detail {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-left: auto;
+}
 .status-down .status-detail { color: var(--danger); }
 
-@media (max-width: 640px) {
-  .status-grid { grid-template-columns: 1fr; }
-}
-
+/* --- Verfügbarkeit über die Zeit ------------------------------------------ */
 .uptime-row {
   display: flex;
   justify-content: space-between;
-  font-size: 0.9rem;
-  padding: 0.5rem 0;
+  gap: var(--space-3);
+  font-size: var(--fs-sm);
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .uptime-row:first-of-type { border-top: none; }
-.status-ok { color: #16a34a; }
-.status-warn { color: #b8860b; }
-.status-fail { color: var(--danger); }
-.incident-list { padding: 0 0 0.5rem 1rem; }
-.incident-row { font-size: 0.78rem; }
+
+.incident-list { padding: 0 0 var(--space-2) var(--space-4); }
+.incident-row { font-size: var(--fs-xs); }

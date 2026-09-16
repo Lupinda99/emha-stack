@@ -5,25 +5,40 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <style>
-  body {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-  }
-  main {
-    width: 100%;
-    max-width: 960px;
-    padding: var(--space-8) var(--space-5) var(--space-5);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-  }
-  .lede { text-align: center; margin-bottom: var(--space-7); }
-  .lede h1 { font-size: 2rem; margin: 0 0 0.3rem; letter-spacing: -0.01em; }
+  /* emha.app Startseite — nur was es ausschließlich hier gibt.
+     Kopfleiste, Kontomenü, Karten, Felder, .chip und die Schaltflächen kommen
+     aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
+
+  :root { --page-max: var(--w-page); }
+
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  main { display: flex; flex-direction: column; align-items: center; }
+
+  /* Der Einstieg. Eine Zeile, die sagt wo man ist, und darunter sofort das
+     Feld, mit dem man weiterkommt — kein Begrüßungsabsatz, den man beim
+     zweihundertsten Mal überliest. */
+  .lede { text-align: center; margin-bottom: var(--space-6); }
+  .lede h1 { font-size: var(--fs-2xl); margin: 0 0 var(--space-1); }
   .lede p { color: var(--muted); margin: 0; }
+
+  .dashboard-controls { width: 100%; max-width: 420px; margin: 0 auto var(--space-5); }
+  #module-search { width: 100%; min-height: 44px; }
+
+  #recent-section { width: 100%; margin-bottom: var(--space-5); }
+  .recent-list { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  .recent-list .chip { padding: 0.45rem 0.8rem; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+  .recent-list .chip svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
+
+  /* --- Das Patchfeld -------------------------------------------------------
+     Die Kachelwand ist die eine Stelle, an der die Metapher wörtlich werden
+     darf: jedes Werkzeug ist ein Port, nummeriert wie auf einem echten
+     Patchfeld. Die Nummer ist keine Rangfolge und kein Schritt in einer
+     Abfolge — sie ist eine Platzangabe, so wie man am Schrank "auf 07" sagt.
+     Deshalb steht sie klein und monospaced in der Ecke und nicht groß
+     daneben. */
   .module-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -31,77 +46,45 @@
     width: 100%;
   }
   .module {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: var(--space-4);
-    text-decoration: none;
-    color: var(--text);
     position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    box-shadow: 0 1px 3px rgba(23, 27, 32, 0.05);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-4);
+    text-decoration: none;
+    color: var(--text);
+    transition: border-color var(--dur-1) var(--ease-out),
+                box-shadow var(--dur-1) var(--ease-out),
+                transform var(--dur-1) var(--ease-out);
   }
-  .module:hover { border-color: var(--accent-solid); box-shadow: 0 4px 10px rgba(23, 27, 32, 0.08); transform: translateY(-1px); }
-  :root[data-theme="dark"] .module { box-shadow: none; }
-  :root[data-theme="dark"] .module:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
-  .module .icon {
-    width: 26px;
-    height: 26px;
-    color: var(--accent);
-    margin-bottom: var(--space-1);
+  .module:hover {
+    border-color: var(--accent-solid);
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
   }
+  .module .icon { width: 26px; height: 26px; color: var(--accent); margin-bottom: var(--space-1); }
   .module .port {
     position: absolute;
     top: var(--space-3);
     right: var(--space-3);
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-size: var(--fs-2xs);
+    font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
-  .module .name { font-weight: 600; }
-  .module .desc { color: var(--muted); font-size: 0.85rem; }
+  .module .name { font-weight: var(--fw-semibold); }
+  .module .desc { color: var(--muted); font-size: var(--fs-sm); }
+
   .module.placeholder { border-style: dashed; color: var(--muted); box-shadow: none; }
   .module.placeholder .icon { color: var(--muted); }
   .module.placeholder:hover { border-color: var(--border); box-shadow: none; transform: none; }
-  footer { margin-top: var(--space-7); color: var(--muted); font-size: 0.8rem; }
-  footer a { color: var(--muted); }
 
-  .dashboard-controls { width: 100%; max-width: 420px; margin: 0 auto var(--space-5); }
-  #module-search {
-    width: 100%;
-    box-sizing: border-box;
-    font-family: inherit;
-    font-size: 0.95rem;
-    padding: 0.65rem 0.9rem;
-    min-height: 44px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--text);
-  }
-  #recent-section { width: 100%; max-width: 960px; margin-bottom: var(--space-5); }
-  .recent-heading { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 var(--space-2); }
-  .recent-list { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-  .recent-chip {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.5rem 0.8rem;
-    min-height: 44px;
-    box-sizing: border-box;
-    border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--card);
-    color: var(--text);
-    text-decoration: none;
-    font-size: 0.85rem;
-    font-weight: 600;
-  }
-  .recent-chip:hover { border-color: var(--accent-solid); }
-  .recent-chip svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
+  footer { margin-top: var(--space-7); color: var(--muted); font-size: var(--fs-xs); }
+  footer a { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -139,7 +122,7 @@
     <p id="module-search-status" class="sr-only" role="status" aria-live="polite"></p>
 
     <section id="recent-section" class="hidden">
-      <h2 class="recent-heading">Zuletzt verwendet</h2>
+      <h2 class="section-label">Zuletzt verwendet</h2>
       <div id="recent-list" class="recent-list"></div>
     </section>
 
@@ -228,7 +211,6 @@
        data-name="{{html (placeholder "http.request.header.X-Authentik-Name")}}"
        data-email="{{html (placeholder "http.request.header.X-Authentik-Email")}}"
        data-groups="{{html (placeholder "http.request.header.X-Authentik-Groups")}}"></div>
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>

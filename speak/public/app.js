@@ -29,7 +29,7 @@ let lastGenerated = null; // { text, engine, voice, speed, volume, bitDepth } �
 // user-triggered retry).
 function renderLoadingSkeleton() {
   view.innerHTML = `
-    <div class="speak-card">
+    <div class="card">
       <h1>Telefonansagen</h1>
       <p class="muted">Text eingeben, Ansage erzeugen. Zielformat ist fest auf <strong>WAV · Mono · 8&nbsp;kHz · 16-bit PCM</strong> eingestellt (per ffmpeg erzwungen, per ffprobe verifiziert) — passend für gängige TK-Anlagen.</p>
       <div class="loading-state" role="status" aria-busy="true">
@@ -43,7 +43,7 @@ function renderLoadingSkeleton() {
 function renderLoadError(err) {
   console.error("speak: initial load failed", err);
   view.innerHTML = `
-    <div class="speak-card">
+    <div class="card">
       <h1>Telefonansagen</h1>
       <p class="field-error" role="alert">Laden fehlgeschlagen. ${escapeHtml(err && err.message ? err.message : "Unbekannter Fehler.")}</p>
       <button type="button" class="btn btn-primary" id="retry-load-btn">Erneut versuchen</button>
@@ -155,7 +155,7 @@ function engineHintHtml() {
 
 function render() {
   view.innerHTML = `
-    <div class="speak-card">
+    <div class="card">
       <h1>Telefonansagen</h1>
       <p class="muted">Text eingeben, Ansage erzeugen. Zielformat ist fest auf <strong>WAV · Mono · 8&nbsp;kHz · 16-bit PCM</strong> eingestellt (per ffmpeg erzwungen, per ffprobe verifiziert) — passend für gängige TK-Anlagen.</p>
 
@@ -257,7 +257,7 @@ function render() {
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       resultEl.innerHTML = `
-        <p class="format-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.3rem"><polyline points="20 6 9 17 4 12"></polyline></svg>WAV · Mono · 8&nbsp;kHz · ${bitDepth}-bit PCM (verifiziert)</p>
+        <p class="format-badge"><span class="badge badge-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>WAV &middot; Mono &middot; 8&nbsp;kHz &middot; ${bitDepth}-bit PCM (verifiziert)</span></p>
         <audio controls src="${url}" style="width:100%; margin-top:var(--space-2);"></audio>
         <div style="display:flex; gap:var(--space-2); margin-top:var(--space-3); flex-wrap:wrap;">
           <a class="btn btn-ghost" id="dl-link">Herunterladen</a>

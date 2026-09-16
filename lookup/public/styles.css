@@ -1,151 +1,119 @@
-main {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-4) var(--space-8);
-}
+/* lookup.emha.app — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Karte, Reiter, Felder, .btn-icon, .status-ok/-warn/-fail,
+   .muted und .field-error kommen aus shared/tokens.css.
+   Siehe https://auth.emha.app/shared/design.html */
 
-.lookup-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-6);
-}
-.lookup-card h1 { margin: 0 0 var(--space-4); font-size: 1.3rem; }
-.muted { color: var(--muted); font-size: 0.9rem; }
+:root { --page-max: var(--w-tool); }
 
-.tabs { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); flex-wrap: wrap; align-items: center; }
-.tab-btn {
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.5rem 0.9rem;
-  min-height: 44px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-}
-.tab-btn.active { border-color: var(--accent-solid); color: var(--text); background: var(--bg); }
-/* Fachliche Gruppierung (lookup's 12 Diagnosearten): each label forces a flex-wrap break before it
-   so every group starts its own row, without needing to restructure the flat button list itself —
-   the buttons stay direct siblings in one role="tablist" for correct arrow-key navigation. */
-.tab-group-label {
-  width: 100%;
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  margin: 0.5rem 0 -0.1rem;
-}
-.tab-group-label:first-child { margin-top: 0; }
+/* Die Reiterleiste steht hier in der Pillen-Bauform (.tabs.is-pills im Markup):
+   zwölf Diagnosearten in vier Fachgruppen stehen in mehreren Zeilen, und ein
+   Unterstrich wäre dort sinnlos — die Linie läge nur unter der letzten Zeile.
+   Die Gruppenbeschriftung .tab-group-label kommt ebenfalls aus tokens.css; sie
+   erzwingt den Zeilenumbruch, ohne die flache Knopfliste aufzubrechen, die für
+   die Pfeiltastenbedienung eine einzige role="tablist" bleiben muss. */
 
-#lookup-form label { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.8rem 0 0.3rem; }
-#lookup-form input, #lookup-form select, #watchlist-add-form input {
-  width: 100%;
-  font-family: inherit;
-  font-size: 0.95rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+#lookup-form label {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  margin: var(--space-3) 0 5px;
 }
+#lookup-form input,
+#lookup-form select,
+#watchlist-add-form input { width: 100%; }
 #lookup-form .btn { margin-top: var(--space-4); }
 
+/* --- Ergebnis ------------------------------------------------------------- */
 #lookup-result { margin-top: var(--space-5); }
-#lookup-result h2 { font-size: 1rem; margin: 0 0 var(--space-3); }
-#lookup-result h3 { font-size: 0.88rem; margin: var(--space-5) 0 var(--space-1); padding-top: var(--space-4); border-top: 1px solid var(--border); }
-#lookup-result h3:first-of-type { padding-top: 0; border-top: none; }
-.result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#lookup-result h3 {
+  margin: var(--space-5) 0 var(--space-1);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+#lookup-result h3:first-of-type { padding-top: 0; border-top: none; margin-top: 0; }
+
+.result-header-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.result-header-row h2 { margin: 0; }
+
+/* Rohwerte in Mono: das sind Dinge, die man abtippt, vergleicht oder am Telefon
+   durchgibt. */
+.result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .result-list li {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: var(--fs-sm);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 0.4rem 0.6rem;
+  word-break: break-word;
 }
+
 .result-row {
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
-  font-size: 0.9rem;
-  padding: 0.4rem 0;
+  font-size: var(--fs-sm);
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--border);
 }
 .result-row:first-of-type { border-top: none; }
 .result-row > span:first-child { color: var(--muted); }
-.status-ok { color: #2f8f5b; font-weight: 600; }
-.status-fail { color: var(--danger); font-weight: 600; }
-.status-warn { color: #b8860b; font-weight: 600; }
 
+.status-info { color: var(--muted); }
+
+.summary-line { font-size: var(--fs-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-3); }
+.issue-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.issue-list li {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  padding: 0.4rem 0.6rem;
+}
+
+/* --- Portscan -------------------------------------------------------------
+   Dieselbe Portsprache wie die Schrankansicht in doku: kleines, monospaced,
+   umrandetes Kästchen. Offen/riskant/geschlossen tragen neben der Farbe auch
+   den Text im Kästchen selbst, sind also ohne Farbwahrnehmung lesbar. */
+.port-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.port-chip {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  padding: 0.3rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+}
+.port-chip.port-open-risky { border-color: var(--danger); color: var(--danger); }
+.port-chip.port-open-normal { border-color: var(--ok); color: var(--ok); }
+.port-chip.port-closed { color: var(--muted); }
+.port-chip .muted { font-family: inherit; }
+
+/* Zuletzt geprüfte Hosts — eine Schnellwahl, kein Reiter. */
+.recent-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--space-1); }
+.recent-chips .chip { font-family: var(--font-mono); }
+
+/* --- Watchlist ------------------------------------------------------------ */
 .wl-row {
   display: grid;
   grid-template-columns: 1fr auto auto auto;
   align-items: center;
   gap: var(--space-3);
 }
-.wl-digest-row { margin: 0.3rem 0 0.8rem; }
-.result-header-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.result-header-row h2 { margin: 0; }
-.wl-digest-btn { font-size: 0.78rem; padding: 0.3rem 0.6rem; min-height: 44px; }
-.wl-digest-content { margin-top: 0.5rem; }
-.btn-icon {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  width: 32px;
-  height: 32px;
-  cursor: pointer;
-  font-size: 1rem;
-}
-.btn-icon:hover { color: var(--accent); border-color: var(--accent-solid); }
-.status-info { color: var(--muted); }
-.field-error { color: var(--danger); font-size: 0.9rem; }
-
-.summary-line { font-size: 1rem; font-weight: 600; margin: 0 0 var(--space-3); }
-.issue-list { list-style: none; margin: 0 0 var(--space-4); padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.issue-list li {
-  font-size: 0.85rem;
-  font-weight: 500;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0.4rem 0.6rem;
-}
-
-.port-grid { display: flex; flex-wrap: wrap; gap: 6px; }
-.port-chip {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  padding: 0.3rem 0.6rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-}
-.port-chip.port-open-risky { border-color: var(--danger); color: var(--danger); }
-.port-chip.port-open-normal { border-color: #2f8f5b; color: #2f8f5b; }
-.port-chip.port-closed { color: var(--muted); }
-.port-chip .muted { font-family: inherit; }
-
-.recent-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 0.4rem; }
-.chip {
-  cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  padding: 0.25rem 0.6rem;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-}
-.chip:hover { border-color: var(--accent-solid); color: var(--text); }
+.wl-digest-row { margin: var(--space-1) 0 var(--space-3); }
+.wl-digest-btn { font-size: var(--fs-xs); padding: 0.3rem 0.6rem; min-height: 32px; }
+.wl-digest-content { margin-top: var(--space-2); }
 
 .whois-output {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

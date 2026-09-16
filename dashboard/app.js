@@ -48,7 +48,7 @@
       const icon = source.querySelector(".icon");
       const name = source.querySelector(".name").textContent;
       const link = document.createElement("a");
-      link.className = "recent-chip";
+      link.className = "chip";
       link.href = href;
       link.appendChild(icon.cloneNode(true));
       const label = document.createElement("span");

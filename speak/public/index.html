@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>speak.emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -32,7 +33,7 @@
   </header>
 
   <main id="view">
-    <div class="speak-card">
+    <div class="card">
       <h1>Telefonansagen</h1>
       <p class="muted">Text eingeben, Ansage erzeugen. Zielformat ist fest auf <strong>WAV · Mono · 8&nbsp;kHz · 16-bit PCM</strong> eingestellt (per ffmpeg erzwungen, per ffprobe verifiziert) — passend für gängige TK-Anlagen.</p>
       <div class="loading-state" role="status" aria-busy="true">
@@ -43,7 +44,6 @@
     </div>
   </main>
 
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>

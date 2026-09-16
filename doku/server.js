@@ -2491,6 +2491,94 @@ app.get("/api/agent/v1/installer/:kind", async (req, res) => {
 });
 
 // Das Skript selbst. Braucht eine angemeldete Sitzung — es enthält den Token im Klartext.
+// Ein Paket pro Standort: Installationsdatei UND Skript in einem ZIP. Einmal auf eine Freigabe
+// legen, alle Rechner des Standorts installieren von dort. Das Skript darin erkennt die Datei
+// neben sich und laedt nichts mehr nach.
+//
+// Genau dafuer gibt es das: ohne Paket zieht jeder einzelne Rechner dieselben 12 MB ueber die
+// Internetleitung des Kunden — bei vierzig Arbeitsplaetzen vierzigmal dieselbe Datei.
+app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
+       FROM rmm_enrollment_profiles p
+       JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Token nicht gefunden" });
+  const p = rows[0];
+  if (!p.token_enc) return res.status(409).json({ error: "Für diesen Token ist kein Paket verfügbar — bitte neu ausstellen." });
+  if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
+
+  const msi = agentFileInfo("msi");
+  if (!msi) return res.status(503).json({ error: "Das Installationspaket steht auf dem Server gerade nicht bereit." });
+
+  const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+  const label = [p.customer_name, p.location_name].filter(Boolean).join(" – ");
+  const base = `EMHA-Collector-${slugForFile(p.customer_name)}${p.location_name ? "-" + slugForFile(p.location_name) : ""}`;
+
+  await logAudit(pool, {
+    customerId: p.customer_id,
+    customerName: p.customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: p.name,
+    action: "package_downloaded",
+    detail: `Installationspaket heruntergeladen (${label})`,
+    actor: currentUser(req),
+  });
+
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", `attachment; filename="${base}.zip"`);
+
+  const archive = archiver("zip", { zlib: { level: 1 } });
+  // Stufe 1 statt Standard: die MSI ist bereits komprimiert, staerkeres Packen kostet nur
+  // Rechenzeit und bringt praktisch nichts.
+  archive.on("error", (err) => {
+    console.error("Paket konnte nicht erzeugt werden:", err);
+    res.destroy();
+  });
+  archive.pipe(res);
+  archive.file(msi.full, { name: "EmhaCollector.msi" });
+  archive.append("\uFEFF" + installScript({ token, label, serverUrl: publicBaseUrl(req) }), { name: "Installieren.ps1" });
+  archive.append(packageReadme({ label, base }), { name: "LIESMICH.txt" });
+  archive.finalize();
+});
+
+function packageReadme({ label, base }) {
+  return [
+    `EMHA Collector — ${label}`,
+    "",
+    "Dieses Paket gehoert EINMAL auf eine Freigabe, die alle Rechner dieses Standorts",
+    "erreichen. Jeder Rechner installiert dann von dort; nichts wird pro Geraet aus dem",
+    "Internet geladen.",
+    "",
+    "Inhalt",
+    "  EmhaCollector.msi   das Installationspaket (fuer alle Kunden identisch)",
+    "  Installieren.ps1    dieses Standorts Token, startet die Installation",
+    "",
+    "Einzelner Rechner",
+    "  Rechtsklick auf Installieren.ps1 -> Mit PowerShell ausfuehren (als Administrator).",
+    "",
+    "Verteilung per Gruppenrichtlinie",
+    "  1. Ordner auf eine Freigabe legen, z. B. \\\\server\\software\\emha",
+    "  2. Computerkonfiguration -> Richtlinien -> Windows-Einstellungen -> Skripts",
+    "     -> Starten -> PowerShell-Skripts -> Hinzufuegen",
+    "  3. Als Skript den UNC-Pfad zu Installieren.ps1 eintragen",
+    "",
+    "  Das Skript erkennt, dass der Collector schon installiert ist, und tut dann nichts.",
+    "  Es darf also bei jedem Start laufen.",
+    "",
+    "Verteilung per Intune",
+    "  Die MSI als Win32-App verpacken und als Installationsbefehl angeben:",
+    "    msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=<Token aus Installieren.ps1>",
+    "",
+    "Der Token in Installieren.ps1 gilt nur fuer diesen Kunden und Standort und laesst sich",
+    "in doku jederzeit widerrufen.",
+    "",
+  ].join("\r\n");
+}
+
 app.get("/api/enrollment-profiles/:id/script", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
@@ -2569,18 +2657,40 @@ if (-not ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdent
     exit 1
 }
 
-$msi = Join-Path $env:TEMP 'EmhaCollector.msi'
+# Schon eingerichtet? Dann nichts tun. Damit darf dieses Skript als Startskript in einer
+# Gruppenrichtlinie bei JEDEM Rechnerstart laufen, ohne jedes Mal neu zu installieren und dabei
+# einen weiteren Zaehler am Enrollment-Token zu verbrauchen.
+$emhaData = Join-Path (Join-Path $env:ProgramData 'EMHA') 'Collector'
+$credential = Join-Path $emhaData 'credential.bin'
+if (Test-Path $credential) {
+    Write-Host 'Der Collector ist auf diesem Rechner bereits eingerichtet — nichts zu tun.'
+    exit 0
+}
 
-Write-Host 'Lade Installationspaket ...'
-try {
-    # Der Token dient hier nur als Berechtigung zum Herunterladen; installiert wird er weiter unten.
-    Invoke-WebRequest -Uri "$Server/api/agent/v1/installer/msi" \`
-        -Headers @{ Authorization = "Bearer $Token" } \`
-        -OutFile $msi -UseBasicParsing
-} catch {
-    Write-Error "Download fehlgeschlagen: $($_.Exception.Message)"
-    Write-Host  'Moegliche Ursachen: kein Internetzugang, oder der Token ist abgelaufen bzw. widerrufen.'
-    exit 2
+# Liegt das Installationspaket neben diesem Skript, wird genau das benutzt. Das ist der
+# Normalfall bei der Verteilung: EINE Kopie auf einer Freigabe, von der alle Rechner des
+# Standorts installieren. Nur wenn keine daneben liegt, wird sie einzeln geholt — sonst zoege
+# jeder Rechner dieselben 12 MB ueber die Internetleitung des Kunden.
+$local = Join-Path $PSScriptRoot 'EmhaCollector.msi'
+$downloaded = $false
+
+if (Test-Path $local) {
+    $msi = $local
+    Write-Host "Verwende $local"
+} else {
+    $msi = Join-Path $env:TEMP 'EmhaCollector.msi'
+    $downloaded = $true
+    Write-Host 'Kein Installationspaket daneben gefunden — lade es einzeln ...'
+    try {
+        # Der Token dient hier nur als Berechtigung zum Herunterladen; installiert wird er weiter unten.
+        Invoke-WebRequest -Uri "$Server/api/agent/v1/installer/msi" \`
+            -Headers @{ Authorization = "Bearer $Token" } \`
+            -OutFile $msi -UseBasicParsing
+    } catch {
+        Write-Error "Download fehlgeschlagen: $($_.Exception.Message)"
+        Write-Host  'Moegliche Ursachen: kein Internetzugang, oder der Token ist abgelaufen bzw. widerrufen.'
+        exit 2
+    }
 }
 
 Write-Host 'Installiere ...'
@@ -2590,7 +2700,7 @@ $p = Start-Process msiexec.exe -ArgumentList @(
     "SERVER_URL=$Server"
 ) -Wait -PassThru
 
-Remove-Item $msi -ErrorAction SilentlyContinue
+if ($downloaded) { Remove-Item $msi -ErrorAction SilentlyContinue }
 
 # 3010 heisst "erfolgreich, Neustart empfohlen" — kein Fehler.
 if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
@@ -2600,7 +2710,8 @@ if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
 
 Write-Host ''
 Write-Host 'Fertig. Status:'
-& "$env:ProgramFiles\\EMHA\\Collector\\EmhaCollector.exe" --status
+$exePath = Join-Path (Join-Path $env:ProgramFiles 'EMHA') 'Collector'
+& (Join-Path $exePath 'EmhaCollector.exe') --status
 Write-Host ''
 Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 `;

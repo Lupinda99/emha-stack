@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>profile.emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -32,15 +33,15 @@
   </header>
 
   <main class="no-print">
-    <section class="card profile-card">
+    <section class="card">
       <h1>Mein Profil</h1>
       <p class="muted">Name und E-Mail kommen aus deinem emha-Konto und werden hier nur angezeigt. Adresse und Telefonnummer sind für dich persönlich hinterlegt.</p>
 
-      <div class="field-group">
+      <div class="field">
         <label>Name</label>
         <div class="readonly-value" id="p-name"></div>
       </div>
-      <div class="field-group">
+      <div class="field">
         <label>E-Mail</label>
         <div class="readonly-value" id="p-email"></div>
       </div>
@@ -48,21 +49,21 @@
       <hr>
 
       <form id="profile-form">
-        <div class="field-group">
+        <div class="field">
           <label for="p-strasse">Straße und Hausnummer</label>
           <input id="p-strasse" type="text" maxlength="200" autocomplete="street-address">
         </div>
         <div class="field-row">
-          <div class="field-group">
+          <div class="field">
             <label for="p-plz">PLZ</label>
             <input id="p-plz" type="text" maxlength="200" autocomplete="postal-code">
           </div>
-          <div class="field-group">
+          <div class="field">
             <label for="p-ort">Ort</label>
             <input id="p-ort" type="text" maxlength="200" autocomplete="address-level2">
           </div>
         </div>
-        <div class="field-group">
+        <div class="field">
           <label for="p-telefon">Telefon</label>
           <input id="p-telefon" type="tel" maxlength="200" autocomplete="tel">
         </div>
@@ -73,8 +74,8 @@
       </form>
     </section>
 
-    <section class="card profile-card" style="margin-top: var(--space-5);">
-      <h1>Meine Visitenkarte</h1>
+    <section class="card" style="margin-top: var(--space-5);">
+      <h2>Meine Visitenkarte</h2>
       <p class="muted">QR-Code mit deinem Namen, Telefon und E-Mail — scannen legt den Kontakt direkt an. Telefonnummer kommt aus dem Profil oben.</p>
       <div id="vcard-area"><p class="muted">Lade...</p></div>
     </section>
@@ -82,7 +83,6 @@
 
   <div id="print-area"></div>
 
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>

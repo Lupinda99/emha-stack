@@ -50,7 +50,7 @@ const TAB_GROUPS = [
 // arrow-key navigation (see shared/tablist.js) only ever lands on the buttons.
 function tabsHtml() {
   return `
-    <div class="tabs tabs-grouped" role="tablist" aria-label="Diagnoseart">
+    <div class="tabs is-pills" role="tablist" aria-label="Diagnoseart">
       ${TAB_GROUPS.map(
         (g) => `
         <span class="tab-group-label">${escapeHtml(g.label)}</span>
@@ -103,7 +103,7 @@ function render() {
   }
   const recent = getRecentHosts();
   view.innerHTML = `
-    <div class="lookup-card">
+    <div class="card">
       <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -237,7 +237,7 @@ function buildDigestReportText(host, digest) {
 
 async function renderWatchlistTab() {
   view.innerHTML = `
-    <div class="lookup-card">
+    <div class="card">
       <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">

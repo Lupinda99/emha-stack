@@ -1,85 +1,83 @@
-main {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-4) var(--space-8);
-}
+/* share.emha.app — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Karte, Felder, Schaltflächen, .muted und .field-error kommen
+   aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-.share-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-6);
-}
-.share-card h1 { margin: 0 0 var(--space-2); font-size: 1.3rem; }
-.muted { color: var(--muted); font-size: 0.9rem; }
+:root { --page-max: var(--w-tool); }
+
 .text-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
 
+/* --- Ablagefläche ---------------------------------------------------------
+   Das echte <input type="file"> darin ist optisch versteckt (.sr-only), bleibt
+   aber ein bedienbares Element: Tab erreicht es, Enter/Leertaste öffnen den
+   Dateiauswahldialog nativ, kein eigenes Tastaturverhalten nötig. Der Fokusring
+   muss deshalb auf der sichtbaren Beschriftung gezeichnet werden — :has() lässt
+   sie den Fokus ihres Kindes übernehmen. */
 .drop-zone {
   display: block;
   margin-top: var(--space-4);
   border: 2px dashed var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: var(--space-6) var(--space-4);
   text-align: center;
   color: var(--muted);
   cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
-.drop-zone.drag-over { border-color: var(--accent-solid); color: var(--text); background: var(--bg); }
-/* The real <input type="file"> inside this label is visually hidden (.sr-only) but stays a genuine
-   focusable, keyboard-operable control — Tab reaches it, Enter/Space open the file picker natively,
-   no custom key handling needed. The focus ring has to be drawn on the visible label instead of the
-   (invisible) input itself; :has() lets the label pick up :focus-visible from its child input. */
-.drop-zone:has(:focus-visible) {
-  outline: 2px solid var(--accent-solid);
-  outline-offset: 2px;
-}
+.drop-zone:hover { border-color: var(--accent-solid); }
+.drop-zone.drag-over { border-color: var(--accent-solid); color: var(--text); background: var(--accent-wash); }
+.drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
 
+/* --- Freigabe einstellen -------------------------------------------------- */
 #upload-options { margin-top: var(--space-4); }
-#upload-options.hidden { display: none; }
-.pending-file { font-size: 0.9rem; font-weight: 600; margin-bottom: var(--space-2); }
-#upload-options label { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.8rem 0 0.3rem; }
-#upload-options select,
-#upload-options input[type="password"] {
-  width: 100%;
-  box-sizing: border-box;
-  font-family: inherit;
-  font-size: 0.95rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+.pending-file { font-size: var(--fs-base); font-weight: var(--fw-semibold); margin-bottom: var(--space-2); }
+#upload-options label {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  margin: var(--space-3) 0 5px;
 }
-.checkbox-row-single { display: flex !important; align-items: center; gap: 0.5rem; font-weight: 400 !important; cursor: pointer; }
-.checkbox-row-single input { width: auto; accent-color: var(--accent-solid); }
+#upload-options select,
+#upload-options input[type="password"] { width: 100%; }
+
+.checkbox-row-single {
+  display: flex !important;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--fw-normal) !important;
+  cursor: pointer;
+}
+.checkbox-row-single input { width: auto; }
+
 .upload-actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
 .upload-actions .btn { flex: 1; }
 
+/* --- Fortschritt ----------------------------------------------------------
+   Bewegung, die eine Frage beantwortet ("wie lange noch"), nicht dekoriert. */
 #upload-result { margin-top: var(--space-4); }
 .progress-bar {
   height: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-pill);
   background: var(--bg);
   border: 1px solid var(--border);
   overflow: hidden;
 }
-.progress-bar-fill { height: 100%; width: 0%; background: var(--accent-solid); transition: width 0.15s ease; }
-.progress-label { margin: var(--space-2) 0 0; font-size: 0.85rem; color: var(--muted); }
-.share-link-row { display: flex; gap: var(--space-2); }
-.share-link-row input {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono, monospace);
-  font-size: 0.85rem;
-  padding: 0.55rem 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+.progress-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-solid);
+  transition: width var(--dur-1) linear;
 }
-.field-error { color: var(--danger); font-size: 0.9rem; }
+.progress-label { margin: var(--space-2) 0 0; font-size: var(--fs-sm); color: var(--muted); }
 
-.list-heading { margin: var(--space-6) 0 var(--space-1); font-size: 1.05rem; padding-top: var(--space-5); border-top: 1px solid var(--border); }
+.share-link-row { display: flex; gap: var(--space-2); }
+.share-link-row input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); }
+
+/* --- Bestehende Freigaben ------------------------------------------------- */
+.list-heading {
+  margin: var(--space-6) 0 var(--space-1);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
 #share-list { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
 .share-item {
   display: flex;
@@ -93,6 +91,6 @@ main {
   flex-wrap: wrap;
 }
 .share-item-info { min-width: 0; }
-.share-item-name { font-weight: 600; font-size: 0.9rem; }
+.share-item-name { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
 .share-item-actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
-.share-item-actions .btn { font-size: 0.8rem; padding: 0.4rem 0.7rem; min-height: 44px; }
+.share-item-actions .btn { font-size: var(--fs-sm); padding: 0.4rem 0.7rem; min-height: 36px; }

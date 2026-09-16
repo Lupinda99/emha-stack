@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>know.emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -43,7 +44,7 @@
           <div class="account-dropdown hidden" id="tools-dropdown">
             <a class="account-item" href="/api/export.csv">Export CSV</a>
             <button type="button" class="account-item" id="import-trigger">Import (CSV, Excel, PDF, Text)</button>
-            <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,.txt,.md" class="visually-hidden">
+            <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,.txt,.md" class="sr-only">
             <hr>
             <button type="button" class="account-item" id="gaps-btn">Wissenslücken</button>
             <button type="button" class="account-item" id="low-feedback-btn">Kritisches Feedback</button>
@@ -101,7 +102,7 @@
   </main>
 
   <div id="detail-overlay" class="overlay hidden">
-    <div class="detail-card" role="dialog" aria-modal="true" aria-label="Eintrag-Details">
+    <div class="dialog-card detail-card" role="dialog" aria-modal="true" aria-label="Eintrag-Details">
       <button id="detail-close" class="close" aria-label="Schließen">×</button>
       <div id="detail-content"></div>
     </div>
@@ -125,7 +126,6 @@
     </form>
   </div>
 
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="/app.js"></script>
 </body>

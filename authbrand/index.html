@@ -5,94 +5,103 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <style>
-  body {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-  }
+  /* auth.emha.app — die Anmeldung. Nur was es ausschließlich hier gibt.
+     Karte, Felder, Beschriftungen, Schaltflächen, .spinner, .field-error und
+     .callout kommen aus shared/tokens.css.
+     Siehe https://auth.emha.app/shared/design.html
+
+     Das ist die erste Seite, die jemand von emha.app sieht — sie ist deshalb
+     absichtlich karg: eine Karte, mittig, nichts daneben. Wer sich anmeldet,
+     will sich anmelden. */
+
+  body { min-height: 100vh; display: flex; flex-direction: column; }
   main {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: var(--space-6) var(--space-4);
+    max-width: none;
   }
-  #app.card {
-    width: 100%;
-    max-width: 380px;
-  }
-  #app .card h1 { margin: 0 0 0.3rem; font-size: 1.3rem; }
-  #app .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 1.4rem; }
-  #app .btn { width: 100%; margin-top: 1rem; }
-  /* Anchors reusing .btn (the "open in app" TOTP link) need button-like layout — <button> gets
-     this from the browser for free, but an <a> defaults to inline/underlined. */
-  a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; box-sizing: border-box; }
-  .totp-divider { display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.8rem; margin: 1rem 0; }
-  .totp-divider::before, .totp-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
-  .avatar-row { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.2rem; }
-  .avatar-circle {
-    width: 32px; height: 32px; border-radius: 50%;
-    background: var(--accent-solid); color: white;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 0.85rem; font-weight: 700; flex-shrink: 0;
-  }
-  label { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.9rem 0 0.3rem; }
-  input, select {
-    width: 100%;
-    font-family: inherit;
-    font-size: 0.95rem;
-    padding: 0.65rem 0.75rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--bg);
-    color: var(--text);
-  }
-  .field-error { color: var(--danger); font-size: 0.8rem; margin-top: 0.3rem; }
+  #app.card { width: 100%; max-width: 380px; }
+  #app .sub { color: var(--muted); font-size: var(--fs-sm); margin: 0 0 var(--space-5); }
+  #app .btn { width: 100%; margin-top: var(--space-4); }
+
+  label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+  input, select { width: 100%; }
+
+  /* Ein Fehler bei der Anmeldung ist der einzige Moment, in dem diese Seite
+     laut wird — und er sagt, was zu tun ist, statt sich zu entschuldigen. */
   .form-error {
-    background: rgba(220, 38, 38, 0.1);
-    border: 1px solid rgba(220, 38, 38, 0.3);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
     color: var(--danger);
     padding: 0.6rem 0.8rem;
     border-radius: var(--radius-sm);
-    font-size: 0.85rem;
-    margin-bottom: 1rem;
+    font-size: var(--fs-sm);
+    margin-bottom: var(--space-4);
   }
-  a.text-link { color: var(--accent); text-decoration: none; font-size: 0.88rem; }
+
   .center { text-align: center; }
-  .spinner {
-    width: 22px; height: 22px;
-    border: 3px solid var(--border);
-    border-top-color: var(--accent-solid);
+  .sub-text { color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; }
+  a.text-link { color: var(--accent); text-decoration: none; font-size: var(--fs-sm); }
+  a.text-link:hover { text-decoration: underline; }
+
+  .spinner { width: 22px; height: 22px; border-width: 3px; margin: 0 auto var(--space-4); }
+  .icon-big { display: flex; justify-content: center; margin-bottom: var(--space-2); color: var(--text); }
+
+  /* Wer schon angemeldet ist, sieht hier wer — damit man beim Kontowechsel
+     nicht aus Versehen das falsche bestätigt. */
+  .avatar-row { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-5); }
+  .avatar-circle {
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
-    animation: spin 0.7s linear infinite;
-    margin: 0 auto 1rem;
+    background: var(--accent-solid);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-bold);
+    flex-shrink: 0;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .icon-big { display: flex; justify-content: center; margin-bottom: 0.6rem; color: var(--text); }
-  .sub-text { color: var(--muted); font-size: 0.78rem; margin-top: 0.2rem; }
-  /* Fixed white background regardless of theme — the QR must stay scannable. */
+
+  .totp-divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    margin: var(--space-4) 0;
+  }
+  .totp-divider::before, .totp-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+  /* Fester weißer Grund unabhängig vom Thema — der QR-Code muss scannbar
+     bleiben, und auf dunklem Grund ist er das nicht. */
   .qr-box {
     background: #fff;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 1rem;
+    padding: var(--space-4);
     display: flex;
     justify-content: center;
-    margin: 0.6rem 0 1rem;
+    margin: var(--space-2) 0 var(--space-4);
   }
   .qr-box svg { width: 180px; height: 180px; }
-  .manual-entry { margin: 0 0 1rem; font-size: 0.82rem; color: var(--muted); }
+
+  .manual-entry { margin: 0 0 var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
   .manual-entry summary { cursor: pointer; color: var(--accent); }
   .manual-entry code {
     display: block;
-    margin-top: 0.5rem;
+    margin-top: var(--space-2);
     padding: 0.55rem 0.7rem;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    font-family: monospace;
     word-break: break-all;
     color: var(--text);
   }
@@ -108,7 +117,6 @@
   <main>
     <div id="app" class="card"></div>
   </main>
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="/qrcode.js"></script>
   <script src="/app.js"></script>
 </body>

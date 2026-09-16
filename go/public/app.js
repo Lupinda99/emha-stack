@@ -31,7 +31,7 @@ function route() {
   if (parts[0] === "pixel" && parts[1]) return renderPixelDetail(parts[1]);
   if (parts[0] === "campaigns") return renderCampaignList();
   if (parts[0] === "campaign" && parts[1]) return renderCampaignDetail(parts[1]);
-  view.innerHTML = `<div class="go-card"><p class="muted">Seite nicht gefunden.</p></div>`;
+  view.innerHTML = `<div class="card"><p class="muted">Seite nicht gefunden.</p></div>`;
 }
 window.addEventListener("hashchange", route);
 
@@ -39,7 +39,7 @@ window.addEventListener("hashchange", route);
 
 async function renderList() {
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <div class="view-header">
         <h1>Kurzlinks</h1>
         <div class="view-header-actions">
@@ -52,7 +52,7 @@ async function renderList() {
       <div id="create-form" class="hidden"></div>
       <div id="create-result"></div>
 
-      <h2 class="list-heading">Aktive Links</h2>
+      <h2>Aktive Links</h2>
       <div id="link-list"><p class="muted">Lade …</p></div>
     </div>
   `;
@@ -187,10 +187,10 @@ async function reloadList() {
 // --- Detail ---
 
 async function renderDetail(id) {
-  view.innerHTML = `<div class="go-card"><p class="muted">Lade …</p></div>`;
+  view.innerHTML = `<div class="card"><p class="muted">Lade …</p></div>`;
   const res = await fetch(`/api/links/${id}`);
   if (!res.ok) {
-    view.innerHTML = `<div class="go-card"><p class="muted">Link nicht gefunden.</p><a href="#/" class="btn btn-ghost">← Zurück</a></div>`;
+    view.innerHTML = `<div class="card"><p class="muted">Link nicht gefunden.</p><a href="#/" class="btn btn-ghost">← Zurück</a></div>`;
     return;
   }
   const { item, stats } = await res.json();
@@ -208,7 +208,7 @@ async function renderDetail(id) {
   const snippet = `<script src="https://go.emha.app/pixel.js"><\/script>\n<script>goTrack({ value: 49.90 })<\/script>`;
 
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <a href="#/" class="btn btn-ghost back-link">← Alle Links</a>
       <h1>${escapeHtml(item.title || item.short_code)}</h1>
 
@@ -281,7 +281,7 @@ async function renderDetail(id) {
 
 async function renderPixelList() {
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <a href="#/" class="btn btn-ghost back-link">← Alle Links</a>
       <h1>Tracking-Pixel</h1>
       <p class="muted">Ein unsichtbares 1×1-Bild für E-Mails — meldet, wenn eine Nachricht geöffnet wurde (nur wenn der E-Mail-Client Bilder lädt).</p>
@@ -290,7 +290,7 @@ async function renderPixelList() {
       <div id="create-pixel-form" class="hidden"></div>
       <div id="create-pixel-result"></div>
 
-      <h2 class="list-heading">Aktive Pixel</h2>
+      <h2>Aktive Pixel</h2>
       <div id="pixel-list"><p class="muted">Lade …</p></div>
     </div>
   `;
@@ -383,10 +383,10 @@ async function reloadPixelList() {
 }
 
 async function renderPixelDetail(id) {
-  view.innerHTML = `<div class="go-card"><p class="muted">Lade …</p></div>`;
+  view.innerHTML = `<div class="card"><p class="muted">Lade …</p></div>`;
   const res = await fetch(`/api/pixels/${id}`);
   if (!res.ok) {
-    view.innerHTML = `<div class="go-card"><p class="muted">Pixel nicht gefunden.</p><a href="#/pixels" class="btn btn-ghost">← Zurück</a></div>`;
+    view.innerHTML = `<div class="card"><p class="muted">Pixel nicht gefunden.</p><a href="#/pixels" class="btn btn-ghost">← Zurück</a></div>`;
     return;
   }
   const { item, stats } = await res.json();
@@ -401,7 +401,7 @@ async function renderPixelDetail(id) {
   const snippet = `<img src="${item.pixel_url}" width="1" height="1" alt="" style="display:none">`;
 
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <a href="#/pixels" class="btn btn-ghost back-link">← Alle Pixel</a>
       <h1>${escapeHtml(item.name)}</h1>
 
@@ -447,7 +447,7 @@ async function renderPixelDetail(id) {
 
 async function renderCampaignList() {
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <a href="#/" class="btn btn-ghost back-link">← Alle Links</a>
       <h1>Kampagnen</h1>
       <p class="muted">Gruppiert mehrere Links und/oder Tracking-Pixel aus einer Aktion (z.B. E-Mail + Link), damit die Zahlen zusammen ausgewertet werden können.</p>
@@ -456,7 +456,7 @@ async function renderCampaignList() {
       <div id="create-campaign-form" class="hidden"></div>
       <div id="create-campaign-result"></div>
 
-      <h2 class="list-heading">Kampagnen</h2>
+      <h2>Kampagnen</h2>
       <div id="campaign-list"><p class="muted">Lade …</p></div>
     </div>
   `;
@@ -532,10 +532,10 @@ async function reloadCampaignList() {
 }
 
 async function renderCampaignDetail(id) {
-  view.innerHTML = `<div class="go-card"><p class="muted">Lade …</p></div>`;
+  view.innerHTML = `<div class="card"><p class="muted">Lade …</p></div>`;
   const res = await fetch(`/api/campaigns/${id}`);
   if (!res.ok) {
-    view.innerHTML = `<div class="go-card"><p class="muted">Kampagne nicht gefunden.</p><a href="#/campaigns" class="btn btn-ghost">← Zurück</a></div>`;
+    view.innerHTML = `<div class="card"><p class="muted">Kampagne nicht gefunden.</p><a href="#/campaigns" class="btn btn-ghost">← Zurück</a></div>`;
     return;
   }
   const { item, links, pixels } = await res.json();
@@ -543,7 +543,7 @@ async function renderCampaignDetail(id) {
   const totalOpens = pixels.reduce((sum, p) => sum + p.open_count, 0);
 
   view.innerHTML = `
-    <div class="go-card">
+    <div class="card">
       <a href="#/campaigns" class="btn btn-ghost back-link">← Alle Kampagnen</a>
       <h1>${escapeHtml(item.name)}</h1>
 

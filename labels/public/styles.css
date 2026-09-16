@@ -1,26 +1,11 @@
-main {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-8);
-}
-h1 { margin: 0 0 0.3rem; font-size: 1.4rem; }
+/* labels.emha.app — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Überschriften, Reiter, Felder, .btn-icon, .chip und die
+   Schaltflächen kommen aus shared/tokens.css.
+   Siehe https://auth.emha.app/shared/design.html */
 
-.tabs { display: flex; gap: var(--space-2); margin: var(--space-4) 0; flex-wrap: wrap; }
-.tab-btn {
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.85rem;
-  padding: 0.5rem 0.9rem;
-  min-height: 44px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--muted);
-}
-/* Outlined active state, not a filled pill — matches the convention pass/speak/lookup already use
-   for this same "pick one mode" control (2026-09-13 cross-app consistency pass). */
-.tab-btn.active { background: var(--bg); color: var(--text); border-color: var(--accent-solid); }
+:root { --page-max: var(--w-tool); }
 
+/* --- Eine Etikettenzeile -------------------------------------------------- */
 .label-row {
   display: flex;
   flex-wrap: wrap;
@@ -29,75 +14,58 @@ h1 { margin: 0 0 0.3rem; font-size: 1.4rem; }
   align-items: center;
 }
 .label-row input,
-.label-row select {
-  flex: 1;
-  min-width: 150px;
-  font-family: inherit;
-  font-size: 0.95rem;
-  padding: 0.6rem 0.7rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-}
+.label-row select { flex: 1; min-width: 150px; }
+
 .row-checkbox {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
-  font-size: 0.85rem;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
   color: var(--muted);
   white-space: nowrap;
 }
-.btn-icon {
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
+
+/* Löschen einer Zeile ist hier die einzige Zeichenaktion und sitzt in einer
+   Reihe mit den Feldern — deshalb ausnahmsweise auf volle 44px statt auf die
+   kompakte Zeilengröße. */
+.label-row .btn-icon {
   width: 44px;
   height: 44px;
-  flex-shrink: 0;
-  cursor: pointer;
-  font-size: 1.1rem;
+  border-color: var(--border);
+  font-size: var(--fs-md);
 }
-.btn-icon:hover { color: var(--danger); border-color: var(--danger); }
-.btn-icon:disabled { opacity: 0.4; cursor: not-allowed; color: var(--muted); border-color: var(--border); }
+.label-row .btn-icon:hover { color: var(--danger); border-color: var(--danger); background: none; }
 
 .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); align-items: center; }
 
+/* Der echte <input type="file"> bleibt bedienbar und nur optisch versteckt
+   (.sr-only im Markup) — der Fokusring wird deshalb auf der sichtbaren
+   Beschriftung gezeichnet. */
 .import-label { position: relative; }
-.import-label input[type="file"] {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+.import-label:focus-within {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
-.import-label:focus-within { outline: 2px solid var(--accent-solid); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 .recent-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.chip {
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.8rem;
-  padding: 0.35rem 0.7rem;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--muted);
-}
-.chip:hover { border-color: var(--accent-solid); color: var(--text); }
 
 #print-area { display: none; }
 
-/* At narrow widths, 3+ fields on one .label-row (WLAN's SSID+Passwort+Verschlüsselung) squeeze
-   below their own placeholder text width instead of ever reaching flex-wrap's trigger point —
-   force a stacked layout instead of letting them shrink illegibly. Found via a real mobile-width
-   browser check (390px), not just a guess. */
+/* Drei und mehr Felder in einer Zeile (WLAN: SSID + Passwort + Verschlüsselung)
+   schrumpfen auf schmalen Schirmen unter ihre eigene Platzhalterbreite, statt
+   den Umbruchpunkt je zu erreichen. Deshalb hier ausdrücklich untereinander —
+   an einem echten 390px-Gerät nachgeprüft, nicht geraten. */
 @media (max-width: 560px) {
   .label-row { flex-direction: column; align-items: stretch; }
   .label-row input,
   .label-row select { min-width: 0; width: 100%; }
 }
 
+/* --- Druck ---------------------------------------------------------------
+   Der Zweck dieser App. Millimeter statt rem, weil das Ergebnis auf echtes
+   Etikettenpapier muss. */
 @media print {
-  .no-print { display: none !important; }
   #print-area { display: block; }
   .label-sheet {
     display: grid;

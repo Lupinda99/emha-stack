@@ -35,7 +35,7 @@ async function refresh() {
       .map(
         (s) => `
       <li class="status-tile ${s.up ? "status-up" : "status-down"}">
-        <span class="status-dot" aria-hidden="true"></span>
+        <span class="dot ${s.up ? "is-ok" : "is-fail"}" aria-hidden="true"></span>
         <span class="status-name">${escapeHtml(s.label)}</span>
         <span class="status-state">${stateLabel(s.up)}</span>
         <span class="status-detail">${

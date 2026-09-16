@@ -1,8 +1,28 @@
-// Shared dark-mode toggle: default light, manual toggle only, persisted in a cookie scoped to
-// .emha.app so the preference carries across every subdomain (dashboard, know, doku, auth) —
-// localStorage alone can't do that, it's scoped per-origin and each subdomain is a separate one.
-// Usage: <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
-//        <script src="https://auth.emha.app/shared/theme.js"></script>
+// Gemeinsamer Hell/Dunkel-Schalter.
+//
+// Standard ist hell, umgeschaltet wird ausschließlich von Hand, und die Wahl
+// liegt in einem Cookie auf .emha.app — damit sie über jede Unterdomäne hinweg
+// gilt (Startseite, know, doku, auth). localStorage allein kann das nicht: es
+// ist pro Herkunft getrennt, und jede Unterdomäne ist eine eigene.
+//
+// WICHTIG — diese Datei gehört in den <head> und NICHT ans Ende des <body>:
+//
+//   <script src="https://auth.emha.app/shared/theme.js"></script>
+//
+// Vorher stand sie unten und hat das Thema erst beim DOMContentLoaded gesetzt.
+// Folge: wer dunkel eingestellt hat, bekam bei JEDEM Seitenaufruf für ein paar
+// hundert Millisekunden die helle Fassung zu sehen und dann einen Umschlag ins
+// Dunkle — nachts im Serverraum ein Schlag ins Gesicht. Die übliche Abhilfe ist
+// ein kurzes Inline-Skript im <head>; das geht hier nicht, weil die CSP auf
+// allen Unterdomänen scharf ist und kein 'unsafe-inline' in script-src erlaubt.
+// Die Datei im <head> ohne defer erledigt dasselbe: sie läuft, bevor der Körper
+// überhaupt gebaut wird, also bevor irgendetwas gezeichnet werden kann.
+//
+// Das Ausrichten des Knopfes bleibt beim DOMContentLoaded, denn den gibt es zu
+// diesem Zeitpunkt naturgemäß noch nicht.
+//
+// Markup unverändert:
+//   <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
 (function () {
   const COOKIE_NAME = "emha_theme";
   const SUN_ICON =
@@ -16,43 +36,54 @@
   }
 
   function setCookie(name, value) {
-    // A leading dot makes the cookie readable/writable from every *.emha.app subdomain, not just
-    // the one that set it. Falls back to a host-only cookie if we're ever served from elsewhere.
+    // Der führende Punkt macht das Cookie von jeder *.emha.app-Unterdomäne les-
+    // und schreibbar, nicht nur von der, die es gesetzt hat.
     const domain = location.hostname.endsWith("emha.app") ? "; domain=.emha.app" : "";
     document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax${domain}`;
   }
 
-  function init() {
+  function readStoredTheme() {
+    // Einmalige Übernahme: eine ältere, pro Herkunft gespeicherte Wahl aus der
+    // Zeit vor dem übergreifenden Cookie gewinnt beim ersten Mal noch und wandert
+    // dann ins Cookie.
+    let ls = null;
+    try {
+      ls = localStorage.getItem("theme");
+    } catch {
+      // Privater Modus oder blockierte Website-Daten — dann eben nur das Cookie.
+    }
+    return getCookie(COOKIE_NAME) || ls || "light";
+  }
+
+  function applyTheme(theme) {
     const root = document.documentElement;
+    if (theme === "dark") root.dataset.theme = "dark";
+    else delete root.dataset.theme;
+  }
+
+  // Sofort, noch während der <head> geparst wird. Ab hier steht das Thema fest,
+  // bevor der Browser das erste Pixel zeichnen kann.
+  let current = readStoredTheme();
+  applyTheme(current);
+  setCookie(COOKIE_NAME, current);
+
+  function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;
-
-    function applyTheme(theme) {
-      if (theme === "dark") {
-        root.dataset.theme = "dark";
-        btn.innerHTML = SUN_ICON;
-      } else {
-        delete root.dataset.theme;
-        btn.innerHTML = MOON_ICON;
-      }
-    }
-
-    // One-time migration: a per-surface choice already sitting in this origin's localStorage
-    // (from before this was cross-domain) still wins the first time, then moves to the cookie.
-    let current = getCookie(COOKIE_NAME) || localStorage.getItem("theme") || "light";
-    setCookie(COOKIE_NAME, current);
-    applyTheme(current);
-
+    btn.innerHTML = current === "dark" ? SUN_ICON : MOON_ICON;
+    btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     btn.addEventListener("click", () => {
       current = current === "dark" ? "light" : "dark";
       setCookie(COOKIE_NAME, current);
       applyTheme(current);
+      btn.innerHTML = current === "dark" ? SUN_ICON : MOON_ICON;
+      btn.setAttribute("aria-pressed", current === "dark" ? "true" : "false");
     });
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
+    document.addEventListener("DOMContentLoaded", wireButton);
   } else {
-    init();
+    wireButton();
   }
 })();

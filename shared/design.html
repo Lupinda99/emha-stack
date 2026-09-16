@@ -5,20 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>emha.app — Designvorlage</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <style>
-  /* Nur Satzspiegel und die Darstellung der Beispiele selbst. Alles, was hier VORGEFÜHRT wird,
-     kommt aus tokens.css — sonst wäre diese Seite eine Behauptung statt eines Nachweises. */
-  .wrap { max-width: 980px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
-  .lede { max-width: 62ch; color: var(--muted); }
-  section { margin-top: var(--space-7); }
-  section > h2 {
-    font-size: 1.05rem;
-    margin: 0 0 var(--space-2);
-    padding-bottom: var(--space-2);
-    border-bottom: 1px solid var(--border);
-  }
-  section > p { max-width: 62ch; color: var(--muted); font-size: var(--fs-sm); }
+  /* Nur der Satzspiegel dieser Seite und die Rahmen, in denen die Beispiele
+     stehen. Alles, was hier VORGEFÜHRT wird, kommt aus tokens.css — sonst wäre
+     diese Seite eine Behauptung statt eines Nachweises.
+
+     Die vorige Fassung hat sich daran selbst nicht gehalten: sie hat ihre
+     Abschnittsüberschriften eigenhändig auf 1.05rem gesetzt (weil es damals gar
+     keine h2-Regel gab) und den Erfolgston als #3f7d4e direkt hineingeschrieben.
+     Beides steht jetzt im System und nicht mehr hier. */
+
+  :root { --page-max: 980px; }
+
+  .toc { columns: 2; column-gap: var(--space-6); font-size: var(--fs-sm); }
+  .toc a { display: block; padding: 2px 0; }
+
+  section { margin-top: var(--space-7); scroll-margin-top: var(--space-7); }
+  section > h2 { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+  section > p { color: var(--muted); font-size: var(--fs-sm); }
+
   .demo {
     display: flex;
     flex-wrap: wrap;
@@ -30,35 +37,27 @@
     border-radius: var(--radius-md);
     margin: var(--space-3) 0 0;
   }
-  .demo.stack { display: block; }
-  .demo.stack > * + * { margin-top: var(--space-3); }
+  .demo.block { display: block; }
+  .demo.block > * + * { margin-top: var(--space-3); }
+
   pre {
     margin: var(--space-2) 0 0;
     padding: var(--space-3);
-    background: var(--bg);
+    background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     overflow-x: auto;
-    font-family: var(--font-mono);
     font-size: var(--fs-xs);
     color: var(--muted);
   }
+
   .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
   .swatch { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-  .swatch .chip { height: 44px; }
+  .swatch .fill { height: 44px; }
   .swatch .name { padding: 6px 8px; font-family: var(--font-mono); font-size: var(--fs-xs); background: var(--card); }
-  .note {
-    border-left: 3px solid var(--accent-solid);
-    padding: var(--space-2) var(--space-3);
-    background: var(--card);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    font-size: var(--fs-sm);
-    margin-top: var(--space-3);
-  }
-  :root[data-theme="dark"] .note { border-left-color: var(--accent); }
-  table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-  th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+
+  .scale-row { display: flex; align-items: baseline; gap: var(--space-4); }
+  .scale-row .tok { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted); flex: 0 0 7rem; }
 </style>
 </head>
 <body>
@@ -70,201 +69,463 @@
   </nav>
 </header>
 
-<div class="wrap">
+<main>
 
   <h1>Designvorlage</h1>
-  <p class="lede">
+  <p>
     Was auf dieser Seite steht, kommt aus <code>shared/tokens.css</code> und gilt in jeder App.
     Wer eine neue Ansicht baut, muss es <strong>nicht noch einmal schreiben</strong> — und soll es
-    auch nicht. Diese Seite ist gleichzeitig der Nachweis: sieht hier etwas falsch aus, ist die
+    auch nicht. Die Seite ist gleichzeitig der Nachweis: sieht hier etwas falsch aus, ist die
     gemeinsame Datei falsch und nicht die App.
   </p>
 
-  <div class="note">
-    <strong>Die Regel.</strong> Erst nachsehen, ob es das hier schon gibt. Wenn ja: die Klasse
-    benutzen. Wenn nein und es wird öfter gebraucht: hierher aufnehmen. Eine eigene Regel in der
-    App schreibt man nur, wenn diese Ansicht wirklich etwas anderes braucht als alle anderen.
+  <div class="callout">
+    <strong>Die Regel, in drei Sätzen.</strong>
+    Erst nachsehen, ob es das hier schon gibt. Wenn ja: die Klasse benutzen.
+    Wenn nein und es wird öfter gebraucht: hierher aufnehmen.
+    Eine eigene Regel in der App schreibt man nur für das, was wirklich nur diese eine Ansicht braucht.
   </div>
 
-  <section>
+  <nav class="toc" aria-label="Inhalt" style="margin-top: var(--space-5)">
+    <a href="#farben">Farben</a>
+    <a href="#zustand">Zustandsfarben</a>
+    <a href="#schrift">Schrift</a>
+    <a href="#ueberschriften">Überschriften</a>
+    <a href="#abstaende">Abstände, Radien, Tiefe</a>
+    <a href="#aufbau">Seitenaufbau</a>
+    <a href="#schaltflaechen">Schaltflächen</a>
+    <a href="#formular">Formularfelder</a>
+    <a href="#reiter">Reiter und Filter</a>
+    <a href="#etiketten">Etiketten und Zustand</a>
+    <a href="#tabelle">Tabelle und Fakten</a>
+    <a href="#flaechen">Flächen</a>
+    <a href="#laden">Laden und Leere</a>
+    <a href="#bewegung">Bewegung</a>
+    <a href="#barrierefrei">Barrierefreiheit</a>
+  </nav>
+
+  <!-- ================================================================== -->
+  <section id="farben">
     <h2>Farben</h2>
     <p>Alle Farben kommen aus Variablen. Nie ein Farbwert direkt im App-Stylesheet — sonst stimmt
        er im anderen Thema nicht mehr.</p>
-    <div class="demo stack">
+    <div class="demo block">
       <div class="swatches">
-        <div class="swatch"><div class="chip" style="background:var(--bg)"></div><div class="name">--bg</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--card)"></div><div class="name">--card</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--text)"></div><div class="name">--text</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--muted)"></div><div class="name">--muted</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--border)"></div><div class="name">--border</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--accent)"></div><div class="name">--accent</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--accent-solid)"></div><div class="name">--accent-solid</div></div>
-        <div class="swatch"><div class="chip" style="background:var(--danger)"></div><div class="name">--danger</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--bg)"></div><div class="name">--bg</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--card)"></div><div class="name">--card</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--text)"></div><div class="name">--text</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--muted)"></div><div class="name">--muted</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--border)"></div><div class="name">--border</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--accent)"></div><div class="name">--accent</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--accent-solid)"></div><div class="name">--accent-solid</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--accent-wash)"></div><div class="name">--accent-wash</div></div>
       </div>
     </div>
-    <div class="note">
+    <div class="callout">
       <code>--accent</code> ist für Text und Linien, <code>--accent-solid</code> für gefüllte
       Flächen mit weißer Schrift. Im hellen Thema sind beide gleich, im dunklen nicht — deshalb
-      darf man sie nicht vertauschen.
+      darf man sie nicht vertauschen. <code>--accent-wash</code> ist die getönte Auflage für die
+      Zeile unter dem Zeiger.
     </div>
   </section>
 
-  <section>
-    <h2>Abstände und Radien</h2>
+  <!-- ================================================================== -->
+  <section id="zustand">
+    <h2>Zustandsfarben</h2>
+    <p>Vier Aussagen, mehr gibt es nicht: es läuft, sieh hin, es ist kaputt, wir wissen es nicht.
+       Alle vier sind gegen den Kartengrund auf mindestens 4,5:1 geprüft.</p>
+    <div class="demo block">
+      <div class="swatches">
+        <div class="swatch"><div class="fill" style="background:var(--ok)"></div><div class="name">--ok</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--warn)"></div><div class="name">--warn</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--danger)"></div><div class="name">--danger</div></div>
+        <div class="swatch"><div class="fill" style="background:var(--muted)"></div><div class="name">--neutral</div></div>
+      </div>
+    </div>
+    <div class="callout callout-warn">
+      <strong>Nie Farbe allein.</strong> Jede Zustandsanzeige trägt zusätzlich ein Zeichen, eine
+      Form oder ein Wort. Wer Rot und Grün nicht unterscheiden kann, liest sonst gar nichts.
+      Der Warnton war vorher stackweit <code>#b8860b</code> — auf Kartengrund sind das 3,0:1 und
+      damit unter AA. In doku, lookup und status stand echte Warnmeldung in dieser Farbe.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="schrift">
+    <h2>Schrift</h2>
+    <p>IBM Plex Sans für alles. IBM Plex Mono ausschließlich für Werte, die man vergleicht, abtippt
+       oder am Telefon durchgibt — Adressen, Prüfsummen, Messwerte, Portnummern, Befehlszeilen.
+       Mono als Gestaltungsmittel für Beschriftungen wäre Dekoration und ist hier nicht gemeint.</p>
+    <div class="demo block">
+      <div class="scale-row"><span class="tok">--fs-2xl</span><span style="font-size:var(--fs-2xl)">Die eine große Zahl</span></div>
+      <div class="scale-row"><span class="tok">--fs-xl</span><span style="font-size:var(--fs-xl)">Seitentitel</span></div>
+      <div class="scale-row"><span class="tok">--fs-lg</span><span style="font-size:var(--fs-lg)">Abschnitt</span></div>
+      <div class="scale-row"><span class="tok">--fs-md</span><span style="font-size:var(--fs-md)">Unterabschnitt</span></div>
+      <div class="scale-row"><span class="tok">--fs-base</span><span style="font-size:var(--fs-base)">Fließtext und Eingabefelder</span></div>
+      <div class="scale-row"><span class="tok">--fs-sm</span><span style="font-size:var(--fs-sm)">Nebentext, dichte Tabellen, Reiter</span></div>
+      <div class="scale-row"><span class="tok">--fs-xs</span><span style="font-size:var(--fs-xs)">Tabellenkopf, Meta, Einheiten</span></div>
+      <div class="scale-row"><span class="tok">--fs-2xs</span><span style="font-size:var(--fs-2xs)">Portnummern, Mikro-Beschriftung</span></div>
+      <div class="scale-row"><span class="tok">--fs-3xs</span><span style="font-size:var(--fs-3xs)">Blenden- und Etikettenbeschriftung — nur zum Abzählen, nicht zum Lesen</span></div>
+      <div class="scale-row"><span class="tok">--font-mono</span><span class="mono num">A8:5E:45:2F:0C:A7 &nbsp; 192.168.10.254</span></div>
+    </div>
+    <div class="callout">
+      <code>.num</code> setzt tabellarische Ziffern. Alles, was untereinander verglichen wird oder
+      sich live ändert, bekommt es — sonst zappelt die Spaltenbreite bei jeder Aktualisierung.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="ueberschriften">
+    <h2>Überschriften</h2>
+    <p>Vier Stufen. Sie haben oben viel und unten wenig Abstand, weil eine Überschrift zu dem
+       gehört, was unter ihr steht.</p>
+    <div class="demo block">
+      <h1 style="margin:0">h1 — der Titel dieser Ansicht</h1>
+      <h2 style="margin:0">h2 — ein Abschnitt darin</h2>
+      <h3 style="margin:0">h3 — ein Unterabschnitt</h3>
+      <h4 style="margin:0">h4 — eine benannte Gruppe</h4>
+      <p class="section-label" style="margin:0">Beschriftung über einer Gruppe (.section-label)</p>
+    </div>
+    <div class="callout">
+      Pro Ansicht genau <strong>ein</strong> <code>h1</code>. Keine Größe von Hand setzen — das war
+      der Grund, warum es vorher stackweit genau eine einzige <code>h1</code>-Regel gab und alle
+      übrigen Überschriften Browservorgabe waren: 2em fett mit weitem Außenabstand, zu groß und zu
+      weit weg von dem, was sie überschreiben.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="abstaende">
+    <h2>Abstände, Radien, Tiefe</h2>
     <p>Abstände kommen aus der Leiter <code>--space-1</code> bis <code>--space-8</code>
        (4, 8, 12, 16, 24, 32, 48, 64&nbsp;px). Keine krummen Zwischenwerte.</p>
-    <div class="demo stack">
-      <table>
+    <div class="demo block">
+      <table class="data-table">
         <thead><tr><th>Variable</th><th>Wofür</th></tr></thead>
         <tbody>
-          <tr><td><code>--radius-sm</code> 8px</td><td>Formularfelder, kleine Flächen</td></tr>
-          <tr><td><code>--radius-md</code> 10px</td><td>Karten, Panels</td></tr>
-          <tr><td><code>--radius-lg</code> 14px</td><td>Dialoge</td></tr>
-          <tr><td><code>--radius-pill</code></td><td>Etiketten, Fortschrittsbalken</td></tr>
+          <tr><td><code>--radius-sm</code> 8px</td><td>Eingabefeld, Schaltfläche, kleine Kachel</td></tr>
+          <tr><td><code>--radius-md</code> 10px</td><td>Karte, Panel, Tabellenrahmen</td></tr>
+          <tr><td><code>--radius-lg</code> 14px</td><td>Dialog, Menü — was über der Seite schwebt</td></tr>
+          <tr><td><code>--radius-pill</code></td><td>Etikett, Filter, Fortschritt</td></tr>
+          <tr><td><code>--shadow-sm</code></td><td>ruhende Karte</td></tr>
+          <tr><td><code>--shadow-md</code></td><td>angehoben, unter dem Zeiger</td></tr>
+          <tr><td><code>--shadow-lg</code></td><td>Dialog, Menü, Popover</td></tr>
         </tbody>
       </table>
     </div>
-  </section>
-
-  <section>
-    <h2>Schrift</h2>
-    <p>IBM Plex Sans für alles, IBM Plex Mono für Werte, die man vergleicht oder abtippt —
-       MAC-Adressen, Prüfsummen, Messwerte, Befehlszeilen.</p>
-    <div class="demo stack">
-      <div style="font-size:var(--fs-xl)">Überschrift &mdash; --fs-xl</div>
-      <div style="font-size:var(--fs-lg)">Abschnitt &mdash; --fs-lg</div>
-      <div style="font-size:var(--fs-base)">Fließtext &mdash; --fs-base</div>
-      <div style="font-size:var(--fs-sm)">Nebentext &mdash; --fs-sm</div>
-      <div style="font-size:var(--fs-xs); color:var(--muted)">Beschriftung &mdash; --fs-xs, --muted</div>
-      <div style="font-family:var(--font-mono)">A8:5E:45:2F:0C:A7 &mdash; --font-mono</div>
+    <div class="callout">
+      Der Radius sagt, wie groß eine Fläche ist — nicht, wie freundlich sie sein soll. Alles auf
+      denselben Radius zu setzen nimmt der Anordnung genau diese Information. Im dunklen Thema
+      tragen die Ränder statt der Schatten: ein Schatten auf fast schwarzem Grund ist nicht
+      sichtbar, er trübt nur die Kante.
     </div>
   </section>
 
-  <section>
+  <!-- ================================================================== -->
+  <section id="aufbau">
+    <h2>Seitenaufbau</h2>
+    <p>Eine App schreibt <strong>keine eigene <code>main</code>-Regel</strong> mehr. Sie sagt nur,
+       wie breit sie ist.</p>
+<pre>:root { --page-max: var(--w-tool); }   /* 640px — ein Werkzeug auf einer Karte */
+:root { --page-max: var(--w-form); }   /* 560px — ein schmales Formular        */
+:root { --page-max: var(--w-page); }   /* 960px — Übersicht mit Raster/Tabelle */</pre>
+    <div class="callout">
+      Vorher stand <code>main { max-width; margin:0 auto; padding }</code> neunmal kopiert im
+      Bestand — mit drei verschiedenen Breiten und zwei verschiedenen Innenabständen.
+    </div>
+    <p>Dazu vier Anordnungshilfen, die die meisten einzelnen <code>margin-top</code>-Angaben
+       ersetzen:</p>
+<pre>&lt;div class="stack"&gt;…&lt;/div&gt;      Abstand ZWISCHEN den Kindern (--stack-gap)
+&lt;div class="cluster"&gt;…&lt;/div&gt;    waagerechte Gruppe, bricht um statt überzulaufen
+&lt;div class="toolbar"&gt;…&lt;/div&gt;    Inhalt links, Aktionen rechts (&lt;span class="spacer"&gt;)
+&lt;div class="grid-auto"&gt;…&lt;/div&gt;  selbstfüllendes Raster (--col-min)</pre>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="schaltflaechen">
     <h2>Schaltflächen</h2>
     <div class="demo">
       <button class="btn btn-primary">Speichern</button>
       <button class="btn btn-ghost">Abbrechen</button>
+      <button class="btn btn-danger">Löschen</button>
+      <button class="btn btn-ghost btn-sm">Klein</button>
       <button class="btn btn-primary" disabled>Deaktiviert</button>
-      <button class="icon-btn" aria-label="Beispiel">✳</button>
+      <button class="btn btn-primary is-busy">Speichert …</button>
+      <button class="icon-btn" aria-label="Beispiel"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v6M12 17v6M4.2 4.2l4.3 4.3M15.5 15.5l4.3 4.3M1 12h6M17 12h6M4.2 19.8l4.3-4.3M15.5 8.5l4.3-4.3"/></svg></button>
+      <button class="btn-icon" aria-label="Kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
     </div>
 <pre>&lt;button class="btn btn-primary"&gt;Speichern&lt;/button&gt;
-&lt;button class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;</pre>
-    <div class="note">
+&lt;button class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;
+&lt;button class="icon-btn"  aria-label="…"&gt;  44×44, in der Kopfleiste
+&lt;button class="btn-icon"  aria-label="…"&gt;  klein, rahmenlos, in einer Zeile</pre>
+    <div class="callout">
       Pro Ansicht genau <strong>eine</strong> primäre Schaltfläche. Sind zwei gleich wichtig, ist
-      keine von beiden wichtig.
+      keine von beiden wichtig. Die Beschriftung sagt, was passiert — „Speichern“, nicht
+      „Absenden“ — und behält denselben Namen durch den ganzen Vorgang: was „Veröffentlichen“
+      heißt, meldet danach „Veröffentlicht“.
     </div>
   </section>
 
-  <section>
+  <!-- ================================================================== -->
+  <section id="formular">
     <h2>Formularfelder</h2>
-    <p>Diese vier brauchen <strong>keine</strong> Klasse und keine eigene Regel in der App. Genau
-       das war vorher nicht so: ein Feld ohne App-Regel bekam den Browservorgabewert und war im
-       dunklen Thema weiß.</p>
-    <div class="demo stack">
-      <input type="text" placeholder="Textfeld mit Platzhalter">
-      <input type="search" placeholder="Suchfeld">
-      <select>
-        <option>Auswahlfeld</option>
-        <option>Zweiter Eintrag</option>
-      </select>
-      <textarea placeholder="Textbereich"></textarea>
-      <label style="display:flex; gap:8px; align-items:center; font-size:var(--fs-sm);">
+    <p>Diese brauchen <strong>keine</strong> Klasse und keine eigene Regel in der App.</p>
+    <div class="demo block">
+      <div class="field">
+        <label for="d1">Beschriftung</label>
+        <input id="d1" type="text" placeholder="Textfeld mit Platzhalter">
+        <span class="hint">Ein Hinweis sagt, was hier hineingehört — nicht, dass es ein Feld ist.</span>
+      </div>
+      <div class="field">
+        <label for="d2">Feld mit Fehler</label>
+        <input id="d2" type="text" value="192.168.1.999" aria-invalid="true">
+        <span class="field-error">Keine gültige IP-Adresse. Vier Zahlen von 0 bis 255, mit Punkten getrennt.</span>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="d3">Auswahl</label><select id="d3"><option>Erster Eintrag</option><option>Zweiter Eintrag</option></select></div>
+        <div class="field"><label for="d4">Suche</label><input id="d4" type="search" placeholder="Suchfeld"></div>
+      </div>
+      <div class="field"><label for="d5">Textbereich</label><textarea id="d5" placeholder="Mehrzeilig"></textarea></div>
+      <label style="display:flex; gap:8px; align-items:center; font-size:var(--fs-sm)">
         <input type="checkbox" checked> Ankreuzfeld
       </label>
+      <fieldset class="field-group">
+        <legend>Thematische Gruppe</legend>
+        <div class="field"><label for="d6">Feld in der Gruppe</label><input id="d6" type="text"></div>
+      </fieldset>
     </div>
-<pre>&lt;input type="text" placeholder="…"&gt;
-&lt;select&gt;…&lt;/select&gt;
-&lt;textarea&gt;&lt;/textarea&gt;</pre>
-    <div class="note">
-      Die Basisschicht greift nur, wenn nichts Spezifischeres da ist. Vorhandene app-eigene Regeln
-      gewinnen weiterhin — die Schicht kann also nichts umwerfen, was heute bewusst anders
-      aussieht.
-    </div>
-  </section>
-
-  <section>
-    <h2>Links</h2>
-    <div class="demo stack">
-      <p style="margin:0; font-size:var(--fs-sm);">
-        Ein <a href="#links">gewöhnlicher Link</a> im Fließtext. Farbe kommt aus
-        <code>--accent</code>, die Unterstreichung bleibt die Browservorgabe — sie ist das
-        Einzige, woran ein Link auch ohne Farbwahrnehmung erkennbar ist.
-      </p>
+<pre>&lt;div class="field"&gt;
+  &lt;label for="x"&gt;Beschriftung&lt;/label&gt;
+  &lt;input id="x" type="text"&gt;
+  &lt;span class="hint"&gt;…&lt;/span&gt;
+  &lt;span class="field-error"&gt;…&lt;/span&gt;   &lt;!-- + aria-invalid am Feld --&gt;
+&lt;/div&gt;</pre>
+    <div class="callout">
+      Ein Fehler sagt, was schiefging und wie man es behebt. Er entschuldigt sich nicht und bleibt
+      nie vage. Das <code>!</code> davor kommt aus dem System, damit die Aussage auch ohne
+      Farbwahrnehmung ankommt.
     </div>
   </section>
 
-  <section>
+  <!-- ================================================================== -->
+  <section id="reiter">
+    <h2>Reiter und Filter</h2>
+    <p>Zwei Bauformen, und eine klare Regel, wann welche.</p>
+
+    <h3>Unterstrich — gliedert eine Ansicht</h3>
+    <p>Bis etwa sechs Einträge, eine Zeile. Sie ordnen die Seite und konkurrieren nicht mit den
+       Schaltflächen daneben.</p>
+    <div class="demo block">
+      <div class="tabs" role="tablist" aria-label="Beispiel">
+        <button class="tab-btn" role="tab" aria-selected="true">Übersicht</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Inventar</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Verlauf</button>
+      </div>
+    </div>
+
+    <h3>Pillen — Auswahl aus vielen oder gruppierten Möglichkeiten</h3>
+    <p>Für eine Auswahl, die in mehreren Zeilen steht. Dort wäre ein Unterstrich sinnlos, weil die
+       Linie nur unter der letzten Zeile läge.</p>
+    <div class="demo block">
+      <div class="tabs is-pills" role="tablist" aria-label="Beispiel 2">
+        <p class="tab-group-label">Namen</p>
+        <button class="tab-btn" role="tab" aria-selected="true">DNS</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Whois</button>
+        <p class="tab-group-label">Erreichbarkeit</p>
+        <button class="tab-btn" role="tab" aria-selected="false">Ping</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Ports</button>
+      </div>
+    </div>
+
+    <h3>Filter — engt eine Liste ein</h3>
+    <p>Sieht aus wie eine Pille und ist doch etwas anderes: ein Filter schaltet keine Ansicht um,
+       und mehrere können gleichzeitig an sein. Deshalb <code>aria-pressed</code> statt
+       <code>aria-selected</code>.</p>
+    <div class="demo">
+      <div class="chips">
+        <span class="chip-group-label">Typ</span>
+        <button class="chip" aria-pressed="true">Switch <span class="chip-count">12</span></button>
+        <button class="chip" aria-pressed="false">Server <span class="chip-count">4</span></button>
+        <button class="chip" aria-pressed="false">Firewall <span class="chip-count">2</span></button>
+      </div>
+    </div>
+    <div class="callout">
+      Vorher hatten vier Apps <code>.tabs/.tab-btn</code> unter demselben Namen mit zwei völlig
+      verschiedenen Aussehen. Welches man bekam, hing davon ab, welche Datei zuletzt geladen wurde.
+      Das Tastaturverhalten (Pfeiltasten, Pos1/Ende) kommt aus <code>shared/tablist.js</code> und
+      hängt an <code>role="tablist"</code>, nicht an den Klassennamen.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="etiketten">
+    <h2>Etiketten und Zustand</h2>
+    <div class="demo">
+      <span class="badge badge-ok">✓ meldet sich</span>
+      <span class="badge badge-warn">! Platte fast voll</span>
+      <span class="badge badge-danger">✕ nicht erreichbar</span>
+      <span class="badge badge-info">i Wartung</span>
+      <span class="badge">– unbekannt</span>
+    </div>
+    <div class="demo">
+      <span><span class="dot is-ok"></span> gefüllt — meldet sich</span>
+      <span><span class="dot is-stale"></span> hohl — meldet sich nicht mehr</span>
+      <span><span class="dot is-never"></span> feiner Ring — war noch nie da</span>
+    </div>
+    <div class="demo">
+      <span class="status-ok">✓ aktiv</span>
+      <span class="status-warn">! läuft ab</span>
+      <span class="status-fail">✕ abgelaufen</span>
+      <span class="status-unknown">– unbekannt</span>
+    </div>
+    <div class="callout">
+      Die Form trägt die Aussage mit, nicht nur die Farbe. Das Zeichen steht im Markup und nicht in
+      CSS, damit es beim Kopieren einer Zeile mitgeht.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="tabelle">
+    <h2>Tabelle und Fakten</h2>
+    <p>Keine Zebrastreifen — bei Haarlinien zwischen den Zeilen sind sie überflüssiges Rauschen.
+       Zahlen stehen rechts und tabellarisch, damit man Größenordnungen an der Stellenzahl erkennt,
+       statt sie lesen zu müssen.</p>
+    <div class="demo block">
+      <table class="data-table">
+        <thead><tr><th>Gerät</th><th>IP</th><th class="num">Ports</th><th>Zustand</th></tr></thead>
+        <tbody>
+          <tr><td>sw-core-01</td><td class="mono">192.168.10.2</td><td class="num">48</td><td><span class="status-ok">✓ aktiv</span></td></tr>
+          <tr><td>sw-etage-02</td><td class="mono">192.168.10.3</td><td class="num">8</td><td><span class="status-warn">! läuft ab</span></td></tr>
+          <tr><td>fw-standort</td><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="status-fail">✕ offline</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Für Bezeichnung-und-Wert stattdessen die Faktenliste: die liest man von oben nach unten,
+       und Spalten zwingen das Auge dabei ins Zickzack.</p>
+    <div class="demo block">
+      <dl class="facts">
+        <div><dt>Seriennummer</dt><dd class="mono">FDO2145Q1WR</dd></div>
+        <div><dt>Betriebssystem</dt><dd>IOS-XE 17.9.4a</dd></div>
+        <div><dt>Standort</dt><dd>Serverraum EG</dd></div>
+        <div><dt>Gekauft</dt><dd class="is-empty">nicht hinterlegt</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="flaechen">
     <h2>Flächen</h2>
-    <div class="demo stack">
-      <div class="card" style="margin:0;">
-        <strong>.card</strong>
-        <p style="margin:4px 0 0; color:var(--muted); font-size:var(--fs-sm);">
-          Die gemeinsame Panel-Fläche. Vorher hatte jede App ihren eigenen Radius.
-        </p>
+    <div class="demo block">
+      <div class="card">
+        <div class="card-head">
+          <h3>.card</h3>
+          <button class="btn btn-ghost btn-sm">Aktion</button>
+        </div>
+        <p class="muted">Die gemeinsame Panelfläche. Vorher hatte sie in sechs Apps sechs
+           verschiedene Namen — .convert-card, .go-card, .lookup-card, .share-card, .speak-card,
+           .pass-card — und war jedes Mal dasselbe.</p>
       </div>
-      <div class="empty-state">
-        <h2>Noch nichts hier</h2>
-        <p>Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Immer sagen, was
-           als Nächstes zu tun ist.</p>
-        <button class="btn btn-primary">Ersten Eintrag anlegen</button>
-      </div>
+
+      <a class="list-row" href="#flaechen">
+        <span><span class="name">.list-row</span><span class="meta">eine anklickbare Zeile in einer Liste</span></span>
+        <span class="muted">→</span>
+      </a>
+
+      <div class="callout">.callout — ein Hinweis am Rand des Textflusses</div>
+      <div class="callout callout-warn">.callout-warn — sieh hin, aber es ist noch nichts passiert</div>
+      <div class="callout callout-danger">.callout-danger — hier ist etwas schiefgegangen</div>
+    </div>
+    <div class="callout">
+      Der Streifen links am <code>.callout</code> und an der KPI-Kachel ist die Portmarkierung des
+      Patchfelds und keine Verzierung — sie ist der Grund, warum eine Reihe solcher Blöcke wie ein
+      Feld auf einer Leiste liest und nicht wie eine Reihe Dashboard-Kacheln.
     </div>
   </section>
 
-  <section>
-    <h2>Ladezustand</h2>
+  <!-- ================================================================== -->
+  <section id="laden">
+    <h2>Laden und Leere</h2>
     <p>Statt eines Kringels die Form dessen, was gleich kommt.</p>
-    <div class="demo stack">
-      <div class="loading-state">
+    <div class="demo block">
+      <div class="loading-state" role="status">
+        <span class="sr-only">Lädt Geräte …</span>
         <div class="skeleton-block"></div>
         <div class="skeleton-line"></div>
         <div class="skeleton-line" style="width:70%"></div>
       </div>
     </div>
-<pre>&lt;div class="loading-state"&gt;
+<pre>&lt;div class="loading-state" role="status"&gt;
+  &lt;span class="sr-only"&gt;Lädt Geräte …&lt;/span&gt;
   &lt;div class="skeleton-block"&gt;&lt;/div&gt;
   &lt;div class="skeleton-line"&gt;&lt;/div&gt;
 &lt;/div&gt;</pre>
-  </section>
-
-  <section>
-    <h2>Zustand zeigen</h2>
-    <p>Nie Farbe allein. Wer rot und grün nicht unterscheiden kann, liest sonst gar nichts.
-       Zeichen, Form oder Wort müssen die Aussage mittragen.</p>
-    <div class="demo stack">
-      <div style="display:flex; gap:var(--space-4); font-size:var(--fs-sm);">
-        <span><span style="color:#3f7d4e; font-weight:700;">✓</span> aktiv</span>
-        <span><span style="color:var(--danger); font-weight:700;">!</span> nicht aktiv</span>
-        <span><span style="color:var(--muted); font-weight:700;">–</span> unbekannt</span>
+    <div class="callout">
+      Der <code>.sr-only</code>-Text ist nicht optional: das Flimmern bedeutet für einen
+      Screenreader nichts.
+    </div>
+    <div class="demo block">
+      <div class="empty-state">
+        <h2>Noch keine Schränke</h2>
+        <p>Ein Schrank hält die Geräte und ihre Verkabelung. Leg den ersten an, dann kannst du
+           Geräte einhängen und Ports verbinden.</p>
+        <button class="btn btn-primary">Ersten Schrank anlegen</button>
       </div>
+    </div>
+    <div class="callout">
+      Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Er sagt, was als Nächstes
+      zu tun ist, und hat den Knopf dafür gleich dabei.
     </div>
   </section>
 
-  <section>
-    <h2>Barrierefreiheit — das Mindestmaß</h2>
-    <div class="demo stack">
-      <table>
+  <!-- ================================================================== -->
+  <section id="bewegung">
+    <h2>Bewegung</h2>
+    <p>Bewegung ist eine Antwort, keine Verzierung. Sie zeigt, was sich gerade geändert hat und
+       wohin etwas gegangen ist.</p>
+    <div class="demo block">
+      <table class="data-table">
         <tbody>
-          <tr><td>Tastaturfokus</td><td>sichtbar, kommt aus <code>:focus-visible</code> in tokens.css — nie <code>outline:none</code></td></tr>
-          <tr><td>Nur für Screenreader</td><td><code>class="sr-only"</code> statt <code>display:none</code></td></tr>
-          <tr><td>Ausblenden</td><td><code>el.hidden = true</code> oder <code>class="hidden"</code></td></tr>
-          <tr><td>Schaltfläche ohne Text</td><td>braucht <code>aria-label</code></td></tr>
-          <tr><td>Bewegung</td><td><code>prefers-reduced-motion</code> respektieren</td></tr>
+          <tr><td><code>--dur-1</code> 120&nbsp;ms</td><td>Zustand am Ort: Farbe, Rand, Haken</td></tr>
+          <tr><td><code>--dur-2</code> 180&nbsp;ms</td><td>Öffnen, Einblenden, Ankommen</td></tr>
+          <tr><td><code>--dur-3</code> 320&nbsp;ms</td><td>größere Wege, selten</td></tr>
+          <tr><td><code>--ease-out</code></td><td>kommt an und bleibt stehen</td></tr>
         </tbody>
       </table>
     </div>
+    <div class="callout">
+      Beim Laden einer Ansicht gibt es genau <strong>einen</strong> Moment, nicht fünf. Eine Kette
+      nacheinander einschwebender Abschnitte und ein Aufleuchten bei jedem Überfahren sind
+      Bewegung ohne Aussage — und verzögern außerdem das Lesen.
+      <code>prefers-reduced-motion</code> schaltet alles davon zentral ab; keine App muss das
+      selbst noch einmal abfangen.
+    </div>
   </section>
 
-  <section>
-    <h2>Beide Themen prüfen</h2>
-    <p>Jede neue Ansicht wird in hell <em>und</em> dunkel angesehen, bevor sie fertig ist. Beide
-       Fehler, die diese Seite ausgelöst haben — das weiße Suchfeld und die blauen Links — waren
-       im hellen Thema unauffällig und im dunklen unbrauchbar. Oben rechts ist der Schalter.</p>
+  <!-- ================================================================== -->
+  <section id="barrierefrei">
+    <h2>Barrierefreiheit — das Mindestmaß</h2>
+    <div class="demo block">
+      <table class="data-table">
+        <tbody>
+          <tr><td>Tastaturfokus</td><td>sichtbar, kommt aus <code>:focus-visible</code> — nie <code>outline:none</code> ohne Ersatz</td></tr>
+          <tr><td>Nur für Screenreader</td><td><code>class="sr-only"</code> statt <code>display:none</code></td></tr>
+          <tr><td>Ausblenden</td><td><code>el.hidden = true</code> oder <code>class="hidden"</code></td></tr>
+          <tr><td>Schaltfläche ohne Text</td><td>braucht <code>aria-label</code></td></tr>
+          <tr><td>Zielgröße</td><td>44×44 für alles, was man mit dem Finger trifft</td></tr>
+          <tr><td>Zustand</td><td>nie Farbe allein — Zeichen, Form oder Wort tragen mit</td></tr>
+          <tr><td>Bewegung</td><td><code>prefers-reduced-motion</code> wird zentral respektiert</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <strong>Jede neue Ansicht wird in hell UND dunkel angesehen, bevor sie fertig ist.</strong>
+      Die beiden Fehler, die diese Seite überhaupt ausgelöst haben — das weiße Suchfeld und die
+      browserblauen Links — waren im hellen Thema unauffällig und im dunklen unbrauchbar.
+      Oben rechts ist der Schalter.
+    </div>
   </section>
 
-</div>
+</main>
 
-<script src="https://auth.emha.app/shared/theme.js"></script>
 </body>
 </html>

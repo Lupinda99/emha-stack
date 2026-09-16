@@ -30,13 +30,13 @@ async function api(path, opts) {
 
 function renderIdle(error) {
   view.innerHTML = `
-    <div class="convert-card">
+    <div class="card">
       <h1>Dateien umwandeln</h1>
       <p class="muted">Bild, Audio oder Video hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und danach sofort wieder gelöscht.</p>
       <label for="file-input" class="dropzone" id="dropzone">
         <span class="dropzone-title">Datei(en) hierher ziehen oder klicken</span>
         <span class="muted">Bilder: JPG, PNG, WebP, AVIF, TIFF, GIF · Audio: MP3, WAV, OGG, FLAC, AAC, M4A · Video: MP4, MOV, AVI, MKV, WebM</span>
-        <input id="file-input" type="file" multiple class="visually-hidden">
+        <input id="file-input" type="file" multiple class="sr-only">
       </label>
       ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       <button type="button" class="btn btn-ghost" id="contacts-mode-btn" style="margin-top:var(--space-4);">Kontakte für 3CX konvertieren</button>
@@ -74,7 +74,7 @@ function handleFileSelection(fileList) {
 
 function renderBusy(message) {
   view.innerHTML = `
-    <div class="convert-card">
+    <div class="card">
       <p class="muted">${escapeHtml(message)}</p>
     </div>
   `;
@@ -182,7 +182,7 @@ function renderReady(job) {
 
   function draw() {
     view.innerHTML = `
-      <div class="convert-card">
+      <div class="card">
         <h1>${escapeHtml(job.originalName)}</h1>
         <p class="muted">${CATEGORY_LABELS[job.category]} erkannt (.${job.sourceExt}) · ${formatBytes(job.size)}${
       job.dimensions ? ` · ${job.dimensions.width}×${job.dimensions.height}px` : ""
@@ -325,7 +325,7 @@ function renderBatchReady(batch) {
 
   function draw() {
     view.innerHTML = `
-      <div class="convert-card">
+      <div class="card">
         <h1>${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]})</h1>
         <ul class="result-list" style="margin-bottom:var(--space-4);">
           ${batch.jobs.map((j) => `<li>${escapeHtml(j.originalName)}</li>`).join("")}
@@ -441,13 +441,13 @@ const CONTACTS_COL_LABELS = { FirstName: "Vorname", LastName: "Nachname", Compan
 
 function renderContactsIdle(error) {
   view.innerHTML = `
-    <div class="convert-card">
+    <div class="card">
       <h1>Kontakte für 3CX</h1>
       <p class="muted">CSV oder Excel-Datei hochladen (Outlook-Export, alte TK-Anlage, CRM, eigene Tabelle) — wird ins 3CX-Import-Format gebracht: Umlaute vereinheitlicht, Anrede/Titel vom Namen getrennt, Rufnummern bereinigt (Amtsholung entfernt, Auslandsnummern erhalten), Mobilnummer immer an erster Stelle.</p>
       <label for="contacts-file-input" class="dropzone" id="contacts-dropzone">
         <span class="dropzone-title">Datei hierher ziehen oder klicken</span>
         <span class="muted">CSV, XLSX, XLS</span>
-        <input id="contacts-file-input" type="file" accept=".csv,.xlsx,.xls,.xlsm" class="visually-hidden">
+        <input id="contacts-file-input" type="file" accept=".csv,.xlsx,.xls,.xlsm" class="sr-only">
       </label>
       ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       <button type="button" class="btn btn-ghost" id="back-btn" style="margin-top:var(--space-4);">← Zurück zu Bild/Audio/Video</button>
@@ -492,13 +492,13 @@ async function uploadContacts(file) {
 function renderContactsResult(data, originalName) {
   const downloadName = originalName.replace(/\.[^./]+$/, "") + "_3cx.csv";
   view.innerHTML = `
-    <div class="convert-card">
+    <div class="card">
       <h1>${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt</h1>
       <p class="muted">Kurz gegenprüfen — Namen sauber getrennt? Mobilnummer gefüllt?</p>
       ${
         data.preview.length > 0
           ? `<div class="table-scroll">
-               <table class="preview-table">
+               <table class="data-table">
                  <thead><tr>${CONTACTS_PREVIEW_COLS.map((c) => `<th>${escapeHtml(CONTACTS_COL_LABELS[c])}</th>`).join("")}</tr></thead>
                  <tbody>
                    ${data.preview

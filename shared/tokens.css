@@ -1,29 +1,138 @@
-/*
- * emha.app shared design tokens + base styles — "Patchfeld" system.
- * Single source of truth for all three surfaces (dashboard, know, auth).
- * Loaded via <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
- */
+/* ============================================================================
+   emha.app — gemeinsames Designsystem
+   ============================================================================
 
+   Diese Datei ist die einzige Quelle für das Aussehen aller Apps. Was hier
+   steht, wird in keiner App noch einmal geschrieben.
+
+   Die Vereinbarung, in drei Sätzen:
+
+     1. Vor einer neuen Ansicht zuerst in die Designvorlage sehen:
+        https://auth.emha.app/shared/design.html
+     2. Gibt es die Sache dort, wird die Klasse benutzt — nicht nachgebaut.
+     3. Braucht man sie öfter als einmal, kommt sie hierher. Eine eigene Regel
+        in der App schreibt man nur für das, was wirklich nur diese eine
+        Ansicht braucht.
+
+   Warum das hier so ausführlich steht: die Leiter aus Farb-, Abstands- und
+   Schriftvariablen gab es vorher schon, aber niemand stand darauf. Gemessen am
+   2026-09-16 waren im Bestand:
+
+     · `main { max-width; margin:0 auto; padding }` neunmal kopiert, mit drei
+       verschiedenen Breiten und zwei verschiedenen Innenabständen
+     · sechs Klassennamen (.convert-card, .go-card, .lookup-card, .share-card,
+       .speak-card, .pass-card) für genau das, was .card schon war
+     · .btn-icon fünfmal einzeln definiert, jedes Mal leicht anders
+     · .status-ok/-warn/-fail dreimal, mit drei verschiedenen Grüntönen
+     · .tabs/.tab-btn viermal, unter demselben Namen mit zwei völlig
+       verschiedenen Aussehen
+     · 31 verschiedene font-size-Rohwerte, obwohl es eine Token-Leiter gab
+     · stackweit genau eine einzige h1-Regel — alle übrigen Überschriften waren
+       Browservorgabe
+
+   Aufbau dieser Datei:
+
+     1  Variablen         Farbe, Zustand, Schrift, Abstand, Radius, Tiefe, Bewegung
+     2  Grundschicht      rohe Elemente: body, Überschriften, Absätze, Links, Code
+     3  Aufbau            main, .stack, .cluster, .toolbar, .grid-auto, .view-header
+     4  Formular          Eingabefelder, Auswahl, .field, .hint, .field-error
+     5  Bausteine         .btn, .icon-btn, .card, .tabs, .chip, .badge, .data-table,
+                          .facts, .list-row, .dialog, .callout, .empty-state
+     6  Zustand           Laden, Leere, Fehler, Erfolg
+     7  Rahmen            Kopfleiste, Kontomenü
+     8  Bewegung & Druck
+     9  Schriftdateien
+
+   ============================================================================ */
+
+
+/* ============================================================================
+   1  VARIABLEN
+   ========================================================================= */
 
 :root {
-  /* Text/link accent — deep cable blue, AA-checked against --bg/--card (8.1:1). */
-  --accent: #1f4e79;
-  /* Solid fill accent (buttons) — checked against white text (8.7:1). Same value as --accent in light mode. */
-  --accent-solid: #1f4e79;
+  /* --- Flächen -------------------------------------------------------------
+     Drei Ebenen, mehr nicht: die Seite, eine Fläche darauf, und ein Feld, das
+     darin vertieft liegt. Wer eine vierte Ebene braucht, braucht in Wahrheit
+     eine andere Anordnung. */
+  --bg: #e9ebe6;                /* die Seite */
+  --card: #f8f8f5;              /* Karte, Panel, Dialog */
+  --border: #d3d6cf;            /* Haarlinie, 1px, nie dicker */
+
+  --text: #171b20;
+  --muted: #5b6167;             /* Nebentext, Beschriftungen, Einheiten */
+
+  /* --- Akzent --------------------------------------------------------------
+     Kabelblau. --accent färbt Text und Linien, --accent-solid füllt Flächen
+     mit weißer Schrift darauf. Im hellen Thema gleich, im dunklen nicht —
+     deshalb sind sie nicht austauschbar. */
+  --accent: #1f4e79;            /* 8,1:1 auf --bg */
+  --accent-solid: #1f4e79;      /* 8,7:1 gegen weiße Schrift */
   --accent-solid-hover: #163a5c;
 
-  --bg: #e9ebe6;
-  --card: #f8f8f5;
-  --text: #171b20;
-  --muted: #5b6167;
-  --border: #d3d6cf;
-  --danger: #dc2626;
+  /* Getönte Auflage für Zeilen unter dem Zeiger und für die ausgewählte Zeile.
+     Vorher hat sich das jede App als rgba(31,78,121,0.07) selbst hingeschrieben
+     — mit der Folge, dass eine Änderung am Akzent hier nicht mitkam. */
+  --accent-wash: rgba(31, 78, 121, 0.07);
+  --accent-wash-strong: rgba(31, 78, 121, 0.11);
 
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-pill: 999px;
+  /* --- Zustandsfarben ------------------------------------------------------
+     Vier Aussagen, mehr gibt es nicht: es läuft, sieh hin, es ist kaputt, wir
+     wissen es nicht. Alle vier sind gegen --card auf mindestens 4,5:1 geprüft.
 
+     Der Warnton war vorher stackweit #b8860b — auf Kartengrund sind das 3,0:1
+     und damit unter AA. In doku, lookup und status stand echte Warnmeldung in
+     dieser Farbe. #8a6400 sagt dasselbe und ist lesbar (5,0:1).
+
+     Nie Farbe allein. Jede Zustandsanzeige trägt zusätzlich ein Zeichen, eine
+     Form oder ein Wort — sonst ist sie für farbfehlsichtige Nutzer keine
+     Aussage, sondern eine Behauptung. */
+  --ok: #3f7d4e;                /* 4,6:1 */
+  --warn: #8a6400;              /* 5,0:1 */
+  --danger: #dc2626;            /* 4,5:1 */
+  --info: var(--accent);
+  --neutral: var(--muted);
+
+  /* --- Schrift -------------------------------------------------------------
+     Plex Sans für alles. Plex Mono ausschließlich für Werte, die man
+     vergleicht, abtippt oder diktiert: Adressen, Prüfsummen, Messwerte,
+     Portnummern, Befehlszeilen. Mono als Gestaltungsmittel für Beschriftungen
+     wäre Dekoration und ist hier nicht gemeint. */
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Acht Stufen. Sie stammen aus dem, was im Bestand ohnehin schon am
+     häufigsten stand — die Leiter ist also nicht erfunden, sondern aufgeräumt.
+     Wer eine neue Größe braucht, braucht fast immer eine vorhandene. */
+  /* Unterhalb der Leseschrift. NUR für Beschriftung, die auf einer Blende oder
+     einem Etikett steht und nicht gelesen, sondern abgezählt wird — Portnummern,
+     der Namensstreifen einer Geräteblende. Nie für Fließtext oder Bedienelemente.
+     Vorher standen dafür in doku vier verschiedene Werte nebeneinander (0.6rem,
+     0.62rem, 0.68rem, 10px) und meinten alle dasselbe. */
+  --fs-3xs: 0.625rem;           /*  10px — Blenden-/Etikettenbeschriftung */
+  --fs-2xs: 0.6875rem;          /*  11px — Portnummern, Mikro-Beschriftung */
+  --fs-xs:  0.75rem;            /* 12px — Tabellenkopf, Meta, Einheiten */
+  --fs-sm:  0.85rem;            /* 14px — Nebentext, dichte Tabellen, Reiter */
+  --fs-base: 0.95rem;           /* 15px — Fließtext, Eingabefelder */
+  --fs-md:  1.05rem;            /* 17px — h3, Dialogüberschrift */
+  --fs-lg:  1.25rem;            /* 20px — h2 */
+  --fs-xl:  1.5rem;             /* 24px — h1 */
+  --fs-2xl: 2rem;               /* 32px — die eine große Zahl, die Startseite */
+
+  --lh-tight: 1.2;              /* Überschriften, große Zahlen */
+  --lh-snug: 1.35;              /* dichte Listen, Tabellenzellen */
+  --lh-base: 1.55;              /* Fließtext */
+
+  --fw-normal: 400;
+  --fw-medium: 500;             /* Messwerte in Mono */
+  --fw-semibold: 600;           /* Überschriften, Schaltflächen, Namen */
+  --fw-bold: 700;
+
+  /* Zeilenlänge. Über 80 Zeichen verliert das Auge beim Rücksprung die Zeile. */
+  --measure: 68ch;
+
+  /* --- Abstände ------------------------------------------------------------
+     4 · 8 · 12 · 16 · 24 · 32 · 48 · 64. Keine krummen Zwischenwerte. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -33,65 +142,219 @@
   --space-7: 48px;
   --space-8: 64px;
 
-  --shadow-elevated: 0 8px 24px rgba(23, 27, 32, 0.12);
+  /* --- Radien --------------------------------------------------------------
+     Der Radius sagt, wie groß eine Fläche ist — nicht, wie freundlich sie sein
+     soll. Klein für Felder, mittel für Flächen, groß für das, was über der
+     Seite liegt. Alles auf denselben Radius zu setzen nimmt der Anordnung
+     genau diese Information. */
+  --radius-sm: 8px;             /* Eingabefeld, Schaltfläche, kleine Kachel */
+  --radius-md: 10px;            /* Karte, Panel, Tabellenrahmen */
+  --radius-lg: 14px;            /* Dialog, Menü — was über der Seite schwebt */
+  --radius-pill: 999px;         /* Etikett, Filter, Fortschritt */
 
-  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* --- Tiefe ---------------------------------------------------------------
+     Drei Stufen, passend zu den drei Radien. Im hellen Thema trägt der
+     Schatten, im dunklen der Rand — ein Schatten auf fast schwarzem Grund ist
+     schlicht nicht sichtbar und macht die Fläche nur schmutzig. */
+  --shadow-sm: 0 1px 2px rgba(23, 27, 32, 0.04), 0 1px 3px rgba(23, 27, 32, 0.05);
+  --shadow-md: 0 2px 4px rgba(23, 27, 32, 0.04), 0 8px 16px -8px rgba(23, 27, 32, 0.14);
+  --shadow-lg: 0 8px 24px rgba(23, 27, 32, 0.12);
+  --shadow-elevated: var(--shadow-lg);   /* alter Name, bleibt gültig */
 
-  /* Type scale — added to give the many one-off 0.75-0.95rem font-sizes scattered across each
-     app's own stylesheet a shared vocabulary to converge on over time. Additive only: nothing
-     existing was force-migrated onto these tonight, to avoid an unreviewed visual sweep across
-     every app at once. New UI should reach for these instead of a fresh one-off rem value. */
-  --fs-xs: 0.75rem;
-  --fs-sm: 0.85rem;
-  --fs-base: 0.95rem;
-  --fs-md: 1.05rem;
-  --fs-lg: 1.25rem;
-  --fs-xl: 1.5rem;
+  /* --- Bewegung ------------------------------------------------------------
+     Bewegung ist eine Antwort, keine Verzierung. Sie zeigt, was sich gerade
+     geändert hat und wohin etwas gegangen ist. Eine Einblendung auf jeder
+     Karte und ein Aufleuchten bei jedem Überfahren sind genau das Gegenteil:
+     Bewegung ohne Aussage.
 
-  /* Faint patch-panel port-grid texture for the page background — ties the empty space around
-     single-card utility apps (auth, convert, lookup, speak, pass, share) back to the cable/
-     patch-panel metaphor instead of reading as blank leftover space. Subtle by design: it should
-     only register in genuinely empty areas, never compete with real content. */
+     Beim Laden einer Ansicht gibt es genau einen Moment, nicht fünf. */
+  --dur-1: 120ms;               /* Zustand am Ort: Farbe, Rand, Haken */
+  --dur-2: 180ms;               /* Öffnen, Einblenden, Ankommen */
+  --dur-3: 320ms;               /* größere Wege, selten */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);     /* kommt an und bleibt stehen */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* --- Seitenbreite --------------------------------------------------------
+     Jede App setzt --page-max einmal auf :root und schreibt nie wieder eine
+     eigene main-Regel. Drei Werte decken alles ab:
+
+       --w-form  560px   ein einzelnes schmales Formular (profile)
+       --w-tool  640px   ein Werkzeug auf einer Karte (convert, lookup, pass,
+                         share, speak, labels)
+       --w-page  960px   Übersicht mit Raster oder Tabelle (Startseite, go,
+                         status, know)
+
+     doku setzt einen eigenen, breiteren Wert: eine Schrankansicht ist so
+     breit, wie der Schrank ist. */
+  --w-form: 560px;
+  --w-tool: 640px;
+  --w-page: 960px;
+  --page-max: var(--w-page);
+
+  /* Feine Punktrasterung des Seitenhintergrunds — das Patchfeld hinter allem.
+     Sie darf nur in wirklich leeren Bereichen auffallen und nie mit Inhalt
+     konkurrieren. */
   --texture-dot: rgba(23, 27, 32, 0.07);
 }
 
 :root[data-theme="dark"] {
-  /* Lighter cable blue — AA-checked against dark --bg (6.1:1). */
-  --accent: #5b9bd5;
-  /* Darker blue for solid fills — checked against white text (5.3:1). */
-  --accent-solid: #2f6fae;
-  --accent-solid-hover: #24578c;
-
   --bg: #14171c;
   --card: #1b1f26;
+  --border: #2c313b;
+
   --text: #eef0ea;
   --muted: #9aa0a8;
-  --border: #2c313b;
+
+  --accent: #5b9bd5;            /* 6,1:1 auf dunklem --bg */
+  --accent-solid: #2f6fae;      /* 5,3:1 gegen weiße Schrift */
+  --accent-solid-hover: #24578c;
+  --accent-wash: rgba(91, 155, 213, 0.10);
+  --accent-wash-strong: rgba(91, 155, 213, 0.16);
+
+  --ok: #6aae7c;                /* 6,2:1 */
+  --warn: #d9a441;              /* 7,3:1 */
   --danger: #f87171;
-  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.4);
+
+  /* Im Dunklen tragen die Ränder, nicht die Schatten. --shadow-sm ist
+     absichtlich leer: ein Schatten unter einer Karte auf #14171c ist nicht zu
+     sehen, er trübt nur die Kante. */
+  --shadow-sm: none;
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.45);
+
   --texture-dot: rgba(255, 255, 255, 0.055);
 }
+
+
+/* ============================================================================
+   2  GRUNDSCHICHT — wie ein rohes Element aussieht, wenn niemand etwas dazu sagt
+   ----------------------------------------------------------------------------
+   Diese Schicht ist ein Auffangnetz, kein Diktat. Zwei Regeln machen sie
+   ungefährlich:
+
+     · Nur nackte Elementselektoren, Spezifität (0,0,1). Jede vorhandene Regel
+       einer App mit Klasse oder Id gewinnt weiterhin. Die Schicht greift also
+       ausschließlich dort, wo sonst gar nichts stünde.
+
+     · Nie eine Pseudoklasse in einer Regel, die von Komponenten überstimmt
+       werden soll. `a:visited` hat Spezifität (0,1,1) und schlägt damit
+       `.btn-ghost` (0,1,0) — Folge war, dass jede besuchte Schaltfläche blau
+       wurde. Nur `a { color: … }` schreiben; das Verlauf-Lila kommt trotzdem
+       nicht zurück, weil Autorenregeln die Browservorgabe schon aufgrund ihrer
+       Herkunft schlagen, unabhängig von der Spezifität.
+   ========================================================================= */
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
   font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: var(--lh-base);
+  color: var(--text);
   background-color: var(--bg);
   background-image: radial-gradient(circle, var(--texture-dot) 1.5px, transparent 1.5px);
   background-size: 28px 28px;
-  color: var(--text);
-  line-height: 1.55;
+  /* Bewusst KEIN background-attachment: fixed. Ein fester Hintergrund sieht beim
+     Scrollen zwar ruhiger aus, zwingt den Browser aber dazu, das 28px-Raster bei
+     jedem Scroll-Frame über die volle Seitenhöhe neu zu rastern — auf einer
+     langen Seite (die Designvorlage ist über 8000px hoch) ist das teuer und
+     bringt nichts ein. Die Punkte laufen mit; sie sollen ohnehin nicht
+     auffallen. */
+  -webkit-text-size-adjust: 100%;
+}
+
+/* --- Überschriften ---------------------------------------------------------
+   Das hier fehlte vollständig. Stackweit gab es genau eine h1-Regel, alles
+   andere war Browservorgabe: h1 als 2em fett mit 0.67em Außenabstand oben und
+   unten. Das ist für eine Anwendungsansicht zu groß und steht zu weit von dem
+   weg, was es überschreibt — der Titel schwebte über der Seite, statt sie
+   anzuführen.
+
+   Vier Stufen, jede deutlich unterscheidbar, alle mit engem Abstand nach unten:
+   eine Überschrift gehört zu dem, was unter ihr steht, nicht zu dem darüber.
+   Deshalb hat sie oben viel und unten wenig Abstand. */
+h1, h2, h3, h4, h5, h6 {
+  margin-block: 0 var(--space-2);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  text-wrap: balance;
+}
+h1 { font-size: var(--fs-xl); letter-spacing: -0.012em; }
+h2 { font-size: var(--fs-lg); letter-spacing: -0.006em; }
+h3 { font-size: var(--fs-md); }
+h4 { font-size: var(--fs-base); }
+h5, h6 { font-size: var(--fs-sm); color: var(--muted); }
+
+/* Eine Überschrift, die auf Text folgt, braucht Abstand nach oben. Eine, die
+   eine Fläche anführt, nicht — deshalb :not(:first-child) statt margin-top auf
+   allen. */
+h2:not(:first-child), h3:not(:first-child) { margin-top: var(--space-5); }
+
+p { margin-block: 0 var(--space-3); max-width: var(--measure); }
+p:last-child { margin-bottom: 0; }
+
+ul, ol { margin-block: 0 var(--space-3); padding-inline-start: 1.4em; }
+
+small { font-size: var(--fs-xs); }
+
+code, kbd, samp, pre {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin-block: var(--space-5);
+}
+
+/* Links. Ohne diese Regel fällt jeder Link, den keine Komponente einfärbt, auf
+   das Browserblau zurück — auf dem dunklen Kartengrund unlesbar. Die
+   Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an
+   dem ein Link auch ohne Farbwahrnehmung als Link erkennbar ist. */
+a { color: var(--accent-solid); text-underline-offset: 2px; }
+:root[data-theme="dark"] a { color: var(--accent); }
+
+/* Sichtbarer Tastaturfokus überall. Nichts darf den Fokus unterdrücken, ohne
+   ihn zu ersetzen. */
+:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+:root[data-theme="dark"] :focus-visible { outline-color: var(--accent); }
+
+/* --- Textwerkzeuge --------------------------------------------------------- */
+
+.muted { color: var(--muted); }
+.mono { font-family: var(--font-mono); }
+
+/* Tabellarische Ziffern für alles, was untereinander verglichen wird oder sich
+   live ändert. Proportionale Ziffern lassen eine Spalte bei jeder
+   Aktualisierung sichtbar zappeln. */
+.num { font-variant-numeric: tabular-nums; }
+
+/* Kleine Bezeichnung über einer Gruppe von Bedienelementen. Bewusst sparsam:
+   eine gesperrte Versalzeile über jeder Überschrift ist die verbreitetste
+   Verzierung ohne Inhalt. Hier trägt sie Information — sie benennt eine Gruppe,
+   die sonst keinen Namen hätte, so wie die Beschriftung über einem Feld am
+   echten Patchfeld. */
+.section-label {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 var(--space-2);
 }
 
 .hidden { display: none !important; }
 
-/* Visually hides an element while keeping it in the accessibility tree and the tab order — for
-   screen-reader-only status text/labels, and for a native form control (e.g. <input type="file">)
-   that a styled <label>/wrapper visually replaces but must stay real and keyboard-operable. Never
-   use `hidden`/`display:none` for either case: both remove the element from the tab order and the
-   accessibility tree entirely, which is exactly what a screen-reader-only control must not do. */
+/* Versteckt ein Element optisch, lässt es aber im Fokuszug und im
+   Barrierefreiheitsbaum — für Text, den nur ein Screenreader hört, und für ein
+   echtes Bedienelement, das eine gestaltete Hülle optisch ersetzt. Nie
+   `hidden`/`display:none` dafür: beides entfernt das Element vollständig, und
+   genau das darf bei einem bedienbaren Element nicht passieren. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -104,122 +367,94 @@ body {
   border: 0;
 }
 
-/* Shared loading-skeleton vocabulary — a generic "structure is coming" placeholder so a view never
-   renders as a blank area while its first fetch is in flight. Apply `.skeleton-line`/
-   `.skeleton-block` (any width via inline style) inside a `.loading-state[role="status"]` wrapper;
-   pair with a `.sr-only` text node carrying the actual "Lädt X..." announcement, since the shimmer
-   itself conveys nothing to a screen reader. Respects prefers-reduced-motion by falling back to a
-   static tint instead of an animated shimmer. */
-.skeleton-line,
-.skeleton-block {
-  background: linear-gradient(90deg, var(--border) 25%, var(--card) 37%, var(--border) 63%);
-  background-size: 400% 100%;
-  animation: skeleton-shimmer 1.4s ease infinite;
-  border-radius: var(--radius-sm);
-}
-.skeleton-line { height: 0.9rem; margin: 0.5rem 0; }
-.skeleton-block { height: 4rem; margin: 0.75rem 0; }
-.loading-state { padding: var(--space-3) 0; }
-@keyframes skeleton-shimmer {
-  0% { background-position: 100% 50%; }
-  100% { background-position: 0 50%; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton-line,
-  .skeleton-block {
-    animation: none;
-    background: var(--border);
-  }
+
+/* ============================================================================
+   3  AUFBAU
+   ========================================================================= */
+
+/* Der Seitenrahmen. Eine Regel für alle — jede App sagt nur noch, wie breit sie
+   ist, indem sie --page-max auf :root setzt. */
+main {
+  width: 100%;
+  max-width: var(--page-max);
+  margin-inline: auto;
+  padding: var(--space-7) var(--space-4) var(--space-8);
 }
 
-/* Visible keyboard focus indicator everywhere — no element should rely on browser default outline
-   alone, but nothing should suppress focus without replacing it either. */
-:focus-visible {
-  outline: 2px solid var(--accent-solid);
-  outline-offset: 2px;
+@media (max-width: 640px) {
+  main { padding-top: var(--space-5); }
 }
 
-/* Shared surface/panel component — was previously redefined ad hoc (with 3 different radii) in
-   every surface's own stylesheet. Anything that needs a bordered panel uses this. */
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
-}
+/* Senkrechter Rhythmus. Ersetzt die hunderte einzelner margin-top-Angaben:
+   Abstand gehört zwischen die Dinge, nicht an die Dinge. */
+.stack > * + * { margin-top: var(--stack-gap, var(--space-4)); }
+.stack-sm { --stack-gap: var(--space-2); }
+.stack-lg { --stack-gap: var(--space-6); }
 
-/* Shared icon-button base (theme toggle, close buttons, etc). Rectangular by default — only the
-   account avatar (a person) gets a circle, everything else reads as a labeled instrument control.
-   44x44 is the WCAG 2.2 AA (2.5.8) minimum target size — was 40x40. */
-.icon-btn {
-  width: 44px;
-  height: 44px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: var(--radius-sm);
-  font-size: 1.1rem;
-  line-height: 1;
-  cursor: pointer;
+/* Waagerechte Gruppe, die umbricht statt zu überlaufen. */
+.cluster {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  padding: 0;
-  margin: 0;
+  gap: var(--space-2);
 }
-.icon-btn:hover { border-color: var(--accent-solid); }
 
-/* Shared button component: .btn (base) + .btn-primary / .btn-ghost variants. */
-.btn {
-  cursor: pointer;
-  font-family: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
-  padding: 0.7rem 1.1rem;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: transparent;
-  color: var(--text);
+/* Werkzeugleiste: links der Inhalt, rechts die Aktionen, auf schmalen Schirmen
+   untereinander. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
-/* Viele Schaltflaechen sind in Wahrheit <a class="btn"> (Navigation). Ohne das hier traegt so
-   ein Knopf die Unterstreichung der Browservorgabe fuer Links — sichtbar falsch, und bisher hat
-   es jede App fuer sich uebersehen. */
-.btn, .icon-btn { text-decoration: none; }
+.toolbar > .spacer { flex: 1; }
 
-.btn-primary { background: var(--accent-solid); color: white; }
-.btn-primary:hover { background: var(--accent-solid-hover); }
-.btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
-.btn-ghost:hover { border-color: var(--accent-solid); }
-.btn:disabled { opacity: 0.6; cursor: default; }
+/* Raster, das sich selbst füllt. --col-min steuert, ab wann umbrochen wird. */
+.grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--col-min, 220px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
 
-/* --- Basisschicht: wie ein rohes Element aussieht, wenn niemand etwas dazu sagt ------------
- *
- * Der Grund, warum es diesen Abschnitt gibt: tokens.css hatte Farben, Abstände und fertige
- * Komponenten (.btn, .card, .empty-state) — aber für ein Textfeld, einen Textbereich und einen
- * Link keine einzige Regel. Jede App hat das deshalb für sich beantwortet, und wer es in einer
- * neuen Ansicht vergaß, bekam den Browservorgabewert: ein WEISSES Eingabefeld im dunklen Thema
- * und knallblaue, auf dunklem Grund praktisch unlesbare Links. Genau das ist am 2026-09-16 in der
- * Geräteansicht von doku zweimal passiert, jedes Mal erst beim Ansehen im Browser aufgefallen.
- *
- * Diese Schicht ist ein Auffangnetz, kein Diktat:
- *
- *   - Nur nackte Elementselektoren (Spezifität 0,0,1). Jede vorhandene app-eigene Regel mit
- *     Klasse oder Id gewinnt weiterhin. Die Schicht kann also nichts kaputtmachen, was heute
- *     schon bewusst gestaltet ist — sie greift ausschließlich dort, wo sonst gar nichts stünde.
- *
- *   - Ausschließlich Langform-Eigenschaften (background-color statt background, padding-block/
- *     -inline statt padding). Eine Kurzform setzt beim Anwenden alle ihre Langformen auf den
- *     Ausgangswert zurück — genau daran ist die Chevron-Grafik des <select> schon einmal
- *     zerbrochen (siehe der Kommentar dort). Langformen können das nicht.
- *
- *   - Nur Eingabetypen, die wie ein Textfeld aussehen sollen. Datei-, Bereichs-, Farb-,
- *     Ankreuz- und Auswahlfelder brauchen ihre native Darstellung oder haben eine eigene
- *     Komponente; die fasst diese Schicht nicht an.
- *
- * Wer in einer App etwas anderes braucht, schreibt wie bisher eine eigene, spezifischere Regel.
- * Wer nichts Besonderes braucht, schreibt ab jetzt gar nichts mehr — und bekommt trotzdem das
- * Richtige in beiden Themen.
- */
+/* Kopf einer Ansicht: Titel und Brotkrume links, Aktionen rechts, auf einer
+   gemeinsamen Grundlinie. */
+.view-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.view-header h1 { margin: 0; }
+.view-header .crumb {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  margin-bottom: 2px;
+}
+.view-header .crumb a { color: var(--muted); }
+.view-header .crumb a:hover { color: var(--accent); }
+
+/* Eine Reihe von Bedienelementen, die auf schmalen Schirmen untereinander
+   rutscht statt abgeschnitten zu werden. */
+@media (max-width: 640px) {
+  .responsive-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .responsive-row > select { max-width: none !important; }
+}
+
+
+/* ============================================================================
+   4  FORMULAR
+   ----------------------------------------------------------------------------
+   Nur Langform-Eigenschaften. Eine Kurzform (`background`, `padding`) setzt
+   beim Anwenden alle ihre Langformen auf den Ausgangswert zurück — genau daran
+   ist die Chevron-Grafik des <select> schon einmal zerbrochen, weil fast jede
+   App eine eigene `<bereich> input, <bereich> select { background: … }`-Regel
+   hat, die dabei background-image/-position/-size mit weggeworfen hat.
+   ========================================================================= */
 
 input:is(
     [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
@@ -229,76 +464,54 @@ input:is(
 input:not([type]),
 textarea {
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
+  line-height: 1.4;
   padding-block: 0.55rem;
   padding-inline: 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  /* --bg und nicht --card: acht der zehn Apps mit eigener Eingabefeld-Regel haben sich dafür
-     entschieden. Das Feld liegt damit sowohl auf einer Karte als auch auf der Seite erkennbar
-     vertieft, statt mit einem der beiden Untergründe zu verschmelzen. */
+  /* --bg und nicht --card: das Feld liegt damit sowohl auf einer Karte als auch
+     auf der Seite erkennbar vertieft, statt mit einem der beiden zu verschmelzen. */
   background-color: var(--bg);
   color: var(--text);
 }
 
-textarea { min-height: 6rem; }
+textarea { min-height: 6rem; resize: vertical; }
 
-/* Der Platzhalter war bisher überall die Browservorgabe — im dunklen Thema oft kaum vom echten
-   Wert zu unterscheiden. opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich
-   abdunkelt und er dann doppelt blass ist. */
-::placeholder {
-  color: var(--muted);
-  opacity: 1;
+/* opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich abdunkelt
+   und er dann doppelt blass ist. */
+::placeholder { color: var(--muted); opacity: 1; }
+
+input:disabled, textarea:disabled, select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
-/* Links. Ohne diese Regel fällt jeder Link, den keine Komponente einfärbt, auf das
-   Browserblau zurück — das ist auf dem dunklen Kartengrund nicht mehr lesbar. Die
-   Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an dem ein Link auch
-   ohne Farbwahrnehmung als Link erkennbar ist.
+input[type="checkbox"], input[type="radio"] {
+  accent-color: var(--accent-solid);
+  /* WCAG 2.5.8: ein Ankreuzfeld von 13px ist mit dem Finger nicht sicher zu
+     treffen. Die Beschriftung daneben ist der eigentliche Zielbereich, deshalb
+     genügt hier eine maßvolle Vergrößerung. */
+  width: 16px;
+  height: 16px;
+}
 
-   NUR der nackte Elementselektor, ausdrücklich OHNE :visited. Eine Pseudoklasse zählt bei der
-   Spezifität wie eine Klasse — `a:visited` ist (0,1,1) und schlägt damit `.btn-ghost` (0,1,0).
-   Die erste Fassung dieser Regel hatte :visited dabei, und prompt war in doku jede schon einmal
-   besuchte Schaltfläche blau eingefärbt. Ohne :visited ist die Regel (0,0,1) und verliert gegen
-   jede Komponente, so wie es sein soll.
-
-   Das Lila für besuchte Links kommt trotzdem nicht zurück: Autorenregeln schlagen die
-   Browservorgabe schon aufgrund ihrer Herkunft, ganz unabhängig von der Spezifität. */
-a { color: var(--accent-solid); }
-:root[data-theme="dark"] a { color: var(--accent); }
-
-/* Unified checkbox + <select> chrome (2026-09-13 cross-app consistency pass) — before this, three
-   different apps had three different answers for "make form controls look themed instead of raw
-   OS chrome" (or, in several apps, no answer at all — a plain light checkbox/select sitting on a
-   dark card). Centralized here so every app gets the same look for free instead of re-solving it.
-   Any app with its own more-specific override (an id/class-scoped selector) keeps winning the
-   cascade over this bare-element base, so this is additive/non-breaking to existing per-app CSS. */
-input[type="checkbox"] { accent-color: var(--accent-solid); }
-
-/* The OS-native select ignores border/background styling entirely — draw our own chevron and
-   hide the native one. Chevron color is a literal copy of --text's light/dark values since a CSS
-   var can't be interpolated into a data-URI SVG. Originally speak.emha.app's implementation.
-   The !importants below are deliberate and narrowly scoped to exactly the properties that make
-   the custom chevron render at all: almost every app has its own pre-existing, more-specific
-   "<scope> input, <scope> select { background: var(--x); padding: …; }" rule (a shorthand
-   `background` resets background-image/position/size/repeat to their initial values as part of
-   expanding the shorthand, and a shorthand `padding` resets padding-right) — without !important
-   here, each of those apps would need its own local patch to stop clobbering the chevron back
-   into a repeating/mispositioned/oversized mess, and every *future* app using that same extremely
-   common idiom would silently reintroduce the bug. Colors/fonts/border/vertical padding are left
-   alone so per-app rules can still customize those freely. */
+/* Das OS-eigene <select> ignoriert Rand- und Hintergrundangaben vollständig —
+   also die native Grafik abschalten und den Chevron selbst zeichnen. Die
+   !important-Angaben sind eng auf genau die Eigenschaften begrenzt, die den
+   Chevron überhaupt erscheinen lassen; Farbe, Schrift und Rand bleiben frei,
+   damit eine App sie weiterhin anpassen kann. Der Farbwert im SVG ist eine
+   wörtliche Kopie von --text, weil eine CSS-Variable in einer data-URI nicht
+   ausgewertet wird. */
 select {
   appearance: none !important;
   -webkit-appearance: none !important;
   font-family: inherit;
-  font-size: 0.95rem;
+  font-size: var(--fs-base);
   padding: 0.55rem 2.3rem 0.55rem 0.7rem;
   padding-right: 2.3rem !important;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  /* Angeglichen an die Eingabefeld-Basisregel weiter oben (2026-09-16): vorher stand ein blankes
-     <select> auf --card und ein blankes <input> auf --bg, nebeneinander also sichtbar
-     unterschiedlich. */
   background-color: var(--bg);
   color: var(--text);
   background-repeat: no-repeat !important;
@@ -310,9 +523,585 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23eef0ea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
 }
 
-/* Shared empty-state card ("nothing here yet") — was previously duplicated ad hoc per app (or
-   missing entirely, falling back to a bare line of muted text). One dashed-border card, optional
-   icon/heading/CTA. */
+/* --- Das Feld als Einheit --------------------------------------------------
+   Beschriftung, Eingabe, Hinweis, Fehler. Sechs Apps hatten dafür jeweils eine
+   eigene .field-Regel. */
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field > label,
+.field-label {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-snug);
+}
+.field > input, .field > select, .field > textarea { width: 100%; }
+
+.hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: var(--lh-snug);
+  max-width: var(--measure);
+}
+
+/* Ein Fehler sagt, was schiefging und was zu tun ist. Er entschuldigt sich
+   nicht und bleibt nie vage. Das Zeichen davor trägt die Aussage mit, damit sie
+   auch ohne Farbwahrnehmung ankommt. */
+.field-error {
+  font-size: var(--fs-xs);
+  color: var(--danger);
+  font-weight: var(--fw-semibold);
+}
+.field-error::before { content: "! "; }
+
+.field input[aria-invalid="true"],
+.field textarea[aria-invalid="true"],
+.field select[aria-invalid="true"] { border-color: var(--danger); }
+
+/* Mehrere Felder nebeneinander, die bei Platzmangel umbrechen. */
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--col-min, 220px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* Thematische Gruppe in einem langen Formular, damit fünfzehn Felder nicht als
+   ein undifferenziertes Raster lesen. <fieldset> + <legend>, weil ein
+   Screenreader die Gruppe dann auch ansagt. */
+.field-group { border: none; padding: 0; margin: 0 0 var(--space-6); min-width: 0; }
+.field-group > legend {
+  width: 100%;
+  padding: 0 0 var(--space-2);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+/* Eingabefeld mit Knöpfen daneben (aufdecken, kopieren, erzeugen). */
+.input-with-actions { display: flex; align-items: center; gap: var(--space-1); }
+.input-with-actions > input { flex: 1; min-width: 0; }
+
+
+/* ============================================================================
+   5  BAUSTEINE
+   ========================================================================= */
+
+/* --- Schaltflächen ---------------------------------------------------------
+   Pro Ansicht genau eine primäre Schaltfläche. Sind zwei gleich wichtig, ist
+   keine von beiden wichtig.
+
+   Die Beschriftung sagt, was passiert — "Speichern", nicht "Absenden" — und
+   behält denselben Namen durch den ganzen Vorgang: was "Veröffentlichen" heißt,
+   meldet danach "Veröffentlicht". */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-semibold);
+  line-height: 1.2;
+  padding: 0.7rem 1.1rem;
+  min-height: 44px;             /* WCAG 2.5.8 */
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--dur-1) var(--ease-out),
+              border-color var(--dur-1) var(--ease-out),
+              color var(--dur-1) var(--ease-out);
+}
+/* Viele Schaltflächen sind in Wahrheit <a class="btn"> (Navigation). Ohne das
+   trägt so ein Knopf die Unterstreichung der Browservorgabe für Links. */
+.btn, .icon-btn, .btn-icon { text-decoration: none; }
+
+.btn-primary { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
+.btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
+
+.btn-ghost { background: var(--card); border-color: var(--border); color: var(--text); }
+.btn-ghost:hover { border-color: var(--accent-solid); }
+
+.btn-danger { background: transparent; border-color: var(--border); color: var(--danger); }
+.btn-danger:hover { border-color: var(--danger); background: var(--danger); color: #fff; }
+
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+
+/* Kleine Variante für Zeilenaktionen — unter 44px, deshalb nur dort, wo direkt
+   daneben noch ein größeres Ziel für dieselbe Sache liegt (etwa die anklickbare
+   Zeile selbst). */
+.btn-sm {
+  padding: 0.35rem 0.7rem;
+  min-height: 32px;
+  font-size: var(--fs-sm);
+}
+
+/* Beschriftungsloser Knopf in der Kopfleiste: 44×44, eckig. Nur der
+   Kontoknopf — ein Mensch — ist rund; alles andere liest als Instrument. */
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.icon-btn:hover { border-color: var(--accent-solid); }
+
+/* Kleiner Zeichenknopf innerhalb einer Zeile oder eines Feldes (aufdecken,
+   kopieren, löschen). Rahmenlos, damit eine Tabellenzeile nicht zur Knopfleiste
+   wird. War vorher in fünf Apps einzeln definiert — doku, know, labels, lookup
+   und pass, jedes Mal leicht anders. */
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-size: var(--fs-base);
+  line-height: 1;
+  padding: 0.3rem 0.45rem;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+}
+.btn-icon:hover { background: var(--accent-wash); color: var(--text); }
+.btn-icon:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-icon.is-active,
+.btn-icon.active { color: var(--accent-solid); }
+.btn-icon.is-danger:hover { color: var(--danger); background: transparent; }
+
+/* Laufender Vorgang an der Schaltfläche selbst: der Knopf bleibt stehen, sagt
+   was er tut und lässt sich nicht ein zweites Mal drücken. Ein Knopf, der
+   während des Speicherns einfach nichts tut, sieht aus wie ein Knopf, der
+   kaputt ist. */
+.btn[aria-busy="true"], .btn.is-busy { pointer-events: none; opacity: 0.8; }
+.btn[aria-busy="true"]::before, .btn.is-busy::before {
+  content: "";
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+/* --- Flächen --------------------------------------------------------------- */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-sm);
+}
+.card-sm { padding: var(--space-4); }
+
+/* Kopfzeile einer Karte: Titel links, Aktionen rechts. */
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.card-head > :is(h1, h2, h3, h4) { margin: 0; }
+
+/* Anklickbare Zeile in einer Liste — Kunde, Schrank, Eintrag. Kein Schatten:
+   eine Liste aus zwanzig schwebenden Karten ist keine Liste mehr. */
+.list { display: flex; flex-direction: column; gap: var(--space-2); }
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.list-row:hover { border-color: var(--accent-solid); background: var(--accent-wash); }
+.list-row .name { font-weight: var(--fw-semibold); }
+.list-row .meta { color: var(--muted); font-size: var(--fs-sm); margin-top: 2px; }
+.list-row .actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
+
+/* Hinweisfläche am Rand des Textflusses. Der Streifen links ist die
+   Portmarkierung des Patchfelds, nicht Dekoration — sie ist der Grund, warum
+   eine Reihe solcher Blöcke wie ein Feld auf einer Leiste liest und nicht wie
+   eine Reihe SaaS-Kacheln. */
+.callout {
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--card);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--fs-sm);
+}
+.callout-warn { border-left-color: var(--warn); }
+.callout-danger { border-left-color: var(--danger); }
+.callout-ok { border-left-color: var(--ok); }
+
+/* --- Reiter ----------------------------------------------------------------
+   Zwei Bauformen, und die Regel, wann welche:
+
+     .tabs              Unterstrich. Gliedert eine Ansicht in Abschnitte.
+                        Bis etwa sechs Einträge, eine Zeile. Sie ordnen die
+                        Seite und konkurrieren nicht mit den Schaltflächen
+                        daneben.
+
+     .tabs.is-pills     Pillen. Für eine Auswahl aus vielen oder gruppierten
+                        Möglichkeiten, die in mehreren Zeilen steht — dort wäre
+                        ein Unterstrich sinnlos, weil die Linie nur unter der
+                        letzten Zeile läge.
+
+   Vorher hatten vier Apps .tabs/.tab-btn mit zwei verschiedenen Aussehen unter
+   demselben Namen. Jetzt ist das Aussehen eine ausgesprochene Entscheidung und
+   keine Frage, welche Datei zuletzt geladen wurde.
+
+   Das Tastaturverhalten (Pfeiltasten, Pos1/Ende, wanderndes tabindex) kommt aus
+   shared/tablist.js und hängt nur an role="tablist"/role="tab", nicht an diesen
+   Klassennamen. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-4);
+}
+.tab-btn {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: var(--space-2) 2px var(--space-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active,
+.tab-btn[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent-solid);
+}
+:root[data-theme="dark"] .tab-btn.active,
+:root[data-theme="dark"] .tab-btn[aria-selected="true"] { border-bottom-color: var(--accent); }
+.tab-btn:focus-visible { outline-offset: -2px; border-radius: 3px; }
+
+.tabs.is-pills { border-bottom: 0; gap: var(--space-2); }
+.tabs.is-pills .tab-btn {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  padding: 0.5rem 0.9rem;
+  min-height: 40px;
+  margin-bottom: 0;
+}
+.tabs.is-pills .tab-btn:hover { border-color: var(--accent-solid); }
+.tabs.is-pills .tab-btn.active,
+.tabs.is-pills .tab-btn[aria-selected="true"] {
+  border-color: var(--accent-solid);
+  background: var(--accent-wash-strong);
+  color: var(--text);
+}
+/* Fachliche Gruppierung innerhalb einer Pillenreihe: die Beschriftung erzwingt
+   einen Umbruch vor sich, damit jede Gruppe eine eigene Zeile beginnt — ohne
+   die flache Knopfliste aufbrechen zu müssen, die für die Pfeiltastenbedienung
+   eine einzige role="tablist" bleiben muss. */
+.tab-group-label {
+  /* flex: 0 0 100% und nicht width: 100%. Ein Flex-Element darf standardmäßig
+     schrumpfen (flex-shrink: 1), also hat die Breitenangabe allein den Umbruch
+     nicht erzwungen — die Beschriftung stand neben den Pillen statt darüber.
+     Live in der Designvorlage gesehen; die Regel stammt ursprünglich aus lookup
+     und hatte den Fehler dort schon. */
+  flex: 0 0 100%;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: var(--space-3) 0 2px;
+}
+.tab-group-label:first-child { margin-top: 0; }
+
+/* --- Filter-Pillen ---------------------------------------------------------
+   Sieht aus wie ein Reiter in Pillenform und ist doch etwas anderes: ein Filter
+   schaltet keine Ansicht um, er engt eine Liste ein, und mehrere davon können
+   gleichzeitig an sein. Deshalb aria-pressed und nicht aria-selected. */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.chip:hover { border-color: var(--accent); }
+.chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.chip-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] .chip-count { opacity: 0.85; }
+.chip-group-label { font-size: var(--fs-xs); color: var(--muted); }
+
+/* --- Etiketten -------------------------------------------------------------
+   Ein Zustand in Wortform. Immer mit Zeichen: die Farbe verstärkt die Aussage,
+   sie ersetzt sie nicht.
+
+   Ersetzt fünf getrennte Zustandsvokabulare allein in doku (.status-fail,
+   .dev-dot.is-online, .health-bar.is-warn, .sec-row.is-bad, .health-chip)
+   sowie .status-ok/-warn/-fail in lookup und status. */
+.badge {
+  --state: var(--neutral);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--state) 40%, transparent);
+  background: color-mix(in srgb, var(--state) 10%, transparent);
+  color: var(--state);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.badge-ok { --state: var(--ok); }
+.badge-warn { --state: var(--warn); }
+.badge-danger { --state: var(--danger); }
+.badge-info { --state: var(--accent-solid); }
+:root[data-theme="dark"] .badge-info { --state: var(--accent); }
+
+/* Zustand als Text in einer Zelle, ohne Rahmen. Das Zeichen davor kommt aus dem
+   Markup (✓ ! – ), nicht aus CSS: es soll beim Kopieren der Zeile mitgehen. */
+.status-ok { color: var(--ok); font-weight: var(--fw-semibold); }
+.status-warn { color: var(--warn); font-weight: var(--fw-semibold); }
+.status-fail { color: var(--danger); font-weight: var(--fw-semibold); }
+.status-unknown { color: var(--muted); font-weight: var(--fw-semibold); }
+
+/* Punkt als Zustandsanzeige. Gefüllt = meldet sich. Hohl = meldet sich nicht
+   mehr. Feiner Ring = war noch nie da. Die Form trägt die Aussage mit. */
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  background: var(--muted);
+}
+.dot.is-ok { background: var(--ok); }
+.dot.is-warn { background: var(--warn); }
+.dot.is-fail { background: var(--danger); }
+.dot.is-stale { background: transparent; border: 2px solid var(--muted); }
+.dot.is-never { background: transparent; border: 1.5px solid var(--border); }
+
+/* --- Tabelle ---------------------------------------------------------------
+   Dichte Datentabelle. Keine Zebrastreifen: bei Haarlinien zwischen den Zeilen
+   sind sie überflüssiges Rauschen. Der Kopf bleibt beim Scrollen stehen, Zahlen
+   stehen rechts und tabellarisch, damit man Größenordnungen an der Stellenzahl
+   erkennt statt sie lesen zu müssen. */
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  line-height: var(--lh-snug);
+}
+.data-table th,
+.data-table td {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.data-table th {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
+
+/* Stehenbleibender Tabellenkopf — ausdrücklich zum Anschalten und nicht als
+   Vorgabe: die Kopfleiste der App klebt selbst schon oben, und ein Tabellenkopf
+   mit top:0 verschwände beim Scrollen einfach dahinter. --stick-top sagt, wie
+   weit unterhalb er stehenbleiben soll (56px = Höhe der Kopfleiste), oder 0,
+   wenn die Tabelle in einem eigenen Scrollbereich sitzt. */
+.data-table.is-sticky th {
+  position: sticky;
+  top: var(--stick-top, 56px);
+  z-index: 1;
+  background: var(--card);
+  box-shadow: 0 1px 0 var(--border);
+}
+.data-table tbody tr:hover { background: var(--accent-wash); }
+.data-table td.mono,
+.data-table td .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.data-table td.num,
+.data-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.data-table tr:last-child td { border-bottom: 0; }
+
+/* Lange Freitextspalten auf eine Zeile kürzen, statt die Zeilenhöhe zu
+   sprengen. Der volle Text bleibt über title und beim Öffnen erreichbar. */
+.data-table td.cell-clamp {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Waagerecht scrollbar auf schmalen Schirmen — die einzige Ausnahme von
+   "nichts scrollt waagerecht", und genau dafür gedacht. */
+.table-wrap { overflow-x: auto; }
+
+/* --- Faktenliste -----------------------------------------------------------
+   Bezeichnung links, Wert rechts, feine Trennlinien. Bewusst kein Raster aus
+   Kästchen: eine Faktenliste liest man von oben nach unten, und Spalten
+   zwingen das Auge dabei ins Zickzack. */
+.facts { margin: 0; }
+.facts > div,
+.fact {
+  display: flex;
+  gap: var(--space-4);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.facts > div:first-child,
+.fact:first-child { border-top: 0; padding-top: 0; }
+.facts dt { flex: 0 0 11rem; color: var(--muted); font-size: var(--fs-xs); }
+.facts dd { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.facts dd.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.facts dd.is-empty { color: var(--muted); }
+@media (max-width: 520px) {
+  .facts > div, .fact { flex-direction: column; gap: 0; }
+  .facts dt { flex: none; }
+}
+
+/* --- Dialog ----------------------------------------------------------------
+   Liegt über der Seite, also größter Radius und stärkster Schatten. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-7) var(--space-4);
+  overflow-y: auto;
+  animation: fade-in var(--dur-1) var(--ease-out);
+}
+.dialog-card {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-5);
+  animation: dialog-in var(--dur-2) var(--ease-out);
+}
+.dialog-card > h2 { margin: 0 0 var(--space-4); font-size: var(--fs-md); }
+.dialog-card .actions {
+  margin-top: var(--space-5);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+/* Aufklappmenü — Konto, Werkzeuge, Zeilenmenü. Dieselbe Ebene wie der Dialog. */
+.menu {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-2);
+  z-index: 200;
+  animation: menu-in var(--dur-1) var(--ease-out);
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  color: var(--text);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-sm);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-decoration: none;
+}
+.menu-item:hover { background: var(--accent-wash); color: var(--accent); }
+
+
+/* ============================================================================
+   6  ZUSTAND — laden, leer, fertig
+   ========================================================================= */
+
+/* Statt eines Kringels die Form dessen, was gleich kommt. Dazu gehört immer ein
+   .sr-only-Text mit der eigentlichen Ansage ("Lädt Geräte …"), weil das
+   Flimmern für einen Screenreader nichts bedeutet. */
+.loading-state { padding: var(--space-3) 0; }
+.skeleton-line,
+.skeleton-block {
+  background: linear-gradient(90deg, var(--border) 25%, var(--card) 37%, var(--border) 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+  border-radius: var(--radius-sm);
+}
+.skeleton-line { height: 0.9rem; margin: 0.5rem 0; }
+.skeleton-block { height: 4rem; margin: 0.75rem 0; }
+@keyframes skeleton-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Er sagt,
+   was als Nächstes zu tun ist, und hat den Knopf dafür gleich dabei. */
 .empty-state {
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
@@ -321,12 +1110,26 @@ select {
   color: var(--muted);
 }
 .empty-state .icon { color: var(--muted); margin: 0 auto var(--space-3); display: block; }
-.empty-state h2 { font-size: 1.05rem; color: var(--text); margin: 0 0 0.3rem; }
-.empty-state p { margin: 0; font-size: 0.9rem; }
-.empty-state p + .btn { margin-top: var(--space-4); }
+.empty-state h2 { font-size: var(--fs-md); color: var(--text); margin: 0 0 var(--space-1); }
+.empty-state p { margin: 0 auto; font-size: var(--fs-sm); max-width: 46ch; }
+.empty-state p + .btn,
+.empty-state p + .cluster { margin-top: var(--space-4); }
 
-/* Shared top app bar — same structure on every surface (dashboard, know, auth) so the three
-   surfaces read as one product instead of three different header patterns. */
+/* Kurze Rückmeldung nach einer Aktion, direkt an der Stelle, an der sie
+   ausgelöst wurde. Sie verschwindet von selbst und hält nichts auf. */
+.flash {
+  font-size: var(--fs-sm);
+  color: var(--ok);
+  font-weight: var(--fw-semibold);
+  animation: fade-in var(--dur-1) var(--ease-out);
+}
+.flash-error { color: var(--danger); }
+
+
+/* ============================================================================
+   7  RAHMEN — Kopfleiste und Kontomenü
+   ========================================================================= */
+
 .app-header {
   position: sticky;
   top: 0;
@@ -334,10 +1137,9 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* Pages whose <body> centers its content with `display:flex; align-items:center` (dashboard,
-     authbrand) otherwise shrink this header to its content width and center it instead of
-     spanning the page — width:100% + align-self:stretch make it a full-width bar regardless of
-     what layout the body around it uses. */
+  gap: var(--space-3);
+  /* Seiten, deren <body> den Inhalt selbst mittig setzt, würden die Leiste
+     sonst auf Inhaltsbreite schrumpfen statt sie über die Seite zu spannen. */
   width: 100%;
   align-self: stretch;
   height: 56px;
@@ -349,40 +1151,29 @@ select {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-weight: 600;
-  font-size: 0.95rem;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-base);
   color: var(--text);
+  text-decoration: none;
 }
-.app-header .brand .sep { color: var(--muted); font-weight: 400; }
-/* Brand is a container with two separate links now (emha -> Dashboard, app name -> this app's own
-   root) rather than one link over the whole thing — every segment needs its own underline-free,
-   inherited-color styling since it's no longer covered by a single anchor's text-decoration. */
+.app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
 .app-header .brand a { color: inherit; text-decoration: none; }
 .app-header .brand a:hover { color: var(--accent); }
-.app-header nav {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
+.app-header nav { display: flex; align-items: center; gap: var(--space-3); }
 .app-header .ghost-link {
   color: var(--muted);
   text-decoration: none;
-  font-size: 0.875rem;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .app-header .ghost-link:hover { color: var(--accent); }
 
-@media print {
-  .app-header { display: none; }
-}
-
-/* Shared account menu (avatar button + dropdown), used on every authenticated surface. */
 .account-menu { position: relative; }
 .account-btn {
-  font-weight: 700;
-  font-size: 0.9rem;
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-sm);
   background: var(--accent-solid);
-  color: white;
+  color: #fff;
   border: none;
   border-radius: 50%;
 }
@@ -394,45 +1185,90 @@ select {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-elevated);
+  box-shadow: var(--shadow-lg);
   padding: var(--space-2);
   z-index: 60;
+  animation: menu-in var(--dur-1) var(--ease-out);
 }
 .account-info { padding: 0.4rem 0.6rem 0.7rem; }
-.account-name { font-weight: 600; font-size: 0.9rem; }
-.account-email { font-size: 0.78rem; color: var(--muted); word-break: break-all; }
-.account-dropdown hr { border: none; border-top: 1px solid var(--border); margin: 0.3rem 0; }
+.account-name { font-weight: var(--fw-semibold); font-size: var(--fs-sm); }
+.account-email { font-size: var(--fs-xs); color: var(--muted); word-break: break-all; }
+.account-dropdown hr { margin: 0.3rem 0; }
 .account-item {
   display: block;
+  width: 100%;
+  text-align: left;
   padding: 0.5rem 0.6rem;
   color: var(--text);
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-sm);
   text-decoration: none;
   border-radius: var(--radius-sm);
-  font-size: 0.87rem;
+  cursor: pointer;
 }
-.account-item:hover { background: var(--bg); color: var(--accent); }
+.account-item:hover { background: var(--accent-wash); color: var(--accent); }
 
-/* Minimal responsive baseline — a row of controls that stacks instead of overflowing on narrow
-   screens. Apply to any flex row of inputs/buttons that must not clip on mobile. */
 @media (max-width: 640px) {
-  .responsive-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .responsive-row > select {
-    max-width: none !important;
-  }
   .app-header {
     height: auto;
     flex-wrap: wrap;
     row-gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
   }
-  .app-header nav {
-    flex-wrap: wrap;
-    row-gap: var(--space-2);
+  .app-header nav { flex-wrap: wrap; row-gap: var(--space-2); }
+}
+
+
+/* ============================================================================
+   8  BEWEGUNG UND DRUCK
+   ========================================================================= */
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Der eine Moment beim Ankommen. Nicht auf jeder Karte einzeln — eine Kette
+   nacheinander einschwebender Abschnitte ist das verbreitetste Erkennungsmerkmal
+   einer erzeugten Seite und verzögert außerdem das Lesen.
+
+   animation-fill-mode ist absichtlich `backwards` und nicht `both`: mit `both`
+   bliebe die Schlussstellung dauerhaft angewandt, und eine dauerhaft gesetzte
+   transform-Eigenschaft macht main zum Bezugsrahmen für jedes position:fixed
+   darin — Dialoge und Zeilenmenüs säßen danach falsch. Mit `backwards` gilt nur
+   die Anfangsstellung vor dem Start, danach nichts mehr. */
+@media (prefers-reduced-motion: no-preference) {
+  main { animation: view-in var(--dur-2) var(--ease-out) backwards; }
+  @keyframes view-in {
+    from { opacity: 0; transform: translateY(4px); }
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .skeleton-line, .skeleton-block { background: var(--border); }
+}
+
+@media print {
+  .app-header, .no-print { display: none !important; }
+  body { background: #fff; color: #000; }
+  main { max-width: none; padding: 0; }
+  a { color: inherit; text-decoration: none; }
+  .card, .list-row, .data-table { box-shadow: none; }
+}
+
 
 /* ---------------------------------------------------------------------------
    IBM Plex Sans + Mono, selbst gehostet aus shared/fonts/.

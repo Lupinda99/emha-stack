@@ -642,7 +642,7 @@ async function renderCustomerList() {
       searchResultsEl.innerHTML = `<p class="muted">Keine Treffer.</p>`;
       return;
     }
-    searchResultsEl.innerHTML = `<div style="overflow-x:auto"><table class="conn-table">
+    searchResultsEl.innerHTML = `<div style="overflow-x:auto"><table class="data-table">
       <thead><tr><th>Typ</th><th>Treffer</th><th>Kunde</th><th></th></tr></thead>
       <tbody>
         ${results
@@ -2394,7 +2394,7 @@ async function renderConnections(customerId) {
     ${
       connections.length === 0
         ? `<p class="muted">Noch keine Verbindungen dokumentiert.</p>`
-        : `<div style="overflow-x:auto"><table class="conn-table" id="conn-table">
+        : `<div style="overflow-x:auto"><table class="data-table" id="data-table">
       <thead><tr>
         <th>Schrank A</th><th>Gerät A</th><th>Port A</th>
         <th>Schrank B</th><th>Gerät B</th><th>Port B</th>
@@ -2432,7 +2432,7 @@ async function renderConnections(customerId) {
     }
   `;
   const search = document.getElementById("conn-search");
-  const table = document.getElementById("conn-table");
+  const table = document.getElementById("data-table");
   if (search && table) {
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
@@ -3727,7 +3727,7 @@ async function renderRecordListSection(container, customerId, rt) {
       ${chipFilters
         .map(
           (cf) => `
-        <div class="chip-group" role="group" aria-label="Nach ${escapeHtml(cf.label)} filtern" data-chip-key="${escapeHtml(cf.key)}">
+        <div class="chips" role="group" aria-label="Nach ${escapeHtml(cf.label)} filtern" data-chip-key="${escapeHtml(cf.key)}">
           <span class="chip-group-label">${escapeHtml(cf.label)}</span>
           ${cf.options
             .map(
@@ -3749,7 +3749,7 @@ async function renderRecordListSection(container, customerId, rt) {
                 rt.key === "general-devices" || rt.key === "users" ? " oder importiere ihn" : ""
               }.</p>
             </div>`
-        : `<div style="overflow-x:auto"><table class="conn-table sortable-table" id="rt-table">
+        : `<div style="overflow-x:auto"><table class="data-table sortable-table" id="rt-table">
       <thead><tr>
         ${meState.canWrite ? `<th><input type="checkbox" id="rt-select-all" title="Alle auswählen"></th>` : ""}
         ${columns
@@ -4144,7 +4144,7 @@ async function renderRecordListSection(container, customerId, rt) {
         const item = items.find((i) => String(i.id) === id);
         if (!item) return;
         const menu = document.createElement("div");
-        menu.className = "row-more-menu";
+        menu.className = "menu row-more-menu";
         menu.innerHTML = compactFields
           .map(
             (f) => `
@@ -4322,7 +4322,7 @@ function renderImportSummaryScreen(container, customerId, rt, { title, sections 
       .map(
         (sec) => `
       <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">${escapeHtml(sec.heading)}</h2>
-      <div style="overflow-x:auto">${sectionTableHtml(sec, "conn-table")}</div>
+      <div style="overflow-x:auto">${sectionTableHtml(sec, "data-table")}</div>
     `
       )
       .join("")}
@@ -4392,7 +4392,7 @@ function renderExcelImportStep2(container, customerId, rt, data) {
     ${
       data.rows.length === 0
         ? `<p class="muted">Keine Datenzeilen gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="conn-table" id="excel-import-table">
+        : `<div style="overflow-x:auto"><table class="data-table" id="excel-import-table">
       <thead><tr>
         <th></th>
         ${rt.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}
@@ -4546,7 +4546,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
       newRows.length === 0
         ? ""
         : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Neue Geräte</h2>
-    <div style="overflow-x:auto"><table class="conn-table" id="scan-new-table">
+    <div style="overflow-x:auto"><table class="data-table" id="scan-new-table">
       <thead><tr>
         <th></th><th>IP</th><th>MAC</th><th>Status</th><th>Hersteller</th><th>Name</th><th>Gerätetyp</th><th>Standort</th><th>Passwort</th>
       </tr></thead>
@@ -4575,7 +4575,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
       changedRows.length === 0
         ? ""
         : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Geänderte Geräte (Re-Scan)</h2>
-    <div style="overflow-x:auto"><table class="conn-table" id="scan-changed-table">
+    <div style="overflow-x:auto"><table class="data-table" id="scan-changed-table">
       <thead><tr>
         <th></th><th>MAC</th><th>Hersteller</th><th>Name</th><th>IP</th>
       </tr></thead>
@@ -4841,7 +4841,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
             serverExisting.name
           )}" — Benutzer werden damit verknüpft, es wird kein neues Gerät angelegt.</p>
            <input type="hidden" id="ci-server-existing-id" value="${serverExisting.id}">`
-        : `<div style="overflow-x:auto"><table class="conn-table">
+        : `<div style="overflow-x:auto"><table class="data-table">
       <thead><tr><th></th><th>Name</th><th>IP-Adresse</th><th>Betriebssystem</th><th>Bemerkungen</th></tr></thead>
       <tbody><tr>
         <td><input type="checkbox" id="ci-server-include" checked></td>
@@ -4857,7 +4857,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
       <input type="checkbox" id="ci-network-include" ${hasNetworkData ? "checked" : ""}>
       Erkannte Werte in die Netzwerk-Übersicht des Kunden übernehmen (überschreibt nur leere Felder, nie bereits vorhandene Angaben)
     </label>
-    <div style="overflow-x:auto"><table class="conn-table">
+    <div style="overflow-x:auto"><table class="data-table">
       <thead><tr>${CI_NETWORK_FIELDS.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
       <tbody><tr>
         ${CI_NETWORK_FIELDS.map(
@@ -4869,7 +4869,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       users.length === 0
         ? `<p class="muted">Keine Benutzer in der Datei gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="conn-table" id="ci-users-table">
+        : `<div style="overflow-x:auto"><table class="data-table" id="ci-users-table">
       <thead><tr><th></th><th>Benutzer</th><th>E-Mail</th><th>Passwort</th><th>Sonstiges</th></tr></thead>
       <tbody>
         ${users
@@ -4914,7 +4914,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
           <label class="dup-merge-toggle">
             <input type="checkbox" class="ci-dup-include"> Zusammenführen <span class="muted">(${MATCH_REASON_LABELS[g.reason] || g.reason})</span>
           </label>
-          <table class="conn-table">
+          <table class="data-table">
             <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th></tr></thead>
             <tbody>
               ${g.rows
@@ -4953,7 +4953,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     ${
       devices.length === 0
         ? `<p class="muted">Keine Geräte gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="conn-table" id="ci-devices-table">
+        : `<div style="overflow-x:auto"><table class="data-table" id="ci-devices-table">
       <thead><tr><th>Aktion</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Quelle(n)</th><th>Letzter Benutzer</th></tr></thead>
       <tbody>
         ${devices
@@ -5228,7 +5228,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
             <span class="muted">${escapeHtml(MATCH_REASON_LABELS[g.reason] || g.reason)}</span>
             <button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>
           </div>
-          <table class="conn-table">
+          <table class="data-table">
             <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Angelegt</th></tr></thead>
             <tbody>
               ${g.rows
@@ -5304,7 +5304,7 @@ async function renderExpiringLicenses() {
     ${
       items.length === 0
         ? `<p class="muted">Keine ablaufenden Lizenzen gefunden.</p>`
-        : `<div style="overflow-x:auto"><table class="conn-table">
+        : `<div style="overflow-x:auto"><table class="data-table">
       <thead><tr><th>Kunde</th><th>Produkt</th><th>Lizenz</th><th>Läuft ab am</th><th>Installiert auf</th></tr></thead>
       <tbody>
         ${items
@@ -5434,7 +5434,7 @@ function deviceStatus(device) {
   const ageMs = Date.now() - new Date(device.last_seen_at).getTime();
   const minutes = ageMs / 60000;
   if (minutes <= DEVICE_ONLINE_MINUTES) {
-    return { key: "online", dot: "is-online", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
+    return { key: "online", dot: "is-ok", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
   }
   if (minutes <= DEVICE_STALE_HOURS * 60) {
     return { key: "recent", dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMs)}` };
@@ -5553,7 +5553,7 @@ function renderDeviceRail(selectedId) {
           const selected = String(d.id) === String(selectedId);
           return `<li><button type="button" class="dev-item" data-device-id="${d.id}"
                        aria-current="${selected}" title="${escapeHtml(st.label)}">
-            <span class="dev-dot ${st.dot}" aria-hidden="true"></span>
+            <span class="dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(d.name)}</span>
             ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
           </button></li>`;
@@ -5620,7 +5620,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
         <h1 class="dev-title">${escapeHtml(device.name || "(ohne Namen)")}</h1>
         <div class="dev-meta">
           <span class="dev-status ${st.key === "online" ? "is-online" : ""}">
-            <span class="dev-dot ${st.dot}" aria-hidden="true"></span>${escapeHtml(st.label)}
+            <span class="dot ${st.dot}" aria-hidden="true"></span>${escapeHtml(st.label)}
           </span>
           ${device.geraetetyp ? `<span class="sep">·</span><span>${escapeHtml(device.geraetetyp)}</span>` : ""}
           ${device.location_name ? `<span class="sep">·</span><span>${escapeHtml(device.location_name)}</span>` : ""}
@@ -5632,11 +5632,11 @@ async function renderDeviceDetail(deviceId, keepTab) {
       </div>
     </div>
 
-    <div class="dev-tabs" role="tablist" aria-label="Geräteansicht">
+    <div class="tabs" role="tablist" aria-label="Geräteansicht">
       ${tabs
         .map(
           (t) => `<button type="button" role="tab" id="devtab-${t.key}" data-tab="${t.key}"
-                    class="dev-tab" aria-selected="${t.key === deviceTab}">${t.label}</button>`
+                    class="tab-btn" aria-selected="${t.key === deviceTab}">${t.label}</button>`
         )
         .join("")}
     </div>
@@ -5644,7 +5644,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
     <div id="dev-panel">${deviceTabPanelHtml(data, customerId)}</div>
   `;
 
-  const tablist = target.querySelector(".dev-tabs");
+  const tablist = target.querySelector(".tabs");
   wireTablist(tablist, (tab) => {
     deviceTab = tab.dataset.tab;
     renderDeviceDetail(deviceId, true).then(() => document.getElementById(tab.id)?.focus());
@@ -5666,7 +5666,7 @@ function deviceUeberblickHtml({ device, metrics, relations, audit }, customerId)
 
       <section class="dash-card ov-facts">
         <header class="dash-card-head"><h2>Informationen zum Gerät</h2></header>
-        <dl class="fact-list">
+        <dl class="facts">
           ${factHtml("Betriebssystem", device.os)}
           ${factHtml("Gerätetyp", device.geraetetyp)}
           ${factHtml("IP-Adresse", device.ip_adresse)}
@@ -6077,7 +6077,7 @@ async function renderAgentsView(customerId) {
           ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
                Noch kein Agent registriert. Der Weg dahin steht unter „Agent installieren".
              </p>`
-          : `<div class="conn-table-wrap"><table class="conn-table">
+          : `<div class="table-wrap"><table class="data-table">
                <thead><tr>
                  <th>Rechner</th><th>Gerät</th><th>Standort</th>
                  <th>Version</th><th>Zuletzt gemeldet</th><th></th>
@@ -6137,7 +6137,7 @@ function agentRowHtml(customerId, agent) {
     }</td>
     <td>${escapeHtml(agent.location_name || "—")}</td>
     <td>${escapeHtml(agent.agent_version || "—")}</td>
-    <td><span class="dev-dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(revoked ? "gesperrt" : st.label)}</td>
+    <td><span class="dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(revoked ? "gesperrt" : st.label)}</td>
     <td style="text-align:right;">
       ${
         revoked || !meState.isAdmin
@@ -6346,17 +6346,19 @@ function showEnrollToken(token, profileId, onCreated) {
         Sie brauchen — verloren heißt neu erzeugen, nicht nachschlagen.
       </p>
 
-      <h3 class="enroll-step">Der einfache Weg</h3>
-      <p class="muted" style="margin:4px 0 0; font-size:var(--fs-sm); max-width:56ch;">
-        Ein fertiges Skript für genau diesen Kunden und Standort — Token ist schon drin. Auf den
-        Zielrechner legen, als Administrator starten, fertig. Das Installationspaket holt es sich
-        selbst.
+      <h3 class="enroll-step">Der Normalfall: ein Paket für diesen Standort</h3>
+      <p class="muted" style="margin:4px 0 0; font-size:var(--fs-sm); max-width:58ch;">
+        Installationsdatei, Skript mit dem Token und eine kurze Anleitung in einem ZIP.
+        <strong>Einmal auf eine Freigabe legen</strong> — alle Rechner des Standorts installieren
+        von dort, nichts wird pro Gerät aus dem Internet geladen. Das Skript darf als Startskript
+        bei jedem Rechnerstart laufen; auf einem bereits eingerichteten Gerät tut es nichts.
       </p>
-      <div style="margin-top:var(--space-3);">
-        <a class="btn btn-primary" id="enroll-script-link" href="#" download>Installationsskript herunterladen</a>
+      <div style="margin-top:var(--space-3); display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-primary" id="enroll-package-link" href="#" download>Paket herunterladen (ZIP)</a>
+        <a class="btn btn-ghost" id="enroll-script-link" href="#" download>nur das Skript</a>
       </div>
 
-      <h3 class="enroll-step">Verteilung per GPO oder Intune</h3>
+      <h3 class="enroll-step">Von Hand, falls das Paket schon liegt</h3>
       <div class="agent-cmd">
         <code id="enroll-msi">${escapeHtml(msi)}</code>
         <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="enroll-msi">Kopieren</button>
@@ -6382,6 +6384,8 @@ function showEnrollToken(token, profileId, onCreated) {
 
   const scriptLink = document.getElementById("enroll-script-link");
   if (scriptLink) scriptLink.href = `/api/enrollment-profiles/${profileId}/script`;
+  const packageLink = document.getElementById("enroll-package-link");
+  if (packageLink) packageLink.href = `/api/enrollment-profiles/${profileId}/package`;
 
   dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -6425,9 +6429,9 @@ function enrollTokenListHtml(tokens) {
         ${
           dead
             ? ""
-            : `<span style="margin-left:auto; display:flex; gap:6px;">
-                 <a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/script"
-                    download>Skript</a>
+            : `<span style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+                 <a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
+                 <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>
                  <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
                          data-id="${t.id}" data-name="${escapeHtml(t.name)}">Widerrufen</button>
                </span>`

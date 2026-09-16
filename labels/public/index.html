@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>labels.emha.app</title>
 <link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<script src="https://auth.emha.app/shared/theme.js"></script>
 <link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -45,7 +46,7 @@
         <span id="csv-import-wrap">
           <label class="btn btn-ghost import-label">
             CSV importieren
-            <input type="file" id="csv-file" accept=".csv" aria-label="CSV-Datei für Import auswählen">
+            <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
           </label>
         </span>
         <button type="button" class="btn btn-primary" id="generate-btn">Labels erzeugen</button>
@@ -57,7 +58,6 @@
 
   <div id="print-area"></div>
 
-  <script src="https://auth.emha.app/shared/theme.js"></script>
   <script src="https://auth.emha.app/shared/account-menu.js"></script>
   <script src="https://auth.emha.app/shared/tablist.js"></script>
   <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
