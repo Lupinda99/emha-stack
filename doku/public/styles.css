@@ -1215,3 +1215,25 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 
 /* Geräteliste: nächste Seite (Kap. 161) */
 .dev-more { margin: var(--space-2) var(--space-3) var(--space-3); align-self: center; }
+
+/* Alerts (Kap. 69) und Gruppen (Kap. 64) */
+.alert-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.alert-row { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--border); align-items: center; }
+.alert-row:first-child { border-top: 0; }
+.alert-main { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
+.alert-row .meta { grid-column: 1; grid-row: 2; font-size: var(--fs-xs); color: var(--text-muted); }
+.alert-actions { grid-column: 2; grid-row: 1 / span 2; }
+.alert-panel { border-left: 3px solid var(--danger, #d0413b); margin-bottom: var(--space-4); }
+.sev-badge { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; background: var(--surface-2, rgba(127,127,127,.15)); }
+.sev-warning  { background: color-mix(in srgb, var(--warning, #c98a00) 18%, transparent); color: var(--warning, #c98a00); }
+.sev-error, .sev-critical { background: color-mix(in srgb, var(--danger, #d0413b) 18%, transparent); color: var(--danger, #d0413b); }
+.kpi-sub.is-warn { color: var(--warning, #c98a00); }
+.kpi-sub.is-danger { color: var(--danger, #d0413b); }
+.rule-row { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
+.rule-row .rule-value { min-width: 8rem; }
+tr.is-disabled td { opacity: .55; }
+@media (max-width: 720px) { .alert-row { grid-template-columns: 1fr; } .alert-actions { grid-row: auto; } }
+
+/* RMM-Uebersicht: Kunden breit, Gruppen schmal */
+.rmm-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
+@media (max-width: 900px) { .rmm-grid { grid-template-columns: 1fr; } }

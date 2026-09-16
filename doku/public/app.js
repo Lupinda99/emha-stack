@@ -404,6 +404,9 @@ function route() {
   if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
   if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1], query.get("request") || ""));
   if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
+  if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
+  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
+  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
   if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
@@ -430,6 +433,8 @@ function route() {
   // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "agenten")
     return dispatchRoute(renderAgentsView(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alerts")
+    return dispatchRoute(renderCustomerAlerts(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
     return dispatchRoute(renderDevicesView(parts[1], null));
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete")
@@ -593,6 +598,7 @@ async function renderCustomerList() {
           { label: "Änderungsverlauf", href: "#/verlauf" },
           { label: "Ablaufende Lizenzen", href: "#/lizenzen-ablauf" },
         ])}
+        <a class="btn btn-ghost" href="#/rmm">RMM</a>
         ${meState.canWrite ? `<button class="btn btn-primary" id="new-customer-btn">+ Neuer Kunde</button>` : ""}
       </div>
     </div>
@@ -939,6 +945,13 @@ async function renderCustomerDashboard(customerId, opts = {}) {
             : counts.devices_without_location > 0
               ? `${counts.devices_without_location} ohne Standort`
               : `${counts.rack_devices} davon im Schrank`,
+      })}
+      ${kpiTileHtml({
+        label: "Alerts",
+        value: counts.open_alerts || 0,
+        href: `#/kunden/${customerId}/alerts`,
+        sub: counts.open_alerts ? `${SEVERITY_LABELS[counts.worst_alert] || counts.worst_alert} als schlimmste` : "nichts offen",
+        subClass: counts.worst_alert === "critical" || counts.worst_alert === "error" ? "is-danger" : counts.open_alerts ? "is-warn" : "",
       })}
       ${kpiTileHtml({
         label: "Benutzer",
@@ -5749,6 +5762,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
     renderDeviceDetail(deviceId, true).then(() => document.getElementById(tab.id)?.focus());
   });
 
+  wireAlertActions(target, () => renderDeviceDetail(deviceId, true));
+
   target.querySelectorAll(".sugg-row [data-decide]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const row = btn.closest(".sugg-row");
@@ -5852,8 +5867,10 @@ function liveInventoryHtml(inv) {
   </div>`;
 }
 
-function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory }, customerId) {
+function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory, alerts }, customerId) {
   return `
+    ${alerts && alerts.length ? `<section class="dash-card alert-panel"><header class="dash-card-head"><h2>${alerts.length} ${alerts.length === 1 ? "offener Alert" : "offene Alerts"}</h2></header>
+      <ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: device.customer_id, general_device_id: device.id, device_name: device.name }, { showCustomer: false, showDevice: false })).join("")}</ul></section>` : ""}
     ${suggestionsPanelHtml(suggestions)}
     <div class="ov-grid">
       <div class="ov-col">${resourcesHtml(device, metrics, customerId)}</div>
@@ -6362,6 +6379,252 @@ async function renderFeatureFlags() {
   });
 }
 
+
+// ============================================================================
+// RMM — globale Übersicht, Alerts, Checks, Gruppen (Masterplan Kap. 63–69, 117–121)
+// ============================================================================
+
+const SEVERITY_LABELS = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
+const ALERT_STATUS_LABELS = { open: "offen", acknowledged: "bestätigt", suppressed: "unterdrückt", resolved: "aufgelöst" };
+
+function severityBadgeHtml(sev) {
+  return `<span class="sev-badge sev-${escapeHtml(sev)}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
+}
+
+function alertRowHtml(a, { showCustomer = true, showDevice = true } = {}) {
+  const when = new Date(a.opened_at).toLocaleString("de-DE");
+  const acts = can("rmm.alerts.ack") && a.status !== "resolved"
+    ? `<span class="cluster alert-actions">
+         ${a.status === "open" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="ack">Bestätigen</button>` : ""}
+         ${a.status !== "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="suppress" title="24 Stunden ruhig">Unterdrücken</button>` : `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="reopen">Wieder öffnen</button>`}
+         <button type="button" class="btn btn-primary btn-sm alert-act" data-id="${a.id}" data-action="resolve">Auflösen</button>
+       </span>`
+    : "";
+  return `<li class="alert-row alert-${escapeHtml(a.status)}">
+    <div class="alert-main">
+      ${severityBadgeHtml(a.severity)}
+      <strong>${escapeHtml(a.title)}</strong>
+      ${showDevice && a.general_device_id ? `<a href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name)}</a>` : showDevice ? `<span>${escapeHtml(a.device_name)}</span>` : ""}
+      ${showCustomer && a.customer_name ? `<span class="muted">· ${escapeHtml(a.customer_name)}</span>` : ""}
+    </div>
+    <div class="meta">${escapeHtml(ALERT_STATUS_LABELS[a.status] || a.status)} · ${when}${a.detail ? " · " + escapeHtml(a.detail) : ""}${a.acknowledged_by ? " · " + escapeHtml(a.acknowledged_by) : ""}</div>
+    ${acts}
+  </li>`;
+}
+
+function wireAlertActions(root, onDone) {
+  root.querySelectorAll(".alert-act").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/alerts/${btn.dataset.id}/${btn.dataset.action}`, { method: "POST", body: JSON.stringify({ hours: 24 }) });
+        await onDone();
+      } catch (err) {
+        btn.disabled = false;
+        alert(err.message || "Konnte nicht gespeichert werden.");
+      }
+    })
+  );
+}
+
+async function renderRmmOverview() {
+  view.innerHTML = loadingHtml("Lädt RMM-Übersicht...");
+  const [o, alerts] = await Promise.all([api("/api/rmm/overview"), api("/api/rmm/alerts?limit=50")]);
+  setHeaderPath("RMM");
+  const a = o.agents;
+  const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
+  const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
+      <div class="cluster">
+        ${can("rmm.checks.edit") ? `<a class="btn btn-ghost" href="#/rmm/checks">Checks</a><a class="btn btn-ghost" href="#/rmm/gruppen">Gruppen</a>` : ""}
+        ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
+        ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
+      </div>
+    </div>
+    <div class="kpi-row">
+      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/rmm", sub: "länger als 30 min", subClass: a.offline ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/rmm", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/rmm", sub: "laut Heartbeat" })}
+      ${kpiTileHtml({ label: "Nicht zugeordnet", value: a.unlinked, href: "#/rmm", sub: "Agenten ohne Gerät" })}
+      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
+    </div>
+
+    <section class="dash-card">
+      <header class="dash-card-head"><h2>Offene Alerts</h2><span class="muted">${alerts.items.length}${alerts.hasMore ? "+" : ""}</span></header>
+      ${alerts.items.length ? `<ul class="alert-list" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x)).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}
+    </section>
+
+    <div class="rmm-grid">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>Kunden</h2></header>
+        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alerts</th></tr></thead>
+          <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td><td>${c.offline || ""}</td><td>${c.open_alerts || ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Kunde mit Agent.</p>`}
+      </section>
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>Gruppen</h2></header>
+        ${o.groups.length ? `<ul class="rel-list">${o.groups.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a><span class="muted" style="margin-left:auto;">${g.count} Geräte</span></li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
+      </section>
+    </div>`;
+  wireAlertActions(view, renderRmmOverview);
+}
+
+// --- Checks -----------------------------------------------------------------------------------
+async function renderRmmChecks() {
+  view.innerHTML = loadingHtml("Lädt Checks...");
+  const [{ items, types, severities }, { customers }] = await Promise.all([api("/api/rmm/checks"), api("/api/customers")]);
+  setHeaderPath("Checks");
+  const editable = can("rmm.checks.edit");
+  const paramHint = (t) => Object.entries(types[t]?.params || {}).map(([k, v]) => `${k} (${v === "number" ? "Zahl" : "Text"})`).join(", ") || "keine";
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Checks</h1></div>
+    </div>
+    <p class="muted" style="max-width:62ch;">Ein Check stellt jede Minute eine Frage an jedes Gerät mit Agent. Erst nach der eingestellten Zahl
+      aufeinanderfolgender Fehlschläge entsteht ein Alert (Kap. 68); ist der Wert wieder gut, löst er sich von selbst auf.</p>
+    <section class="dash-card">
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Offen</th><th></th></tr></thead>
+      <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}">
+        <td>${escapeHtml(c.name)}</td><td>${escapeHtml(types[c.type]?.label || c.type)}</td>
+        <td class="mono">${escapeHtml(JSON.stringify(c.params))}</td><td>${severityBadgeHtml(c.severity)}</td>
+        <td>${c.failure_threshold}×</td><td>${c.customer_name ? escapeHtml(c.customer_name) : "<span class='muted'>alle Kunden</span>"}</td>
+        <td>${c.open_alerts || ""}</td>
+        <td style="text-align:right;">${editable ? `<button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
+          <button type="button" class="btn btn-ghost btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button>` : ""}</td>
+      </tr>`).join("")}</tbody></table></div>
+    </section>
+    ${editable ? `<section class="dash-card" style="margin-top:var(--space-4); max-width:48rem;">
+      <header class="dash-card-head"><h2>Neuer Check</h2></header>
+      <form id="check-form" class="form-grid">
+        <div class="form-field"><label for="ck-name">Name</label><input id="ck-name" name="name" required maxlength="120"></div>
+        <div class="form-field"><label for="ck-type">Typ</label>
+          <select id="ck-type" name="type">${Object.entries(types).map(([k, t]) => `<option value="${k}">${escapeHtml(t.label)}</option>`).join("")}</select>
+          <span class="muted" id="ck-param-hint" style="font-size:var(--fs-xs);"></span></div>
+        <div class="form-field"><label for="ck-params">Parameter (JSON)</label><input id="ck-params" name="params" value='{"drive":"C:","lessThan":10}' class="mono"></div>
+        <div class="form-field"><label for="ck-sev">Schwere</label><select id="ck-sev" name="severity">${severities.map((s) => `<option value="${s}" ${s === "warning" ? "selected" : ""}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
+        <div class="form-field"><label for="ck-th">Fehlschläge bis Alert</label><input id="ck-th" name="failure_threshold" type="number" min="1" max="100" value="3"></div>
+        <div class="form-field"><label for="ck-cust">Gilt für</label><select id="ck-cust" name="customer_id"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Check anlegen</button></div>
+      </form>
+    </section>` : ""}`;
+  const typeSel = document.getElementById("ck-type");
+  if (typeSel) {
+    const hint = document.getElementById("ck-param-hint");
+    const update = () => (hint.textContent = `Erwartet: ${paramHint(typeSel.value)}`);
+    typeSel.addEventListener("change", update); update();
+    document.getElementById("check-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      let params;
+      try { params = JSON.parse(f.get("params") || "{}"); } catch { alert("Parameter sind kein gültiges JSON."); return; }
+      try {
+        await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null }) });
+        await renderRmmChecks();
+      } catch (err) { alert(err.message || "Konnte nicht angelegt werden."); }
+    });
+  }
+  view.querySelectorAll(".check-toggle").forEach((b) => b.addEventListener("click", async () => {
+    try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) }); await renderRmmChecks(); }
+    catch (err) { alert(err.message); }
+  }));
+  view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Check „${b.dataset.name}" löschen? Offene Alerts bleiben bestehen.`)) return;
+    try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "DELETE" }); await renderRmmChecks(); }
+    catch (err) { alert(err.message); }
+  }));
+}
+
+// --- Gruppen ----------------------------------------------------------------------------------
+function ruleRowHtml(fields, operators, rule = {}) {
+  return `<div class="rule-row cluster">
+    <select class="rule-field" aria-label="Feld">${Object.entries(fields).map(([k, f]) => `<option value="${k}" ${rule.field === k ? "selected" : ""}>${escapeHtml(f.label)}</option>`).join("")}</select>
+    <select class="rule-op" aria-label="Operator">${operators.map((o) => `<option value="${o}" ${rule.operator === o ? "selected" : ""}>${o.replace(/_/g, " ")}</option>`).join("")}</select>
+    <input class="rule-value" aria-label="Wert" value="${escapeHtml(rule.value === undefined ? "" : String(rule.value))}" placeholder="Wert">
+    <button type="button" class="btn btn-ghost btn-sm rule-del" aria-label="Regel entfernen">×</button>
+  </div>`;
+}
+function rulesFromForm(form) {
+  const all = [...form.querySelectorAll(".rule-row")].map((r) => {
+    const field = r.querySelector(".rule-field").value, operator = r.querySelector(".rule-op").value;
+    let value = r.querySelector(".rule-value").value.trim();
+    if (value === "true") value = true; else if (value === "false") value = false; else if (value !== "" && !Number.isNaN(Number(value)) && !/^\d+\.\d+\.\d+$/.test(value)) value = Number(value);
+    return operator === "is_empty" ? { field, operator } : { field, operator, value };
+  });
+  return { all };
+}
+
+async function renderRmmGroups(groupId) {
+  view.innerHTML = loadingHtml("Lädt Gruppen...");
+  const [{ items, fields, operators }, { customers }] = await Promise.all([api("/api/rmm/groups"), api("/api/customers")]);
+  setHeaderPath("Gruppen");
+  const editable = can("rmm.checks.edit");
+  const selected = groupId ? items.find((g) => String(g.id) === String(groupId)) : null;
+  const members = selected ? await api(`/api/rmm/groups/${selected.id}/devices?limit=200`) : null;
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1></div>
+    </div>
+    <p class="muted" style="max-width:62ch;">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder (Kap. 63).
+      Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p>
+    <div class="ov-grid">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>Gruppen</h2></header>
+        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
+          <span class="muted">${g.customer_name || "alle Kunden"}</span>
+          ${editable ? `<button type="button" class="btn btn-ghost btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}" style="margin-left:auto;">Löschen</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe.</p>`}
+      </section>
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} Geräte</span>` : ""}</header>
+        ${editable ? `<form id="group-form" class="form-grid">
+          <div class="form-field"><label for="g-name">Name</label><input id="g-name" name="name" required maxlength="120" value="${selected ? escapeHtml(selected.name) : ""}"></div>
+          <div class="form-field"><label for="g-cust">Gilt für</label><select id="g-cust" name="customer_id"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}" ${selected && selected.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+          <div class="form-field"><span class="label">Regeln (alle müssen zutreffen)</span>
+            <div id="rules">${((selected && selected.rules && selected.rules.all) || [{}]).map((r) => ruleRowHtml(fields, operators, r)).join("")}</div>
+            <button type="button" class="btn btn-ghost btn-sm" id="rule-add">+ Regel</button></div>
+          <div class="cluster">
+            <button type="button" class="btn btn-ghost" id="group-preview">Vorschau</button>
+            <button type="submit" class="btn btn-primary">${selected ? "Speichern" : "Gruppe anlegen"}</button>
+            ${selected ? `<a class="btn btn-ghost" href="#/rmm/gruppen">Neue Gruppe</a>` : ""}
+          </div>
+          <p class="muted" id="group-preview-out" style="margin:0;"></p>
+        </form>` : selected ? `<pre class="mono" style="font-size:var(--fs-xs);">${escapeHtml(JSON.stringify(selected.rules, null, 2))}</pre>` : ""}
+        ${selected ? `<div class="dash-subsection"><h3>Mitglieder</h3>${members.items.length ? `<ul class="rel-list">${members.items.map((d) => `<li class="rel-item"><a href="#/kunden/${d.customer_id}/geraete/${d.id}">${escapeHtml(d.name)}</a><span class="muted">${escapeHtml(d.customer_name)} · ${escapeHtml(d.os || "")}</span></li>`).join("")}</ul>` : `<p class="muted">Kein Gerät erfüllt die Regel.</p>`}</div>` : ""}
+      </section>
+    </div>`;
+  const form = document.getElementById("group-form");
+  if (form) {
+    const rules = document.getElementById("rules");
+    const wireDel = () => rules.querySelectorAll(".rule-del").forEach((b) => (b.onclick = () => { if (rules.children.length > 1) b.closest(".rule-row").remove(); }));
+    wireDel();
+    document.getElementById("rule-add").addEventListener("click", () => { rules.insertAdjacentHTML("beforeend", ruleRowHtml(fields, operators)); wireDel(); });
+    document.getElementById("group-preview").addEventListener("click", async () => {
+      const out = document.getElementById("group-preview-out");
+      try {
+        const p = await api("/api/rmm/groups/preview", { method: "POST", body: JSON.stringify({ rules: rulesFromForm(form), customer_id: form.customer_id.value || null }) });
+        out.textContent = `${p.total} Geräte betroffen${p.sample.length ? ": " + p.sample.map((d) => d.name).join(", ") + (p.total > p.sample.length ? " …" : "") : ""}`;
+      } catch (err) { out.textContent = err.message; }
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const body = { name: form.name.value, rules: rulesFromForm(form), customer_id: form.customer_id.value || null };
+      try {
+        const saved = selected
+          ? await api(`/api/rmm/groups/${selected.id}`, { method: "PATCH", body: JSON.stringify(body) })
+          : await api("/api/rmm/groups", { method: "POST", body: JSON.stringify(body) });
+        window.location.hash = `/rmm/gruppen/${saved.id}`;
+        if (selected) await renderRmmGroups(saved.id);
+      } catch (err) { alert(err.message || "Konnte nicht gespeichert werden."); }
+    });
+  }
+  view.querySelectorAll(".group-del").forEach((b) => b.addEventListener("click", async () => {
+    if (!confirm(`Gruppe „${b.dataset.name}" löschen?`)) return;
+    try { await api(`/api/rmm/groups/${b.dataset.id}`, { method: "DELETE" }); window.location.hash = "/rmm/gruppen"; await renderRmmGroups(null); }
+    catch (err) { alert(err.message); }
+  }));
+}
+
 // Kompatibilitätsmatrix (Kap. 153): drei Versionen, vom Betreiber gepflegt. Aus ihr entsteht
 // der Versionsstatus in der Agentenliste und in der Heartbeat-Antwort.
 async function renderAgentVersions() {
@@ -6399,6 +6662,24 @@ async function renderAgentVersions() {
       alert(err.message || "Konnte nicht gespeichert werden.");
     }
   });
+}
+
+async function renderCustomerAlerts(customerId) {
+  view.innerHTML = loadingHtml("Lädt Alerts...");
+  const [{ customer }, live, done] = await Promise.all([
+    api(`/api/customers/${customerId}`), api(`/api/customers/${customerId}/alerts`), api(`/api/customers/${customerId}/alerts?status=resolved&limit=20`),
+  ]);
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Alerts");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
+      <div class="cluster"><a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a><a class="btn btn-ghost" href="#/rmm">RMM</a></div>
+    </div>
+    <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>
+      ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}</section>
+    <section class="dash-card" style="margin-top:var(--space-4);"><header class="dash-card-head"><h2>Zuletzt aufgelöst</h2></header>
+      ${done.items.length ? `<ul class="alert-list">${done.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch nichts.</p>`}</section>`;
+  wireAlertActions(view, () => renderCustomerAlerts(customerId));
 }
 
 function unlinkedAgentRowHtml(agent, devices) {
