@@ -1,0 +1,50 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const render = require("../../lib/render");
+
+test("escapeHtml neutralizes markup", () => {
+  assert.equal(render.escapeHtml(`<script>alert(1)</script>`), "&lt;script&gt;alert(1)&lt;/script&gt;");
+});
+
+test("formatSize scales units", () => {
+  assert.equal(render.formatSize(500), "500 B");
+  assert.equal(render.formatSize(2048), "2.0 KB");
+  assert.equal(render.formatSize(1.5 * 1024 * 1024), "1.5 MB");
+});
+
+test("formatRelativeExpiry reports expired vs. hours vs. days", () => {
+  const now = 1_000_000_000_000;
+  assert.equal(render.formatRelativeExpiry(now - 1, now), "abgelaufen");
+  assert.equal(render.formatRelativeExpiry(now + 3 * 3600e3, now), "läuft in 3 Std. ab");
+  assert.equal(render.formatRelativeExpiry(now + 3 * 24 * 3600e3, now), "läuft in 3 Tag(en) ab");
+});
+
+test("invalidPage renders a self-contained page with the given reason", () => {
+  const html = render.invalidPage({ reason: "Testgrund" });
+  assert.match(html, /<!doctype html>/);
+  assert.match(html, /Testgrund/);
+});
+
+test("downloadPage lists every file and shows a ZIP link only for multiple files", () => {
+  const entry = { token: "tok", title: "Meine Freigabe", message: "", expiresAt: Date.now() + 3600e3, senderName: "", brandingLogoUrl: null };
+  const single = render.downloadPage({ entry, files: [{ id: "f1", filename: "a.pdf", size: 100, previewable: false }] });
+  assert.match(single, /a\.pdf/);
+  assert.doesNotMatch(single, /Alle als ZIP/);
+
+  const multi = render.downloadPage({ entry, files: [{ id: "f1", filename: "a.pdf", size: 100, previewable: false }, { id: "f2", filename: "b.pdf", size: 200, previewable: false }] });
+  assert.match(multi, /a\.pdf/);
+  assert.match(multi, /b\.pdf/);
+  assert.match(multi, /Alle als ZIP/);
+});
+
+test("passwordPage escapes the title and flags a wrong password", () => {
+  const html = render.passwordPage({ entry: { title: `<b>x</b>`, brandingLogoUrl: null }, action: "/d/tok/unlock", wrongPassword: true });
+  assert.doesNotMatch(html, /<b>x<\/b>/);
+  assert.match(html, /Falsches Passwort/);
+});
+
+test("requestPage done view thanks the sender without the upload form", () => {
+  const html = render.requestPage({ entry: { token: "tok", title: "Anfrage" }, done: true });
+  assert.match(html, /Danke/);
+  assert.doesNotMatch(html, /request-form/);
+});

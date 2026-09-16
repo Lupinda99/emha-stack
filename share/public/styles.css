@@ -5,6 +5,8 @@
 :root { --page-max: var(--w-tool); }
 
 .text-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+.hidden { display: none !important; }
 
 /* --- Ablagefläche ---------------------------------------------------------
    Das echte <input type="file"> darin ist optisch versteckt (.sr-only), bleibt
@@ -26,18 +28,15 @@
 .drop-zone:hover { border-color: var(--accent-solid); }
 .drop-zone.drag-over { border-color: var(--accent-solid); color: var(--text); background: var(--accent-wash); }
 .drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
+.drop-zone-sm { padding: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); }
 
 /* --- Freigabe einstellen -------------------------------------------------- */
-#upload-options { margin-top: var(--space-4); }
-.pending-file { font-size: var(--fs-base); font-weight: var(--fw-semibold); margin-bottom: var(--space-2); }
-#upload-options label {
-  display: block;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  margin: var(--space-3) 0 5px;
-}
-#upload-options select,
-#upload-options input[type="password"] { width: 100%; }
+#create-panel select,
+#create-panel input[type="text"],
+#create-panel input[type="number"],
+#create-panel input[type="search"] { width: 100%; }
+.opt-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+@media (max-width: 480px) { .opt-row { grid-template-columns: 1fr; } }
 
 .checkbox-row-single {
   display: flex !important;
@@ -45,15 +44,31 @@
   gap: var(--space-2);
   font-weight: var(--fw-normal) !important;
   cursor: pointer;
+  margin-top: var(--space-3);
 }
 .checkbox-row-single input { width: auto; }
 
-.upload-actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
-.upload-actions .btn { flex: 1; }
+/* --- Passwort-Feld: maskiert + Auge + Kopieren --------------------------- */
+.pw-field { display: flex; gap: var(--space-2); margin-top: 0; }
+.pw-field input { flex: 1; min-width: 0; }
+.icon-btn-sm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.icon-btn-sm.copied { color: var(--accent-solid); border-color: var(--accent-solid); }
 
 /* --- Fortschritt ----------------------------------------------------------
    Bewegung, die eine Frage beantwortet ("wie lange noch"), nicht dekoriert. */
-#upload-result { margin-top: var(--space-4); }
+#create-result, #upload-queue, [id^="add-queue-"] { margin-top: var(--space-3); }
 .progress-bar {
   height: 8px;
   border-radius: var(--radius-pill);
@@ -67,30 +82,57 @@
   background: var(--accent-solid);
   transition: width var(--dur-1) linear;
 }
-.progress-label { margin: var(--space-2) 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.queue-item { font-size: var(--fs-sm); padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.queue-item:last-child { border-bottom: none; }
 
 .share-link-row { display: flex; gap: var(--space-2); }
 .share-link-row input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-sm); }
 
+/* --- Liste: Werkzeugleiste -------------------------------------------------- */
+.list-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-5) 0 var(--space-1); padding-top: var(--space-5); border-top: 1px solid var(--border); }
+.list-heading-flat { margin: 0; }
+.list-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0; }
+.list-toolbar input[type="search"] { max-width: 220px; }
+@media (max-width: 480px) { .list-toolbar input[type="search"] { max-width: none; width: 100%; } }
+
 /* --- Bestehende Freigaben ------------------------------------------------- */
-.list-heading {
-  margin: var(--space-6) 0 var(--space-1);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
-}
-#share-list { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
-.share-item {
+#share-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.share-item { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); overflow: hidden; }
+.share-item-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  width: 100%;
+  text-align: left;
   padding: 0.6rem 0.8rem;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
   flex-wrap: wrap;
 }
+.share-item-summary:hover { background: var(--card); }
+.share-item-summary:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: -2px; }
 .share-item-info { min-width: 0; }
 .share-item-name { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
-.share-item-actions { display: flex; gap: var(--space-2); flex-shrink: 0; }
-.share-item-actions .btn { font-size: var(--fs-sm); padding: 0.4rem 0.7rem; min-height: 36px; }
+.kind-tag { font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 0.05rem 0.5rem; margin-left: 0.3rem; }
+.share-item-badges { display: flex; gap: 0.3rem; align-items: center; flex-shrink: 0; }
+.badge { font-size: var(--fs-xs); border-radius: var(--radius-pill); padding: 0.15rem 0.55rem; border: 1px solid var(--border); color: var(--muted); display: inline-flex; align-items: center; }
+.badge-active { color: var(--accent-solid); border-color: var(--accent-solid); }
+.badge-expired, .badge-disabled { color: var(--muted); }
+.badge-trash { color: var(--danger); border-color: var(--danger); }
+.badge-new { color: white; background: var(--accent-solid); border-color: var(--accent-solid); font-weight: var(--fw-semibold); }
+
+.share-detail { padding: 0 0.8rem 0.8rem; border-top: 1px solid var(--border); }
+.share-detail > * + * { margin-top: var(--space-3); }
+.file-list-manage { display: flex; flex-direction: column; }
+.file-row-manage { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0.4rem 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.file-row-manage:last-child { border-bottom: none; }
+.file-row-name { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.file-row-actions { display: flex; gap: 0.3rem; flex-shrink: 0; }
+.new-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-solid); margin-right: 0.4rem; }
+.detail-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.btn-xs { font-size: var(--fs-sm); padding: 0.4rem 0.7rem; min-height: 36px; }
+.add-files-panel { }

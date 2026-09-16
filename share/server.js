@@ -1,19 +1,30 @@
-// Temporary file sharing for sending files to customers without email attachments.
+// File sharing for sending files to customers without email attachments, and for receiving
+// files from them (upload requests) — both directions, chunked/resumable for large files.
 //
-// Trust boundary: /api/* (create/list/revoke) is only ever reached through Caddy's forward_auth
-// on share.emha.app — only logged-in staff can create a share. The /d/:token download route is
-// DELIBERATELY exempted from forward_auth in the Caddyfile (matched and routed around it, same
-// pattern as auth.emha.app's @ownui split) — that's the whole point of the feature, a customer
-// with no emha.app account has to be able to open the link. What makes that safe: the token is
-// 192 bits of crypto.randomBytes, unguessable and never enumerable (no listing endpoint exists
-// on the public side), the public surface can only ever READ a share a staff member deliberately
-// created — it can never write/upload anything — and every share has a hard expiry plus an
-// optional single-download mode.
+// Trust boundary: /api/* (manage shares) is only ever reached through Caddy's forward_auth on
+// share.emha.app — only logged-in staff can create/list/manage. /d/:token (download) and
+// /u/:token (upload request) are DELIBERATELY exempted from forward_auth in the Caddyfile
+// (matched and routed around it, same pattern as auth.emha.app's @ownui split) — that's the
+// whole point of both features: a customer with no emha.app account has to be able to open a
+// download link or submit files to a request link. What makes that safe: every token is 192 bits
+// of crypto.randomBytes (unguessable, never enumerable — no listing endpoint exists on the
+// public side), the public download side can only ever READ a share a staff member deliberately
+// created, the public upload side can only ever ADD a file to a request a staff member
+// deliberately created (never list/read/delete), and every share has a hard expiry plus optional
+// password, download cap, and disable switch.
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const archiver = require("archiver");
+const QRCode = require("qrcode");
+
+const { createStore } = require("./lib/store");
+const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
+const { createRateLimiter } = require("./lib/ratelimit");
+const { createNotifier } = require("./lib/notify");
+const render = require("./lib/render");
 
 const app = express();
 
@@ -50,14 +61,16 @@ function headerUtf8(req, name) {
 }
 
 const DATA_DIR = "/data/shares";
-const FILES_DIR = path.join(DATA_DIR, "files");
-const INDEX_PATH = path.join(DATA_DIR, "index.json");
-fs.mkdirSync(FILES_DIR, { recursive: true });
+const store = createStore(DATA_DIR);
+const { FILES_DIR, TMP_DIR, BRANDING_DIR } = store;
 
-const TTL_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3 };
-const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2 GB
-const MAX_TOTAL_SIZE = 20 * 1024 * 1024 * 1024; // 20 GB across all active (non-expired) shares
-const MIN_FREE_DISK = 2 * 1024 * 1024 * 1024; // refuse uploads if free disk would drop below this
+const TTL_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
+// SHARE_MAX_FILE_SIZE_GB / SHARE_MAX_TOTAL_SIZE_GB let an operator tune this per host without a
+// code change; both fall back to sane defaults when unset so the service starts clean either way.
+const MAX_FILE_SIZE = (Number(process.env.SHARE_MAX_FILE_SIZE_GB) || 10) * 1024 * 1024 * 1024;
+const MAX_TOTAL_SIZE = (Number(process.env.SHARE_MAX_TOTAL_SIZE_GB) || 100) * 1024 * 1024 * 1024;
+const MIN_FREE_DISK = 5 * 1024 * 1024 * 1024; // refuse uploads if free disk would drop below this
+const MAX_FILES_PER_SHARE = 200;
 // The download link's token is unguessable (192 bits), but a password-protected share adds a
 // second, much weaker secret with no throttling at all until now — an attacker who already has
 // the link could otherwise brute-force a short password with unlimited automated requests. Once
@@ -65,50 +78,34 @@ const MIN_FREE_DISK = 2 * 1024 * 1024 * 1024; // refuse uploads if free disk wou
 // expired link — the creator has to re-share rather than the link staying visibly "alive" for an
 // attacker to keep hammering.
 const MAX_PASSWORD_ATTEMPTS = 10;
+const TRASH_RETENTION_MS = 7 * 24 * 3600e3;
+const STALE_EXPIRED_PURGE_MS = 30 * 24 * 3600e3;
+const CHUNK_SESSION_MAX_AGE_MS = 24 * 3600e3;
 
-// Free space on the filesystem backing FILES_DIR. Guards against one user filling the whole
-// disk with shares that individually pass the per-file and aggregate-quota checks (e.g. many
-// staff uploading around the same time) — the last line of defense, checked right before write.
+const notifier = createNotifier();
+
 function freeDiskBytes() {
   const stat = fs.statfsSync(FILES_DIR);
   return stat.bavail * stat.bsize;
 }
 
-function loadIndex() {
-  try {
-    return JSON.parse(fs.readFileSync(INDEX_PATH, "utf8"));
-  } catch (e) {
-    return [];
-  }
-}
-// Write to a temp file in the same directory, then rename over the target. rename() is atomic
-// within a filesystem, so a crash (or a concurrent reader) can never observe a half-written
-// index — the old file stays intact until the new one is complete.
-function saveIndex(items) {
-  const tmp = INDEX_PATH + ".tmp-" + process.pid + "-" + Date.now();
-  fs.writeFileSync(tmp, JSON.stringify(items));
-  fs.renameSync(tmp, INDEX_PATH);
-}
-
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: FILES_DIR,
-    filename: (req, file, cb) => cb(null, crypto.randomUUID()),
-  }),
-  limits: { fileSize: MAX_FILE_SIZE },
+  storage: multer.diskStorage({ destination: TMP_DIR, filename: (req, file, cb) => cb(null, crypto.randomUUID()) }),
+  limits: { fileSize: MAX_FILE_SIZE, files: MAX_FILES_PER_SHARE },
+});
+const brandingUpload = multer({
+  storage: multer.diskStorage({ destination: BRANDING_DIR, filename: (req, file, cb) => cb(null, crypto.randomUUID()) }),
+  limits: { fileSize: 2 * 1024 * 1024 },
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.use(express.json());
-// Needed for the zero-JS public download form's password field (application/x-www-form-urlencoded
-// is the default enctype for a plain <form method="POST"> with no enctype attribute).
+// Needed for the zero-JS public forms' password/name fields (application/x-www-form-urlencoded
+// is the default enctype for a plain <form method="POST"> with no enctype attribute). Chunk
+// bodies are raw octet-stream and never hit this parser.
 app.use(express.urlencoded({ extended: false }));
 
-// Password hashing for optional per-share download passwords — scrypt (Node built-in, no new
-// dependency) with a random salt per share. Only ever stores the hash+salt, never the password
-// itself; there is deliberately no "reveal" path anywhere, since staff set it themselves and
-// communicate it to the recipient out of band (phone, a separate message) rather than it being
-// retrieved later.
+// --- Passwort-Hashing --------------------------------------------------------------------------
 function hashPassword(password) {
   const salt = crypto.randomBytes(16);
   const hash = crypto.scryptSync(password, salt, 64);
@@ -122,248 +119,792 @@ function verifyPassword(password, entry) {
   return hash.length === stored.length && crypto.timingSafeEqual(hash, stored);
 }
 
+// --- Ablage-Helfer -----------------------------------------------------------------------------
+function shareStatus(entry, now = Date.now()) {
+  if (entry.deletedAt) return "trash";
+  if (entry.disabled) return "disabled";
+  if (entry.expiresAt <= now) return "expired";
+  return "active";
+}
+function isPubliclyServable(entry, now = Date.now()) {
+  return shareStatus(entry, now) === "active" && !(entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS);
+}
+function activeStorageBytes(shares, now = Date.now()) {
+  return shares
+    .filter((s) => !s.deletedAt)
+    .reduce((sum, s) => sum + s.files.reduce((fsum, f) => fsum + f.size, 0), 0);
+}
+function shareByToken(shares, token) {
+  return shares.find((s) => s.token === token) || null;
+}
+function requesterOf(req) {
+  return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+function isAdmin(req) {
+  return headerUtf8(req, "X-Authentik-Groups").split("|").includes("admins");
+}
+
+// --- Passwort-Freigabe fuers Herunterladen (mehrere Dateien, ein Passwort) ----------------------
+// Ein Klartext-Formular pro Datei waere schlechte Nutzung, aber GET-Downloadlinks koennen kein
+// Passwort mitschicken. Nach einmaliger Eingabe wird ein zufaelliges Freigabe-Cookie gesetzt, das
+// nur fuer diese eine Freigabe gilt (Pfad-gebunden) und mit ihr ablaeuft.
+const grants = new Map(); // grantToken -> { shareId, expiresAt }
+function parseCookies(req) {
+  const out = {};
+  (req.headers.cookie || "").split(";").forEach((pair) => {
+    const idx = pair.indexOf("=");
+    if (idx === -1) return;
+    const k = pair.slice(0, idx).trim();
+    if (k) out[k] = decodeURIComponent(pair.slice(idx + 1).trim());
+  });
+  return out;
+}
+function issueGrant(res, entry) {
+  const g = crypto.randomBytes(24).toString("base64url");
+  grants.set(g, { shareId: entry.id, expiresAt: Math.min(entry.expiresAt, Date.now() + 6 * 3600e3) });
+  res.append("Set-Cookie", `sg_${entry.id}=${g}; Path=/d/${entry.token}; HttpOnly; Secure; SameSite=Lax; Max-Age=21600`);
+}
+function hasGrant(req, entry) {
+  if (!entry.passwordHash) return true;
+  const g = parseCookies(req)[`sg_${entry.id}`];
+  if (!g) return false;
+  const grant = grants.get(g);
+  return !!grant && grant.shareId === entry.id && grant.expiresAt > Date.now();
+}
+
+// --- Rate-Limits fuer oeffentliche Pfade --------------------------------------------------------
+const publicGetLimiter = createRateLimiter({ windowMs: 60e3, max: 90 });
+const publicWriteLimiter = createRateLimiter({ windowMs: 60e3, max: 20 });
+function clientIp(req) {
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+function rateLimit(limiter) {
+  return (req, res, next) => {
+    const { limited } = limiter.hit(clientIp(req));
+    if (limited) return res.status(429).type("text/plain").send("Zu viele Anfragen, bitte kurz warten.");
+    next();
+  };
+}
+setInterval(() => {
+  publicGetLimiter.sweep();
+  publicWriteLimiter.sweep();
+}, 5 * 60e3);
+
+// --- Chunk-Upload-Sitzungen ----------------------------------------------------------------------
+// In-Memory, weil ein einzelner Prozess reicht: Sitzungen ueberleben keinen Neustart, was fuer
+// "Verbindungsabbruch waehrend des Uploads" gedacht ist (derselbe Tab versucht automatisch erneut,
+// Fortschritt bleibt erhalten), nicht fuer "Server neu gestartet mitten im Upload".
+const pendingUploads = new Map(); // uploadId -> { tmpPath, shareId, filename, mime, declaredSize, receivedBytes, busy, createdAt, uploaderName }
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, u] of pendingUploads) {
+    if (now - u.createdAt > CHUNK_SESSION_MAX_AGE_MS) {
+      fs.unlink(u.tmpPath, () => {});
+      pendingUploads.delete(id);
+    }
+  }
+}, 30 * 60e3);
+
+function totalRunningSize() {
+  let sum = 0;
+  for (const u of pendingUploads.values()) sum += u.receivedBytes;
+  return sum;
+}
+
+function startUpload({ shareId, filename, mime, declaredSize, uploaderName }) {
+  const uploadId = crypto.randomUUID();
+  const tmpPath = path.join(TMP_DIR, uploadId);
+  fs.writeFileSync(tmpPath, Buffer.alloc(0));
+  pendingUploads.set(uploadId, { tmpPath, shareId, filename, mime, declaredSize, receivedBytes: 0, busy: false, createdAt: Date.now(), uploaderName: uploaderName || null });
+  return uploadId;
+}
+
+function appendChunk(uploadId, offset, req) {
+  return new Promise((resolve, reject) => {
+    const u = pendingUploads.get(uploadId);
+    if (!u) return reject({ status: 404, message: "Upload nicht gefunden." });
+    if (u.busy) return reject({ status: 409, message: "Ein Chunk wird bereits verarbeitet.", receivedBytes: u.receivedBytes });
+    if (offset !== u.receivedBytes) return reject({ status: 409, message: "Offset stimmt nicht ueberein.", receivedBytes: u.receivedBytes });
+    u.busy = true;
+    const ws = fs.createWriteStream(u.tmpPath, { flags: "r+", start: offset });
+    let written = 0;
+    req.on("data", (chunk) => (written += chunk.length));
+    req.on("aborted", () => {
+      u.busy = false;
+      ws.destroy();
+    });
+    ws.on("error", (err) => {
+      u.busy = false;
+      reject({ status: 500, message: "Schreibfehler." });
+    });
+    ws.on("finish", () => {
+      u.receivedBytes = offset + written;
+      u.busy = false;
+      if (u.receivedBytes > u.declaredSize || u.receivedBytes > MAX_FILE_SIZE) {
+        fs.unlink(u.tmpPath, () => {});
+        pendingUploads.delete(uploadId);
+        return reject({ status: 400, message: "Datei ist groesser als angekuendigt/erlaubt." });
+      }
+      resolve({ receivedBytes: u.receivedBytes });
+    });
+    req.pipe(ws);
+  });
+}
+
+// entry/share must already be loaded fresh (caller re-reads the index right before calling this,
+// then saves it right after) — keeps every mutation inside one load/mutate/save cycle so two
+// concurrent requests can't clobber each other's changes to the same index.json.
+function finalizeUpload(uploadId, { checkSecurity }) {
+  const u = pendingUploads.get(uploadId);
+  if (!u) throw { status: 404, message: "Upload nicht gefunden." };
+  if (u.receivedBytes !== u.declaredSize) throw { status: 400, message: "Upload ist unvollstaendig." };
+  const filename = sanitizeFilename(u.filename);
+  if (checkSecurity) {
+    const reason = rejectReason(u.tmpPath, filename);
+    if (reason) {
+      fs.unlink(u.tmpPath, () => {});
+      pendingUploads.delete(uploadId);
+      throw { status: 400, message: reason };
+    }
+  }
+  const storedName = crypto.randomUUID();
+  fs.renameSync(u.tmpPath, path.join(FILES_DIR, storedName));
+  pendingUploads.delete(uploadId);
+  return {
+    id: crypto.randomUUID(),
+    filename,
+    storedName,
+    size: u.receivedBytes,
+    mime: u.mime || "application/octet-stream",
+    uploadedAt: Date.now(),
+    uploaderName: u.uploaderName,
+    downloadCount: 0,
+    lastDownloadAt: null,
+    seenAt: u.uploaderName ? null : Date.now(),
+  };
+}
+
+// --- Vorschau ------------------------------------------------------------------------------------
+function isPreviewable(mime) {
+  return /^image\/(png|jpeg|gif|webp)$/.test(mime || "") || mime === "application/pdf" || /^text\//.test(mime || "");
+}
+
+function publicFileList(entry) {
+  return entry.files.map((f) => ({ id: f.id, filename: f.filename, size: f.size, previewable: isPreviewable(f.mime) }));
+}
+
+function brandingUrl(entry, prefix) {
+  return entry.brandingLogo ? `/${prefix}/${entry.token}/logo` : null;
+}
+
+// =================================================================================================
+// Staff-API (hinter forward_auth)
+// =================================================================================================
+
 app.get("/api/me", (req, res) => {
   res.json({
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
-    isAdmin: headerUtf8(req, "X-Authentik-Groups").split("|").includes("admins"),
+    isAdmin: isAdmin(req),
+    smtpConfigured: notifier.enabled,
+    limits: { maxFileSizeBytes: MAX_FILE_SIZE, maxTotalSizeBytes: MAX_TOTAL_SIZE },
   });
 });
 
-app.post("/api/upload", (req, res) => {
-  // Cheap pre-check against the declared body size before spending any disk I/O on it — the
-  // real, authoritative check runs again below on req.file.size once the upload has landed.
-  const declaredSize = Number(req.header("content-length")) || 0;
-  const totalNow = loadIndex()
-    .filter((it) => it.expiresAt > Date.now())
-    .reduce((sum, it) => sum + it.size, 0);
-  if (totalNow + declaredSize > MAX_TOTAL_SIZE || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
-    return res.status(507).json({ error: "Speicherplatz für Freigaben ist erschöpft. Bitte alte Freigaben löschen." });
-  }
-  upload.single("file")(req, res, (err) => {
-    if (err) {
-      const msg = err.code === "LIMIT_FILE_SIZE" ? "Datei ist größer als 2 GB." : "Upload fehlgeschlagen.";
-      return res.status(400).json({ error: msg });
-    }
-    if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen." });
-    // Re-check with the real file size now that it's fully written — the content-length header
-    // is only an estimate (and can be absent/wrong), so this is the authoritative gate.
-    const totalAfter = loadIndex()
-      .filter((it) => it.expiresAt > Date.now())
-      .reduce((sum, it) => sum + it.size, 0) + req.file.size;
-    if (totalAfter > MAX_TOTAL_SIZE || freeDiskBytes() < MIN_FREE_DISK) {
-      fs.unlink(req.file.path, () => {});
-      return res.status(507).json({ error: "Speicherplatz für Freigaben ist erschöpft. Bitte alte Freigaben löschen." });
-    }
-    const ttlMs = TTL_MS[req.body.ttl] || TTL_MS["24h"];
-    const deleteAfterDownload = req.body.deleteAfterDownload === "true";
-    const password = String(req.body.password || "");
-    const now = Date.now();
-    const token = crypto.randomBytes(24).toString("base64url");
-    const entry = {
-      id: crypto.randomUUID(),
-      token,
-      filename: req.file.originalname,
-      storedName: req.file.filename,
-      size: req.file.size,
-      mime: req.file.mimetype,
-      uploadedAt: now,
-      expiresAt: now + ttlMs,
-      deleteAfterDownload,
-      downloadCount: 0,
-      createdBy: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt",
-      ...(password ? hashPassword(password) : {}),
-    };
-    const items = loadIndex();
-    items.push(entry);
-    saveIndex(items);
-    res.json({
-      id: entry.id,
-      filename: entry.filename,
-      size: entry.size,
-      expiresAt: entry.expiresAt,
-      url: `${req.protocol}://${req.get("host")}/d/${token}`,
-    });
-  });
-});
+function toApiShare(req, entry) {
+  const now = Date.now();
+  return {
+    id: entry.id,
+    kind: entry.kind,
+    token: entry.token,
+    title: entry.title,
+    message: entry.message,
+    status: shareStatus(entry, now),
+    createdBy: entry.createdBy,
+    createdAt: entry.createdAt,
+    expiresAt: entry.expiresAt,
+    maxDownloads: entry.maxDownloads,
+    downloadCount: entry.downloadCount,
+    lastDownloadAt: entry.lastDownloadAt,
+    disabled: entry.disabled,
+    hasPassword: !!entry.passwordHash,
+    notifyOnDownload: entry.notifyOnDownload,
+    notifyOnUpload: entry.notifyOnUpload,
+    hasBranding: !!entry.brandingLogo,
+    maxFiles: entry.maxFiles,
+    maxTotalSize: entry.maxTotalSize,
+    deletedAt: entry.deletedAt,
+    size: entry.files.reduce((s, f) => s + f.size, 0),
+    fileCount: entry.files.length,
+    newCount: entry.files.filter((f) => !f.seenAt).length,
+    files: entry.files.map((f) => ({ id: f.id, filename: f.filename, size: f.size, mime: f.mime, uploadedAt: f.uploadedAt, uploaderName: f.uploaderName, downloadCount: f.downloadCount, lastDownloadAt: f.lastDownloadAt, seen: !!f.seenAt })),
+    url: entry.kind === "send" ? `${req.protocol}://${req.get("host")}/d/${entry.token}` : `${req.protocol}://${req.get("host")}/u/${entry.token}`,
+    canManage: isAdmin(req) || entry.createdBy === requesterOf(req),
+  };
+}
 
 app.get("/api/shares", (req, res) => {
-  const items = loadIndex().filter((it) => it.expiresAt > Date.now());
-  const out = items
-    .sort((a, b) => b.uploadedAt - a.uploadedAt)
-    .map((it) => ({
-      id: it.id,
-      filename: it.filename,
-      size: it.size,
-      uploadedAt: it.uploadedAt,
-      expiresAt: it.expiresAt,
-      downloadCount: it.downloadCount,
-      deleteAfterDownload: it.deleteAfterDownload,
-      hasPassword: !!it.passwordHash,
-      createdBy: it.createdBy,
-      url: `${req.protocol}://${req.get("host")}/d/${it.token}`,
-    }));
-  res.json({ items: out });
+  const now = Date.now();
+  const status = req.query.status || "";
+  const kind = req.query.kind || "";
+  const q = (req.query.q || "").toLowerCase();
+  let items = store.loadIndex();
+  items = items.filter((s) => (status === "trash" ? !!s.deletedAt : !s.deletedAt));
+  if (status && status !== "trash" && status !== "all") items = items.filter((s) => shareStatus(s, now) === status);
+  if (kind) items = items.filter((s) => s.kind === kind);
+  if (q) items = items.filter((s) => s.title.toLowerCase().includes(q) || s.files.some((f) => f.filename.toLowerCase().includes(q)));
+  const sort = req.query.sort || "recent";
+  items = items.slice().sort((a, b) => {
+    if (sort === "expiring") return a.expiresAt - b.expiresAt;
+    if (sort === "name") return a.title.localeCompare(b.title, "de");
+    return b.createdAt - a.createdAt;
+  });
+  res.json({ items: items.map((s) => toApiShare(req, s)), storage: { usedBytes: activeStorageBytes(store.loadIndex(), now), maxBytes: MAX_TOTAL_SIZE } });
+});
+
+app.get("/api/stats", (req, res) => {
+  const shares = store.loadIndex().filter((s) => !s.deletedAt);
+  const byShare = shares
+    .map((s) => ({ id: s.id, title: s.title, size: s.files.reduce((sum, f) => sum + f.size, 0) }))
+    .sort((a, b) => b.size - a.size)
+    .slice(0, 20);
+  res.json({ usedBytes: activeStorageBytes(shares), maxBytes: MAX_TOTAL_SIZE, freeDiskBytes: freeDiskBytes(), byShare });
+});
+
+app.post("/api/shares", (req, res) => {
+  const { kind, title, message, ttl, password, maxDownloads, maxFiles, maxTotalSize, notifyOnDownload, notifyOnUpload } = req.body || {};
+  if (kind !== "send" && kind !== "request") return res.status(400).json({ error: "Ungueltige Art der Freigabe." });
+  const now = Date.now();
+  const entry = {
+    id: crypto.randomUUID(),
+    kind,
+    token: crypto.randomBytes(24).toString("base64url"),
+    title: sanitizeFilename(title) || (kind === "send" ? "Freigabe" : "Datei-Anfrage"),
+    message: String(message || "").slice(0, 2000),
+    createdBy: requesterOf(req),
+    createdByEmail: headerUtf8(req, "X-Authentik-Email"),
+    createdByName: headerUtf8(req, "X-Authentik-Name"),
+    createdAt: now,
+    expiresAt: now + (TTL_MS[ttl] || TTL_MS["24h"]),
+    maxDownloads: maxDownloads ? Math.max(1, Number(maxDownloads)) : null,
+    downloadCount: 0,
+    lastDownloadAt: null,
+    disabled: false,
+    passwordAttempts: 0,
+    notifyOnDownload: notifier.enabled && !!notifyOnDownload,
+    notifyOnUpload: notifier.enabled && !!notifyOnUpload,
+    brandingLogo: null,
+    maxFiles: kind === "request" ? Math.min(Number(maxFiles) || MAX_FILES_PER_SHARE, MAX_FILES_PER_SHARE) : null,
+    maxTotalSize: kind === "request" && maxTotalSize ? Number(maxTotalSize) : null,
+    deletedAt: null,
+    files: [],
+    ...(password ? hashPassword(String(password)) : {}),
+  };
+  const items = store.loadIndex();
+  items.push(entry);
+  store.saveIndex(items);
+  res.status(201).json(toApiShare(req, entry));
+});
+
+function findOwnedShare(req, res, { includeTrash } = {}) {
+  const items = store.loadIndex();
+  const idx = items.findIndex((s) => s.id === req.params.id);
+  if (idx === -1 || (!includeTrash && items[idx].deletedAt)) {
+    res.status(404).json({ error: "Nicht gefunden." });
+    return null;
+  }
+  if (!isAdmin(req) && items[idx].createdBy !== requesterOf(req)) {
+    res.status(403).json({ error: "Nur eigene Freigaben." });
+    return null;
+  }
+  return { items, idx };
+}
+
+app.patch("/api/shares/:id", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  const entry = items[idx];
+  const b = req.body || {};
+  if (b.extendHours) entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + Number(b.extendHours) * 3600e3;
+  if (typeof b.disabled === "boolean") entry.disabled = b.disabled;
+  if (typeof b.title === "string") entry.title = sanitizeFilename(b.title) || entry.title;
+  if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
+  if (typeof b.notifyOnDownload === "boolean") entry.notifyOnDownload = notifier.enabled && b.notifyOnDownload;
+  if (typeof b.notifyOnUpload === "boolean") entry.notifyOnUpload = notifier.enabled && b.notifyOnUpload;
+  if (b.password === "") {
+    delete entry.passwordHash;
+    delete entry.passwordSalt;
+    entry.passwordAttempts = 0;
+  } else if (typeof b.password === "string" && b.password) {
+    Object.assign(entry, hashPassword(b.password));
+    entry.passwordAttempts = 0;
+  }
+  store.saveIndex(items);
+  res.json(toApiShare(req, entry));
 });
 
 app.delete("/api/shares/:id", (req, res) => {
-  const items = loadIndex();
-  const idx = items.findIndex((it) => it.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden." });
-  const entry = items[idx];
-  const requester = headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
-  const isAdmin = headerUtf8(req, "X-Authentik-Groups").split("|").includes("admins");
-  if (!isAdmin && entry.createdBy !== requester) {
-    return res.status(403).json({ error: "Nur eigene Freigaben können gelöscht werden." });
-  }
-  items.splice(idx, 1);
-  saveIndex(items);
-  fs.unlink(path.join(FILES_DIR, entry.storedName), () => {});
+  const found = findOwnedShare(req, res);
+  if (!found) return;
+  const { items, idx } = found;
+  items[idx].deletedAt = Date.now();
+  store.saveIndex(items);
   res.status(204).end();
 });
 
-function findValidEntry(token) {
-  const items = loadIndex();
-  const entry = items.find((it) => it.token === token);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) return null;
-  if (entry.deleteAfterDownload && entry.downloadCount > 0) return null;
-  if (entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS) return null;
-  return entry;
-}
-
-function escapeHtml(str) {
-  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-}
-
-function formatSize(bytes) {
-  const units = ["B", "KB", "MB", "GB"];
-  let val = bytes;
-  let i = 0;
-  while (val >= 1024 && i < units.length - 1) {
-    val /= 1024;
-    i++;
-  }
-  return `${val.toFixed(val < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
-}
-
-// Plain server-rendered landing page — deliberately zero JavaScript. It's the one page on the
-// whole stack a non-staff person will ever open, so it has to work with no login, no account
-// menu, no assistant widget, and (since it needs no interactivity beyond one form submit) no
-// script at all — nothing here for the CSP's script-src to even need to allow.
-function landingPage({ entry, invalid, wrongPassword }) {
-  const body = invalid
-    ? `
-      <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
-        <h1>Link nicht mehr gültig</h1>
-        <p class="sub">Diese Datei wurde bereits heruntergeladen, ist abgelaufen oder wurde zurückgezogen.</p>
-      </div>`
-    : `
-      <div class="center">
-        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg></div>
-        <h1>${escapeHtml(entry.filename)}</h1>
-        <p class="sub">${formatSize(entry.size)}</p>
-        <form method="POST" action="/d/${entry.token}/file">
-          ${
-            entry.passwordHash
-              ? `<input type="password" name="password" placeholder="Passwort" required autofocus class="pw-input">
-                 ${wrongPassword ? `<p class="pw-error">Falsches Passwort.</p>` : ""}`
-              : ""
-          }
-          <button type="submit" class="btn btn-primary">Herunterladen</button>
-        </form>
-      </div>`;
-  return `<!doctype html>
-<html lang="de">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>emha.app — Datei-Freigabe</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
-<style>
-  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); width: 100%; max-width: 380px; }
-  .center { text-align: center; }
-  .icon-big { display: flex; justify-content: center; margin-bottom: 0.6rem; color: var(--text); }
-  h1 { font-size: 1.15rem; margin: 0 0 0.3rem; word-break: break-word; }
-  .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 1.4rem; }
-  .btn { width: 100%; margin-top: 0.4rem; cursor: pointer; font-family: inherit; font-size: 0.95rem; font-weight: 600; padding: 0.7rem 1.1rem; border-radius: var(--radius-sm); border: none; }
-  .btn-primary { background: var(--accent-solid); color: white; }
-  .btn-primary:hover { background: var(--accent-solid-hover); }
-  .pw-input { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-top: 0.6rem; }
-  .pw-error { color: var(--danger); font-size: 0.82rem; margin: 0.4rem 0 0; }
-  footer { text-align: center; margin-top: var(--space-5); color: var(--muted); font-size: 0.75rem; }
-</style>
-</head>
-<body>
-  <div class="card">
-    ${body}
-    <footer>emha.app</footer>
-  </div>
-</body>
-</html>`;
-}
-
-app.get("/d/:token", (req, res) => {
-  const entry = findValidEntry(req.params.token);
-  res.set("X-Robots-Tag", "noindex, nofollow");
-  res.send(landingPage(entry ? { entry } : { invalid: true }));
+app.post("/api/shares/:id/restore", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  if (!items[idx].deletedAt) return res.status(400).json({ error: "Nicht im Papierkorb." });
+  items[idx].deletedAt = null;
+  if (items[idx].expiresAt <= Date.now()) items[idx].expiresAt = Date.now() + TTL_MS["24h"];
+  store.saveIndex(items);
+  res.json(toApiShare(req, items[idx]));
 });
 
-app.post("/d/:token/file", (req, res) => {
-  // Load, validate and claim the download all synchronously (readFileSync/writeFileSync/
-  // renameSync, no awaited I/O in between) so two concurrent requests for the same
-  // single-use link can't both pass the deleteAfterDownload check before either one
-  // increments downloadCount — Node won't interleave another request's handler into the
-  // middle of this synchronous block. Incrementing here, before res.download even starts,
-  // is what makes the claim atomic; incrementing only in the download callback (as before)
-  // left a window where both requests had already read downloadCount === 0.
-  const items = loadIndex();
-  const idx = items.findIndex((it) => it.token === req.params.token);
-  const entry = idx === -1 ? null : items[idx];
-  if (
-    !entry ||
-    entry.expiresAt <= Date.now() ||
-    (entry.deleteAfterDownload && entry.downloadCount > 0) ||
-    (entry.passwordHash && (entry.passwordAttempts || 0) >= MAX_PASSWORD_ATTEMPTS)
-  ) {
-    return res.status(410).send(landingPage({ invalid: true }));
+app.delete("/api/shares/:id/purge", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  for (const f of items[idx].files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
+  if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
+  items.splice(idx, 1);
+  store.saveIndex(items);
+  res.status(204).end();
+});
+
+app.delete("/api/shares/:id/files/:fileId", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  const fi = items[idx].files.findIndex((f) => f.id === req.params.fileId);
+  if (fi === -1) return res.status(404).json({ error: "Datei nicht gefunden." });
+  const [removed] = items[idx].files.splice(fi, 1);
+  fs.unlink(path.join(FILES_DIR, removed.storedName), () => {});
+  store.saveIndex(items);
+  res.status(204).end();
+});
+
+app.post("/api/shares/:id/files/:fileId/seen", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  const file = items[idx].files.find((f) => f.id === req.params.fileId);
+  if (!file) return res.status(404).json({ error: "Datei nicht gefunden." });
+  file.seenAt = Date.now();
+  store.saveIndex(items);
+  res.status(204).end();
+});
+
+app.post("/api/shares/:id/branding", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  brandingUpload.single("logo")(req, res, (err) => {
+    if (err || !req.file) return res.status(400).json({ error: "Logo-Upload fehlgeschlagen." });
+    const sniffed = sniffImage(fs.readFileSync(req.file.path).subarray(0, 16));
+    if (!sniffed) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ error: "Nur PNG, JPEG, GIF oder WebP als Logo." });
+    }
+    const items = store.loadIndex();
+    const idx = items.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(404).json({ error: "Nicht gefunden." });
+    }
+    const old = items[idx].brandingLogo;
+    items[idx].brandingLogo = req.file.filename;
+    items[idx].brandingLogoMime = sniffed.mime;
+    store.saveIndex(items);
+    if (old) fs.unlink(path.join(BRANDING_DIR, old), () => {});
+    res.json({ ok: true });
+  });
+});
+app.delete("/api/shares/:id/branding", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const { items, idx } = found;
+  if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
+  items[idx].brandingLogo = null;
+  store.saveIndex(items);
+  res.status(204).end();
+});
+
+// --- Staff: Chunk-Upload einer Datei zu einer bestehenden Freigabe -------------------------------
+app.post("/api/shares/:id/uploads", (req, res) => {
+  const found = findOwnedShare(req, res, { includeTrash: true });
+  if (!found) return;
+  const entry = found.items[found.idx];
+  const { filename, size, mime } = req.body || {};
+  const declaredSize = Number(size) || 0;
+  if (!filename || declaredSize <= 0) return res.status(400).json({ error: "Dateiname/Groesse fehlt." });
+  if (declaredSize > MAX_FILE_SIZE) return res.status(400).json({ error: `Datei ist groesser als das Limit von ${Math.round(MAX_FILE_SIZE / 1024 / 1024 / 1024)} GB.` });
+  const totalNow = activeStorageBytes(store.loadIndex()) + totalRunningSize();
+  if (totalNow + declaredSize > MAX_TOTAL_SIZE || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
+    return res.status(507).json({ error: "Speicherplatz fuer Freigaben ist erschoepft. Bitte alte Freigaben loeschen." });
   }
+  const uploadId = startUpload({ shareId: entry.id, filename, mime, declaredSize });
+  res.status(201).json({ uploadId });
+});
+
+app.put("/api/shares/:id/uploads/:uploadId", (req, res) => {
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  const offset = Number(req.header("X-Chunk-Offset")) || 0;
+  appendChunk(req.params.uploadId, offset, req)
+    .then((r) => res.json(r))
+    .catch((e) => res.status(e.status || 500).json({ error: e.message, receivedBytes: e.receivedBytes }));
+});
+
+app.get("/api/shares/:id/uploads/:uploadId", (req, res) => {
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  res.json({ receivedBytes: u.receivedBytes });
+});
+
+app.post("/api/shares/:id/uploads/:uploadId/complete", (req, res) => {
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  let file;
+  try {
+    file = finalizeUpload(req.params.uploadId, { checkSecurity: false });
+  } catch (e) {
+    return res.status(e.status || 500).json({ error: e.message });
+  }
+  const items = store.loadIndex();
+  const idx = items.findIndex((s) => s.id === req.params.id);
+  if (idx === -1) {
+    fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
+    return res.status(404).json({ error: "Freigabe nicht mehr vorhanden." });
+  }
+  items[idx].files.push(file);
+  store.saveIndex(items);
+  res.status(201).json(toApiShare(req, items[idx]));
+});
+
+// =================================================================================================
+// Oeffentlich: /d/:token — Herunterladen (kein Login)
+// =================================================================================================
+
+app.get("/d/:token", rateLimit(publicGetLimiter), (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
+  const renderEntry = { token: entry.token, title: entry.title, message: entry.message, expiresAt: entry.expiresAt, senderName: entry.createdByName, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
+  if (!hasGrant(req, entry)) return res.send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock` }));
+  res.send(render.downloadPage({ entry: renderEntry, files: publicFileList(entry) }));
+});
+
+app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), (req, res) => {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
   if (!verifyPassword(req.body.password, entry)) {
-    if (entry.passwordHash) {
-      entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
-      saveIndex(items);
-    }
-    return res.status(401).send(landingPage({ entry, wrongPassword: true }));
+    entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
+    store.saveIndex(items);
+    const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
+    return res.status(401).send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock`, wrongPassword: true }));
   }
-  const filePath = path.join(FILES_DIR, entry.storedName);
-  if (!fs.existsSync(filePath)) return res.status(410).send(landingPage({ invalid: true }));
+  issueGrant(res, entry);
+  res.redirect(303, `/d/${entry.token}`);
+});
+
+function registerDownloadEvent(items, entry, fileIds) {
   entry.downloadCount += 1;
-  saveIndex(items);
-  res.download(filePath, entry.filename, (err) => {
-    if (err) return;
-    if (entry.deleteAfterDownload) {
-      fs.unlink(filePath, () => {});
-      const after = loadIndex();
-      const i2 = after.findIndex((it) => it.id === entry.id);
-      if (i2 !== -1) after.splice(i2, 1);
-      saveIndex(after);
+  entry.lastDownloadAt = Date.now();
+  for (const f of entry.files) {
+    if (fileIds.includes(f.id)) {
+      f.downloadCount += 1;
+      f.lastDownloadAt = Date.now();
     }
+  }
+  store.saveIndex(items);
+  if (entry.notifyOnDownload && entry.createdByEmail) {
+    notifier.notify({ to: entry.createdByEmail, subject: `Freigabe „${entry.title}“ wurde heruntergeladen`, text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.\n\nhttps://share.emha.app` });
+  }
+}
+
+function guardDownload(req, res) {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) {
+    res.status(404).send(render.invalidPage({}));
+    return null;
+  }
+  if (!hasGrant(req, entry)) {
+    res.status(401).send(render.invalidPage({ reason: "Bitte zuerst das Passwort eingeben." }));
+    return null;
+  }
+  if (entry.maxDownloads && entry.downloadCount >= entry.maxDownloads) {
+    res.status(410).send(render.invalidPage({ reason: "Diese Freigabe hat ihr Download-Limit erreicht." }));
+    return null;
+  }
+  return { items, entry };
+}
+
+app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), (req, res) => {
+  const ctx = guardDownload(req, res);
+  if (!ctx) return;
+  const { items, entry } = ctx;
+  const file = entry.files.find((f) => f.id === req.params.fileId);
+  const filePath = file && path.join(FILES_DIR, file.storedName);
+  if (!file || !fs.existsSync(filePath)) return res.status(410).send(render.invalidPage({}));
+  registerDownloadEvent(items, entry, [file.id]);
+  res.set("X-Content-Type-Options", "nosniff");
+  res.download(filePath, file.filename);
+});
+
+// Legacy single-file links created before multi-file shares existed keep working via this route.
+app.post("/d/:token/file", rateLimit(publicGetLimiter), (req, res) => {
+  const ctx = guardDownload(req, res);
+  if (!ctx) return;
+  const { entry } = ctx;
+  const file = entry.files[0];
+  if (!file) return res.status(410).send(render.invalidPage({}));
+  res.redirect(303, `/d/${entry.token}/files/${file.id}`);
+});
+
+app.get("/d/:token/zip", rateLimit(publicGetLimiter), (req, res) => {
+  const ctx = guardDownload(req, res);
+  if (!ctx) return;
+  const { items, entry } = ctx;
+  res.set("Content-Type", "application/zip");
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Content-Disposition", `attachment; filename="${entry.title.replace(/["\r\n]/g, "_")}.zip"`);
+  const archive = archiver("zip", { store: true }); // no re-compression, files are usually already compressed formats
+  archive.on("error", () => res.end());
+  archive.pipe(res);
+  const usedNames = new Set();
+  for (const f of entry.files) {
+    const p = path.join(FILES_DIR, f.storedName);
+    if (!fs.existsSync(p)) continue;
+    let name = f.filename;
+    let n = 1;
+    while (usedNames.has(name)) name = `${f.filename} (${n++})`;
+    usedNames.add(name);
+    archive.file(p, { name });
+  }
+  archive.finalize();
+  registerDownloadEvent(items, entry, entry.files.map((f) => f.id));
+});
+
+app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  if (!entry || entry.kind !== "send" || !isPubliclyServable(entry) || !hasGrant(req, entry)) return res.status(404).end();
+  const file = entry.files.find((f) => f.id === req.params.fileId);
+  const filePath = file && path.join(FILES_DIR, file.storedName);
+  if (!file || !isPreviewable(file.mime) || !fs.existsSync(filePath)) return res.status(404).end();
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Content-Disposition", "inline");
+  if (/^text\//.test(file.mime)) {
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    fs.createReadStream(filePath, { start: 0, end: 2 * 1024 * 1024 }).pipe(res);
+  } else {
+    res.set("Content-Type", file.mime);
+    fs.createReadStream(filePath).pipe(res);
+  }
+});
+
+function serveLogo(kindExpected) {
+  return (req, res) => {
+    const entry = shareByToken(store.loadIndex(), req.params.token);
+    if (!entry || entry.kind !== kindExpected || entry.deletedAt || !entry.brandingLogo) return res.status(404).end();
+    const p = path.join(BRANDING_DIR, entry.brandingLogo);
+    if (!fs.existsSync(p)) return res.status(404).end();
+    res.set("Content-Type", entry.brandingLogoMime || "image/png");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Cache-Control", "public, max-age=300");
+    fs.createReadStream(p).pipe(res);
+  };
+}
+app.get("/d/:token/logo", serveLogo("send"));
+app.get("/u/:token/logo", serveLogo("request"));
+
+app.get("/d/:token/qr.png", rateLimit(publicGetLimiter), async (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  if (!entry || entry.kind !== "send" || entry.deletedAt) return res.status(404).end();
+  const url = `${req.protocol}://${req.get("host")}/d/${entry.token}`;
+  res.set("Content-Type", "image/png");
+  res.set("Cache-Control", "public, max-age=300");
+  QRCode.toFileStream(res, url, { width: 240, margin: 1 });
+});
+
+// =================================================================================================
+// Oeffentlich: /u/:token — Datei-Anfrage (Upload ohne Login)
+// =================================================================================================
+
+function guardRequest(req, res, { needPassword } = {}) {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) {
+    res.status(404).send(render.invalidPage({}));
+    return null;
+  }
+  if (needPassword && !verifyPassword((req.body || {}).password, entry)) {
+    entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
+    store.saveIndex(items);
+    res.status(401).json({ error: "Falsches Passwort." });
+    return null;
+  }
+  return { items, entry };
+}
+
+app.get("/u/:token", rateLimit(publicGetLimiter), (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
+  const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash, maxFiles: entry.maxFiles, maxTotalSize: entry.maxTotalSize };
+  res.send(render.requestPage({ entry: renderEntry }));
+});
+
+function requestRoomLeft(entry) {
+  const usedFiles = entry.files.length;
+  const usedBytes = entry.files.reduce((s, f) => s + f.size, 0);
+  return {
+    filesLeft: entry.maxFiles ? Math.max(0, entry.maxFiles - usedFiles) : Infinity,
+    bytesLeft: entry.maxTotalSize ? Math.max(0, entry.maxTotalSize - usedBytes) : MAX_TOTAL_SIZE,
+  };
+}
+
+app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), (req, res) => {
+  const ctx = guardRequest(req, res, { needPassword: true });
+  if (!ctx) return;
+  const { entry } = ctx;
+  const { filename, size, mime, senderName } = req.body || {};
+  const declaredSize = Number(size) || 0;
+  if (!filename || declaredSize <= 0 || !senderName) return res.status(400).json({ error: "Name/Dateiname/Groesse fehlt." });
+  const room = requestRoomLeft(entry);
+  if (room.filesLeft <= 0) return res.status(400).json({ error: "Maximale Anzahl Dateien fuer diese Anfrage erreicht." });
+  if (declaredSize > room.bytesLeft) return res.status(400).json({ error: "Speicherlimit dieser Anfrage erreicht." });
+  if (declaredSize > MAX_FILE_SIZE) return res.status(400).json({ error: `Datei ist groesser als das Limit von ${Math.round(MAX_FILE_SIZE / 1024 / 1024 / 1024)} GB.` });
+  const totalNow = activeStorageBytes(store.loadIndex()) + totalRunningSize();
+  if (totalNow + declaredSize > MAX_TOTAL_SIZE || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
+    return res.status(507).json({ error: "Speicherplatz ist erschoepft, bitte spaeter erneut versuchen." });
+  }
+  const uploadId = startUpload({ shareId: entry.id, filename, mime, declaredSize, uploaderName: sanitizeFilename(senderName) });
+  res.status(201).json({ uploadId });
+});
+
+app.put("/u/:token/uploads/:uploadId", rateLimit(publicWriteLimiter), (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  const offset = Number(req.header("X-Chunk-Offset")) || 0;
+  appendChunk(req.params.uploadId, offset, req)
+    .then((r) => res.json(r))
+    .catch((e) => res.status(e.status || 500).json({ error: e.message, receivedBytes: e.receivedBytes }));
+});
+
+app.get("/u/:token/uploads/:uploadId", (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  res.json({ receivedBytes: u.receivedBytes });
+});
+
+app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), (req, res) => {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  let file;
+  try {
+    file = finalizeUpload(req.params.uploadId, { checkSecurity: true });
+  } catch (e) {
+    return res.status(e.status || 500).json({ error: e.message });
+  }
+  const idx = items.findIndex((s) => s.id === entry.id);
+  items[idx].files.push(file);
+  store.saveIndex(items);
+  if (entry.notifyOnUpload && entry.createdByEmail) {
+    notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei bei „${entry.title}“`, text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}\n\nhttps://share.emha.app` });
+  }
+  res.status(201).json({ ok: true });
+});
+
+// No-JS-Fallback: ein einfacher <form multipart> reicht fuer kleinere Dateien ohne Chunking/Fortschritt.
+app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res) => {
+  const items = store.loadIndex();
+  const entry = shareByToken(items, req.params.token);
+  if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
+  upload.array("file", MAX_FILES_PER_SHARE)(req, res, (err) => {
+    const senderName = sanitizeFilename(req.body.senderName || "");
+    if (!verifyPassword(req.body.password, entry)) {
+      entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
+      store.saveIndex(items);
+      (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
+      const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash, maxFiles: entry.maxFiles, maxTotalSize: entry.maxTotalSize };
+      return res.status(401).send(render.requestPage({ entry: renderEntry, error: "Falsches Passwort.", senderName }));
+    }
+    if (err || !req.files || req.files.length === 0 || !senderName) {
+      (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
+      const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
+      return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Bitte Name und mindestens eine Datei angeben.", senderName }));
+    }
+    const room = requestRoomLeft(entry);
+    if (req.files.length > room.filesLeft || req.files.reduce((s, f) => s + f.size, 0) > room.bytesLeft) {
+      req.files.forEach((f) => fs.unlink(f.path, () => {}));
+      const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
+      return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Limit dieser Anfrage erreicht.", senderName }));
+    }
+    const accepted = [];
+    for (const f of req.files) {
+      const filename = sanitizeFilename(f.originalname);
+      const reason = rejectReason(f.path, filename);
+      if (reason) {
+        fs.unlink(f.path, () => {});
+        continue;
+      }
+      const storedName = crypto.randomUUID();
+      fs.renameSync(f.path, path.join(FILES_DIR, storedName));
+      accepted.push({ id: crypto.randomUUID(), filename, storedName, size: f.size, mime: f.mimetype, uploadedAt: Date.now(), uploaderName: senderName, downloadCount: 0, lastDownloadAt: null, seenAt: null });
+    }
+    if (accepted.length === 0) {
+      const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
+      return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Keine der Dateien war erlaubt (Sicherheitsfilter).", senderName }));
+    }
+    const fresh = store.loadIndex();
+    const idx = fresh.findIndex((s) => s.id === entry.id);
+    fresh[idx].files.push(...accepted);
+    store.saveIndex(fresh);
+    if (entry.notifyOnUpload && entry.createdByEmail) {
+      notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei(en) bei „${entry.title}“`, text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.\n\nhttps://share.emha.app` });
+    }
+    res.send(render.requestPage({ entry: { token: entry.token, title: entry.title }, done: true }));
   });
 });
 
-// Same TTL-sweep pattern as convert's temp jobs and speak's — periodic cleanup rather than
-// deleting at read-time, so expired files don't linger even if nobody ever visits the link again.
+// =================================================================================================
+// Aufraeumen
+// =================================================================================================
+// Laeuft alle 10 Minuten (gleiches Muster wie bei convert/speak): Papierkorb-Eintraege werden nach
+// 7 Tagen endgueltig geloescht, laengst abgelaufene und nie aufgeraeumte Freigaben (30 Tage nach
+// Ablauf) ebenso — beides mit Log-Zeile, damit im Container-Log nachvollziehbar ist, was warum weg ist.
 setInterval(() => {
-  const items = loadIndex();
+  const items = store.loadIndex();
   const now = Date.now();
   const keep = [];
+  let purgedTrash = 0;
+  let purgedStale = 0;
   for (const it of items) {
-    if (it.expiresAt <= now) fs.unlink(path.join(FILES_DIR, it.storedName), () => {});
-    else keep.push(it);
+    const purgeAsTrash = it.deletedAt && now - it.deletedAt > TRASH_RETENTION_MS;
+    const purgeAsStale = !it.deletedAt && it.expiresAt <= now - STALE_EXPIRED_PURGE_MS;
+    if (purgeAsTrash || purgeAsStale) {
+      for (const f of it.files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
+      if (it.brandingLogo) fs.unlink(path.join(BRANDING_DIR, it.brandingLogo), () => {});
+      if (purgeAsTrash) purgedTrash++;
+      else purgedStale++;
+    } else {
+      keep.push(it);
+    }
   }
-  if (keep.length !== items.length) saveIndex(keep);
+  if (keep.length !== items.length) {
+    store.saveIndex(keep);
+    console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${purgedStale} lange abgelaufene Freigabe(n) entfernt.`);
+  }
 }, 10 * 60 * 1000);
 
 app.listen(3000, () => console.log("share listening on 3000"));
