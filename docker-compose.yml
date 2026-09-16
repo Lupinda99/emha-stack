@@ -13,6 +13,10 @@ networks:
     external: true
   internal:
     internal: true
+  # Verbindung zum Staging-Stack (Kap. 157): nur der Caddy hängt daran und reicht *.staging.emha.app
+  # an staging-caddy-1 weiter. Anlegen mit: docker network create staging-link
+  staging-link:
+    external: true
 
 volumes:
   caddy_data:
@@ -67,6 +71,7 @@ services:
       - caddy_config:/config
     networks:
       - web
+      - staging-link
     depends_on:
       - dashboard
 

@@ -30,3 +30,6 @@ authentik/media/*
 agent/dist/
 agent/**/bin/
 agent/**/obj/
+
+# Erzeugt von scripts/staging/make-caddyfile.sh bei jedem Staging-Deploy.
+caddy/Caddyfile.staging

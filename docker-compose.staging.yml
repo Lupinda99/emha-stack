@@ -1,0 +1,58 @@
+# Staging-Overlay (Masterplan Kap. 157). Zweiter Stack auf demselben Host, eigene Datenbank, eigene
+# Secrets (.env in /opt/stack-staging), eigene Enrollment-Token. Derselbe Code, dieselben Images.
+#
+# Aufruf (im Verzeichnis /opt/stack-staging):
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+#   (scripts/staging/deploy.sh macht genau das, nach git pull und CI)
+#
+# Was hier anders ist als produktiv:
+#   * Projektname "staging" → Container heißen staging-*, Volumes staging_*.
+#   * Kein Port 80/443: der Produktiv-Caddy terminiert TLS für *.staging.emha.app und reicht über
+#     das externe Netz "staging-link" per HTTP an staging-caddy-1 weiter. Der Staging-Caddy läuft
+#     mit auto_https off (caddy/Caddyfile.staging, erzeugt von scripts/staging/make-caddyfile.sh).
+#   * Eigenes "web"-Netz (staging-web), damit kein Staging-Container einen Produktiv-Container
+#     über den Dienstnamen erreicht — die interne Auth-Sperre schützt zusätzlich, aber Netztrennung
+#     ist die erste Linie (Kap. 4.2).
+#   * Hostnamen, die im Compose fest stehen, zeigen auf *.staging.emha.app.
+name: staging
+
+networks:
+  web:
+    name: staging-web
+    external: true
+  staging-link:
+    external: true
+
+services:
+  caddy:
+    ports: !override []
+    volumes: !override
+      - ./caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - web
+      - staging-link
+
+  authentik-server:
+    environment:
+      AUTHENTIK_HOST: https://auth.staging.emha.app
+      AUTHENTIK_HOST_BROWSER: https://auth.staging.emha.app
+      # Staging-Netze bekommen andere Subnetze als 172.18/172.19 — den ganzen privaten Bereich
+      # als vertrauenswürdige Proxies, sonst verwirft authentik X-Forwarded-Proto und baut
+      # http-Redirects.
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
+
+  authentik-worker:
+    environment:
+      AUTHENTIK_HOST: https://auth.staging.emha.app
+      AUTHENTIK_HOST_BROWSER: https://auth.staging.emha.app
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
+
+  doku:
+    environment:
+      PUBLIC_BASE_URL: https://doku.staging.emha.app
+
+  go:
+    environment:
+      BASE_URL: https://go.staging.emha.app

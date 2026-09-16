@@ -427,3 +427,14 @@ go.emha.app {
 		}
 	}
 }
+
+# --- Staging (Masterplan Kap. 157) -----------------------------------------------------------
+# Der zweite Stack unter /opt/stack-staging hat keinen eigenen Port 80/443. Dieser Caddy holt die
+# Zertifikate für die Staging-Hosts (HTTP-01, deshalb eine feste Liste statt Wildcard) und reicht
+# alles per HTTP über das externe Netz "staging-link" an den Staging-Caddy weiter, der dort mit
+# auto_https off dieselbe Routing-Logik wie hier fährt (caddy/Caddyfile.staging, erzeugt).
+# Host-Header bleibt erhalten, X-Forwarded-Proto ist https — authentik dort vertraut diesem Proxy.
+staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha.app, doku.staging.emha.app, convert.staging.emha.app, lookup.staging.emha.app, pass.staging.emha.app, speak.staging.emha.app, share.staging.emha.app, go.staging.emha.app, profile.staging.emha.app, status.staging.emha.app, labels.staging.emha.app {
+	import hardening
+	reverse_proxy staging-caddy-1:80
+}
