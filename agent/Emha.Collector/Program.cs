@@ -70,6 +70,10 @@ internal static class Program
 
             if (serverUrl.Length == 0)
             {
+                // Ins Protokoll, nicht nur auf stderr. Genau dieser Zweig hat bei der ersten echten
+                // Installation zugeschlagen — die Einrichtung lief aus dem MSI heraus, bevor der
+                // Installer die Registry geschrieben hatte — und hinterliess keine einzige Spur.
+                Config.Log("Abbruch: keine Serveradresse (weder als Argument noch in der Registry).");
                 Console.Error.WriteLine("Keine Serveradresse. Entweder --server https://doku.emha.app angeben");
                 Console.Error.WriteLine("oder das MSI-Paket installieren, das sie in der Registry hinterlegt.");
                 return 2;

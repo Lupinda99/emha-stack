@@ -1018,6 +1018,28 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
    Steht bewusst als eigene Karte und nicht im Werkzeuge-Menü: das ist der
    Einstieg, mit dem ein Kunde überhaupt erst Daten bekommt. Im Menü wäre er
    genau dann unauffindbar, wenn man ihn zum ersten Mal braucht. */
+/* Ein ausgestellter Enrollment-Token. Zwei Zeilen und nicht eine: Name und die
+   drei Aktionen gehören nebeneinander, die Begleitangaben (Gültigkeit, wie oft
+   benutzt, wie viele Agenten) sind Nachschlagewerte und bekommen ihre eigene
+   Zeile. Vorher lief alles in einer einzigen Flex-Zeile — auf der schmalen
+   Karte standen Name, Standort und drei Meta-Angaben ineinander, und die
+   Knöpfe brachen ausgefranst um. `flex-basis: 100%` an der Meta-Zeile erzwingt
+   den Umbruch, ohne die Zeile in zwei Behälter aufteilen zu müssen. */
+.token-list { list-style: none; margin: 0; padding: 0; }
+.token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+.token-row:first-child { border-top: 0; padding-top: 0; }
+.token-row.is-dead { opacity: 0.55; }
+.token-name { font-weight: var(--fw-semibold); }
+.token-actions { margin-left: auto; display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.token-meta { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
+
 .agent-card-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .agent-hint { margin: var(--space-3) 0 0; font-size: var(--fs-xs); color: var(--muted); }
 .agent-cmd { display: flex; align-items: stretch; gap: var(--space-2); margin-top: var(--space-3); }

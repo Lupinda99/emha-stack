@@ -291,8 +291,19 @@ h5, h6 { font-size: var(--fs-sm); color: var(--muted); }
    allen. */
 h2:not(:first-child), h3:not(:first-child) { margin-top: var(--space-5); }
 
-p { margin-block: 0 var(--space-3); max-width: var(--measure); }
+p { margin-block: 0 var(--space-3); }
 p:last-child { margin-bottom: 0; }
+
+/* Zeilenlänge nur dort begrenzen, wo ein <p> wirklich Fließtext ist.
+   Die erste Fassung hatte max-width einfach auf `p` stehen — und damit auch auf
+   jedem <p>, das in Wahrheit ein Anordnungselement ist. Live nachgewiesen an der
+   Gruppenbeschriftung einer Pillenreihe: sie trägt `flex: 0 0 100%`, um einen
+   Zeilenumbruch zu erzwingen, wurde von den 68ch aber auf halbe Breite gedeckelt
+   und stand dann neben den Pillen statt darüber. Drei benannte Umgebungen statt
+   des nackten Elements treffen denselben Text und können das nicht anrichten. */
+main > p,
+section > p,
+.card > p { max-width: var(--measure); }
 
 ul, ol { margin-block: 0 var(--space-3); padding-inline-start: 1.4em; }
 
@@ -314,7 +325,19 @@ hr {
    Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an
    dem ein Link auch ohne Farbwahrnehmung als Link erkennbar ist. */
 a { color: var(--accent-solid); text-underline-offset: 2px; }
-:root[data-theme="dark"] a { color: var(--accent); }
+
+/* :where() und nicht `:root[data-theme="dark"] a`. Das ist derselbe Fehler wie
+   seinerzeit bei a:visited, nur eine Ebene höher: ein Vorfahrenselektor mit
+   Attribut zählt (0,1,1) und schlägt damit JEDE Komponentenregel mit einer
+   Klasse. Im dunklen Thema hat das jedes <a class="…"> blau eingefärbt —
+   .module auf der Startseite, .list-row, .account-item, .btn-ghost als Link.
+   Auf der Startseite waren dadurch alle Werkzeugnamen blau statt in Textfarbe;
+   am 2026-09-16 im Browser gesehen, nicht vermutet.
+
+   :where() trägt null zur Spezifität bei. Die Regel bleibt damit (0,0,1),
+   gewinnt gegen den nackten Elementselektor darüber (spätere Regel bei
+   gleicher Spezifität) und verliert gegen jede Komponente — genau so herum. */
+:where(:root[data-theme="dark"]) a { color: var(--accent); }
 
 /* Sichtbarer Tastaturfokus überall. Nichts darf den Fokus unterdrücken, ohne
    ihn zu ersetzen. */
@@ -456,12 +479,30 @@ main {
    hat, die dabei background-image/-position/-size mit weggeworfen hat.
    ========================================================================= */
 
-input:is(
+/* :where() und nicht :is(). Das sieht nach Haarspalterei aus und ist der
+   Unterschied zwischen "greift nur, wenn sonst nichts dasteht" und "schlägt
+   alles":
+
+     :is()    übernimmt die Spezifität seines stärksten Arguments. [type="search"]
+              ist eine Attributauswahl und zählt wie eine Klasse — der Selektor
+              war damit (0,1,1) und hat JEDE App-Regel mit einer Klasse
+              überstimmt. Genau das ist passiert: in doku lag der linke
+              Innenabstand der beiden Suchfelder bei 11px statt bei 32px, weil
+              .header-search-input (0,1,0) verloren hat — und das Lupensymbol
+              saß sichtbar auf dem Platzhaltertext. Am 2026-09-16 im Browser
+              gesehen. Dasselbe galt für input:not([type]).
+
+     :where()  trägt null bei. Der Selektor ist (0,0,1), also genau das, was der
+               Abschnitt oben verspricht.
+
+   Wer also eine Basisregel für rohe Elemente schreibt: NIE :is(), immer
+   :where(). */
+input:where(
     [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
     [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
     [type="month"], [type="week"]
   ),
-input:not([type]),
+input:where(:not([type])),
 textarea {
   font-family: inherit;
   font-size: var(--fs-base);
@@ -616,9 +657,13 @@ select {
               border-color var(--dur-1) var(--ease-out),
               color var(--dur-1) var(--ease-out);
 }
-/* Viele Schaltflächen sind in Wahrheit <a class="btn"> (Navigation). Ohne das
-   trägt so ein Knopf die Unterstreichung der Browservorgabe für Links. */
-.btn, .icon-btn, .btn-icon { text-decoration: none; }
+/* Viele Bedienelemente sind in Wahrheit ein <a> (Navigation). Ohne das hier
+   tragen sie die Unterstreichung der Browservorgabe für Links — auf der
+   Startseite live gesehen an der Pille unter "Zuletzt verwendet", die als
+   unterstrichener Link in einer Pille saß.
+
+   Jede neue Komponente, die auch als <a> vorkommen kann, gehört in diese Liste. */
+.btn, .icon-btn, .btn-icon, .chip, .badge, .tab-btn { text-decoration: none; }
 
 .btn-primary { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
 .btn-primary:hover { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
@@ -799,6 +844,11 @@ select {
   border-bottom: 1px solid var(--border);
   margin-bottom: var(--space-4);
 }
+/* Eine Reiterleiste direkt unter dem Titel braucht Luft nach oben — sonst klebt
+   sie an der Überschrift, die ohnehin wenig Abstand nach unten hat, weil sie zu
+   dem gehört was folgt. In lookup live gesehen. */
+:is(h1, h2) + .tabs,
+.view-header + .tabs { margin-top: var(--space-5); }
 .tab-btn {
   background: none;
   border: none;
@@ -1017,6 +1067,36 @@ select {
   .facts dt { flex: none; }
 }
 
+/* --- Datenblatt ------------------------------------------------------------
+   Dieselben Wertepaare, andere Aufgabe: Beschriftung ÜBER dem Wert, mehrere
+   Spalten nebeneinander. Für zwanzig kurze Angaben zu einem Gerät (Name, Typ,
+   IP, Seriennummer …) ist das die richtige Form — die Faktenliste darüber wäre
+   dafür zwanzig Zeilen lang. Umgekehrt gehört ein langer Wert in die
+   Faktenliste und nicht hierher.
+
+   overflow-wrap: anywhere ist hier nicht Kosmetik: eine SHA-256-Prüfsumme ist
+   64 Zeichen ohne eine einzige Umbruchstelle und schiebt sich sonst quer über
+   die Nachbarspalte. Genau das ist in doku passiert, nachdem beim
+   Zusammenführen des Systems auffiel, dass .field-grid dort ZWEI verschiedene
+   Dinge bezeichnet hat — ein Formularraster und dieses Datenblatt. Das
+   Formularraster heißt in doku weiterhin .field-grid, das Datenblatt jetzt
+   hier und einmal. */
+.facts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+.facts-grid > div { min-width: 0; }
+.facts-grid dt { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 1px; }
+.facts-grid dd {
+  margin: 0;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.facts-grid dd.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.facts-grid dd.is-empty { color: var(--muted); }
+
 /* --- Dialog ----------------------------------------------------------------
    Liegt über der Seite, also größter Radius und stärkster Schatten. */
 .overlay {
@@ -1158,7 +1238,14 @@ select {
 }
 .app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
 .app-header .brand a { color: inherit; text-decoration: none; }
-.app-header .brand a:hover { color: var(--accent); }
+/* Die Unterstreichung beim Überfahren ist nicht Zierde: im Kopf erben alle
+   Segmente dieselbe Farbe, damit die Leiste ruhig bleibt — ohne sie ist einem
+   Segment nicht anzusehen, ob es ein Weg zurück oder nur eine Ortsangabe ist. */
+.app-header .brand a:hover { color: var(--accent); text-decoration: underline; }
+/* Das letzte Segment ist der Ort, an dem man steht, und kein Ziel. Gedämpft
+   gesetzt, damit der Unterschied zu den anklickbaren Segmenten davor auch im
+   Ruhezustand sichtbar ist. */
+.app-header .brand [aria-current="page"] { color: var(--muted); font-weight: var(--fw-normal); }
 .app-header nav { display: flex; align-items: center; gap: var(--space-3); }
 .app-header .ghost-link {
   color: var(--muted);

@@ -167,7 +167,7 @@ function optionsHtml() {
 
 function render() {
   view.innerHTML = `
-    <div class="pass-card">
+    <div class="card">
       <h1>Passwort-Generator</h1>
       <p class="muted">Erzeugt Passwörter und Passphrasen direkt im Browser — nichts wird an den Server gesendet oder gespeichert.</p>
       <div class="tabs" role="tablist" aria-label="Passwort-Art">

@@ -248,12 +248,30 @@ function wirePasswordInputs(scopeEl) {
   });
 }
 
-// Keeps the sticky top bar showing where you are, not just "emha / doku", while scrolled deep
-// into a rack — the in-page breadcrumb below the header title isn't visible once you scroll.
+// Haelt die klebende Kopfleiste darauf, wo man gerade ist — die Brotkrume unter dem Seitentitel
+// ist nicht mehr zu sehen, sobald man tief in einen Schrank gescrollt hat.
+//
+// Ein Segment ist entweder ein reiner Text (eine Ortsangabe) oder ein Paar [Text, Ziel] und dann
+// ein Weg zurueck. Vorher war JEDES Segment reiner Text: die Leiste sah aus wie eine Brotkrume,
+// war aber keine — "Bopp" und "IT-Dokumentation" liessen sich nicht anklicken, obwohl genau das
+// der Sinn einer Brotkrume ist.
+//
+// Das letzte Segment bleibt bewusst ohne Ziel, wenn es auf die Seite zeigen wuerde, auf der man
+// schon steht; es bekommt dann aria-current="page" und wird gedaempft gesetzt. Nur wenn die Seite
+// einen eigenen Anfangszustand hat, auf den zurueckzuspringen etwas bewirkt (die IT-Dokumentation
+// mit ihren Reitern), traegt auch das letzte Segment ein Ziel.
 function setHeaderPath(...segments) {
+  const parts = segments.map((seg) => {
+    const [label, href] = Array.isArray(seg) ? seg : [seg, null];
+    const text = escapeHtml(String(label));
+    const body = href
+      ? `<a href="${escapeHtml(href)}">${text}</a>`
+      : `<span aria-current="page">${text}</span>`;
+    return `<span class="sep">/</span>${body}`;
+  });
   brandEl.innerHTML =
     '<a href="https://emha.app">emha</a><span class="sep">/</span><a href="#/">doku</a>' +
-    segments.map((s) => `<span class="sep">/</span>${escapeHtml(s)}`).join("");
+    parts.join("");
 }
 
 async function api(path, opts) {
@@ -1117,7 +1135,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
 async function renderCustomerDetail(id) {
   view.innerHTML = loadingHtml("Lädt Kundendetails...");
   const { customer, racks, locations } = await api(`/api/customers/${id}`);
-  setHeaderPath(customer.name, "Schränke");
+  setHeaderPath([customer.name, `#/kunden/${id}`], "Schränke");
   const racksByLocation = new Map(locations.map((l) => [l.id, []]));
   const unassigned = [];
   racks.forEach((r) => {
@@ -1549,7 +1567,7 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
 
 function renderRackView(rack, devices, connections, templates) {
   const typesUsed = [...new Set(devices.map((d) => d.type))];
-  setHeaderPath(rack.customer_name, rack.name);
+  setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
   // Real 1U hardware with >24 ports (e.g. a 48-port switch) is physically two rows of ports, not
   // one wide row — mirror that so the rack stays a realistic, compact width instead of needing
   // to fit 48 ports side by side.
@@ -2380,7 +2398,7 @@ async function renderConnections(customerId) {
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
-  setHeaderPath(customer.name, "Verbindungen");
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Verbindungen");
   view.innerHTML = `
     <div class="view-header">
       <div>
@@ -2644,7 +2662,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId) {
   } else if (!itDokuActiveLocationId || !locations.some((l) => l.id === itDokuActiveLocationId)) {
     itDokuActiveLocationId = locations[0]?.id || null;
   }
-  setHeaderPath(customer.name, "IT-Dokumentation");
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], ["IT-Dokumentation", `#/kunden/${customerId}/it-doku`]);
   view.innerHTML = `
     <div class="view-header no-print">
       <div>
@@ -3010,7 +3028,7 @@ async function renderNetworkOverviewSection(container, locationId) {
 async function renderVlansPage(customerId) {
   view.innerHTML = loadingHtml("Lädt VLANs...");
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath(customer.name, "VLANs");
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "VLANs");
   view.innerHTML = `
     <div class="view-header">
       <div>
@@ -5369,7 +5387,7 @@ async function renderAuditLog(customerId) {
     api(customerId ? `/api/audit-log?customer_id=${customerId}` : "/api/audit-log"),
     customerId ? api(`/api/customers/${customerId}`).then((r) => r.customer) : Promise.resolve(null),
   ]);
-  setHeaderPath(...(customer ? [customer.name, "Verlauf"] : ["Änderungsverlauf"]));
+  setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`], "Verlauf"] : ["Änderungsverlauf"]));
   view.innerHTML = `
     <div class="view-header">
       <div>
@@ -5466,7 +5484,7 @@ async function renderDevicesView(customerId, deviceId) {
   deviceViewState = { customerId, items, filter: deviceViewState.filter || "" };
 
   const customer = await api(`/api/customers/${customerId}`);
-  setHeaderPath(customer.name, "Geräte");
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
 
   view.innerHTML = `
     <div class="view-header">
@@ -5806,7 +5824,7 @@ function deviceInventarHtml({ device, tags, canViewSecrets }, customerId) {
   return `
     <section class="dash-card">
       <header class="dash-card-head"><h2>Dokumentation</h2></header>
-      <dl class="field-grid">
+      <dl class="facts-grid">
         ${fieldHtml("Name", device.name)}
         ${fieldHtml("Gerätetyp", device.geraetetyp)}
         ${fieldHtml("IP-Adresse", device.ip_adresse)}
@@ -5835,7 +5853,7 @@ function deviceInventarHtml({ device, tags, canViewSecrets }, customerId) {
                wiedererkannt statt doppelt angelegt.
              </p>`
           : `<p class="agent-hint" style="margin-top:0;">Woran dieses Gerät wiedererkannt wird.</p>
-             <dl class="field-grid">${identity.map(([l, v]) => fieldHtml(l, v, "mono")).join("")}</dl>`
+             <dl class="facts-grid">${identity.map(([l, v]) => fieldHtml(l, v, "mono")).join("")}</dl>`
       }
     </section>`;
 }
@@ -5968,7 +5986,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
 
       <div class="dash-subsection">
         <h3>Prüfsumme</h3>
-        <dl class="field-grid">
+        <dl class="facts-grid">
           ${msi ? fieldHtml("MSI (SHA-256)", msi.sha256, "mono") : ""}
           ${exe ? fieldHtml("EXE (SHA-256)", exe.sha256, "mono") : ""}
         </dl>
@@ -6027,7 +6045,7 @@ async function renderAgentsView(customerId) {
     api(`/api/customers/${customerId}/inventory-uploads`),
     api(`/api/customers/${customerId}/devices-overview`),
   ]);
-  setHeaderPath(customer.name, "Agenten");
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Agenten");
 
   const agents = agentsRes.items;
   const uploads = uploadsRes.items;
@@ -6414,7 +6432,7 @@ function enrollTokenListHtml(tokens) {
     </p>`;
   }
   const now = Date.now();
-  return `<ul class="rel-list">${tokens
+  return `<ul class="token-list">${tokens
     .map((t) => {
       const expired = t.expires_at && new Date(t.expires_at).getTime() < now;
       const dead = t.revoked_at || !t.enabled || expired;
@@ -6422,20 +6440,24 @@ function enrollTokenListHtml(tokens) {
       const note = t.revoked_at ? "widerrufen" : expired ? "abgelaufen" : t.expires_at
         ? `bis ${new Date(t.expires_at).toLocaleDateString("de-DE")}`
         : "unbegrenzt";
-      return `<li class="rel-item"${dead ? ' style="opacity:.55;"' : ""}>
-        <strong>${escapeHtml(t.name)}</strong>
-        ${t.location_name ? `<span class="muted">${escapeHtml(t.location_name)}</span>` : ""}
-        <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)</span>
+      // Der Standort steht nur da, wenn er etwas hinzufuegt. Ein Token wird meist nach seinem
+      // Standort benannt — dann stand "Laichingen Laichingen" nebeneinander und las sich wie ein
+      // Fehler statt wie zwei Angaben.
+      const place = t.location_name && t.location_name !== t.name ? t.location_name : null;
+      return `<li class="token-row${dead ? " is-dead" : ""}">
+        <span class="token-name">${escapeHtml(t.name)}</span>
+        ${place ? `<span class="badge">${escapeHtml(place)}</span>` : ""}
         ${
           dead
             ? ""
-            : `<span style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+            : `<span class="token-actions">
                  <a class="btn btn-primary btn-sm" href="/api/enrollment-profiles/${t.id}/package" download>Paket</a>
                  <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>
                  <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
                          data-id="${t.id}" data-name="${escapeHtml(t.name)}">Widerrufen</button>
                </span>`
         }
+        <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)</span>
       </li>`;
     })
     .join("")}</ul>`;

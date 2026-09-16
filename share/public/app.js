@@ -84,7 +84,7 @@ function renderShareList() {
 
 function render() {
   view.innerHTML = `
-    <div class="share-card">
+    <div class="card">
       <h1>Datei-Freigabe</h1>
       <p class="muted">Datei hochladen, Link erhalten, an Kunden schicken statt E-Mail-Anhang. Der Link läuft automatisch ab.</p>
 

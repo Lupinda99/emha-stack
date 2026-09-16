@@ -2497,6 +2497,86 @@ app.get("/api/agent/v1/installer/:kind", async (req, res) => {
 //
 // Genau dafuer gibt es das: ohne Paket zieht jeder einzelne Rechner dieselben 12 MB ueber die
 // Internetleitung des Kunden — bei vierzig Arbeitsplaetzen vierzigmal dieselbe Datei.
+// --- Eine fertige MSI pro Kunde und Standort -------------------------------------------------
+//
+// Das ist der Weg, den ein Techniker tatsächlich will: eine Datei, doppelklicken, fertig. Kein
+// Archiv entpacken, kein Skript, keine Befehlszeile, kein Token von Hand einsetzen.
+//
+// Wie der Token hineinkommt: die gebaute MSI enthält an genau einer Stelle einen Platzhalter,
+// der exakt so lang ist wie ein echter Token. Hier werden die Zeichen eins zu eins ersetzt.
+//
+// Warum nicht pro Standort neu bauen: doku läuft in einem Container ohne Zugriff auf Docker und
+// kann wixl nicht aufrufen. Eine Ersetzung gleicher Länge lässt den Zeichenvorrat der MSI und
+// alle Offsets darin unangetastet — die Datei bleibt gültig, ohne dass etwas neu erzeugt wird.
+// Prüfsummen über den Inhalt gibt es in einer MSI nicht, nur die spätere Signatur (und die käme
+// ohnehin erst nach dieser Ersetzung).
+const MSI_TOKEN_PLACEHOLDER = "emha_TOKENPLACEHOLDER000000000000000000000000000";
+
+app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
+       FROM rmm_enrollment_profiles p
+       JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Token nicht gefunden" });
+  const p = rows[0];
+  if (!p.token_enc) {
+    return res.status(409).json({
+      error: "Für diesen Token lässt sich keine MSI erzeugen — er wurde vor dieser Funktion ausgestellt. Bitte neu ausstellen.",
+    });
+  }
+  if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
+
+  const base = agentFileInfo("msi");
+  if (!base) return res.status(503).json({ error: "Das Installationspaket steht auf dem Server gerade nicht bereit." });
+
+  const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+
+  // Lieber gar nichts ausliefern als eine beschädigte Installationsdatei. Beide Prüfungen sind
+  // absichtlich hart: eine MSI, die halb gepatcht beim Kunden landet, ist deutlich teurer als ein
+  // Fehler hier.
+  if (token.length !== MSI_TOKEN_PLACEHOLDER.length) {
+    console.error(`MSI: Token hat ${token.length} statt ${MSI_TOKEN_PLACEHOLDER.length} Zeichen`);
+    return res.status(500).json({ error: "Token und Platzhalter sind unterschiedlich lang — bitte melden." });
+  }
+
+  const buf = fs.readFileSync(base.full);
+  const needle = Buffer.from(MSI_TOKEN_PLACEHOLDER, "latin1");
+  const at = buf.indexOf(needle);
+  if (at === -1) {
+    console.error("MSI: Platzhalter nicht gefunden — wurde das Paket ohne ENROLLMENT_TOKEN gebaut?");
+    return res.status(500).json({ error: "Das Installationspaket enthält keinen Platzhalter — bitte neu bauen." });
+  }
+  if (buf.indexOf(needle, at + 1) !== -1) {
+    console.error("MSI: Platzhalter kommt mehrfach vor");
+    return res.status(500).json({ error: "Das Installationspaket ist nicht eindeutig — bitte melden." });
+  }
+
+  buf.write(token, at, "latin1");
+
+  const name = `EMHA-Collector-${slugForFile(p.customer_name)}${
+    p.location_name ? "-" + slugForFile(p.location_name) : ""
+  }.msi`;
+
+  await logAudit(pool, {
+    customerId: p.customer_id,
+    customerName: p.customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: p.name,
+    action: "msi_downloaded",
+    detail: `Installationsdatei erzeugt (${[p.customer_name, p.location_name].filter(Boolean).join(" – ")})`,
+    actor: currentUser(req),
+  });
+
+  res.setHeader("Content-Type", "application/x-msi");
+  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
+  res.setHeader("Content-Length", String(buf.length));
+  res.end(buf);
+});
+
 app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
