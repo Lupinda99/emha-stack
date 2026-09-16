@@ -16,8 +16,10 @@ BACKUP_VOLUMES="authentik_media know_uploads speak_library share_files doku_uplo
 #                          Datenverzeichnis ist ohnehin nicht garantiert wiederherstellbar.
 #   caddy_data           — nur Let's-Encrypt-Zertifikate, werden beim Neuaufbau automatisch
 #   caddy_config           neu ausgestellt.
+#   caddy_logs           — Zugriffsprotokoll des Perimeters. Forensik-Material fuer den Ernstfall,
+#                          kein wiederherstellbarer Zustand; rotiert ohnehin selbst.
 #   authentik_certs      — leer; Authentik hält seine Signaturzertifikate in der Datenbank.
 #   authentik_templates  — leer; es sind keine eigenen Vorlagen hinterlegt.
 #   redis_data           — reiner Cache und Aufgabenwarteschlange von Authentik; nach einem
 #                          Neustart ohnehin leer, enthält keinen Zustand, der verloren gehen kann.
-BACKUP_VOLUMES_SKIP="pg_data caddy_data caddy_config authentik_certs authentik_templates redis_data"
+BACKUP_VOLUMES_SKIP="pg_data caddy_data caddy_config caddy_logs authentik_certs authentik_templates redis_data"

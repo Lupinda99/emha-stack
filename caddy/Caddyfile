@@ -26,6 +26,17 @@
 	}
 }
 
+# auth.emha.app setzt X-Frame-Options, X-Content-Type-Options und Referrer-Policy selbst — und
+# zwar strenger (DENY statt SAMEORIGIN, same-origin statt strict-origin-when-cross-origin).
+# Importiert man dort den Block oben, stehen alle drei doppelt in der Antwort; bei doppelter
+# Referrer-Policy ist das Ergebnis nicht vorhersagbar (Audit 2026-09-16, N11). HSTS bringt
+# authentik hinter dem Proxy nicht mit, das bleibt hier.
+(security_headers_hsts_only) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+
 (hardening) {
 	header {
 		-Server
@@ -36,8 +47,13 @@
 	}
 }
 
-# Report-only for now: violations surface in the browser console without blocking
-# anything. Deliberately NOT imported on auth.emha.app — authentik ships its own.
+# ERZWINGEND, nicht report-only (der Kommentar behauptete bis 2026-09-16 das Gegenteil und lud
+# dazu ein, die Richtlinie zu lockern "weil sie ja ohnehin nichts blockiert"). script-src ist
+# sauber: kein 'unsafe-inline', kein 'unsafe-eval', dazu object-src/base-uri 'none' und
+# frame-ancestors 'none'. Offen bleibt 'unsafe-inline' in style-src — der Umstieg auf Hashes
+# oder Nonces ist der nächste Schritt und bricht bei unvorsichtiger Umsetzung live die
+# Oberflächen, deshalb hier bewusst nicht mitgemacht.
+# Deliberately NOT imported on auth.emha.app — authentik ships its own.
 (app_csp) {
 	header {
 		Content-Security-Policy "default-src 'self'; script-src 'self' https://auth.emha.app; style-src 'self' https://auth.emha.app 'unsafe-inline'; font-src 'self' https://auth.emha.app data:; img-src 'self' https://auth.emha.app data: blob:; media-src 'self' blob:; connect-src 'self'; form-action 'self' https://auth.emha.app; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
@@ -57,15 +73,49 @@
 	encode zstd gzip
 }
 
+# Zugriffsprotokoll (Audit 2026-09-16, M3): bis heute schrieb der Perimeter für keinen der 14
+# Hosts mit, wer welche URL abgerufen hat — nach einem Vorfall gab es nichts zu rekonstruieren.
+# Ausgabe als JSON in ein eigenes Volume (caddy_logs), rollierend begrenzt, damit die Platte
+# nicht volläuft.
+#
+# Gefiltert wird, was ein Protokoll zur Gefahr machen würde: Cookies, Authorization und
+# X-Internal-Auth fliegen ganz raus, der Treffer-Token von go (?_gk=) wird ersetzt.
+# BEWUSST NICHT gefiltert sind Tokens im PFAD (share /d/<token>, pass /s/<id>, know /share/<token>)
+# — ohne sie ist das Protokoll für genau die öffentlichen Pfade wertlos, um die es hier geht.
+# Die Datei ist deshalb selbst schützenswert: sie liegt nur im Volume, nur root kommt heran.
+(accesslog) {
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				request>headers>X-Internal-Auth delete
+				request>uri query {
+					replace _gk REDACTED
+				}
+			}
+		}
+	}
+}
+
 www.emha.app {
+	import security_headers
 	import hardening
+	import accesslog
 
 	redir https://emha.app{uri} 308
 }
 
 auth.emha.app {
-	import security_headers
+	import security_headers_hsts_only
 	import hardening
+	import accesslog
 
 	@shared path /shared/*
 	handle @shared {
@@ -95,6 +145,7 @@ emha.app {
 	import hardening
 	import app_csp
 	import perf
+	import accesslog
 
 	route {
 		import strip_client_identity
@@ -113,6 +164,7 @@ emha.app {
 }
 
 know.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -148,6 +200,7 @@ know.emha.app {
 }
 
 doku.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -195,6 +248,7 @@ doku.emha.app {
 }
 
 convert.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -217,6 +271,7 @@ convert.emha.app {
 }
 
 lookup.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -239,6 +294,7 @@ lookup.emha.app {
 }
 
 pass.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import strip_client_identity
@@ -273,6 +329,7 @@ pass.emha.app {
 }
 
 speak.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -295,6 +352,7 @@ speak.emha.app {
 }
 
 share.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import strip_client_identity
@@ -337,6 +395,7 @@ share.emha.app {
 }
 
 profile.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -359,6 +418,7 @@ profile.emha.app {
 }
 
 status.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import strip_client_identity
@@ -402,6 +462,7 @@ status.emha.app {
 }
 
 labels.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
@@ -424,6 +485,7 @@ labels.emha.app {
 }
 
 go.emha.app {
+	import accesslog
 	import security_headers
 	import hardening
 	import strip_client_identity
@@ -482,6 +544,12 @@ go.emha.app {
 # auto_https off dieselbe Routing-Logik wie hier fährt (caddy/Caddyfile.staging, erzeugt).
 # Host-Header bleibt erhalten, X-Forwarded-Proto ist https — authentik dort vertraut diesem Proxy.
 staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha.app, doku.staging.emha.app, convert.staging.emha.app, lookup.staging.emha.app, pass.staging.emha.app, speak.staging.emha.app, share.staging.emha.app, go.staging.emha.app, profile.staging.emha.app, status.staging.emha.app, labels.staging.emha.app {
+	# Der Staging-Caddy strippt zwar selbst noch einmal — aber dessen Caddyfile wird von
+	# scripts/staging/make-caddyfile.sh erzeugt. Der Schutz gehört an die Kante, nicht an einen
+	# Generatorlauf (Audit 2026-09-16, M4).
+	import strip_client_identity
+	import security_headers
 	import hardening
+	import accesslog
 	reverse_proxy staging-caddy-1:80
 }

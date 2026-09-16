@@ -13,6 +13,12 @@
 # reads as well and checks back against the running cluster once a month.
 set -euo pipefail
 
+# Alles, was hier entsteht, enthaelt Kundendaten oder Zugangsdaten. Bis 2026-09-16 bekamen die
+# Datenbank-Dumps und Volume-Archive 644 und die Zeitstempel-Ordner 755 — folgenlos, solange nur
+# root eine Shell hat, aber eine Voraussetzung, die sich aendern kann. umask an einer Stelle ist
+# verlaesslicher als ein chmod je Datei.
+umask 077
+
 STACK_DIR=/opt/stack
 BACKUP_ROOT=/opt/backups
 RETENTION_DAYS=14
@@ -50,10 +56,12 @@ chmod 600 "$DEST/globals.sql.gz"
 # Named volumes with real uploaded/generated content worth restoring. pg_data is deliberately
 # excluded — it's covered by the pg_dumps above. See backup-scope.sh for the full reasoning.
 for vol in $BACKUP_VOLUMES; do
+  # umask muss INNERHALB des Containers gesetzt werden — das umask der Host-Shell wirkt nicht auf
+  # Dateien, die ein Containerprozess anlegt (sonst bleiben die Volume-Archive bei 644).
   docker run --rm \
     -v "stack_${vol}:/source:ro" \
     -v "$DEST:/backup" \
-    alpine tar czf "/backup/${vol}.tar.gz" -C /source .
+    alpine sh -c "umask 077 && tar czf '/backup/${vol}.tar.gz' -C /source ."
 done
 
 # Stack config/code/.env — everything needed to rebuild the app from nothing on a fresh server:
