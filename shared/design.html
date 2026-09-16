@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>emha.app — Designvorlage</title>
+<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<style>
+  /* Nur Satzspiegel und die Darstellung der Beispiele selbst. Alles, was hier VORGEFÜHRT wird,
+     kommt aus tokens.css — sonst wäre diese Seite eine Behauptung statt eines Nachweises. */
+  .wrap { max-width: 980px; margin: 0 auto; padding: var(--space-6) var(--space-4) var(--space-8); }
+  .lede { max-width: 62ch; color: var(--muted); }
+  section { margin-top: var(--space-7); }
+  section > h2 {
+    font-size: 1.05rem;
+    margin: 0 0 var(--space-2);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+  section > p { max-width: 62ch; color: var(--muted); font-size: var(--fs-sm); }
+  .demo {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: center;
+    padding: var(--space-4);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    margin: var(--space-3) 0 0;
+  }
+  .demo.stack { display: block; }
+  .demo.stack > * + * { margin-top: var(--space-3); }
+  pre {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-3);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
+  .swatch { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+  .swatch .chip { height: 44px; }
+  .swatch .name { padding: 6px 8px; font-family: var(--font-mono); font-size: var(--fs-xs); background: var(--card); }
+  .note {
+    border-left: 3px solid var(--accent-solid);
+    padding: var(--space-2) var(--space-3);
+    background: var(--card);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    font-size: var(--fs-sm);
+    margin-top: var(--space-3);
+  }
+  :root[data-theme="dark"] .note { border-left-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+  th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand"><a href="https://emha.app">emha</a><span class="sep">/</span><span>Designvorlage</span></div>
+  <nav>
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+  </nav>
+</header>
+
+<div class="wrap">
+
+  <h1>Designvorlage</h1>
+  <p class="lede">
+    Was auf dieser Seite steht, kommt aus <code>shared/tokens.css</code> und gilt in jeder App.
+    Wer eine neue Ansicht baut, muss es <strong>nicht noch einmal schreiben</strong> — und soll es
+    auch nicht. Diese Seite ist gleichzeitig der Nachweis: sieht hier etwas falsch aus, ist die
+    gemeinsame Datei falsch und nicht die App.
+  </p>
+
+  <div class="note">
+    <strong>Die Regel.</strong> Erst nachsehen, ob es das hier schon gibt. Wenn ja: die Klasse
+    benutzen. Wenn nein und es wird öfter gebraucht: hierher aufnehmen. Eine eigene Regel in der
+    App schreibt man nur, wenn diese Ansicht wirklich etwas anderes braucht als alle anderen.
+  </div>
+
+  <section>
+    <h2>Farben</h2>
+    <p>Alle Farben kommen aus Variablen. Nie ein Farbwert direkt im App-Stylesheet — sonst stimmt
+       er im anderen Thema nicht mehr.</p>
+    <div class="demo stack">
+      <div class="swatches">
+        <div class="swatch"><div class="chip" style="background:var(--bg)"></div><div class="name">--bg</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--card)"></div><div class="name">--card</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--text)"></div><div class="name">--text</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--muted)"></div><div class="name">--muted</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--border)"></div><div class="name">--border</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--accent)"></div><div class="name">--accent</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--accent-solid)"></div><div class="name">--accent-solid</div></div>
+        <div class="swatch"><div class="chip" style="background:var(--danger)"></div><div class="name">--danger</div></div>
+      </div>
+    </div>
+    <div class="note">
+      <code>--accent</code> ist für Text und Linien, <code>--accent-solid</code> für gefüllte
+      Flächen mit weißer Schrift. Im hellen Thema sind beide gleich, im dunklen nicht — deshalb
+      darf man sie nicht vertauschen.
+    </div>
+  </section>
+
+  <section>
+    <h2>Abstände und Radien</h2>
+    <p>Abstände kommen aus der Leiter <code>--space-1</code> bis <code>--space-8</code>
+       (4, 8, 12, 16, 24, 32, 48, 64&nbsp;px). Keine krummen Zwischenwerte.</p>
+    <div class="demo stack">
+      <table>
+        <thead><tr><th>Variable</th><th>Wofür</th></tr></thead>
+        <tbody>
+          <tr><td><code>--radius-sm</code> 8px</td><td>Formularfelder, kleine Flächen</td></tr>
+          <tr><td><code>--radius-md</code> 10px</td><td>Karten, Panels</td></tr>
+          <tr><td><code>--radius-lg</code> 14px</td><td>Dialoge</td></tr>
+          <tr><td><code>--radius-pill</code></td><td>Etiketten, Fortschrittsbalken</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Schrift</h2>
+    <p>IBM Plex Sans für alles, IBM Plex Mono für Werte, die man vergleicht oder abtippt —
+       MAC-Adressen, Prüfsummen, Messwerte, Befehlszeilen.</p>
+    <div class="demo stack">
+      <div style="font-size:var(--fs-xl)">Überschrift &mdash; --fs-xl</div>
+      <div style="font-size:var(--fs-lg)">Abschnitt &mdash; --fs-lg</div>
+      <div style="font-size:var(--fs-base)">Fließtext &mdash; --fs-base</div>
+      <div style="font-size:var(--fs-sm)">Nebentext &mdash; --fs-sm</div>
+      <div style="font-size:var(--fs-xs); color:var(--muted)">Beschriftung &mdash; --fs-xs, --muted</div>
+      <div style="font-family:var(--font-mono)">A8:5E:45:2F:0C:A7 &mdash; --font-mono</div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Schaltflächen</h2>
+    <div class="demo">
+      <button class="btn btn-primary">Speichern</button>
+      <button class="btn btn-ghost">Abbrechen</button>
+      <button class="btn btn-primary" disabled>Deaktiviert</button>
+      <button class="icon-btn" aria-label="Beispiel">✳</button>
+    </div>
+<pre>&lt;button class="btn btn-primary"&gt;Speichern&lt;/button&gt;
+&lt;button class="btn btn-ghost"&gt;Abbrechen&lt;/button&gt;</pre>
+    <div class="note">
+      Pro Ansicht genau <strong>eine</strong> primäre Schaltfläche. Sind zwei gleich wichtig, ist
+      keine von beiden wichtig.
+    </div>
+  </section>
+
+  <section>
+    <h2>Formularfelder</h2>
+    <p>Diese vier brauchen <strong>keine</strong> Klasse und keine eigene Regel in der App. Genau
+       das war vorher nicht so: ein Feld ohne App-Regel bekam den Browservorgabewert und war im
+       dunklen Thema weiß.</p>
+    <div class="demo stack">
+      <input type="text" placeholder="Textfeld mit Platzhalter">
+      <input type="search" placeholder="Suchfeld">
+      <select>
+        <option>Auswahlfeld</option>
+        <option>Zweiter Eintrag</option>
+      </select>
+      <textarea placeholder="Textbereich"></textarea>
+      <label style="display:flex; gap:8px; align-items:center; font-size:var(--fs-sm);">
+        <input type="checkbox" checked> Ankreuzfeld
+      </label>
+    </div>
+<pre>&lt;input type="text" placeholder="…"&gt;
+&lt;select&gt;…&lt;/select&gt;
+&lt;textarea&gt;&lt;/textarea&gt;</pre>
+    <div class="note">
+      Die Basisschicht greift nur, wenn nichts Spezifischeres da ist. Vorhandene app-eigene Regeln
+      gewinnen weiterhin — die Schicht kann also nichts umwerfen, was heute bewusst anders
+      aussieht.
+    </div>
+  </section>
+
+  <section>
+    <h2>Links</h2>
+    <div class="demo stack">
+      <p style="margin:0; font-size:var(--fs-sm);">
+        Ein <a href="#links">gewöhnlicher Link</a> im Fließtext. Farbe kommt aus
+        <code>--accent</code>, die Unterstreichung bleibt die Browservorgabe — sie ist das
+        Einzige, woran ein Link auch ohne Farbwahrnehmung erkennbar ist.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Flächen</h2>
+    <div class="demo stack">
+      <div class="card" style="margin:0;">
+        <strong>.card</strong>
+        <p style="margin:4px 0 0; color:var(--muted); font-size:var(--fs-sm);">
+          Die gemeinsame Panel-Fläche. Vorher hatte jede App ihren eigenen Radius.
+        </p>
+      </div>
+      <div class="empty-state">
+        <h2>Noch nichts hier</h2>
+        <p>Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Immer sagen, was
+           als Nächstes zu tun ist.</p>
+        <button class="btn btn-primary">Ersten Eintrag anlegen</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Ladezustand</h2>
+    <p>Statt eines Kringels die Form dessen, was gleich kommt.</p>
+    <div class="demo stack">
+      <div class="loading-state">
+        <div class="skeleton-block"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line" style="width:70%"></div>
+      </div>
+    </div>
+<pre>&lt;div class="loading-state"&gt;
+  &lt;div class="skeleton-block"&gt;&lt;/div&gt;
+  &lt;div class="skeleton-line"&gt;&lt;/div&gt;
+&lt;/div&gt;</pre>
+  </section>
+
+  <section>
+    <h2>Zustand zeigen</h2>
+    <p>Nie Farbe allein. Wer rot und grün nicht unterscheiden kann, liest sonst gar nichts.
+       Zeichen, Form oder Wort müssen die Aussage mittragen.</p>
+    <div class="demo stack">
+      <div style="display:flex; gap:var(--space-4); font-size:var(--fs-sm);">
+        <span><span style="color:#3f7d4e; font-weight:700;">✓</span> aktiv</span>
+        <span><span style="color:var(--danger); font-weight:700;">!</span> nicht aktiv</span>
+        <span><span style="color:var(--muted); font-weight:700;">–</span> unbekannt</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Barrierefreiheit — das Mindestmaß</h2>
+    <div class="demo stack">
+      <table>
+        <tbody>
+          <tr><td>Tastaturfokus</td><td>sichtbar, kommt aus <code>:focus-visible</code> in tokens.css — nie <code>outline:none</code></td></tr>
+          <tr><td>Nur für Screenreader</td><td><code>class="sr-only"</code> statt <code>display:none</code></td></tr>
+          <tr><td>Ausblenden</td><td><code>el.hidden = true</code> oder <code>class="hidden"</code></td></tr>
+          <tr><td>Schaltfläche ohne Text</td><td>braucht <code>aria-label</code></td></tr>
+          <tr><td>Bewegung</td><td><code>prefers-reduced-motion</code> respektieren</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Beide Themen prüfen</h2>
+    <p>Jede neue Ansicht wird in hell <em>und</em> dunkel angesehen, bevor sie fertig ist. Beide
+       Fehler, die diese Seite ausgelöst haben — das weiße Suchfeld und die blauen Links — waren
+       im hellen Thema unauffällig und im dunklen unbrauchbar. Oben rechts ist der Schalter.</p>
+  </section>
+
+</div>
+
+<script src="https://auth.emha.app/shared/theme.js"></script>
+</body>
+</html>

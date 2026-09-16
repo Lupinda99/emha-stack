@@ -181,11 +181,91 @@ body {
   background: transparent;
   color: var(--text);
 }
+/* Viele Schaltflaechen sind in Wahrheit <a class="btn"> (Navigation). Ohne das hier traegt so
+   ein Knopf die Unterstreichung der Browservorgabe fuer Links — sichtbar falsch, und bisher hat
+   es jede App fuer sich uebersehen. */
+.btn, .icon-btn { text-decoration: none; }
+
 .btn-primary { background: var(--accent-solid); color: white; }
 .btn-primary:hover { background: var(--accent-solid-hover); }
 .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
 .btn-ghost:hover { border-color: var(--accent-solid); }
 .btn:disabled { opacity: 0.6; cursor: default; }
+
+/* --- Basisschicht: wie ein rohes Element aussieht, wenn niemand etwas dazu sagt ------------
+ *
+ * Der Grund, warum es diesen Abschnitt gibt: tokens.css hatte Farben, Abstände und fertige
+ * Komponenten (.btn, .card, .empty-state) — aber für ein Textfeld, einen Textbereich und einen
+ * Link keine einzige Regel. Jede App hat das deshalb für sich beantwortet, und wer es in einer
+ * neuen Ansicht vergaß, bekam den Browservorgabewert: ein WEISSES Eingabefeld im dunklen Thema
+ * und knallblaue, auf dunklem Grund praktisch unlesbare Links. Genau das ist am 2026-09-16 in der
+ * Geräteansicht von doku zweimal passiert, jedes Mal erst beim Ansehen im Browser aufgefallen.
+ *
+ * Diese Schicht ist ein Auffangnetz, kein Diktat:
+ *
+ *   - Nur nackte Elementselektoren (Spezifität 0,0,1). Jede vorhandene app-eigene Regel mit
+ *     Klasse oder Id gewinnt weiterhin. Die Schicht kann also nichts kaputtmachen, was heute
+ *     schon bewusst gestaltet ist — sie greift ausschließlich dort, wo sonst gar nichts stünde.
+ *
+ *   - Ausschließlich Langform-Eigenschaften (background-color statt background, padding-block/
+ *     -inline statt padding). Eine Kurzform setzt beim Anwenden alle ihre Langformen auf den
+ *     Ausgangswert zurück — genau daran ist die Chevron-Grafik des <select> schon einmal
+ *     zerbrochen (siehe der Kommentar dort). Langformen können das nicht.
+ *
+ *   - Nur Eingabetypen, die wie ein Textfeld aussehen sollen. Datei-, Bereichs-, Farb-,
+ *     Ankreuz- und Auswahlfelder brauchen ihre native Darstellung oder haben eine eigene
+ *     Komponente; die fasst diese Schicht nicht an.
+ *
+ * Wer in einer App etwas anderes braucht, schreibt wie bisher eine eigene, spezifischere Regel.
+ * Wer nichts Besonderes braucht, schreibt ab jetzt gar nichts mehr — und bekommt trotzdem das
+ * Richtige in beiden Themen.
+ */
+
+input:is(
+    [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
+    [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
+    [type="month"], [type="week"]
+  ),
+input:not([type]),
+textarea {
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding-block: 0.55rem;
+  padding-inline: 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  /* --bg und nicht --card: acht der zehn Apps mit eigener Eingabefeld-Regel haben sich dafür
+     entschieden. Das Feld liegt damit sowohl auf einer Karte als auch auf der Seite erkennbar
+     vertieft, statt mit einem der beiden Untergründe zu verschmelzen. */
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+textarea { min-height: 6rem; }
+
+/* Der Platzhalter war bisher überall die Browservorgabe — im dunklen Thema oft kaum vom echten
+   Wert zu unterscheiden. opacity:1 ist nötig, weil Firefox den Platzhalter sonst zusätzlich
+   abdunkelt und er dann doppelt blass ist. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Links. Ohne diese Regel fällt jeder Link, den keine Komponente einfärbt, auf das
+   Browserblau zurück — das ist auf dem dunklen Kartengrund nicht mehr lesbar. Die
+   Unterstreichung bleibt die Browservorgabe: sie ist das einzige Merkmal, an dem ein Link auch
+   ohne Farbwahrnehmung als Link erkennbar ist.
+
+   NUR der nackte Elementselektor, ausdrücklich OHNE :visited. Eine Pseudoklasse zählt bei der
+   Spezifität wie eine Klasse — `a:visited` ist (0,1,1) und schlägt damit `.btn-ghost` (0,1,0).
+   Die erste Fassung dieser Regel hatte :visited dabei, und prompt war in doku jede schon einmal
+   besuchte Schaltfläche blau eingefärbt. Ohne :visited ist die Regel (0,0,1) und verliert gegen
+   jede Komponente, so wie es sein soll.
+
+   Das Lila für besuchte Links kommt trotzdem nicht zurück: Autorenregeln schlagen die
+   Browservorgabe schon aufgrund ihrer Herkunft, ganz unabhängig von der Spezifität. */
+a { color: var(--accent-solid); }
+:root[data-theme="dark"] a { color: var(--accent); }
 
 /* Unified checkbox + <select> chrome (2026-09-13 cross-app consistency pass) — before this, three
    different apps had three different answers for "make form controls look themed instead of raw
@@ -216,7 +296,10 @@ select {
   padding-right: 2.3rem !important;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background-color: var(--card);
+  /* Angeglichen an die Eingabefeld-Basisregel weiter oben (2026-09-16): vorher stand ein blankes
+     <select> auf --card und ein blankes <input> auf --bg, nebeneinander also sichtbar
+     unterschiedlich. */
+  background-color: var(--bg);
   color: var(--text);
   background-repeat: no-repeat !important;
   background-position: right 0.75rem center !important;
