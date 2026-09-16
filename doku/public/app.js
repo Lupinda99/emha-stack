@@ -5485,7 +5485,7 @@ async function renderDevicesView(customerId, deviceId) {
   const { items } = await api(`/api/customers/${customerId}/devices-overview`);
   deviceViewState = { customerId, items, filter: deviceViewState.filter || "" };
 
-  const customer = await api(`/api/customers/${customerId}`);
+  const { customer } = await api(`/api/customers/${customerId}`);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
 
   view.innerHTML = `
@@ -6023,7 +6023,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
 
 async function renderAgentsView(customerId) {
   view.innerHTML = loadingHtml("Lädt Agenten...");
-  const [customer, agentsRes, uploadsRes, devicesRes] = await Promise.all([
+  const [{ customer }, agentsRes, uploadsRes, devicesRes] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/agents`),
     api(`/api/customers/${customerId}/inventory-uploads`),
@@ -6106,8 +6106,8 @@ async function renderAgentsView(customerId) {
 }
 
 function unlinkedAgentRowHtml(agent, devices) {
-  // Vorschlagsreihenfolge: Geräte, die noch keinen Agenten haben, zuerst — und darunter das mit
-  // dem ähnlichsten Namen ganz oben, weil das in der Praxis fast immer das richtige ist.
+  // Vorschlagsreihenfolge: das Geraet mit dem aehnlichsten Namen ganz oben, weil das in der
+  // Praxis fast immer das richtige ist.
   const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const host = norm(agent.hostname);
   const sorted = [...devices].sort((a, b) => {
@@ -6116,14 +6116,35 @@ function unlinkedAgentRowHtml(agent, devices) {
     return sa - sb || a.name.localeCompare(b.name, "de");
   });
 
-  return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
-    <strong>${escapeHtml(agent.hostname)}</strong>
-    <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(agent.serial || agent.machine_guid || "")}</span>
-    <select class="agent-link-select" data-agent-id="${agent.id}" aria-label="Gerät für ${escapeHtml(agent.hostname)}">
-      <option value="">Gerät wählen …</option>
-      ${sorted.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}${d.location_name ? ` — ${escapeHtml(d.location_name)}` : ""}</option>`).join("")}
-    </select>
-    <button type="button" class="btn btn-primary btn-sm agent-link-btn" data-agent-id="${agent.id}">Zuordnen</button>
+  // Was der Agent von sich aus mitgeteilt hat. Steht hier, damit man entscheiden kann, ohne
+  // erst woanders nachzusehen — und damit sichtbar ist, was in einem neu angelegten Geraet
+  // stehen wird.
+  const facts = [agent.device_type, agent.os, agent.ip_address, agent.mac_address]
+    .map((x) => String(x || "").trim())
+    .filter(Boolean);
+
+  return `<li class="unlinked-agent">
+    <div class="unlinked-head">
+      <strong>${escapeHtml(agent.hostname)}</strong>
+      ${facts.length ? `<span class="muted">${escapeHtml(facts.join(" · "))}</span>` : ""}
+    </div>
+    <div class="unlinked-actions">
+      <select class="agent-link-select" data-agent-id="${agent.id}" aria-label="Gerät für ${escapeHtml(agent.hostname)}">
+        <option value="">Vorhandenem Gerät zuordnen …</option>
+        ${sorted
+          .map(
+            (d) =>
+              `<option value="${d.id}">${escapeHtml(d.name)}${
+                d.location_name ? ` — ${escapeHtml(d.location_name)}` : ""
+              }</option>`
+          )
+          .join("")}
+      </select>
+      <button type="button" class="btn btn-ghost btn-sm agent-link-btn" data-agent-id="${agent.id}">Zuordnen</button>
+      <span class="unlinked-or">oder</span>
+      <button type="button" class="btn btn-primary btn-sm agent-create-btn"
+              data-agent-id="${agent.id}" data-name="${escapeHtml(agent.hostname)}">Als neues Gerät anlegen</button>
+    </div>
   </li>`;
 }
 
@@ -6194,6 +6215,22 @@ function wireAgentsView(customerId) {
       } catch (err) {
         btn.disabled = false;
         alert(err.message || "Zuordnen fehlgeschlagen");
+      }
+    });
+  });
+
+  view.querySelectorAll(".agent-create-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
+      btn.disabled = true;
+      try {
+        const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
+        window.location.hash = `/kunden/${customerId}/geraete/${created.id}`;
+      } catch (err) {
+        btn.disabled = false;
+        // Der haeufigste Fehlerfall ist "gibt es doch schon" — der Text nennt dann den Namen,
+        // also einfach durchreichen statt zu verallgemeinern.
+        alert(err.message || "Anlegen fehlgeschlagen");
       }
     });
   });

@@ -2326,6 +2326,7 @@ app.get("/api/customers/:id/agents", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
             a.general_device_id, a.machine_guid, a.smbios_uuid, a.serial,
+            a.os, a.device_type, a.ip_address, a.mac_address,
             COALESCE(g.name, '') AS device_name,
             COALESCE(l.name, '') AS location_name,
             COALESCE(p.name, '') AS profile_name
@@ -2387,6 +2388,84 @@ app.post("/api/agents/:id/link", async (req, res) => {
     actor: currentUser(req),
   });
   res.status(204).end();
+});
+
+// Ein neues Gerät aus einem gemeldeten Agenten anlegen.
+//
+// Der Gegenpart zum Zuordnen: wenn das Gerät in der Dokumentation noch gar nicht existiert, soll
+// man es nicht erst von Hand anlegen müssen, nur um den Agenten daranhängen zu können.
+//
+// Angelegt wird mit dem, was der Agent bei der Registrierung mitgeteilt hat — Name, Identität,
+// Betriebssystem, Geräteart, IP und MAC. Alles Weitere füllt der erste Inventarlauf, der wie
+// gehabt durch die Prüfstrecke geht. Passwörter, Standort-Freitext und Tags bleiben leer: das
+// sind Angaben, die ein Mensch setzt (Kap. 54).
+app.post("/api/agents/:id/create-device", async (req, res) => {
+  const perms = getPermissions(req);
+  if (!perms.canWrite) return res.status(403).json({ error: "Keine Schreibrechte." });
+
+  const agentRes = await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id]);
+  if (agentRes.rows.length === 0) return res.status(404).json({ error: "Agent nicht gefunden" });
+  const agent = agentRes.rows[0];
+  if (agent.general_device_id) {
+    return res.status(409).json({ error: "Dieser Agent ist bereits einem Gerät zugeordnet." });
+  }
+
+  // Bevor etwas angelegt wird: gibt es dieses Gerät vielleicht doch schon? Genau der Fall, den
+  // die Identitätsfelder lösen sollen — ein zweites Mal anzulegen wäre der Duplikatfehler, nur
+  // von Hand ausgelöst.
+  const candidates = await pool.query(
+    `SELECT id, name, mac_adresse, machine_guid, smbios_uuid, serial, ad_object_guid
+       FROM general_devices WHERE customer_id = $1`,
+    [agent.customer_id]
+  );
+  const hit = deviceMatch.matchExisting(
+    {
+      name: agent.hostname,
+      mac_adresse: agent.mac_address,
+      machine_guid: agent.machine_guid,
+      smbios_uuid: agent.smbios_uuid,
+      serial: agent.serial,
+    },
+    candidates.rows
+  );
+  if (hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason)) {
+    return res.status(409).json({
+      error: `Dieses Gerät gibt es schon: „${hit.row.name}". Bitte dorthin zuordnen statt neu anzulegen.`,
+      existingDeviceId: hit.row.id,
+    });
+  }
+
+  const actor = currentUser(req);
+  const { rows } = await pool.query(
+    `INSERT INTO general_devices
+       (customer_id, location_id, name, geraetetyp, ip_adresse, mac_adresse, os,
+        machine_guid, smbios_uuid, serial, last_seen_at, last_source, created_by, bemerkungen)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'Collector',$12,$13)
+     RETURNING id, name`,
+    [
+      agent.customer_id, agent.location_id, agent.hostname, agent.device_type,
+      agent.ip_address, agent.mac_address, agent.os,
+      agent.machine_guid, agent.smbios_uuid, agent.serial,
+      agent.last_seen_at, actor,
+      "Vom Agenten angelegt",
+    ]
+  );
+  const device = rows[0];
+
+  await pool.query(`UPDATE rmm_agents SET general_device_id = $1 WHERE id = $2`, [device.id, agent.id]);
+
+  const customerName = await customerNameOf(agent.customer_id);
+  await logAudit(pool, {
+    customerId: agent.customer_id,
+    customerName,
+    entityType: "general_devices",
+    entityName: device.name,
+    action: "created",
+    detail: "Aus einem gemeldeten Agenten angelegt",
+    actor,
+  });
+
+  res.json({ id: device.id, name: device.name });
 });
 
 app.post("/api/agents/:id/revoke", async (req, res) => {

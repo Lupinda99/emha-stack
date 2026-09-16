@@ -145,6 +145,16 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
       return res.status(400).json({ error: "Keine belastbare Geräteidentität übermittelt." });
     }
 
+    // Was der Collector ohnehin schon ermittelt hat, bevor er sich meldet. Nicht fuer die
+    // Identitaet, sondern damit aus einem gemeldeten Geraet ein brauchbarer Eintrag in der
+    // Dokumentation werden kann, ohne auf den ersten Inventarlauf zu warten.
+    const basics = {
+      os: String(body.os || "").trim().slice(0, 200),
+      device_type: String(body.deviceType || "").trim().slice(0, 60),
+      ip_address: String(body.ipAddress || "").trim().slice(0, 45),
+      mac_address: String(body.macAddress || "").trim().toUpperCase().slice(0, 17),
+    };
+
     const credential = newToken();
 
     // Registriert sich dieselbe Maschine erneut (Neuinstallation, Neuverteilung), bekommt sie ein
@@ -164,12 +174,14 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
         `UPDATE rmm_agents
             SET credential_hash = $1, hostname = $2, machine_guid = $3, smbios_uuid = $4,
                 serial = $5, agent_version = $6, status = 'active', revoked_at = NULL,
-                location_id = COALESCE(location_id, $7), profile_id = $8, enrolled_at = now()
+                location_id = COALESCE(location_id, $7), profile_id = $8, enrolled_at = now(),
+                os = $10, device_type = $11, ip_address = $12, mac_address = $13
           WHERE id = $9 RETURNING *`,
         [
           sha256(credential), hostname, identity.machine_guid, identity.smbios_uuid,
           identity.serial, String(body.collectorVersion || "").slice(0, 40),
           profile.location_id, profile.id, existing.rows[0].id,
+          basics.os, basics.device_type, basics.ip_address, basics.mac_address,
         ]
       );
       agent = rows[0];
@@ -192,12 +204,14 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
       const { rows } = await pool.query(
         `INSERT INTO rmm_agents
            (customer_id, location_id, profile_id, general_device_id, hostname,
-            machine_guid, smbios_uuid, serial, credential_hash, agent_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+            machine_guid, smbios_uuid, serial, credential_hash, agent_version,
+            os, device_type, ip_address, mac_address)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
         [
           profile.customer_id, profile.location_id, profile.id, linkedId, hostname,
           identity.machine_guid, identity.smbios_uuid, identity.serial,
           sha256(credential), String(body.collectorVersion || "").slice(0, 40),
+          basics.os, basics.device_type, basics.ip_address, basics.mac_address,
         ]
       );
       agent = rows[0];

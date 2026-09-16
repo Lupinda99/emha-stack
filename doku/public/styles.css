@@ -1472,3 +1472,19 @@ table.conn-table.sortable-table th { padding: 0; }
 }
 .agent-advanced summary:hover { color: var(--text); }
 .agent-advanced summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+/* Ein Agent, der sich meldet, aber keinem Gerät zugeordnet ist. Zwei Zeilen: oben, worum es
+   geht, unten die beiden Wege. Nebeneinander wäre es auf schmalen Schirmen eine Knopfwurst. */
+.unlinked-agent { padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+.unlinked-agent:first-child { border-top: 0; padding-top: 0; }
+.unlinked-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.unlinked-head .muted { font-size: var(--fs-xs); }
+.unlinked-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.unlinked-actions .agent-link-select { max-width: 300px; flex: 1 1 200px; }
+.unlinked-or { font-size: var(--fs-xs); color: var(--muted); padding: 0 var(--space-1); }

@@ -62,11 +62,15 @@ internal static class Modes
         }
 
         var server = new ServerInfo();
+        var network = new NetworkInfo();
         SystemCollector.Fill(server);
+        // Auch das Netzwerk: IP und MAC gehoeren zu dem, was ein neu angelegtes Geraet von Anfang
+        // an haben soll. Beides ist ohnehin in Sekundenbruchteilen ermittelt.
+        try { NetworkCollector.Fill(server, network); } catch { }
 
         Console.WriteLine($"Registriere {server.Hostname} bei {serverUrl} …");
         var api = new ApiClient(serverUrl);
-        var result = await api.EnrollAsync(token, server);
+        var result = await api.EnrollAsync(token, network, server);
 
         if (!result.Ok)
         {

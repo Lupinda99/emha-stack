@@ -64,7 +64,7 @@ internal sealed class ApiClient
 
     public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error);
 
-    public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.ServerInfo server)
+    public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.NetworkInfo network, Model.ServerInfo server)
     {
         var payload = JsonSerializer.Serialize(new
         {
@@ -74,7 +74,14 @@ internal sealed class ApiClient
             serialNumber = server.SerialNumber,
             adObjectGuid = server.AdObjectGuid,
             collectorVersion = Program.Version,
+            // Kostet im Paket praktisch nichts und macht aus einem gemeldeten Agenten einen
+            // brauchbaren Geraeteeintrag, ohne auf den ersten Inventarlauf zu warten.
+            os = server.Os,
+            deviceType = server.DeviceType,
+            ipAddress = server.IpAddresses.Count > 0 ? server.IpAddresses[0] : "",
+            macAddress = server.MacAddresses.Count > 0 ? server.MacAddresses[0] : "",
         });
+        _ = network;
 
         var result = await PostWithRetryAsync("/api/agent/v1/enroll", payload, enrollmentToken);
         if (!result.Ok) return new EnrollResult(false, "", false, Describe(result));
