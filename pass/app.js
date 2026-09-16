@@ -349,7 +349,7 @@ function wireHistoryPanel() {
   const toggle = document.getElementById("history-toggle");
   if (toggle) {
     toggle.addEventListener("change", () => {
-      PassHistory.setEnabled(toggle.checked);
+      PassHistory.setEnabled(localStorage, toggle.checked);
       renderGenerator();
     });
   }
@@ -384,7 +384,19 @@ function wireHistoryPanel() {
 }
 function recordHistory(value, entropyBits) {
   if (!value) return;
-  PassHistory.recordEntry(localStorage, { mode, value, entropyBits }).catch(() => {});
+  PassHistory.recordEntry(localStorage, { mode, value, entropyBits })
+    .then(() => {
+      // Nur nachziehen, wenn der Nutzer die Liste gerade aufgeklappt hat — sonst würde jede
+      // einzelne Neu-Erzeugung das ganze Panel unnötig neu aufbauen.
+      const details = document.getElementById("history-details");
+      if (details && details.open) {
+        details.outerHTML = historyPanelHtml();
+        const fresh = document.getElementById("history-details");
+        if (fresh) fresh.open = true;
+        wireHistoryPanel();
+      }
+    })
+    .catch(() => {});
 }
 
 function generateOne() {
@@ -506,7 +518,8 @@ function renderUsernameResults() {
 const MODE_LABELS = { random: "Zufällig", passphrase: "Passphrase", template: "Schablone", pronounceable: "Aussprechbar", username: "Benutzername" };
 
 function renderGenerator() {
-  view.innerHTML = `
+  const panel = document.getElementById("tool-panel");
+  panel.innerHTML = `
     <div class="card">
       <h1>Passwort-Generator</h1>
       <p class="muted">Erzeugt Passwörter, Passphrasen und Benutzernamen-Vorschläge direkt im Browser — nichts wird an den Server gesendet.</p>
@@ -550,7 +563,7 @@ function renderGenerator() {
   wirePresetsPanel();
   wireHistoryPanel();
 
-  wireTablist(view.querySelectorAll('[role="tablist"]')[1], (tab) => {
+  wireTablist(panel.querySelector('[role="tablist"]'), (tab) => {
     mode = tab.dataset.mode;
     clearActivePreset();
     const targetId = tab.id;
