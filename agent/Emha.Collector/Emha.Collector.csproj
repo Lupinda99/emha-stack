@@ -18,11 +18,6 @@
          Schriftzug, darunter nur das "e" — der Schriftzug waere dort nur noch ein Fleck. -->
     <ApplicationIcon>emha.ico</ApplicationIcon>
 
-    <!-- Fuer das Tray-Symbol (NotifyIcon). OutputType bleibt bewusst Exe und nicht WinExe: das
-         Programm ist in erster Linie ein Kommandozeilenwerkzeug, und als WinExe haetten die
-         Status- und Einrichtungsaufrufe keine Ausgabe mehr. Das Tray wird ueber eine geplante
-         Aufgabe bei der Anmeldung gestartet, die das Fenster verbirgt. -->
-    <UseWindowsForms>true</UseWindowsForms>
     <Description>Sammelt Inventardaten eines Windows-Systems für emha.app</Description>
 
     <!-- Self-contained: auf Windows Server 2016/2019 und auf den meisten Clients ist keine
@@ -34,11 +29,27 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 
-    <!-- Trimming bewusst AUS. System.Management und System.DirectoryServices lösen ihre Typen zur
-         Laufzeit über Reflection auf; ein Trimmer entfernt genau die, die nie statisch referenziert
-         werden, und das Ergebnis stürzt dann erst beim Kunden ab. Der Größengewinn ist es nicht
-         wert. -->
-    <PublishTrimmed>false</PublishTrimmed>
+    <!-- Trimming in der vorsichtigen Variante: 34 MB werden dadurch zu 12.
+         TrimMode=partial fasst NUR Baugruppen an, die sich ausdrücklich als trimmbar markiert
+         haben — das ist das .NET-Framework selbst. Das eigene Programm und die NuGet-Pakete
+         bleiben vollständig erhalten, weshalb auch die Modellklassen der JSON-Verarbeitung mit
+         allen Eigenschaften überleben.
+
+         Die drei Baugruppen unten lösen ihre Typen zur Laufzeit über Reflection auf. Sie werden
+         deshalb ausdrücklich als Wurzel eingetragen: dann bleibt jede von ihnen unangetastet,
+         auch wenn sie sich irgendwann selbst als trimmbar markieren sollte. Eine davon —
+         System.DirectoryServices, der Zugang zum Active Directory — lässt sich hier nicht
+         erproben, weil der Testrechner in keiner Domäne ist. Genau deshalb wird sie gar nicht
+         erst angefasst statt darauf zu hoffen, dass es schon gutgeht. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
+    <!-- Der dokumentierte Schalter, der die reflexionsbasierte JSON-Verarbeitung erhält. Ohne ihn
+         entfernt der Trimmer sie, und jede Serialisierung schlägt erst zur Laufzeit fehl. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- Trimming schaltet die eingebaute COM-Unterstuetzung standardmaessig ab. WMI laeuft
+         vollstaendig ueber COM — ohne das faellt die gesamte Hardware-, Betriebssystem- und
+         Druckererfassung aus, und zwar erst zur Laufzeit. Im Test war genau das der Fall. -->
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
 
     <!-- Komprimierung statt Trimming: reduziert die EXE auf etwa ein Drittel, ohne dass ein
          Werkzeug entscheiden muss, welcher Code "unbenutzt" ist. Kostet beim allerersten Start
@@ -58,6 +69,28 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="System.Management" />
+    <TrimmerRootAssembly Include="System.DirectoryServices" />
+    <TrimmerRootAssembly Include="System.CodeDom" />
+    <!-- WmiNetUtilsHelper erzeugt seine COM-Aufrufe zur Laufzeit per Reflection.Emit. Werden
+         diese Baugruppen wegoptimiert, wirft schon der Typinitialisierer — und damit faellt
+         saemtliche Hardware-, Betriebssystem- und Druckererfassung aus. -->
+    <TrimmerRootAssembly Include="System.Reflection.Emit" />
+    <TrimmerRootAssembly Include="System.Reflection.Emit.ILGeneration" />
+    <TrimmerRootAssembly Include="System.Reflection.Emit.Lightweight" />
+    <TrimmerRootAssembly Include="System.Runtime.InteropServices" />
+    <TrimmerRootAssembly Include="System.Private.CoreLib" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Die vier Taskleistensymbole liegen fertig im Programm. Zur Bauzeit erzeugt
+         (Installer/make-icon.py), damit zur Laufzeit keine Zeichenbibliothek gebraucht wird —
+         die haette bei einem self-contained Build das gesamte Windows-Desktop-Laufzeitpaket
+         inklusive WPF nachgezogen, gemessene 47 MB unkomprimiert. -->
+    <EmbeddedResource Include="tray-*.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- WMI. Einzeln referenziert statt über Microsoft.Windows.Compatibility, das ein Vielfaches an

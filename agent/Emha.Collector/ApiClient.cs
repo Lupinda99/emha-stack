@@ -99,6 +99,38 @@ internal sealed class ApiClient
     public Task<Result> SendMetricsAsync(string credential, string json) =>
         PostWithRetryAsync("/api/agent/v1/metrics", json, credential);
 
+    // Der Server nimmt Messwerte auch dann an, wenn der Agent noch keinem dokumentierten Geraet
+    // zugeordnet ist — speichern kann er sie dann aber nicht. Ein blosser HTTP-200 heisst also
+    // nicht, dass die Werte irgendwo angekommen sind. Ohne diese Unterscheidung meldete der
+    // Collector "gesendet" und das Symbol stand auf gruen, waehrend in der Oberflaeche nichts
+    // auftauchte — die unangenehmste Sorte Fehler, weil sie wie Erfolg aussieht.
+    public static bool WasStored(Result r)
+    {
+        if (!r.Ok) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(r.Body);
+            return !doc.RootElement.TryGetProperty("accepted", out var a) || a.ValueKind != JsonValueKind.False;
+        }
+        catch
+        {
+            return true;   // Antwort nicht lesbar: der Code war 2xx, also im Zweifel als Erfolg werten.
+        }
+    }
+
+    public static string ReasonOf(Result r)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(r.Body);
+            return doc.RootElement.TryGetProperty("reason", out var x) ? x.GetString() ?? "" : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
     public Task<Result> SendInventoryAsync(string credential, string json) =>
         PostWithRetryAsync("/api/agent/v1/inventory", json, credential);
 

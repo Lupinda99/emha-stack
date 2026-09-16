@@ -102,7 +102,70 @@ def render(size: int, font_bytes: bytes) -> Image.Image:
     return img
 
 
+# --- Symbole fuer die Taskleiste -------------------------------------------------------------
+#
+# Zur Bauzeit erzeugt statt zur Laufzeit gezeichnet: das spart im Programm die gesamte
+# Zeichenbibliothek. Und die kostet bei einem self-contained Build nicht ein paar hundert
+# Kilobyte, sondern das komplette Windows-Desktop-Laufzeitpaket inklusive WPF — rund 47 MB fuer
+# vier winzige Symbole.
+#
+# Der Zustand steckt in Farbe UND Position: ein Punkt unten rechts, dessen Fehlen man auch ohne
+# Farbwahrnehmung bemerkt. Heller Rand um das schwarze Quadrat, damit es auf einer dunklen
+# Taskleiste nicht verschwindet.
+TRAY_STATES = {
+    "ok":      (63, 160, 80),
+    "late":    (200, 150, 20),
+    "failed":  (200, 60, 60),
+    "unknown": (130, 130, 130),
+}
+
+
+def render_tray(size: int, font_bytes: bytes, dot: tuple) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    inset = max(1, round(size * 0.03))
+    body = [inset, inset, size - 1 - inset, size - 1 - inset]
+    d.rounded_rectangle(body, radius=max(2, round(size * 0.2)), fill=(17, 17, 17, 255),
+                        outline=(255, 255, 255, 160), width=max(1, round(size * 0.05)))
+
+    # Das "e" leicht nach links oben, damit der Statuspunkt unten rechts Platz hat.
+    target = size * 0.42
+    pt = size
+    while pt > 4:
+        font = ImageFont.truetype(io.BytesIO(font_bytes), pt)
+        box = d.textbbox((0, 0), "e", font=font)
+        if (box[2] - box[0]) <= target:
+            break
+        pt -= 1
+    font = ImageFont.truetype(io.BytesIO(font_bytes), pt)
+    box = d.textbbox((0, 0), "e", font=font)
+    d.text(((size - (box[2] - box[0])) / 2 - box[0] - size * 0.08,
+            (size - (box[3] - box[1])) / 2 - box[1] - size * 0.06),
+           "e", font=font, fill=WHITE)
+
+    r = max(3, round(size * 0.36))
+    x0, y0 = size - r - inset, size - r - inset
+    # Dunkler Ring, damit der Punkt sich auch vom hellen Rand des Quadrats absetzt.
+    d.ellipse([x0 - 1, y0 - 1, x0 + r + 1, y0 + r + 1], fill=(17, 17, 17, 255))
+    d.ellipse([x0, y0, x0 + r, y0 + r], fill=dot + (255,))
+    return img
+
+
 font_bytes = find_bold_sans()
+
+tray_sizes = [16, 20, 24, 32]
+for state, dot in TRAY_STATES.items():
+    imgs = {s: render_tray(s, font_bytes, dot) for s in tray_sizes}
+    largest = imgs[max(tray_sizes)]
+    largest.save(
+        f"/out/tray-{state}.ico",
+        format="ICO",
+        sizes=[(s, s) for s in tray_sizes],
+        append_images=[imgs[s] for s in tray_sizes if s != max(tray_sizes)],
+    )
+print("Taskleistensymbole:", ", ".join(f"tray-{s}.ico" for s in TRAY_STATES))
+
 sizes = [16, 24, 32, 48, 64, 128, 256]
 by_size = {s: render(s, font_bytes) for s in sizes}
 largest = by_size[max(sizes)]

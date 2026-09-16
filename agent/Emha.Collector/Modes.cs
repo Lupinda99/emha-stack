@@ -107,6 +107,20 @@ internal static class Modes
             return 4;
         }
 
+        if (!ApiClient.WasStored(result))
+        {
+            var reason = ApiClient.ReasonOf(result) == "device_not_linked"
+                ? "Verbindung steht, aber das Gerät ist in doku noch keinem Eintrag zugeordnet"
+                : "Verbindung steht, die Werte wurden aber nicht gespeichert";
+            Config.WriteStatus(false, reason);
+            Config.Log($"Messwerte angenommen, aber nicht gespeichert: {ApiClient.ReasonOf(result)}");
+            Console.WriteLine(reason + ".");
+            Console.WriteLine("In doku unter Agenten zuordnen — danach kommen die Werte an.");
+            // Kein Fehler im eigentlichen Sinn: der Lauf hat alles richtig gemacht, es fehlt eine
+            // Entscheidung auf der anderen Seite.
+            return 0;
+        }
+
         Config.WriteStatus(true, "Messwerte gesendet");
         Config.Log($"Messwerte gesendet{(flushed > 0 ? $", zusätzlich {flushed} aus der Warteschlange" : "")}");
         Console.WriteLine("Messwerte gesendet." + (flushed > 0 ? $" {flushed} nachgeliefert." : ""));

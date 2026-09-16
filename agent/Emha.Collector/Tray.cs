@@ -1,8 +1,6 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Text.Json;
-using System.Windows.Forms;
 
 namespace Emha.Collector;
 
@@ -11,24 +9,107 @@ namespace Emha.Collector;
 // Warum es NICHT selbst beim Server nachfragt: der Collector läuft als geplante Aufgabe unter
 // SYSTEM, und dort liegt auch das Credential — DPAPI-geschützt in einem Ordner, auf den ein
 // normaler Benutzer keinen Zugriff hat. Das Tray läuft dagegen in der Sitzung des angemeldeten
-// Benutzers. Ihm das Credential zugänglich zu machen, nur damit ein Symbol grün werden kann,
-// wäre die Sicherheitsgrenze für eine Farbe aufzugeben.
+// Benutzers. Ihm das Credential zugänglich zu machen, nur damit ein Symbol grün werden kann, wäre
+// die Sicherheitsgrenze für eine Farbe aufzugeben. Stattdessen schreibt der SYSTEM-Lauf eine
+// winzige Statusdatei ohne jedes Geheimnis, und das Tray liest nur die.
 //
-// Stattdessen: der SYSTEM-Lauf schreibt nach jedem Versuch eine winzige Statusdatei ohne jedes
-// Geheimnis, und das Tray liest nur die. Ein Benutzer sieht damit den Zustand, kommt aber an
-// nichts heran.
+// Warum direkt über die Windows-API und nicht über WinForms: ein self-contained Programm mit
+// WinForms schleppt das komplette Windows-Desktop-Laufzeitpaket mit — und darin steckt auch WPF,
+// das hier nie angefasst wird. Das waren gemessene 47 MB unkomprimiert für vier winzige Symbole
+// und einen Tooltip. Der Code hier ist länger, das Ergebnis aber rund halb so groß und braucht
+// ein Vielfaches weniger Arbeitsspeicher — bei 3000 Geräten und einem Terminalserver mit dreißig
+// gleichzeitigen Sitzungen ist das kein Schönheitsargument mehr.
 [SupportedOSPlatform("windows")]
 internal static class Tray
 {
-    // Kein Sekundentakt: die Datei ändert sich nur alle fünf Minuten. Alles Schnellere wäre
-    // Leerlauf auf Kosten der Akkulaufzeit.
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
-
-    // Ab wann die Verbindung als abgerissen gilt. Großzügig gegenüber dem Fünf-Minuten-Takt,
-    // damit ein einzelner ausgelassener Lauf noch keinen roten Punkt erzeugt.
+    private const int PollSeconds = 30;
     private static readonly TimeSpan Stale = TimeSpan.FromMinutes(20);
 
     private enum State { Ok, Late, Failed, Unknown }
+
+    // --- Windows-API ---------------------------------------------------------------------------
+
+    private const int WM_DESTROY = 0x0002;
+    private const int WM_COMMAND = 0x0111;
+    private const int WM_TIMER = 0x0113;
+    private const int WM_APP_TRAY = 0x0400 + 1;
+    private const int WM_RBUTTONUP = 0x0205;
+    private const int WM_CONTEXTMENU = 0x007B;
+
+    private const int NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2;
+    private const int NIF_MESSAGE = 0x01, NIF_ICON = 0x02, NIF_TIP = 0x04;
+    private const int MF_STRING = 0x0000, MF_SEPARATOR = 0x0800;
+    private const int TPM_RIGHTBUTTON = 0x0002, TPM_RETURNCMD = 0x0100;
+    private const int IMAGE_ICON = 1, LR_DEFAULTSIZE = 0x0040;
+    private const int ID_LOG = 100, ID_EXIT = 101;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONDATA
+    {
+        public int cbSize;
+        public IntPtr hWnd;
+        public int uID;
+        public int uFlags;
+        public int uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WNDCLASS
+    {
+        public int style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra, cbWndExtra;
+        public IntPtr hInstance, hIcon, hCursor, hbrBackground;
+        public string lpszMenuName, lpszClassName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG
+    {
+        public IntPtr hwnd;
+        public int message;
+        public IntPtr wParam, lParam;
+        public int time;
+        public POINT pt;
+    }
+
+    private delegate IntPtr WndProcDelegate(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern ushort RegisterClassW(ref WNDCLASS c);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateWindowExW(
+        int exStyle, string cls, string name, int style, int x, int y, int w, int h,
+        IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+    [DllImport("user32.dll")] private static extern IntPtr DefWindowProcW(IntPtr h, int m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern int GetMessageW(out MSG msg, IntPtr h, int min, int max);
+    [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
+    [DllImport("user32.dll")] private static extern IntPtr DispatchMessageW(ref MSG msg);
+    [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
+    [DllImport("user32.dll")] private static extern IntPtr SetTimer(IntPtr h, IntPtr id, int ms, IntPtr proc);
+    [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenuW(IntPtr m, int flags, int id, string? item);
+    [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr m);
+    [DllImport("user32.dll")] private static extern int TrackPopupMenu(IntPtr m, int flags, int x, int y, int r, IntPtr h, IntPtr rect);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImageW(
+        IntPtr inst, string name, int type, int cx, int cy, int load);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIconW(int msg, ref NOTIFYICONDATA data);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string? name);
+
+    // --- Ablauf --------------------------------------------------------------------------------
+
+    private static NOTIFYICONDATA _nid;
+    private static IntPtr _hwnd;
+    private static State _state = State.Unknown;
+    private static readonly Dictionary<State, IntPtr> _icons = new();
+    private static WndProcDelegate? _wndProc;   // muss am Leben bleiben, sonst wird der Zeiger ungültig
 
     public static int Run()
     {
@@ -36,59 +117,125 @@ internal static class Tray
         using var mutex = new Mutex(true, @"Local\EmhaCollectorTray", out var isFirst);
         if (!isFirst) return 0;
 
-        ApplicationConfiguration.Initialize();
-
-        using var icon = new NotifyIcon
+        _wndProc = WndProc;
+        var cls = new WNDCLASS
         {
-            Visible = true,
-            Text = "EMHA Collector",
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            hInstance = GetModuleHandleW(null),
+            lpszClassName = "EmhaCollectorTray",
         };
-
-        var menu = new ContextMenuStrip();
-        var statusItem = new ToolStripMenuItem("Wird geprüft …") { Enabled = false };
-        menu.Items.Add(statusItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Protokoll öffnen", null, (_, _) => OpenLog());
-        menu.Items.Add("Symbol ausblenden", null, (_, _) => Application.Exit());
-        icon.ContextMenuStrip = menu;
-
-        var icons = new Dictionary<State, Icon>();
-        void Refresh()
+        if (RegisterClassW(ref cls) == 0)
         {
-            var (state, text) = ReadState();
-            if (!icons.TryGetValue(state, out var ico))
-            {
-                ico = BuildIcon(state);
-                icons[state] = ico;
-            }
-            icon.Icon = ico;
-            // Der Text in der Sprechblase ist auf 63 Zeichen begrenzt; alles darüber wird
-            // stillschweigend abgeschnitten.
-            icon.Text = text.Length <= 63 ? text : text[..62] + "…";
-            statusItem.Text = text;
+            Config.Log("Tray: Fensterklasse konnte nicht registriert werden");
+            return 1;
         }
 
+        // HWND_MESSAGE (-3): ein reines Nachrichtenfenster, das nie sichtbar wird und in keiner
+        // Taskleiste auftaucht. Shell_NotifyIcon braucht trotzdem ein Fenster, an das es die
+        // Mausereignisse schicken kann.
+        _hwnd = CreateWindowExW(0, "EmhaCollectorTray", "EMHA Collector", 0, 0, 0, 0, 0,
+            new IntPtr(-3), IntPtr.Zero, cls.hInstance, IntPtr.Zero);
+        if (_hwnd == IntPtr.Zero)
+        {
+            Config.Log("Tray: Fenster konnte nicht erzeugt werden");
+            return 1;
+        }
+
+        _nid = new NOTIFYICONDATA
+        {
+            cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
+            hWnd = _hwnd,
+            uID = 1,
+            uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage = WM_APP_TRAY,
+            hIcon = IconFor(State.Unknown),
+            szTip = "EMHA Collector",
+        };
+        Shell_NotifyIconW(NIM_ADD, ref _nid);
+
         Refresh();
-        var timer = new System.Windows.Forms.Timer { Interval = (int)PollInterval.TotalMilliseconds };
-        timer.Tick += (_, _) => Refresh();
-        timer.Start();
+        SetTimer(_hwnd, new IntPtr(1), PollSeconds * 1000, IntPtr.Zero);
 
-        Application.Run();
+        while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessageW(ref msg);
+        }
 
-        icon.Visible = false;
-        foreach (var i in icons.Values) i.Dispose();
+        Shell_NotifyIconW(NIM_DELETE, ref _nid);
+        foreach (var h in _icons.Values) DestroyIcon(h);
         return 0;
+    }
+
+    private static IntPtr WndProc(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam)
+    {
+        switch (msg)
+        {
+            case WM_TIMER:
+                Refresh();
+                return IntPtr.Zero;
+
+            case WM_APP_TRAY:
+                // lParam trägt das eigentliche Mausereignis.
+                var ev = (int)(lParam.ToInt64() & 0xFFFF);
+                if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) ShowMenu();
+                return IntPtr.Zero;
+
+            case WM_COMMAND:
+                var id = (int)(wParam.ToInt64() & 0xFFFF);
+                if (id == ID_LOG) OpenLog();
+                if (id == ID_EXIT) { DestroyWindow(hWnd); }
+                return IntPtr.Zero;
+
+            case WM_DESTROY:
+                PostQuitMessage(0);
+                return IntPtr.Zero;
+        }
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private static void ShowMenu()
+    {
+        var menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, 0, StatusText());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null);
+        AppendMenuW(menu, MF_STRING, ID_LOG, "Protokoll öffnen");
+        AppendMenuW(menu, MF_STRING, ID_EXIT, "Symbol ausblenden");
+
+        GetCursorPos(out var p);
+        // Ohne das bleibt das Menü stehen, wenn man daneben klickt — ein bekanntes Verhalten der
+        // Shell, das genau so behandelt werden will.
+        SetForegroundWindow(_hwnd);
+        var cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, p.x, p.y, 0, _hwnd, IntPtr.Zero);
+        DestroyMenu(menu);
+
+        if (cmd == ID_LOG) OpenLog();
+        if (cmd == ID_EXIT) DestroyWindow(_hwnd);
+    }
+
+    private static string _statusText = "Wird geprüft …";
+    private static string StatusText() => _statusText;
+
+    private static void Refresh()
+    {
+        var (state, text) = ReadState();
+        _statusText = text;
+
+        if (state != _state)
+        {
+            _state = state;
+            _nid.hIcon = IconFor(state);
+        }
+        // Die Sprechblase fasst 127 Zeichen; alles darüber wird stillschweigend abgeschnitten.
+        _nid.szTip = text.Length <= 120 ? text : text[..119] + "…";
+        Shell_NotifyIconW(NIM_MODIFY, ref _nid);
     }
 
     private static (State, string) ReadState()
     {
         var status = Config.ReadStatus();
         if (status is null) return (State.Unknown, "Noch kein Lauf — Collector eingerichtet?");
-
-        if (!status.Ok)
-        {
-            return (State.Failed, $"Keine Verbindung: {Shorten(status.Message)}");
-        }
+        if (!status.Ok) return (State.Failed, $"Keine Verbindung: {Shorten(status.Message)}");
 
         var age = DateTime.UtcNow - status.At;
         var when = age < TimeSpan.FromMinutes(1) ? "gerade eben" : $"vor {(int)age.TotalMinutes} Min.";
@@ -97,64 +244,47 @@ internal static class Tray
             : (State.Ok, $"Verbunden, zuletzt {when}");
     }
 
-    private static string Shorten(string s) => s.Length <= 40 ? s : s[..39] + "…";
+    private static string Shorten(string s) => s.Length <= 60 ? s : s[..59] + "…";
 
-    // Zur Laufzeit gezeichnet statt als Bilddatei mitgeliefert. Zwei Gründe: das Symbol muss auf
-    // heller UND dunkler Taskleiste erkennbar bleiben (deshalb der helle Rand um den Punkt), und
-    // der Zustand steckt in der Farbe UND in der Position — bei 16 Pixeln ist ein zusätzliches
-    // Zeichen nicht mehr lesbar, aber ein fehlender Punkt sehr wohl.
-    private static Icon BuildIcon(State state)
+    // Die vier Symbole liegen fertig im Programm (erzeugt von Installer/make-icon.py) und werden
+    // beim ersten Bedarf in eine Datei im Benutzertemp gelegt, weil LoadImage einen Dateipfad
+    // braucht. Alternativen wären das Zerlegen des ICO-Formats von Hand oder eine
+    // Zeichenbibliothek — beides teurer als eine 1,8 KB große Datei.
+    private static IntPtr IconFor(State state)
     {
-        const int size = 32;
-        using var bmp = new Bitmap(size, size);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Color.Transparent);
+        if (_icons.TryGetValue(state, out var cached)) return cached;
 
-            // Die Marke: abgerundetes Quadrat in Schwarz mit hellem Rand, damit es auch auf einer
-            // dunklen Taskleiste nicht verschwindet.
-            var body = new Rectangle(1, 1, size - 3, size - 3);
-            using (var path = RoundedRect(body, 6))
+        var name = state switch
+        {
+            State.Ok => "tray-ok.ico",
+            State.Late => "tray-late.ico",
+            State.Failed => "tray-failed.ico",
+            _ => "tray-unknown.ico",
+        };
+
+        try
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "EmhaCollector");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, name);
+            if (!File.Exists(file))
             {
-                using var fill = new SolidBrush(Color.FromArgb(17, 17, 17));
-                g.FillPath(fill, path);
-                using var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1.5f);
-                g.DrawPath(pen, path);
+                using var res = Assembly.GetExecutingAssembly()
+                    .GetManifestResourceStream("Emha.Collector." + name);
+                if (res is null) return IntPtr.Zero;
+                using var fs = File.Create(file);
+                res.CopyTo(fs);
             }
 
-            using var font = new Font("Segoe UI", 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var white = new SolidBrush(Color.White);
-            var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("e", font, white, new RectangleF(0, -1, size, size), fmt);
-
-            var color = state switch
-            {
-                State.Ok => Color.FromArgb(63, 160, 80),
-                State.Late => Color.FromArgb(200, 150, 20),
-                State.Failed => Color.FromArgb(200, 60, 60),
-                _ => Color.FromArgb(130, 130, 130),
-            };
-            var dot = new Rectangle(size - 13, size - 13, 11, 11);
-            using (var ring = new SolidBrush(Color.FromArgb(17, 17, 17)))
-                g.FillEllipse(ring, dot.X - 1, dot.Y - 1, dot.Width + 2, dot.Height + 2);
-            using (var b = new SolidBrush(color))
-                g.FillEllipse(b, dot);
+            var handle = LoadImageW(IntPtr.Zero, file, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | 0x0010);
+            _icons[state] = handle;
+            return handle;
         }
-
-        return Icon.FromHandle(bmp.GetHicon());
-    }
-
-    private static GraphicsPath RoundedRect(Rectangle r, int radius)
-    {
-        var path = new GraphicsPath();
-        var d = radius * 2;
-        path.AddArc(r.X, r.Y, d, d, 180, 90);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
+        catch (Exception ex)
+        {
+            Config.Log($"Tray: Symbol {name} nicht ladbar — {ex.Message}");
+            return IntPtr.Zero;
+        }
     }
 
     private static void OpenLog()
@@ -162,7 +292,8 @@ internal static class Tray
         try
         {
             if (File.Exists(Config.LogFile))
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Config.LogFile) { UseShellExecute = true });
+                System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(Config.LogFile) { UseShellExecute = true });
         }
         catch
         {
@@ -178,10 +309,4 @@ internal sealed class CollectorStatus
     public bool Ok { get; set; }
     public DateTime At { get; set; }
     public string Message { get; set; } = "";
-}
-
-[SupportedOSPlatform("windows")]
-internal static partial class ConfigStatusExtensions
-{
-    public static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 }
