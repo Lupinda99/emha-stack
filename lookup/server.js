@@ -8,6 +8,7 @@ const tls = require("tls");
 const http = require("http");
 const https = require("https");
 const geoip = require("geoip-lite");
+const emailSecurity = require("./lib/email-security");
 
 const app = express();
 
@@ -512,6 +513,165 @@ app.post("/api/http-check", async (req, res) => {
   }
   const [httpsResult, redirectResult] = await Promise.all([checkHttpsHeaders(ip, host), checkHttpRedirect(ip, host)]);
   res.json({ host, https: httpsResult, httpRedirect: redirectResult });
+});
+
+// --- E-Mail-Sicherheits-Check ---
+// SPF/DKIM/DMARC/MTA-STS/TLS-RPT/BIMI sind alle reine TXT-Lookups (kein SSRF-Risiko, siehe DNS-Typen
+// oben). Nur die MTA-STS-Policy-Datei (HTTPS) und der STARTTLS-Test (Port 25 auf dem MX-Host) öffnen
+// eine echte Verbindung und laufen deshalb durch resolveTarget().
+
+function fetchMtaStsPolicy(ip, hostname, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        host: ip,
+        servername: hostname,
+        port: 443,
+        path: "/.well-known/mta-sts.txt",
+        method: "GET",
+        timeout: timeoutMs,
+        rejectUnauthorized: true, // MTA-STS verlangt ausdrücklich ein gültiges Zertifikat für den Policy-Host
+        headers: { Host: hostname, "User-Agent": "emha-lookup" },
+      },
+      (response) => {
+        if (response.statusCode !== 200) {
+          response.resume();
+          return reject(new Error(`HTTP ${response.statusCode}`));
+        }
+        let body = "";
+        response.on("data", (chunk) => {
+          body += chunk.toString("utf8");
+          if (body.length > 8192) {
+            response.destroy();
+            reject(new Error("Policy-Datei zu groß"));
+          }
+        });
+        response.on("end", () => resolve(body));
+        response.on("error", reject);
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      reject(new Error("Zeitüberschreitung"));
+    });
+    req.on("error", (err) => reject(new Error(err.message)));
+    req.end();
+  });
+}
+
+// Minimal SMTP state machine: wait for the 220 greeting, send EHLO, look for STARTTLS in the
+// capability list. Many hosting providers (including this VPS's) block outbound port 25 to fight
+// spam, so a timeout here is an expected, non-error outcome — reported as "nicht prüfbar", not a fail.
+function checkStarttls(ip, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    let done = false;
+    let stage = "greeting";
+    let buffer = "";
+    const socket = net.createConnection({ host: ip, port: 25 });
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on("timeout", () => finish({ supported: null, error: "Zeitüberschreitung (Port 25 evtl. vom Hoster blockiert)" }));
+    socket.on("error", (err) => finish({ supported: null, error: err.code || err.message }));
+    socket.on("data", (chunk) => {
+      buffer += chunk.toString("utf8");
+      if (stage === "greeting" && buffer.includes("\r\n")) {
+        if (!/^220[ -]/.test(buffer)) {
+          return finish({ supported: null, error: "Unerwartete SMTP-Antwort: " + buffer.split("\r\n")[0].slice(0, 100) });
+        }
+        stage = "ehlo";
+        buffer = "";
+        socket.write("EHLO lookup.emha.app\r\n");
+        return;
+      }
+      if (stage === "ehlo" && /(^|\r\n)250 /.test(buffer)) {
+        finish({ supported: /STARTTLS/i.test(buffer), error: null });
+      }
+    });
+  });
+}
+
+const DKIM_SELECTOR_RE = /^[a-zA-Z0-9._-]{1,63}$/;
+
+app.post("/api/email-security", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  const customSelector = String(req.body.selector || "").trim();
+  const selectorsChecked =
+    customSelector && DKIM_SELECTOR_RE.test(customSelector) ? [customSelector, ...emailSecurity.COMMON_DKIM_SELECTORS] : emailSecurity.COMMON_DKIM_SELECTORS;
+
+  const dnsResolver = { resolveTxt: (d) => dns.resolveTxt(d) };
+
+  const [spfState, dkimFound, dmarcTxts, mtaStsTxts, tlsRptTxts, bimiTxts, mxRecords] = await Promise.all([
+    emailSecurity.resolveSpfChain(host, dnsResolver).catch((err) => ({ lookups: 0, issues: [err.message || "SPF-Prüfung fehlgeschlagen"], top: null })),
+    emailSecurity.checkDkimSelectors(host, dnsResolver, selectorsChecked),
+    dns.resolveTxt(`_dmarc.${host}`).then((r) => r.map((c) => c.join(""))).catch(() => []),
+    dns.resolveTxt(`_mta-sts.${host}`).then((r) => r.map((c) => c.join(""))).catch(() => []),
+    dns.resolveTxt(`_smtp._tls.${host}`).then((r) => r.map((c) => c.join(""))).catch(() => []),
+    dns.resolveTxt(`default._bimi.${host}`).then((r) => r.map((c) => c.join(""))).catch(() => []),
+    dns.resolveMx(host).catch(() => []),
+  ]);
+
+  const spf = emailSecurity.evaluateSpf(spfState);
+  const dkim = emailSecurity.evaluateDkim(dkimFound, selectorsChecked);
+  const dmarcRecord = dmarcTxts.find((t) => /^v=DMARC1(\s|;|$)/i.test(t)) || null;
+  const dmarc = emailSecurity.evaluateDmarc(dmarcRecord);
+
+  const mtaStsRecord = mtaStsTxts.find((t) => /^v=STSv1(\s|;|$)/i.test(t)) || null;
+  let mtaStsPolicy = null;
+  let mtaStsError = null;
+  if (mtaStsRecord) {
+    try {
+      const mtaHost = `mta-sts.${host}`;
+      const ip = await resolveTarget(mtaHost);
+      const body = await fetchMtaStsPolicy(ip, mtaHost);
+      mtaStsPolicy = emailSecurity.parseMtaStsPolicyFile(body);
+    } catch (err) {
+      mtaStsError = err.message || "Policy-Datei nicht erreichbar";
+    }
+  }
+  const mtaSts = emailSecurity.evaluateMtaSts(mtaStsRecord, mtaStsPolicy, mtaStsError);
+
+  const tlsRptRecord = tlsRptTxts.find((t) => /^v=TLSRPTv1(\s|;|$)/i.test(t)) || null;
+  const tlsRpt = emailSecurity.evaluateTlsRpt(tlsRptRecord);
+
+  const bimiRecord = bimiTxts.find((t) => /^v=BIMI1(\s|;|$)/i.test(t)) || null;
+  const bimi = emailSecurity.evaluateBimi(bimiRecord, dmarc.parsed && dmarc.parsed.p);
+
+  const sortedMx = mxRecords.slice().sort((a, b) => a.priority - b.priority);
+  const mxList = sortedMx.map((m) => `${m.priority} ${m.exchange}`);
+  let mxStatus = "info";
+  let mxRecommendation = "Diese Domain hat keine MX-Records — sie empfängt vermutlich keine E-Mails direkt.";
+  let starttls = null;
+  if (sortedMx.length > 0) {
+    const best = sortedMx[0];
+    try {
+      const ip = await resolveTarget(best.exchange);
+      const result = await checkStarttls(ip);
+      starttls = { mxHost: best.exchange, supported: result.supported, error: result.error };
+      if (result.supported === true) {
+        mxStatus = "ok";
+        mxRecommendation = "STARTTLS wird unterstützt — Mailübertragung zu diesem Server kann verschlüsselt werden.";
+      } else if (result.supported === false) {
+        mxStatus = "fail";
+        mxRecommendation = `Mailserver ${best.exchange} unterstützt kein STARTTLS — E-Mails werden unverschlüsselt übertragen.`;
+      } else {
+        mxStatus = "info";
+        mxRecommendation = `STARTTLS konnte nicht geprüft werden (${result.error || "unbekannt"}).`;
+      }
+    } catch (err) {
+      starttls = { mxHost: best.exchange, supported: null, error: err.message };
+      mxStatus = "info";
+      mxRecommendation = `STARTTLS konnte nicht geprüft werden: ${err.message}`;
+    }
+  }
+  const mx = { records: mxList, starttls, status: mxStatus, recommendation: mxRecommendation, issues: [] };
+
+  res.json({ host, spf, dkim, dmarc, mtaSts, tlsRpt, bimi, mx });
 });
 
 // --- Whois ---

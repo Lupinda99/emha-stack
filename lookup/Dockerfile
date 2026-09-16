@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js ./
+COPY lib ./lib
 COPY data ./data
 COPY public ./public
 RUN mkdir -p /data && chown -R node:node /data

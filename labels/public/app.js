@@ -17,6 +17,13 @@ const TYPE_LABELS = {
 
 let labelType = "text";
 
+const EYE_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const COPY_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+const CHECK_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
@@ -53,6 +60,10 @@ function renumberRows() {
       const cls = Array.from(field.classList).find((c) => FIELD_LABELS[c]);
       if (cls) field.setAttribute("aria-label", `${FIELD_LABELS[cls]} – Zeile ${n}`);
     });
+    const revealBtn = row.querySelector(".pw-reveal-btn");
+    if (revealBtn) revealBtn.setAttribute("aria-label", `Passwort anzeigen – Zeile ${n}`);
+    const copyBtn = row.querySelector(".pw-copy-btn");
+    if (copyBtn) copyBtn.setAttribute("aria-label", `Passwort kopieren – Zeile ${n}`);
     const removeBtn = row.querySelector(".remove-row");
     if (removeBtn) {
       removeBtn.setAttribute("aria-label", `Zeile ${n} entfernen`);
@@ -67,7 +78,11 @@ function fieldRowHtml(type) {
   if (type === "wifi") {
     return `
       <input type="text" class="f-ssid" placeholder="WLAN-Name (SSID)">
-      <input type="text" class="f-password" placeholder="Passwort">
+      <div class="input-with-actions">
+        <input type="password" class="f-password mono" placeholder="Passwort" autocomplete="new-password">
+        <button type="button" class="btn-icon pw-reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+        <button type="button" class="btn-icon pw-copy-btn" title="Kopieren">${COPY_ICON}</button>
+      </div>
       <select class="f-encryption">
         <option value="WPA">WPA/WPA2</option>
         <option value="WEP">WEP</option>
@@ -104,8 +119,33 @@ function addRow() {
   row.className = "label-row label-row-" + labelType;
   row.innerHTML = fieldRowHtml(labelType) + `<button type="button" class="btn-icon remove-row">×</button>`;
   row.querySelector(".remove-row").addEventListener("click", () => removeRow(row));
+  wirePasswordField(row);
   rowsEl.appendChild(row);
   return row;
+}
+
+// Mask+eye+copy for the WLAN password field, matching the stack-wide credential-field pattern
+// (see doku): a real type="password" input so even a screen share never shows it in the clear.
+function wirePasswordField(row) {
+  const input = row.querySelector(".f-password");
+  if (!input) return;
+  const revealBtn = row.querySelector(".pw-reveal-btn");
+  const copyBtn = row.querySelector(".pw-copy-btn");
+  revealBtn.addEventListener("click", () => {
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    revealBtn.title = showing ? "Anzeigen" : "Verbergen";
+    revealBtn.classList.toggle("active", !showing);
+  });
+  copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(input.value || "");
+      copyBtn.innerHTML = CHECK_ICON;
+      setTimeout(() => (copyBtn.innerHTML = COPY_ICON), 1200);
+    } catch {
+      copyBtn.title = "Kopieren fehlgeschlagen";
+    }
+  });
 }
 
 function removeRow(row) {
