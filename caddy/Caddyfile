@@ -158,6 +158,7 @@ doku.emha.app {
 		import strip_client_identity
 		reverse_proxy doku:3000 {
 			header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+			header_up X-Request-Id {http.request.uuid}
 		}
 	}
 
@@ -174,6 +175,7 @@ doku.emha.app {
 
 			reverse_proxy doku:3000 {
 				header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+				header_up X-Request-Id {http.request.uuid}
 			}
 		}
 	}

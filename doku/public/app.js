@@ -399,7 +399,7 @@ function route() {
   }
   if (parts.length === 0) return dispatchRoute(renderCustomerList());
   if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
-  if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1]));
+  if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1], query.get("request") || ""));
   if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
@@ -5346,7 +5346,11 @@ async function renderExpiringLicenses() {
 }
 
 // --- Änderungsverlauf (audit log) ---
-const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert" };
+const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert",
+  denied: "abgelehnt", error: "fehlgeschlagen", enrolled: "registriert", received: "eingegangen", reviewed: "geprüft",
+  discarded: "verworfen", msi_downloaded: "Installationspaket geladen" };
+// Ergebnis eines Eintrags (seit Migration 006). "ok" wird nicht angezeigt — das ist der Normalfall.
+const AUDIT_RESULT_LABELS = { denied: "abgelehnt", error: "Fehler" };
 const AUDIT_ENTITY_LABELS = {
   customer: "Kunde",
   rack: "Schrank",
@@ -5369,12 +5373,22 @@ function auditRowHtml(e, showCustomer) {
   const when = new Date(e.created_at).toLocaleString("de-DE");
   const entityLabel = AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type);
   const actionLabel = AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action);
+  // Ergebnis als Text UND Farbe (nicht nur Farbe — Regel aus dem Barrierefreiheits-Durchgang).
+  const resultLabel = AUDIT_RESULT_LABELS[e.result];
+  const resultHtml = resultLabel ? ` <span class="audit-result audit-result-${escapeHtml(e.result)}">${resultLabel}</span>` : "";
+  // Anfragekennung als Link auf den gefilterten Verlauf; Herkunft nur, wenn der Server sie
+  // mitgibt (nur Admins, Kap. 163).
+  const traceParts = [];
+  if (e.request_id) traceParts.push(`<a href="#/verlauf?request=${encodeURIComponent(e.request_id)}" title="Alle Einträge dieser Anfrage">Anfrage ${escapeHtml(e.request_id.slice(0, 8))}</a>`);
+  if (e.source_ip) traceParts.push(escapeHtml(e.source_ip));
   return `<div class="list-row">
     <div>
-      <div class="name">${entityLabel} "${escapeHtml(e.entity_name)}" ${actionLabel}${
+      <div class="name">${entityLabel} "${escapeHtml(e.entity_name)}" ${actionLabel}${resultHtml}${
     showCustomer && e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ""
   }</div>
-      <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}</div>
+      <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}${
+    traceParts.length ? ` · <span class="audit-trace">${traceParts.join(" · ")}</span>` : ""
+  }</div>
     </div>
   </div>`;
 }
@@ -5383,10 +5397,13 @@ function auditRowHtml(e, showCustomer) {
 // know.emha.app's entry list) pages through offsets instead of that entries just disappearing.
 const AUDIT_LOG_PAGE_SIZE = 100;
 
-async function renderAuditLog(customerId) {
+async function renderAuditLog(customerId, requestId = "") {
   view.innerHTML = loadingHtml("Lädt Verlauf...");
+  const baseQuery = new URLSearchParams();
+  if (customerId) baseQuery.set("customer_id", customerId);
+  if (requestId) baseQuery.set("request_id", requestId);
   const [{ entries, hasMore }, customer] = await Promise.all([
-    api(customerId ? `/api/audit-log?customer_id=${customerId}` : "/api/audit-log"),
+    api(`/api/audit-log?${baseQuery}`),
     customerId ? api(`/api/customers/${customerId}`).then((r) => r.customer) : Promise.resolve(null),
   ]);
   setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`], "Verlauf"] : ["Änderungsverlauf"]));
@@ -5403,8 +5420,14 @@ async function renderAuditLog(customerId) {
       </div>
     </div>
     ${
+      requestId
+        ? `<p class="muted audit-filter">Gefiltert nach Anfrage <code>${escapeHtml(requestId)}</code> ·
+             <a href="#/verlauf${customerId ? "/" + customerId : ""}">alle Einträge</a></p>`
+        : ""
+    }
+    ${
       entries.length === 0
-        ? `<p class="muted">Noch keine Änderungen protokolliert.</p>`
+        ? `<p class="muted">${requestId ? "Zu dieser Anfrage gibt es keine Einträge." : "Noch keine Änderungen protokolliert."}</p>`
         : `<div class="list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</div>
            <button type="button" class="btn btn-ghost load-more-btn ${hasMore ? "" : "hidden"}" id="audit-load-more">Mehr laden</button>`
     }
@@ -5414,9 +5437,9 @@ async function renderAuditLog(customerId) {
     let offset = entries.length;
     loadMoreBtn.addEventListener("click", async () => {
       loadMoreBtn.disabled = true;
-      const url = customerId
-        ? `/api/audit-log?customer_id=${customerId}&offset=${offset}`
-        : `/api/audit-log?offset=${offset}`;
+      const moreQuery = new URLSearchParams(baseQuery);
+      moreQuery.set("offset", String(offset));
+      const url = `/api/audit-log?${moreQuery}`;
       const more = await api(url);
       document.getElementById("audit-list").insertAdjacentHTML("beforeend", more.entries.map((e) => auditRowHtml(e, !customer)).join(""));
       offset += more.entries.length;

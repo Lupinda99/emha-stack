@@ -1164,3 +1164,11 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 }
 .unlinked-actions .agent-link-select { max-width: 300px; flex: 1 1 200px; }
 .unlinked-or { font-size: var(--fs-xs); color: var(--muted); padding: 0 var(--space-1); }
+
+/* Verlauf: Ergebnis eines Eintrags (Migration 006). Text + Farbe, nie nur Farbe. */
+.audit-result { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
+  font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; vertical-align: middle; }
+.audit-result-denied { background: color-mix(in srgb, var(--warning, #c98a00) 18%, transparent); color: var(--warning, #c98a00); }
+.audit-result-error  { background: color-mix(in srgb, var(--danger, #d0413b) 18%, transparent); color: var(--danger, #d0413b); }
+.audit-trace a { color: inherit; text-decoration: underline dotted; }
+.audit-filter code { font-size: var(--fs-xs, 0.75rem); }

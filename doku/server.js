@@ -13,6 +13,7 @@ const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const agentApi = require("./agent-api");
+const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 
@@ -66,6 +67,10 @@ app.use((req, res, next) => {
   }
   next();
 });
+// Anfragekennung, Herkunft und Sitzung fuer Verlauf und Logs (Kap. 112, 158). Nach der Sperre
+// oben, damit ein abgewiesener Fremdaufruf keinen Kontext bekommt, und vor allem anderen, damit
+// jeder Verlaufseintrag und jede Ablehnung darunter die Kennung traegt.
+app.use(requestContext.middleware);
 // 1 MB reicht für alles, was ein Formular dieser App je sendet, und ist gleichzeitig die Grenze,
 // die ein versehentlich oder absichtlich riesiger Request nicht überschreiten soll. Das Inventar
 // eines Domain Controllers mit tausend Benutzern ist um Größenordnungen größer und bringt seine
@@ -96,6 +101,9 @@ app.use((req, res, next) => {
     !req.path.startsWith("/api/agent/v1/") &&
     !getPermissions(req).canWrite
   ) {
+    // Bewusst nicht awaited: die Ablehnung soll nicht am Verlauf haengen. Fehler landen im Log.
+    logAudit(pool, { entityType: "request", entityName: `${req.method} ${req.path}`, action: "denied",
+      detail: "Keine Schreibrechte", actor: currentUser(req), result: "denied" }).catch((e) => console.error("audit:", e.message));
     return res.status(403).json({ error: "Keine Schreibrechte." });
   }
   next();
@@ -350,11 +358,21 @@ const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "u
 // Kept independent of the audited row (see schema: customer_id is ON DELETE SET NULL) so deleting
 // a customer doesn't take its own history down with it — customer_name is captured at write time
 // so the log still reads sensibly afterwards.
-async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor }) {
+// Seit Migration 006 (Kap. 112) zusaetzlich: result (ok | denied | error), Geraet/Agent/Standort
+// als reine Zahlen ohne Fremdschluessel (ueberleben das Loeschen, Kap. 113) und automatisch die
+// Anfragekennung, Herkunft und Sitzung der laufenden Anfrage aus request-context.js. Die Tabelle
+// ist fuer die App-Rolle append-only — UPDATE/DELETE wuerden hier mit "permission denied" enden.
+async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor,
+  result, deviceId, agentId, locationId }) {
+  const ctx = requestContext.current();
   await db.query(
-    `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [customerId || null, customerName || "", entityType, entityName || "", action, detail || "", actor || "unbekannt"]
+    `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor,
+                            request_id, session_id, source_ip, result, device_id, agent_id, location_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [customerId || null, customerName || "", entityType, entityName || "", action, detail || "", actor || "unbekannt",
+     ctx.requestId, ctx.sessionId, ctx.sourceIp, result || "ok",
+     Number.isInteger(deviceId) ? deviceId : null, Number.isInteger(agentId) ? agentId : null,
+     Number.isInteger(locationId) ? locationId : null]
   );
 }
 
@@ -4288,12 +4306,19 @@ const AUDIT_LOG_PAGE_SIZE = 100;
 app.get("/api/audit-log", async (req, res) => {
   const customerId = req.query.customer_id ? parseInt(req.query.customer_id, 10) : null;
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  const requestId = String(req.query.request_id || "").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+  const where = [];
+  const params = [];
+  if (customerId) { params.push(customerId); where.push(`customer_id = $${params.length}`); }
+  if (requestId) { params.push(requestId); where.push(`request_id = $${params.length}`); }
+  params.push(AUDIT_LOG_PAGE_SIZE, offset);
   const { rows } = await pool.query(
-    customerId
-      ? `SELECT * FROM audit_log WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
-      : `SELECT * FROM audit_log ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
-    customerId ? [customerId, AUDIT_LOG_PAGE_SIZE, offset] : [AUDIT_LOG_PAGE_SIZE, offset]
+    `SELECT * FROM audit_log ${where.length ? "WHERE " + where.join(" AND ") : ""}
+      ORDER BY created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
+    params
   );
+  // source_ip nur fuer Admins (Kap. 163: Herkunftsdaten sind personenbeziehbar).
+  if (!isAdminReq(req)) for (const r of rows) r.source_ip = "";
   res.json({ entries: rows, hasMore: rows.length === AUDIT_LOG_PAGE_SIZE });
 });
 
@@ -5199,7 +5224,17 @@ app.use((err, req, res, next) => {
   // handler that isn't "our" bug) already carries a meaningful 4xx via err.status — keep that
   // instead of flattening every error to 500.
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
-  res.status(status).json({ error: status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage." });
+  const requestId = requestContext.current().requestId;
+  if (status === 500) {
+    // Nur Klasse und Route, nie Stacktrace oder Body in den Verlauf (Kap. 155.11).
+    logAudit(pool, { entityType: "request", entityName: `${req.method} ${req.path}`, action: "error",
+      detail: String(err && err.name || "Error").slice(0, 80), actor: currentUser(req), result: "error" })
+      .catch((e) => console.error("audit:", e.message));
+  }
+  res.status(status).json({
+    error: status === 500 ? `Ein interner Fehler ist aufgetreten (Kennung ${requestId}).` : "Ungültige Anfrage.",
+    requestId,
+  });
 });
 
 // Last-resort safety net for a rejection genuinely outside any request (e.g. a stray background
