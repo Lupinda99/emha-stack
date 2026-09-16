@@ -37,11 +37,6 @@
     draw();
   }
 
-  function resetPanelWithError(panel, renderFn, err) {
-    renderFn(panel);
-    panel.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`);
-  }
-
   // --- Presets ---
   function renderPreset(panel) {
     panel.innerHTML = dropzoneHtml("preset-input", "Bild hierher ziehen oder klicken", "JPG, PNG, WebP, TIFF, HEIC", 'accept="image/*,.heic,.heif"');

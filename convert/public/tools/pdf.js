@@ -71,12 +71,7 @@
     panelEl().innerHTML = `<p class="field-error">${escapeHtml(msg)}</p>`;
     if (retry) retry();
   }
-  // Rebuilds a panel's idle form after a failed request and shows what went wrong above it —
-  // used by every "upload, then submit" panel below so an error never gets silently swallowed.
-  function resetPanelWithError(panel, renderFn, err) {
-    renderFn(panel);
-    panel.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err && err.message ? err.message : String(err))}</p>`);
-  }
+  // resetPanelWithError() comes from shared.js.
 
   // --- Zusammenführen ---
   function renderMerge(panel) {
