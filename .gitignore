@@ -20,7 +20,9 @@ authentik/certs/
 authentik/media/*
 !authentik/media/emha-icon.svg
 
-# Backups
+# Backups: die naechtlichen liegen unter /opt/backups (ausserhalb des Repos), der Ordner
+# backups/ hier drin sammelt Sicherungen von Hand vor groesseren Eingriffen.
+backups/
 /opt/backups/
 *.sql.gz
 *.tar.gz

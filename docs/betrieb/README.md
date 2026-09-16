@@ -17,7 +17,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 
 ```bash
 cd /opt/stack
-./scripts/ci.sh                       # Tests, Builds, Caddyfile, Migrationsprüfsummen — läuft auch als pre-push-Hook
+./scripts/ci.sh                       # 588 Tests (11 Apps), Builds, Caddyfile, Migrationen, Backup-Umfang — läuft auch als pre-push-Hook
 docker compose build doku && docker compose up -d doku && docker compose logs --tail 20 doku
 docker compose restart caddy          # nach Änderungen am Caddyfile (Bind-Mount)
 cd agent && ./build.sh                # EmhaCollector.exe + .msi nach agent/dist (doku liefert sie aus)
