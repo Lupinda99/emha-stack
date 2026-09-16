@@ -1,0 +1,824 @@
+const rawInput = document.getElementById("raw-input");
+const structureBtn = document.getElementById("structure-btn");
+const structureStatus = document.getElementById("structure-status");
+const charCount = document.getElementById("char-count");
+const preview = document.getElementById("preview");
+const pTitle = document.getElementById("p-title");
+const pCategory = document.getElementById("p-category");
+const pTags = document.getElementById("p-tags");
+const pContext = document.getElementById("p-context");
+const pSolution = document.getElementById("p-solution");
+const duplicatesBox = document.getElementById("duplicates");
+const duplicatesList = document.getElementById("duplicates-list");
+const saveBtn = document.getElementById("save-btn");
+const cancelBtn = document.getElementById("cancel-btn");
+const searchInput = document.getElementById("search-input");
+const filterCategory = document.getElementById("filter-category");
+const resultsEl = document.getElementById("results");
+const overlay = document.getElementById("detail-overlay");
+const detailContent = document.getElementById("detail-content");
+const detailClose = document.getElementById("detail-close");
+const importFile = document.getElementById("import-file");
+
+const MIN_LEN = 10;
+const MAX_LEN = 10000;
+
+let categories = [];
+let meState = { user: "", isAdmin: false };
+
+async function loadMe() {
+  const res = await fetch("/api/me");
+  const data = await res.json();
+  meState = { user: data.user || "", isAdmin: !!data.isAdmin };
+}
+
+function updateCharCount() {
+  const len = rawInput.value.trim().length;
+  charCount.textContent = `${len} / ${MAX_LEN} Zeichen${len > 0 && len < MIN_LEN ? ` (mind. ${MIN_LEN})` : ""}`;
+}
+rawInput.addEventListener("input", updateCharCount);
+updateCharCount();
+
+async function loadCategories() {
+  const res = await fetch("/api/categories");
+  const data = await res.json();
+  categories = data.categories;
+  for (const el of [pCategory, filterCategory]) {
+    for (const c of categories) {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = c;
+      el.appendChild(opt);
+    }
+  }
+}
+
+structureBtn.addEventListener("click", async () => {
+  const text = rawInput.value.trim();
+  if (text.length < MIN_LEN) {
+    structureStatus.textContent = `Bitte mindestens ${MIN_LEN} Zeichen eingeben.`;
+    return;
+  }
+  if (text.length > MAX_LEN) {
+    structureStatus.textContent = `Bitte auf maximal ${MAX_LEN} Zeichen kürzen.`;
+    return;
+  }
+  structureBtn.disabled = true;
+  structureStatus.textContent = "Strukturiere mit KI...";
+  try {
+    const res = await fetch("/api/structure", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Fehler");
+
+    pTitle.value = data.structured.title || "";
+    pCategory.value = data.structured.category || "Sonstiges";
+    let categoryNote = "";
+    if (!pCategory.value) {
+      // The <select> only has the fixed CATEGORIES list as options — assigning an unrecognised
+      // string leaves nothing selected (value reads back as ""), which would otherwise silently
+      // save as an empty category with no indication anything was off.
+      pCategory.value = "Sonstiges";
+      categoryNote = `Hinweis: KI-Kategorie "${data.structured.category}" ist unbekannt, auf "Sonstiges" gesetzt. `;
+    }
+    pTags.value = (data.structured.tags || []).join(", ");
+    pContext.value = data.structured.context || "";
+    pSolution.value = (data.structured.solution_steps || []).join("\n");
+
+    const dups = [...(data.possible_duplicates || [])];
+    if (data.structured.possible_duplicate_of) {
+      duplicatesBox.dataset.aiNote = data.structured.possible_duplicate_of;
+    } else {
+      delete duplicatesBox.dataset.aiNote;
+    }
+
+    if (dups.length > 0 || duplicatesBox.dataset.aiNote) {
+      duplicatesBox.classList.remove("hidden");
+      duplicatesList.innerHTML = "";
+      if (duplicatesBox.dataset.aiNote) {
+        const li = document.createElement("li");
+        li.textContent = `KI vermutet Überschneidung mit: "${duplicatesBox.dataset.aiNote}"`;
+        duplicatesList.appendChild(li);
+      }
+      for (const d of dups) {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "link-btn";
+        btn.textContent = `${d.title} (${d.category})`;
+        btn.onclick = () => openDetail(d.id);
+        li.appendChild(btn);
+        duplicatesList.appendChild(li);
+      }
+    } else {
+      duplicatesBox.classList.add("hidden");
+    }
+
+    preview.classList.remove("hidden");
+    structureStatus.textContent = categoryNote;
+  } catch (err) {
+    structureStatus.textContent = "Fehler: " + err.message;
+  } finally {
+    structureBtn.disabled = false;
+  }
+});
+
+cancelBtn.addEventListener("click", () => {
+  preview.classList.add("hidden");
+  rawInput.value = "";
+  updateCharCount();
+});
+
+saveBtn.addEventListener("click", async () => {
+  const payload = {
+    title: pTitle.value.trim(),
+    category: pCategory.value,
+    tags: pTags.value.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 5),
+    context: pContext.value.trim(),
+    solution_steps: pSolution.value.split("\n").map((s) => s.trim()).filter(Boolean),
+    raw_input: rawInput.value,
+  };
+  if (!payload.title || payload.solution_steps.length === 0) {
+    alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+    return;
+  }
+  if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
+    return;
+  }
+  const res = await fetch("/api/entries", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (res.ok) {
+    preview.classList.add("hidden");
+    rawInput.value = "";
+    updateCharCount();
+    runSearch();
+  } else {
+    alert("Speichern fehlgeschlagen");
+  }
+});
+
+const ENTRIES_PAGE_SIZE = 50;
+let searchOffset = 0;
+let currentEntries = [];
+
+const resultsHeadingEl = document.getElementById("results-heading");
+
+async function runSearch(reset = true) {
+  if (reset) {
+    searchOffset = 0;
+    currentEntries = [];
+    resultsEl.setAttribute("aria-busy", "true");
+    if (currentEntries.length === 0) resultsEl.innerHTML = '<div class="muted" role="status">Suche läuft...</div>';
+  }
+  const q = searchInput.value.trim();
+  const cat = filterCategory.value;
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (cat) params.set("category", cat);
+  params.set("offset", String(searchOffset));
+  try {
+    const res = await fetch("/api/entries?" + params.toString());
+    if (!res.ok) throw new Error(`Fehler (${res.status})`);
+    const data = await res.json();
+    currentEntries = reset ? data.entries || [] : currentEntries.concat(data.entries || []);
+    renderResults(currentEntries, !!data.hasMore);
+  } catch (err) {
+    resultsEl.innerHTML = `
+      <div class="empty">
+        <p>Suche fehlgeschlagen. Möglicherweise ist die Verbindung unterbrochen.</p>
+        <button type="button" class="btn btn-primary" id="retry-search-btn">Erneut versuchen</button>
+      </div>`;
+    document.getElementById("retry-search-btn").addEventListener("click", () => runSearch(reset));
+  } finally {
+    resultsEl.removeAttribute("aria-busy");
+  }
+}
+
+async function loadMoreResults() {
+  searchOffset += ENTRIES_PAGE_SIZE;
+  await runSearch(false);
+}
+
+// Minimal, safe **bold** renderer: escapes HTML first, then re-introduces <strong> for **..**.
+function renderInline(str) {
+  const escaped = escapeHtml(str ?? "");
+  return escaped
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`(.+?)`/g, "<code>$1</code>");
+}
+
+const PIN_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.25rem"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>';
+const CLIP_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:0.3rem"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
+const THUMBS_UP_ICON =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>';
+const THUMBS_DOWN_ICON =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"></path></svg>';
+
+function renderResults(entries, hasMore) {
+  resultsEl.innerHTML = "";
+  const suffix = hasMore ? "+" : "";
+  resultsHeadingEl.textContent = `Ergebnisse (${entries.length}${suffix})`;
+  if (entries.length === 0) {
+    resultsEl.innerHTML = '<div class="empty">Keine Einträge gefunden.</div>';
+    return;
+  }
+  for (const e of entries) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "result-item";
+    item.onclick = () => openDetail(e.id);
+    const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+    item.innerHTML = `
+      <div class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</div>
+      <div class="meta">${escapeHtml(e.category)} · ${new Date(e.created_at).toLocaleDateString("de-DE")} · ${escapeHtml(e.created_by || "")}</div>
+      <div>${tags}</div>
+    `;
+    resultsEl.appendChild(item);
+  }
+  if (hasMore) {
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "btn btn-ghost load-more-btn";
+    moreBtn.textContent = "Mehr laden";
+    moreBtn.addEventListener("click", loadMoreResults);
+    resultsEl.appendChild(moreBtn);
+  }
+}
+
+// --- Shared dialog focus handling (detail overlay + assistant panel): traps Tab inside the
+// dialog, closes on Escape, and returns focus to whatever opened it. ---
+function getFocusable(container) {
+  return Array.from(
+    container.querySelectorAll(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null);
+}
+function makeDialogKeydownHandler(container, onEscape) {
+  return function (ev) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      onEscape();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const focusable = getFocusable(container);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
+}
+
+let detailKeydownHandler = null;
+let detailPreviouslyFocused = null;
+
+async function openDetail(id) {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch(`/api/entries/${id}`);
+  const e = await res.json();
+  const steps = (e.solution_steps || []).map((s) => `<li>${renderInline(s)}</li>`).join("");
+  const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+  const attachments = (e.attachments || [])
+    .map(
+      (a) => `
+      <div class="attachment-row">
+        <a href="/api/attachments/${a.id}/download" target="_blank">${CLIP_ICON}${escapeHtml(a.original_name)}</a>
+        <button type="button" class="link-btn attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">×</button>
+      </div>`
+    )
+    .join("");
+  const canDelete = meState.isAdmin || (e.created_by && e.created_by === meState.user);
+  detailContent.innerHTML = `
+    <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
+    <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(e.created_by || "")} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
+    <div class="meta verify-row">
+      <span>${e.last_verified_at ? `Zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}` : "Noch nie geprüft"}</span>
+      <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
+    </div>
+    <div>${tags}</div>
+    ${e.context ? `<p><strong>Problem:</strong> ${renderInline(e.context)}</p>` : ""}
+    <p><strong>Lösung:</strong></p>
+    <ol>${steps}</ol>
+    <div class="attachment-list">${attachments}</div>
+    <div class="feedback-row">
+      <span class="muted">War das hilfreich?</span>
+      <button type="button" class="btn-icon feedback-btn" id="feedback-yes" title="Hilfreich" aria-label="Hilfreich">${THUMBS_UP_ICON}</button>
+      <button type="button" class="btn-icon feedback-btn" id="feedback-no" title="Nicht hilfreich" aria-label="Nicht hilfreich">${THUMBS_DOWN_ICON}</button>
+      <span class="muted" id="feedback-counts">${e.feedback ? `${e.feedback.helpful_count} · ${e.feedback.not_helpful_count}` : ""}</span>
+      <span class="muted" id="feedback-thanks" role="status"></span>
+    </div>
+    <label>Datei anhängen</label>
+    <input type="file" id="file-input-${e.id}">
+    <div class="actions">
+      <a class="btn btn-ghost" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
+      <button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
+      <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>
+      <button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>
+      ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
+    </div>
+  `;
+  // Wired here rather than with onclick= attributes: inline handlers count as inline script
+  // under CSP, and keeping them out is what allows script-src to stay strict.
+  document.getElementById("detail-upload-btn").addEventListener("click", () => uploadFile(e.id));
+  document.getElementById("detail-edit-btn").addEventListener("click", () => editEntry(e));
+  document.getElementById("detail-pin-btn").addEventListener("click", () => togglePin(e.id, !e.pinned));
+  document.getElementById("verify-btn").addEventListener("click", async () => {
+    await fetch(`/api/entries/${e.id}/verify`, { method: "PATCH" });
+    openDetail(e.id);
+  });
+  if (canDelete) {
+    document.getElementById("detail-delete-btn").addEventListener("click", () => deleteEntry(e.id));
+  }
+  detailContent.querySelectorAll(".attachment-delete").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Anhang wirklich entfernen?")) return;
+      await fetch(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });
+      openDetail(e.id);
+    });
+  });
+  ["feedback-yes", "feedback-no"].forEach((btnId, i) => {
+    document.getElementById(btnId).addEventListener("click", async () => {
+      await fetch(`/api/entries/${e.id}/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ helpful: i === 0 }),
+      });
+      document.getElementById("feedback-thanks").textContent = "Danke!";
+      document.getElementById("feedback-yes").disabled = true;
+      document.getElementById("feedback-no").disabled = true;
+    });
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+
+// Reuses the detail overlay's own content area rather than a separate modal, matching the
+// gaps/low-feedback panels' pattern -- Abbrechen just re-renders the read-only detail view.
+function editEntry(e) {
+  const catOptions = categories
+    .map((c) => `<option value="${escapeHtml(c)}" ${c === e.category ? "selected" : ""}>${escapeHtml(c)}</option>`)
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Eintrag bearbeiten</h2>
+    <label>Titel</label>
+    <input id="edit-title" type="text" maxlength="70" value="${escapeHtml(e.title)}">
+    <label>Kategorie</label>
+    <select id="edit-category">${catOptions}</select>
+    <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
+    <input id="edit-tags" type="text" value="${escapeHtml((e.tags || []).join(", "))}">
+    <label>Problem <span class="muted">(wie/wann es auftritt)</span></label>
+    <textarea id="edit-context" rows="2">${escapeHtml(e.context || "")}</textarea>
+    <label>Lösung (ein Schritt pro Zeile, **fett**, \`code\`)</label>
+    <textarea id="edit-solution" rows="6">${escapeHtml((e.solution_steps || []).join("\n"))}</textarea>
+    <div class="actions">
+      <button class="btn btn-primary" id="edit-save-btn">Speichern</button>
+      <button class="btn btn-ghost" id="edit-cancel-btn">Abbrechen</button>
+    </div>
+  `;
+  document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
+  document.getElementById("edit-save-btn").addEventListener("click", async () => {
+    const payload = {
+      title: document.getElementById("edit-title").value.trim(),
+      category: document.getElementById("edit-category").value,
+      tags: document.getElementById("edit-tags").value.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 5),
+      context: document.getElementById("edit-context").value.trim(),
+      solution_steps: document
+        .getElementById("edit-solution")
+        .value.split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+    if (!payload.title || payload.solution_steps.length === 0) {
+      alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+      return;
+    }
+    if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
+      return;
+    }
+    const res = await fetch(`/api/entries/${e.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      openDetail(e.id);
+      runSearch();
+    } else {
+      alert("Speichern fehlgeschlagen");
+    }
+  });
+}
+
+function closeDetailOverlay() {
+  overlay.classList.add("hidden");
+  if (detailKeydownHandler) {
+    overlay.removeEventListener("keydown", detailKeydownHandler);
+    detailKeydownHandler = null;
+  }
+  if (detailPreviouslyFocused && detailPreviouslyFocused.focus) detailPreviouslyFocused.focus();
+  detailPreviouslyFocused = null;
+}
+
+window.uploadFile = async (id) => {
+  const input = document.getElementById(`file-input-${id}`);
+  if (!input.files[0]) return;
+  const fd = new FormData();
+  fd.append("file", input.files[0]);
+  const res = await fetch(`/api/entries/${id}/attachments`, { method: "POST", body: fd });
+  if (res.ok) openDetail(id);
+};
+
+window.togglePin = async (id, pinned) => {
+  await fetch(`/api/entries/${id}/pin`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pinned }),
+  });
+  openDetail(id);
+  runSearch();
+};
+
+window.deleteEntry = async (id) => {
+  if (!confirm("Diesen Eintrag wirklich löschen?")) return;
+  const res = await fetch(`/api/entries/${id}`, { method: "DELETE" });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || "Löschen fehlgeschlagen");
+    return;
+  }
+  closeDetailOverlay();
+  runSearch();
+};
+
+detailClose.addEventListener("click", closeDetailOverlay);
+// Close only on a genuine click on the backdrop — mousedown AND the resulting click both landing
+// on the backdrop itself. Checking the click target alone is wrong: selecting text inside the
+// dialog and releasing the mouse outside it also fires a click whose target is the backdrop,
+// which closes the dialog even though the user only meant to select text (same bug fixed in
+// doku.emha.app's dialog — see its openDialog/closeDialog for the identical pattern).
+let overlayMouseDownOnBackdrop = false;
+overlay.addEventListener("mousedown", (ev) => {
+  overlayMouseDownOnBackdrop = ev.target === overlay;
+});
+overlay.addEventListener("click", (ev) => {
+  if (overlayMouseDownOnBackdrop && ev.target === overlay) closeDetailOverlay();
+  overlayMouseDownOnBackdrop = false;
+});
+
+// Reuses the same detail overlay (focus trap, Escape-to-close, etc. already wired for entries) to
+// show the assistant's own unanswered-question log — a direct list of real KB gaps, not a guess.
+async function openGapsPanel() {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch("/api/assistant-log/gaps");
+  const data = await res.json();
+  const rows = (data.items || [])
+    .map(
+      (g) => `
+      <div class="result-row">
+        <span>${escapeHtml(g.question)}${g.times_asked > 1 ? ` <span class="muted">(${g.times_asked}×)</span>` : ""}</span>
+        <span class="muted">${new Date(g.asked_at).toLocaleDateString("de-DE")}</span>
+      </div>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Wissenslücken</h2>
+    <p class="muted">Fragen, auf die der KI-Assistent keine passende Antwort in euren Einträgen gefunden hat — zeigt, was in know noch fehlt.</p>
+    ${rows || `<p class="muted">Keine offenen Lücken — der Assistent fand bisher zu jeder Frage etwas Passendes.</p>`}
+  `;
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+document.getElementById("gaps-btn").addEventListener("click", () => {
+  closeToolsMenu();
+  openGapsPanel();
+});
+
+// Same overlay-reuse pattern as openGapsPanel — a triage queue for entries with at least one 👎,
+// worst ratio first, so feedback collected on the detail view actually gets looked at somewhere.
+async function openLowFeedbackPanel() {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch("/api/entries-low-feedback");
+  const data = await res.json();
+  const rows = (data.items || [])
+    .map(
+      (e) => `
+      <div class="result-row">
+        <button type="button" class="link-btn low-feedback-open" data-id="${e.id}">${escapeHtml(e.title)}</button>
+        <span class="muted">${THUMBS_UP_ICON} ${e.helpful_count} · ${THUMBS_DOWN_ICON} ${e.not_helpful_count}</span>
+      </div>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Kritisches Feedback</h2>
+    <p class="muted">Einträge mit mindestens einer "nicht hilfreich"-Rückmeldung, schlechtestes Verhältnis zuerst.</p>
+    ${rows || `<p class="muted">Kein kritisches Feedback bisher.</p>`}
+  `;
+  detailContent.querySelectorAll(".low-feedback-open").forEach((btn) => {
+    btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+document.getElementById("low-feedback-btn").addEventListener("click", () => {
+  closeToolsMenu();
+  openLowFeedbackPanel();
+});
+
+// --- "Werkzeuge" overflow menu (Export/Import/Wissenslücken/Kritisches Feedback) ---
+// Same open/close-on-outside-click/Escape shape as the header's shared account-menu.js, kept as
+// a small local copy rather than a second shared script since this menu's items are specific to
+// know (a generic version wasn't worth the indirection for one page).
+const toolsBtn = document.getElementById("tools-btn");
+const toolsDropdown = document.getElementById("tools-dropdown");
+function openToolsMenu() {
+  toolsDropdown.classList.remove("hidden");
+  toolsBtn.setAttribute("aria-expanded", "true");
+}
+function closeToolsMenu() {
+  toolsDropdown.classList.add("hidden");
+  toolsBtn.setAttribute("aria-expanded", "false");
+}
+toolsBtn.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  if (toolsDropdown.classList.contains("hidden")) openToolsMenu();
+  else closeToolsMenu();
+});
+document.addEventListener("click", closeToolsMenu);
+document.getElementById("tools-menu").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && !toolsDropdown.classList.contains("hidden")) {
+    ev.preventDefault();
+    closeToolsMenu();
+    toolsBtn.focus();
+  }
+});
+
+document.getElementById("import-trigger").addEventListener("click", () => {
+  closeToolsMenu();
+  importFile.click();
+});
+document.querySelector('#tools-dropdown a[href="/api/export.csv"]').addEventListener("click", closeToolsMenu);
+
+importFile.addEventListener("change", async () => {
+  if (!importFile.files[0]) return;
+  const fd = new FormData();
+  fd.append("file", importFile.files[0]);
+  const res = await fetch("/api/import", { method: "POST", body: fd });
+  const data = await res.json();
+  importFile.value = "";
+  if (!res.ok) {
+    alert("Import fehlgeschlagen: " + (data.error || ""));
+    return;
+  }
+  if (data.candidates) {
+    openImportPreview(data.candidates, data.truncated, data.cached);
+    return;
+  }
+  alert(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+  runSearch();
+});
+
+// AI-parsed candidates from a non-CSV import (Excel/PDF/Text) — nothing here is written yet, this
+// is purely the review step. Reuses the detail overlay like the gaps/low-feedback panels.
+function openImportPreview(candidates, truncated, cached) {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const rows = candidates
+    .map(
+      (c, i) => `
+      <label class="import-preview-row">
+        <input type="checkbox" class="import-preview-check" data-index="${i}" checked>
+        <span>
+          <strong>${escapeHtml(c.title || "(ohne Titel)")}</strong>
+          <span class="muted"> · ${escapeHtml(c.category || "Sonstiges")}</span>
+          ${c.context ? `<div class="muted">${escapeHtml(c.context)}</div>` : ""}
+        </span>
+      </label>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Import-Vorschau</h2>
+    <p class="muted">${candidates.length} Einträge aus der Datei erkannt. Bereits vorhandene Titel werden beim Import übersprungen.
+    ${truncated ? " Die Datei war länger als ausgewertet werden konnte — nur der Anfang wurde berücksichtigt." : ""}
+    ${cached ? " (Ergebnis aus dem Cache — diese Datei wurde schon einmal analysiert, keine erneute KI-Anfrage nötig.)" : ""}</p>
+    <div class="import-preview-list">${rows}</div>
+    <div class="actions">
+      <button class="btn btn-primary" id="import-commit-btn">Ausgewählte importieren</button>
+      <button class="btn btn-ghost" id="import-cancel-btn">Abbrechen</button>
+    </div>
+  `;
+  document.getElementById("import-cancel-btn").addEventListener("click", closeDetailOverlay);
+  document.getElementById("import-commit-btn").addEventListener("click", async (ev) => {
+    const checks = detailContent.querySelectorAll(".import-preview-check:checked");
+    const selected = Array.from(checks).map((c) => candidates[Number(c.dataset.index)]);
+    if (selected.length === 0) {
+      alert("Keine Einträge ausgewählt.");
+      return;
+    }
+    ev.target.disabled = true;
+    const res = await fetch("/api/import/commit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entries: selected }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      alert(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+      closeDetailOverlay();
+      runSearch();
+    } else {
+      alert("Import fehlgeschlagen: " + (data.error || ""));
+      ev.target.disabled = false;
+    }
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+
+let searchTimeout;
+searchInput.addEventListener("input", () => {
+  clearTimeout(searchTimeout);
+  searchTimeout = setTimeout(runSearch, 300);
+  document.getElementById("ai-answer").classList.add("hidden");
+});
+filterCategory.addEventListener("change", runSearch);
+
+// --- AI-powered search: ask the same question the search box has, answered only from stored entries ---
+const aiSearchBtn = document.getElementById("ai-search-btn");
+const aiAnswerBox = document.getElementById("ai-answer");
+
+aiSearchBtn.addEventListener("click", async () => {
+  const question = searchInput.value.trim();
+  if (!question) {
+    searchInput.focus();
+    return;
+  }
+  aiAnswerBox.classList.remove("hidden");
+  aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Durchsuche Einträge...';
+  aiSearchBtn.disabled = true;
+  try {
+    const res = await fetch("/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Fehler: ' + escapeHtml(data.error || "unbekannt");
+      return;
+    }
+    const sourcesHtml =
+      data.sources && data.sources.length > 0
+        ? `<div class="ai-sources">${data.sources
+            .map((s) => `<button type="button" class="link-btn" data-id="${s.id}">${escapeHtml(s.title)}</button>`)
+            .join("")}</div>`
+        : "";
+    aiAnswerBox.innerHTML =
+      '<span class="ai-label">KI-Antwort</span>' + escapeHtml(data.answer).replace(/\n/g, "<br>") + sourcesHtml;
+    aiAnswerBox.querySelectorAll(".ai-sources .link-btn").forEach((btn) => {
+      btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+    });
+  } catch (err) {
+    aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Verbindungsfehler, bitte nochmal versuchen.';
+  } finally {
+    aiSearchBtn.disabled = false;
+  }
+});
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str ?? "";
+  return div.innerHTML;
+}
+
+Promise.all([loadCategories(), loadMe()]).then(() => runSearch());
+
+// --- Assistant chat ---
+const assistantFab = document.getElementById("assistant-fab");
+const assistantPanel = document.getElementById("assistant-panel");
+const assistantClose = document.getElementById("assistant-close");
+const assistantMessages = document.getElementById("assistant-messages");
+const assistantForm = document.getElementById("assistant-form");
+const assistantInput = document.getElementById("assistant-input");
+
+let chatHistory = [];
+
+assistantFab.addEventListener("click", () => {
+  if (assistantPanel.classList.contains("hidden")) openAssistantPanel();
+  else closeAssistantPanel();
+});
+assistantClose.addEventListener("click", closeAssistantPanel);
+
+let assistantKeydownHandler = null;
+let assistantPreviouslyFocused = null;
+
+function openAssistantPanel() {
+  assistantPreviouslyFocused = document.activeElement;
+  assistantPanel.classList.remove("hidden");
+  assistantInput.focus();
+  assistantKeydownHandler = makeDialogKeydownHandler(assistantPanel, closeAssistantPanel);
+  assistantPanel.addEventListener("keydown", assistantKeydownHandler);
+}
+
+function closeAssistantPanel() {
+  assistantPanel.classList.add("hidden");
+  if (assistantKeydownHandler) {
+    assistantPanel.removeEventListener("keydown", assistantKeydownHandler);
+    assistantKeydownHandler = null;
+  }
+  if (assistantPreviouslyFocused && assistantPreviouslyFocused.focus) assistantPreviouslyFocused.focus();
+  assistantPreviouslyFocused = null;
+}
+
+function addAssistantMessage(text, role, sources) {
+  const div = document.createElement("div");
+  div.className = "assistant-msg " + (role === "user" ? "assistant-msg-user" : "assistant-msg-bot");
+  div.innerHTML = escapeHtml(text).replace(/\n/g, "<br>");
+  if (sources && sources.length > 0) {
+    const srcDiv = document.createElement("div");
+    srcDiv.className = "assistant-msg-sources";
+    for (const s of sources) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "link-btn";
+      btn.textContent = s.title;
+      btn.onclick = () => {
+        closeAssistantPanel();
+        openDetail(s.id);
+      };
+      srcDiv.appendChild(btn);
+    }
+    div.appendChild(srcDiv);
+  }
+  assistantMessages.appendChild(div);
+  assistantMessages.scrollTop = assistantMessages.scrollHeight;
+  return div;
+}
+
+assistantForm.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const question = assistantInput.value.trim();
+  if (!question) return;
+  assistantInput.value = "";
+  addAssistantMessage(question, "user");
+  chatHistory.push({ role: "user", content: question });
+
+  const typing = addAssistantMessage("Durchsuche Einträge...", "bot");
+  typing.classList.add("assistant-typing");
+
+  try {
+    const res = await fetch("/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, history: chatHistory.slice(-6) }),
+    });
+    const data = await res.json();
+    typing.remove();
+    if (!res.ok) {
+      addAssistantMessage("Fehler: " + (data.error || "unbekannt"), "bot");
+      return;
+    }
+    addAssistantMessage(data.answer, "bot", data.sources);
+    chatHistory.push({ role: "assistant", content: data.answer });
+  } catch (err) {
+    typing.remove();
+    addAssistantMessage("Verbindungsfehler, bitte nochmal versuchen.", "bot");
+  }
+});

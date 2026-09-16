@@ -1,0 +1,5382 @@
+// Safest failure mode for a permission check: if /api/me fails, stay non-admin and assume the
+// most restrictive doku-readonly/doku-no-secrets state rather than the most permissive one.
+let meState = { isAdmin: false, canWrite: false, canViewSecrets: false };
+async function loadMe() {
+  try {
+    const data = await api("/api/me");
+    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets };
+  } catch {
+    // stays maximally restricted — see comment above
+  }
+}
+
+const view = document.getElementById("view");
+const dialogOverlay = document.getElementById("dialog-overlay");
+const dialogContent = document.getElementById("dialog-content");
+const brandEl = document.querySelector(".app-header .brand");
+
+// Shared loading placeholder for a top-level view — replaces the old bare "Lade..." text, which on
+// a slow connection just reads as an empty page for several seconds with no indication anything is
+// happening. `label` is the sr-only status text; the shimmer bars themselves are decorative.
+function loadingHtml(label) {
+  return `
+    <div class="loading-state" role="status" aria-busy="true">
+      <span class="sr-only">${escapeHtml(label || "Lädt...")}</span>
+      <div class="skeleton-line" style="width:35%"></div>
+      <div class="skeleton-block"></div>
+      <div class="skeleton-line" style="width:55%"></div>
+    </div>`;
+}
+
+// Lighter-weight accessible loading text for small embedded areas (an attachments list inside an
+// already-rendered page, a dialog's body) where a full skeleton block would be disproportionate to
+// the space — still properly announced, just not a structural placeholder.
+function loadingTextHtml(label) {
+  return `<p class="muted" role="status" aria-busy="true">${escapeHtml(label || "Lädt...")}</p>`;
+}
+
+// Every route below is dispatched through this so a failed fetch (offline, 500, timeout — anything
+// api() throws on) lands on a real error state with a retry action instead of leaving the view
+// stuck on its loading skeleton forever with a silent unhandled rejection in the console.
+function dispatchRoute(result) {
+  if (result && typeof result.catch === "function") {
+    result.catch((err) => {
+      console.error("View konnte nicht geladen werden", err);
+      view.innerHTML = `
+        <div class="empty-state">
+          <h2>Diese Ansicht konnte nicht geladen werden</h2>
+          <p>Möglicherweise ist die Verbindung unterbrochen.</p>
+          <button type="button" class="btn btn-primary" id="retry-view-btn">Erneut versuchen</button>
+        </div>`;
+      document.getElementById("retry-view-btn").addEventListener("click", route);
+    });
+  }
+  return result;
+}
+
+const TYPE_LABELS = {
+  switch: "Switch",
+  patchpanel: "Patchfeld",
+  firewall: "Firewall",
+  router: "Router",
+  server: "Server",
+  ups: "USV",
+  other: "Sonstiges",
+};
+// Device types that physically have no network ports — hide the port fields for these.
+const PORTLESS_TYPES = ["ups"];
+// Typical rack-unit height per device type, so picking a type suggests a sensible default
+// instead of always starting at 1 HE.
+const TYPE_DEFAULT_HEIGHT = {
+  switch: 1,
+  patchpanel: 1,
+  firewall: 1,
+  router: 1,
+  server: 2,
+  ups: 2,
+  other: 1,
+};
+const CABLE_TYPES = ["Cat5e", "Cat6", "Cat6a", "Cat7", "Cat8", "Fiber LC/LC", "Fiber SC/SC", "DAC/Direct Attach"];
+const SPEED_OPTIONS = ["100 Mbit/s", "1 Gbit/s", "2.5 Gbit/s", "5 Gbit/s", "10 Gbit/s", "25 Gbit/s", "40 Gbit/s", "100 Gbit/s"];
+const U_PX = 76;
+
+const EYE_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const COPY_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+const CHECK_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+// Same key glyph as pass.emha.app's own dashboard tile — reusing it here (instead of a generic
+// "external link" icon) makes the visual association to that specific tool obvious at a glance.
+const KEY_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg>';
+const FILE_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>';
+
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  // innerHTML round-tripping only escapes &/</> — quotes stay literal in text nodes, which is
+  // fine there but breaks a value="${escapeHtml(x)}" attribute if x contains one. Passwords are
+  // free-text and plausibly contain quotes/apostrophes, so escape those too; &quot;/&#39; decode
+  // back to the literal characters in a text node just as well, so this is safe everywhere.
+  return d.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+
+// --- Password-manager-style masked display for the IT-Dokumentation password fields ---
+// Masking is a display convenience only, not an access boundary — the decrypted value is
+// already present in the page (same "wie bisher" visibility decision as every other field),
+// this just keeps it off the screen by default so it isn't visible over someone's shoulder or
+// in a screen-share. Reveal/copy only ever touch .textContent/.value, never .innerHTML, so
+// nothing a real password contains (quotes, HTML-looking text, anything) can be interpreted
+// as markup.
+// hasValue: whether this field is actually set at all — a masked "••••••••" on an empty field
+// looked exactly like a real, hidden password, which was genuinely confusing ("wenn kein Passwort
+// drin steht soll man das Feld als leer sehen"). Only ever pass false when the caller can actually
+// tell (i.e. it has the decrypted-or-placeholder value to check, same visibility rules as
+// everywhere else — a "doku-no-secrets" user's row still reads "kein Zugriff", not "leer", since
+// they can't tell the difference either way and "leer" would be a real information leak there).
+function sensitiveWrapHtml(fieldName, hasValue) {
+  // A "doku-no-secrets" user never receives the real value at all (the backend sends a fixed
+  // placeholder instead) — showing a reveal/copy button on top of that would just be pointless UI
+  // pretending there's something to unlock, so it renders as a plain locked indicator instead.
+  if (!meState.canViewSecrets) {
+    return `<span class="sensitive-wrap sensitive-locked" data-field="${escapeHtml(fieldName)}" title="Keine Berechtigung, Passwörter einzusehen">
+      🔒 kein Zugriff
+    </span>`;
+  }
+  if (hasValue === false) {
+    return `<span class="sensitive-wrap sensitive-empty" data-field="${escapeHtml(fieldName)}">—</span>`;
+  }
+  return `<span class="sensitive-wrap" data-field="${escapeHtml(fieldName)}">
+    <span class="sensitive-value" data-revealed="false">••••••••</span>
+    <button type="button" class="btn-icon reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon copy-btn" title="Kopieren">${COPY_ICON}</button>
+  </span>`;
+}
+
+// resolveValue(field, wrapEl) => the real plaintext string for that field/row.
+function wireSensitiveDisplays(scopeEl, resolveValue) {
+  scopeEl.querySelectorAll(".sensitive-wrap").forEach((wrap) => {
+    if (wrap.classList.contains("sensitive-locked") || wrap.classList.contains("sensitive-empty")) return; // no reveal/copy buttons to wire up
+    const field = wrap.dataset.field;
+    const valueEl = wrap.querySelector(".sensitive-value");
+    const revealBtn = wrap.querySelector(".reveal-btn");
+    const copyBtn = wrap.querySelector(".copy-btn");
+    revealBtn.addEventListener("click", () => {
+      const revealed = valueEl.dataset.revealed === "true";
+      valueEl.textContent = revealed ? "••••••••" : resolveValue(field, wrap) || "(leer)";
+      valueEl.dataset.revealed = String(!revealed);
+      revealBtn.title = revealed ? "Anzeigen" : "Verbergen";
+      revealBtn.classList.toggle("active", !revealed);
+    });
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(resolveValue(field, wrap) || "");
+        copyBtn.innerHTML = CHECK_ICON;
+        setTimeout(() => (copyBtn.innerHTML = COPY_ICON), 1200);
+      } catch (err) {
+        copyBtn.title = "Kopieren fehlgeschlagen";
+      }
+    });
+  });
+}
+
+// Same random-password algorithm as pass.emha.app's own generator (secureRandomInt via
+// crypto.getRandomValues, rejection-sampled so every character stays unbiased) — reimplemented
+// here rather than imported so the key button can fill the field in place instead of sending the
+// admin to a separate tab to generate one and copy it back (that round trip was the actual
+// complaint: "jetzt kommt man immer in nem neuen Tab auf pass, das ist nicht sehr hilfreich").
+// Runs entirely client-side, nothing generated here is ever sent anywhere until the form is saved.
+const PW_GEN_CHARSETS = {
+  upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  lower: "abcdefghijklmnopqrstuvwxyz",
+  digits: "0123456789",
+  symbols: "!@#$%^&*()-_=+[]{};:,.<>/?",
+};
+function pwGenSecureRandomInt(maxExclusive) {
+  const bits = Math.max(1, Math.ceil(Math.log2(maxExclusive)));
+  const bytesNeeded = Math.ceil(bits / 8);
+  const mask = (1 << bits) - 1;
+  let val;
+  do {
+    const buf = new Uint8Array(bytesNeeded);
+    crypto.getRandomValues(buf);
+    val = 0;
+    for (let i = 0; i < bytesNeeded; i++) val = (val << 8) | buf[i];
+    val = val & mask;
+  } while (val >= maxExclusive);
+  return val;
+}
+function generatePassword(length = 20) {
+  const chars = [...(PW_GEN_CHARSETS.upper + PW_GEN_CHARSETS.lower + PW_GEN_CHARSETS.digits + PW_GEN_CHARSETS.symbols)];
+  let value = "";
+  for (let i = 0; i < length; i++) value += chars[pwGenSecureRandomInt(chars.length)];
+  return value;
+}
+
+// Same idea for an *editable* password field: a real <input type="password"> (masked by the
+// browser itself, so even a screenshot/recording tool can't grab it) with an eye button that
+// flips it to type="text" to check what was typed, and a copy button that never unmasks it.
+function passwordInputHtml(id, name, value) {
+  return `<div class="input-with-actions">
+    <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value="${escapeHtml(
+    value || ""
+  )}">
+    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
+    <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen">${KEY_ICON}</button>
+  </div>`;
+}
+
+function wirePasswordInputs(scopeEl) {
+  scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.target);
+      const showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      btn.title = showing ? "Anzeigen" : "Verbergen";
+      btn.classList.toggle("active", !showing);
+    });
+  });
+  scopeEl.querySelectorAll(".pw-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = document.getElementById(btn.dataset.target);
+      try {
+        await navigator.clipboard.writeText(input.value || "");
+        btn.innerHTML = CHECK_ICON;
+        setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
+      } catch (err) {
+        btn.title = "Kopieren fehlgeschlagen";
+      }
+    });
+  });
+  scopeEl.querySelectorAll(".pw-generate-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.target);
+      input.value = generatePassword();
+      // Reveal it immediately — a freshly generated value is exactly the one moment seeing it
+      // plainly is actually useful, unlike an existing stored password.
+      input.type = "text";
+      const revealBtn = scopeEl.querySelector(`.pw-reveal-btn[data-target="${btn.dataset.target}"]`);
+      if (revealBtn) {
+        revealBtn.title = "Verbergen";
+        revealBtn.classList.add("active");
+      }
+      input.focus();
+    });
+  });
+}
+
+// Keeps the sticky top bar showing where you are, not just "emha / doku", while scrolled deep
+// into a rack — the in-page breadcrumb below the header title isn't visible once you scroll.
+function setHeaderPath(...segments) {
+  brandEl.innerHTML =
+    '<a href="https://emha.app">emha</a><span class="sep">/</span><a href="#/">doku</a>' +
+    segments.map((s) => `<span class="sep">/</span>${escapeHtml(s)}`).join("");
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: opts && opts.body ? { "Content-Type": "application/json" } : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  return data;
+}
+
+// --- Dialog (focus trap + Escape, same pattern as know.emha.app) ---
+let dialogKeydownHandler = null;
+let dialogPreviouslyFocused = null;
+
+function getFocusable(container) {
+  return Array.from(
+    container.querySelectorAll(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null);
+}
+
+function openDialog(html) {
+  dialogContent.innerHTML = html;
+  dialogOverlay.classList.remove("hidden");
+  dialogPreviouslyFocused = document.activeElement;
+  const focusable = getFocusable(dialogContent);
+  (focusable[0] || dialogContent).focus();
+  dialogKeydownHandler = (ev) => {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeDialog();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const f = getFocusable(dialogContent);
+    if (f.length === 0) return;
+    const first = f[0];
+    const last = f[f.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  };
+  dialogOverlay.addEventListener("keydown", dialogKeydownHandler);
+}
+
+function closeDialog() {
+  dialogOverlay.classList.add("hidden");
+  dialogContent.innerHTML = "";
+  if (dialogKeydownHandler) {
+    dialogOverlay.removeEventListener("keydown", dialogKeydownHandler);
+    dialogKeydownHandler = null;
+  }
+  if (dialogPreviouslyFocused && dialogPreviouslyFocused.focus) dialogPreviouslyFocused.focus();
+  dialogPreviouslyFocused = null;
+}
+
+// Close only on a genuine click on the backdrop — i.e. mousedown AND the resulting click both
+// land on the backdrop itself. Checking the click target alone was wrong: selecting text inside
+// a field (e.g. the HE input) and releasing the mouse outside the dialog card also fires a click
+// whose target is the backdrop, which closed the dialog and looked like it "just disappeared".
+let dialogMouseDownOnBackdrop = false;
+dialogOverlay.addEventListener("mousedown", (ev) => {
+  dialogMouseDownOnBackdrop = ev.target === dialogOverlay;
+});
+dialogOverlay.addEventListener("click", (ev) => {
+  if (dialogMouseDownOnBackdrop && ev.target === dialogOverlay) closeDialog();
+  dialogMouseDownOnBackdrop = false;
+});
+
+function typeOptions(selected) {
+  return Object.entries(TYPE_LABELS)
+    .map(([val, label]) => `<option value="${val}" ${val === selected ? "selected" : ""}>${label}</option>`)
+    .join("");
+}
+
+function selectOptions(options, selected) {
+  return (
+    `<option value="">—</option>` +
+    options.map((o) => `<option value="${escapeHtml(o)}" ${o === selected ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")
+  );
+}
+
+// Shows/hides the port-related fields in a device/template form based on the chosen type —
+// device types like a UPS have no network ports at all.
+function togglePortlessFields(typeSelect, portsFieldset) {
+  const hide = PORTLESS_TYPES.includes(typeSelect.value);
+  portsFieldset.hidden = hide;
+}
+
+// A record-list row's "⋯" popover (see renderRecordListSection) is appended to <body>, not to
+// the table, so it survives its own container being torn down on the next render — close it on
+// every navigation, not just on outside-click, or it's left floating over the new page.
+let openRowMoreMenu = null;
+let openRowMoreMenuBtn = null;
+function closeRowMoreMenu() {
+  if (openRowMoreMenu) openRowMoreMenu.remove();
+  openRowMoreMenu = null;
+  openRowMoreMenuBtn = null;
+}
+
+// --- Router ---
+// Read by shared/assistant-widget.js on every message it sends, so the assistant backend can scope
+// its context down to "what the user is currently looking at" instead of always sending every
+// customer's full topology — reset on every navigation, only set where a customer is actually in
+// scope (see route() and renderRackEditor() below).
+window.opsAssistantContext = null;
+
+function route() {
+  closeRowMoreMenu();
+  window.opsAssistantContext = null;
+  const [rawHash, queryString] = window.location.hash.slice(1).split("?");
+  const hash = rawHash || "/";
+  const query = new URLSearchParams(queryString || "");
+  const parts = hash.split("/").filter(Boolean);
+  if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
+    window.opsAssistantContext = { customerId: Number(parts[1]) };
+  }
+  if (parts.length === 0) return dispatchRoute(renderCustomerList());
+  if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
+  if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1]));
+  if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
+  // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
+  // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
+  if (parts[0] === "suche") {
+    window.location.hash = "/kunden";
+    return;
+  }
+  if (parts[0] === "kunden" && parts.length === 1) return dispatchRoute(renderCustomerList());
+  // /kunden/:id is the Kunden-Dashboard (2026-09-15): the overview you want when you open a
+  // customer — wie viele Geräte, welche Standorte, was läuft ab, was hat sich geändert — with the
+  // actual working surfaces one click away. IT-Dokumentation went back to its own /it-doku segment
+  // (it was briefly the bare route earlier the same day); a link that still carries ?tab= or
+  // ?location= is one of those older IT-Doku links, so it lands there rather than on the dashboard.
+  if (parts[0] === "kunden" && parts.length === 2) {
+    if (query.get("tab") || query.get("location")) {
+      window.location.hash = `/kunden/${parts[1]}/it-doku?${queryString}`;
+      return;
+    }
+    return dispatchRoute(renderCustomerDashboard(parts[1]));
+  }
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
+    return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location")));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") return dispatchRoute(renderCustomerDetail(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "verbindungen") return dispatchRoute(renderConnections(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "vlans") return dispatchRoute(renderVlansPage(parts[1]));
+  if (parts[0] === "schrank" && parts.length === 2) {
+    pendingPortId = null;
+    return dispatchRoute(renderRackEditor(parts[1]));
+  }
+  setHeaderPath();
+  view.innerHTML = `
+    <div class="empty-state">
+      <h2>Seite nicht gefunden</h2>
+      <p>Diese Adresse gibt es hier nicht (mehr).</p>
+      <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
+    </div>
+  `;
+}
+window.addEventListener("hashchange", route);
+
+// Closes whichever page's "Werkzeuge" dropdown (see toolsMenuHtml/wireToolsMenu below) is open on
+// an outside click or Escape. Registered once here, looked up live by id each time, rather than
+// inside each render function — every page using toolsMenuHtml recreates the dropdown's DOM from
+// scratch on its own navigation, so attaching this per-render would stack a new document-level
+// listener on every visit instead of just one. Only one page's Werkzeuge menu is ever on screen at
+// a time (each route fully replaces the view), so the shared "tools-dropdown" id is safe to reuse.
+document.addEventListener("click", () => {
+  document.getElementById("tools-dropdown")?.classList.add("hidden");
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  document.getElementById("tools-dropdown")?.classList.add("hidden");
+});
+
+// Reusable overflow menu for a page's rarely-used actions (import/export/history/delete, ...) —
+// keeps the primary view header down to the 2-3 things actually reached for often. Same
+// .account-menu/.account-dropdown/.account-item classes (from the shared header's own Konto-Menü
+// and the Kunden page's original Werkzeuge menu) so every page's overflow menu looks and behaves
+// identically rather than a bespoke dropdown per page. `items`: {label, href} for a real link, or
+// {label, id} for an action wired separately by the caller via document.getElementById(id) — see
+// wireToolsMenu, which auto-preventDefaults and closes the menu for any href="#" item so callers
+// never have to remember to do that themselves. `danger: true` colors an item like a delete action.
+function toolsMenuHtml(items) {
+  return `<div class="account-menu">
+    <button type="button" class="btn btn-ghost" id="tools-btn" aria-haspopup="true" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
+    </button>
+    <div class="account-dropdown hidden" id="tools-dropdown">
+      ${items
+        .map(
+          (it) =>
+            `<a class="account-item" href="${it.href || "#"}"${it.id ? ` id="${it.id}"` : ""}${
+              it.danger ? ' style="color:var(--danger)"' : ""
+            }>${escapeHtml(it.label)}</a>`
+        )
+        .join("")}
+    </div>
+  </div>`;
+}
+function wireToolsMenu() {
+  const btn = document.getElementById("tools-btn");
+  const dd = document.getElementById("tools-dropdown");
+  if (!btn || !dd) return;
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    dd.classList.toggle("hidden");
+    btn.setAttribute("aria-expanded", String(!dd.classList.contains("hidden")));
+  });
+  dd.querySelectorAll(".account-item").forEach((a) => {
+    a.addEventListener("click", (ev) => {
+      if (a.getAttribute("href") === "#") ev.preventDefault();
+      dd.classList.add("hidden");
+    });
+  });
+}
+
+// Same outside-click/Escape-close pattern for the row "⋯" popover — registered once, not inside
+// renderRecordListSection (see closeRowMoreMenu above for why).
+document.addEventListener("click", (ev) => {
+  if (openRowMoreMenu && !openRowMoreMenu.contains(ev.target) && !ev.target.closest(".row-more-btn")) {
+    closeRowMoreMenu();
+  }
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeRowMoreMenu();
+});
+
+// --- Globale Kopfzeilen-Suche: von jeder Seite aus erreichbar, nicht nur von der Kundenliste ---
+// Wired once here (the header markup lives statically in index.html, outside #view, so it never
+// gets re-created on navigation) rather than inside any per-view render function.
+{
+  const headerSearchInput = document.getElementById("header-search-input");
+  const headerSearchResults = document.getElementById("header-search-results");
+  let headerSearchTimeout;
+  headerSearchInput.addEventListener("input", () => {
+    clearTimeout(headerSearchTimeout);
+    const q = headerSearchInput.value.trim();
+    if (q.length < 2) {
+      headerSearchResults.classList.add("hidden");
+      headerSearchResults.innerHTML = "";
+      return;
+    }
+    headerSearchTimeout = setTimeout(() => runHeaderSearch(q), 300);
+  });
+  headerSearchInput.addEventListener("focus", () => {
+    if (headerSearchResults.innerHTML) headerSearchResults.classList.remove("hidden");
+  });
+  document.addEventListener("click", (ev) => {
+    if (!document.getElementById("header-search-wrap").contains(ev.target)) {
+      headerSearchResults.classList.add("hidden");
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") headerSearchResults.classList.add("hidden");
+  });
+
+  async function runHeaderSearch(q) {
+    headerSearchResults.classList.remove("hidden");
+    headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Suche...</p>`;
+    const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    if (headerSearchInput.value.trim() !== q) return; // a newer keystroke already superseded this
+    if (results.length === 0) {
+      headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Keine Treffer.</p>`;
+      return;
+    }
+    headerSearchResults.innerHTML = results
+      .slice(0, 20)
+      .map(
+        (r) => `
+      <a class="hsr-row" href="#${r.link}">
+        <div class="hsr-type">${escapeHtml(r.type)}</div>
+        <div class="hsr-label">${escapeHtml(r.label)}</div>
+        <div class="hsr-meta">${escapeHtml(r.customerName)}</div>
+      </a>`
+      )
+      .join("");
+    headerSearchResults.querySelectorAll(".hsr-row").forEach((a) => {
+      a.addEventListener("click", () => {
+        headerSearchResults.classList.add("hidden");
+        headerSearchInput.value = "";
+      });
+    });
+  }
+}
+
+// --- Kundenliste ---
+async function renderCustomerList() {
+  setHeaderPath();
+  view.innerHTML = loadingHtml("Lädt Kundenliste...");
+  const { customers } = await api("/api/customers");
+  view.innerHTML = `
+    <div class="view-header">
+      <h1>Kunden</h1>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        ${toolsMenuHtml([
+          { label: "Geräte-Vorlagen", href: "#/vorlagen" },
+          { label: "Änderungsverlauf", href: "#/verlauf" },
+          { label: "Ablaufende Lizenzen", href: "#/lizenzen-ablauf" },
+        ])}
+        ${meState.canWrite ? `<button class="btn btn-primary" id="new-customer-btn">+ Neuer Kunde</button>` : ""}
+      </div>
+    </div>
+    <div class="kunden-search-wrap">
+      <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      <input id="kunden-search" class="kunden-search-input" type="text" placeholder="Kunden, Geräte, IPs, Benutzer, Zugangsdaten durchsuchen...">
+    </div>
+    <div id="kunden-search-results" class="hidden"></div>
+    <div class="list" id="customer-list">
+      ${
+        customers.length === 0
+          ? `<div class="empty-state">
+              <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+              <h2>Noch keine Kunden angelegt</h2>
+              <p>Lege den ersten Kunden an, um Schränke und IT-Dokumentation zu erfassen.</p>
+              ${meState.canWrite ? `<button class="btn btn-primary" id="empty-new-customer-btn">+ Neuer Kunde</button>` : ""}
+            </div>`
+          : customers
+              .map(
+                (c) => `
+        <div class="list-row">
+          <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+            <div class="name">${escapeHtml(c.name)}</div>
+            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}</div>
+          </a>
+          <div class="actions">
+            <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
+            <a class="btn btn-ghost" href="#/kunden/${c.id}/schraenke">Schränke</a>
+          </div>
+        </div>
+      `
+              )
+              .join("")
+      }
+    </div>
+  `;
+  document.getElementById("new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
+  document.getElementById("empty-new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
+  wireToolsMenu();
+
+  // Same live-search-as-you-type behaviour that used to live on its own #/suche page — now the
+  // primary way in on the Kunden page itself instead of a small link to a separate view.
+  const searchInput = document.getElementById("kunden-search");
+  const searchResultsEl = document.getElementById("kunden-search-results");
+  const customerListEl = document.getElementById("customer-list");
+  let kundenSearchTimeout;
+  searchInput.addEventListener("input", () => {
+    clearTimeout(kundenSearchTimeout);
+    const q = searchInput.value.trim();
+    if (q.length === 0) {
+      searchResultsEl.classList.add("hidden");
+      searchResultsEl.innerHTML = "";
+      customerListEl.classList.remove("hidden");
+      return;
+    }
+    kundenSearchTimeout = setTimeout(() => runKundenSearch(q), 300);
+  });
+
+  async function runKundenSearch(q) {
+    customerListEl.classList.add("hidden");
+    searchResultsEl.classList.remove("hidden");
+    if (q.length < 2) {
+      searchResultsEl.innerHTML = `<p class="muted">Mindestens 2 Zeichen eingeben.</p>`;
+      return;
+    }
+    searchResultsEl.innerHTML = `<p class="muted">Suche...</p>`;
+    const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    if (searchInput.value.trim() !== q) return; // a newer keystroke already superseded this request
+    if (results.length === 0) {
+      searchResultsEl.innerHTML = `<p class="muted">Keine Treffer.</p>`;
+      return;
+    }
+    searchResultsEl.innerHTML = `<div style="overflow-x:auto"><table class="conn-table">
+      <thead><tr><th>Typ</th><th>Treffer</th><th>Kunde</th><th></th></tr></thead>
+      <tbody>
+        ${results
+          .map(
+            (r) => `
+          <tr>
+            <td>${escapeHtml(r.type)}</td>
+            <td>${escapeHtml(r.label)}</td>
+            <td>${escapeHtml(r.customerName)}</td>
+            <td><a class="btn-icon" href="#${r.link}" title="Öffnen">→</a></td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`;
+  }
+}
+
+function openCustomerDialog(customer, onSaved) {
+  const isEdit = !!customer;
+  openDialog(`
+    <h2>${isEdit ? "Kunde bearbeiten" : "Neuer Kunde"}</h2>
+    <form id="customer-form">
+      <label for="c-name">Name</label>
+      <input id="c-name" name="name" type="text" required autofocus value="${escapeHtml(customer ? customer.name : "")}">
+      <label for="c-notes">Notizen <span class="muted">(optional)</span></label>
+      <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer ? customer.notes : "")}</textarea>
+      <div id="c-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="c-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("c-cancel").addEventListener("click", closeDialog);
+  document.getElementById("customer-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const payload = { name: fd.get("name"), notes: fd.get("notes") };
+    try {
+      if (isEdit) {
+        await api(`/api/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+        closeDialog();
+        // Redraw whichever page opened this dialog (see openLocationDialog's onSaved for the same
+        // reasoning) — editing the customer from the Dashboard must not drop you on the rack list.
+        if (onSaved) onSaved();
+        else renderCustomerDetail(customer.id);
+      } else {
+        const { customer: created } = await api("/api/customers", { method: "POST", body: JSON.stringify(payload) });
+        closeDialog();
+        openNewCustomerSetupWizard(created.id, created.name);
+      }
+    } catch (err) {
+      document.getElementById("c-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Einrichtungsassistent für neue Kunden: Schränke kurz anlegen, dann direkt in die
+// Geräte-Doku (Geräte-Import) einsteigen können, statt auf einer leeren Kunden-Seite zu landen. ---
+function openNewCustomerSetupWizard(customerId, customerName) {
+  openDialog(`
+    <h2>${escapeHtml(customerName)} — Einrichtung</h2>
+    <p class="muted">Kurz die Schränke anlegen (Name + HE-Höhe), dann optional direkt mit der Geräte-Dokumentation loslegen. Beides lässt sich jederzeit überspringen und später nachholen.</p>
+    <h3 style="font-size:0.95rem; margin:1rem 0 0.5rem;">Schränke</h3>
+    <div id="setup-racks-rows"></div>
+    <button type="button" class="btn btn-ghost" id="setup-add-rack" style="margin-top:0.3rem;">+ Schrank</button>
+    <div class="field-error" id="setup-error"></div>
+    <div class="actions" style="margin-top:1.2rem;">
+      <button type="button" class="btn btn-ghost" id="setup-skip">Überspringen</button>
+      <button type="button" class="btn btn-primary" id="setup-continue">Weiter</button>
+    </div>
+  `);
+
+  const rowsEl = document.getElementById("setup-racks-rows");
+  function addRackRow() {
+    const row = document.createElement("div");
+    row.className = "setup-rack-row";
+    row.style.cssText = "display:flex; gap:8px; margin-bottom:6px;";
+    row.innerHTML = `
+      <input type="text" class="setup-rack-name" placeholder="Name (z.B. Serverraum)" style="flex:2;">
+      <input type="number" class="setup-rack-he" placeholder="HE" min="1" value="12" style="flex:0 0 80px;">
+      <button type="button" class="btn-icon setup-rack-remove" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+    `;
+    rowsEl.appendChild(row);
+    row.querySelector(".setup-rack-remove").addEventListener("click", () => row.remove());
+  }
+  addRackRow();
+  document.getElementById("setup-add-rack").addEventListener("click", addRackRow);
+
+  document.getElementById("setup-skip").addEventListener("click", () => {
+    closeDialog();
+    window.location.hash = `#/kunden/${customerId}`;
+  });
+
+  document.getElementById("setup-continue").addEventListener("click", async () => {
+    const racksToCreate = [...rowsEl.querySelectorAll(".setup-rack-row")]
+      .map((row) => ({
+        name: row.querySelector(".setup-rack-name").value.trim(),
+        height_u: Number(row.querySelector(".setup-rack-he").value),
+      }))
+      .filter((r) => r.name && r.height_u > 0);
+    document.getElementById("setup-error").textContent = "";
+    try {
+      for (const r of racksToCreate) {
+        await api(`/api/customers/${customerId}/racks`, { method: "POST", body: JSON.stringify(r) });
+      }
+      closeDialog();
+      openSetupDokuStep(customerId, customerName);
+    } catch (err) {
+      document.getElementById("setup-error").textContent = err.message;
+    }
+  });
+}
+
+// Consumed once by renderRecordListSection right after the Geräte-Tab actually renders — set here
+// rather than calling renderCombinedImportStep1 directly, since getting there goes through the
+// async hash router (fetches customer + tab data first). Carries the Standort the import was
+// started from (Kunden-Dashboard → Standort-Zeile), so the devices land at the right site instead
+// of "ohne Standort"; null means "der Kunde allgemein".
+let pendingCombinedImport = null;
+
+// Der erklärende Einstieg in den Geräte-Import: was man hochladen kann und was daraus wird.
+// Lief früher ausschließlich einmalig im Anlege-Assistenten eines neuen Kunden und war danach nie
+// wieder erreichbar ("das Import-Fenster kommt immer nur am Anfang") — jetzt hängt er zusätzlich am
+// Kunden-Dashboard und an jeder Standort-Zeile.
+// `options.locationId`  — Standort, in den importiert wird (Standort-Zeile im Dashboard)
+// `options.onSkip`      — was "Später" tut; ohne Angabe schließt der Dialog einfach.
+function openImportStartDialog(customerId, customerName, options) {
+  const opts = options || {};
+  openDialog(`
+    <h2>${escapeHtml(customerName)} — Geräte-Dokumentation</h2>
+    ${opts.locationName ? `<p class="muted" style="margin-top:0;">Standort: <strong>${escapeHtml(opts.locationName)}</strong></p>` : ""}
+    <p class="muted">
+      Windows-Server-Export-Skript auf dem Server laufen lassen, optional einen Netzwerk-Scan
+      (Advanced IP Scanner) oder RMM-Export dazu vorbereiten, dann alles zusammen hochladen —
+      Server, Netzwerk-Daten, Benutzer und Geräte werden zusammengeführt, mit dem vorhandenen
+      Bestand abgeglichen und erst nach deiner Bestätigung gespeichert.
+    </p>
+    <p class="muted">
+      Das Skript liest auch DHCP-Reservierungen, DNS-Einträge, virtuelle Maschinen und
+      Netzwerkdrucker aus — also die Geräte, die in keiner Domäne stehen.
+    </p>
+    <div class="actions" style="margin-top:1rem; justify-content:flex-end;">
+      <button type="button" class="btn btn-ghost" id="setup-doku-skip">${opts.onSkip ? "Später" : "Abbrechen"}</button>
+      <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte-Import starten</button>
+    </div>
+  `);
+  document.getElementById("setup-doku-skip").addEventListener("click", () => {
+    closeDialog();
+    if (opts.onSkip) opts.onSkip();
+  });
+  document.getElementById("setup-doku-go").addEventListener("click", () => {
+    closeDialog();
+    pendingCombinedImport = { locationId: opts.locationId || null };
+    window.location.hash = `#/kunden/${customerId}/it-doku?tab=general-devices`;
+  });
+}
+
+function openSetupDokuStep(customerId, customerName) {
+  openImportStartDialog(customerId, customerName, {
+    // Back to Schränke, not IT-Dokumentation — the racks just created in the previous step are what's
+    // worth seeing right after this dialog, not an empty Netzwerk-Übersicht.
+    onSkip: () => {
+      window.location.hash = `#/kunden/${customerId}/schraenke`;
+    },
+  });
+}
+
+// --- Kunden-Dashboard (Landing-Page eines Kunden) ---
+// The first screen when you open a customer. Its job is orientation, not data entry: how big is
+// this customer, where are they, what needs attention, what changed — with one click to whichever
+// working surface answers the next question. Every number here is a link to where that data lives;
+// a figure you can't act on has no business on a landing page.
+
+// Shared by the dashboard and the Schränke page's Werkzeuge menu — both offer "Alles exportieren",
+// and the re-entrancy/blob-download handling is identical (see the comment at the Schränke call site
+// for why it's a plain flag rather than a disabled-button state).
+function wireExportAllButton(btnId, customerId, customerName) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  let running = false;
+  btn.addEventListener("click", async () => {
+    if (running) return;
+    running = true;
+    try {
+      const res = await fetch(`/api/customers/${customerId}/export-all`);
+      if (!res.ok) throw new Error(`Export fehlgeschlagen (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${customerName} - Export.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      running = false;
+    }
+  });
+}
+
+function kpiTileHtml({ label, value, sub, subClass, href }) {
+  return `<a class="kpi-tile" href="${href}">
+    <span class="kpi-label">${escapeHtml(label)}</span>
+    <span class="kpi-value">${value}</span>
+    <span class="kpi-sub ${subClass || ""}">${sub || ""}</span>
+  </a>`;
+}
+
+async function renderCustomerDashboard(customerId) {
+  view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
+  const { customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags } = await api(
+    `/api/customers/${customerId}/dashboard`
+  );
+  setHeaderPath(customer.name);
+  const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
+  // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
+  // a long tail of one-device types — the point of this block is "woraus besteht dieser Kunde", and
+  // 20 near-empty bars answer that worse than 7 real ones do.
+  const topTypes = deviceTypes.slice(0, 7);
+  const restCount = deviceTypes.slice(7).reduce((sum, t) => sum + t.n, 0);
+  const typeRows = restCount > 0 ? [...topTypes, { typ: "Weitere", n: restCount, rest: true }] : topTypes;
+  const maxTypeCount = Math.max(1, ...typeRows.map((t) => t.n));
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a></div>
+        <h1>${escapeHtml(customer.name)}</h1>
+        ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
+        ${toolsMenuHtml([
+          { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
+          { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
+          { label: "Daten importieren", id: "dash-import-btn" },
+          { label: "Alles exportieren", id: "dash-export-all-btn" },
+          ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "dash-new-location-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
+          ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
+        ])}
+        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
+      </div>
+    </div>
+
+    <div class="kpi-row">
+      ${kpiTileHtml({
+        label: "Geräte",
+        value: counts.devices,
+        href: `#/kunden/${customerId}/it-doku?tab=general-devices`,
+        sub:
+          counts.devices_without_location > 0
+            ? `${counts.devices_without_location} ohne Standort`
+            : `${counts.rack_devices} davon im Schrank`,
+      })}
+      ${kpiTileHtml({
+        label: "Benutzer",
+        value: counts.users,
+        href: `#/kunden/${customerId}/it-doku?tab=users`,
+        sub: counts.users > 0 ? `${counts.linked_users} mit Gerät verknüpft` : "",
+      })}
+      ${kpiTileHtml({
+        label: "Lizenzen",
+        value: counts.licenses,
+        href: `#/kunden/${customerId}/it-doku?tab=licenses`,
+        sub: expiringSoon > 0 ? `${expiringSoon} laufen bald ab` : counts.licenses > 0 ? "keine laufen bald ab" : "",
+        subClass: expiringSoon > 0 ? "status-warn" : "",
+      })}
+      ${kpiTileHtml({
+        label: "Schränke",
+        value: counts.racks,
+        href: `#/kunden/${customerId}/schraenke`,
+        sub: `${counts.rack_devices} eingebaute Geräte`,
+      })}
+    </div>
+
+    <div class="dash-grid">
+      <section class="dash-card dash-locations">
+        <header class="dash-card-head">
+          <h2>Standorte</h2>
+          <div style="display:flex; gap:6px;">
+            ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-import-btn-2">Daten importieren</button>` : ""}
+            ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-add-location">+ Standort</button>` : ""}
+          </div>
+        </header>
+        ${
+          locations.length === 0
+            ? `<p class="muted">Noch kein Standort angelegt.</p>`
+            : `<ul class="loc-list">
+            ${locations
+              .map(
+                (l) => `
+              <li class="loc-item">
+                <div class="loc-main">
+                  <div class="loc-head">
+                    <a class="loc-name" href="#/kunden/${customerId}/it-doku?location=${l.id}">${escapeHtml(l.name)}</a>
+                    ${
+                      meState.canWrite
+                        ? `<button type="button" class="btn btn-ghost btn-sm loc-import-btn" data-id="${l.id}" data-name="${escapeHtml(
+                            l.name
+                          )}">Importieren</button>`
+                        : ""
+                    }
+                  </div>
+                  ${l.notes ? `<div class="muted loc-notes">${escapeHtml(l.notes)}</div>` : ""}
+                  <div class="loc-stats">
+                    <span>${l.device_count} Geräte</span>
+                    <span>${l.rack_count} ${l.rack_count === 1 ? "Schrank" : "Schränke"}</span>
+                    <span>${l.rack_device_count} im Schrank</span>
+                    <span>${l.wlan_count} ${l.wlan_count === 1 ? "WLAN" : "WLANs"}</span>
+                    ${l.overview_filled ? "" : `<span class="status-warn">Netzwerk-Übersicht leer</span>`}
+                  </div>
+                </div>
+              </li>`
+              )
+              .join("")}
+            ${
+              counts.devices_without_location > 0
+                ? `<li class="loc-item loc-item-unassigned">
+                     <div class="loc-main">
+                       <a class="loc-name" href="#/kunden/${customerId}/it-doku?tab=general-devices">Ohne Standort</a>
+                       <div class="loc-stats"><span>${counts.devices_without_location} Geräte noch keinem Standort zugeordnet</span></div>
+                     </div>
+                   </li>`
+                : ""
+            }
+          </ul>`
+        }
+      </section>
+
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>Geräte nach Typ</h2></header>
+        ${
+          typeRows.length === 0
+            ? `<p class="muted">Noch keine Geräte dokumentiert.</p>`
+            : `<div class="bar-list">
+          ${typeRows
+            .map(
+              (t) => `
+            <div class="bar-row">
+              <span class="bar-label">${
+                t.rest ? "" : `<span class="type-dot" style="background:var(${deviceTypeColorVar(t.typ)})"></span>`
+              }${escapeHtml(t.typ)}</span>
+              <span class="bar-track"><span class="bar-fill" style="width:${Math.round((t.n / maxTypeCount) * 100)}%"></span></span>
+              <span class="bar-value">${t.n}</span>
+            </div>`
+            )
+            .join("")}
+        </div>`
+        }
+        ${
+          topTags.length === 0
+            ? ""
+            : `<div class="dash-subsection">
+                 <h3>Tags</h3>
+                 <div class="tag-badges">${topTags
+                   .map((t) => `<span class="tag-badge">${escapeHtml(t.name)}<span class="chip-count">${t.n}</span></span>`)
+                   .join("")}</div>
+               </div>`
+        }
+      </section>
+
+      <section class="dash-card">
+        <header class="dash-card-head">
+          <h2>Ablaufende Lizenzen</h2>
+          <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=licenses">Alle</a>
+        </header>
+        ${
+          expiringLicenses.length === 0
+            ? `<p class="muted">In den nächsten 90 Tagen läuft nichts ab.</p>`
+            : `<ul class="dash-list">
+          ${expiringLicenses
+            .map(
+              (l) => `
+            <li>
+              <span class="dash-list-main">${escapeHtml(l.produkt || "Lizenz")}${
+                l.installiert_auf ? ` <span class="muted">· ${escapeHtml(l.installiert_auf)}</span>` : ""
+              }</span>
+              <span class="dash-list-meta ${l.days_left <= 14 ? "status-fail" : l.days_left <= 30 ? "status-warn" : ""}">
+                ${l.days_left < 0 ? `seit ${Math.abs(l.days_left)} Tagen abgelaufen` : l.days_left === 0 ? "läuft heute ab" : `in ${l.days_left} Tagen`}
+              </span>
+            </li>`
+            )
+            .join("")}
+        </ul>`
+        }
+      </section>
+
+      <section class="dash-card">
+        <header class="dash-card-head">
+          <h2>Letzte Änderungen</h2>
+          <a class="btn btn-ghost btn-sm" href="#/verlauf/${customerId}">Verlauf</a>
+        </header>
+        ${
+          recent.length === 0
+            ? `<p class="muted">Noch nichts protokolliert.</p>`
+            : `<ul class="dash-list">
+          ${recent
+            .map(
+              (e) => `
+            <li>
+              <span class="dash-list-main">${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(
+                e.entity_name
+              )}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}</span>
+              <span class="dash-list-meta muted">${new Date(e.created_at).toLocaleString("de-DE")} · ${escapeHtml(e.actor)}</span>
+            </li>`
+            )
+            .join("")}
+        </ul>`
+        }
+      </section>
+    </div>
+  `;
+
+  wireToolsMenu();
+  wireExportAllButton("dash-export-all-btn", customerId, customer.name);
+  const redrawDashboard = () => renderCustomerDashboard(customerId);
+  document.getElementById("dash-new-location-btn")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
+  document.getElementById("dash-add-location")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
+  // Der Import-Einstieg: einmal kundenweit (Werkzeuge-Menü und Kopfzeile der Standorte-Karte) und
+  // einmal pro Standort — der Standort wird dann im Import vorausgewählt, damit die importierten
+  // Geräte gleich dort landen statt ohne Zuordnung.
+  const openImport = (locationId, locationName) =>
+    openImportStartDialog(customerId, customer.name, { locationId, locationName });
+  document.getElementById("dash-import-btn")?.addEventListener("click", () => openImport(null, ""));
+  document.getElementById("dash-import-btn-2")?.addEventListener("click", () => openImport(null, ""));
+  view.querySelectorAll(".loc-import-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openImport(btn.dataset.id, btn.dataset.name));
+  });
+  document.getElementById("dash-edit-customer-btn")?.addEventListener("click", () => openCustomerDialog(customer, redrawDashboard));
+  document.getElementById("dash-delete-customer-btn")?.addEventListener("click", async () => {
+    if (
+      !confirm(
+        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugangsdaten, Provider, Lizenzen und die Netzwerk-Übersicht dieses Kunden.`
+      )
+    )
+      return;
+    try {
+      await api(`/api/customers/${customerId}`, { method: "DELETE" });
+      window.location.hash = "#/kunden";
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+// --- Kunde-Detail ---
+async function renderCustomerDetail(id) {
+  view.innerHTML = loadingHtml("Lädt Kundendetails...");
+  const { customer, racks, locations } = await api(`/api/customers/${id}`);
+  setHeaderPath(customer.name, "Schränke");
+  const racksByLocation = new Map(locations.map((l) => [l.id, []]));
+  const unassigned = [];
+  racks.forEach((r) => {
+    if (r.location_id && racksByLocation.has(r.location_id)) racksByLocation.get(r.location_id).push(r);
+    else unassigned.push(r);
+  });
+  function rackGrid(list) {
+    if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;
+    return `<div class="rack-grid">
+      ${list
+        .map(
+          (r) => `
+        <a class="rack-card" href="#/schrank/${r.id}">
+          <div class="name">${escapeHtml(r.name)}</div>
+          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte</div>
+        </a>
+      `
+        )
+        .join("")}
+    </div>`;
+  }
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${id}">${escapeHtml(customer.name)}</a></div>
+        <h1>Schränke</h1>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${id}/it-doku">IT-Dokumentation</a>
+        <a class="btn btn-ghost" href="#/kunden/${id}/verbindungen">Verbindungen</a>
+        ${toolsMenuHtml([
+          { label: "VLANs", href: `#/kunden/${id}/vlans` },
+          { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
+          { label: "Alles exportieren", id: "export-all-btn" },
+          ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "new-location-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "edit-customer-btn" }] : []),
+          ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "delete-customer-btn", danger: true }] : []),
+        ])}
+        ${meState.canWrite ? `<button class="btn btn-primary" id="new-rack-btn">+ Neuer Schrank</button>` : ""}
+      </div>
+    </div>
+    ${customer.notes ? `<p class="muted">${escapeHtml(customer.notes)}</p>` : ""}
+    <div id="locations-list">
+      ${
+        locations.length === 0 && unassigned.length === 0
+          ? `<p class="muted">Noch keine Schränke angelegt.</p>`
+          : locations
+              .map(
+                (l) => `
+        <div class="location-group" data-location-id="${l.id}">
+          <div class="location-group-header">
+            <h2>${escapeHtml(l.name)}</h2>
+            ${l.notes ? `<p class="muted location-notes">${escapeHtml(l.notes)}</p>` : ""}
+            ${
+              meState.canWrite
+                ? `<div class="location-actions">
+                    <a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>
+                    <button class="btn btn-ghost btn-sm edit-location-btn" data-id="${l.id}">Bearbeiten</button>
+                    <button class="btn btn-ghost btn-sm delete-location-btn" data-id="${l.id}" style="color:var(--danger)">Löschen</button>
+                  </div>`
+                : `<a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>`
+            }
+          </div>
+          ${rackGrid(racksByLocation.get(l.id) || [])}
+        </div>
+      `
+              )
+              .join("") +
+            (unassigned.length > 0
+              ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${rackGrid(unassigned)}</div>`
+              : "")
+      }
+    </div>
+  `;
+  document.getElementById("new-location-btn")?.addEventListener("click", () => openLocationDialog(id));
+  document.querySelectorAll(".edit-location-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
+      openLocationDialog(id, loc);
+    });
+  });
+  document.querySelectorAll(".delete-location-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
+      if (
+        !confirm(
+          `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
+        )
+      )
+        return;
+      await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      renderCustomerDetail(id);
+    });
+  });
+  // Same "Alles exportieren" the Kunden-Dashboard offers — one implementation, see
+  // wireExportAllButton (a plain re-entrancy flag rather than a disabled/loading-text button state:
+  // this link lives inside the Werkzeuge dropdown, which closes the instant it's clicked, so no
+  // visible loading state would be seen anyway — the browser's own download indicator is the feedback).
+  wireExportAllButton("export-all-btn", id, customer.name);
+  wireToolsMenu();
+  document.getElementById("edit-customer-btn")?.addEventListener("click", () => openCustomerDialog(customer));
+  document.getElementById("delete-customer-btn")?.addEventListener("click", async () => {
+    if (
+      !confirm(
+        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugangsdaten, Provider, Lizenzen und die Netzwerk-Übersicht dieses Kunden.`
+      )
+    )
+      return;
+    try {
+      await api(`/api/customers/${id}`, { method: "DELETE" });
+      window.location.hash = "#/kunden";
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+  document.getElementById("new-rack-btn")?.addEventListener("click", () => {
+    // Only asks for a Standort when there's a real choice to make — one location (the common
+    // case, including every freshly-migrated customer's auto-created "Hauptstandort") is picked
+    // silently server-side, zero locations get one auto-created too (see resolveLocationId).
+    openDialog(`
+      <h2>Neuer Schrank</h2>
+      <form id="rack-form">
+        <label for="r-name">Name / Standort im Schrank</label>
+        <input id="r-name" name="name" type="text" required autofocus placeholder="z.B. Serverraum EG">
+        ${
+          locations.length > 1
+            ? `<label for="r-location">Standort</label>
+               <select id="r-location" name="location_id">
+                 ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+               </select>`
+            : ""
+        }
+        <label for="r-height">Höhe (HE)</label>
+        <input id="r-height" name="height_u" type="number" min="1" max="60" value="42" required>
+        <div id="r-error" class="field-error"></div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="r-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">Anlegen</button>
+        </div>
+      </form>
+    `);
+    document.getElementById("r-cancel").addEventListener("click", closeDialog);
+    document.getElementById("rack-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      try {
+        const { rack } = await api(`/api/customers/${id}/racks`, {
+          method: "POST",
+          body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), location_id: fd.get("location_id") }),
+        });
+        closeDialog();
+        // Fresh rack has nothing in it yet — go straight to adding the first device instead of
+        // making the user find the button on an empty page.
+        autoOpenAddDeviceForRack = rack.id;
+        window.location.hash = `#/schrank/${rack.id}`;
+      } catch (err) {
+        document.getElementById("r-error").textContent = err.message;
+      }
+    });
+  });
+}
+
+// --- Schrank-Editor (rack elevation view) ---
+let pendingPortId = null;
+let autoOpenAddDeviceForRack = null;
+let draggedDeviceId = null;
+let dragGrabOffsetPx = 0;
+// Per-viewer display preference (not shared data), same reasoning as the theme toggle — fine to
+// keep in localStorage rather than the database.
+let vlanColorMode = localStorage.getItem("doku_vlan_mode") === "1";
+
+// Deterministic so the same VLAN always gets the same color across renders/devices, without
+// needing to store a color anywhere.
+function vlanColor(vlan) {
+  const hue = (Number(vlan) * 47) % 360;
+  return `hsl(${hue} 62% 37%)`;
+}
+
+function usedVlans(connections) {
+  const set = new Set();
+  connections.forEach((c) => {
+    if (c.vlan) set.add(Number(c.vlan));
+    if (c.trunk && c.tagged_vlans) {
+      c.tagged_vlans
+        .split(",")
+        .filter(Boolean)
+        .forEach((v) => set.add(Number(v)));
+    }
+  });
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+function freePortsByDevice(devices, connections) {
+  return devices
+    .map((d) => {
+      const free = d.ports.filter((p) => !connections.some((c) => c.port_a_id === p.id || c.port_b_id === p.id));
+      return { device: d, free };
+    })
+    .filter((entry) => entry.device.ports.length > 0);
+}
+
+function openFreePortDialog(devices, connections) {
+  const entries = freePortsByDevice(devices, connections);
+  openDialog(`
+    <h2>Freie Ports</h2>
+    <div class="list">
+      ${entries
+        .map((entry) => {
+          const rj45 = entry.free.filter((p) => p.kind !== "sfp").map((p) => p.port_number);
+          const sfp = entry.free.filter((p) => p.kind === "sfp");
+          const parts = [];
+          if (rj45.length) parts.push(`${rj45.length} frei: ${rj45.join(", ")}`);
+          else parts.push("keine RJ45 frei");
+          if (sfp.length) parts.push(`${sfp.length} SFP frei`);
+          return `<div class="list-row">
+            <div>
+              <div class="name">${escapeHtml(entry.device.name)}</div>
+              <div class="meta">${parts.join(" · ")}</div>
+            </div>
+          </div>`;
+        })
+        .join("") || `<p class="muted">Keine Geräte mit Ports in diesem Schrank.</p>`}
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="fp-close">Schließen</button></div>
+  `);
+  document.getElementById("fp-close").addEventListener("click", closeDialog);
+}
+
+function openQrDialog(rack) {
+  openDialog(`
+    <h2>QR-Code · ${escapeHtml(rack.name)}</h2>
+    <p class="muted">Zum Ausdrucken und am Schrank anbringen — führt direkt zu dieser Ansicht.</p>
+    <div style="display:flex; justify-content:center; padding:var(--space-4) 0;">
+      <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code für ${escapeHtml(rack.name)}" width="176" height="176">
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="qr-close">Schließen</button></div>
+  `);
+  document.getElementById("qr-close").addEventListener("click", closeDialog);
+}
+
+async function openRackPhotosDialog(rack) {
+  openDialog(`
+    <h2>Fotos &amp; Dateien · ${escapeHtml(rack.name)}</h2>
+    <p class="muted">Für Übersichtsfotos des ganzen Schranks — für einzelne Geräte "Gerät bearbeiten" verwenden.</p>
+    <div id="rack-attachments">${loadingTextHtml("Lädt Anhänge...")}</div>
+    <label class="btn btn-ghost import-label" style="margin-top:8px;">
+      Datei hinzufügen
+      <input type="file" id="rack-attachment-file" accept="image/*,.pdf">
+    </label>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="rack-photos-close">Schließen</button></div>
+  `);
+  document.getElementById("rack-photos-close").addEventListener("click", closeDialog);
+  await loadAttachments("racks", rack.id, "rack-attachments");
+  document.getElementById("rack-attachment-file").addEventListener("change", async (ev) => {
+    await uploadAttachment("racks", rack.id, ev.target.files[0], "rack-attachments");
+    ev.target.value = "";
+  });
+}
+
+// `onSaved` lets the caller decide what to redraw — the Schränke page redraws itself, the
+// Kunden-Dashboard redraws itself; without it, saving a Standort from the dashboard would silently
+// swap the page underneath you for the rack list.
+function openLocationDialog(customerId, loc, onSaved) {
+  const isEdit = !!loc;
+  openDialog(`
+    <h2>${isEdit ? "Standort bearbeiten" : "Neuer Standort"}</h2>
+    <form id="location-form">
+      <label for="loc-name">Name</label>
+      <input id="loc-name" name="name" type="text" required autofocus placeholder="z.B. Hauptstandort, Filiale Nord" value="${escapeHtml(
+        loc?.name || ""
+      )}">
+      <label for="loc-notes">Notizen</label>
+      <textarea id="loc-notes" name="notes" rows="2">${escapeHtml(loc?.notes || "")}</textarea>
+      <div id="loc-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="loc-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("loc-cancel").addEventListener("click", closeDialog);
+  document.getElementById("location-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      const body = JSON.stringify({ name: fd.get("name"), notes: fd.get("notes") });
+      if (isEdit) await api(`/api/locations/${loc.id}`, { method: "PATCH", body });
+      else await api(`/api/customers/${customerId}/locations`, { method: "POST", body });
+      closeDialog();
+      if (onSaved) onSaved();
+      else renderCustomerDetail(customerId);
+    } catch (err) {
+      document.getElementById("loc-error").textContent = err.message;
+    }
+  });
+}
+
+function openEditRackDialog(rack) {
+  openDialog(`
+    <h2>Schrank bearbeiten</h2>
+    <form id="rack-edit-form">
+      <label for="re-name">Name / Standort</label>
+      <input id="re-name" name="name" type="text" required autofocus value="${escapeHtml(rack.name)}">
+      <label for="re-height">Höhe (HE)</label>
+      <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
+      <div id="re-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="re-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("re-cancel").addEventListener("click", closeDialog);
+  document.getElementById("rack-edit-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      await api(`/api/racks/${rack.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u") }),
+      });
+      closeDialog();
+      renderRackEditor(rack.id);
+    } catch (err) {
+      document.getElementById("re-error").textContent = err.message;
+    }
+  });
+}
+
+async function renderRackEditor(rackId) {
+  view.innerHTML = loadingHtml("Lädt Schrank...");
+  const [{ rack, devices, connections }, { templates }] = await Promise.all([
+    api(`/api/racks/${rackId}`),
+    api("/api/device-templates"),
+  ]);
+  rackVlansCache = (await api(`/api/customers/${rack.customer_id}/vlans`)).items;
+  window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
+  renderRackView(rack, devices, connections, templates);
+  if (autoOpenAddDeviceForRack === rack.id) {
+    autoOpenAddDeviceForRack = null;
+    openAddDeviceDialog(rack, devices, templates);
+  }
+}
+
+function connectionForPort(connections, portId) {
+  return connections.find((c) => c.port_a_id === portId || c.port_b_id === portId) || null;
+}
+
+function findPort(devices, portId) {
+  for (const d of devices) {
+    const p = d.ports.find((p) => p.id === portId);
+    if (p) return { port: p, device: d };
+  }
+  return null;
+}
+
+// "Welches Patchfeld hängt an welchem Switch" — an aggregated overview, independent of the
+// port-level detail in the elevation itself.
+function devicePairSummary(devices, connections) {
+  const pairs = new Map();
+  for (const c of connections) {
+    const a = findPort(devices, c.port_a_id);
+    const b = findPort(devices, c.port_b_id);
+    if (!a || !b) continue;
+    const key = [a.device.id, b.device.id].sort((x, y) => x - y).join("-");
+    if (!pairs.has(key)) pairs.set(key, { a: a.device, b: b.device, count: 0 });
+    pairs.get(key).count++;
+  }
+  return Array.from(pairs.values()).sort((x, y) => y.count - x.count);
+}
+
+function connectionsForPair(devices, connections, deviceAId, deviceBId) {
+  const target = [deviceAId, deviceBId].sort((x, y) => x - y).join("-");
+  return connections.filter((c) => {
+    const a = findPort(devices, c.port_a_id);
+    const b = findPort(devices, c.port_b_id);
+    if (!a || !b) return false;
+    return [a.device.id, b.device.id].sort((x, y) => x - y).join("-") === target;
+  });
+}
+
+function openPairConnectionsDialog(rack, devices, connections, templates, deviceAId, deviceBId) {
+  const deviceA = devices.find((d) => d.id === deviceAId);
+  const deviceB = devices.find((d) => d.id === deviceBId);
+  const list = connectionsForPair(devices, connections, deviceAId, deviceBId);
+  openDialog(`
+    <h2>${escapeHtml(deviceA ? deviceA.name : "?")} ↔ ${escapeHtml(deviceB ? deviceB.name : "?")}</h2>
+    <div class="list">
+      ${list
+        .map((c) => {
+          const a = findPort(devices, c.port_a_id);
+          const b = findPort(devices, c.port_b_id);
+          if (!a || !b) return "";
+          const meta = [
+            c.trunk
+              ? "Trunk · native " + (c.vlan || "—") + (c.tagged_vlans ? " · getaggt " + escapeHtml(c.tagged_vlans) : "")
+              : c.vlan
+              ? "VLAN " + c.vlan
+              : "",
+            c.speed ? escapeHtml(c.speed) : "",
+            c.cable_type ? escapeHtml(c.cable_type) : "",
+            c.note ? escapeHtml(c.note) : "",
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return `<div class="list-row">
+            <div>
+              <div class="name">${escapeHtml(a.device.name)} Port ${a.port.port_number} ↔ ${escapeHtml(
+            b.device.name
+          )} Port ${b.port.port_number}</div>
+              ${meta ? `<div class="meta">${meta}</div>` : ""}
+            </div>
+            <button type="button" class="btn btn-ghost" style="color:var(--danger)" data-disconnect-id="${c.id}">Trennen</button>
+          </div>`;
+        })
+        .join("")}
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="p-close">Schließen</button></div>
+  `);
+  document.getElementById("p-close").addEventListener("click", closeDialog);
+  dialogContent.querySelectorAll("[data-disconnect-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
+      closeDialog();
+      renderRackEditor(rack.id);
+    });
+  });
+}
+
+function renderRackView(rack, devices, connections, templates) {
+  const typesUsed = [...new Set(devices.map((d) => d.type))];
+  setHeaderPath(rack.customer_name, rack.name);
+  // Real 1U hardware with >24 ports (e.g. a 48-port switch) is physically two rows of ports, not
+  // one wide row — mirror that so the rack stays a realistic, compact width instead of needing
+  // to fit 48 ports side by side.
+  const rj45PerRow = (count) => (count > 24 ? Math.ceil(count / 2) : count);
+  const sfpRows = (device) => (device.sfp_port_count > 0 && device.port_count > 24 ? 2 : 1);
+  const maxRj45PerRow = devices.reduce((max, d) => Math.max(max, rj45PerRow(d.port_count)), 0);
+  const maxSfpPerRow = devices.reduce(
+    (max, d) => Math.max(max, d.sfp_port_count > 0 ? Math.ceil(d.sfp_port_count / sfpRows(d)) : 0),
+    0
+  );
+  const bodyWidth = Math.max(
+    280,
+    40 + maxRj45PerRow * 24 + (maxSfpPerRow > 0 ? 16 + maxSfpPerRow * 24 : 0)
+  );
+  const pairs = devicePairSummary(devices, connections);
+  const vlansInUse = usedVlans(connections);
+  const today = new Date().toLocaleDateString("de-DE");
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${rack.customer_id}">${escapeHtml(
+    rack.customer_name
+  )}</a> / <a href="#/kunden/${rack.customer_id}/schraenke">Schränke</a></div>
+        <h1>${escapeHtml(rack.name)} <span class="muted" style="font-size:1rem; font-weight:400;">· ${
+    rack.height_u
+  } HE</span></h1>
+      </div>
+      <div class="no-print" style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${toolsMenuHtml([
+          { label: "Freien Port finden", id: "free-port-btn" },
+          { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
+          { label: "QR-Code", id: "qr-btn" },
+          { label: "Fotos", id: "rack-photos-btn" },
+          { label: "Drucken", id: "print-btn" },
+          ...(meState.canWrite ? [{ label: "Schrank bearbeiten", id: "edit-rack-btn" }] : []),
+          ...(meState.isAdmin ? [{ label: "Schrank löschen", id: "delete-rack-btn", danger: true }] : []),
+        ])}
+        ${meState.canWrite ? `<button class="btn btn-primary" id="add-device-btn">+ Gerät hinzufügen</button>` : ""}
+      </div>
+    </div>
+    <div class="rack-toolbar no-print">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${rack.customer_id}/verbindungen">Verbindungen</a>
+        <button class="btn btn-ghost" id="vlan-mode-btn" aria-pressed="${vlanColorMode}">VLAN-Ansicht ${
+    vlanColorMode ? "An" : "Aus"
+  }</button>
+      </div>
+    </div>
+    <p class="muted no-print">Klick auf einen freien Port, dann auf einen zweiten freien Port, um eine Verbindung zu dokumentieren. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>
+    <div class="rack-print-header">
+      <div>
+        <strong>${escapeHtml(rack.customer_name)} · ${escapeHtml(rack.name)}</strong>
+        <div class="muted">${rack.height_u} HE · Stand ${today}</div>
+      </div>
+      <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code" width="88" height="88">
+    </div>
+    <div class="rack-layout">
+      <div class="rack-elevation">
+        <div class="rack-ruler" style="height:${rack.height_u * U_PX}px">
+          ${Array.from({ length: rack.height_u }, (_, i) => {
+            const u = i + 1;
+            return `<span class="tick" style="top:${i * U_PX + U_PX / 2}px">${u}</span>`;
+          }).join("")}
+        </div>
+        <div class="rack-body" id="rack-body" style="--u:${U_PX}px; height:${rack.height_u * U_PX}px; width:${bodyWidth}px">
+          ${devices.map((d) => renderDevice(d, connections)).join("")}
+        </div>
+      </div>
+      <div class="device-summary">
+        <h2>Verbindungsübersicht</h2>
+        ${
+          pairs.length === 0
+            ? `<p class="muted">Noch keine Verbindungen.</p>`
+            : pairs
+                .map(
+                  (p) =>
+                    `<button type="button" class="summary-row" data-device-a="${p.a.id}" data-device-b="${
+                      p.b.id
+                    }"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
+                      p.b.name
+                    )}</span><span class="summary-count">${p.count}</span></button>`
+                )
+                .join("")
+        }
+      </div>
+    </div>
+    ${
+      typesUsed.length > 0
+        ? `<div class="rack-legend">${typesUsed
+            .map(
+              (t) =>
+                `<span class="item"><span class="swatch" style="background:var(--type-${t})"></span>${TYPE_LABELS[t]}</span>`
+            )
+            .join("")}</div>`
+        : ""
+    }
+    ${
+      vlanColorMode && vlansInUse.length > 0
+        ? `<div class="rack-legend">${vlansInUse
+            .map(
+              (v) =>
+                `<span class="item"><span class="swatch" style="background:${vlanColor(v)}"></span>VLAN ${v}</span>`
+            )
+            .join("")}</div>`
+        : ""
+    }
+  `;
+
+  view.querySelectorAll(".port").forEach((el) => {
+    el.addEventListener("click", () => onPortClick(Number(el.dataset.portId), rack, devices, connections, templates));
+    el.addEventListener("mouseenter", () => {
+      const conn = connectionForPort(connections, Number(el.dataset.portId));
+      if (!conn) return;
+      const portId = Number(el.dataset.portId);
+      const otherId = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
+      const otherEl = view.querySelector(`.port[data-port-id="${otherId}"]`);
+      if (otherEl) otherEl.classList.add("highlight");
+    });
+    el.addEventListener("mouseleave", () => {
+      const conn = connectionForPort(connections, Number(el.dataset.portId));
+      if (!conn) return;
+      const portId = Number(el.dataset.portId);
+      const otherId = conn.port_a_id === portId ? conn.port_b_id : conn.port_a_id;
+      const otherEl = view.querySelector(`.port[data-port-id="${otherId}"]`);
+      if (otherEl) otherEl.classList.remove("highlight");
+    });
+  });
+  view.querySelectorAll(".summary-row").forEach((el) => {
+    el.addEventListener("click", () => {
+      openPairConnectionsDialog(
+        rack,
+        devices,
+        connections,
+        templates,
+        Number(el.dataset.deviceA),
+        Number(el.dataset.deviceB)
+      );
+    });
+  });
+  view.querySelectorAll(".device-remove").forEach((el) => {
+    el.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const deviceId = Number(el.dataset.deviceId);
+      if (!confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
+      await api(`/api/devices/${deviceId}`, { method: "DELETE" });
+      renderRackEditor(rack.id);
+    });
+  });
+  view.querySelectorAll(".device-label-btn").forEach((el) => {
+    el.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      await printDeviceLabel(Number(el.dataset.deviceId));
+    });
+  });
+  view.querySelectorAll(".device-name").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const deviceId = Number(el.closest(".device").dataset.deviceId);
+      const device = devices.find((d) => d.id === deviceId);
+      if (device) openEditDeviceDialog(device, rack);
+    });
+  });
+
+  setupDragAndDrop(rack, devices);
+
+  document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
+  document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
+  document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
+    if (!confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
+    try {
+      await api(`/api/racks/${rack.id}`, { method: "DELETE" });
+      window.location.hash = `#/kunden/${rack.customer_id}/schraenke`;
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+  document.getElementById("free-port-btn").addEventListener("click", () => openFreePortDialog(devices, connections));
+  document.getElementById("qr-btn").addEventListener("click", () => openQrDialog(rack));
+  document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
+  document.getElementById("print-btn").addEventListener("click", () => window.print());
+  document.getElementById("vlan-mode-btn").addEventListener("click", () => {
+    vlanColorMode = !vlanColorMode;
+    localStorage.setItem("doku_vlan_mode", vlanColorMode ? "1" : "0");
+    renderRackView(rack, devices, connections, templates);
+  });
+  wireToolsMenu();
+}
+
+async function openEditDeviceDialog(device, rack) {
+  openDialog(`
+    <h2>Gerät bearbeiten</h2>
+    <form id="rename-form">
+      <label for="rn-name">Name</label>
+      <input id="rn-name" name="name" type="text" required autofocus value="${escapeHtml(device.name)}">
+      <label for="rn-know">know.emha.app-Link <span class="muted">(optional)</span></label>
+      <input id="rn-know" name="know_url" type="url" placeholder="https://know.emha.app/#/..." value="${escapeHtml(
+        device.know_url || ""
+      )}">
+      <label for="rn-power">Stromquelle <span class="muted">(optional)</span></label>
+      <input id="rn-power" name="power_source" type="text" placeholder="z.B. USV, Steckdosenleiste A Port 3" value="${escapeHtml(
+        device.power_source || ""
+      )}">
+      <div id="rn-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rn-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+    <hr>
+    <h3>Fotos &amp; Dateien</h3>
+    <div id="device-attachments">${loadingTextHtml("Lädt Anhänge...")}</div>
+    <label class="btn btn-ghost import-label" style="margin-top:8px;">
+      Datei hinzufügen
+      <input type="file" id="device-attachment-file" accept="image/*,.pdf">
+    </label>
+  `);
+  const nameInput = document.getElementById("rn-name");
+  nameInput.select();
+  document.getElementById("rn-cancel").addEventListener("click", closeDialog);
+  document.getElementById("rename-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      await api(`/api/devices/${device.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: fd.get("name"),
+          know_url: fd.get("know_url"),
+          power_source: fd.get("power_source"),
+        }),
+      });
+      closeDialog();
+      renderRackEditor(rack.id);
+    } catch (err) {
+      document.getElementById("rn-error").textContent = err.message;
+    }
+  });
+  await loadAttachments("devices", device.id, "device-attachments");
+  document.getElementById("device-attachment-file").addEventListener("change", async (ev) => {
+    await uploadAttachment("devices", device.id, ev.target.files[0], "device-attachments");
+    ev.target.value = "";
+  });
+}
+
+// Shared by the device-edit dialog and the rack-level "Fotos" dialog — same upload/list/delete
+// shape either way, only the URL prefix ("devices" vs "racks") differs.
+async function loadAttachments(urlPrefix, entityId, containerId) {
+  const el = document.getElementById(containerId);
+  const { items } = await api(`/api/${urlPrefix}/${entityId}/attachments`);
+  if (items.length === 0) {
+    el.innerHTML = `<p class="muted">Noch keine Dateien.</p>`;
+    return;
+  }
+  el.innerHTML = `<div class="attachment-grid">${items
+    .map((a) => {
+      const isImage = (a.mime_type || "").startsWith("image/");
+      return `
+      <div class="attachment-tile" data-id="${a.id}">
+        ${
+          isImage
+            ? `<a href="/api/attachments/${a.id}/download" target="_blank"><img src="/api/attachments/${a.id}/download" alt="${escapeHtml(
+                a.original_name
+              )}" class="attachment-thumb"></a>`
+            : `<a href="/api/attachments/${a.id}/download" target="_blank" class="attachment-file-link">${FILE_ICON} ${escapeHtml(
+                a.original_name
+              )}</a>`
+        }
+        <button type="button" class="btn-icon attachment-delete" data-id="${a.id}" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+      </div>`;
+    })
+    .join("")}</div>`;
+  el.querySelectorAll(".attachment-delete").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });
+      await loadAttachments(urlPrefix, entityId, containerId);
+    });
+  });
+}
+
+async function uploadAttachment(urlPrefix, entityId, file, containerId) {
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    alert(data.error || "Upload fehlgeschlagen");
+    return;
+  }
+  await loadAttachments(urlPrefix, entityId, containerId);
+}
+
+function setupDragAndDrop(rack, devices) {
+  const rackBody = document.getElementById("rack-body");
+  // Only the name/handle area is draggable — not the whole (very wide) device row. Making the
+  // full row draggable meant any ordinary click-with-tiny-mouse-move on a port button could
+  // start a native HTML5 drag, whose default ghost image is a snapshot of the full-width row,
+  // rendered semi-transparent and mis-positioned across the page.
+  view.querySelectorAll(".device-handle").forEach((handle) => {
+    const el = handle.closest(".device");
+    handle.addEventListener("dragstart", (ev) => {
+      draggedDeviceId = Number(el.dataset.deviceId);
+      dragGrabOffsetPx = ev.clientY - el.getBoundingClientRect().top;
+      el.classList.add("dragging");
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setDragImage(handle, 10, 10);
+    });
+    handle.addEventListener("dragend", () => {
+      el.classList.remove("dragging");
+      draggedDeviceId = null;
+    });
+  });
+  rackBody.addEventListener("dragover", (ev) => {
+    if (draggedDeviceId === null) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+  });
+  rackBody.addEventListener("drop", async (ev) => {
+    ev.preventDefault();
+    if (draggedDeviceId === null) return;
+    const device = devices.find((d) => d.id === draggedDeviceId);
+    if (!device) return;
+    const rackTop = rackBody.getBoundingClientRect().top;
+    const offsetPx = ev.clientY - rackTop - dragGrabOffsetPx;
+    let newPositionU = Math.round(offsetPx / U_PX) + 1;
+    newPositionU = Math.max(1, Math.min(newPositionU, rack.height_u - device.height_u + 1));
+    draggedDeviceId = null;
+    if (newPositionU === device.position_u) return;
+    try {
+      await api(`/api/devices/${device.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name: device.name, position_u: newPositionU }),
+      });
+      renderRackEditor(rack.id);
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+}
+
+// Real 1U devices with more than 24 ports (e.g. a 48-port switch) physically stack two rows of
+// ports rather than one wide row — split the same way here.
+function splitIntoRows(ports, rowCount) {
+  if (ports.length === 0) return [];
+  const perRow = Math.ceil(ports.length / rowCount);
+  const rows = [];
+  for (let r = 0; r < rowCount; r++) {
+    const slice = ports.slice(r * perRow, (r + 1) * perRow);
+    if (slice.length > 0) rows.push(slice);
+  }
+  return rows;
+}
+
+// Prints a small physical asset label (QR + name/customer/rack) for one device — the QR links
+// back to this device's rack view, so scanning the printed label at the hardware lands you where
+// you'd actually look it up. Reuses the whole-page @media print approach the rack view itself
+// already uses (`.no-print` hides chrome), just scoped to this one label instead of the rack.
+async function printDeviceLabel(deviceId) {
+  const data = await api(`/api/devices/${deviceId}/label`);
+  let area = document.getElementById("device-label-print");
+  if (!area) {
+    area = document.createElement("div");
+    area.id = "device-label-print";
+    document.body.appendChild(area);
+  }
+  area.innerHTML = `
+    <div class="device-label-sheet">
+      <img src="${data.qr}" alt="">
+      <div>
+        <div class="dl-title">${escapeHtml(data.title)}</div>
+        <div class="dl-subtitle">${escapeHtml(data.subtitle)}</div>
+      </div>
+    </div>
+  `;
+  const viewEl = document.getElementById("view");
+  viewEl.classList.add("no-print");
+  window.print();
+  const cleanup = () => {
+    viewEl.classList.remove("no-print");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+}
+
+function renderDevice(device, connections) {
+  const top = (device.position_u - 1) * U_PX;
+  const height = device.height_u * U_PX - 1;
+  const rj45Ports = device.ports.filter((p) => p.kind !== "sfp");
+  const sfpPorts = device.ports.filter((p) => p.kind === "sfp");
+
+  function portButton(p, displayLabel) {
+    const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", conn ? "connected" : p.id === pendingPortId ? "pending" : ""]
+      .filter(Boolean)
+      .join(" ");
+    const kindLabel = p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : "Port " + displayLabel;
+    const vlanInfo = conn
+      ? conn.trunk
+        ? `Trunk, native ${conn.vlan || "—"}${conn.tagged_vlans ? ", getaggt " + conn.tagged_vlans : ""}`
+        : conn.vlan
+        ? "VLAN " + conn.vlan
+        : ""
+      : "";
+    const title = conn
+      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — verbunden${vlanInfo ? ", " + vlanInfo : ""}${
+          conn.speed ? ", " + conn.speed : ""
+        }`
+      : `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — frei`;
+    const style = vlanColorMode && conn && conn.vlan ? ` style="background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}"` : "";
+    return `<button type="button" class="${cls}" data-port-id="${p.id}"${style} title="${escapeHtml(title)}">${displayLabel}</button>`;
+  }
+
+  const rj45RowCount = rj45Ports.length > 24 ? 2 : 1;
+  const rj45Rows = splitIntoRows(rj45Ports, rj45RowCount);
+  const rj45Html = rj45Rows
+    .map((row) => `<div class="port-row">${row.map((p) => portButton(p, String(p.port_number))).join("")}</div>`)
+    .join("");
+
+  const sfpRowCount = sfpPorts.length > 0 && rj45Rows.length > 1 ? 2 : 1;
+  const sfpRows = splitIntoRows(sfpPorts, sfpRowCount);
+  const sfpHtml = sfpRows
+    .map(
+      (row) =>
+        `<div class="port-row">${row
+          .map((p) => portButton(p, `S${sfpPorts.indexOf(p) + 1}`))
+          .join("")}</div>`
+    )
+    .join("");
+
+  return `
+    <div class="device" data-device-id="${device.id}" style="top:${top}px; height:${height}px; --type-color:var(--type-${device.type})">
+      <div class="device-header">
+        <span class="device-name device-handle" draggable="true" title="Ziehen zum Verschieben, Klick zum Bearbeiten">${escapeHtml(
+          device.name
+        )}</span>
+        <span class="device-type">${TYPE_LABELS[device.type] || device.type}${device.poe ? " · PoE" : ""}${
+    device.power_source ? " · " + escapeHtml(device.power_source) : ""
+  }</span>
+        ${
+          device.know_url
+            ? `<a class="device-know-link" href="${escapeHtml(
+                device.know_url
+              )}" target="_blank" rel="noopener noreferrer" title="In know.emha.app öffnen">KB</a>`
+            : ""
+        }
+        <button type="button" class="device-label-btn no-print" data-device-id="${device.id}" title="Asset-Label drucken (QR-Code zu diesem Schrank)">QR</button>
+        <button type="button" class="device-remove no-print" data-device-id="${device.id}" aria-label="Gerät löschen">×</button>
+      </div>
+      ${
+        device.ports.length > 0
+          ? `<div class="port-area">
+               <div class="port-rows">${rj45Html}</div>
+               ${sfpHtml ? `<div class="port-divider"></div><div class="port-rows">${sfpHtml}</div>` : ""}
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+async function onPortClick(portId, rack, devices, connections, templates) {
+  const rackId = rack.id;
+  const found = findPort(devices, portId);
+  if (!found) return;
+  const existingConn = connectionForPort(connections, portId);
+
+  if (existingConn) {
+    const otherId = existingConn.port_a_id === portId ? existingConn.port_b_id : existingConn.port_a_id;
+    const other = findPort(devices, otherId);
+    openDialog(`
+      <h2>Verbindung</h2>
+      <p>${escapeHtml(found.device.name)}, Port ${found.port.port_number}
+        →
+        ${other ? escapeHtml(other.device.name) + ", Port " + other.port.port_number : "anderer Schrank"}</p>
+      ${
+        existingConn.trunk
+          ? `<p class="muted">Trunk · native VLAN ${existingConn.vlan || "—"}${
+              existingConn.tagged_vlans ? " · getaggt " + escapeHtml(existingConn.tagged_vlans) : ""
+            }</p>`
+          : existingConn.vlan
+          ? `<p class="muted">VLAN ${existingConn.vlan}</p>`
+          : ""
+      }
+      ${existingConn.speed ? `<p class="muted">${escapeHtml(existingConn.speed)}</p>` : ""}
+      ${existingConn.cable_type ? `<p class="muted">Kabel: ${escapeHtml(existingConn.cable_type)}</p>` : ""}
+      ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
+        <button type="button" class="btn btn-ghost" style="color:var(--danger)" id="p-disconnect">Trennen</button>
+      </div>
+    `);
+    document.getElementById("p-close").addEventListener("click", closeDialog);
+    document.getElementById("p-disconnect").addEventListener("click", async () => {
+      await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
+      closeDialog();
+      renderRackEditor(rackId);
+    });
+    return;
+  }
+
+  if (pendingPortId === null) {
+    pendingPortId = portId;
+    renderRackView(rack, devices, connections, templates);
+    return;
+  }
+  if (pendingPortId === portId) {
+    pendingPortId = null;
+    renderRackView(rack, devices, connections, templates);
+    return;
+  }
+
+  const aFound = findPort(devices, pendingPortId);
+  const bFound = found;
+  const aId = pendingPortId;
+  const bId = portId;
+
+  openDialog(`
+    <h2>Verbindung anlegen</h2>
+    <p>${escapeHtml(aFound.device.name)}, Port ${aFound.port.port_number}
+      →
+      ${escapeHtml(bFound.device.name)}, Port ${bFound.port.port_number}</p>
+    <form id="conn-form">
+      <div class="checkbox-row">
+        <input id="conn-trunk" name="trunk" type="checkbox">
+        <label for="conn-trunk">Trunk (mehrere VLANs)</label>
+      </div>
+      <label for="conn-vlan" id="conn-vlan-label">VLAN <span class="muted">(optional)</span></label>
+      <input id="conn-vlan" name="vlan" type="number" min="1" max="4094" list="conn-vlan-datalist">
+      <datalist id="conn-vlan-datalist">
+        ${rackVlansCache
+          .map((v) => `<option value="${escapeHtml(v.vlan_id)}">${escapeHtml(v.vlan_id)}${v.name ? " – " + escapeHtml(v.name) : ""}</option>`)
+          .join("")}
+      </datalist>
+      <div id="conn-tagged-row" class="hidden">
+        <label for="conn-tagged">Getaggte VLANs <span class="muted">(kommagetrennt, optional)</span></label>
+        <input id="conn-tagged" name="tagged_vlans" type="text" placeholder="z.B. 10,20,30">
+        ${
+          rackVlansCache.length > 0
+            ? `<p class="muted" style="margin:0.3rem 0 0; font-size:0.78rem;">Angelegte VLANs: ${rackVlansCache
+                .map((v) => `${escapeHtml(v.vlan_id)}${v.name ? " (" + escapeHtml(v.name) + ")" : ""}`)
+                .join(", ")}</p>`
+            : ""
+        }
+      </div>
+      <label for="conn-speed">Geschwindigkeit <span class="muted">(optional)</span></label>
+      <select id="conn-speed" name="speed">${selectOptions(SPEED_OPTIONS)}</select>
+      <label for="conn-cable">Kabeltyp <span class="muted">(optional)</span></label>
+      <select id="conn-cable" name="cable_type">${selectOptions(CABLE_TYPES, "Cat7")}</select>
+      <label for="conn-note">Notiz <span class="muted">(optional)</span></label>
+      <input id="conn-note" name="note" type="text" placeholder="z.B. Access Point Flur 2">
+      <div id="conn-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="conn-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Verbinden</button>
+      </div>
+    </form>
+  `);
+  const trunkCheckbox = document.getElementById("conn-trunk");
+  const taggedRow = document.getElementById("conn-tagged-row");
+  const vlanLabel = document.getElementById("conn-vlan-label");
+  trunkCheckbox.addEventListener("change", () => {
+    taggedRow.classList.toggle("hidden", !trunkCheckbox.checked);
+    vlanLabel.innerHTML = trunkCheckbox.checked
+      ? 'Native/Untagged VLAN <span class="muted">(optional)</span>'
+      : 'VLAN <span class="muted">(optional)</span>';
+  });
+  document.getElementById("conn-cancel").addEventListener("click", () => {
+    pendingPortId = null;
+    closeDialog();
+    renderRackView(rack, devices, connections, templates);
+  });
+  document.getElementById("conn-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      await api("/api/connections", {
+        method: "POST",
+        body: JSON.stringify({
+          port_a_id: aId,
+          port_b_id: bId,
+          vlan: fd.get("vlan"),
+          speed: fd.get("speed"),
+          cable_type: fd.get("cable_type"),
+          note: fd.get("note"),
+          trunk: fd.get("trunk") === "on",
+          tagged_vlans: fd.get("tagged_vlans"),
+        }),
+      });
+      pendingPortId = null;
+      closeDialog();
+      renderRackEditor(rackId);
+    } catch (err) {
+      document.getElementById("conn-error").textContent = err.message;
+    }
+  });
+}
+
+function nextFreeSlot(devices, heightU, rackHeight) {
+  const occupied = devices.map((d) => [d.position_u, d.position_u + d.height_u - 1]).sort((a, b) => a[0] - b[0]);
+  let candidate = 1;
+  for (const [start, end] of occupied) {
+    if (candidate + heightU - 1 < start) break;
+    candidate = Math.max(candidate, end + 1);
+  }
+  return candidate + heightU - 1 <= rackHeight ? candidate : "";
+}
+
+function openAddDeviceDialog(rack, devices, templates) {
+  openDialog(`
+    <h2>Gerät hinzufügen</h2>
+    <form id="device-form">
+      <label for="d-template">Aus Vorlage <span class="muted">(optional)</span></label>
+      <select id="d-template">
+        <option value="">— manuell eingeben —</option>
+        ${templates.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}
+      </select>
+      <label for="d-name">Name</label>
+      <input id="d-name" name="name" type="text" required autofocus placeholder="z.B. Switch Rack 1">
+      <label for="d-type">Typ</label>
+      <select id="d-type" name="type">${typeOptions("switch")}</select>
+      <label for="d-height">Höhe (HE)</label>
+      <input id="d-height" name="height_u" type="number" min="1" max="${rack.height_u}" value="1" required>
+      <div id="d-ports-fieldset">
+        <label for="d-ports">Anzahl Ports (RJ45)</label>
+        <input id="d-ports" name="port_count" type="number" min="0" max="96" value="24" required>
+        <label for="d-sfp">Anzahl SFP/SFP+ Ports</label>
+        <input id="d-sfp" name="sfp_port_count" type="number" min="0" max="16" value="0" required>
+        <div class="checkbox-row">
+          <input id="d-poe" name="poe" type="checkbox">
+          <label for="d-poe">PoE</label>
+        </div>
+      </div>
+      <label for="d-position">Position (HE, von oben gezählt)</label>
+      <input id="d-position" name="position_u" type="number" min="1" max="${rack.height_u}" required>
+      <div class="hint">Vorschlag: erster freier Platz wird automatisch vorbelegt.</div>
+      <div id="d-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="d-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Hinzufügen</button>
+      </div>
+    </form>
+  `);
+
+  const typeSelect = document.getElementById("d-type");
+  const portsFieldset = document.getElementById("d-ports-fieldset");
+  const heightInput = document.getElementById("d-height");
+  const positionInput = document.getElementById("d-position");
+  let positionManuallyEdited = false;
+  let heightManuallyEdited = false;
+
+  function updateSuggestedPosition() {
+    if (positionManuallyEdited) return;
+    const h = parseInt(heightInput.value, 10) || 1;
+    positionInput.value = nextFreeSlot(devices, h, rack.height_u);
+  }
+  heightInput.addEventListener("input", () => {
+    heightManuallyEdited = true;
+    updateSuggestedPosition();
+  });
+  positionInput.addEventListener("input", () => {
+    positionManuallyEdited = true;
+  });
+  updateSuggestedPosition();
+
+  typeSelect.addEventListener("change", () => {
+    togglePortlessFields(typeSelect, portsFieldset);
+    // A type carries a typical HE height (a server usually isn't 1U) — suggest it, but never
+    // fight a height the user already typed themselves.
+    if (!heightManuallyEdited) {
+      heightInput.value = TYPE_DEFAULT_HEIGHT[typeSelect.value] || 1;
+      updateSuggestedPosition();
+    }
+  });
+  togglePortlessFields(typeSelect, portsFieldset);
+
+  document.getElementById("d-template").addEventListener("change", (ev) => {
+    const t = templates.find((t) => String(t.id) === ev.target.value);
+    if (!t) return;
+    document.getElementById("d-name").value = t.name;
+    typeSelect.value = t.type;
+    document.getElementById("d-height").value = t.height_u;
+    document.getElementById("d-ports").value = t.port_count;
+    document.getElementById("d-sfp").value = t.sfp_port_count;
+    document.getElementById("d-poe").checked = t.poe;
+    togglePortlessFields(typeSelect, portsFieldset);
+    updateSuggestedPosition();
+  });
+
+  document.getElementById("d-cancel").addEventListener("click", closeDialog);
+  document.getElementById("device-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const portless = PORTLESS_TYPES.includes(typeSelect.value);
+    try {
+      await api(`/api/racks/${rack.id}/devices`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: fd.get("name"),
+          type: fd.get("type"),
+          height_u: fd.get("height_u"),
+          port_count: portless ? 0 : fd.get("port_count"),
+          sfp_port_count: portless ? 0 : fd.get("sfp_port_count"),
+          poe: fd.get("poe") === "on",
+          position_u: fd.get("position_u"),
+        }),
+      });
+      closeDialog();
+      renderRackEditor(rack.id);
+    } catch (err) {
+      document.getElementById("d-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Geräte-Vorlagen ---
+async function renderTemplates() {
+  setHeaderPath("Geräte-Vorlagen");
+  view.innerHTML = loadingHtml("Lädt Geräte-Vorlagen...");
+  const { templates } = await api("/api/device-templates");
+  view.innerHTML = `
+    <div class="view-header">
+      <h1>Geräte-Vorlagen</h1>
+      <button class="btn btn-primary" id="new-template-btn">+ Neue Vorlage</button>
+    </div>
+    <p class="muted">Wiederverwendbare Hardware-Presets, damit das Hinzufügen eines Geräts im Schrank nur ein Klick ist.</p>
+    <div class="list">
+      ${
+        templates.length === 0
+          ? `<p class="muted">Noch keine Vorlagen angelegt.</p>`
+          : templates
+              .map(
+                (t) => `
+        <div class="list-row">
+          <div>
+            <div class="name">${escapeHtml(t.name)}</div>
+            <div class="meta">${TYPE_LABELS[t.type] || t.type} · ${t.height_u} HE · ${t.port_count} Ports${
+                  t.sfp_port_count ? " + " + t.sfp_port_count + " SFP" : ""
+                }${t.poe ? " · PoE" : ""}</div>
+          </div>
+          <div class="actions">
+            <button class="btn btn-ghost" data-id="${t.id}" style="color:var(--danger)">Löschen</button>
+          </div>
+        </div>
+      `
+              )
+              .join("")
+      }
+    </div>
+  `;
+  view.querySelectorAll("[data-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Vorlage wirklich löschen?")) return;
+      await api(`/api/device-templates/${btn.dataset.id}`, { method: "DELETE" });
+      renderTemplates();
+    });
+  });
+  document.getElementById("new-template-btn").addEventListener("click", () => {
+    openDialog(`
+      <h2>Neue Vorlage</h2>
+      <form id="template-form">
+        <label for="t-name">Name</label>
+        <input id="t-name" name="name" type="text" required autofocus placeholder="z.B. Switch 48-Port PoE">
+        <label for="t-type">Typ</label>
+        <select id="t-type" name="type">${typeOptions("switch")}</select>
+        <label for="t-height">Höhe (HE)</label>
+        <input id="t-height" name="height_u" type="number" min="1" max="20" value="1" required>
+        <div id="t-ports-fieldset">
+          <label for="t-ports">Anzahl Ports (RJ45)</label>
+          <input id="t-ports" name="port_count" type="number" min="0" max="96" value="48" required>
+          <label for="t-sfp">Anzahl SFP/SFP+ Ports</label>
+          <input id="t-sfp" name="sfp_port_count" type="number" min="0" max="16" value="4" required>
+          <div class="checkbox-row">
+            <input id="t-poe" name="poe" type="checkbox">
+            <label for="t-poe">PoE</label>
+          </div>
+        </div>
+        <div id="t-error" class="field-error"></div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="t-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">Anlegen</button>
+        </div>
+      </form>
+    `);
+    const typeSelect = document.getElementById("t-type");
+    const portsFieldset = document.getElementById("t-ports-fieldset");
+    const heightInput = document.getElementById("t-height");
+    let heightManuallyEdited = false;
+    heightInput.addEventListener("input", () => {
+      heightManuallyEdited = true;
+    });
+    typeSelect.addEventListener("change", () => {
+      togglePortlessFields(typeSelect, portsFieldset);
+      if (!heightManuallyEdited) heightInput.value = TYPE_DEFAULT_HEIGHT[typeSelect.value] || 1;
+    });
+    togglePortlessFields(typeSelect, portsFieldset);
+
+    document.getElementById("t-cancel").addEventListener("click", closeDialog);
+    document.getElementById("template-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const portless = PORTLESS_TYPES.includes(typeSelect.value);
+      try {
+        await api("/api/device-templates", {
+          method: "POST",
+          body: JSON.stringify({
+            name: fd.get("name"),
+            type: fd.get("type"),
+            height_u: fd.get("height_u"),
+            port_count: portless ? 0 : fd.get("port_count"),
+            sfp_port_count: portless ? 0 : fd.get("sfp_port_count"),
+            poe: fd.get("poe") === "on",
+          }),
+        });
+        closeDialog();
+        renderTemplates();
+      } catch (err) {
+        document.getElementById("t-error").textContent = err.message;
+      }
+    });
+  });
+}
+
+// --- Verbindungs-Tabelle ---
+async function renderConnections(customerId) {
+  view.innerHTML = loadingHtml("Lädt Verbindungen...");
+  const [{ customer }, { connections }] = await Promise.all([
+    api(`/api/customers/${customerId}`),
+    api(`/api/customers/${customerId}/connections`),
+  ]);
+  setHeaderPath(customer.name, "Verbindungen");
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
+    customer.name
+  )}</a></div>
+        <h1>Verbindungen</h1>
+      </div>
+    </div>
+    <input id="conn-search" class="page-search-input" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
+    ${
+      connections.length === 0
+        ? `<p class="muted">Noch keine Verbindungen dokumentiert.</p>`
+        : `<div style="overflow-x:auto"><table class="conn-table" id="conn-table">
+      <thead><tr>
+        <th>Schrank A</th><th>Gerät A</th><th>Port A</th>
+        <th>Schrank B</th><th>Gerät B</th><th>Port B</th>
+        <th>VLAN</th><th>Geschw.</th><th>Kabel</th><th>Notiz</th>
+      </tr></thead>
+      <tbody>
+        ${connections
+          .map(
+            (c) => `
+          <tr>
+            <td>${escapeHtml(c.rack_a_name)}</td>
+            <td>${escapeHtml(c.device_a_name)}</td>
+            <td class="mono">${c.port_a_number}${c.port_a_label ? " (" + escapeHtml(c.port_a_label) + ")" : ""}</td>
+            <td>${escapeHtml(c.rack_b_name)}</td>
+            <td>${escapeHtml(c.device_b_name)}</td>
+            <td class="mono">${c.port_b_number}${c.port_b_label ? " (" + escapeHtml(c.port_b_label) + ")" : ""}</td>
+            <td>${
+              c.trunk
+                ? `<span class="vlan-tag">Trunk ${c.vlan || "—"}</span>${
+                    c.tagged_vlans ? `<div class="meta" style="margin-top:2px;">getaggt: ${escapeHtml(c.tagged_vlans)}</div>` : ""
+                  }`
+                : c.vlan
+                ? `<span class="vlan-tag">${c.vlan}</span>`
+                : ""
+            }</td>
+            <td>${escapeHtml(c.speed || "")}</td>
+            <td>${escapeHtml(c.cable_type || "")}</td>
+            <td>${escapeHtml(c.note || "")}</td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+  `;
+  const search = document.getElementById("conn-search");
+  const table = document.getElementById("conn-table");
+  if (search && table) {
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      table.querySelectorAll("tbody tr").forEach((tr) => {
+        tr.style.display = tr.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+  }
+}
+
+// --- Kunden-IT-Dokumentation ---
+// Fields with an "options" array render as a <select> (see renderNetworkOverviewSection) instead
+// of a plain text input — the admin picks from the customer's real short list instead of retyping
+// free text that then never matches itself between customers. "linkField" pairs a field with a
+// second URL column (see safeUrl in server.js) rendered as a "Link öffnen" input beside it.
+const NETWORK_OVERVIEW_LAYOUT = [
+  { name: "oeffentliche_ip", label: "Öffentliche IP", group: "network" },
+  { name: "ip_adressbereich", label: "IP-Adressbereich", group: "network" },
+  { name: "dhcp_bereich", label: "DHCP-Bereich", group: "network" },
+  { name: "dns", label: "DNS", group: "network" },
+  { name: "gateway", label: "Gateway", group: "network" },
+  { name: "domaene", label: "Domäne", group: "domain" },
+  { name: "domaenen_admin", label: "Domänen-Admin", group: "domain" },
+  { name: "domaenen_admin_passwort", label: "Domänen-Admin-Passwort", sensitive: true, group: "domain" },
+  { name: "telefonanlage", label: "Telefonanlage", group: "systems", options: ["", "Mitel", "3CX"], linkField: "telefonanlage_link" },
+  { name: "mailsystem", label: "Mailsystem", group: "systems", options: ["", "Exchange on prem", "Online Exchange", "POP/IMAP"] },
+  { name: "azure_connect", label: "Azure Connect", group: "systems", options: ["", "Ja", "Nein"] },
+  { name: "backup", label: "Backup", group: "systems" },
+  { name: "managed_service", label: "Managed Service", group: "systems", options: ["", "Level 1", "Level 2", "Level 3"] },
+  { name: "cloud_bundle", label: "Cloud-Bundle", group: "systems" },
+];
+
+const NETWORK_OVERVIEW_GROUPS = [
+  { key: "network", label: "Netzwerk" },
+  { key: "domain", label: "Domäne" },
+  { key: "systems", label: "Systeme & Dienste" },
+];
+
+// Not in RECORD_TYPES (that array drives the IT-Dokumentation tab bar/print export automatically)
+// — VLANs moved to their own page, reached via a button on the Schränke page instead of a Doku
+// tab (2026-09-15), but still uses the same generic renderRecordListSection/openRecordDialog
+// machinery every other record type uses, just invoked directly from renderVlansPage.
+const VLAN_RECORD_TYPE = {
+  key: "vlans",
+  tabLabel: "VLANs",
+  entityLabel: "VLAN",
+  nameField: "vlan_id",
+  fields: [
+    { name: "vlan_id", label: "VLAN-ID", type: "number" },
+    { name: "name", label: "Name / Zweck" },
+    { name: "bemerkung", label: "Bemerkung", clamp: true },
+  ],
+};
+
+const RECORD_TYPES = [
+  {
+    key: "general-devices",
+    tabLabel: "Geräte",
+    entityLabel: "Gerät",
+    nameField: "name",
+    // Entity type in tag_assignments (see server.js) — presence of this key is what switches on the
+    // whole tag UI for a record type: badge column, filter chips, tag field in the dialog, bulk tagging.
+    taggable: "general_device",
+    // Chip filters above the list, in addition to the free-text search. "field" is filtered against
+    // the row's own stored value; "tags" against the row's tag list.
+    chipFilters: [
+      { key: "geraetetyp", kind: "field", field: "geraetetyp", label: "Gerätetyp" },
+      { key: "location", kind: "location", field: "location_id", label: "Standort" },
+      { key: "tags", kind: "tags", label: "Tags" },
+    ],
+    // Grouped in the add/edit dialog (see openRecordDialog) — 10 flat fields in one modal read as
+    // an undifferentiated wall of inputs, same reasoning as NETWORK_OVERVIEW_LAYOUT's groups.
+    fieldGroups: [
+      { key: "identity", label: "Identität" },
+      { key: "access", label: "Zugang" },
+      { key: "system", label: "System & Notizen" },
+    ],
+    fields: [
+      { name: "name", label: "Name", group: "identity" },
+      { name: "ip_adresse", label: "IP-Adresse", group: "identity" },
+      { name: "geraetetyp", label: "Gerätetyp", group: "identity" },
+      // The real Standort (2026-09-15): a dropdown of the customer's Standorte, which is what the
+      // Kunden-Dashboard counts by. The free-text field below it keeps whatever an import wrote
+      // (RMM exports carry their own Standort string) as provenance, in the "⋯" popover — same
+      // structured-link-plus-raw-original split as Benutzer' "Gerät" vs "Server/Gerät".
+      { name: "location_id", label: "Standort", type: "location-select", group: "identity" },
+      { name: "mac_adresse", label: "MAC-Adresse", group: "identity", compact: true },
+      { name: "standort", label: "Standort (Freitext, aus Import)", group: "access", compact: true },
+      { name: "username", label: "Benutzername", group: "access" },
+      { name: "passwort", label: "Passwort", sensitive: true, group: "access" },
+      { name: "os", label: "Betriebssystem", clamp: true, group: "system", compact: true },
+      { name: "bemerkungen", label: "Bemerkungen", clamp: true, group: "system", compact: true },
+      { name: "linked_device_id", label: "Verknüpftes Rack-Gerät", type: "device-select", group: "system", compact: true },
+    ],
+  },
+  {
+    key: "users",
+    tabLabel: "Benutzer",
+    entityLabel: "Benutzer",
+    nameField: "benutzer",
+    // Es gibt genau EIN Gerätefeld: die Auswahl. Der Freitext daneben ("Gerät" aus dem Import) war
+    // zweimal dasselbe in den Augen jedes Betrachters und wurde zuverlässig für einen Fehler
+    // gehalten — er ist jetzt `hidden`: die Spalte, die "⋯"-Übersicht und der Dialog kennen ihn
+    // nicht mehr. In der Datenbank bleibt er stehen und wird von den Importen weiter befüllt, weil
+    // die automatische Verknüpfung (autoLinkGeneralDevice) genau diesen Text braucht, um ein
+    // importiertes "PC-Buero1" dem dokumentierten Gerät zuzuordnen.
+    fields: [
+      { name: "benutzer", label: "Benutzer" },
+      { name: "passwort", label: "Passwort", sensitive: true },
+      { name: "email", label: "E-Mail", compact: true },
+      { name: "geraet", label: "Gerät (Freitext, aus Import)", hidden: true },
+      { name: "sonstiges", label: "Sonstiges", clamp: true, compact: true },
+      { name: "linked_general_device_id", label: "Gerät", type: "general-device-select" },
+    ],
+  },
+  {
+    key: "providers",
+    tabLabel: "Provider",
+    entityLabel: "Provider",
+    nameField: "anbieter",
+    fields: [
+      { name: "anbieter", label: "Anbieter" },
+      { name: "benutzername", label: "Benutzername" },
+      { name: "passwort", label: "Passwort", sensitive: true },
+      { name: "kundennummer", label: "Kundennummer" },
+      { name: "link", label: "Link", type: "url" },
+      { name: "sonstiges", label: "Sonstiges" },
+    ],
+  },
+  {
+    key: "access-credentials",
+    tabLabel: "Zugangsdaten",
+    entityLabel: "Zugangsdaten",
+    nameField: "anwendung",
+    fields: [
+      { name: "anwendung", label: "Anwendung" },
+      { name: "portal", label: "Portal / URL" },
+      { name: "benutzer", label: "Benutzer" },
+      { name: "passwort", label: "Passwort", sensitive: true },
+      { name: "bemerkung", label: "Bemerkung", clamp: true },
+    ],
+  },
+  {
+    key: "licenses",
+    tabLabel: "Lizenzen",
+    entityLabel: "Lizenz",
+    nameField: "produkt",
+    taggable: "license",
+    chipFilters: [{ key: "tags", kind: "tags", label: "Tags" }],
+    fields: [
+      { name: "produkt", label: "Produkt" },
+      { name: "lizenz", label: "Lizenz / Key" },
+      { name: "ablaufdatum", label: "Läuft ab am", type: "date" },
+      { name: "sonstiges", label: "Sonstiges" },
+      { name: "installiert_auf", label: "Installiert auf" },
+      { name: "bemerkung_user_passwort", label: "Bemerkung (Benutzer/Passwort)", sensitive: true },
+    ],
+  },
+];
+
+function formatDateDe(dateStr) {
+  if (!dateStr) return "";
+  return new Date(dateStr).toLocaleDateString("de-DE");
+}
+
+// Same day-based severity coloring convention lookup.emha.app uses for SSL-Zertifikat expiry.
+function expiryClass(dateStr) {
+  if (!dateStr) return "";
+  const days = Math.round((new Date(dateStr).getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+  if (days <= 14) return "status-fail";
+  if (days <= 30) return "status-warn";
+  return "";
+}
+
+// Keyword match against the same --type-* identity colors the rack/Patchfeld view already uses
+// per device type — extends that color language to the flat Geräte-list table (free-text
+// Gerätetyp field, not the rack's fixed enum, so this is a best-effort keyword guess purely for
+// the color dot, never used to change or validate the stored value).
+function deviceTypeColorVar(typeText) {
+  const t = (typeText || "").toLowerCase();
+  if (!t) return "";
+  if (t.includes("firewall")) return "--type-firewall";
+  if (t.includes("switch")) return "--type-switch";
+  if (t.includes("router")) return "--type-router";
+  if (t.includes("usv")) return "--type-ups";
+  if (t.includes("patchfeld") || t.includes("patch panel")) return "--type-patchpanel";
+  if (t.includes("server")) return "--type-server";
+  return "--type-other";
+}
+
+let itDokuActiveTab = "network-overview";
+// Which Standort's Netzwerkübersicht is showing — only meaningful while itDokuActiveTab is
+// "network-overview" (every other tab's data is still customer-wide, see the Standorte plan).
+// Reset in renderItDoku on every navigation to the page, from the ?location= query param or the
+// customer's first location.
+let itDokuActiveLocationId = null;
+
+async function renderItDoku(customerId, initialTab, initialLocationId) {
+  view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
+  const { customer, locations } = await api(`/api/customers/${customerId}`);
+  // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
+  // for — e.g. a search result landing straight on "Zugangsdaten" instead of Netzwerk-Übersicht.
+  if (initialTab && (initialTab === "network-overview" || initialTab === "notes" || RECORD_TYPES.some((rt) => rt.key === initialTab))) {
+    itDokuActiveTab = initialTab;
+  }
+  const wantedLocationId = initialLocationId ? Number(initialLocationId) : null;
+  if (wantedLocationId && locations.some((l) => l.id === wantedLocationId)) {
+    itDokuActiveLocationId = wantedLocationId;
+  } else if (!itDokuActiveLocationId || !locations.some((l) => l.id === itDokuActiveLocationId)) {
+    itDokuActiveLocationId = locations[0]?.id || null;
+  }
+  setHeaderPath(customer.name, "IT-Dokumentation");
+  view.innerHTML = `
+    <div class="view-header no-print">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <h1>IT-Dokumentation</h1>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
+        <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
+      </div>
+    </div>
+    <div class="tabs no-print" id="itdoku-tabs"></div>
+    <div class="no-print" id="itdoku-location-bar"></div>
+    <div class="no-print" id="itdoku-content"></div>
+    <div id="itdoku-print-area"></div>
+  `;
+  document.getElementById("itdoku-print-btn").addEventListener("click", () => printItDoku(customerId, customer.name, locations));
+  drawItDoku(customerId, locations);
+}
+
+// Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
+// network overview + WLANs + all 5 record types), not just whichever tab happens to be open, since
+// the point is a complete snapshot to hand to a customer. Password fields print in the clear, same
+// visibility the app itself already shows once revealed — the whole purpose of this export is a
+// usable handoff document, not a redacted one.
+async function printItDoku(customerId, customerName, locations) {
+  // Independent of whether the "Geräte"-Tab was ever opened this session — printItDoku must not
+  // rely on rackDevicesCache already being populated from a prior tab visit.
+  const [overviewsByLocation, rackDevicesResult, generalDevicesResult, ...recordResults] = await Promise.all([
+    Promise.all(
+      locations.map((l) =>
+        Promise.all([api(`/api/locations/${l.id}/network-overview`), api(`/api/locations/${l.id}/wlans`)]).then(
+          ([{ overview }, { items: wlans }]) => ({ location: l, overview, wlans })
+        )
+      )
+    ),
+    api(`/api/customers/${customerId}/rack-devices`),
+    api(`/api/customers/${customerId}/general-devices-list`),
+    ...RECORD_TYPES.map((rt) => api(`/api/customers/${customerId}/${rt.key}`)),
+  ]);
+  rackDevicesCache = rackDevicesResult.items;
+  generalDevicesCache = generalDevicesResult.items;
+  // So a location-select field prints the Standort's name rather than its raw id — this export can
+  // run without the Geräte tab ever having been opened, so the cache may still be empty here.
+  locationsCache = locations;
+  const today = new Date().toLocaleDateString("de-DE");
+
+  const overviewHtml = overviewsByLocation
+    .map(({ location, overview, wlans }) => {
+      const groupsHtml = NETWORK_OVERVIEW_GROUPS.map(
+        (g) => `
+      <h3>${escapeHtml(g.label)}</h3>
+      ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
+        .map((f) => `<div class="print-row"><span>${escapeHtml(f.label)}</span><span>${escapeHtml(overview[f.name] || "—")}</span></div>`)
+        .join("")}
+    `
+      ).join("");
+      const wlanHtml =
+        wlans.length === 0
+          ? ""
+          : `<h3>WLAN</h3><table class="print-table"><thead><tr><th>SSID</th><th>Passwort</th><th>Verschlüsselung</th></tr></thead><tbody>
+             ${wlans.map((w) => `<tr><td>${escapeHtml(w.ssid)}</td><td>${escapeHtml(w.passwort || "—")}</td><td>${escapeHtml(w.verschluesselung || "—")}</td></tr>`).join("")}
+             </tbody></table>`;
+      return `${locations.length > 1 ? `<h2>Standort: ${escapeHtml(location.name)}</h2>` : ""}${groupsHtml}${wlanHtml}`;
+    })
+    .join("");
+
+  const recordsHtml = RECORD_TYPES.map((rt, i) => {
+    const items = recordResults[i].items;
+    if (items.length === 0) return `<h3>${escapeHtml(rt.tabLabel)}</h3><p class="muted">Keine Einträge.</p>`;
+    return `
+      <h3>${escapeHtml(rt.tabLabel)}</h3>
+      <table class="print-table">
+        <thead><tr>${rt.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
+        <tbody>
+          ${items
+            .map(
+              (item) =>
+                `<tr>${rt.fields
+                  .map((f) => {
+                    if (f.type === "date") return `<td>${escapeHtml(formatDateDe(item[f.name]))}</td>`;
+                    if (f.type === "device-select") {
+                      const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
+                      return `<td>${d ? escapeHtml(d.rack_name + " · " + d.name) : "—"}</td>`;
+                    }
+                    if (f.type === "general-device-select") {
+                      const d = generalDevicesCache.find((gd) => String(gd.id) === String(item[f.name]));
+                      return `<td>${d ? escapeHtml(d.name) : "—"}</td>`;
+                    }
+                    if (f.type === "location-select") {
+                      const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
+                      return `<td>${l ? escapeHtml(l.name) : "—"}</td>`;
+                    }
+                    return `<td>${escapeHtml(item[f.name] || "")}</td>`;
+                  })
+                  .join("")}</tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+    `;
+  }).join("");
+
+  document.getElementById("itdoku-print-area").innerHTML = `
+    <div class="itdoku-print">
+      <h1>${escapeHtml(customerName)} — IT-Dokumentation</h1>
+      <p class="muted">Stand: ${today}</p>
+      ${overviewHtml}
+      ${recordsHtml}
+    </div>
+  `;
+  window.print();
+}
+
+function drawItDoku(customerId, locations) {
+  const tabsEl = document.getElementById("itdoku-tabs");
+  const locationBarEl = document.getElementById("itdoku-location-bar");
+  const contentEl = document.getElementById("itdoku-content");
+  const tabs = [
+    { key: "network-overview", label: "Netzwerk-Übersicht" },
+    ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.tabLabel })),
+    { key: "notes", label: "Notizen" },
+  ];
+  tabsEl.innerHTML = tabs
+    .map(
+      (t) =>
+        `<button class="tab-btn ${t.key === itDokuActiveTab ? "active" : ""}" data-tab="${t.key}">${escapeHtml(
+          t.label
+        )}</button>`
+    )
+    .join("");
+  tabsEl.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      itDokuActiveTab = btn.dataset.tab;
+      drawItDoku(customerId, locations);
+    });
+  });
+  // Netzwerk-Übersicht is per Standort now — only that tab needs the picker, and only when there's
+  // a real choice (one location, the common case, is shown as a plain label instead).
+  if (itDokuActiveTab === "network-overview" && locations.length > 0) {
+    locationBarEl.innerHTML =
+      locations.length === 1
+        ? `<p class="muted" style="margin:0 0 0.6rem;">Standort: ${escapeHtml(locations[0].name)}</p>`
+        : `<label for="itdoku-location-select" class="muted" style="margin-right:8px;">Standort:</label>
+           <select id="itdoku-location-select" style="margin-bottom:0.8rem;">
+             ${locations.map((l) => `<option value="${l.id}" ${l.id === itDokuActiveLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
+           </select>`;
+    document.getElementById("itdoku-location-select")?.addEventListener("change", (ev) => {
+      itDokuActiveLocationId = Number(ev.target.value);
+      drawItDoku(customerId, locations);
+    });
+  } else {
+    locationBarEl.innerHTML = "";
+  }
+  contentEl.innerHTML = loadingTextHtml("Lädt...");
+  if (itDokuActiveTab === "network-overview") {
+    if (!itDokuActiveLocationId) {
+      contentEl.innerHTML = `<p class="muted">Noch kein Standort angelegt — auf der Schränke-Seite einen anlegen.</p>`;
+      return;
+    }
+    renderNetworkOverviewSection(contentEl, itDokuActiveLocationId);
+  } else if (itDokuActiveTab === "notes") {
+    renderNotesSection(contentEl, customerId);
+  } else {
+    const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
+    renderRecordListSection(contentEl, customerId, rt);
+  }
+}
+
+async function renderWlanSection(container, locationId) {
+  const { items } = await api(`/api/locations/${locationId}/wlans`);
+  container.innerHTML = `
+    <div class="field-group-header" style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:0.5rem;">
+      <span></span>
+      ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="wlan-add-btn">+ WLAN hinzufügen</button>` : ""}
+    </div>
+    ${
+      items.length === 0
+        ? `<p class="muted">Noch kein WLAN hinterlegt.</p>`
+        : `<div class="list">
+      ${items
+        .map(
+          (w) => `
+        <div class="list-row" data-id="${w.id}">
+          <div>
+            <div class="name">${escapeHtml(w.ssid)}</div>
+            <div class="meta">${escapeHtml(w.verschluesselung || "—")} · <span class="mono sensitive-cell wlan-pw" data-id="${w.id}">${sensitiveWrapHtml(
+            `wlan_${w.id}`,
+            !!w.passwort
+          )}</span></div>
+          </div>
+          <div class="actions">
+            ${meState.canViewSecrets ? `<button type="button" class="btn btn-ghost btn-sm wlan-qr-btn" data-id="${w.id}" data-ssid="${escapeHtml(w.ssid)}" title="QR-Code zum Verbinden">QR-Code</button>` : ""}
+            ${
+              meState.canWrite
+                ? `<button type="button" class="btn-icon wlan-edit-btn" data-id="${w.id}" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
+                   <button type="button" class="btn-icon wlan-delete-btn" data-id="${w.id}" title="Löschen" style="color:var(--danger)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+                : ""
+            }
+          </div>
+        </div>
+      `
+        )
+        .join("")}
+    </div>`
+    }
+  `;
+  wireSensitiveDisplays(container, (field) => {
+    const id = field.replace("wlan_", "");
+    return items.find((w) => String(w.id) === id)?.passwort || "";
+  });
+  function openWlanDialog(wlan) {
+    const isEdit = !!wlan;
+    openDialog(`
+      <h2>${isEdit ? "WLAN bearbeiten" : "WLAN hinzufügen"}</h2>
+      <form id="wlan-form">
+        <label for="wlan-ssid">SSID</label>
+        <input id="wlan-ssid" name="ssid" type="text" required autofocus value="${escapeHtml(wlan?.ssid || "")}">
+        <label for="wlan-passwort">Passwort</label>
+        ${
+          meState.canViewSecrets
+            ? passwordInputHtml("wlan-passwort", "passwort", wlan?.passwort || "")
+            : `${passwordInputHtml("wlan-passwort", "passwort", "")}<p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern.</p>`
+        }
+        <label for="wlan-verschluesselung">Verschlüsselung</label>
+        <select id="wlan-verschluesselung" name="verschluesselung">
+          ${selectOptions(["WPA2", "WPA3", "WEP", "Offen"], wlan?.verschluesselung || "")}
+        </select>
+        <div id="wlan-error" class="field-error"></div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="wlan-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Hinzufügen"}</button>
+        </div>
+      </form>
+    `);
+    wirePasswordInputs(dialogContent);
+    document.getElementById("wlan-cancel").addEventListener("click", closeDialog);
+    document.getElementById("wlan-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = JSON.stringify({ ssid: fd.get("ssid"), passwort: fd.get("passwort"), verschluesselung: fd.get("verschluesselung") });
+      try {
+        if (isEdit) await api(`/api/wlans/${wlan.id}`, { method: "PATCH", body });
+        else await api(`/api/locations/${locationId}/wlans`, { method: "POST", body });
+        closeDialog();
+        renderWlanSection(container, locationId);
+      } catch (err) {
+        document.getElementById("wlan-error").textContent = err.message;
+      }
+    });
+  }
+  document.getElementById("wlan-add-btn")?.addEventListener("click", () => openWlanDialog(null));
+  container.querySelectorAll(".wlan-edit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openWlanDialog(items.find((w) => String(w.id) === btn.dataset.id)));
+  });
+  container.querySelectorAll(".wlan-delete-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const w = items.find((x) => String(x.id) === btn.dataset.id);
+      if (!confirm(`WLAN "${w.ssid}" wirklich löschen?`)) return;
+      await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
+      renderWlanSection(container, locationId);
+    });
+  });
+  container.querySelectorAll(".wlan-qr-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openDialog(`
+        <h2>QR-Code · ${escapeHtml(btn.dataset.ssid)}</h2>
+        <p class="muted">Zum Scannen mit dem Handy — verbindet direkt mit diesem WLAN.</p>
+        <div style="display:flex; justify-content:center; padding:var(--space-4) 0;">
+          <img src="/api/wlans/${btn.dataset.id}/qrcode.svg" alt="WLAN-QR-Code für ${escapeHtml(btn.dataset.ssid)}" width="220" height="220">
+        </div>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="wlan-qr-close">Schließen</button></div>
+      `);
+      document.getElementById("wlan-qr-close").addEventListener("click", closeDialog);
+    });
+  });
+}
+
+async function renderNetworkOverviewSection(container, locationId) {
+  const { overview } = await api(`/api/locations/${locationId}/network-overview`);
+  container.innerHTML = `
+    <form id="network-overview-form">
+      <fieldset ${meState.canWrite ? "" : "disabled"} style="border:0; margin:0; padding:0;">
+      ${NETWORK_OVERVIEW_GROUPS.map(
+        (g) => `
+        <fieldset class="field-group">
+          <legend>${escapeHtml(g.label)}</legend>
+          <div class="field-grid">
+            ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
+              .map(
+                (f) => `
+              <div class="field">
+                <label for="no-${f.name}">${escapeHtml(f.label)}</label>
+                ${
+                  f.sensitive
+                    ? meState.canViewSecrets
+                      ? passwordInputHtml(`no-${f.name}`, f.name, overview[f.name] || "")
+                      : `${passwordInputHtml(`no-${f.name}`, f.name, "")}
+                         <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
+                    : f.options
+                    ? `<select id="no-${f.name}" name="${f.name}">${selectOptions(f.options.filter(Boolean), overview[f.name] || "")}</select>`
+                    : `<input id="no-${f.name}" name="${f.name}" type="text" value="${escapeHtml(overview[f.name] || "")}">`
+                }
+                ${
+                  f.linkField
+                    ? `<label for="no-${f.linkField}" style="margin-top:6px;">Link</label>
+                       <div class="input-with-actions">
+                         <input id="no-${f.linkField}" name="${f.linkField}" type="url" placeholder="https://..." value="${escapeHtml(
+                        overview[f.linkField] || ""
+                      )}">
+                         ${
+                           overview[f.linkField]
+                             ? `<a class="btn-icon" href="${escapeHtml(overview[f.linkField])}" target="_blank" rel="noopener noreferrer" title="Öffnen">↗</a>`
+                             : ""
+                         }
+                       </div>`
+                    : ""
+                }
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </fieldset>
+      `
+      ).join("")}
+      </fieldset>
+      ${
+        meState.canWrite
+          ? `<div class="actions">
+        <button type="submit" class="btn btn-primary">Speichern</button>
+        <span id="no-saved" class="muted" style="display:none;">Gespeichert.</span>
+      </div>`
+          : ""
+      }
+    </form>
+    <fieldset class="field-group">
+      <legend>WLAN</legend>
+      <div id="wlan-section"></div>
+    </fieldset>
+  `;
+  wirePasswordInputs(container);
+  renderWlanSection(document.getElementById("wlan-section"), locationId);
+  document.getElementById("network-overview-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const body = {};
+    NETWORK_OVERVIEW_LAYOUT.forEach((f) => {
+      body[f.name] = fd.get(f.name);
+      if (f.linkField) body[f.linkField] = fd.get(f.linkField);
+    });
+    await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(body) });
+    const saved = document.getElementById("no-saved");
+    saved.style.display = "";
+    setTimeout(() => (saved.style.display = "none"), 2000);
+  });
+}
+
+// VLANs moved off the IT-Dokumentation tab bar onto their own page (2026-09-15), reached via a
+// button on the Schränke page — reuses the exact same generic renderRecordListSection every other
+// record type uses, just with VLAN_RECORD_TYPE instead of an entry from RECORD_TYPES.
+async function renderVlansPage(customerId) {
+  view.innerHTML = loadingHtml("Lädt VLANs...");
+  const { customer } = await api(`/api/customers/${customerId}`);
+  setHeaderPath(customer.name, "VLANs");
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <h1>VLANs</h1>
+      </div>
+    </div>
+    <div id="vlans-content"></div>
+  `;
+  renderRecordListSection(document.getElementById("vlans-content"), customerId, VLAN_RECORD_TYPE);
+}
+
+// --- Notizen / Runbooks ---
+// Plain text with optional checkable steps (see the notes/note_steps tables). Rendered, not
+// edited, as HTML: line breaks are preserved via CSS and URLs become links, but nothing else is
+// interpreted — no Markdown, matching every other free-text field in this app.
+function linkifyText(text) {
+  return escapeHtml(text || "").replace(
+    /(https?:\/\/[^\s<]+[^\s<.,;:!?)"'])/g,
+    (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="device-know-link">${url}</a>`
+  );
+}
+
+async function renderNotesSection(container, customerId) {
+  const { items } = await api(`/api/customers/${customerId}/notes`);
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div></div>
+      <div>${meState.canWrite ? `<button class="btn btn-primary" id="note-add-btn">+ Neue Notiz</button>` : ""}</div>
+    </div>
+    ${
+      items.length === 0
+        ? `<div class="empty-state">
+             <h2>Noch keine Notizen</h2>
+             <p>Für wiederkehrende Abläufe und Besonderheiten dieses Kunden — z.B. „Backup zurückspielen" oder „Neuer Mitarbeiter".</p>
+           </div>`
+        : `<div class="note-list">
+        ${items
+          .map(
+            (n) => `
+          <article class="note-card" data-id="${n.id}">
+            <header class="note-head">
+              <h3>${escapeHtml(n.titel)}</h3>
+              <div class="note-actions">
+                ${
+                  meState.canWrite
+                    ? `<button type="button" class="btn btn-ghost btn-sm note-edit-btn" data-id="${n.id}">Bearbeiten</button>
+                       <button type="button" class="btn btn-ghost btn-sm note-delete-btn" data-id="${n.id}" style="color:var(--danger)">Löschen</button>`
+                    : ""
+                }
+              </div>
+            </header>
+            ${n.inhalt ? `<div class="note-body">${linkifyText(n.inhalt)}</div>` : ""}
+            ${
+              n.steps.length === 0
+                ? ""
+                : `<ul class="note-steps">
+                ${n.steps
+                  .map(
+                    (s) => `
+                  <li class="note-step ${s.done ? "done" : ""}">
+                    <label>
+                      <input type="checkbox" class="note-step-box" data-id="${s.id}" ${s.done ? "checked" : ""} ${
+                      meState.canWrite ? "" : "disabled"
+                    }>
+                      <span class="note-step-text">${escapeHtml(s.text)}</span>
+                    </label>
+                    <span class="note-step-meta muted">${
+                      s.done && s.done_by ? `${escapeHtml(s.done_by)} · ${formatDateDe(s.done_at)}` : ""
+                    }</span>
+                  </li>`
+                  )
+                  .join("")}
+              </ul>
+              <p class="muted note-step-hint">Häkchen gelten für alle — sie dokumentieren den Stand, nicht einen einzelnen Durchlauf.</p>`
+            }
+            <footer class="note-foot muted">${escapeHtml(n.created_by || "")}${
+              n.created_by ? " · " : ""
+            }zuletzt geändert ${formatDateDe(n.updated_at)}</footer>
+          </article>`
+          )
+          .join("")}
+      </div>`
+    }
+  `;
+  document.getElementById("note-add-btn")?.addEventListener("click", () => openNoteDialog(container, customerId, null));
+  container.querySelectorAll(".note-edit-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openNoteDialog(container, customerId, items.find((n) => String(n.id) === btn.dataset.id)));
+  });
+  container.querySelectorAll(".note-delete-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const note = items.find((n) => String(n.id) === btn.dataset.id);
+      if (!confirm(`Notiz "${note.titel}" wirklich löschen?`)) return;
+      await api(`/api/notes/${btn.dataset.id}`, { method: "DELETE" });
+      renderNotesSection(container, customerId);
+    });
+  });
+  container.querySelectorAll(".note-step-box").forEach((box) => {
+    box.addEventListener("change", async () => {
+      // Optimistic: the row is already struck through by the click, so a failed save must put it
+      // back rather than leave the screen claiming something that isn't stored.
+      const li = box.closest(".note-step");
+      li.classList.toggle("done", box.checked);
+      try {
+        await api(`/api/note-steps/${box.dataset.id}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) });
+      } catch (err) {
+        box.checked = !box.checked;
+        li.classList.toggle("done", box.checked);
+        alert(err.message);
+      }
+    });
+  });
+}
+
+function openNoteDialog(container, customerId, note) {
+  const isEdit = !!note;
+  openDialog(`
+    <h2>${isEdit ? "Notiz bearbeiten" : "Neue Notiz"}</h2>
+    <form id="note-form">
+      <label for="note-titel">Titel</label>
+      <input id="note-titel" name="titel" type="text" required autofocus maxlength="200" value="${escapeHtml(note?.titel || "")}"
+             placeholder="z.B. Backup zurückspielen">
+      <label for="note-inhalt">Text</label>
+      <textarea id="note-inhalt" name="inhalt" rows="8" placeholder="Zeilenumbrüche bleiben erhalten, Links werden anklickbar.">${escapeHtml(
+        note?.inhalt || ""
+      )}</textarea>
+      <label>Schritte zum Abhaken (optional)</label>
+      <div id="note-steps-rows"></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="note-add-step">+ Schritt hinzufügen</button>
+      <div class="field-error" id="note-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="note-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  const rowsEl = document.getElementById("note-steps-rows");
+  // `focusIt` only for a row the user just asked for — focus must land in the new input, not stay
+  // on the button: typing straight after clicking otherwise sends every space keystroke back to
+  // the still-focused button, which adds yet another empty row (seen live before this fix).
+  function addStepRow(text, done, focusIt) {
+    const row = document.createElement("div");
+    row.className = "note-step-row";
+    row.innerHTML = `
+      <input type="text" class="note-step-input" maxlength="300" placeholder="Schritt beschreiben">
+      <button type="button" class="btn-icon note-step-remove" aria-label="Schritt entfernen">×</button>`;
+    // Set through .value, never interpolated into the markup above — a step's text is free input.
+    row.querySelector(".note-step-input").value = text || "";
+    row.dataset.done = done ? "true" : "false";
+    rowsEl.appendChild(row);
+    row.querySelector(".note-step-remove").addEventListener("click", () => row.remove());
+    if (focusIt) row.querySelector(".note-step-input").focus();
+  }
+  (note?.steps || []).forEach((s) => addStepRow(s.text, s.done, false));
+  document.getElementById("note-add-step").addEventListener("click", () => addStepRow("", false, true));
+  document.getElementById("note-cancel").addEventListener("click", closeDialog);
+  document.getElementById("note-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const steps = [...rowsEl.querySelectorAll(".note-step-row")]
+      .map((row) => ({ text: row.querySelector(".note-step-input").value.trim(), done: row.dataset.done === "true" }))
+      .filter((s) => s.text);
+    const body = JSON.stringify({
+      titel: document.getElementById("note-titel").value,
+      inhalt: document.getElementById("note-inhalt").value,
+      steps,
+    });
+    try {
+      if (isEdit) await api(`/api/notes/${note.id}`, { method: "PATCH", body });
+      else await api(`/api/customers/${customerId}/notes`, { method: "POST", body });
+      closeDialog();
+      renderNotesSection(container, customerId);
+    } catch (err) {
+      document.getElementById("note-error").textContent = err.message;
+    }
+  });
+}
+
+// Populated per customer whenever the "Geräte"-Tab (general-devices) needs its
+// "Verknüpftes Rack-Gerät" dropdown/badge — fetched once per renderRecordListSection call rather
+// than per row, since it's the same customer-wide list for every row in the table.
+let rackDevicesCache = [];
+// Populated whenever the "Geräte" or "Benutzer" tab is open — used both for the
+// general-device-select dropdown/badge on user entries and by the Windows-Server-Import summary.
+let generalDevicesCache = [];
+// Populated in renderRackEditor for the "Verbindung anlegen" dialog's VLAN datalist/hint (see
+// onPortClick) — the customer's named VLANs (IT-Dokumentation → VLANs-Tab), so the admin picks a
+// known "10 – Büro" instead of having to remember/retype bare numbers every time.
+let rackVlansCache = [];
+
+// The customer's Standorte, fetched whenever a record type has a location-select field — same
+// fetch-once-per-render-not-once-per-row reasoning as rackDevicesCache above.
+let locationsCache = [];
+// The customer's whole tag vocabulary ({id, name, device_count, license_count}) — feeds the
+// autocomplete in the record dialog and the bulk-tag dialog.
+let customerTagsCache = [];
+
+function locationBadge(locationId) {
+  const l = locationsCache.find((x) => String(x.id) === String(locationId));
+  if (!l) return `<span class="muted">—</span>`;
+  return escapeHtml(l.name);
+}
+
+function tagBadgesHtml(tags) {
+  if (!tags || tags.length === 0) return `<span class="muted">—</span>`;
+  return `<span class="tag-badges">${tags.map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}</span>`;
+}
+
+// --- Tag-Eingabefeld (Chips + Autocomplete) ---
+// A token input rather than a comma-separated text field: the whole point of tags is that the same
+// spelling gets reused, and a plain text field invites "Kasse, kasse , Kasse " three entries later.
+// The datalist gives the browser's own native autocomplete over the customer's existing tags —
+// no custom dropdown to keyboard-trap or style per browser.
+function tagInputHtml(currentTags) {
+  return `
+    <label for="rt-tag-entry">Tags</label>
+    <div class="tag-input" id="rt-tag-input">
+      <span class="tag-chips" id="rt-tag-chips">${(currentTags || [])
+        .map(
+          (t) =>
+            `<span class="tag-badge tag-badge-removable" data-tag="${escapeHtml(t)}">${escapeHtml(
+              t
+            )}<button type="button" class="tag-remove" aria-label="Tag ${escapeHtml(t)} entfernen">×</button></span>`
+        )
+        .join("")}</span>
+      <input id="rt-tag-entry" type="text" list="rt-tag-options" autocomplete="off" placeholder="Tag eingeben, Enter zum Hinzufügen">
+      <datalist id="rt-tag-options">${customerTagsCache
+        .map((t) => `<option value="${escapeHtml(t.name)}"></option>`)
+        .join("")}</datalist>
+    </div>`;
+}
+
+// Returns { values() } — the current tag list, read at submit time. Deliberately not a hidden form
+// field: FormData would need the chips serialized into one string and re-split server-side, and the
+// tags go over the wire as a real JSON array anyway.
+function wireTagInput(scopeEl) {
+  const chipsEl = scopeEl.querySelector("#rt-tag-chips");
+  const entry = scopeEl.querySelector("#rt-tag-entry");
+  if (!chipsEl || !entry) return null;
+  function current() {
+    return [...chipsEl.querySelectorAll(".tag-badge")].map((el) => el.dataset.tag);
+  }
+  function wireRemove(chip) {
+    chip.querySelector(".tag-remove").addEventListener("click", () => chip.remove());
+  }
+  chipsEl.querySelectorAll(".tag-badge").forEach(wireRemove);
+  function addTag(raw) {
+    const name = String(raw || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    if (!name) return;
+    // Case-insensitive duplicate check, matching the server's unique index — adding "kasse" to a
+    // row already tagged "Kasse" is a no-op, not a second chip.
+    if (current().some((t) => t.toLowerCase() === name.toLowerCase())) return;
+    const chip = document.createElement("span");
+    chip.className = "tag-badge tag-badge-removable";
+    chip.dataset.tag = name;
+    chip.textContent = name;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-remove";
+    btn.setAttribute("aria-label", `Tag ${name} entfernen`);
+    btn.textContent = "×";
+    chip.appendChild(btn);
+    chipsEl.appendChild(chip);
+    wireRemove(chip);
+  }
+  entry.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === ",") {
+      // Enter inside a form would otherwise submit it — adding a tag is what the key means here.
+      ev.preventDefault();
+      addTag(entry.value);
+      entry.value = "";
+    } else if (ev.key === "Backspace" && !entry.value) {
+      chipsEl.querySelector(".tag-badge:last-child")?.remove();
+    }
+  });
+  // Picking from the browser's datalist fires "change", not a keystroke — without this, choosing a
+  // suggestion with the mouse would leave it sitting in the input, un-added.
+  entry.addEventListener("change", () => {
+    if (entry.value) {
+      addTag(entry.value);
+      entry.value = "";
+    }
+  });
+  // Anything still typed but not confirmed when the form is submitted still counts — losing it
+  // because Enter wasn't pressed is the classic token-input papercut.
+  return {
+    values: () => {
+      if (entry.value.trim()) {
+        addTag(entry.value);
+        entry.value = "";
+      }
+      return current();
+    },
+  };
+}
+
+// Bulk tagging on top of the list's existing multi-select. Add and remove in one dialog rather than
+// two separate actions: "diese 30 Geräte sind jetzt Filiale-2, nicht mehr Zentrale" is one thought.
+function openBulkTagDialog(customerId, rt, ids, onDone) {
+  openDialog(`
+    <h2>Tags vergeben</h2>
+    <p class="muted">${ids.length} ${escapeHtml(rt.tabLabel)} ausgewählt.</p>
+    <form id="bulk-tag-form">
+      ${tagInputHtml([])}
+      <label for="bulk-tag-remove">Tags entfernen (optional)</label>
+      <div class="tag-input">
+        <input id="bulk-tag-remove" type="text" list="bulk-tag-remove-options" autocomplete="off" placeholder="Tag-Name, mehrere mit Komma">
+        <datalist id="bulk-tag-remove-options">${customerTagsCache
+          .map((t) => `<option value="${escapeHtml(t.name)}"></option>`)
+          .join("")}</datalist>
+      </div>
+      <div class="field-error" id="bulk-tag-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="bulk-tag-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Übernehmen</button>
+      </div>
+    </form>
+  `);
+  const tagField = wireTagInput(dialogContent);
+  document.getElementById("bulk-tag-cancel").addEventListener("click", closeDialog);
+  document.getElementById("bulk-tag-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const add = tagField ? tagField.values() : [];
+    const remove = document.getElementById("bulk-tag-remove").value.split(",").map((s) => s.trim()).filter(Boolean);
+    if (add.length === 0 && remove.length === 0) {
+      document.getElementById("bulk-tag-error").textContent = "Kein Tag angegeben.";
+      return;
+    }
+    try {
+      await api(`/api/customers/${customerId}/tags/bulk`, {
+        method: "POST",
+        body: JSON.stringify({ entity_type: rt.taggable, ids, add, remove }),
+      });
+      closeDialog();
+      onDone();
+    } catch (err) {
+      document.getElementById("bulk-tag-error").textContent = err.message;
+    }
+  });
+}
+
+// Assigns a Standort to many devices at once. The counterpart to bulk tagging, and the only
+// practical way to sort an existing customer's already-imported devices onto their sites — an
+// import that ran before Standorte existed left every device unassigned, and there is no reliable
+// way to guess them (the free-text Standort field is empty on all of them).
+function openBulkLocationDialog(customerId, ids, onDone) {
+  openDialog(`
+    <h2>Standort zuweisen</h2>
+    <p class="muted">${ids.length} Geräte ausgewählt.</p>
+    <form id="bulk-loc-form">
+      <label for="bulk-loc-select">Standort</label>
+      <select id="bulk-loc-select" name="location_id">
+        <option value="">— kein Standort —</option>
+        ${locationsCache.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+      </select>
+      <div class="field-error" id="bulk-loc-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="bulk-loc-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Zuweisen</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("bulk-loc-cancel").addEventListener("click", closeDialog);
+  document.getElementById("bulk-loc-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/customers/${customerId}/general-devices/bulk-location`, {
+        method: "POST",
+        body: JSON.stringify({ ids, location_id: document.getElementById("bulk-loc-select").value }),
+      });
+      closeDialog();
+      onDone();
+    } catch (err) {
+      document.getElementById("bulk-loc-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Geräte-Beziehungen im Bearbeiten-Dialog ---
+// A compact list plus one "add" row, inside the device dialog. Explicitly not a diagram: the whole
+// point of the "kleine Variante" is documenting "dieser Server hostet diese VM" where you're
+// already looking, not maintaining a second topology model beside the rack view.
+async function renderDeviceRelations(containerEl, device, customerId) {
+  if (!containerEl) return;
+  let data;
+  try {
+    data = await api(`/api/general-devices/${device.id}/relations`);
+  } catch {
+    containerEl.innerHTML = `<p class="muted">Verknüpfungen konnten nicht geladen werden.</p>`;
+    return;
+  }
+  const others = generalDevicesCache.filter((d) => String(d.id) !== String(device.id));
+  containerEl.innerHTML = `
+    ${
+      data.items.length === 0
+        ? `<p class="muted" style="margin-top:0;">Noch keine Verknüpfungen.</p>`
+        : `<ul class="relation-list">
+            ${data.items
+              .map(
+                (r) => `
+              <li class="relation-row" data-id="${r.id}">
+                <span class="relation-dir" aria-hidden="true">${r.direction === "out" ? "→" : "←"}</span>
+                <span class="relation-label">${escapeHtml(r.label || "verbunden mit")}</span>
+                <span class="relation-device">${
+                  r.geraetetyp ? `<span class="type-dot" style="background:var(${deviceTypeColorVar(r.geraetetyp)})"></span>` : ""
+                }${escapeHtml(r.device_name)}</span>
+                <span class="relation-origin muted">${r.direction === "out" ? "" : "(von dort verknüpft)"}</span>
+                ${
+                  meState.canWrite
+                    ? `<button type="button" class="btn-icon relation-delete-btn" data-id="${r.id}" title="Verknüpfung entfernen" style="color:var(--danger)">×</button>`
+                    : ""
+                }
+              </li>`
+              )
+              .join("")}
+          </ul>`
+    }
+    ${
+      !meState.canWrite || others.length === 0
+        ? ""
+        : `<div class="relation-add">
+            <input id="rel-label" type="text" list="rel-label-options" placeholder="Beziehung (z.B. hostet)" value="hostet">
+            <datalist id="rel-label-options">${data.labels.map((l) => `<option value="${escapeHtml(l)}"></option>`).join("")}</datalist>
+            <select id="rel-target"><option value="">— Gerät wählen —</option>${others
+              .map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`)
+              .join("")}</select>
+            <button type="button" class="btn btn-ghost btn-sm" id="rel-add-btn">Hinzufügen</button>
+          </div>
+          <div class="field-error" id="rel-error"></div>`
+    }
+  `;
+  containerEl.querySelectorAll(".relation-delete-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/device-relations/${btn.dataset.id}`, { method: "DELETE" });
+      renderDeviceRelations(containerEl, device, customerId);
+    });
+  });
+  document.getElementById("rel-add-btn")?.addEventListener("click", async () => {
+    const target = document.getElementById("rel-target").value;
+    const errEl = document.getElementById("rel-error");
+    errEl.textContent = "";
+    if (!target) {
+      errEl.textContent = "Bitte ein Gerät auswählen.";
+      return;
+    }
+    try {
+      await api(`/api/general-devices/${device.id}/relations`, {
+        method: "POST",
+        body: JSON.stringify({ related_device_id: target, label: document.getElementById("rel-label").value }),
+      });
+      renderDeviceRelations(containerEl, device, customerId);
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
+function linkedDeviceBadge(linkedId) {
+  if (!linkedId) return "—";
+  const d = rackDevicesCache.find((rd) => String(rd.id) === String(linkedId));
+  if (!d) return `<span class="muted">(gelöscht)</span>`;
+  return `<a href="#/schrank/${d.rack_id}" class="device-know-link" title="Im Schrank ${escapeHtml(d.rack_name)} anzeigen">${escapeHtml(
+    d.name
+  )}</a>`;
+}
+
+function linkedGeneralDeviceBadge(linkedId, customerId) {
+  if (!linkedId) return "—";
+  const d = generalDevicesCache.find((gd) => String(gd.id) === String(linkedId));
+  if (!d) return `<span class="muted">(gelöscht)</span>`;
+  return `<a href="#/kunden/${customerId}/it-doku?tab=general-devices" class="device-know-link" title="In IT-Dokumentation anzeigen">${escapeHtml(
+    d.name
+  )}</a>`;
+}
+
+// Plain-text search haystack for one row's client-side filter — every non-sensitive field's
+// displayed value (resolving device-select/general-device-select to the linked name, dates to
+// their displayed form), never the encrypted field, same "don't search ciphertext" reasoning as
+// the backend's global /api/search.
+function rowSearchText(item, rt) {
+  return rt.fields
+    .filter((f) => !f.sensitive && !f.hidden)
+    .map((f) => {
+      if (f.type === "date") return formatDateDe(item[f.name]);
+      if (f.type === "device-select") {
+        const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
+        return d ? d.name : "";
+      }
+      if (f.type === "general-device-select") {
+        const d = generalDevicesCache.find((gd) => String(gd.id) === String(item[f.name]));
+        return d ? d.name : "";
+      }
+      // The Standort's name, never its raw id — searching "3" must not match every device that
+      // happens to sit at location 3.
+      if (f.type === "location-select") {
+        const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
+        return l ? l.name : "";
+      }
+      return item[f.name] || "";
+    })
+    .join(" ")
+    .toLowerCase();
+}
+
+// Table columns for a compact field (see RECORD_TYPES) live in the row's "⋯" popover instead of
+// their own <th> — this builds just the value (no <td> wrapper) for that popover.
+function compactFieldValueHtml(f, item, customerId) {
+  if (f.sensitive) return sensitiveWrapHtml(f.name, !!item[f.name]);
+  if (f.type === "date") return escapeHtml(formatDateDe(item[f.name]));
+  if (f.type === "location-select") return locationBadge(item[f.name]);
+  if (f.type === "device-select") return linkedDeviceBadge(item[f.name]);
+  if (f.type === "general-device-select") return linkedGeneralDeviceBadge(item[f.name], customerId);
+  if (f.name === "geraetetyp") {
+    return `${
+      item[f.name] ? `<span class="type-dot" style="background:var(${deviceTypeColorVar(item[f.name])})"></span>` : ""
+    }${escapeHtml(item[f.name] || "—")}`;
+  }
+  return escapeHtml(item[f.name] || "—");
+}
+
+// --- Sortier-/Filterzustand je Record-Liste ---
+// Kept in memory per record type so switching tabs back and forth doesn't reset the sort you just
+// set, but deliberately NOT in the URL or localStorage: this is a working view of a list, not
+// something worth bookmarking, and a sticky filter that survives a reload would eventually have
+// someone staring at a filtered list wondering where their devices went.
+const recordListState = {};
+function listStateFor(key) {
+  if (!recordListState[key]) recordListState[key] = { sortField: null, sortDir: "asc", query: "", chips: {} };
+  return recordListState[key];
+}
+
+// The value a row sorts by for a given column — resolves the same things the cell displays
+// (linked device names, the Standort's name) rather than the raw id, so the order matches what's
+// actually on screen. Returns "" for anything unset; those always sort last, in both directions.
+function recordSortValue(item, f) {
+  if (!f) return "";
+  if (f.type === "date") return item[f.name] || "";
+  if (f.type === "location-select") return locationsCache.find((l) => String(l.id) === String(item[f.name]))?.name || "";
+  if (f.type === "device-select") return rackDevicesCache.find((d) => String(d.id) === String(item[f.name]))?.name || "";
+  if (f.type === "general-device-select") return generalDevicesCache.find((d) => String(d.id) === String(item[f.name]))?.name || "";
+  if (f.name === "__tags") return (item.tags || []).join(", ");
+  return String(item[f.name] ?? "").trim();
+}
+
+async function renderRecordListSection(container, customerId, rt) {
+  // `hidden` heißt: existiert in der Datenbank, aber nirgends auf dem Bildschirm (siehe users.geraet).
+  const visibleFields = rt.fields.filter((f) => !f.compact && !f.hidden);
+  const compactFields = rt.fields.filter((f) => f.compact && !f.hidden);
+  // Only used to prefix "Benutzername" as "DOMAIN\user" on the Geräte-Tab (see username rendering
+  // below) — left empty/unused for every other record type.
+  let singleCustomerDomain = "";
+  const needsLocations = rt.fields.some((f) => f.type === "location-select");
+  const [{ items }] = await Promise.all([
+    api(`/api/customers/${customerId}/${rt.key}`),
+    rt.key === "general-devices"
+      ? api(`/api/customers/${customerId}/rack-devices`).then((r) => (rackDevicesCache = r.items))
+      : Promise.resolve(),
+    needsLocations ? api(`/api/customers/${customerId}/locations`).then((r) => (locationsCache = r.locations)) : Promise.resolve(),
+    // The customer's whole tag vocabulary — the autocomplete needs every tag, including ones not
+    // currently on any row of this tab, so it can't be derived from `items` alone.
+    rt.taggable ? api(`/api/customers/${customerId}/tags`).then((r) => (customerTagsCache = r.tags)) : Promise.resolve(),
+    rt.key === "general-devices" || rt.key === "users"
+      ? api(`/api/customers/${customerId}/general-devices-list`).then((r) => (generalDevicesCache = r.items))
+      : Promise.resolve(),
+    // Only prefixed when there's exactly one documented domain for the customer — with several
+    // differently-domained Standorte, guessing which one a given device belongs to would be more
+    // likely wrong than just leaving the plain username alone.
+    rt.key === "general-devices"
+      ? api(`/api/customers/${customerId}/domains`).then((r) => {
+          if (r.domains.length === 1) singleCustomerDomain = r.domains[0];
+        })
+      : Promise.resolve(),
+  ]);
+  function displayUsername(raw) {
+    const v = (raw || "").trim();
+    if (!v || !singleCustomerDomain || v.includes("\\") || v.includes("@")) return v;
+    return `${singleCustomerDomain}\\${v}`;
+  }
+  // Import/bulk-maintenance actions are each reached for once in a while (initial setup, an
+  // occasional re-scan), not on every visit — tucked into a Werkzeuge dropdown so the header stays
+  // down to "+ Neuer Eintrag" for the record types where there'd otherwise be 3-4 buttons up top.
+  // A record type with only one such action (just Excel-Import) keeps it as a plain button instead
+  // — a one-item dropdown is just an extra click for no real decluttering benefit.
+  const rtToolsItems = [
+    ...(rt.key === "users" ? [{ label: "Geräte automatisch verknüpfen", id: "rt-auto-link-btn" }] : []),
+    ...(rt.key === "general-devices"
+      ? [
+          { label: "Netzwerk-Scan / Re-Scan", id: "rt-import-btn" },
+          { label: "Geräte-Import (Windows/Scan/RMM)", id: "rt-combined-import-btn" },
+          { label: "Doppel-Einträge finden", id: "rt-duplicates-btn" },
+          { label: "Gerätetypen aus MAC nachtragen", id: "rt-fill-types-btn" },
+        ]
+      : []),
+    { label: "Excel-Import", id: "rt-excel-import-btn" },
+  ];
+  const state = listStateFor(rt.key);
+  // Columns are the visible fields plus, for a taggable type, one synthetic "Tags" column. Sorting
+  // is offered on everything except password columns (their displayed value is "••••••••" for
+  // everyone, so sorting by it would be theatre).
+  const columns = [
+    ...visibleFields.map((f) => ({ field: f, label: f.label, sortable: !f.sensitive })),
+    ...(rt.taggable ? [{ field: { name: "__tags" }, label: "Tags", sortable: true }] : []),
+  ];
+  // A chip only exists for a value that's actually on a row — a filter that can only ever return
+  // nothing isn't worth the space. Ordered by frequency: the big groups are what you reach for.
+  // The values one row contributes to a given chip group. A device has many tags but exactly one
+  // Standort — and "no Standort" is itself a group worth filtering by (that's how you find the
+  // devices still waiting to be assigned), unlike an empty Gerätetyp, which is just missing data.
+  function chipValuesOf(cf, item) {
+    if (cf.kind === "tags") return item.tags || [];
+    if (cf.kind === "location") {
+      const l = locationsCache.find((x) => String(x.id) === String(item[cf.field]));
+      return [l ? l.name : "Ohne Standort"];
+    }
+    return [String(item[cf.field] || "").trim()].filter(Boolean);
+  }
+  function chipOptions(cf) {
+    const counts = new Map();
+    for (const item of items) {
+      const values = chipValuesOf(cf, item);
+      for (const v of values) {
+        const key = v.toLowerCase();
+        if (!counts.has(key)) counts.set(key, { label: v, n: 0 });
+        counts.get(key).n++;
+      }
+    }
+    return [...counts.entries()]
+      .map(([key, v]) => ({ key, label: v.label, n: v.n }))
+      .sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, "de"))
+      .slice(0, 14);
+  }
+  const chipFilters = (rt.chipFilters || [])
+    .map((cf) => ({ ...cf, options: chipOptions(cf) }))
+    // A field/Standort group with a single value partitions nothing (every row has it) — hide it.
+    // Tags are different: a tag applies to a subset by definition, so even one tag is a useful
+    // filter, and hiding it would mean you can't filter by the first tag you ever create.
+    .filter((cf) => (cf.kind === "tags" ? cf.options.length >= 1 : cf.options.length > 1));
+  for (const cf of chipFilters) if (!state.chips[cf.key]) state.chips[cf.key] = new Set();
+
+  function matchesFilters(item) {
+    const q = state.query;
+    if (q) {
+      const haystack = `${rowSearchText(item, rt)} ${(item.tags || []).join(" ").toLowerCase()}`;
+      if (!haystack.includes(q)) return false;
+    }
+    for (const cf of chipFilters) {
+      const selected = state.chips[cf.key];
+      if (!selected || selected.size === 0) continue;
+      if (!chipValuesOf(cf, item).some((v) => selected.has(v.toLowerCase()))) return false;
+    }
+    return true;
+  }
+
+  function currentRows() {
+    const filtered = items.filter(matchesFilters);
+    if (!state.sortField) return filtered;
+    const f = state.sortField === "__tags" ? { name: "__tags" } : rt.fields.find((x) => x.name === state.sortField);
+    const dir = state.sortDir === "desc" ? -1 : 1;
+    return [...filtered].sort((a, b) => {
+      const av = recordSortValue(a, f);
+      const bv = recordSortValue(b, f);
+      // Unset values always sink to the bottom, whichever direction is active — a column of empty
+      // cells at the top is never what you asked for when you clicked "sort".
+      if (!av !== !bv) return av ? -1 : 1;
+      if (!av && !bv) return 0;
+      // numeric:true makes "PC-2" sort before "PC-10" and orders IP addresses octet-by-octet.
+      return dir * String(av).localeCompare(String(bv), "de", { numeric: true, sensitivity: "base" });
+    });
+  }
+
+  function cellHtml(f, item) {
+    if (f.name === "__tags") return `<td>${tagBadgesHtml(item.tags)}</td>`;
+    if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item[f.name])}</td>`;
+    if (f.type === "date") return `<td class="${expiryClass(item[f.name])}">${escapeHtml(formatDateDe(item[f.name]))}</td>`;
+    if (f.type === "device-select") return `<td>${linkedDeviceBadge(item[f.name])}</td>`;
+    if (f.type === "general-device-select") return `<td>${linkedGeneralDeviceBadge(item[f.name], customerId)}</td>`;
+    if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
+    if (rt.key === "users" && f.name === rt.nameField) return `<td><a href="#" class="rt-row-open">${escapeHtml(item[f.name] || "")}</a></td>`;
+    if (rt.key === "general-devices" && f.name === "username") return `<td>${escapeHtml(displayUsername(item[f.name]))}</td>`;
+    if (f.type === "url")
+      return `<td>${
+        item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
+      }</td>`;
+    if (f.name === "geraetetyp")
+      return `<td>${
+        item[f.name] ? `<span class="type-dot" style="background:var(${deviceTypeColorVar(item[f.name])})"></span>` : ""
+      }${escapeHtml(item[f.name] || "")}</td>`;
+    if (f.clamp) return `<td class="cell-clamp" title="${escapeHtml(item[f.name] || "")}">${escapeHtml(item[f.name] || "")}</td>`;
+    return `<td>${escapeHtml(item[f.name] || "")}</td>`;
+  }
+
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        ${
+          !meState.canWrite
+            ? ""
+            : `${rt.key === "general-devices" ? `<button class="btn btn-ghost" id="rt-bulk-location-btn" style="display:none;">Standort zuweisen</button>` : ""}
+        ${rt.taggable ? `<button class="btn btn-ghost" id="rt-bulk-tag-btn" style="display:none;">Tags vergeben</button>` : ""}
+        <button class="btn btn-ghost" id="rt-bulk-delete-btn" style="color:var(--danger); display:none;">Ausgewählte löschen</button>
+        ${rtToolsItems.length > 1 ? toolsMenuHtml(rtToolsItems) : `<button class="btn btn-ghost" id="${rtToolsItems[0].id}">${escapeHtml(rtToolsItems[0].label)}</button>`}
+        <button class="btn btn-primary" id="rt-add-btn">+ Neuer Eintrag</button>`
+        }
+      </div>
+    </div>
+    ${
+      items.length === 0
+        ? ""
+        : `<div class="rt-toolbar">
+      <div class="kunden-search-wrap" style="max-width:420px;">
+        <svg class="kunden-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input id="rt-filter" class="kunden-search-input" type="text" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen..." value="${escapeHtml(state.query)}">
+      </div>
+      ${chipFilters
+        .map(
+          (cf) => `
+        <div class="chip-group" role="group" aria-label="Nach ${escapeHtml(cf.label)} filtern" data-chip-key="${escapeHtml(cf.key)}">
+          <span class="chip-group-label">${escapeHtml(cf.label)}</span>
+          ${cf.options
+            .map(
+              (o) => `<button type="button" class="chip" data-chip-key="${escapeHtml(cf.key)}" data-chip-value="${escapeHtml(o.key)}"
+                       aria-pressed="${state.chips[cf.key].has(o.key) ? "true" : "false"}">${escapeHtml(o.label)}<span class="chip-count">${o.n}</span></button>`
+            )
+            .join("")}
+        </div>`
+        )
+        .join("")}
+      <div class="rt-result-count muted" id="rt-result-count" aria-live="polite"></div>
+    </div>`
+    }
+    ${
+      items.length === 0
+        ? `<div class="empty-state">
+              <h2>Noch keine ${escapeHtml(rt.tabLabel)}</h2>
+              <p>Leg den ersten Eintrag über „+ Neuer Eintrag" an${
+                rt.key === "general-devices" || rt.key === "users" ? " oder importiere ihn" : ""
+              }.</p>
+            </div>`
+        : `<div style="overflow-x:auto"><table class="conn-table sortable-table" id="rt-table">
+      <thead><tr>
+        ${meState.canWrite ? `<th><input type="checkbox" id="rt-select-all" title="Alle auswählen"></th>` : ""}
+        ${columns
+          .map((c) =>
+            c.sortable
+              ? `<th aria-sort="none" data-sort-field="${escapeHtml(c.field.name)}"><button type="button" class="th-sort">${escapeHtml(
+                  c.label
+                )}<span class="sort-arrow" aria-hidden="true"></span></button></th>`
+              : `<th>${escapeHtml(c.label)}</th>`
+          )
+          .join("")}
+        <th></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>`
+    }
+  `;
+
+  const table = document.getElementById("rt-table");
+  const tbody = table ? table.querySelector("tbody") : null;
+  const resultCountEl = document.getElementById("rt-result-count");
+
+  // One redraw path for sort, chips and the search box alike — the previous row-hiding approach
+  // (toggling tr.hidden on a fixed row order) can't express sorting, and keeping two mechanisms
+  // would mean a sorted list silently un-sorting itself the moment someone typed in the box.
+  function drawRows() {
+    if (!tbody) return;
+    const rows = currentRows();
+    tbody.innerHTML = rows
+      .map(
+        (item) => `
+        <tr data-id="${item.id}">
+          ${meState.canWrite ? `<td><input type="checkbox" class="rt-select"></td>` : ""}
+          ${columns.map((c) => cellHtml(c.field, item)).join("")}
+          <td style="white-space:nowrap;">
+            ${compactFields.length > 0 ? `<button class="btn-icon row-more-btn" title="Weitere Details">⋯</button>` : ""}
+            ${
+              meState.canWrite
+                ? `<button class="btn-icon rt-edit-btn" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
+            <button class="btn-icon rt-delete-btn" title="Löschen" style="color:var(--danger)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
+                : ""
+            }
+          </td>
+        </tr>`
+      )
+      .join("");
+    if (rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="${columns.length + (meState.canWrite ? 2 : 1)}" class="muted" style="padding:var(--space-5); text-align:center;">
+        Keine Einträge passen zu Suche und Filtern.</td></tr>`;
+    }
+    if (resultCountEl) {
+      const filtersActive = state.query || chipFilters.some((cf) => state.chips[cf.key].size > 0);
+      resultCountEl.textContent = filtersActive ? `${rows.length} von ${items.length}` : `${items.length} Einträge`;
+    }
+    table.querySelectorAll("th[data-sort-field]").forEach((th) => {
+      const active = th.dataset.sortField === state.sortField;
+      th.setAttribute("aria-sort", active ? (state.sortDir === "asc" ? "ascending" : "descending") : "none");
+      th.querySelector(".sort-arrow").textContent = active ? (state.sortDir === "asc" ? "↑" : "↓") : "";
+    });
+    const selectAll = document.getElementById("rt-select-all");
+    if (selectAll) selectAll.checked = false;
+    wireRows();
+    updateBulkButtons();
+  }
+
+  const filterInput = document.getElementById("rt-filter");
+  if (filterInput) {
+    filterInput.addEventListener("input", () => {
+      state.query = filterInput.value.trim().toLowerCase();
+      drawRows();
+    });
+  }
+  container.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const set = state.chips[chip.dataset.chipKey];
+      const value = chip.dataset.chipValue;
+      if (set.has(value)) set.delete(value);
+      else set.add(value);
+      chip.setAttribute("aria-pressed", set.has(value) ? "true" : "false");
+      drawRows();
+    });
+  });
+  if (table) {
+    table.querySelectorAll("th[data-sort-field] .th-sort").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const field = btn.closest("th").dataset.sortField;
+        if (state.sortField === field) state.sortDir = state.sortDir === "asc" ? "desc" : "asc";
+        else {
+          state.sortField = field;
+          state.sortDir = "asc";
+        }
+        drawRows();
+      });
+    });
+  }
+
+  const autoLinkBtn = document.getElementById("rt-auto-link-btn");
+  if (autoLinkBtn) {
+    // Re-entrancy flag, not a disabled/loading-text state — this now lives inside the Werkzeuge
+    // dropdown, which closes the instant it's clicked (see wireToolsMenu), so there's no visible
+    // button left to update; the closing alert() is the actual feedback.
+    let autoLinkRunning = false;
+    autoLinkBtn.addEventListener("click", async () => {
+      if (autoLinkRunning) return;
+      autoLinkRunning = true;
+      try {
+        const { linked, checked } = await api(`/api/customers/${customerId}/users/auto-link-devices`, { method: "POST" });
+        alert(linked > 0 ? `${linked} von ${checked} unverknüpften Benutzern automatisch verknüpft.` : "Keine passenden Geräte gefunden.");
+        if (linked > 0) renderRecordListSection(container, customerId, rt);
+      } finally {
+        autoLinkRunning = false;
+      }
+    });
+  }
+
+  function openRecordDialog(item) {
+    const isEdit = !!item;
+    function renderField(f) {
+      return `
+          <label for="rt-${f.name}">${escapeHtml(f.label)}</label>
+          ${
+            f.sensitive
+              ? meState.canViewSecrets
+                ? passwordInputHtml(`rt-${f.name}`, f.name, (item && item[f.name]) || "")
+                : `${passwordInputHtml(`rt-${f.name}`, f.name, "")}
+                   <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
+              : f.type === "device-select"
+              ? `<select id="rt-${f.name}" name="${f.name}">
+                  <option value="">— kein Rack-Gerät —</option>
+                  ${rackDevicesCache
+                    .map(
+                      (d) =>
+                        `<option value="${d.id}" ${
+                          item && String(item[f.name]) === String(d.id) ? "selected" : ""
+                        }>${escapeHtml(d.rack_name)} · ${escapeHtml(d.name)}</option>`
+                    )
+                    .join("")}
+                </select>`
+              : f.type === "general-device-select"
+              ? `<select id="rt-${f.name}" name="${f.name}">
+                  <option value="">— kein Gerät —</option>
+                  ${generalDevicesCache
+                    .map(
+                      (d) =>
+                        `<option value="${d.id}" ${
+                          item && String(item[f.name]) === String(d.id) ? "selected" : ""
+                        }>${escapeHtml(d.name)}</option>`
+                    )
+                    .join("")}
+                </select>`
+              : f.type === "location-select"
+              ? `<select id="rt-${f.name}" name="${f.name}">
+                  <option value="">— kein Standort —</option>
+                  ${locationsCache
+                    .map(
+                      (l) =>
+                        `<option value="${l.id}" ${
+                          item && String(item[f.name]) === String(l.id) ? "selected" : ""
+                        }>${escapeHtml(l.name)}</option>`
+                    )
+                    .join("")}
+                </select>`
+              : `<input id="rt-${f.name}" name="${f.name}" type="${f.type || "text"}" value="${escapeHtml(
+                  (item && item[f.name]) || ""
+                )}">`
+          }
+        `;
+    }
+    // Record types with 6 or fewer fields stay a flat list; general-devices' 10 fields are
+    // clustered into fieldGroups (see RECORD_TYPES) so the dialog doesn't read as one
+    // undifferentiated wall of inputs — same pattern as NETWORK_OVERVIEW_LAYOUT's groups.
+    const dialogFields = rt.fields.filter((f) => !f.hidden);
+    const fieldsHtml = rt.fieldGroups
+      ? rt.fieldGroups
+          .map(
+            (g) => `
+          <fieldset class="field-group">
+            <legend>${escapeHtml(g.label)}</legend>
+            ${dialogFields
+              .filter((f) => f.group === g.key)
+              .map(renderField)
+              .join("")}
+          </fieldset>
+        `
+          )
+          .join("")
+      : dialogFields.map(renderField).join("");
+    openDialog(`
+      <h2>${isEdit ? "Eintrag bearbeiten" : "Neuer Eintrag"}</h2>
+      <form id="rt-form">
+        ${fieldsHtml}
+        ${rt.taggable ? tagInputHtml((item && item.tags) || []) : ""}
+        ${
+          // Geräte-Beziehungen only make sense for a device that already exists (both ends need an
+          // id), so a brand-new entry gets the section on its next open rather than a disabled one now.
+          rt.key === "general-devices" && isEdit
+            ? `<fieldset class="field-group">
+                 <legend>Verknüpfte Geräte</legend>
+                 <div id="rt-relations">${loadingTextHtml("Lädt Verknüpfungen...")}</div>
+               </fieldset>`
+            : ""
+        }
+        <div class="field-error" id="rt-error"></div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+        </div>
+      </form>
+    `);
+    wirePasswordInputs(dialogContent);
+    const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
+    if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
+    // Users only: picking a device in "Server/Gerät" also fills the plain-text "Gerät" field with
+    // its name, so the two stay in sync instead of reading as two unrelated fields (the free-text
+    // one stays editable/independent — e.g. for a device not documented in general_devices yet —
+    // this just saves retyping the name when a real link is being made).
+    const linkedDeviceSelect = document.getElementById("rt-linked_general_device_id");
+    const geraetInput = document.getElementById("rt-geraet");
+    if (linkedDeviceSelect && geraetInput) {
+      linkedDeviceSelect.addEventListener("change", () => {
+        if (!linkedDeviceSelect.value) return;
+        const d = generalDevicesCache.find((gd) => String(gd.id) === linkedDeviceSelect.value);
+        if (d) geraetInput.value = d.name;
+      });
+    }
+    document.getElementById("rt-cancel").addEventListener("click", closeDialog);
+    document.getElementById("rt-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = {};
+      // Versteckte Felder haben kein Eingabefeld — ihr bisheriger Wert wird unverändert
+      // mitgeschickt, sonst würde ihn jedes Speichern leeren.
+      rt.fields.forEach((f) => (body[f.name] = f.hidden ? (item && item[f.name]) || "" : fd.get(f.name)));
+      if (tagField) body.tags = tagField.values();
+      try {
+        if (isEdit) {
+          await api(`/api/${rt.key}/${item.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        } else {
+          await api(`/api/customers/${customerId}/${rt.key}`, { method: "POST", body: JSON.stringify(body) });
+        }
+        closeDialog();
+        renderRecordListSection(container, customerId, rt);
+      } catch (err) {
+        document.getElementById("rt-error").textContent = err.message;
+      }
+    });
+  }
+
+  const addBtn = document.getElementById("rt-add-btn");
+  if (addBtn) addBtn.addEventListener("click", () => openRecordDialog(null));
+
+  const importBtn = document.getElementById("rt-import-btn");
+  if (importBtn) importBtn.addEventListener("click", () => renderScanImportStep1(container, customerId, rt));
+
+  const combinedImportBtn = document.getElementById("rt-combined-import-btn");
+  if (combinedImportBtn) combinedImportBtn.addEventListener("click", () => renderCombinedImportStep1(container, customerId, rt));
+
+  const excelImportBtn = document.getElementById("rt-excel-import-btn");
+  if (excelImportBtn) excelImportBtn.addEventListener("click", () => renderExcelImportStep1(container, customerId, rt));
+
+  const duplicatesBtn = document.getElementById("rt-duplicates-btn");
+  if (duplicatesBtn) duplicatesBtn.addEventListener("click", () => renderDuplicatesScreen(container, customerId, rt));
+
+  const fillTypesBtn = document.getElementById("rt-fill-types-btn");
+  if (fillTypesBtn) {
+    // Re-entrancy flag statt disabled-Zustand: der Eintrag sitzt im Werkzeuge-Menü, das sich beim
+    // Klick sofort schließt (siehe wireToolsMenu) — sichtbar wäre so ein Zustand also nie.
+    let fillRunning = false;
+    fillTypesBtn.addEventListener("click", async () => {
+      if (fillRunning) return;
+      fillRunning = true;
+      try {
+        const { filled, checked } = await api(`/api/customers/${customerId}/general-devices/fill-types-from-mac`, { method: "POST" });
+        alert(
+          filled > 0
+            ? `${filled} von ${checked} Geräten ohne Typ wurden anhand ihrer MAC-Adresse eingeordnet.`
+            : checked === 0
+            ? "Alle Geräte mit MAC-Adresse haben bereits einen Typ."
+            : `Keiner der ${checked} Hersteller ließ sich einem Gerätetyp zuordnen.`
+        );
+        if (filled > 0) renderRecordListSection(container, customerId, rt);
+      } finally {
+        fillRunning = false;
+      }
+    });
+  }
+
+  wireToolsMenu();
+
+  const bulkDeleteBtn = document.getElementById("rt-bulk-delete-btn");
+  const bulkTagBtn = document.getElementById("rt-bulk-tag-btn");
+  const bulkLocationBtn = document.getElementById("rt-bulk-location-btn");
+  function selectedIds() {
+    if (!table) return [];
+    return [...table.querySelectorAll(".rt-select:checked")].map((cb) => cb.closest("tr").dataset.id);
+  }
+  function updateBulkButtons() {
+    const checked = selectedIds().length;
+    if (bulkDeleteBtn) {
+      bulkDeleteBtn.style.display = checked > 0 ? "" : "none";
+      bulkDeleteBtn.textContent = `Ausgewählte löschen (${checked})`;
+    }
+    if (bulkTagBtn) {
+      bulkTagBtn.style.display = checked > 0 ? "" : "none";
+      bulkTagBtn.textContent = `Tags vergeben (${checked})`;
+    }
+    if (bulkLocationBtn) {
+      bulkLocationBtn.style.display = checked > 0 ? "" : "none";
+      bulkLocationBtn.textContent = `Standort zuweisen (${checked})`;
+    }
+  }
+  const selectAllBox = document.getElementById("rt-select-all");
+  if (selectAllBox && table) {
+    selectAllBox.addEventListener("change", () => {
+      // "Alle" means every row currently on screen, i.e. after filtering — selecting hidden rows
+      // you can't see and then bulk-deleting them would be the worst possible surprise.
+      table.querySelectorAll(".rt-select").forEach((cb) => (cb.checked = selectAllBox.checked));
+      updateBulkButtons();
+    });
+  }
+  if (bulkDeleteBtn) {
+    bulkDeleteBtn.addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (ids.length === 0) return;
+      if (!confirm(`${ids.length} Einträge wirklich unwiderruflich löschen?`)) return;
+      bulkDeleteBtn.disabled = true;
+      try {
+        await Promise.all(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
+        renderRecordListSection(container, customerId, rt);
+      } finally {
+        bulkDeleteBtn.disabled = false;
+      }
+    });
+  }
+  if (bulkTagBtn) {
+    bulkTagBtn.addEventListener("click", () => {
+      const ids = selectedIds();
+      if (ids.length === 0) return;
+      openBulkTagDialog(customerId, rt, ids, () => renderRecordListSection(container, customerId, rt));
+    });
+  }
+  if (bulkLocationBtn) {
+    bulkLocationBtn.addEventListener("click", () => {
+      const ids = selectedIds();
+      if (ids.length === 0) return;
+      openBulkLocationDialog(customerId, ids, () => renderRecordListSection(container, customerId, rt));
+    });
+  }
+
+  // Re-attached after every redraw (sort, filter, search) — the rows themselves are rebuilt each
+  // time, so listeners bound to the old <tr>s would be gone with them.
+  function wireRows() {
+    if (!table) return;
+    wireSensitiveDisplays(table, (field, wrap) => {
+      const id = wrap.closest("tr").dataset.id;
+      const item = items.find((i) => String(i.id) === id);
+      return item ? item[field] : "";
+    });
+    table.querySelectorAll(".rt-edit-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.closest("tr").dataset.id;
+        openRecordDialog(items.find((i) => String(i.id) === id));
+      });
+    });
+    table.querySelectorAll(".rt-delete-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.closest("tr").dataset.id;
+        const item = items.find((i) => String(i.id) === id);
+        if (!confirm(`"${item[rt.nameField] || rt.entityLabel}" wirklich löschen?`)) return;
+        await api(`/api/${rt.key}/${id}`, { method: "DELETE" });
+        renderRecordListSection(container, customerId, rt);
+      });
+    });
+    table.querySelectorAll(".rt-row-open").forEach((a) => {
+      a.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        const id = a.closest("tr").dataset.id;
+        const item = items.find((i) => String(i.id) === id);
+        if (item) openUserDetail(item, customerId, () => openRecordDialog(item));
+      });
+    });
+    // "⋯" popover for the compact columns (see compactFieldValueHtml/closeRowMoreMenu) — appended
+    // to <body> and positioned via getBoundingClientRect so it never gets clipped by the table's
+    // own overflow-x:auto wrapper, which a CSS-only (position:absolute inside the row) popover would be.
+    table.querySelectorAll(".row-more-btn").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const reopening = openRowMoreMenuBtn === btn;
+        closeRowMoreMenu();
+        if (reopening) return;
+        const id = btn.closest("tr").dataset.id;
+        const item = items.find((i) => String(i.id) === id);
+        if (!item) return;
+        const menu = document.createElement("div");
+        menu.className = "row-more-menu";
+        menu.innerHTML = compactFields
+          .map(
+            (f) => `
+          <div class="rmm-field">
+            <div class="rmm-label">${escapeHtml(f.label)}</div>
+            <div class="rmm-value">${compactFieldValueHtml(f, item, customerId)}</div>
+          </div>
+        `
+          )
+          .join("");
+        document.body.appendChild(menu);
+        wireSensitiveDisplays(menu, (field) => item[field]);
+        const rect = btn.getBoundingClientRect();
+        menu.style.top = `${rect.bottom + 4}px`;
+        menu.style.left = `${Math.max(8, rect.right - menu.offsetWidth)}px`;
+        openRowMoreMenu = menu;
+        openRowMoreMenuBtn = btn;
+      });
+    });
+    table.querySelectorAll(".rt-select").forEach((cb) => cb.addEventListener("change", updateBulkButtons));
+  }
+
+  drawRows();
+
+  if (pendingCombinedImport && rt.key === "general-devices") {
+    const { locationId } = pendingCombinedImport;
+    pendingCombinedImport = null;
+    renderCombinedImportStep1(container, customerId, rt, locationId);
+  }
+}
+
+// --- Benutzer-Detailansicht: alle Felder auf einen Blick, inkl. eingebettetem verknüpften Gerät ---
+// The user asked for this explicitly: clicking a Benutzer should show everything about them at
+// once, including the linked device's own info — not just a small "→ Gerätename" badge they'd
+// have to separately click through to the Geräte-Tab and search for.
+const USER_DETAIL_DEVICE_FIELDS = [
+  { name: "name", label: "Name" },
+  { name: "ip_adresse", label: "IP-Adresse" },
+  { name: "geraetetyp", label: "Gerätetyp" },
+  { name: "standort", label: "Standort" },
+  { name: "username", label: "Benutzername" },
+  { name: "passwort", label: "Passwort", sensitive: true },
+  { name: "os", label: "Betriebssystem" },
+  { name: "bemerkungen", label: "Bemerkungen" },
+];
+
+async function openUserDetail(item, customerId, onEdit) {
+  openDialog(loadingTextHtml("Lädt..."));
+  let device = null;
+  if (item.linked_general_device_id) {
+    try {
+      const { items: devices } = await api(`/api/customers/${customerId}/general-devices`);
+      device = devices.find((d) => String(d.id) === String(item.linked_general_device_id)) || null;
+    } catch {
+      device = null;
+    }
+  }
+  openDialog(`
+    <h2>${escapeHtml(item.benutzer || "Benutzer")}</h2>
+    <div class="field-grid">
+      <div class="field"><label>E-Mail</label><div>${escapeHtml(item.email || "—")}</div></div>
+      <div class="field"><label>Passwort</label><div class="mono sensitive-cell">${sensitiveWrapHtml("passwort", !!item.passwort)}</div></div>
+      <div class="field" style="grid-column:1/-1;"><label>Sonstiges</label><div>${escapeHtml(item.sonstiges || "—")}</div></div>
+    </div>
+    ${
+      !item.linked_general_device_id
+        ? `<p class="muted" style="margin-top:1rem;">Kein Server/Gerät verknüpft.</p>`
+        : !device
+        ? `<p class="muted" style="margin-top:1rem;">Verknüpftes Gerät wurde gelöscht.</p>`
+        : `<h3 style="margin:1.2rem 0 0.4rem; font-size:0.95rem;">Verknüpftes Gerät: ${escapeHtml(device.name)}</h3>
+           <div class="field-grid">
+             ${USER_DETAIL_DEVICE_FIELDS.map(
+               (f) => `
+               <div class="field"><label>${escapeHtml(f.label)}</label><div class="${f.sensitive ? "mono sensitive-cell" : ""}">${
+                 f.sensitive ? sensitiveWrapHtml(`device_${f.name}`, !!device[f.name]) : escapeHtml(device[f.name] || "—")
+               }</div></div>`
+             ).join("")}
+           </div>`
+    }
+    <div class="actions" style="margin-top:1.2rem;">
+      <button type="button" class="btn btn-ghost" id="ud-close">Schließen</button>
+      ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="ud-edit">Bearbeiten</button>` : ""}
+    </div>
+  `);
+  wireSensitiveDisplays(dialogContent, (field) => {
+    if (field === "passwort") return item.passwort;
+    if (device && field.startsWith("device_")) return device[field.slice("device_".length)];
+    return "";
+  });
+  document.getElementById("ud-close").addEventListener("click", closeDialog);
+  document.getElementById("ud-edit")?.addEventListener("click", () => {
+    closeDialog();
+    onEdit();
+  });
+}
+
+// --- Import-Ergebnis: gemeinsame "was wurde importiert"-Übersicht + Drucken/Exportieren ---
+// Shared by the network-scan, Excel and Windows-Server importers below — each hands it one or
+// more named sections (a heading + the imported rows + column definitions) once its commit step
+// succeeds, instead of navigating straight back to the plain record list. Reuses the exact same
+// @media-print isolation technique as printItDoku (a dedicated, normally-hidden print area).
+function recordTypeColumns(rt) {
+  return rt.fields.map((f) => ({
+    label: f.label,
+    value: (item) => {
+      if (f.type === "date") return formatDateDe(item[f.name]);
+      if (f.type === "device-select") {
+        const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
+        return d ? `${d.rack_name} · ${d.name}` : "—";
+      }
+      if (f.type === "general-device-select") {
+        const d = generalDevicesCache.find((gd) => String(gd.id) === String(item[f.name]));
+        return d ? d.name : "—";
+      }
+      if (f.type === "location-select") {
+        const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
+        return l ? l.name : "—";
+      }
+      return item[f.name] || "";
+    },
+  }));
+}
+
+function sectionTableHtml(section, tableClass) {
+  if (section.rows.length === 0) return `<p class="muted">Keine Einträge.</p>`;
+  return `<table class="${tableClass}">
+    <thead><tr>${section.columns.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr></thead>
+    <tbody>
+      ${section.rows
+        .map(
+          (r) => `<tr>${section.columns.map((c) => `<td>${escapeHtml(String(c.value(r) ?? ""))}</td>`).join("")}</tr>`
+        )
+        .join("")}
+    </tbody>
+  </table>`;
+}
+
+function importSummaryPrintArea() {
+  let area = document.getElementById("import-summary-print");
+  if (!area) {
+    area = document.createElement("div");
+    area.id = "import-summary-print";
+    document.body.appendChild(area);
+  }
+  return area;
+}
+
+async function printImportSummary(customerId, title, sections) {
+  const { customer } = await api(`/api/customers/${customerId}`);
+  const today = new Date().toLocaleDateString("de-DE");
+  importSummaryPrintArea().innerHTML = `
+    <div class="itdoku-print">
+      <h1>${escapeHtml(customer.name)} — ${escapeHtml(title)}</h1>
+      <p class="muted">Stand: ${today}</p>
+      ${sections.map((sec) => `<h3>${escapeHtml(sec.heading)}</h3>${sectionTableHtml(sec, "print-table")}`).join("")}
+    </div>
+  `;
+  window.print();
+}
+
+function renderImportSummaryScreen(container, customerId, rt, { title, sections }) {
+  const totalCount = sections.reduce((sum, sec) => sum + sec.rows.length, 0);
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <h2 style="margin:0;">${escapeHtml(title)}</h2>
+        <p class="muted">${totalCount} ${totalCount === 1 ? "Eintrag" : "Einträge"} importiert.</p>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-ghost" id="import-summary-print-btn">Drucken / Exportieren</button>
+        <button type="button" class="btn btn-primary" id="import-summary-done-btn">Fertig</button>
+      </div>
+    </div>
+    ${sections
+      .map(
+        (sec) => `
+      <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">${escapeHtml(sec.heading)}</h2>
+      <div style="overflow-x:auto">${sectionTableHtml(sec, "conn-table")}</div>
+    `
+      )
+      .join("")}
+  `;
+  document
+    .getElementById("import-summary-print-btn")
+    .addEventListener("click", () => printImportSummary(customerId, title, sections));
+  document
+    .getElementById("import-summary-done-btn")
+    .addEventListener("click", () => renderRecordListSection(container, customerId, rt));
+}
+
+// --- Excel-Bulk-Import (alte Kunden-Vorlagen) — verfügbar für alle 5 Datensatz-Typen ---
+// Same "admin reviews every row before anything is written" shape as the network-scan importer:
+// upload → server does fuzzy header matching → editable preview table → explicit commit.
+async function renderExcelImportStep1(container, customerId, rt) {
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
+    </div>
+    <h2>Excel-Import: ${escapeHtml(rt.tabLabel)}</h2>
+    <p class="muted">Lädt die erste Tabelle mit Daten aus der Excel-Datei, versucht Spalten anhand ihrer Überschrift automatisch den ${escapeHtml(
+      rt.tabLabel
+    )}-Feldern zuzuordnen. Nichts wird gespeichert, bevor du im nächsten Schritt bestätigst.</p>
+    <input type="file" id="excel-import-file" accept=".xlsx,.xls">
+    <div class="field-error" id="excel-import-error"></div>
+  `;
+  document.getElementById("excel-import-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+  document.getElementById("excel-import-file").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      const res = await fetch(`/api/customers/${customerId}/bulk-import/${rt.key}/preview`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Fehler");
+      renderExcelImportStep2(container, customerId, rt, data);
+    } catch (err) {
+      document.getElementById("excel-import-error").textContent = err.message;
+    }
+  });
+}
+
+function renderExcelImportStep2(container, customerId, rt, data) {
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
+      <div>
+        <button type="button" class="btn btn-ghost" id="excel-import-cancel">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="excel-import-commit">Ausgewählte übernehmen</button>
+      </div>
+    </div>
+    <h2>Vorschau: ${data.rowCount} Zeile(n) gefunden</h2>
+    <p class="muted">
+      Automatisch zugeordnet: ${data.matchedFields.map((f) => escapeHtml(fieldLabel(rt, f))).join(", ") || "keine"}.
+      ${
+        data.unmatchedColumns.length > 0
+          ? `Nicht zugeordnete Spalten aus der Datei (ignoriert): ${data.unmatchedColumns.map(escapeHtml).join(", ")}.`
+          : ""
+      }
+      Alle Felder unten sind editierbar — bitte vor dem Übernehmen kurz gegenprüfen.
+    </p>
+    ${
+      data.rows.length === 0
+        ? `<p class="muted">Keine Datenzeilen gefunden.</p>`
+        : `<div style="overflow-x:auto"><table class="conn-table" id="excel-import-table">
+      <thead><tr>
+        <th></th>
+        ${rt.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}
+      </tr></thead>
+      <tbody>
+        ${data.rows
+          .map(
+            (row, i) => `
+          <tr data-i="${i}">
+            <td><input type="checkbox" class="excel-row-check" checked></td>
+            ${rt.fields
+              .map(
+                (f) =>
+                  `<td><input type="text" class="excel-cell" data-field="${f.name}" value="${escapeHtml(row[f.name] || "")}"></td>`
+              )
+              .join("")}
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+    <div class="field-error" id="excel-import-error"></div>
+  `;
+  document.getElementById("excel-import-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+  document.getElementById("excel-import-cancel").addEventListener("click", () => renderRecordListSection(container, customerId, rt));
+  document.getElementById("excel-import-commit").addEventListener("click", async () => {
+    const rows = [];
+    document.querySelectorAll("#excel-import-table tbody tr").forEach((tr) => {
+      if (!tr.querySelector(".excel-row-check").checked) return;
+      const obj = {};
+      tr.querySelectorAll(".excel-cell").forEach((input) => (obj[input.dataset.field] = input.value));
+      rows.push(obj);
+    });
+    if (rows.length === 0) {
+      document.getElementById("excel-import-error").textContent = "Nichts ausgewählt.";
+      return;
+    }
+    try {
+      const { items } = await api(`/api/customers/${customerId}/bulk-import/${rt.key}/commit`, {
+        method: "POST",
+        body: JSON.stringify({ rows }),
+      });
+      renderImportSummaryScreen(container, customerId, rt, {
+        title: `Import-Ergebnis: Excel-Import (${rt.tabLabel})`,
+        sections: [{ heading: rt.tabLabel, rows: items, columns: recordTypeColumns(rt) }],
+      });
+    } catch (err) {
+      document.getElementById("excel-import-error").textContent = err.message;
+    }
+  });
+}
+
+function fieldLabel(rt, fieldName) {
+  const f = rt.fields.find((x) => x.name === fieldName);
+  return f ? f.label : fieldName;
+}
+
+// --- Netzwerk-Scan-Import (Advanced IP Scanner) for the "Geräte" record type ---
+// Status text is shown as-is (whatever the scanner printed, e.g. "On"/"Keine Reaktion") — this
+// only controls the muted-vs-normal styling so a "no response" row stands out visually without
+// being hidden or excluded; the admin still decides per row via the checkbox.
+const ALIVE_STATUS_VALUES = new Set(["on", "alive", "up", "1", "true", "ja", "ein", "online"]);
+
+async function renderScanImportStep1(container, customerId, rt) {
+  const { locations } = await api(`/api/customers/${customerId}/locations`);
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <div class="crumb"><a href="#" id="scan-import-back">← Zurück zur Liste</a></div>
+        <h1 style="font-size:1.15rem;">Import / Re-Scan aus Netzwerk-Scan</h1>
+      </div>
+    </div>
+    <p class="muted">
+      In Advanced IP Scanner: <strong>Datei → Speichern unter...</strong>, als CSV, XML oder HTML exportieren
+      und hier hochladen. Neue Geräte werden vorgeschlagen (Gerätetyp anhand des MAC-Herstellers,
+      bei Bedarf per Online-Abfrage ergänzt), und bei bereits dokumentierten Geräten wird angezeigt,
+      falls sich IP-Adresse oder Name seit der letzten Dokumentation geändert haben. Auf der
+      nächsten Seite kann noch alles angepasst werden, bevor etwas gespeichert wird.
+    </p>
+    ${
+      locations.length > 1
+        ? `<div class="field" style="max-width:320px;">
+             <label for="scan-location">Standort <span class="muted">(für DHCP-Filter)</span></label>
+             <select id="scan-location">${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}</select>
+           </div>`
+        : ""
+    }
+    <div style="display:flex; align-items:center; gap:12px;">
+      <input type="file" id="scan-file-input" accept=".csv,.xml,.txt,.html,.htm" hidden>
+      <button type="button" class="btn btn-primary" id="scan-choose-btn">Datei auswählen</button>
+      <span id="scan-filename" class="muted"></span>
+    </div>
+    <div class="field-error" id="scan-error"></div>
+  `;
+  document.getElementById("scan-import-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+  const fileInput = document.getElementById("scan-file-input");
+  document.getElementById("scan-choose-btn").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    document.getElementById("scan-filename").textContent = `${file.name} — lade...`;
+    document.getElementById("scan-error").textContent = "";
+    const fd = new FormData();
+    fd.append("file", file);
+    const locationSelect = document.getElementById("scan-location");
+    if (locationSelect) fd.append("location_id", locationSelect.value);
+    try {
+      const res = await fetch(`/api/customers/${customerId}/general-devices/import-preview`, { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
+      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      const total = (data.newRows || []).length + (data.changedRows || []).length + (data.unchangedCount || 0);
+      if (total === 0) {
+        document.getElementById("scan-filename").textContent = file.name;
+        document.getElementById("scan-error").textContent = "Keine Geräte in der Datei gefunden.";
+        return;
+      }
+      renderScanImportStep2(container, customerId, rt, data.newRows || [], data.changedRows || [], data.unchangedCount || 0);
+    } catch (err) {
+      document.getElementById("scan-filename").textContent = file.name;
+      document.getElementById("scan-error").textContent = err.message;
+    }
+  });
+}
+
+function renderScanImportStep2(container, customerId, rt, newRows, changedRows, unchangedCount) {
+  const summaryParts = [];
+  if (newRows.length) summaryParts.push(`${newRows.length} neu`);
+  if (changedRows.length) summaryParts.push(`${changedRows.length} geändert`);
+  if (unchangedCount) summaryParts.push(`${unchangedCount} unverändert`);
+
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <h1 style="font-size:1.15rem;">Import-Vorschau (${summaryParts.join(", ")})</h1>
+        <p class="muted">Gerätetyp ist ein Vorschlag anhand des MAC-Herstellers — bitte prüfen.</p>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-ghost" id="scan-import-cancel">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="scan-import-commit">Ausgewählte übernehmen</button>
+      </div>
+    </div>
+    ${
+      newRows.length === 0
+        ? ""
+        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Neue Geräte</h2>
+    <div style="overflow-x:auto"><table class="conn-table" id="scan-new-table">
+      <thead><tr>
+        <th></th><th>IP</th><th>MAC</th><th>Status</th><th>Hersteller</th><th>Name</th><th>Gerätetyp</th><th>Standort</th><th>Passwort</th>
+      </tr></thead>
+      <tbody>
+        ${newRows
+          .map(
+            (r, i) => `
+          <tr data-idx="${i}">
+            <td><input type="checkbox" class="scan-include" checked></td>
+            <td class="mono">${escapeHtml(r.ip)}</td>
+            <td class="mono">${escapeHtml(r.mac)}</td>
+            <td class="${ALIVE_STATUS_VALUES.has(r.status.toLowerCase()) ? "" : "muted"}">${escapeHtml(r.status)}</td>
+            <td>${escapeHtml(r.manufacturer)}</td>
+            <td><input type="text" class="scan-name" value="${escapeHtml(r.name)}"></td>
+            <td><input type="text" class="scan-type" value="${escapeHtml(r.suggestedType)}"></td>
+            <td><input type="text" class="scan-standort" value=""></td>
+            <td>${passwordInputHtml(`scan-new-pw-${i}`, `scan-new-pw-${i}`, "")}</td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+    ${
+      changedRows.length === 0
+        ? ""
+        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Geänderte Geräte (Re-Scan)</h2>
+    <div style="overflow-x:auto"><table class="conn-table" id="scan-changed-table">
+      <thead><tr>
+        <th></th><th>MAC</th><th>Hersteller</th><th>Name</th><th>IP</th>
+      </tr></thead>
+      <tbody>
+        ${changedRows
+          .map(
+            (r, i) => `
+          <tr data-idx="${i}" data-existing-id="${r.existingId}">
+            <td><input type="checkbox" class="scan-include" checked></td>
+            <td class="mono">${escapeHtml(r.mac)}</td>
+            <td>${escapeHtml(r.manufacturer)}</td>
+            <td>${diffCellHtml(r.changes.name, r.name)}</td>
+            <td class="mono">${diffCellHtml(r.changes.ip, r.ip)}</td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+    <div class="field-error" id="scan-import-error"></div>
+  `;
+  wirePasswordInputs(container);
+  document
+    .getElementById("scan-import-cancel")
+    .addEventListener("click", () => renderRecordListSection(container, customerId, rt));
+  document.getElementById("scan-import-commit").addEventListener("click", async () => {
+    const creates = [];
+    const newTable = document.getElementById("scan-new-table");
+    if (newTable) {
+      newTable.querySelectorAll("tbody tr").forEach((tr) => {
+        if (!tr.querySelector(".scan-include").checked) return;
+        const idx = Number(tr.dataset.idx);
+        const r = newRows[idx];
+        creates.push({
+          ip_adresse: r.ip,
+          mac_adresse: r.mac,
+          name: tr.querySelector(".scan-name").value,
+          geraetetyp: tr.querySelector(".scan-type").value,
+          standort: tr.querySelector(".scan-standort").value,
+          username: "",
+          passwort: document.getElementById(`scan-new-pw-${idx}`).value,
+          os: "",
+          bemerkungen: r.manufacturer
+            ? `Importiert via Netzwerk-Scan — Hersteller: ${r.manufacturer}`
+            : "Importiert via Netzwerk-Scan",
+        });
+      });
+    }
+    const updates = [];
+    const changedTable = document.getElementById("scan-changed-table");
+    if (changedTable) {
+      changedTable.querySelectorAll("tbody tr").forEach((tr) => {
+        if (!tr.querySelector(".scan-include").checked) return;
+        const idx = Number(tr.dataset.idx);
+        const r = changedRows[idx];
+        updates.push({ id: Number(tr.dataset.existingId), ip_adresse: r.ip, name: r.name });
+      });
+    }
+    if (creates.length === 0 && updates.length === 0) {
+      document.getElementById("scan-import-error").textContent = "Nichts ausgewählt.";
+      return;
+    }
+    try {
+      await api(`/api/customers/${customerId}/general-devices/import-commit`, {
+        method: "POST",
+        body: JSON.stringify({ creates, updates }),
+      });
+      const summaryRows = [
+        ...creates.map((r) => ({ ...r, _aktion: "Neu" })),
+        ...updates.map((r) => ({ ...r, _aktion: "Aktualisiert" })),
+      ];
+      renderImportSummaryScreen(container, customerId, rt, {
+        title: "Import-Ergebnis: Netzwerk-Scan",
+        sections: [
+          {
+            heading: "Geräte",
+            rows: summaryRows,
+            columns: [
+              { label: "Aktion", value: (r) => r._aktion },
+              { label: "Name", value: (r) => r.name },
+              { label: "IP-Adresse", value: (r) => r.ip_adresse },
+              { label: "MAC-Adresse", value: (r) => r.mac_adresse },
+              { label: "Gerätetyp", value: (r) => r.geraetetyp },
+              { label: "Standort", value: (r) => r.standort },
+            ],
+          },
+        ],
+      });
+    } catch (err) {
+      document.getElementById("scan-import-error").textContent = err.message;
+    }
+  });
+}
+
+// change: {old, new} | undefined. Shows a strike-through old value → the new one when something
+// changed, otherwise just the plain current value.
+function diffCellHtml(change, currentValue) {
+  if (!change) return escapeHtml(currentValue || "");
+  return `<span class="diff-old">${escapeHtml(change.old || "–")}</span> → <span class="diff-new">${escapeHtml(
+    change.new
+  )}</span>`;
+}
+
+// --- Kombinierter Geräte-Import: Windows-Export + Netzwerk-Scan (Advanced IP Scanner) + RMM-Export ---
+// One upload step accepting up to three optional files, merged server-side into one deduplicated
+// device list (server.js's mergeDeviceSources) instead of three separate imports the admin would
+// otherwise have to reconcile by hand. Server/Netzwerk-Übersicht/Benutzer only appear when a
+// Windows-Export was included (only that source can provide them); the device list itself can come
+// from any combination of the three, and merges across sources when the same physical device shows
+// up in more than one (matched by MAC, else by name). An RMM export's "Letzte Anmeldung" auto-links
+// the matching user to that device on commit — more reliable than guessing from name similarity.
+async function renderCombinedImportStep1(container, customerId, rt, preselectLocationId) {
+  const { locations } = await api(`/api/customers/${customerId}/locations`);
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <div class="crumb"><a href="#" id="ci-back">← Zurück zur Liste</a></div>
+        <h1 style="font-size:1.15rem;">Geräte-Import</h1>
+      </div>
+    </div>
+    <p class="muted">
+      Bis zu drei Quellen gleichzeitig hochladen — werden zu einer gemeinsamen Übersicht
+      zusammengeführt (Duplikate über MAC-Adresse/Name erkannt), bevor irgendetwas gespeichert wird.
+      Mindestens eine Datei wählen.
+    </p>
+    ${
+      locations.length > 1
+        ? `<div class="field" style="max-width:320px;">
+             <label for="ci-location">Standort <span class="muted">(für DHCP-Filter &amp; Netzwerk-Übersicht)</span></label>
+             <select id="ci-location">${locations
+               .map(
+                 (l) =>
+                   `<option value="${l.id}" ${String(l.id) === String(preselectLocationId) ? "selected" : ""}>${escapeHtml(l.name)}</option>`
+               )
+               .join("")}</select>
+           </div>`
+        : ""
+    }
+    <div class="field-grid">
+      <div class="field">
+        <label>Windows-Server-Export</label>
+        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Server, Netzwerk-Daten, Benutzer, ggf. Domänen-PCs (PowerShell-Skript).</p>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <a class="btn btn-ghost" href="/export-windows-server.ps1" download>Skript herunterladen</a>
+          <input type="file" id="ci-windows-input" accept=".json" hidden>
+          <button type="button" class="btn btn-ghost" id="ci-windows-choose">Datei wählen</button>
+          <span id="ci-windows-name" class="muted"></span>
+        </div>
+      </div>
+      <div class="field">
+        <label>Netzwerk-Scan (Advanced IP Scanner)</label>
+        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Findet auch Geräte ohne Windows/Domäne (Drucker, NAS, PCs in Arbeitsgruppen ...).</p>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <input type="file" id="ci-scan-input" accept=".csv,.xml,.html,.htm,.txt" hidden>
+          <button type="button" class="btn btn-ghost" id="ci-scan-choose">Datei wählen</button>
+          <span id="ci-scan-name" class="muted"></span>
+        </div>
+      </div>
+      <div class="field">
+        <label>RMM-Export</label>
+        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Nicht jeder Kunde hat unser RMM-Tool — falls ja, liefert es die reichhaltigsten Daten (Seriennummer, Garantie, letzter Benutzer).</p>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <input type="file" id="ci-rmm-input" accept=".csv" hidden>
+          <button type="button" class="btn btn-ghost" id="ci-rmm-choose">Datei wählen</button>
+          <span id="ci-rmm-name" class="muted"></span>
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:1.2rem;">
+      <button type="button" class="btn btn-primary" id="ci-continue" disabled>Weiter</button>
+    </div>
+    <div class="field-error" id="ci-error"></div>
+  `;
+  document.getElementById("ci-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+
+  const files = { windows: null, scan: null, rmm: null };
+  const continueBtn = document.getElementById("ci-continue");
+  function wireFilePicker(key, inputId, chooseId, nameId) {
+    const input = document.getElementById(inputId);
+    document.getElementById(chooseId).addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      files[key] = input.files[0] || null;
+      document.getElementById(nameId).textContent = files[key] ? files[key].name : "";
+      continueBtn.disabled = !files.windows && !files.scan && !files.rmm;
+    });
+  }
+  wireFilePicker("windows", "ci-windows-input", "ci-windows-choose", "ci-windows-name");
+  wireFilePicker("scan", "ci-scan-input", "ci-scan-choose", "ci-scan-name");
+  wireFilePicker("rmm", "ci-rmm-input", "ci-rmm-choose", "ci-rmm-name");
+
+  continueBtn.addEventListener("click", async () => {
+    continueBtn.disabled = true;
+    continueBtn.textContent = "Lade...";
+    document.getElementById("ci-error").textContent = "";
+    const fd = new FormData();
+    if (files.windows) fd.append("windowsFile", files.windows);
+    if (files.scan) fd.append("scanFile", files.scan);
+    if (files.rmm) fd.append("rmmFile", files.rmm);
+    const locationSelect = document.getElementById("ci-location");
+    if (locationSelect) fd.append("location_id", locationSelect.value);
+    try {
+      const res = await fetch(`/api/customers/${customerId}/combined-import/preview`, { method: "POST", body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.needsLocation) throw new Error("Bitte zuerst einen Standort auswählen.");
+      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      renderCombinedImportStep2(container, customerId, rt, data);
+    } catch (err) {
+      document.getElementById("ci-error").textContent = err.message;
+      continueBtn.disabled = false;
+      continueBtn.textContent = "Weiter";
+    }
+  });
+}
+
+const CI_NETWORK_FIELDS = [
+  { key: "domaene", label: "Domäne" },
+  { key: "dns", label: "DNS" },
+  { key: "gateway", label: "Gateway" },
+  { key: "ip_adressbereich", label: "IP-Adressbereich" },
+  { key: "dhcp_bereich", label: "DHCP-Bereich" },
+  { key: "oeffentliche_ip", label: "Öffentliche IP" },
+  { key: "domaenen_admin", label: "Domänen-Admin" },
+];
+
+// Warum ein Gerät aus dem Import einem vorhandenen zugeordnet wurde — in der Sprache, in der man es
+// auch beurteilen kann: die MAC ist so nah an einem Beweis wie es hier wird, der Name ist verlässlich,
+// die IP allein ist nur ein Verdacht (DHCP vergibt Adressen neu).
+const MATCH_REASON_LABELS = {
+  mac: "gleiche MAC-Adresse",
+  name: "gleicher Name",
+  ip: "nur gleiche IP — bitte prüfen",
+};
+
+function renderCombinedImportStep2(container, customerId, rt, data) {
+  const { server, serverExisting, network, users, devices, locationId, duplicateGroups, locations } = data;
+  const hasNetworkData = network && CI_NETWORK_FIELDS.some((f) => network[f.key]);
+  const locationName = (id) => locations?.find((l) => String(l.id) === String(id))?.name || "";
+  const matchedCount = devices.filter((d) => d.match && d.defaultMode === "update").length;
+  const conflictCount = devices.reduce((n, d) => n + (d.defaultMode === "update" ? d.conflicts.length : 0), 0);
+  const skippedCount = devices.filter((d) => d.skipReason).length;
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <h1 style="font-size:1.15rem;">Import-Vorschau</h1>
+        <p class="muted">${devices.length} Gerät(e)${users.length ? `, ${users.length} Benutzer` : ""} gefunden.</p>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="button" class="btn btn-ghost" id="ci-cancel">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="ci-commit">Übernehmen</button>
+      </div>
+    </div>
+    ${
+      !server
+        ? ""
+        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Server</h2>
+    ${
+      serverExisting
+        ? `<p class="muted">Bereits dokumentiert als „${escapeHtml(
+            serverExisting.name
+          )}" — Benutzer werden damit verknüpft, es wird kein neues Gerät angelegt.</p>
+           <input type="hidden" id="ci-server-existing-id" value="${serverExisting.id}">`
+        : `<div style="overflow-x:auto"><table class="conn-table">
+      <thead><tr><th></th><th>Name</th><th>IP-Adresse</th><th>Betriebssystem</th><th>Bemerkungen</th></tr></thead>
+      <tbody><tr>
+        <td><input type="checkbox" id="ci-server-include" checked></td>
+        <td><input type="text" id="ci-server-name" value="${escapeHtml(server.name)}"></td>
+        <td><input type="text" id="ci-server-ip" value="${escapeHtml(server.ip_adresse)}"></td>
+        <td><input type="text" id="ci-server-os" value="${escapeHtml(server.os)}"></td>
+        <td><input type="text" id="ci-server-bemerkungen" value="${escapeHtml(server.bemerkungen)}"></td>
+      </tr></tbody>
+    </table></div>`
+    }
+    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Netzwerk-Übersicht</h2>
+    <label style="display:flex; align-items:center; gap:6px; font-weight:normal;">
+      <input type="checkbox" id="ci-network-include" ${hasNetworkData ? "checked" : ""}>
+      Erkannte Werte in die Netzwerk-Übersicht des Kunden übernehmen (überschreibt nur leere Felder, nie bereits vorhandene Angaben)
+    </label>
+    <div style="overflow-x:auto"><table class="conn-table">
+      <thead><tr>${CI_NETWORK_FIELDS.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
+      <tbody><tr>
+        ${CI_NETWORK_FIELDS.map(
+          (f) => `<td><input type="text" class="ci-network-field" data-key="${f.key}" value="${escapeHtml((network && network[f.key]) || "")}"></td>`
+        ).join("")}
+      </tr></tbody>
+    </table></div>
+    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Benutzer</h2>
+    ${
+      users.length === 0
+        ? `<p class="muted">Keine Benutzer in der Datei gefunden.</p>`
+        : `<div style="overflow-x:auto"><table class="conn-table" id="ci-users-table">
+      <thead><tr><th></th><th>Benutzer</th><th>E-Mail</th><th>Passwort</th><th>Sonstiges</th></tr></thead>
+      <tbody>
+        ${users
+          .map(
+            (u, i) => `
+          <tr data-idx="${i}">
+            <td><input type="checkbox" class="ci-user-include" ${!u.alreadyExists && u.includeDefault !== false ? "checked" : ""}></td>
+            <td>
+              <input type="text" class="ci-user-name" value="${escapeHtml(u.benutzer)}">
+              ${u.alreadyExists ? `<div class="muted" style="font-size:0.8em;">bereits vorhanden</div>` : ""}
+              ${
+                // Karteileichen kommen abgewählt, aber mit Begründung — ein AD ohne je gelöschte
+                // Konten ist der Normalfall, und 40 tote Benutzer in der Doku helfen niemandem.
+                u.disabled ? `<div class="muted" style="font-size:0.8em;">im AD deaktiviert</div>` : ""
+              }
+              ${
+                typeof u.inactiveDays === "number" && u.inactiveDays > 365
+                  ? `<div class="muted" style="font-size:0.8em;">seit ${u.inactiveDays} Tagen nicht angemeldet</div>`
+                  : ""
+              }
+            </td>
+            <td><input type="text" class="ci-user-email" value="${escapeHtml(u.email)}"></td>
+            <td>${passwordInputHtml(`ci-user-pw-${i}`, `ci-user-pw-${i}`, "")}</td>
+            <td><input type="text" class="ci-user-sonstiges" value="${escapeHtml(u.sonstiges)}"></td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }`
+    }
+    ${
+      !duplicateGroups || duplicateGroups.length === 0
+        ? ""
+        : `<h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Doppel-Einträge im Bestand (${duplicateGroups.length})</h2>
+    <p class="muted">Diese Geräte stehen schon vor diesem Import mehrfach in der Doku. Zusammenführen behält den ältesten Eintrag (mit seinen Tags, Verknüpfungen und Benutzern) und übernimmt aus den anderen alles, was dort ausgefüllt ist.</p>
+    <div id="ci-duplicates">
+      ${duplicateGroups
+        .map(
+          (g, gi) => `
+        <div class="dup-group" data-idx="${gi}">
+          <label class="dup-merge-toggle">
+            <input type="checkbox" class="ci-dup-include"> Zusammenführen <span class="muted">(${MATCH_REASON_LABELS[g.reason] || g.reason})</span>
+          </label>
+          <table class="conn-table">
+            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th></tr></thead>
+            <tbody>
+              ${g.rows
+                .map(
+                  (r) => `
+                <tr>
+                  <td><input type="radio" name="ci-dup-keep-${gi}" value="${r.id}" ${r.id === g.keepId ? "checked" : ""}></td>
+                  <td>${escapeHtml(r.name || "")}</td>
+                  <td class="mono">${escapeHtml(r.ip_adresse || "")}</td>
+                  <td class="mono">${escapeHtml(r.mac_adresse || "")}</td>
+                  <td>${escapeHtml(r.geraetetyp || "")}</td>
+                  <td>${escapeHtml(r.os || "")}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>`
+        )
+        .join("")}
+    </div>`
+    }
+    <h2 style="font-size:1rem; margin:1.2rem 0 0.4rem;">Geräte</h2>
+    ${
+      matchedCount === 0
+        ? ""
+        : `<p class="muted">${matchedCount} davon sind schon dokumentiert und werden ergänzt statt neu angelegt${
+            conflictCount > 0 ? ` — ${conflictCount} Feld(er) widersprechen der bisherigen Doku und stehen unten zur Wahl` : ""
+          }.</p>`
+    }
+    ${
+      skippedCount === 0
+        ? ""
+        : `<p class="muted">${skippedCount} Gerät(e) mit DHCP-Adresse stehen nicht in der Rechnerliste des Skripts und sind auf „Ignorieren" vorausgewählt — sie stehen unten mit Begründung und können einzeln übernommen werden.</p>`
+    }
+    ${
+      devices.length === 0
+        ? `<p class="muted">Keine Geräte gefunden.</p>`
+        : `<div style="overflow-x:auto"><table class="conn-table" id="ci-devices-table">
+      <thead><tr><th>Aktion</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Quelle(n)</th><th>Letzter Benutzer</th></tr></thead>
+      <tbody>
+        ${devices
+          .map((d, i) => {
+            const isUpdate = d.defaultMode === "update";
+            const changeCount = d.fills.length + d.appends.length + d.conflicts.length;
+            return `
+          <tr class="ci-device-row" data-idx="${i}">
+            <td>
+              <select class="ci-device-mode">
+                ${
+                  d.match
+                    ? `<option value="update" ${isUpdate && d.includeDefault ? "selected" : ""}>Ergänzen</option>`
+                    : ""
+                }
+                <option value="create" ${!isUpdate && d.includeDefault ? "selected" : ""}>Neu anlegen</option>
+                <option value="skip" ${d.includeDefault ? "" : "selected"}>Ignorieren</option>
+              </select>
+            </td>
+            <td>
+              <input type="text" class="ci-device-name" value="${escapeHtml(d.name)}">
+              ${
+                d.match
+                  ? `<div class="muted" style="font-size:0.8em;">↔ „${escapeHtml(d.match.name)}" · ${escapeHtml(
+                      MATCH_REASON_LABELS[d.match.reason] || d.match.reason
+                    )}</div>`
+                  : ""
+              }
+              ${
+                d.skipReason ? `<div class="muted" style="font-size:0.8em;">${escapeHtml(d.skipReason)}</div>` : ""
+              }
+              ${
+                typeof d.inactiveDays === "number" && d.inactiveDays > 365
+                  ? `<div class="muted" style="font-size:0.8em;">seit ${d.inactiveDays} Tagen nicht angemeldet</div>`
+                  : ""
+              }
+              ${d.disabled ? `<div class="muted" style="font-size:0.8em;">im AD deaktiviert</div>` : ""}
+              ${
+                d.suggestedLocationId
+                  ? `<div class="muted" style="font-size:0.8em;">Standort: ${escapeHtml(locationName(d.suggestedLocationId))}</div>`
+                  : ""
+              }
+            </td>
+            <td><input type="text" class="ci-device-ip mono" value="${escapeHtml(d.ip_adresse)}"></td>
+            <td class="mono">${escapeHtml(d.mac_adresse)}</td>
+            <td><input type="text" class="ci-device-typ" value="${escapeHtml(d.geraetetyp)}"></td>
+            <td><input type="text" class="ci-device-os" value="${escapeHtml(d.os)}"></td>
+            <td>${escapeHtml(d.sources.join(", "))}</td>
+            <td>${
+              d.lastLogonUser
+                ? `<span title="Wird beim Übernehmen automatisch mit diesem Gerät verknüpft, falls der Benutzername passt">${escapeHtml(
+                    d.lastLogonUser
+                  )}</span>`
+                : "—"
+            }</td>
+          </tr>
+          ${
+            !d.match || changeCount === 0
+              ? ""
+              : `<tr class="ci-detail-row" data-for="${i}">
+            <td colspan="8">
+              <div class="import-diff">
+                ${
+                  d.fills.length + d.appends.length === 0
+                    ? ""
+                    : `<div class="diff-fills"><strong>Wird ergänzt:</strong> ${[...d.fills, ...d.appends]
+                        .map((f) => `${escapeHtml(f.label)} → ${escapeHtml(f.value)}`)
+                        .join(" · ")}</div>`
+                }
+                ${d.conflicts
+                  .map(
+                    (c) => `
+                  <div class="diff-conflict">
+                    <span class="diff-label">${escapeHtml(c.label)}</span>
+                    <label><input type="radio" name="ci-conf-${i}-${escapeHtml(c.field)}" value="old" ${
+                      c.defaultNew ? "" : "checked"
+                    }> bisher: <span class="mono">${escapeHtml(c.oldValue)}</span></label>
+                    <label><input type="radio" name="ci-conf-${i}-${escapeHtml(c.field)}" value="new" ${
+                      c.defaultNew ? "checked" : ""
+                    }> neu: <span class="mono">${escapeHtml(c.newValue)}</span></label>
+                    <span class="muted">${c.sources.length ? `laut ${escapeHtml(c.sources.join(", "))}` : ""}</span>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+            </td>
+          </tr>`
+          }`;
+          })
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+    <div class="field-error" id="ci-import-error"></div>
+  `;
+  wirePasswordInputs(container);
+  document.getElementById("ci-cancel").addEventListener("click", () => renderRecordListSection(container, customerId, rt));
+  document.getElementById("ci-commit").addEventListener("click", async () => {
+    const existingIdEl = document.getElementById("ci-server-existing-id");
+    const serverIncludeEl = document.getElementById("ci-server-include");
+    const serverPayload = !server
+      ? { include: false }
+      : existingIdEl
+      ? { include: true, existingId: existingIdEl.value }
+      : {
+          include: serverIncludeEl ? serverIncludeEl.checked : false,
+          name: document.getElementById("ci-server-name").value,
+          ip_adresse: document.getElementById("ci-server-ip").value,
+          os: document.getElementById("ci-server-os").value,
+          bemerkungen: document.getElementById("ci-server-bemerkungen").value,
+          geraetetyp: "Server",
+        };
+    const networkIncludeEl = document.getElementById("ci-network-include");
+    const networkPayload = { include: networkIncludeEl ? networkIncludeEl.checked : false };
+    document.querySelectorAll(".ci-network-field").forEach((input) => {
+      networkPayload[input.dataset.key] = input.value;
+    });
+    const usersPayload = [];
+    document.querySelectorAll("#ci-users-table tbody tr").forEach((tr) => {
+      if (!tr.querySelector(".ci-user-include").checked) return;
+      const idx = Number(tr.dataset.idx);
+      usersPayload.push({
+        include: true,
+        benutzer: tr.querySelector(".ci-user-name").value,
+        email: tr.querySelector(".ci-user-email").value,
+        passwort: document.getElementById(`ci-user-pw-${idx}`).value,
+        sonstiges: tr.querySelector(".ci-user-sonstiges").value,
+      });
+    });
+    // Zwei Wege pro Gerät: "Ergänzen" schickt nur die tatsächlich gewählten Felder an den
+    // vorhandenen Eintrag, "Neu anlegen" das ganze Gerät wie bisher. Die Werte aus den Eingabefeldern
+    // gelten für den Neu-Anlegen-Weg; beim Ergänzen zählt ausschließlich, was der Abgleich
+    // vorgeschlagen und der Nutzer bestätigt hat.
+    const devicesPayload = [];
+    document.querySelectorAll("#ci-devices-table tbody tr.ci-device-row").forEach((tr) => {
+      const mode = tr.querySelector(".ci-device-mode").value;
+      if (mode === "skip") return;
+      const idx = Number(tr.dataset.idx);
+      const d = devices[idx];
+      if (mode === "update" && d.match) {
+        // Geschickt wird das Kandidaten-Gerät plus die Konflikt-Entscheidungen, nicht die fertigen
+        // Feldwerte: der Server rechnet den Abgleich beim Speichern gegen den dann aktuellen
+        // Datenstand neu (siehe applyImportUpdate — ein vorher zusammengeführter Doppel-Eintrag hat
+        // die Zeile womöglich gerade erst verändert).
+        const choices = {};
+        d.conflicts.forEach((c) => {
+          const chosen = document.querySelector(`input[name="ci-conf-${idx}-${c.field}"]:checked`);
+          if (chosen) choices[c.field] = chosen.value;
+        });
+        devicesPayload.push({
+          include: true,
+          mode: "update",
+          matchId: d.match.id,
+          candidate: {
+            name: d.name,
+            ip_adresse: d.ip_adresse,
+            mac_adresse: d.mac_adresse,
+            os: d.os,
+            geraetetyp: d.geraetetyp,
+            standort: d.standort,
+            bemerkungen: d.bemerkungen,
+          },
+          choices,
+          name: d.name,
+          isVm: !!d.isVm,
+          sources: d.sources,
+        });
+        return;
+      }
+      devicesPayload.push({
+        include: true,
+        mode: "create",
+        name: tr.querySelector(".ci-device-name").value,
+        ip_adresse: tr.querySelector(".ci-device-ip").value,
+        mac_adresse: d.mac_adresse || "",
+        geraetetyp: tr.querySelector(".ci-device-typ").value,
+        os: tr.querySelector(".ci-device-os").value,
+        standort: d.standort || "",
+        bemerkungen: d.bemerkungen || "",
+        sources: d.sources,
+        lastLogonUser: d.lastLogonUser || "",
+        isVm: !!d.isVm,
+        location_id: d.suggestedLocationId || null,
+      });
+    });
+    const mergesPayload = [];
+    document.querySelectorAll("#ci-duplicates .dup-group").forEach((groupEl) => {
+      if (!groupEl.querySelector(".ci-dup-include").checked) return;
+      const gi = Number(groupEl.dataset.idx);
+      const group = duplicateGroups[gi];
+      const keepId = Number(document.querySelector(`input[name="ci-dup-keep-${gi}"]:checked`).value);
+      mergesPayload.push({ keepId, dropIds: group.rows.map((r) => r.id).filter((id) => id !== keepId) });
+    });
+    if (
+      !serverPayload.include &&
+      usersPayload.length === 0 &&
+      devicesPayload.length === 0 &&
+      mergesPayload.length === 0 &&
+      !networkPayload.include
+    ) {
+      document.getElementById("ci-import-error").textContent = "Nichts ausgewählt.";
+      return;
+    }
+    try {
+      const result = await api(`/api/customers/${customerId}/combined-import/commit`, {
+        method: "POST",
+        body: JSON.stringify({
+          server: serverPayload,
+          networkOverview: networkPayload,
+          users: usersPayload,
+          devices: devicesPayload,
+          merges: mergesPayload,
+          location_id: locationId,
+        }),
+      });
+      const sections = [];
+      const deviceColumns = recordTypeColumns(RECORD_TYPES.find((r) => r.key === "general-devices"));
+      if (result.server) sections.push({ heading: "Server", rows: [result.server], columns: deviceColumns });
+      if (result.users.length > 0) {
+        sections.push({
+          heading: "Benutzer",
+          rows: result.users,
+          columns: recordTypeColumns(RECORD_TYPES.find((r) => r.key === "users")),
+        });
+      }
+      if (result.devices.length > 0) sections.push({ heading: "Neu angelegte Geräte", rows: result.devices, columns: deviceColumns });
+      if (result.updatedDevices && result.updatedDevices.length > 0) {
+        sections.push({ heading: "Ergänzte Geräte", rows: result.updatedDevices, columns: deviceColumns });
+      }
+      const extras = [
+        result.autoLinkedCount > 0 ? `${result.autoLinkedCount} Benutzer automatisch verknüpft` : "",
+        result.vmLinks > 0 ? `${result.vmLinks} VMs mit ihrem Host verknüpft` : "",
+        result.merges && result.merges.length > 0 ? `${result.merges.length} Doppel-Einträge zusammengeführt` : "",
+      ].filter(Boolean);
+      renderImportSummaryScreen(container, customerId, rt, {
+        title: `Import-Ergebnis: Geräte-Import${extras.length > 0 ? ` (${extras.join(", ")})` : ""}`,
+        sections,
+      });
+    } catch (err) {
+      document.getElementById("ci-import-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Doppel-Einträge finden (eigenes Werkzeug, unabhängig vom Import) ---
+// Dieselbe Erkennung, die der Import-Abgleich benutzt (server-seitig in device-match.js), hier für
+// den Bestand allein — man muss also nicht erst etwas importieren, um aufzuräumen.
+async function renderDuplicatesScreen(container, customerId, rt) {
+  container.innerHTML = loadingHtml("Suche Doppel-Einträge...");
+  const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
+  container.innerHTML = `
+    <div class="view-header" style="margin-top:0;">
+      <div>
+        <div class="crumb"><a href="#" id="dup-back">← Zurück zur Liste</a></div>
+        <h1 style="font-size:1.15rem;">Doppel-Einträge</h1>
+      </div>
+    </div>
+    ${
+      groups.length === 0
+        ? `<div class="empty-state">
+             <h2>Keine Doppel-Einträge gefunden</h2>
+             <p>Kein Gerät steht mit gleicher MAC-Adresse oder gleichem Namen mehrfach in der Doku.</p>
+           </div>`
+        : `<p class="muted">${groups.length} mögliche Doppel-Eintr${groups.length === 1 ? "ag" : "äge"}.
+           Zusammenführen behält den gewählten Eintrag mit seinen Tags, Verknüpfungen und Benutzern und übernimmt aus den anderen
+           jedes Feld, das dort ausgefüllt ist und beim behaltenen fehlt — danach werden die anderen gelöscht.</p>
+      ${groups
+        .map(
+          (g, gi) => `
+        <div class="dup-group" data-idx="${gi}">
+          <div class="dup-group-head">
+            <span class="muted">${escapeHtml(MATCH_REASON_LABELS[g.reason] || g.reason)}</span>
+            <button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>
+          </div>
+          <table class="conn-table">
+            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Angelegt</th></tr></thead>
+            <tbody>
+              ${g.rows
+                .map(
+                  (r) => `
+                <tr>
+                  <td><input type="radio" name="dup-keep-${gi}" value="${r.id}" ${r.id === g.keepId ? "checked" : ""}></td>
+                  <td>${escapeHtml(r.name || "")}</td>
+                  <td class="mono">${escapeHtml(r.ip_adresse || "")}</td>
+                  <td class="mono">${escapeHtml(r.mac_adresse || "")}</td>
+                  <td>${escapeHtml(r.geraetetyp || "")}</td>
+                  <td>${escapeHtml(r.os || "")}</td>
+                  <td class="muted">${escapeHtml(formatDateDe(r.created_at))}</td>
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+          ${
+            Object.keys(g.fills).length === 0
+              ? ""
+              : `<p class="muted" style="margin:0.3rem 0 0;">Wird übernommen: ${Object.entries(g.fills)
+                  .map(([field, value]) => `${escapeHtml(field)} → ${escapeHtml(value)}`)
+                  .join(" · ")}</p>`
+          }
+        </div>`
+        )
+        .join("")}`
+    }
+    <div class="field-error" id="dup-error"></div>
+  `;
+  document.getElementById("dup-back").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    renderRecordListSection(container, customerId, rt);
+  });
+  container.querySelectorAll(".dup-merge-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gi = Number(btn.dataset.idx);
+      const group = groups[gi];
+      const keepId = Number(document.querySelector(`input[name="dup-keep-${gi}"]:checked`).value);
+      const dropIds = group.rows.map((r) => r.id).filter((id) => id !== keepId);
+      const keeper = group.rows.find((r) => r.id === keepId);
+      if (!confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen werden gelöscht.`))
+        return;
+      btn.disabled = true;
+      try {
+        await api(`/api/customers/${customerId}/general-devices/merge`, {
+          method: "POST",
+          body: JSON.stringify({ keepId, dropIds }),
+        });
+        renderDuplicatesScreen(container, customerId, rt);
+      } catch (err) {
+        document.getElementById("dup-error").textContent = err.message;
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+// --- Ablaufende Lizenzen (global, alle Kunden) ---
+async function renderExpiringLicenses() {
+  setHeaderPath("Ablaufende Lizenzen");
+  view.innerHTML = loadingHtml("Lädt ablaufende Lizenzen...");
+  const { items } = await api("/api/licenses/expiring?days=60");
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a></div>
+        <h1>Ablaufende Lizenzen</h1>
+      </div>
+    </div>
+    <p class="muted">Zeigt Lizenzen aller Kunden, die in den nächsten 60 Tagen ablaufen oder bereits abgelaufen sind.</p>
+    ${
+      items.length === 0
+        ? `<p class="muted">Keine ablaufenden Lizenzen gefunden.</p>`
+        : `<div style="overflow-x:auto"><table class="conn-table">
+      <thead><tr><th>Kunde</th><th>Produkt</th><th>Lizenz</th><th>Läuft ab am</th><th>Installiert auf</th></tr></thead>
+      <tbody>
+        ${items
+          .map(
+            (l) => `
+          <tr>
+            <td><a href="#/kunden/${l.customer_id}/it-doku?tab=licenses">${escapeHtml(l.customer_name)}</a></td>
+            <td>${escapeHtml(l.produkt)}</td>
+            <td>${escapeHtml(l.lizenz)}</td>
+            <td class="${expiryClass(l.ablaufdatum)}">${escapeHtml(formatDateDe(l.ablaufdatum))}</td>
+            <td>${escapeHtml(l.installiert_auf)}</td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`
+    }
+  `;
+}
+
+// --- Änderungsverlauf (audit log) ---
+const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert" };
+const AUDIT_ENTITY_LABELS = {
+  customer: "Kunde",
+  rack: "Schrank",
+  device: "Gerät",
+  connection: "Verbindung",
+  network_overview: "Netzwerk-Übersicht",
+  general_device: "Gerät (allgemein)",
+  user: "Benutzer",
+  provider: "Provider",
+  access_credential: "Zugangsdaten",
+  license: "Lizenz",
+  vlan: "VLAN",
+  location: "Standort",
+  wlan: "WLAN",
+  note: "Notiz",
+  tag: "Tag",
+};
+
+function auditRowHtml(e, showCustomer) {
+  const when = new Date(e.created_at).toLocaleString("de-DE");
+  const entityLabel = AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type);
+  const actionLabel = AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action);
+  return `<div class="list-row">
+    <div>
+      <div class="name">${entityLabel} "${escapeHtml(e.entity_name)}" ${actionLabel}${
+    showCustomer && e.customer_name ? ` · ${escapeHtml(e.customer_name)}` : ""
+  }</div>
+      <div class="meta">${when} · ${escapeHtml(e.actor)}${e.detail ? " · " + escapeHtml(e.detail) : ""}</div>
+    </div>
+  </div>`;
+}
+
+// Was a flat LIMIT 300 with no way to see anything older — a "Mehr laden" button (same pattern as
+// know.emha.app's entry list) pages through offsets instead of that entries just disappearing.
+const AUDIT_LOG_PAGE_SIZE = 100;
+
+async function renderAuditLog(customerId) {
+  view.innerHTML = loadingHtml("Lädt Verlauf...");
+  const [{ entries, hasMore }, customer] = await Promise.all([
+    api(customerId ? `/api/audit-log?customer_id=${customerId}` : "/api/audit-log"),
+    customerId ? api(`/api/customers/${customerId}`).then((r) => r.customer) : Promise.resolve(null),
+  ]);
+  setHeaderPath(...(customer ? [customer.name, "Verlauf"] : ["Änderungsverlauf"]));
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        ${
+          customer
+            ? `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
+                customer.name
+              )}</a></div><h1>Verlauf</h1>`
+            : `<div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Änderungsverlauf</h1>`
+        }
+      </div>
+    </div>
+    ${
+      entries.length === 0
+        ? `<p class="muted">Noch keine Änderungen protokolliert.</p>`
+        : `<div class="list" id="audit-list">${entries.map((e) => auditRowHtml(e, !customer)).join("")}</div>
+           <button type="button" class="btn btn-ghost load-more-btn ${hasMore ? "" : "hidden"}" id="audit-load-more">Mehr laden</button>`
+    }
+  `;
+  const loadMoreBtn = document.getElementById("audit-load-more");
+  if (loadMoreBtn) {
+    let offset = entries.length;
+    loadMoreBtn.addEventListener("click", async () => {
+      loadMoreBtn.disabled = true;
+      const url = customerId
+        ? `/api/audit-log?customer_id=${customerId}&offset=${offset}`
+        : `/api/audit-log?offset=${offset}`;
+      const more = await api(url);
+      document.getElementById("audit-list").insertAdjacentHTML("beforeend", more.entries.map((e) => auditRowHtml(e, !customer)).join(""));
+      offset += more.entries.length;
+      loadMoreBtn.classList.toggle("hidden", !more.hasMore);
+      loadMoreBtn.disabled = false;
+    });
+  }
+}
+
+loadMe().then(route);

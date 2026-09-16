@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>emha.app</title>
+<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<style>
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  main {
+    width: 100%;
+    max-width: 960px;
+    padding: var(--space-8) var(--space-5) var(--space-5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .lede { text-align: center; margin-bottom: var(--space-7); }
+  .lede h1 { font-size: 2rem; margin: 0 0 0.3rem; letter-spacing: -0.01em; }
+  .lede p { color: var(--muted); margin: 0; }
+  .module-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--space-3);
+    width: 100%;
+  }
+  .module {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: var(--space-4);
+    text-decoration: none;
+    color: var(--text);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    box-shadow: 0 1px 3px rgba(23, 27, 32, 0.05);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .module:hover { border-color: var(--accent-solid); box-shadow: 0 4px 10px rgba(23, 27, 32, 0.08); transform: translateY(-1px); }
+  :root[data-theme="dark"] .module { box-shadow: none; }
+  :root[data-theme="dark"] .module:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
+  .module .icon {
+    width: 26px;
+    height: 26px;
+    color: var(--accent);
+    margin-bottom: var(--space-1);
+  }
+  .module .port {
+    position: absolute;
+    top: var(--space-3);
+    right: var(--space-3);
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    color: var(--muted);
+  }
+  .module .name { font-weight: 600; }
+  .module .desc { color: var(--muted); font-size: 0.85rem; }
+  .module.placeholder { border-style: dashed; color: var(--muted); box-shadow: none; }
+  .module.placeholder .icon { color: var(--muted); }
+  .module.placeholder:hover { border-color: var(--border); box-shadow: none; transform: none; }
+  footer { margin-top: var(--space-7); color: var(--muted); font-size: 0.8rem; }
+  footer a { color: var(--muted); }
+
+  .dashboard-controls { width: 100%; max-width: 420px; margin: 0 auto var(--space-5); }
+  #module-search {
+    width: 100%;
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: 0.95rem;
+    padding: 0.65rem 0.9rem;
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+  }
+  #recent-section { width: 100%; max-width: 960px; margin-bottom: var(--space-5); }
+  .recent-heading { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 var(--space-2); }
+  .recent-list { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  .recent-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.5rem 0.8rem;
+    min-height: 44px;
+    box-sizing: border-box;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    text-decoration: none;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .recent-chip:hover { border-color: var(--accent-solid); }
+  .recent-chip svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
+</style>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="/">emha<span class="sep">.app</span></a>
+    <nav>
+      <button class="icon-btn" id="theme-toggle" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+      <div class="account-menu">
+        <button class="icon-btn account-btn" id="account-btn" aria-label="Konto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></button>
+        <div class="account-dropdown hidden" id="account-dropdown">
+          <div class="account-info">
+            <div class="account-name" id="account-name"></div>
+            <div class="account-email" id="account-email"></div>
+          </div>
+          <hr>
+          <a class="account-item" href="https://profile.emha.app">Profil bearbeiten</a>
+          <a class="account-item" href="https://auth.emha.app/if/flow/default-password-change/">Passwort ändern</a>
+          <a class="account-item hidden" id="admin-link" href="https://auth.emha.app/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
+          <a class="account-item" href="https://auth.emha.app/logout">Abmelden</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <div class="lede">
+      <h1>emha.app</h1>
+      <p>Interne Tools &amp; Dienste</p>
+    </div>
+
+    <div class="dashboard-controls">
+      <label for="module-search" class="sr-only">Module durchsuchen</label>
+      <input type="search" id="module-search" placeholder="Module durchsuchen… (Taste /)" autocomplete="off">
+    </div>
+    <p id="module-search-status" class="sr-only" role="status" aria-live="polite"></p>
+
+    <section id="recent-section" class="hidden">
+      <h2 class="recent-heading">Zuletzt verwendet</h2>
+      <div id="recent-list" class="recent-list"></div>
+    </section>
+
+    <div class="module-grid">
+      <a class="module" href="https://know.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+        <span class="port">01</span>
+        <span class="name">know</span>
+        <span class="desc">Probleme &amp; Lösungen erfassen, KI-strukturiert durchsuchbar</span>
+      </a>
+
+      <a class="module" href="https://doku.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+        <span class="port">02</span>
+        <span class="name">doku</span>
+        <span class="desc">Kunden-Schränke, Hardware &amp; Patch-Verbindungen dokumentieren</span>
+      </a>
+
+      <a class="module" href="https://convert.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+        <span class="port">03</span>
+        <span class="name">convert</span>
+        <span class="desc">Bilder &amp; Audio auf dem Server in andere Formate umwandeln</span>
+      </a>
+
+      <a class="module" href="https://lookup.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <span class="port">04</span>
+        <span class="name">lookup</span>
+        <span class="desc">DNS-Abfragen, Port-Checks &amp; SSL-Zertifikatsprüfung</span>
+      </a>
+
+      <a class="module" href="https://speak.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+        <span class="port">05</span>
+        <span class="name">speak</span>
+        <span class="desc">Text-zu-Sprache-Ansagen, komplett lokal erzeugt</span>
+      </a>
+
+      <a class="module" href="https://pass.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg>
+        <span class="port">06</span>
+        <span class="name">pass</span>
+        <span class="desc">Passwörter &amp; Passphrasen erzeugen, direkt im Browser</span>
+      </a>
+
+      <a class="module" href="https://share.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
+        <span class="port">07</span>
+        <span class="name">share</span>
+        <span class="desc">Dateien mit ablaufenden Links an Kunden freigeben</span>
+      </a>
+
+      <a class="module" href="https://go.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
+        <span class="port">08</span>
+        <span class="name">go</span>
+        <span class="desc">Kurzlinks mit Klick-, UTM- &amp; Conversion-Tracking, QR-Codes</span>
+      </a>
+
+      <a class="module" href="https://status.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
+        <span class="port">09</span>
+        <span class="name">status</span>
+        <span class="desc">Live-Status aller internen Dienste auf einen Blick</span>
+      </a>
+
+      <a class="module" href="https://labels.emha.app">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line></svg>
+        <span class="port">10</span>
+        <span class="name">labels</span>
+        <span class="desc">Druckbare QR-/Asset-Labels erstellen, einzeln oder per CSV</span>
+      </a>
+    </div>
+
+    <footer>
+      emha.app · 10 Module aktiv
+    </footer>
+  </main>
+
+  <!-- Header values injected server-side by Caddy's `templates` directive and read by
+       account-menu.js, so the rendering logic lives in exactly one place. `html` escapes them for
+       an attribute context — without it a display name containing a quote or `</script>` could
+       break out and execute (these used to be written straight into a JS string). -->
+  <div id="user-data" hidden
+       data-name="{{html (placeholder "http.request.header.X-Authentik-Name")}}"
+       data-email="{{html (placeholder "http.request.header.X-Authentik-Email")}}"
+       data-groups="{{html (placeholder "http.request.header.X-Authentik-Groups")}}"></div>
+  <script src="https://auth.emha.app/shared/theme.js"></script>
+  <script src="https://auth.emha.app/shared/account-menu.js"></script>
+  <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

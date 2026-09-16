@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>emha.app</title>
+<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<style>
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  main {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-6) var(--space-4);
+  }
+  #app.card {
+    width: 100%;
+    max-width: 380px;
+  }
+  #app .card h1 { margin: 0 0 0.3rem; font-size: 1.3rem; }
+  #app .sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 1.4rem; }
+  #app .btn { width: 100%; margin-top: 1rem; }
+  /* Anchors reusing .btn (the "open in app" TOTP link) need button-like layout — <button> gets
+     this from the browser for free, but an <a> defaults to inline/underlined. */
+  a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; box-sizing: border-box; }
+  .totp-divider { display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.8rem; margin: 1rem 0; }
+  .totp-divider::before, .totp-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .avatar-row { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.2rem; }
+  .avatar-circle {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--accent-solid); color: white;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.85rem; font-weight: 700; flex-shrink: 0;
+  }
+  label { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.9rem 0 0.3rem; }
+  input, select {
+    width: 100%;
+    font-family: inherit;
+    font-size: 0.95rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+  }
+  .field-error { color: var(--danger); font-size: 0.8rem; margin-top: 0.3rem; }
+  .form-error {
+    background: rgba(220, 38, 38, 0.1);
+    border: 1px solid rgba(220, 38, 38, 0.3);
+    color: var(--danger);
+    padding: 0.6rem 0.8rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.85rem;
+    margin-bottom: 1rem;
+  }
+  a.text-link { color: var(--accent); text-decoration: none; font-size: 0.88rem; }
+  .center { text-align: center; }
+  .spinner {
+    width: 22px; height: 22px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent-solid);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    margin: 0 auto 1rem;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .icon-big { display: flex; justify-content: center; margin-bottom: 0.6rem; color: var(--text); }
+  .sub-text { color: var(--muted); font-size: 0.78rem; margin-top: 0.2rem; }
+  /* Fixed white background regardless of theme — the QR must stay scannable. */
+  .qr-box {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 1rem;
+    display: flex;
+    justify-content: center;
+    margin: 0.6rem 0 1rem;
+  }
+  .qr-box svg { width: 180px; height: 180px; }
+  .manual-entry { margin: 0 0 1rem; font-size: 0.82rem; color: var(--muted); }
+  .manual-entry summary { cursor: pointer; color: var(--accent); }
+  .manual-entry code {
+    display: block;
+    margin-top: 0.5rem;
+    padding: 0.55rem 0.7rem;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-family: monospace;
+    word-break: break-all;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="https://emha.app">emha<span class="sep">.app</span></a>
+    <nav>
+      <button class="icon-btn" id="theme-toggle" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
+    </nav>
+  </header>
+  <main>
+    <div id="app" class="card"></div>
+  </main>
+  <script src="https://auth.emha.app/shared/theme.js"></script>
+  <script src="/qrcode.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

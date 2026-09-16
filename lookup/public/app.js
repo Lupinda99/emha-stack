@@ -1,0 +1,697 @@
+const view = document.getElementById("view");
+
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  return data;
+}
+
+const DNS_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME", SOA: "SOA" };
+const TAB_LABELS = {
+  full: "Gesamt-Check",
+  dns: "DNS",
+  ptr: "Reverse DNS",
+  port: "Port-Check",
+  ssl: "SSL-Zertifikat",
+  httpcheck: "HTTP-Sicherheit",
+  whois: "Whois",
+  blacklist: "Blacklist",
+  mac: "MAC-Hersteller",
+  geoip: "GeoIP",
+  subnet: "Subnetz-Rechner",
+  watchlist: "SSL-Watchlist",
+};
+// Fachliche Gruppierung statt einer gleichrangigen Button-Wolke — Gesamt-Check zuerst (am
+// häufigsten gebraucht), Rest nach Themenbereich. Reine Anzeige-Reihenfolge; TAB_LABELS bleibt die
+// Quelle für den Text jeder Prüfung.
+const TAB_GROUPS = [
+  { label: "Schnellprüfung", modes: ["full"] },
+  { label: "DNS", modes: ["dns", "ptr"] },
+  { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
+  { label: "Web & Sicherheit", modes: ["ssl", "httpcheck", "blacklist", "watchlist"] },
+  { label: "Informationen", modes: ["whois"] },
+];
+
+// Shared by render() and renderWatchlistTab() — both show the same tab bar, just with different
+// panel content below it. Real role="tablist"/"tab" semantics (not just styled buttons): the
+// selection immediately swaps which form/panel is shown, which is exactly the case the APG tab
+// pattern is for. Group labels are plain text between buttons, not part of the tab strip itself —
+// arrow-key navigation (see shared/tablist.js) only ever lands on the buttons.
+function tabsHtml() {
+  return `
+    <div class="tabs tabs-grouped" role="tablist" aria-label="Diagnoseart">
+      ${TAB_GROUPS.map(
+        (g) => `
+        <span class="tab-group-label">${escapeHtml(g.label)}</span>
+        ${g.modes
+          .map(
+            (m) => `<button type="button" role="tab" id="tab-${m}" aria-selected="${mode === m}" aria-controls="lookup-panel"
+              class="tab-btn ${mode === m ? "active" : ""}" data-mode="${m}">${TAB_LABELS[m]}</button>`
+          )
+          .join("")}`
+      ).join("")}
+    </div>`;
+}
+function wireTabs() {
+  const tablist = view.querySelector('[role="tablist"]');
+  wireTablist(tablist, (tab) => {
+    mode = tab.dataset.mode;
+    const targetId = tab.id;
+    render();
+    document.getElementById(targetId)?.focus();
+  });
+}
+
+let mode = "full";
+let lastHost = "";
+
+// Per-viewer convenience only (like the theme toggle) — never anything sensitive, just recently
+// queried hostnames so you don't have to retype them.
+const RECENT_KEY = "lookup_recent_hosts";
+function getRecentHosts() {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+function addRecentHost(host) {
+  try {
+    const list = getRecentHosts().filter((h) => h !== host);
+    list.unshift(host);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8)));
+  } catch {
+    // localStorage unavailable (private mode etc.) — recent-hosts is a convenience, fine to skip.
+  }
+}
+
+function render() {
+  if (mode === "watchlist") {
+    renderWatchlistTab();
+    return;
+  }
+  const recent = getRecentHosts();
+  view.innerHTML = `
+    <div class="lookup-card">
+      <h1>Netzwerk-Diagnose</h1>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      <form id="lookup-form">
+        <label for="lf-host">${mode === "mac" ? "MAC-Adresse" : mode === "subnet" ? "IP-Adresse / Prefix (CIDR)" : "Host / Domain / IP"}</label>
+        <input id="lf-host" name="host" type="text" required placeholder="${
+          mode === "mac" ? "z.B. AA:BB:CC:DD:EE:FF" : mode === "subnet" ? "z.B. 192.168.1.10/24" : "z.B. example.com"
+        }" value="${mode === "mac" || mode === "subnet" ? "" : escapeHtml(lastHost)}" autofocus>
+        ${
+          recent.length > 0 && mode !== "mac" && mode !== "subnet"
+            ? `<div class="recent-chips">${recent
+                .map((h) => `<button type="button" class="chip" data-host="${escapeHtml(h)}">${escapeHtml(h)}</button>`)
+                .join("")}</div>`
+            : ""
+        }
+        ${
+          mode === "dns"
+            ? `<label for="lf-type">Record-Typ</label>
+               <select id="lf-type" name="type">
+                 ${Object.keys(DNS_TYPE_LABELS)
+                   .map((t) => `<option value="${t}">${DNS_TYPE_LABELS[t]}</option>`)
+                   .join("")}
+               </select>`
+            : ""
+        }
+        ${
+          mode === "port"
+            ? `<label for="lf-port">Port</label>
+               <input id="lf-port" name="port" type="number" min="1" max="65535" value="443" required>`
+            : ""
+        }
+        ${
+          mode === "ssl"
+            ? `<label for="lf-port">Port <span class="muted">(optional, Standard 443)</span></label>
+               <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443">`
+            : ""
+        }
+        <button type="submit" class="btn btn-primary" id="lf-submit">Prüfen</button>
+      </form>
+      <div id="lookup-result"></div>
+      </div>
+    </div>
+  `;
+
+  wireTabs();
+  view.querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("lf-host").value = btn.dataset.host;
+    });
+  });
+
+  document.getElementById("lookup-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const host = String(fd.get("host") || "").trim();
+    lastHost = host;
+    const resultEl = document.getElementById("lookup-result");
+    const submitBtn = document.getElementById("lf-submit");
+    submitBtn.disabled = true;
+    resultEl.innerHTML = `<p class="muted">Prüfe...${mode === "full" ? " (DNS, Ports, TLS, HTTP, Whois, Blacklists — kann einige Sekunden dauern)" : ""}</p>`;
+    try {
+      if (mode === "full") {
+        const data = await api("/api/fullcheck", { host });
+        renderFullCheckResult(resultEl, data);
+      } else if (mode === "dns") {
+        const data = await api("/api/dns", { host, type: fd.get("type") });
+        renderDnsResult(resultEl, data);
+      } else if (mode === "ptr") {
+        const data = await api("/api/reverse-dns", { host });
+        renderReverseDnsResult(resultEl, data);
+      } else if (mode === "port") {
+        const data = await api("/api/port", { host, port: fd.get("port") });
+        renderPortResult(resultEl, data);
+      } else if (mode === "ssl") {
+        const data = await api("/api/ssl", { host, port: fd.get("port") || 443 });
+        renderSslResult(resultEl, data);
+      } else if (mode === "httpcheck") {
+        const data = await api("/api/http-check", { host });
+        renderHttpCheckResult(resultEl, data);
+      } else if (mode === "whois") {
+        const data = await api("/api/whois", { host });
+        renderWhoisResult(resultEl, data);
+      } else if (mode === "blacklist") {
+        const data = await api("/api/blacklist", { host });
+        renderBlacklistResult(resultEl, data);
+      } else if (mode === "mac") {
+        const data = await api("/api/mac-vendor", { mac: host });
+        renderMacVendorResult(resultEl, data);
+      } else if (mode === "geoip") {
+        const data = await api("/api/geoip", { host });
+        renderGeoipResult(resultEl, data);
+      } else if (mode === "subnet") {
+        const data = await api("/api/subnet", { cidr: host });
+        renderSubnetResult(resultEl, data);
+      }
+      if (mode !== "mac" && mode !== "subnet") addRecentHost(host);
+    } catch (err) {
+      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+}
+
+function daysClass(days) {
+  if (days == null) return "";
+  return days <= 14 ? "status-fail" : days <= 30 ? "status-warn" : "status-ok";
+}
+
+// Keeps the most recently seen digest per watchlist entry so the export button (wired once via
+// delegation, since the content re-renders on every open/recheck) always has real data to hand,
+// without needing to re-parse it back out of the rendered HTML.
+const lastDigests = {};
+
+function digestHtml(digest, host, entryId) {
+  if (digest) lastDigests[entryId] = { host, digest };
+  if (!digest) return `<p class="muted">Noch kein Bericht erzeugt.</p>`;
+  const exportBtn = `<button type="button" class="btn btn-ghost wl-digest-export" data-id="${entryId}" style="margin-top:0.5rem">Als Text herunterladen</button>`;
+  if (digest.error) return `<p class="field-error">${escapeHtml(digest.error)}</p>${exportBtn}`;
+  if (digest.issues.length === 0) return `<p class="status-ok">Keine Probleme gefunden.</p>${exportBtn}`;
+  return `<ul class="issue-list">${digest.issues.map((i) => `<li class="${severityClass(i.severity)}">${escapeHtml(i.text)}</li>`).join("")}</ul>${exportBtn}`;
+}
+
+function buildDigestReportText(host, digest) {
+  const lines = [`SSL-Watchlist-Bericht: ${host}`, `Erzeugt am: ${new Date(digest.generatedAt).toLocaleString("de-DE")}`, ""];
+  if (digest.error) lines.push(`Fehler: ${digest.error}`);
+  else if (digest.issues.length === 0) lines.push("Keine Probleme gefunden.");
+  else lines.push("Probleme:", ...digest.issues.map((i) => `  [${i.severity.toUpperCase()}] ${i.text}`));
+  return lines.join("\n");
+}
+
+async function renderWatchlistTab() {
+  view.innerHTML = `
+    <div class="lookup-card">
+      <h1>Netzwerk-Diagnose</h1>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      <form id="watchlist-add-form" class="responsive-row" style="display:flex; gap:0.6rem;">
+        <label for="wl-host" class="sr-only">Host für SSL-Watchlist</label>
+        <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:1">
+        <button type="submit" class="btn btn-primary">Hinzufügen</button>
+      </form>
+      <p id="wl-status" class="muted" role="status"></p>
+      <div id="wl-table"></div>
+      </div>
+    </div>
+  `;
+  wireTabs();
+
+  const statusEl = document.getElementById("wl-status");
+  const tableEl = document.getElementById("wl-table");
+
+  async function loadList() {
+    const res = await fetch("/api/watchlist");
+    const data = await res.json();
+    if (data.entries.length === 0) {
+      tableEl.innerHTML = `
+        <div class="empty-state">
+          <h2>Noch keine Domains auf der Watchlist</h2>
+          <p>Füg oben eine Domain hinzu, um ihr SSL-Zertifikat im Blick zu behalten.</p>
+        </div>
+      `;
+      return;
+    }
+    tableEl.innerHTML = `
+      <div class="wl-rows">
+        ${data.entries
+          .map(
+            (e) => `
+          <div class="result-row wl-row">
+            <span>${escapeHtml(e.host)}</span>
+            <span class="${e.error ? "status-fail" : daysClass(e.ssl && e.ssl.daysRemaining)}">
+              ${
+                e.error
+                  ? escapeHtml(e.error)
+                  : e.ssl
+                  ? `${e.ssl.daysRemaining} Tage (${new Date(e.ssl.validTo).toLocaleDateString("de-DE")})`
+                  : "—"
+              }
+            </span>
+            <button type="button" class="btn-icon wl-recheck" data-id="${e.id}" title="Erneut prüfen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+            <button type="button" class="btn-icon wl-remove" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+          </div>
+          <div class="wl-digest-row">
+            <button type="button" class="btn btn-ghost wl-digest-btn" data-id="${e.id}">
+              Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
+            </button>
+            <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
+              ${digestHtml(e.digest, e.host, e.id)}
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>
+    `;
+    tableEl.querySelectorAll(".wl-recheck").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        await fetch(`/api/watchlist/${btn.dataset.id}/recheck`, { method: "POST" });
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-remove").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await fetch(`/api/watchlist/${btn.dataset.id}`, { method: "DELETE" });
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-digest-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const contentEl = document.getElementById(`wl-digest-${btn.dataset.id}`);
+        if (!contentEl.classList.contains("hidden")) {
+          contentEl.classList.add("hidden");
+          return;
+        }
+        btn.disabled = true;
+        contentEl.innerHTML = `<p class="muted">Erzeuge Bericht...</p>`;
+        contentEl.classList.remove("hidden");
+        const res = await fetch(`/api/watchlist/${btn.dataset.id}/digest`, { method: "POST" });
+        const entry = await res.json();
+        contentEl.innerHTML = digestHtml(entry.digest, entry.host, entry.id);
+        const exportBtn = contentEl.querySelector(".wl-digest-export");
+        if (exportBtn) {
+          exportBtn.addEventListener("click", () => {
+            downloadTextFile(`ssl-watchlist-${entry.host}.txt`, buildDigestReportText(entry.host, entry.digest));
+          });
+        }
+        btn.disabled = false;
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-digest-export").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rec = lastDigests[btn.dataset.id];
+        if (!rec) return;
+        downloadTextFile(`ssl-watchlist-${rec.host}.txt`, buildDigestReportText(rec.host, rec.digest));
+      });
+    });
+  }
+
+  document.getElementById("watchlist-add-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const hostInput = document.getElementById("wl-host");
+    const host = hostInput.value.trim();
+    statusEl.textContent = "Prüfe...";
+    try {
+      const res = await fetch("/api/watchlist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ host }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Fehler");
+      hostInput.value = "";
+      statusEl.textContent = "";
+      await loadList();
+    } catch (err) {
+      statusEl.textContent = "Fehler: " + err.message;
+    }
+  });
+
+  await loadList();
+}
+
+function severityClass(sev) {
+  return sev === "critical" ? "status-fail" : sev === "warn" ? "status-warn" : "status-info";
+}
+
+// Matches the server's RISKY_OPEN_PORTS — only used here to decide chip color, not to gate
+// anything: the server already flagged these as issues if open, this just highlights which
+// chips those were at a glance without repeating the reasoning.
+const RISKY_PORTS = new Set([21, 23, 3306, 3389, 5432]);
+function portChipClass(p) {
+  if (!p.open) return "port-closed";
+  return RISKY_PORTS.has(p.port) ? "port-open-risky" : "port-open-normal";
+}
+
+// Plain-text download for handing a result to a customer as evidence (e.g. "your mail server has
+// no SPF") — a real file save works fine in the actual deployed app, this restriction only exists
+// for Claude's own Artifact preview sandbox, not for a normal web app like this one.
+function downloadTextFile(filename, text) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function buildFullCheckReportText(data) {
+  const issues = data.issues || [];
+  const lines = [
+    `Gesamt-Check: ${data.host}`,
+    `Erzeugt am: ${new Date().toLocaleString("de-DE")}`,
+    "",
+    issues.length > 0 ? "Probleme:" : "Keine Probleme gefunden.",
+    ...issues.map((i) => `  [${i.severity.toUpperCase()}] ${i.text}`),
+    "",
+    "DNS:",
+    `  A-Records: ${data.dns.a.join(", ") || "—"}`,
+    `  MX-Records: ${data.dns.mx.join(", ") || "—"}`,
+    `  NS-Records: ${data.dns.ns.join(", ") || "—"}`,
+    `  SPF: ${data.dns.spf ? "vorhanden" : "fehlt"}`,
+    `  DMARC: ${data.dns.dmarc ? "vorhanden" : "fehlt"}`,
+    "",
+    "TLS-Zertifikat:",
+    data.ssl && !data.ssl.error
+      ? `  Aussteller: ${data.ssl.issuer}\n  Gültig bis: ${new Date(data.ssl.validTo).toLocaleDateString("de-DE")} (${data.ssl.daysRemaining} Tage)\n  Vertrauenswürdig: ${data.ssl.authorized ? "Ja" : "Nein"}`
+      : `  ${(data.ssl && data.ssl.error) || "Nicht verfügbar"}`,
+    "",
+    "HTTP-Header:",
+    data.http.reachable
+      ? `  HSTS: ${data.http.hsts ? "Ja" : "Nein"}\n  Content-Security-Policy: ${data.http.csp ? "Ja" : "Nein"}`
+      : "  HTTPS nicht erreichbar.",
+    "",
+    "Offene Ports:",
+    ...data.ports.map((p) => `  ${p.port} (${p.label}): ${p.open ? "offen" : "geschlossen"}`),
+    "",
+    "Whois:",
+    `  Registrar: ${data.whois.registrar || "unbekannt"}`,
+    `  Läuft ab: ${data.whois.expiryDate || "unbekannt"}`,
+    "",
+    "Blacklists:",
+    `  ${(data.blacklist.results || []).map((r) => `${r.label}: ${r.listed ? "GELISTET" : "sauber"}`).join("\n  ")}`,
+  ];
+  return lines.join("\n");
+}
+
+function renderFullCheckResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const issues = data.issues || [];
+  const critical = issues.filter((i) => i.severity === "critical").length;
+  const warn = issues.filter((i) => i.severity === "warn").length;
+  const summaryClass = critical > 0 ? "status-fail" : warn > 0 ? "status-warn" : "status-ok";
+  const summaryText =
+    critical > 0
+      ? `${critical} kritische(s) Problem(e), ${warn} Warnung(en)`
+      : warn > 0
+      ? `${warn} Warnung(en)`
+      : "Keine Probleme gefunden";
+  const anyListed = (data.blacklist.results || []).some((r) => r.listed);
+
+  el.innerHTML = `
+    <div class="result-header-row">
+      <h2>Gesamt-Check: ${escapeHtml(data.host)}</h2>
+      <button type="button" class="btn btn-ghost" id="fullcheck-export-btn">Als Text herunterladen</button>
+    </div>
+    <p class="summary-line ${summaryClass}">${summaryText}</p>
+    ${
+      issues.length > 0
+        ? `<ul class="issue-list">${issues.map((i) => `<li class="${severityClass(i.severity)}">${escapeHtml(i.text)}</li>`).join("")}</ul>`
+        : ""
+    }
+
+    <h3>DNS</h3>
+    <div class="result-row"><span>A-Records</span><span class="mono">${escapeHtml(data.dns.a.join(", ") || "—")}</span></div>
+    <div class="result-row"><span>MX-Records</span><span class="mono">${escapeHtml(data.dns.mx.join(", ") || "—")}</span></div>
+    <div class="result-row"><span>NS-Records</span><span class="mono">${escapeHtml(data.dns.ns.join(", ") || "—")}</span></div>
+    <div class="result-row"><span>SPF</span><span class="${data.dns.spf ? "status-ok" : "status-warn"}">${
+    data.dns.spf ? "vorhanden" : "fehlt"
+  }</span></div>
+    <div class="result-row"><span>DMARC</span><span class="${data.dns.dmarc ? "status-ok" : "status-warn"}">${
+    data.dns.dmarc ? "vorhanden" : "fehlt"
+  }</span></div>
+
+    <h3>TLS-Zertifikat</h3>
+    ${
+      data.ssl && !data.ssl.error
+        ? `<div class="result-row"><span>Aussteller</span><span>${escapeHtml(data.ssl.issuer)}</span></div>
+           <div class="result-row"><span>Gültig bis</span><span class="${
+             data.ssl.daysRemaining <= 14 ? "status-fail" : data.ssl.daysRemaining <= 30 ? "status-warn" : ""
+           }">${new Date(data.ssl.validTo).toLocaleDateString("de-DE")} (${data.ssl.daysRemaining} Tage)</span></div>
+           <div class="result-row"><span>Vertrauenswürdig</span><span class="${
+             data.ssl.authorized ? "status-ok" : "status-fail"
+           }">${data.ssl.authorized ? "Ja" : "Nein"}</span></div>`
+        : `<p class="muted">${escapeHtml((data.ssl && data.ssl.error) || "Nicht verfügbar")}</p>`
+    }
+
+    <h3>HTTP-Header</h3>
+    ${
+      data.http.reachable
+        ? `<div class="result-row"><span>HSTS</span><span class="${data.http.hsts ? "status-ok" : "status-warn"}">${
+            data.http.hsts ? "Ja" : "Nein"
+          }</span></div>
+           <div class="result-row"><span>Content-Security-Policy</span><span class="${
+             data.http.csp ? "status-ok" : "status-warn"
+           }">${data.http.csp ? "Ja" : "Nein"}</span></div>`
+        : `<p class="muted">HTTPS nicht erreichbar.</p>`
+    }
+
+    <h3>Offene Ports</h3>
+    <div class="port-grid">
+      ${data.ports
+        .map(
+          (p) =>
+            `<div class="port-chip ${portChipClass(p)}" title="${p.open ? "offen" : "geschlossen"}">${p.port}<span class="muted"> ${escapeHtml(
+              p.label
+            )}</span></div>`
+        )
+        .join("")}
+    </div>
+
+    <h3>Whois</h3>
+    <div class="result-row"><span>Registrar</span><span>${escapeHtml(data.whois.registrar || "unbekannt")}</span></div>
+    <div class="result-row"><span>Läuft ab</span><span>${escapeHtml(data.whois.expiryDate || "unbekannt")}</span></div>
+
+    <h3>Blacklists</h3>
+    <div class="result-row"><span>Status</span><span class="${anyListed ? "status-fail" : "status-ok"}">${
+    anyListed ? "Auf mindestens einer Liste gelistet" : `Sauber (${(data.blacklist.results || []).length} Listen geprüft)`
+  }</span></div>
+  `;
+  document.getElementById("fullcheck-export-btn").addEventListener("click", () => {
+    downloadTextFile(`gesamt-check-${data.host}.txt`, buildFullCheckReportText(data));
+  });
+}
+
+function renderMacVendorResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>${escapeHtml(data.mac)}</h2>
+    ${
+      data.vendor
+        ? `<div class="result-row"><span>Hersteller</span><span class="status-ok">${escapeHtml(data.vendor)}</span></div>`
+        : `<p class="muted">Kein Hersteller gefunden (unbekannter oder privater/randomisierter OUI-Präfix).</p>`
+    }
+  `;
+}
+
+function renderGeoipResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)}${data.ip && data.ip !== data.host ? ` (${escapeHtml(data.ip)})` : ""}</h2>
+    ${
+      !data.found
+        ? `<p class="muted">Keine GeoIP-Daten gefunden (private/lokale Adresse oder unbekannt).</p>`
+        : `<div class="result-row"><span>Land</span><span class="mono">${escapeHtml(data.country || "—")}</span></div>
+           <div class="result-row"><span>Region</span><span class="mono">${escapeHtml(data.region || "—")}</span></div>
+           <div class="result-row"><span>Stadt</span><span class="mono">${escapeHtml(data.city || "—")}</span></div>
+           <div class="result-row"><span>Zeitzone</span><span class="mono">${escapeHtml(data.timezone || "—")}</span></div>`
+    }
+  `;
+}
+
+function renderSubnetResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>${escapeHtml(data.input)}</h2>
+    <div class="result-row"><span>Netzwerk-Adresse</span><span class="mono">${escapeHtml(data.networkAddress)}</span></div>
+    <div class="result-row"><span>Broadcast-Adresse</span><span class="mono">${escapeHtml(data.broadcastAddress || "—")}</span></div>
+    <div class="result-row"><span>Subnetzmaske</span><span class="mono">${escapeHtml(data.subnetMask)}</span></div>
+    <div class="result-row"><span>Wildcard-Maske</span><span class="mono">${escapeHtml(data.wildcardMask)}</span></div>
+    <div class="result-row"><span>Nutzbare Hosts</span><span class="mono">${data.usableHosts}</span></div>
+    <div class="result-row"><span>Erster nutzbarer Host</span><span class="mono">${escapeHtml(data.usableFirst)}</span></div>
+    <div class="result-row"><span>Letzter nutzbarer Host</span><span class="mono">${escapeHtml(data.usableLast)}</span></div>
+  `;
+}
+
+function renderDnsResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>${escapeHtml(data.type)}-Records für ${escapeHtml(data.host)}</h2>
+    ${
+      data.records.length === 0
+        ? `<p class="muted">Keine Einträge gefunden.</p>`
+        : `<ul class="result-list">${data.records.map((r) => `<li class="mono">${escapeHtml(r)}</li>`).join("")}</ul>`
+    }
+  `;
+}
+
+function renderReverseDnsResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)}${data.ip && data.ip !== data.host ? ` (${escapeHtml(data.ip)})` : ""}</h2>
+    ${
+      data.hostnames.length === 0
+        ? `<p class="muted">Kein PTR-Eintrag gefunden.</p>`
+        : `<ul class="result-list">${data.hostnames.map((h) => `<li class="mono">${escapeHtml(h)}</li>`).join("")}</ul>`
+    }
+  `;
+}
+
+function renderPortResult(el, data) {
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)}:${data.port}</h2>
+    <p class="${data.open ? "status-ok" : "status-fail"}">${
+    data.open ? `Offen (${data.latencyMs} ms)` : `Geschlossen / nicht erreichbar${data.error ? " — " + escapeHtml(data.error) : ""}`
+  }</p>
+  `;
+}
+
+function renderSslResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const expiring = data.daysRemaining <= 14;
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)}:${data.port}</h2>
+    <div class="result-row"><span>Aussteller</span><span>${escapeHtml(data.issuer)}</span></div>
+    <div class="result-row"><span>Subjekt</span><span>${escapeHtml(data.subject)}</span></div>
+    <div class="result-row"><span>Gültig ab</span><span>${new Date(data.validFrom).toLocaleDateString("de-DE")}</span></div>
+    <div class="result-row"><span>Gültig bis</span><span class="${expiring ? "status-fail" : ""}">${new Date(
+    data.validTo
+  ).toLocaleDateString("de-DE")} (${data.daysRemaining} Tage)</span></div>
+    <div class="result-row"><span>Vertrauenswürdig</span><span class="${data.authorized ? "status-ok" : "status-fail"}">${
+    data.authorized ? "Ja" : "Nein" + (data.authorizationError ? " — " + escapeHtml(data.authorizationError) : "")
+  }</span></div>
+  `;
+}
+
+function renderHttpCheckResult(el, data) {
+  const h = data.https;
+  const r = data.httpRedirect;
+  if (!h.reachable) {
+    el.innerHTML = `<p class="field-error">HTTPS nicht erreichbar${h.error ? " — " + escapeHtml(h.error) : ""}</p>`;
+    return;
+  }
+  const row = (label, ok, extra) =>
+    `<div class="result-row"><span>${label}</span><span class="${ok ? "status-ok" : "status-fail"}">${
+      ok ? "Ja" : "Nein"
+    }${extra ? " " + extra : ""}</span></div>`;
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)}</h2>
+    <div class="result-row"><span>HTTP-Status</span><span class="mono">${h.statusCode}</span></div>
+    ${row("HTTP → HTTPS Weiterleitung", r.redirectsToHttps)}
+    ${row("Strict-Transport-Security (HSTS)", h.hsts)}
+    ${row("X-Content-Type-Options", h.xContentTypeOptions)}
+    ${row("X-Frame-Options", h.xFrameOptions)}
+    ${row("Content-Security-Policy", h.csp)}
+    ${row("Referrer-Policy", h.referrerPolicy)}
+    ${h.server ? `<div class="result-row"><span>Server-Header</span><span class="mono">${escapeHtml(h.server)}</span></div>` : ""}
+  `;
+}
+
+function renderWhoisResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <h2>Whois für ${escapeHtml(data.host)}</h2>
+    <pre class="whois-output">${escapeHtml(data.raw || "Keine Daten erhalten.")}</pre>
+  `;
+}
+
+function renderBlacklistResult(el, data) {
+  if (data.error) {
+    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    return;
+  }
+  const anyListed = data.results.some((r) => r.listed);
+  el.innerHTML = `
+    <h2>${escapeHtml(data.host)} (${escapeHtml(data.ip)})</h2>
+    ${
+      anyListed
+        ? `<p class="status-fail">Auf mindestens einer Blacklist gelistet</p>`
+        : `<p class="status-ok">Auf keiner geprüften Blacklist gelistet</p>`
+    }
+    ${data.results
+      .map(
+        (r) =>
+          `<div class="result-row"><span>${escapeHtml(r.label || r.list)}</span><span class="${
+            r.listed ? "status-fail" : "status-ok"
+          }">${r.listed ? "Gelistet" : "Sauber"}</span></div>`
+      )
+      .join("")}
+  `;
+}
+
+render();

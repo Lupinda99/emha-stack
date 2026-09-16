@@ -1,0 +1,326 @@
+const rowsEl = document.getElementById("rows");
+const rowsLiveStatus = document.getElementById("rows-live-status");
+const addRowBtn = document.getElementById("add-row-btn");
+const generateBtn = document.getElementById("generate-btn");
+const csvFile = document.getElementById("csv-file");
+const csvImportWrap = document.getElementById("csv-import-wrap");
+const formStatus = document.getElementById("form-status");
+const printArea = document.getElementById("print-area");
+const tabsEl = document.getElementById("type-tabs");
+
+const TYPE_LABELS = {
+  text: "Asset-Label",
+  wifi: "WLAN-Zugang",
+  url: "URL",
+  vcard: "Kontakt (vCard)",
+};
+
+let labelType = "text";
+
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML;
+}
+
+// Human label per field class, used only to disambiguate identical fields across rows (see
+// renumberRows below) — visible placeholder text stays exactly as before.
+const FIELD_LABELS = {
+  "f-title": "Titel",
+  "f-subtitle": "Zusatz",
+  "f-ssid": "WLAN-Name (SSID)",
+  "f-password": "Passwort",
+  "f-encryption": "Verschlüsselung",
+  "f-hidden": "Versteckt",
+  "f-url": "URL",
+  "f-name": "Name",
+  "f-company": "Firma",
+  "f-phone": "Telefon",
+  "f-email": "E-Mail",
+};
+
+// Every row's fields otherwise share the exact same accessible name ("Titel", "Zusatz", ...) across
+// however many rows exist — a screen reader user tabbing through the form can't tell which "Titel"
+// they're in. Re-run after every add/remove/reorder so the row-relative numbers ("Zeile 2") always
+// match current DOM position, not a value baked in at creation time.
+function renumberRows() {
+  const rows = Array.from(rowsEl.children);
+  rows.forEach((row, i) => {
+    const n = i + 1;
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Zeile " + n);
+    row.querySelectorAll("input, select").forEach((field) => {
+      const cls = Array.from(field.classList).find((c) => FIELD_LABELS[c]);
+      if (cls) field.setAttribute("aria-label", `${FIELD_LABELS[cls]} – Zeile ${n}`);
+    });
+    const removeBtn = row.querySelector(".remove-row");
+    if (removeBtn) {
+      removeBtn.setAttribute("aria-label", `Zeile ${n} entfernen`);
+      // Never let every row disappear — generate-btn would just silently produce zero labels, and
+      // there'd be no way back to a usable form short of switching tabs.
+      removeBtn.disabled = rows.length <= 1;
+    }
+  });
+}
+
+function fieldRowHtml(type) {
+  if (type === "wifi") {
+    return `
+      <input type="text" class="f-ssid" placeholder="WLAN-Name (SSID)">
+      <input type="text" class="f-password" placeholder="Passwort">
+      <select class="f-encryption">
+        <option value="WPA">WPA/WPA2</option>
+        <option value="WEP">WEP</option>
+        <option value="nopass">Kein Passwort</option>
+      </select>
+      <label class="row-checkbox"><input type="checkbox" class="f-hidden"> versteckt</label>
+    `;
+  }
+  if (type === "url") {
+    return `
+      <input type="text" class="f-title" placeholder="Titel (optional)">
+      <input type="text" class="f-url" placeholder="https://...">
+    `;
+  }
+  if (type === "vcard") {
+    return `
+      <input type="text" class="f-name" placeholder="Name">
+      <input type="text" class="f-company" placeholder="Firma (optional)">
+      <input type="text" class="f-phone" placeholder="Telefon (optional)">
+      <input type="text" class="f-email" placeholder="E-Mail (optional)">
+    `;
+  }
+  return `
+    <input type="text" class="f-title" placeholder="Titel">
+    <input type="text" class="f-subtitle" placeholder="Zusatz (optional)">
+  `;
+}
+
+// Silent/raw row creation — used for batch seeding (CSV import, "zuletzt erzeugt" restore, tab
+// switch) where focusing/announcing once per row would be noise, not help. renumberRows() is the
+// caller's responsibility in those loops (once after the whole batch, not per row).
+function addRow() {
+  const row = document.createElement("div");
+  row.className = "label-row label-row-" + labelType;
+  row.innerHTML = fieldRowHtml(labelType) + `<button type="button" class="btn-icon remove-row">×</button>`;
+  row.querySelector(".remove-row").addEventListener("click", () => removeRow(row));
+  rowsEl.appendChild(row);
+  return row;
+}
+
+function removeRow(row) {
+  const rows = Array.from(rowsEl.children);
+  if (rows.length <= 1) return; // matches the disabled remove-button state — belt and suspenders
+  const index = rows.indexOf(row);
+  row.remove();
+  renumberRows();
+  // Keep focus inside the form instead of letting it fall back to <body> — land on the row that
+  // shifted into the removed one's position, or the previous row if that was the last one.
+  const remaining = Array.from(rowsEl.children);
+  const target = remaining[index] || remaining[index - 1];
+  const focusField = target && target.querySelector("input, select");
+  if (focusField) focusField.focus();
+  else addRowBtn.focus();
+  rowsLiveStatus.textContent = "Zeile entfernt.";
+}
+
+// User-initiated add (the "+ Zeile" button) — the one place a new row should actually grab focus
+// and get announced; addRow() itself stays silent for the batch-seeding callers above.
+function addRowInteractive() {
+  const row = addRow();
+  renumberRows();
+  const firstField = row.querySelector("input, select");
+  if (firstField) firstField.focus();
+  rowsLiveStatus.textContent = `Zeile ${rowsEl.children.length} hinzugefügt.`;
+}
+
+function renderTabs() {
+  tabsEl.setAttribute("role", "tablist");
+  tabsEl.setAttribute("aria-label", "Labelart");
+  tabsEl.innerHTML = Object.keys(TYPE_LABELS)
+    .map(
+      (t) =>
+        `<button type="button" role="tab" id="tab-${t}" aria-selected="${labelType === t}" aria-controls="rows"
+          class="tab-btn ${labelType === t ? "active" : ""}" data-type="${t}">${TYPE_LABELS[t]}</button>`
+    )
+    .join("");
+  rowsEl.setAttribute("role", "tabpanel");
+  rowsEl.setAttribute("aria-labelledby", "tab-" + labelType);
+  wireTablist(tabsEl, (tab) => {
+      labelType = tab.dataset.type;
+      const targetId = tab.id;
+      rowsEl.innerHTML = "";
+      renderTabs();
+      csvImportWrap.classList.toggle("hidden", labelType !== "text");
+      addRow();
+      addRow();
+      renumberRows();
+      formStatus.textContent = "";
+      document.getElementById(targetId)?.focus();
+  });
+}
+
+function readRow(row) {
+  if (labelType === "wifi") {
+    return {
+      ssid: row.querySelector(".f-ssid").value.trim(),
+      password: row.querySelector(".f-password").value.trim(),
+      encryption: row.querySelector(".f-encryption").value,
+      hidden: row.querySelector(".f-hidden").checked,
+    };
+  }
+  if (labelType === "url") {
+    return { title: row.querySelector(".f-title").value.trim(), url: row.querySelector(".f-url").value.trim() };
+  }
+  if (labelType === "vcard") {
+    return {
+      name: row.querySelector(".f-name").value.trim(),
+      company: row.querySelector(".f-company").value.trim(),
+      phone: row.querySelector(".f-phone").value.trim(),
+      email: row.querySelector(".f-email").value.trim(),
+    };
+  }
+  return { title: row.querySelector(".f-title").value.trim(), subtitle: row.querySelector(".f-subtitle").value.trim() };
+}
+
+addRowBtn.addEventListener("click", addRowInteractive);
+
+csvFile.addEventListener("change", async () => {
+  if (!csvFile.files[0]) return;
+  const fd = new FormData();
+  fd.append("file", csvFile.files[0]);
+  formStatus.textContent = "Lese CSV...";
+  try {
+    const res = await fetch("/api/labels/parse-csv", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Fehler");
+    data.entries.forEach((e) => {
+      addRow();
+      const last = rowsEl.lastElementChild;
+      last.querySelector(".f-title").value = e.title;
+      last.querySelector(".f-subtitle").value = e.subtitle;
+    });
+    renumberRows();
+    formStatus.textContent = `${data.entries.length} Zeile(n) aus CSV übernommen.`;
+  } catch (err) {
+    formStatus.textContent = "Fehler: " + err.message;
+  }
+  csvFile.value = "";
+});
+
+generateBtn.addEventListener("click", async () => {
+  const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
+  generateBtn.disabled = true;
+  formStatus.textContent = "Erzeuge Labels...";
+  try {
+    const res = await fetch("/api/labels/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: labelType, entries }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Fehler");
+    renderPrintSheet(data.entries);
+    formStatus.textContent = `${data.entries.length} Label(s) erzeugt — Druckdialog öffnet sich.`;
+    addRecent(labelType, entries);
+    setTimeout(() => window.print(), 300);
+  } catch (err) {
+    formStatus.textContent = "Fehler: " + err.message;
+  } finally {
+    generateBtn.disabled = false;
+  }
+});
+
+function renderPrintSheet(entries) {
+  printArea.innerHTML = `
+    <div class="label-sheet">
+      ${entries
+        .map(
+          (e) => `
+        <div class="label">
+          <img src="${e.qr}" alt="QR-Code" class="label-qr">
+          <div class="label-text">
+            <div class="label-title">${escapeHtml(e.title)}</div>
+            ${e.subtitle ? `<div class="label-subtitle">${escapeHtml(e.subtitle)}</div>` : ""}
+          </div>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+// Per-viewer convenience only (like the theme toggle), never sent anywhere. WLAN passwords are
+// deliberately never persisted here — re-using a recent WLAN entry still means retyping the
+// password, same "don't leave secrets lying around in browser storage" reasoning as the rest of
+// this stack (pass.emha.app doesn't even keep its own generated values in memory).
+const RECENT_KEY = "labels_recent";
+const MAX_RECENT = 15;
+
+function getRecent() {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+function addRecent(type, entries) {
+  try {
+    const sanitized = entries.map((e) => (type === "wifi" ? { ...e, password: "" } : e));
+    const list = getRecent();
+    list.unshift({ type, entries: sanitized, at: Date.now() });
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, MAX_RECENT)));
+  } catch {
+    // localStorage unavailable (private mode etc.) — recent-labels is a convenience, fine to skip.
+  }
+  renderRecent();
+}
+
+function recentSummary(entry) {
+  const first = entry.entries[0] || {};
+  const label = first.title || first.ssid || first.name || first.url || "(leer)";
+  const extra = entry.entries.length > 1 ? ` +${entry.entries.length - 1}` : "";
+  return `${TYPE_LABELS[entry.type]}: ${label}${extra}`;
+}
+
+function renderRecent() {
+  const recent = getRecent();
+  const el = document.getElementById("recent-labels");
+  if (!el) return;
+  if (recent.length === 0) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML =
+    `<p class="muted" style="margin-top:var(--space-4)">Zuletzt erzeugt:</p>` +
+    `<div class="recent-chips">${recent
+      .map((r, i) => `<button type="button" class="chip" data-i="${i}">${escapeHtml(recentSummary(r))}</button>`)
+      .join("")}</div>`;
+  el.querySelectorAll(".chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const entry = recent[Number(btn.dataset.i)];
+      labelType = entry.type;
+      rowsEl.innerHTML = "";
+      renderTabs();
+      csvImportWrap.classList.toggle("hidden", labelType !== "text");
+      entry.entries.forEach((values) => {
+        addRow();
+        const row = rowsEl.lastElementChild;
+        Object.keys(values).forEach((key) => {
+          const input = row.querySelector(`.f-${key}`);
+          if (!input) return;
+          if (input.type === "checkbox") input.checked = !!values[key];
+          else input.value = values[key] || "";
+        });
+      });
+      renumberRows();
+      formStatus.textContent = entry.type === "wifi" ? "Passwort bitte erneut eingeben." : "";
+    });
+  });
+}
+
+renderTabs();
+addRow();
+addRow();
+renumberRows();
+renderRecent();

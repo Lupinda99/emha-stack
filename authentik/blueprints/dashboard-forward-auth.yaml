@@ -1,0 +1,181 @@
+version: 1
+metadata:
+  name: dashboard-forward-auth
+entries:
+  - model: authentik_providers_proxy.proxyprovider
+    id: dashboard-provider
+    identifiers:
+      name: dashboard-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: dashboard-app
+    identifiers:
+      slug: dashboard
+    attrs:
+      name: Dashboard
+      slug: dashboard
+      provider: !KeyOf dashboard-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: know-provider
+    identifiers:
+      name: know-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://know.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: know-app
+    identifiers:
+      slug: know
+    attrs:
+      name: Wissensdatenbank
+      slug: know
+      provider: !KeyOf know-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: doku-provider
+    identifiers:
+      name: doku-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://doku.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: doku-app
+    identifiers:
+      slug: doku
+    attrs:
+      name: Doku
+      slug: doku
+      provider: !KeyOf doku-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: convert-provider
+    identifiers:
+      name: convert-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://convert.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: convert-app
+    identifiers:
+      slug: convert
+    attrs:
+      name: Convert
+      slug: convert
+      provider: !KeyOf convert-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: lookup-provider
+    identifiers:
+      name: lookup-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://lookup.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: lookup-app
+    identifiers:
+      slug: lookup
+    attrs:
+      name: Lookup
+      slug: lookup
+      provider: !KeyOf lookup-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: speak-provider
+    identifiers:
+      name: speak-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://speak.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: speak-app
+    identifiers:
+      slug: speak
+    attrs:
+      name: Speak
+      slug: speak
+      provider: !KeyOf speak-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: pass-provider
+    identifiers:
+      name: pass-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://pass.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: pass-app
+    identifiers:
+      slug: pass
+    attrs:
+      name: Pass
+      slug: pass
+      provider: !KeyOf pass-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: share-provider
+    identifiers:
+      name: share-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: https://share.emha.app
+      cookie_domain: emha.app
+
+  - model: authentik_core.application
+    id: share-app
+    identifiers:
+      slug: share
+    attrs:
+      name: Share
+      slug: share
+      provider: !KeyOf share-provider
+
+  - model: authentik_outposts.outpost
+    identifiers:
+      name: authentik Embedded Outpost
+    attrs:
+      providers:
+        - !KeyOf dashboard-provider
+        - !KeyOf know-provider
+        - !KeyOf doku-provider
+        - !KeyOf convert-provider
+        - !KeyOf lookup-provider
+        - !KeyOf speak-provider
+        - !KeyOf pass-provider
+        - !KeyOf share-provider
+      config:
+        authentik_host: https://auth.emha.app
+        authentik_host_insecure: false
+        log_level: info

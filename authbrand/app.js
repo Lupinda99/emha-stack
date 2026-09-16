@@ -1,0 +1,473 @@
+const app = document.getElementById("app");
+
+function el(html) {
+  const div = document.createElement("div");
+  div.innerHTML = html.trim();
+  return div.firstElementChild;
+}
+
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML;
+}
+
+// The identification stage's query string carries the OAuth `redirect_uri` of the app that
+// triggered this login (set by Authentik's forward_auth redirect chain) — its hostname is the
+// actual app being logged into, not always emha.app itself (e.g. know.emha.app, doku.emha.app).
+function getTargetHost() {
+  try {
+    const redirectUri = new URLSearchParams(location.search).get("redirect_uri");
+    if (redirectUri) {
+      const host = new URL(redirectUri).hostname;
+      if (host) return host;
+    }
+  } catch (e) {
+    /* fall through to default below */
+  }
+  return "emha.app";
+}
+
+// Reads a cookie by name — used for authentik_csrf below, the same pattern authentik's own
+// bundled frontend uses (`X-authentik-CSRF` header sourced from this cookie; readable by JS since
+// CSRF_COOKIE_HTTPONLY is false). Only matters once a real session exists: an anonymous flow step
+// (identification, password entry during login) isn't CSRF-checked by Django/DRF at all — only a
+// POST from an *authenticated* session is — which is exactly why login always worked here but any
+// POST while already logged in (password change, MFA re-enrollment, etc.) failed with a generic
+// "Etwas ist schiefgelaufen" screen, the server rejecting it with "CSRF Failed: CSRF token
+// missing" before authbrand's own code ever saw a response to render.
+function getCookie(name) {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+async function executorRequest(slug, query, body) {
+  const url = `/api/v3/flows/executor/${slug}/?query=${encodeURIComponent(query || "")}`;
+  const opts = body
+    ? {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-authentik-CSRF": getCookie("authentik_csrf") },
+        body: JSON.stringify(body),
+      }
+    : { method: "GET" };
+  const res = await fetch(url, opts);
+  return res.json();
+}
+
+function fieldErrorId(key) {
+  return `field-error-${key}`;
+}
+
+function fieldErrors(data, key) {
+  const errs = data.response_errors && data.response_errors[key];
+  if (!errs) return "";
+  return `<div class="field-error" id="${fieldErrorId(key)}">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
+}
+
+// Extra attributes to splice into an <input> so screen readers announce the error next to it.
+function fieldA11yAttrs(data, key) {
+  const hasError = !!(data.response_errors && data.response_errors[key]);
+  return hasError ? ` aria-invalid="true" aria-describedby="${fieldErrorId(key)}"` : "";
+}
+
+function nonFieldErrors(data) {
+  const errs = data.response_errors && data.response_errors.non_field_errors;
+  if (!errs) return "";
+  return `<div class="form-error">${escapeHtml(errs.map((e) => e.string).join(", "))}</div>`;
+}
+
+// Drives one Authentik flow end-to-end, rendering each stage with our own UI.
+// onRedirect receives the final "to" URL when the flow completes.
+async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
+  // Must be declared before the first `await step(data)` below: step() can synchronously reach
+  // renderPrompt() (for ak-stage-prompt, e.g. the password-change flow), which assigns to this
+  // `let` — a `let` binding is in the temporal dead zone until its own statement line runs, and
+  // that line used to sit textually after this call, so the very first prompt-stage flow hit
+  // "Cannot access 'currentPromptData' before initialization" and rendered a blank page.
+  let currentPromptData = {};
+  let data = await executorRequest(slug, initialQuery);
+  await step(data);
+
+  async function step(data) {
+    if (!data || data.detail) {
+      renderError("Diese Anmeldesitzung ist abgelaufen oder ungültig.", opts.loginLink !== false);
+      return;
+    }
+    switch (data.component) {
+      case "xak-flow-redirect":
+        onRedirect(data.to);
+        return;
+      case "ak-stage-identification":
+        renderIdentification(data);
+        return;
+      case "ak-stage-password":
+        renderPassword(data);
+        return;
+      case "ak-stage-prompt":
+        renderPrompt(data);
+        return;
+      case "ak-stage-consent":
+        renderConsent(data);
+        return;
+      case "ak-stage-authenticator-validate":
+        if ((data.device_challenges || []).length === 0 && (data.configuration_stages || []).length === 0) {
+          // Nothing to validate against — let the backend resolve/skip this stage.
+          renderLoading("Anmeldung wird abgeschlossen...");
+          const next = await executorRequest(slug, initialQuery);
+          await step(next);
+        } else {
+          renderMfa(data);
+        }
+        return;
+      case "ak-stage-authenticator-totp":
+        renderTotpSetup(data);
+        return;
+      case "ak-stage-access-denied":
+        renderError(data.error_message || "Zugriff verweigert.", true);
+        return;
+      case "ak-stage-flow-error":
+        renderError(data.error_message || "Bei der Anmeldung ist ein Fehler aufgetreten.", true);
+        return;
+      default:
+        // Unknown/auto-advancing stage (e.g. final internal login stage) — try to advance silently.
+        renderLoading("Einen Moment...");
+        {
+          const next = await executorRequest(slug, initialQuery, {});
+          if (JSON.stringify(next) === JSON.stringify(data)) {
+            renderError("Dieser Schritt wird noch nicht unterstützt.", true);
+          } else {
+            await step(next);
+          }
+        }
+    }
+  }
+
+  function renderLoading(text) {
+    app.innerHTML = "";
+    app.appendChild(el(`<div class="center"><div class="spinner"></div><p class="sub">${escapeHtml(text)}</p></div>`));
+  }
+
+  function renderError(message, showLoginLink) {
+    app.innerHTML = "";
+    app.appendChild(
+      el(`
+      <div class="center">
+        <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
+        <h1>Etwas ist schiefgelaufen</h1>
+        <p class="sub">${escapeHtml(message)}</p>
+        ${showLoginLink ? `<a class="text-link" href="/if/flow/default-authentication-flow/">Zurück zum Login</a>` : ""}
+      </div>
+    `)
+    );
+  }
+
+  function renderIdentification(data) {
+    app.innerHTML = "";
+    const wantsPassword = !!data.password_fields;
+    app.appendChild(
+      el(`
+      <div>
+        <h1>Anmelden</h1>
+        <p class="sub">Bei ${escapeHtml(getTargetHost())} anmelden</p>
+        ${nonFieldErrors(data)}
+        <form id="id-form">
+          <label for="field-uid_field">Benutzername oder E-Mail</label>
+          <input name="uid_field" id="field-uid_field" type="text" autocomplete="username" autofocus required${fieldA11yAttrs(data, "uid_field")}>
+          ${fieldErrors(data, "uid_field")}
+          ${
+            wantsPassword
+              ? `<label for="field-password">Passwort</label><input name="password" id="field-password" type="password" autocomplete="current-password" required${fieldA11yAttrs(data, "password")}>${fieldErrors(data, "password")}`
+              : ""
+          }
+          <button type="submit" class="btn btn-primary">Weiter</button>
+        </form>
+      </div>
+    `)
+    );
+    document.getElementById("id-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = { uid_field: fd.get("uid_field") };
+      if (wantsPassword) body.password = fd.get("password");
+      renderLoading("Anmelden...");
+      const next = await executorRequest(slug, initialQuery, body);
+      await step(next);
+    });
+  }
+
+  function renderPassword(data) {
+    app.innerHTML = "";
+    app.appendChild(
+      el(`
+      <div>
+        <div class="avatar-row">
+          <div class="avatar-circle">${escapeHtml((data.pending_user || "?").slice(0, 1).toUpperCase())}</div>
+          <strong>${escapeHtml(data.pending_user || "")}</strong>
+        </div>
+        <h1>Passwort eingeben</h1>
+        ${nonFieldErrors(data)}
+        <form id="pw-form">
+          <label for="field-password">Passwort</label>
+          <input name="password" id="field-password" type="password" autocomplete="current-password" autofocus required${fieldA11yAttrs(data, "password")}>
+          ${fieldErrors(data, "password")}
+          <button type="submit" class="btn btn-primary">Anmelden</button>
+        </form>
+      </div>
+    `)
+    );
+    document.getElementById("pw-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      renderLoading("Anmelden...");
+      const next = await executorRequest(slug, initialQuery, { password: fd.get("password") });
+      await step(next);
+    });
+  }
+
+  function renderConsent(data) {
+    app.innerHTML = "";
+    app.appendChild(
+      el(`
+      <div class="center">
+        <h1>${escapeHtml(data.header_text || "Zugriff bestätigen")}</h1>
+        <p class="sub">${escapeHtml(data.description || "")}</p>
+        <button id="consent-btn" class="btn btn-primary">Fortfahren</button>
+      </div>
+    `)
+    );
+    document.getElementById("consent-btn").addEventListener("click", async () => {
+      renderLoading("Weiter...");
+      const next = await executorRequest(slug, initialQuery, {});
+      await step(next);
+    });
+  }
+
+  function renderMfa(data) {
+    app.innerHTML = "";
+    const challenge = data.device_challenges[0];
+    app.appendChild(
+      el(`
+      <div>
+        <h1>Zwei-Faktor-Code</h1>
+        <p class="sub">Code aus deiner Authenticator-App eingeben</p>
+        ${nonFieldErrors(data)}
+        <form id="mfa-form">
+          <label for="field-code">Code</label>
+          <input name="code" id="field-code" type="text" inputmode="numeric" autocomplete="one-time-code" autofocus required>
+          <button type="submit" class="btn btn-primary">Bestätigen</button>
+        </form>
+      </div>
+    `)
+    );
+    document.getElementById("mfa-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      renderLoading("Prüfe...");
+      const next = await executorRequest(slug, initialQuery, {
+        component: challenge.component,
+        code: fd.get("code"),
+      });
+      await step(next);
+    });
+  }
+
+  // Authenticator (TOTP) enrolment: only appears when a user has no MFA device yet
+  // and the flow's not_configured_action is "configure". Renders a scannable QR
+  // (generated fully client-side via the vendored qrcode.js — the secret never
+  // leaves the browser via any third-party request) plus a manual-entry fallback.
+  function renderTotpSetup(data) {
+    app.innerHTML = "";
+    const configUrl = data.config_url || "";
+    let qrSvg = "";
+    try {
+      const qr = qrcode(0, "M");
+      qr.addData(configUrl);
+      qr.make();
+      qrSvg = qr.createSvgTag(6, 8);
+    } catch (e) {
+      qrSvg = "";
+    }
+    let secret = "";
+    try {
+      secret = new URL(configUrl).searchParams.get("secret") || "";
+    } catch (e) {
+      /* not a valid otpauth URL, no manual fallback available */
+    }
+    app.appendChild(
+      el(`
+      <div>
+        <h1>Zwei-Faktor-Authentifizierung einrichten</h1>
+        <p class="sub">Auf diesem Gerät direkt in einer Authenticator-App öffnen, oder mit einer App auf einem anderen Gerät den QR-Code scannen.</p>
+        ${nonFieldErrors(data)}
+        ${
+          configUrl
+            ? `<a class="btn btn-primary" href="${escapeHtml(configUrl)}">In Authenticator-App öffnen</a>
+               <p class="sub-text center">Öffnet Aegis, Authy, Google Authenticator o.&nbsp;ä., falls installiert.</p>
+               <div class="totp-divider">oder</div>`
+            : ""
+        }
+        ${qrSvg ? `<div class="qr-box">${qrSvg}</div>` : ""}
+        ${
+          secret
+            ? `<details class="manual-entry"><summary>Kein Scanner zur Hand? Code manuell eingeben</summary><code>${escapeHtml(
+                secret
+              )}</code></details>`
+            : ""
+        }
+        <form id="totp-form">
+          <label for="field-code">Code aus der App</label>
+          <input name="code" id="field-code" type="text" inputmode="numeric" autocomplete="one-time-code" autofocus required${fieldA11yAttrs(
+            data,
+            "code"
+          )}>
+          ${fieldErrors(data, "code")}
+          <button type="submit" class="btn btn-primary">Bestätigen</button>
+        </form>
+      </div>
+    `)
+    );
+    document.getElementById("totp-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      renderLoading("Prüfe...");
+      const next = await executorRequest(slug, initialQuery, {
+        component: data.component,
+        code: fd.get("code"),
+      });
+      await step(next);
+    });
+  }
+
+  function renderField(f) {
+    if (f.type === "static") {
+      return `<p class="sub-text">${escapeHtml(f.label)}</p>`;
+    }
+    if (f.type === "hidden") {
+      return `<input type="hidden" name="${escapeHtml(f.field_key)}" value="${escapeHtml(f.initial_value)}">`;
+    }
+    const inputType = { password: "password", email: "email", number: "number", text: "text" }[f.type] || "text";
+    const fieldData = { response_errors: currentPromptData.response_errors };
+    const fieldId = `field-${escapeHtml(f.field_key)}`;
+    return `
+      <label for="${fieldId}">${escapeHtml(f.label)}</label>
+      <input name="${escapeHtml(f.field_key)}" id="${fieldId}" type="${inputType}" ${f.required ? "required" : ""}${fieldA11yAttrs(
+      fieldData,
+      f.field_key
+    )} placeholder="${escapeHtml(f.placeholder || "")}" value="${escapeHtml(f.initial_value || "")}">
+      ${f.sub_text ? `<div class="sub-text">${escapeHtml(f.sub_text)}</div>` : ""}
+      ${fieldErrors(fieldData, f.field_key)}
+    `;
+  }
+
+  function renderPrompt(data) {
+    currentPromptData = data;
+    app.innerHTML = "";
+    app.appendChild(
+      el(`
+      <div>
+        <h1>${escapeHtml(data.flow_info?.title || "Eingabe erforderlich")}</h1>
+        ${nonFieldErrors(data)}
+        <form id="prompt-form">
+          ${data.fields.map(renderField).join("")}
+          <button type="submit" class="btn btn-primary">Weiter</button>
+        </form>
+      </div>
+    `)
+    );
+    document.getElementById("prompt-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const body = {};
+      for (const f of data.fields) body[f.field_key] = fd.get(f.field_key) ?? f.initial_value ?? "";
+      renderLoading("Speichere...");
+      const next = await executorRequest(slug, initialQuery, body);
+      if (next.component === "xak-flow-redirect" && opts.onPromptDone) {
+        opts.onPromptDone();
+      } else {
+        await step(next);
+      }
+    });
+  }
+}
+
+// --- Routing ---
+const path = window.location.pathname;
+const query = window.location.search.slice(1);
+
+function goto(url) {
+  window.location.href = url;
+}
+
+function showLoggedOut() {
+  app.innerHTML = "";
+  app.appendChild(
+    el(`
+    <div class="center">
+      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg></div>
+      <h1>Abgemeldet</h1>
+      <p class="sub">Du wurdest erfolgreich abgemeldet.</p>
+      <button class="btn btn-primary" id="relogin-btn">Erneut anmelden</button>
+    </div>
+  `)
+  );
+  // Listener instead of an onclick= attribute: inline handlers are inline script as far as CSP
+  // is concerned, and script-src here carries no 'unsafe-inline'.
+  document.getElementById("relogin-btn").addEventListener("click", () => {
+    window.location.href = "https://emha.app";
+  });
+}
+
+function showPasswordChanged() {
+  app.innerHTML = "";
+  app.appendChild(
+    el(`
+    <div class="center">
+      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
+      <h1>Passwort geändert</h1>
+      <a class="text-link" href="https://emha.app">Zurück zum Dashboard</a>
+    </div>
+  `)
+  );
+}
+
+const INVALIDATION_SLUGS = ["default-invalidation-flow", "default-provider-invalidation-flow"];
+const PASSWORD_CHANGE_SLUGS = ["default-password-change"];
+
+if (path.startsWith("/if/flow/")) {
+  const parts = path.split("/").filter(Boolean); // ["if", "flow", "<slug>"]
+  const slug = parts[2];
+  if (INVALIDATION_SLUGS.includes(slug)) {
+    runFlow(slug, query, showLoggedOut);
+  } else if (PASSWORD_CHANGE_SLUGS.includes(slug)) {
+    runFlow(slug, query, showPasswordChanged, { onPromptDone: showPasswordChanged });
+  } else {
+    runFlow(slug, query, (to) => {
+      goto(new URL(to, window.location.origin).href);
+    });
+  }
+} else if (path.startsWith("/logout")) {
+  runFlow("default-invalidation-flow", "", showLoggedOut);
+} else if (path.startsWith("/account")) {
+  app.innerHTML = "";
+  app.appendChild(
+    el(`
+    <div class="center">
+      <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg></div>
+      <h1>Konto</h1>
+      <p class="sub">Passwort ändern oder abmelden.</p>
+      <button class="btn btn-primary" id="account-pwchange-btn">Passwort ändern</button>
+      <button class="btn btn-ghost" id="account-logout-btn">Abmelden</button>
+      <p class="sub-text" style="margin-top:1.2rem"><a class="text-link" href="https://emha.app">← Zurück zum Dashboard</a></p>
+    </div>
+  `)
+  );
+  // Listeners instead of onclick= attributes — see showLoggedOut() for why.
+  document.getElementById("account-pwchange-btn").addEventListener("click", () => {
+    window.location.href = "/if/flow/default-password-change/";
+  });
+  document.getElementById("account-logout-btn").addEventListener("click", () => {
+    window.location.href = "/logout";
+  });
+} else {
+  goto("https://emha.app");
+}

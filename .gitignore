@@ -1,0 +1,26 @@
+# Secrets — niemals ins Repository. Struktur steht in .env.example.
+.env
+.env.*
+!.env.example
+
+# Manuelle Sicherungskopien aus der Zeit vor der Versionskontrolle.
+# Bleiben auf der Platte liegen, gehören aber nicht in die Historie —
+# genau dafür gibt es ab jetzt Git.
+*.bak
+*.bak-*
+doku.bak-*
+
+# Wird im Docker-Build erzeugt (npm ci), nie auf dem Host.
+node_modules/
+
+# Laufzeitdaten: liegen in Docker-Volumes, nicht im Repo.
+# Der leere Host-Ordner ist ein Überbleibsel aus der Zeit vor dem Volume.
+know/uploads/
+authentik/certs/
+authentik/media/*
+!authentik/media/emha-icon.svg
+
+# Backups
+/opt/backups/
+*.sql.gz
+*.tar.gz

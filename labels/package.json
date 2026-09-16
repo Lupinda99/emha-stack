@@ -1,0 +1,19 @@
+{
+  "name": "labels",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1",
+    "multer": "^2.0.0",
+    "qrcode": "^1.5.4",
+    "csv-parse": "^7.0.2"
+  },
+  "overrides": {
+    "qs": "^6.16.0"
+  }
+}

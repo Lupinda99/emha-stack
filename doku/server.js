@@ -1,0 +1,4248 @@
+const express = require("express");
+const nodeCrypto = require("crypto");
+const path = require("path");
+const fs = require("fs");
+const multer = require("multer");
+const { parseBulkImport } = require("./bulk-import");
+const { Pool } = require("pg");
+const QRCode = require("qrcode");
+const Anthropic = require("@anthropic-ai/sdk");
+const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./import-scan");
+const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
+const { parseRmmExport } = require("./rmm-import");
+const deviceMatch = require("./device-match");
+const PDFDocument = require("pdfkit");
+const archiver = require("archiver");
+
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+const app = express();
+
+// Caddy is the only thing that can ever reach this container (see the internal-secret gate below),
+// and it always sets X-Forwarded-For/-Proto — trusting it here makes req.ip report the real client
+// IP instead of Caddy's own container address. Needed for the assistant rate limiter's IP fallback
+// below; harmless otherwise (no other code in this file relies on req.protocol/req.ip today).
+app.set("trust proxy", true);
+
+// Express 4's router does not catch a promise rejected inside an async handler — left alone, that
+// request just hangs forever (no response ever sent) instead of failing cleanly, and previously
+// depended entirely on the best-effort process-wide `unhandledRejection` net far below (which stops
+// the *process* crashing but does nothing for the *request*, see the comment on that net). Wrapping
+// app.get/post/patch/put/delete here, once, before any route is registered below, means every
+// async handler's rejection is instead forwarded to Express's own error-handling middleware
+// (registered near the bottom of this file) — with zero changes needed at each individual route.
+["get", "post", "put", "patch", "delete"].forEach((method) => {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => {
+    const wrapped = handlers.map((h) =>
+      typeof h === "function" && h.length < 4
+        ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+        : h
+    );
+    return original(routePath, ...wrapped);
+  };
+});
+
+// Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
+// localhost, never reachable from outside it) — registered before the internal-secret gate so
+// it does not need X-Internal-Auth. Reveals nothing but process liveness.
+app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+// --- Interne Aufruf-Sperre ---
+// Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
+// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
+// jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
+// Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
+// zu laufen.
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+app.use((req, res, next) => {
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(INTERNAL_SECRET);
+  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+    return res.status(403).type("text/plain").send("Forbidden");
+  }
+  next();
+});
+app.use(express.json({ limit: "1mb" }));
+
+// Everything under /api is doku's own data — block any mutation for a "doku-readonly" user here,
+// once, instead of at each of the ~30 individual routes below (missing even one there would be a
+// real permission bypass). /api/assistant/interpret is the one deliberate exception: it's a POST
+// that only ever proposes an action for the user to confirm (see its handler) and never itself
+// writes anything, so gating it here would just make the assistant unusable for read-only users
+// without actually protecting any data — the real write, when confirmed, still goes through this
+// same gate at its own endpoint.
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+app.use((req, res, next) => {
+  if (
+    WRITE_METHODS.has(req.method) &&
+    req.path.startsWith("/api/") &&
+    req.path !== "/api/assistant/interpret" &&
+    !getPermissions(req).canWrite
+  ) {
+    return res.status(403).json({ error: "Keine Schreibrechte." });
+  }
+  next();
+});
+
+const uploadScan = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+
+// --- Photo/file attachments on devices and racks ---
+const UPLOAD_DIR = "/app/uploads";
+if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const uploadAttachment = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+    filename: (req, file, cb) => {
+      const safeExt = path.extname(file.originalname).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
+      cb(null, `${nodeCrypto.randomUUID()}${safeExt}`);
+    },
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+const MAX_ATTACHMENTS_TOTAL = 5 * 1024 * 1024 * 1024; // 5 GB across all attachments combined
+const MIN_FREE_DISK_ATTACH = 2 * 1024 * 1024 * 1024;
+// Arbitrary fixed key for pg_advisory_xact_lock below — only needs to be unique within this app's
+// use of advisory locks (none other exist here), not globally.
+const ATTACHMENT_QUOTA_LOCK_KEY = 727001;
+function freeDiskBytesUploads() {
+  const stat = fs.statfsSync(UPLOAD_DIR);
+  return stat.bavail * stat.bsize;
+}
+async function deleteAttachmentsFor(entityType, entityId) {
+  const { rows } = await pool.query(`SELECT filename FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [
+    entityType,
+    entityId,
+  ]);
+  for (const a of rows) {
+    const fp = path.join(UPLOAD_DIR, a.filename);
+    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+  }
+  await pool.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [entityType, entityId]);
+}
+
+function registerAttachmentRoutes(entityType, urlPrefix) {
+  app.get(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT id, original_name, mime_type, size_bytes, created_at, created_by FROM attachments
+       WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at`,
+      [entityType, req.params.id]
+    );
+    res.json({ items: rows });
+  });
+
+  app.post(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+    const declaredSize = Number(req.header("content-length")) || 0;
+    const { rows } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
+    if (Number(rows[0].total) + declaredSize > MAX_ATTACHMENTS_TOTAL || declaredSize > freeDiskBytesUploads() - MIN_FREE_DISK_ATTACH) {
+      return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
+    }
+    uploadAttachment.single("file")(req, res, async (err) => {
+      if (err) {
+        const msg = err.code === "LIMIT_FILE_SIZE" ? "Datei ist größer als 25 MB." : "Upload fehlgeschlagen.";
+        return res.status(400).json({ error: msg });
+      }
+      if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
+      // The pre-upload check above is just an early-reject optimization (racebar, and fine to be —
+      // it only ever lets a request *proceed* to actually uploading, never grants storage). This
+      // second check is the one that actually counts against the quota, so it runs inside a
+      // transaction holding a single fixed advisory lock: concurrent uploads serialize here, so two
+      // requests can never both read "there's still room" for the same free space and both commit.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock($1)", [ATTACHMENT_QUOTA_LOCK_KEY]);
+        const { rows: after } = await client.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
+        if (Number(after[0].total) + req.file.size > MAX_ATTACHMENTS_TOTAL || freeDiskBytesUploads() < MIN_FREE_DISK_ATTACH) {
+          await client.query("ROLLBACK");
+          fs.unlink(req.file.path, () => {});
+          return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
+        }
+        const result = await client.query(
+          `INSERT INTO attachments (entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, original_name, mime_type, size_bytes, created_at, created_by`,
+          [entityType, req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size, currentUser(req)]
+        );
+        await client.query("COMMIT");
+        res.status(201).json(result.rows[0]);
+      } catch (e) {
+        // Runs inside multer's own callback, not the outer async route handler — a rethrow here
+        // would become a detached, un-awaited rejection the Express error pipeline never sees
+        // (the request would just hang), so this has to answer the response itself.
+        await client.query("ROLLBACK").catch(() => {});
+        console.error("attachment upload error", e);
+        if (!res.headersSent) res.status(500).json({ error: "Upload fehlgeschlagen." });
+      } finally {
+        client.release();
+      }
+    });
+  });
+}
+registerAttachmentRoutes("device", "devices");
+registerAttachmentRoutes("rack", "racks");
+
+app.get("/api/attachments/:id/download", async (req, res) => {
+  const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+  if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
+  const att = result.rows[0];
+  res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
+});
+
+app.delete("/api/attachments/:id", async (req, res) => {
+  const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+  if (result.rows.length === 0) return res.status(204).end();
+  const att = result.rows[0];
+  const fp = path.join(UPLOAD_DIR, att.filename);
+  if (fs.existsSync(fp)) fs.unlinkSync(fp);
+  await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
+  res.status(204).end();
+});
+
+const pool = new Pool({
+  host: process.env.PGHOST || "postgresql",
+  user: process.env.PGUSER || "doku",
+  password: process.env.PGPASSWORD,
+  database: process.env.PGDATABASE || "doku",
+});
+
+async function initDb() {
+  const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
+  await pool.query(schema);
+}
+
+// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
+// re-decode to fix mangled umlauts etc. in names.
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+
+function currentUser(req) {
+  return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+
+function isAdminReq(req) {
+  return headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins");
+}
+
+// Authentik groups an admin can hand out beyond the "admins" superuser group, e.g. for Azubis who
+// shouldn't see passwords, or people who should only be able to look things up. Independent flags,
+// freely combinable in Authentik — "admins" always bypasses both, same as every other admin-gated
+// check in this file.
+function getPermissions(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  const isAdmin = groups.includes("admins");
+  return {
+    isAdmin,
+    canWrite: isAdmin || !groups.includes("doku-readonly"),
+    canViewSecrets: isAdmin || !groups.includes("doku-no-secrets"),
+  };
+}
+
+const SECRET_PLACEHOLDER = "•••••• (kein Zugriff)";
+
+// Only ever called on fields the caller has already identified as an actual secret (passwords,
+// not e.g. a VLAN's free-text "Bemerkung" that happens to reuse the same encryption pipeline) —
+// returns the real decrypted value when allowed, otherwise a fixed placeholder that still shows
+// *whether* something is set, without ever exposing it.
+function decryptIfAllowed(req, encrypted, aad) {
+  if (!getPermissions(req).canViewSecrets) return encrypted ? SECRET_PLACEHOLDER : "";
+  return decryptField(encrypted, aad);
+}
+
+// Prefer a fixed configured origin over req.get("host") for anything embedded in a generated
+// artifact (QR codes) — Caddy only forwards requests for the domains it's actually configured to
+// route to this app, so the header can't currently be spoofed with a legitimate response in front
+// of it, but a QR code baking in whatever Host a client happened to send is still one config change
+// away from pointing at the wrong place. Falls back to the previous behavior if unset, so this
+// ships safely before the env var is added to docker-compose.yml.
+function publicBaseUrl(req) {
+  return (process.env.PUBLIC_BASE_URL || `https://${req.get("host")}`).replace(/\/+$/, "");
+}
+
+const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "ups", "other"];
+
+// Kept independent of the audited row (see schema: customer_id is ON DELETE SET NULL) so deleting
+// a customer doesn't take its own history down with it — customer_name is captured at write time
+// so the log still reads sensibly afterwards.
+async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor }) {
+  await db.query(
+    `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [customerId || null, customerName || "", entityType, entityName || "", action, detail || "", actor || "unbekannt"]
+  );
+}
+
+// Rendered as a real <a href> in the rack view — restrict to http(s) so a saved value can never
+// become a javascript:/data: URI. All current users are equally-trusted internal staff (no
+// per-user ACL, by original design), but this costs nothing and closes the gap regardless.
+function safeUrl(input) {
+  const trimmed = (input || "").trim();
+  if (!trimmed) return "";
+  return /^https?:\/\//i.test(trimmed) ? trimmed : "";
+}
+
+// Every mutating endpoint that the assistant widget can call sends this header on its own
+// fetch — appended to the audit detail so the log reads e.g. "... (via Assistent)" and stays
+// distinguishable from a manual click, without needing a separate code path for either.
+function viaAssistant(req, detail) {
+  const suffix = req.header("X-Via-Assistant") ? "via Assistent" : "";
+  return [detail, suffix].filter(Boolean).join(" · ");
+}
+
+function parseVlanList(input) {
+  if (!input) return "";
+  const nums = String(input)
+    .split(",")
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 4094);
+  return [...new Set(nums)].sort((a, b) => a - b).join(",");
+}
+
+app.get("/api/me", (req, res) => {
+  const perms = getPermissions(req);
+  res.json({
+    user: currentUser(req),
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email: headerUtf8(req, "X-Authentik-Email"),
+    isAdmin: perms.isAdmin,
+    canWrite: perms.canWrite,
+    canViewSecrets: perms.canViewSecrets,
+  });
+});
+
+app.get("/api/device-types", (req, res) => {
+  res.json({ types: DEVICE_TYPES });
+});
+
+// --- Customers ---
+
+app.get("/api/customers", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT c.id, c.name, c.notes, c.created_at, count(r.id)::int AS rack_count
+     FROM customers c LEFT JOIN racks r ON r.customer_id = c.id
+     GROUP BY c.id ORDER BY c.name`
+  );
+  res.json({ customers: rows });
+});
+
+app.post("/api/customers", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  const { rows } = await pool.query(
+    `INSERT INTO customers (name, notes) VALUES ($1, $2) RETURNING id, name, notes, created_at`,
+    [name, req.body.notes || ""]
+  );
+  const customer = rows[0];
+  await logAudit(pool, {
+    customerId: customer.id,
+    customerName: customer.name,
+    entityType: "customer",
+    entityName: customer.name,
+    action: "created",
+    actor: currentUser(req),
+  });
+  res.status(201).json({ customer });
+});
+
+app.get("/api/customers/:id", async (req, res) => {
+  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1`, [
+    req.params.id,
+  ]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const racksRes = await pool.query(
+    `SELECT r.id, r.name, r.height_u, r.created_at, r.location_id, count(d.id)::int AS device_count
+     FROM racks r LEFT JOIN devices d ON d.rack_id = r.id
+     WHERE r.customer_id = $1 GROUP BY r.id ORDER BY r.name`,
+    [req.params.id]
+  );
+  const locationsRes = await pool.query(
+    `SELECT l.id, l.name, l.notes, l.created_at, count(r.id)::int AS rack_count
+     FROM locations l LEFT JOIN racks r ON r.location_id = l.id
+     WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.name`,
+    [req.params.id]
+  );
+  res.json({ customer: customerRes.rows[0], racks: racksRes.rows, locations: locationsRes.rows });
+});
+
+app.patch("/api/customers/:id", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  const before = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
+  const { rows } = await pool.query(
+    `UPDATE customers SET name = $1, notes = $2 WHERE id = $3 RETURNING id, name, notes, created_at`,
+    [name, req.body.notes || "", req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const customer = rows[0];
+  await logAudit(pool, {
+    customerId: customer.id,
+    customerName: customer.name,
+    entityType: "customer",
+    entityName: customer.name,
+    action: "updated",
+    detail: before.rows[0] && before.rows[0].name !== name ? `Umbenannt von "${before.rows[0].name}"` : "",
+    actor: currentUser(req),
+  });
+  res.json({ customer });
+});
+
+// The one truly irreversible, catastrophic action in doku (wipes a customer's entire IT
+// documentation — racks, devices, credentials, providers, licenses — in one shot with no
+// recovery path), so it's the one delete restricted to admins; every other delete here stays open
+// to any staff member since it's individually recoverable and already fully audit-logged.
+app.delete("/api/customers/:id", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden löschen." });
+  const existing = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
+  if (existing.rows.length === 0) return res.status(204).end();
+  // Racks/devices cascade-delete at the DB level, but their attachments have no FK (see schema
+  // comment) and were previously left orphaned on disk forever — clean them up explicitly first,
+  // same as the rack DELETE route already does for a single rack.
+  const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [req.params.id]);
+  for (const r of racks.rows) {
+    const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
+    for (const d of devices.rows) {
+      await deleteAttachmentsFor("device", d.id);
+    }
+    await deleteAttachmentsFor("rack", r.id);
+  }
+  await pool.query(`DELETE FROM customers WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: null,
+    customerName: existing.rows[0].name,
+    entityType: "customer",
+    entityName: existing.rows[0].name,
+    action: "deleted",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Standorte (locations) ---
+// A customer can have more than one physical site; Schränke (racks) and the Netzwerkübersicht
+// both belong to a location now (see schema.sql's 2026-09-15 migration). Kept deliberately thin —
+// name + free-text notes — everything site-specific that actually needs structure lives on the
+// location's own network-overview/WLANs, not here.
+
+app.get("/api/customers/:id/locations", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.name, l.notes, l.created_at, count(r.id)::int AS rack_count
+     FROM locations l LEFT JOIN racks r ON r.location_id = l.id
+     WHERE l.customer_id = $1 GROUP BY l.id ORDER BY l.name`,
+    [req.params.id]
+  );
+  res.json({ locations: rows });
+});
+
+app.post("/api/customers/:id/locations", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  const customerRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const { rows } = await pool.query(
+    `INSERT INTO locations (customer_id, name, notes) VALUES ($1, $2, $3) RETURNING id, name, notes, created_at`,
+    [req.params.id, name, (req.body.notes || "").trim()]
+  );
+  const location = rows[0];
+  await logAudit(pool, {
+    customerId: req.params.id,
+    customerName: customerRes.rows[0].name,
+    entityType: "location",
+    entityName: location.name,
+    action: "created",
+    actor: currentUser(req),
+  });
+  res.status(201).json({ location });
+});
+
+app.patch("/api/locations/:id", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  const before = await pool.query(
+    `SELECT l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+    [req.params.id]
+  );
+  if (before.rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const { rows } = await pool.query(
+    `UPDATE locations SET name = $1, notes = $2 WHERE id = $3 RETURNING id, name, notes, created_at`,
+    [name, (req.body.notes || "").trim(), req.params.id]
+  );
+  await logAudit(pool, {
+    customerId: before.rows[0].customer_id,
+    customerName: before.rows[0].customer_name,
+    entityType: "location",
+    entityName: name,
+    action: "updated",
+    detail: before.rows[0].name !== name ? `Umbenannt von "${before.rows[0].name}"` : "",
+    actor: currentUser(req),
+  });
+  res.json({ location: rows[0] });
+});
+
+// Racks referencing this location fall back to "kein Standort" (ON DELETE SET NULL) rather than
+// being deleted — a Standort is an organizational grouping, losing it shouldn't take the physical
+// racks down with it. The location's own Netzwerkübersicht/WLANs do cascade-delete, same trade-off
+// as every other "delete the parent, its owned detail data goes with it" pattern in this app (e.g.
+// deleting a rack takes its devices/ports with it).
+app.delete("/api/locations/:id", async (req, res) => {
+  const existing = await pool.query(
+    `SELECT l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+    [req.params.id]
+  );
+  if (existing.rows.length === 0) return res.status(204).end();
+  await pool.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: existing.rows[0].customer_id,
+    customerName: existing.rows[0].customer_name,
+    entityType: "location",
+    entityName: existing.rows[0].name,
+    action: "deleted",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Racks ---
+
+app.post("/api/customers/:id/racks", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  const heightU = parseInt(req.body.height_u, 10);
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige HE-Höhe" });
+  const customerRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+
+  // A rack always belongs to exactly one Standort. If the caller didn't pick one: auto-use it when
+  // there's only one (the common single-site case shouldn't force a dialog), auto-create a
+  // "Hauptstandort" when the customer has none yet, otherwise make the frontend ask.
+  const locationId = await resolveLocationId(req.params.id, req.body.location_id);
+  if (!locationId) return res.status(400).json({ error: "Bitte einen Standort auswählen." });
+
+  const { rows } = await pool.query(
+    `INSERT INTO racks (customer_id, name, height_u, location_id) VALUES ($1, $2, $3, $4) RETURNING id, name, height_u, created_at, location_id`,
+    [req.params.id, name, heightU, locationId]
+  );
+  const rack = rows[0];
+  await logAudit(pool, {
+    customerId: req.params.id,
+    customerName: customerRes.rows[0].name,
+    entityType: "rack",
+    entityName: rack.name,
+    action: "created",
+    actor: currentUser(req),
+  });
+  res.status(201).json({ rack });
+});
+
+// Shared by the rack-detail route and the "Alles exportieren" PDF bundle below — same
+// rack+devices+ports+connections shape either way, only the caller differs in what it does with it.
+async function getRackFullData(rackId) {
+  const rackRes = await pool.query(
+    `SELECT r.id, r.name, r.height_u, r.customer_id, c.name AS customer_name
+     FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+    [rackId]
+  );
+  if (rackRes.rows.length === 0) return null;
+
+  const devicesRes = await pool.query(
+    `SELECT id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source FROM devices WHERE rack_id = $1 ORDER BY position_u`,
+    [rackId]
+  );
+  const deviceIds = devicesRes.rows.map((d) => d.id);
+  let ports = [];
+  if (deviceIds.length > 0) {
+    const portsRes = await pool.query(
+      `SELECT id, device_id, port_number, kind, label FROM ports WHERE device_id = ANY($1) ORDER BY device_id, kind, port_number`,
+      [deviceIds]
+    );
+    ports = portsRes.rows;
+  }
+  const devices = devicesRes.rows.map((d) => ({
+    ...d,
+    ports: ports.filter((p) => p.device_id === d.id),
+  }));
+
+  const connectionsRes = await pool.query(
+    `SELECT conn.id, conn.port_a_id, conn.port_b_id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
+            conn.trunk, conn.tagged_vlans
+     FROM connections conn
+     WHERE conn.port_a_id IN (SELECT id FROM ports WHERE device_id = ANY($1))
+        OR conn.port_b_id IN (SELECT id FROM ports WHERE device_id = ANY($1))`,
+    [deviceIds.length > 0 ? deviceIds : [0]]
+  );
+
+  return { rack: rackRes.rows[0], devices, connections: connectionsRes.rows };
+}
+
+app.get("/api/racks/:id", async (req, res) => {
+  const data = await getRackFullData(req.params.id);
+  if (!data) return res.status(404).json({ error: "Schrank nicht gefunden" });
+  res.json(data);
+});
+
+app.patch("/api/racks/:id", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  const heightU = parseInt(req.body.height_u, 10);
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige HE-Höhe" });
+  const before = await pool.query(
+    `SELECT r.name, r.customer_id, r.location_id, c.name AS customer_name,
+            (SELECT max(position_u + height_u - 1) FROM devices WHERE rack_id = r.id) AS max_bottom
+     FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+    [req.params.id]
+  );
+  if (before.rows.length === 0) return res.status(404).json({ error: "Schrank nicht gefunden" });
+  if (before.rows[0].max_bottom && heightU < before.rows[0].max_bottom) {
+    return res.status(400).json({ error: "Neue Höhe ist kleiner als die Position des untersten Geräts" });
+  }
+  let locationId = before.rows[0].location_id;
+  if (req.body.location_id !== undefined) {
+    const wanted = parseInt(req.body.location_id, 10) || null;
+    if (wanted) {
+      const check = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [wanted, before.rows[0].customer_id]);
+      if (check.rows.length === 0) return res.status(400).json({ error: "Ungültiger Standort." });
+    }
+    locationId = wanted;
+  }
+  const { rows } = await pool.query(
+    `UPDATE racks SET name = $1, height_u = $2, location_id = $3 WHERE id = $4 RETURNING id, name, height_u, customer_id, location_id`,
+    [name, heightU, locationId, req.params.id]
+  );
+  const rack = rows[0];
+  await logAudit(pool, {
+    customerId: rack.customer_id,
+    customerName: before.rows[0].customer_name,
+    entityType: "rack",
+    entityName: rack.name,
+    action: "updated",
+    detail: before.rows[0].name !== name ? `Umbenannt von "${before.rows[0].name}"` : "",
+    actor: currentUser(req),
+  });
+  res.json({ rack });
+});
+
+// Admin-only: a rack delete cascades to every device/port/connection in it at the DB level and
+// physically deletes their attachments from disk — just as irreversible and just as catastrophic
+// as the customer-level delete above, so it gets the same restriction (device delete stays open to
+// any staff member — losing one device is easy to redo by hand, losing a whole documented cabinet
+// is not).
+app.delete("/api/racks/:id", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Schrank löschen." });
+  const existing = await pool.query(
+    `SELECT r.name, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+    [req.params.id]
+  );
+  if (existing.rows.length === 0) return res.status(204).end();
+  // Devices cascade-delete with the rack at the DB level, but their attachments (no FK, since
+  // attachments can belong to either a device or a rack) need cleaning up explicitly first.
+  const devicesInRack = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [req.params.id]);
+  for (const d of devicesInRack.rows) {
+    await deleteAttachmentsFor("device", d.id);
+  }
+  await deleteAttachmentsFor("rack", req.params.id);
+  await pool.query(`DELETE FROM racks WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: existing.rows[0].customer_id,
+    customerName: existing.rows[0].customer_name,
+    entityType: "rack",
+    entityName: existing.rows[0].name,
+    action: "deleted",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+app.get("/api/racks/:id/qrcode.svg", async (req, res) => {
+  const rackRes = await pool.query(`SELECT id FROM racks WHERE id = $1`, [req.params.id]);
+  if (rackRes.rows.length === 0) return res.status(404).end();
+  const url = `${publicBaseUrl(req)}/#/schrank/${req.params.id}`;
+  const svg = await QRCode.toString(url, { type: "svg", margin: 1, width: 176, color: { dark: "#171b20", light: "#ffffff" } });
+  res.type("image/svg+xml").send(svg);
+});
+
+// Device asset labels: the QR links to the device's rack view (there's no standalone per-device
+// page — devices are shown inside their rack's elevation) so scanning a printed label on the
+// physical hardware lands you where you'd actually look it up.
+app.get("/api/devices/:id/label", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT d.name, d.type, r.id AS rack_id, r.name AS rack_name, c.name AS customer_name
+     FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+     WHERE d.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+  const d = rows[0];
+  const url = `${publicBaseUrl(req)}/#/schrank/${d.rack_id}`;
+  const qr = await QRCode.toDataURL(url, { margin: 1, width: 160 });
+  res.json({ title: d.name, subtitle: `${d.customer_name} · ${d.rack_name}`, qr });
+});
+
+// --- Device templates ---
+
+app.get("/api/device-templates", async (req, res) => {
+  const { rows } = await pool.query(`SELECT * FROM device_templates ORDER BY name`);
+  res.json({ templates: rows });
+});
+
+app.post("/api/device-templates", async (req, res) => {
+  const name = (req.body.name || "").trim();
+  const type = req.body.type;
+  const heightU = parseInt(req.body.height_u, 10) || 1;
+  const portCount = parseInt(req.body.port_count, 10) || 0;
+  const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
+  const { rows } = await pool.query(
+    `INSERT INTO device_templates (name, type, height_u, port_count, sfp_port_count, poe) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [name, type, heightU, portCount, sfpPortCount, !!req.body.poe]
+  );
+  res.status(201).json({ template: rows[0] });
+});
+
+app.delete("/api/device-templates/:id", async (req, res) => {
+  await pool.query(`DELETE FROM device_templates WHERE id = $1`, [req.params.id]);
+  res.status(204).end();
+});
+
+// --- Devices ---
+
+async function overlaps(rackId, positionU, heightU, excludeDeviceId) {
+  const { rows } = await pool.query(
+    `SELECT id FROM devices WHERE rack_id = $1::int AND id <> COALESCE($4::int, 0)
+       AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
+    [rackId, positionU, heightU, excludeDeviceId || null]
+  );
+  return rows.length > 0;
+}
+
+async function rackCustomerContext(rackId) {
+  const { rows } = await pool.query(
+    `SELECT r.height_u, r.customer_id, c.name AS customer_name FROM racks r JOIN customers c ON c.id = r.customer_id WHERE r.id = $1`,
+    [rackId]
+  );
+  return rows[0] || null;
+}
+
+app.post("/api/racks/:id/devices", async (req, res) => {
+  const rackCtx = await rackCustomerContext(req.params.id);
+  if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+  const rackHeight = rackCtx.height_u;
+
+  const name = (req.body.name || "").trim();
+  const type = req.body.type;
+  const positionU = parseInt(req.body.position_u, 10);
+  const heightU = parseInt(req.body.height_u, 10) || 1;
+  const portCount = parseInt(req.body.port_count, 10) || 0;
+  const sfpPortCount = parseInt(req.body.sfp_port_count, 10) || 0;
+  const poe = !!req.body.poe;
+  const knowUrl = safeUrl(req.body.know_url);
+  const powerSource = (req.body.power_source || "").trim();
+
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+  if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
+  if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+  if (positionU + heightU - 1 > rackHeight) {
+    return res.status(400).json({ error: "Gerät passt nicht mehr in den Schrank" });
+  }
+  if (await overlaps(req.params.id, positionU, heightU, null)) {
+    return res.status(409).json({ error: "Position überschneidet sich mit einem anderen Gerät" });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const deviceRes = await client.query(
+      `INSERT INTO devices (rack_id, name, type, position_u, height_u, port_count, sfp_port_count, poe, know_url, power_source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      [req.params.id, name, type, positionU, heightU, portCount, sfpPortCount, poe, knowUrl, powerSource]
+    );
+    const device = deviceRes.rows[0];
+    for (let n = 1; n <= portCount; n++) {
+      await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, 'rj45')`, [device.id, n]);
+    }
+    for (let n = 1; n <= sfpPortCount; n++) {
+      await client.query(`INSERT INTO ports (device_id, port_number, kind) VALUES ($1, $2, 'sfp')`, [
+        device.id,
+        portCount + n,
+      ]);
+    }
+    await client.query("COMMIT");
+    await logAudit(pool, {
+      customerId: rackCtx.customer_id,
+      customerName: rackCtx.customer_name,
+      entityType: "device",
+      entityName: device.name,
+      action: "created",
+      actor: currentUser(req),
+    });
+    res.status(201).json({ device });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    console.error("device create error", err);
+    res.status(500).json({ error: "Gerät konnte nicht angelegt werden" });
+  } finally {
+    client.release();
+  }
+});
+
+app.patch("/api/devices/:id", async (req, res) => {
+  const deviceRes = await pool.query(`SELECT * FROM devices WHERE id = $1`, [req.params.id]);
+  if (deviceRes.rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+  const device = deviceRes.rows[0];
+
+  const name = req.body.name !== undefined ? req.body.name.trim() : device.name;
+  const positionU = req.body.position_u !== undefined ? parseInt(req.body.position_u, 10) : device.position_u;
+  const knowUrl = req.body.know_url !== undefined ? safeUrl(req.body.know_url) : device.know_url;
+  const powerSource = req.body.power_source !== undefined ? req.body.power_source.trim() : device.power_source;
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+
+  const rackCtx = await rackCustomerContext(device.rack_id);
+  if (positionU + device.height_u - 1 > rackCtx.height_u || positionU <= 0) {
+    return res.status(400).json({ error: "Ungültige Position" });
+  }
+  if (await overlaps(device.rack_id, positionU, device.height_u, device.id)) {
+    return res.status(409).json({ error: "Position überschneidet sich mit einem anderen Gerät" });
+  }
+
+  const { rows } = await pool.query(
+    `UPDATE devices SET name = $1, position_u = $2, know_url = $3, power_source = $4 WHERE id = $5 RETURNING *`,
+    [name, positionU, knowUrl, powerSource, req.params.id]
+  );
+  if (device.name !== name || device.know_url !== knowUrl || device.power_source !== powerSource) {
+    await logAudit(pool, {
+      customerId: rackCtx.customer_id,
+      customerName: rackCtx.customer_name,
+      entityType: "device",
+      entityName: name,
+      action: "updated",
+      detail: viaAssistant(req, device.name !== name ? `Umbenannt von "${device.name}"` : ""),
+      actor: currentUser(req),
+    });
+  }
+  res.json({ device: rows[0] });
+});
+
+app.delete("/api/devices/:id", async (req, res) => {
+  const deviceRes = await pool.query(`SELECT * FROM devices WHERE id = $1`, [req.params.id]);
+  if (deviceRes.rows.length === 0) return res.status(204).end();
+  const device = deviceRes.rows[0];
+  const rackCtx = await rackCustomerContext(device.rack_id);
+  await deleteAttachmentsFor("device", req.params.id);
+  await pool.query(`DELETE FROM devices WHERE id = $1`, [req.params.id]);
+  if (rackCtx) {
+    await logAudit(pool, {
+      customerId: rackCtx.customer_id,
+      customerName: rackCtx.customer_name,
+      entityType: "device",
+      entityName: device.name,
+      action: "deleted",
+      actor: currentUser(req),
+    });
+  }
+  res.status(204).end();
+});
+
+// --- Ports ---
+
+app.patch("/api/ports/:id", async (req, res) => {
+  const { rows } = await pool.query(`UPDATE ports SET label = $1 WHERE id = $2 RETURNING *`, [
+    (req.body.label || "").trim(),
+    req.params.id,
+  ]);
+  if (rows.length === 0) return res.status(404).json({ error: "Port nicht gefunden" });
+  res.json({ port: rows[0] });
+});
+
+// --- Connections ---
+
+app.post("/api/connections", async (req, res) => {
+  const portAId = parseInt(req.body.port_a_id, 10);
+  const portBId = parseInt(req.body.port_b_id, 10);
+  if (!Number.isInteger(portAId) || !Number.isInteger(portBId) || portAId === portBId) {
+    return res.status(400).json({ error: "Ungültige Ports" });
+  }
+
+  const portsRes = await pool.query(
+    `SELECT p.id, d.rack_id, r.customer_id
+     FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+     WHERE p.id = ANY($1)`,
+    [[portAId, portBId]]
+  );
+  if (portsRes.rows.length !== 2) return res.status(404).json({ error: "Port nicht gefunden" });
+  if (portsRes.rows[0].customer_id !== portsRes.rows[1].customer_id) {
+    return res.status(400).json({ error: "Ports gehören zu unterschiedlichen Kunden" });
+  }
+
+  const existing = await pool.query(
+    `SELECT id FROM connections WHERE port_a_id = ANY($1) OR port_b_id = ANY($1)`,
+    [[portAId, portBId]]
+  );
+  if (existing.rows.length > 0) {
+    return res.status(409).json({ error: "Mindestens ein Port ist bereits belegt" });
+  }
+
+  const vlan = req.body.vlan === "" || req.body.vlan == null ? null : parseInt(req.body.vlan, 10);
+  const trunk = !!req.body.trunk;
+  const taggedVlans = trunk ? parseVlanList(req.body.tagged_vlans) : "";
+  const { rows } = await pool.query(
+    `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    [
+      portAId,
+      portBId,
+      vlan,
+      req.body.cable_type || "",
+      req.body.speed || "",
+      req.body.note || "",
+      currentUser(req),
+      trunk,
+      taggedVlans,
+    ]
+  );
+
+  const ctxRes = await pool.query(
+    `SELECT r.customer_id, c.name AS customer_name,
+            da.name AS device_a_name, db.name AS device_b_name
+     FROM ports pa JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id,
+          ports pb JOIN devices db ON db.id = pb.device_id
+     WHERE pa.id = $1 AND pb.id = $2`,
+    [portAId, portBId]
+  );
+  if (ctxRes.rows.length > 0) {
+    const ctx = ctxRes.rows[0];
+    await logAudit(pool, {
+      customerId: ctx.customer_id,
+      customerName: ctx.customer_name,
+      entityType: "connection",
+      entityName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+      action: "created",
+      detail: viaAssistant(req, ""),
+      actor: currentUser(req),
+    });
+  }
+  res.status(201).json({ connection: rows[0] });
+});
+
+app.delete("/api/connections/:id", async (req, res) => {
+  const ctxRes = await pool.query(
+    `SELECT r.customer_id, c.name AS customer_name, da.name AS device_a_name, db.name AS device_b_name
+     FROM connections conn
+     JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks r ON r.id = da.rack_id JOIN customers c ON c.id = r.customer_id
+     JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id
+     WHERE conn.id = $1`,
+    [req.params.id]
+  );
+  await pool.query(`DELETE FROM connections WHERE id = $1`, [req.params.id]);
+  if (ctxRes.rows.length > 0) {
+    const ctx = ctxRes.rows[0];
+    await logAudit(pool, {
+      customerId: ctx.customer_id,
+      customerName: ctx.customer_name,
+      entityType: "connection",
+      entityName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+      action: "deleted",
+      detail: viaAssistant(req, ""),
+      actor: currentUser(req),
+    });
+  }
+  res.status(204).end();
+});
+
+app.get("/api/customers/:id/connections", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT conn.id, conn.vlan, conn.cable_type, conn.speed, conn.note, conn.created_by, conn.created_at,
+            conn.trunk, conn.tagged_vlans,
+            pa.id AS port_a_id, pa.port_number AS port_a_number, pa.label AS port_a_label,
+            da.name AS device_a_name, ra.name AS rack_a_name,
+            pb.id AS port_b_id, pb.port_number AS port_b_number, pb.label AS port_b_label,
+            db.name AS device_b_name, rb.name AS rack_b_name
+     FROM connections conn
+     JOIN ports pa ON pa.id = conn.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
+     JOIN ports pb ON pb.id = conn.port_b_id JOIN devices db ON db.id = pb.device_id JOIN racks rb ON rb.id = db.rack_id
+     WHERE ra.customer_id = $1
+     ORDER BY conn.created_at DESC`,
+    [req.params.id]
+  );
+  res.json({ connections: rows });
+});
+
+// --- Kunden-IT-Dokumentation (Netzwerk-Übersicht, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen) ---
+// Ported from the customer's existing "neueVorlage040825.xlsx" spreadsheet template. Every entry
+// here is scoped to one customer and follows the same audit-log discipline as racks/devices above.
+
+async function customerNameOf(customerId) {
+  const { rows } = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
+  return rows[0] ? rows[0].name : "";
+}
+
+// customer_id + customer_name + location_name for a location — used everywhere a route needs to
+// audit-log against the right customer from just a location_id.
+// Used by every import route below: the DHCP-range/gateway filtering and the network-overview
+// partial-upsert both need to know which Standort they apply to. Resolves silently when
+// unambiguous (see resolveLocationId); when a customer has several locations and none was
+// specified, responds 409 with the list so the frontend can show a picker and retry — the caller
+// must check for a null return and stop (the response has already been sent).
+async function pickImportLocation(req, res, customerId) {
+  const locationId = await resolveLocationId(customerId, req.body.location_id);
+  if (locationId) return locationId;
+  const { rows } = await pool.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name`, [customerId]);
+  res.status(409).json({ needsLocation: true, locations: rows });
+  return null;
+}
+
+async function locationInfo(locationId) {
+  const { rows } = await pool.query(
+    `SELECT l.id, l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+    [locationId]
+  );
+  return rows[0] || null;
+}
+
+// Resolves which Standort an operation (creating a rack, running an import) applies to: uses the
+// caller's explicit choice if valid, auto-picks the customer's only location if it has exactly
+// one, auto-creates a "Hauptstandort" if it has none yet, or returns null (ambiguous — caller must
+// ask) if there are several and none was specified.
+async function resolveLocationId(customerId, providedId) {
+  const wanted = parseInt(providedId, 10) || null;
+  if (wanted) {
+    const check = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [wanted, customerId]);
+    return check.rows.length > 0 ? wanted : null;
+  }
+  const locs = await pool.query(`SELECT id FROM locations WHERE customer_id = $1 ORDER BY id`, [customerId]);
+  if (locs.rows.length === 1) return locs.rows[0].id;
+  if (locs.rows.length === 0) {
+    const ins = await pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Hauptstandort') RETURNING id`, [customerId]);
+    return ins.rows[0].id;
+  }
+  return null;
+}
+
+// One row per Standort (not a list) — GET creates-on-read with defaults so the frontend never has
+// to special-case "no overview yet", PUT upserts. AAD for the two encrypted fields stays keyed by
+// customer_id (see schema.sql's comment on network_overview), not location_id.
+app.get("/api/locations/:id/network-overview", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const { rows } = await pool.query(`SELECT * FROM network_overview WHERE location_id = $1`, [req.params.id]);
+  const row = rows[0] || {
+    telefonanlage: "", telefonanlage_link: "", mailsystem: "", azure_connect: "", oeffentliche_ip: "", ip_adressbereich: "",
+    dhcp_bereich: "", dns: "", gateway: "", domaene: "", domaenen_admin: "", domaenen_admin_passwort: "",
+    backup: "", managed_service: "", cloud_bundle: "",
+  };
+  res.json({
+    overview: {
+      ...row,
+      domaenen_admin_passwort: decryptIfAllowed(req, row.domaenen_admin_passwort, fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id)),
+    },
+  });
+});
+
+const NETWORK_OVERVIEW_FIELDS = [
+  "telefonanlage", "telefonanlage_link", "mailsystem", "azure_connect", "oeffentliche_ip", "ip_adressbereich",
+  "dhcp_bereich", "dns", "gateway", "domaene", "domaenen_admin", "backup", "managed_service", "cloud_bundle",
+];
+
+app.put("/api/locations/:id/network-overview", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const vals = NETWORK_OVERVIEW_FIELDS.map((f) => (f === "telefonanlage_link" ? safeUrl(req.body[f]) : String(req.body[f] || "").trim()));
+  // Same "blank means unchanged" rule as the record-type PATCH above — a "doku-no-secrets" user's
+  // form starts this field blank (never pre-filled with a value they can't see), so a blank submit
+  // here must not silently wipe the real password.
+  let existingPw = null;
+  if (!getPermissions(req).canViewSecrets && !req.body.domaenen_admin_passwort) {
+    const { rows } = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
+    existingPw = rows[0] || { domaenen_admin_passwort: null };
+  }
+  const domainAdminPw =
+    existingPw && !String(req.body.domaenen_admin_passwort || "").trim()
+      ? existingPw.domaenen_admin_passwort
+      : encryptField(req.body.domaenen_admin_passwort, fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id));
+  await pool.query(
+    `INSERT INTO network_overview (location_id, customer_id, ${NETWORK_OVERVIEW_FIELDS.join(", ")}, domaenen_admin_passwort, updated_at)
+     VALUES ($1, $2, ${NETWORK_OVERVIEW_FIELDS.map((_, i) => `$${i + 3}`).join(", ")}, $${NETWORK_OVERVIEW_FIELDS.length + 3}, now())
+     ON CONFLICT (location_id) DO UPDATE SET
+       ${NETWORK_OVERVIEW_FIELDS.map((f, i) => `${f} = $${i + 3}`).join(", ")},
+       domaenen_admin_passwort = $${NETWORK_OVERVIEW_FIELDS.length + 3},
+       updated_at = now()`,
+    [req.params.id, loc.customer_id, ...vals, domainAdminPw]
+  );
+  await logAudit(pool, {
+    customerId: loc.customer_id,
+    customerName: loc.customer_name,
+    entityType: "network_overview",
+    entityName: loc.name,
+    action: "updated",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- WLANs (per Standort) ---
+// Not run through the generic registerRecordType() machinery below — that's hardcoded to
+// customer-scoped routes/AAD, and a location-scoped equivalent for just one table wasn't worth
+// generalizing it for. Same encryption/permission pattern by hand instead.
+app.get("/api/locations/:id/wlans", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const { rows } = await pool.query(`SELECT * FROM wlans WHERE location_id = $1 ORDER BY id`, [req.params.id]);
+  const aad = fieldAad("wlans", "passwort", loc.customer_id);
+  res.json({ items: rows.map((r) => ({ ...r, passwort: decryptIfAllowed(req, r.passwort, aad) })) });
+});
+
+app.post("/api/locations/:id/wlans", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const ssid = (req.body.ssid || "").trim();
+  if (!ssid) return res.status(400).json({ error: "SSID fehlt" });
+  const aad = fieldAad("wlans", "passwort", loc.customer_id);
+  const { rows } = await pool.query(
+    `INSERT INTO wlans (location_id, ssid, passwort, verschluesselung, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [req.params.id, ssid, encryptField(req.body.passwort, aad), (req.body.verschluesselung || "").trim(), currentUser(req)]
+  );
+  await logAudit(pool, {
+    customerId: loc.customer_id,
+    customerName: loc.customer_name,
+    entityType: "wlan",
+    entityName: `${ssid} (${loc.name})`,
+    action: "created",
+    actor: currentUser(req),
+  });
+  res.status(201).json({ item: { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, aad) } });
+});
+
+app.patch("/api/wlans/:id", async (req, res) => {
+  const existingRes = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
+  if (existingRes.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+  const existing = existingRes.rows[0];
+  const loc = await locationInfo(existing.location_id);
+  const ssid = (req.body.ssid || "").trim();
+  if (!ssid) return res.status(400).json({ error: "SSID fehlt" });
+  const aad = fieldAad("wlans", "passwort", loc.customer_id);
+  const secretHidden = !getPermissions(req).canViewSecrets;
+  const passwort = secretHidden && !String(req.body.passwort || "").trim() ? existing.passwort : encryptField(req.body.passwort, aad);
+  const { rows } = await pool.query(
+    `UPDATE wlans SET ssid = $1, passwort = $2, verschluesselung = $3 WHERE id = $4 RETURNING *`,
+    [ssid, passwort, (req.body.verschluesselung || "").trim(), req.params.id]
+  );
+  await logAudit(pool, {
+    customerId: loc.customer_id,
+    customerName: loc.customer_name,
+    entityType: "wlan",
+    entityName: `${ssid} (${loc.name})`,
+    action: "updated",
+    actor: currentUser(req),
+  });
+  res.json({ item: { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, aad) } });
+});
+
+app.delete("/api/wlans/:id", async (req, res) => {
+  const existingRes = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
+  if (existingRes.rows.length === 0) return res.status(204).end();
+  const existing = existingRes.rows[0];
+  const loc = await locationInfo(existing.location_id);
+  await pool.query(`DELETE FROM wlans WHERE id = $1`, [req.params.id]);
+  if (loc) {
+    await logAudit(pool, {
+      customerId: loc.customer_id,
+      customerName: loc.customer_name,
+      entityType: "wlan",
+      entityName: `${existing.ssid} (${loc.name})`,
+      action: "deleted",
+      actor: currentUser(req),
+    });
+  }
+  res.status(204).end();
+});
+
+// WIFI: QR format (WIFI:T:<enc>;S:<ssid>;P:<pass>;H:false;;) — every current phone camera scans
+// this directly into "Join network?". Gated by canViewSecrets same as any other password reveal;
+// a "doku-no-secrets" user gets 403 rather than a QR code encoding a placeholder string as if it
+// were the real password.
+function wifiQrPayload(ssid, passwort, verschluesselung) {
+  const esc = (s) => String(s || "").replace(/([\\;,:"])/g, "\\$1");
+  const enc = /wpa/i.test(verschluesselung) ? "WPA" : /wep/i.test(verschluesselung) ? "WEP" : verschluesselung ? "WPA" : "nopass";
+  return `WIFI:T:${enc};S:${esc(ssid)};P:${enc === "nopass" ? "" : esc(passwort)};H:false;;`;
+}
+
+app.get("/api/wlans/:id/qrcode.svg", async (req, res) => {
+  if (!getPermissions(req).canViewSecrets) return res.status(403).type("text/plain").send("Forbidden");
+  const { rows } = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).end();
+  const loc = await locationInfo(rows[0].location_id);
+  const passwort = decryptField(rows[0].passwort, fieldAad("wlans", "passwort", loc ? loc.customer_id : rows[0].location_id));
+  const payload = wifiQrPayload(rows[0].ssid, passwort, rows[0].verschluesselung);
+  const svg = await QRCode.toString(payload, { type: "svg", margin: 1, width: 220, color: { dark: "#171b20", light: "#ffffff" } });
+  res.type("image/svg+xml").send(svg);
+});
+
+// Shared shape for the five flat, customer-scoped record lists (general_devices, it_users,
+// providers, access_credentials, licenses) — structurally identical (a handful of text columns,
+// exactly one of them encrypted, scoped to a customer, full audit trail), so one parameterized
+// route-registration function instead of five near-duplicate copies. Column names are always our
+// own hardcoded config (never request input) before they ever reach a SQL string; every actual
+// value still goes through parameterized placeholders.
+// Populated by every registerRecordType() call below — reused by the global cross-customer
+// search so its column list can never drift out of sync with the actual CRUD fields.
+const RECORD_TYPE_REGISTRY = [];
+
+// Normalizes a name for fuzzy comparison — lowercase, alphanumerics only, so "PC-Büro 1",
+// "pc.buero1" and "PC Büro1" all compare equal.
+function normName(v) {
+  return String(v || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function ipv4ToNum(ip) {
+  const m = String(ip || "").match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const parts = m.slice(1, 5).map(Number);
+  if (parts.some((p) => p > 255)) return null;
+  return ((parts[0] * 256 + parts[1]) * 256 + parts[2]) * 256 + parts[3];
+}
+
+// The DHCP-Bereich field on Netzwerk-Übersicht is admin-typed prose (e.g. "10.0.1.80 - 10.0.1.200"),
+// not a strict format — parsed leniently for a plain "ip - ip" shape; anything else (empty field,
+// a CIDR, free text) is treated as "no range configured" so the device-import routes below still
+// work for customers who never filled this field in, rather than raising an error.
+function parseDhcpRange(text) {
+  const m = String(text || "").match(/(\d{1,3}(?:\.\d{1,3}){3})\s*-\s*(\d{1,3}(?:\.\d{1,3}){3})/);
+  if (!m) return null;
+  const start = ipv4ToNum(m[1]);
+  const end = ipv4ToNum(m[2]);
+  if (start === null || end === null) return null;
+  return start <= end ? [start, end] : [end, start];
+}
+
+function ipInDhcpRange(ip, range) {
+  if (!range) return false;
+  const n = ipv4ToNum(ip);
+  return n !== null && n >= range[0] && n <= range[1];
+}
+
+// A device sitting in the DHCP range is only worth documenting on import if it's clearly someone's
+// workstation — either the RMM's "last logged-on user" or the device's own name (e.g. "PC-TBOPP")
+// matches a known/about-to-be-created user. Everything else in that range is throwaway noise
+// (guest devices, phones, printers with a dynamic lease) that would just churn every re-import.
+function isLikelyUserDevice(device, knownUsernamesNorm) {
+  if (device.lastLogonUser) {
+    const ln = normName(device.lastLogonUser);
+    if (ln && knownUsernamesNorm.includes(ln)) return true;
+  }
+  const dn = normName(device.name);
+  if (!dn) return false;
+  return knownUsernamesNorm.some((un) => un && (dn.includes(un) || un.includes(dn)));
+}
+
+// Auto-links a user's free-text "Gerät" field to a documented general_devices entry of the same
+// (or near-same) name, whenever the admin hasn't already picked one explicitly via the
+// "Server/Gerät" dropdown — e.g. a user manually typed "PC-Buero1" in Gerät, and a general_devices
+// row named "PC-Buero1" already exists from a network-scan/Windows import. Only auto-links on an
+// exact normalized match, or a single unambiguous substring match — multiple candidates or no
+// match at all leaves linked_general_device_id untouched rather than guessing wrong. Never
+// overrides an already-set link (an explicit dropdown choice always wins).
+async function autoLinkGeneralDevice(customerId, body) {
+  if (String(body.linked_general_device_id || "").trim()) return body;
+  const geraet = String(body.geraet || "").trim();
+  if (!geraet) return body;
+  const target = normName(geraet);
+  if (!target) return body;
+  const { rows } = await pool.query(`SELECT id, name FROM general_devices WHERE customer_id = $1`, [customerId]);
+  let match = rows.find((d) => normName(d.name) === target);
+  if (!match) {
+    const candidates = rows.filter((d) => {
+      const dn = normName(d.name);
+      return dn && (target.includes(dn) || dn.includes(target));
+    });
+    if (candidates.length === 1) match = candidates[0];
+  }
+  return match ? { ...body, linked_general_device_id: String(match.id) } : body;
+}
+
+// --- Tags (2026-09-15) ---
+// Free-form labels a customer's Geräte and Lizenzen can be grouped by ("Kasse", "kritisch",
+// "Warenwirtschaft") — the scaling answer to "which of these 140 devices belong together", where
+// Gerätetyp alone is too coarse. Deliberately per customer (see schema.sql) and deliberately
+// created-on-use: typing a new name in the tag field creates the tag, there is no separate
+// "tag management" screen to keep in sync.
+const TAGGABLE_TYPES = {
+  general_device: { table: "general_devices", label: "Gerät" },
+  license: { table: "licenses", label: "Lizenz" },
+};
+const MAX_TAGS_PER_ENTITY = 25;
+const MAX_TAG_LENGTH = 40;
+
+// Trimmed, whitespace-collapsed, length-capped, de-duplicated case-insensitively — the same
+// normalization the unique index enforces, applied before the value ever reaches SQL so "Kasse",
+// " kasse " and "Kasse" can't become three chips on one row.
+function normalizeTagNames(input) {
+  if (!Array.isArray(input)) return [];
+  const byLower = new Map();
+  for (const raw of input.slice(0, MAX_TAGS_PER_ENTITY)) {
+    const name = String(raw ?? "").trim().replace(/\s+/g, " ").slice(0, MAX_TAG_LENGTH);
+    if (!name) continue;
+    if (!byLower.has(name.toLowerCase())) byLower.set(name.toLowerCase(), name);
+  }
+  return [...byLower.values()];
+}
+
+// Creates the missing ones and returns every id — the ON CONFLICT targets the same
+// (customer_id, lower(name)) unique index, so a concurrent create of the same tag resolves to the
+// existing row instead of erroring, and the no-op DO UPDATE is what makes RETURNING give that id.
+async function ensureTagIds(customerId, names, actor) {
+  const ids = [];
+  for (const name of names) {
+    const { rows } = await pool.query(
+      `INSERT INTO tags (customer_id, name, created_by) VALUES ($1, $2, $3)
+       ON CONFLICT (customer_id, lower(name)) DO UPDATE SET name = tags.name
+       RETURNING id`,
+      [customerId, name, actor]
+    );
+    ids.push(rows[0].id);
+  }
+  return ids;
+}
+
+async function tagsForEntities(entityType, ids) {
+  const map = new Map();
+  if (!ids || ids.length === 0) return map;
+  const { rows } = await pool.query(
+    `SELECT a.entity_id, t.name FROM tag_assignments a JOIN tags t ON t.id = a.tag_id
+     WHERE a.entity_type = $1 AND a.entity_id = ANY($2::int[]) ORDER BY lower(t.name)`,
+    [entityType, ids]
+  );
+  for (const r of rows) {
+    if (!map.has(r.entity_id)) map.set(r.entity_id, []);
+    map.get(r.entity_id).push(r.name);
+  }
+  return map;
+}
+
+async function tagsForEntity(entityType, id) {
+  return (await tagsForEntities(entityType, [Number(id)])).get(Number(id)) || [];
+}
+
+// Replaces one row's tags with exactly `names` (the shape the edit dialog submits). An empty array
+// clears them; the delete-then-insert is scoped to this one entity so nothing else is touched.
+async function setEntityTags(customerId, entityType, entityId, names, actor) {
+  const wanted = normalizeTagNames(names);
+  const ids = await ensureTagIds(customerId, wanted, actor);
+  await pool.query(`DELETE FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2 AND NOT (tag_id = ANY($3::int[]))`, [
+    entityType,
+    entityId,
+    ids,
+  ]);
+  for (const tagId of ids) {
+    await pool.query(
+      `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`,
+      [tagId, entityType, entityId, actor]
+    );
+  }
+  return wanted;
+}
+
+// A customer's whole tag vocabulary + how often each is used, per entity type — feeds both the
+// autocomplete list and the record list's filter chips (a chip for a tag nothing carries anymore
+// would just be a dead end, so the frontend can skip those).
+app.get("/api/customers/:id/tags", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT t.id, t.name,
+            count(a.id) FILTER (WHERE a.entity_type = 'general_device')::int AS device_count,
+            count(a.id) FILTER (WHERE a.entity_type = 'license')::int AS license_count
+     FROM tags t LEFT JOIN tag_assignments a ON a.tag_id = t.id
+     WHERE t.customer_id = $1
+     GROUP BY t.id ORDER BY lower(t.name)`,
+    [req.params.id]
+  );
+  res.json({ tags: rows });
+});
+
+// Bulk assignment on top of the record list's existing multi-select (the same checkboxes bulk
+// delete already uses). `add` and `remove` are applied in that order; ids are filtered against the
+// customer's own rows first, so a manipulated request can't tag another customer's records.
+app.post("/api/customers/:id/tags/bulk", async (req, res) => {
+  const spec = TAGGABLE_TYPES[req.body.entity_type];
+  if (!spec) return res.status(400).json({ error: "Unbekannter Eintragstyp." });
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : [])
+    .map((v) => parseInt(v, 10))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(0, 1000);
+  if (ids.length === 0) return res.status(400).json({ error: "Keine Einträge ausgewählt." });
+  const ownRes = await pool.query(`SELECT id FROM ${spec.table} WHERE customer_id = $1 AND id = ANY($2::int[])`, [
+    req.params.id,
+    ids,
+  ]);
+  const ownIds = ownRes.rows.map((r) => r.id);
+  if (ownIds.length === 0) return res.status(400).json({ error: "Keine passenden Einträge gefunden." });
+  const actor = currentUser(req);
+  const customerName = await customerNameOf(req.params.id);
+  const addNames = normalizeTagNames(req.body.add);
+  const removeNames = normalizeTagNames(req.body.remove);
+
+  if (addNames.length > 0) {
+    const tagIds = await ensureTagIds(req.params.id, addNames, actor);
+    for (const tagId of tagIds) {
+      for (const entityId of ownIds) {
+        await pool.query(
+          `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`,
+          [tagId, req.body.entity_type, entityId, actor]
+        );
+      }
+    }
+  }
+  if (removeNames.length > 0) {
+    await pool.query(
+      `DELETE FROM tag_assignments a USING tags t
+       WHERE a.tag_id = t.id AND t.customer_id = $1 AND a.entity_type = $2 AND a.entity_id = ANY($3::int[])
+         AND lower(t.name) = ANY($4::text[])`,
+      [req.params.id, req.body.entity_type, ownIds, removeNames.map((n) => n.toLowerCase())]
+    );
+  }
+  await logAudit(pool, {
+    customerId: req.params.id,
+    customerName,
+    entityType: "tag",
+    entityName: [...addNames, ...removeNames].join(", "),
+    action: "updated",
+    detail: viaAssistant(
+      req,
+      `${ownIds.length} ${spec.label}(e): ${[addNames.length ? `+${addNames.join(", ")}` : "", removeNames.length ? `−${removeNames.join(", ")}` : ""]
+        .filter(Boolean)
+        .join(" ")}`
+    ),
+    actor,
+  });
+  res.json({ updated: ownIds.length });
+});
+
+// Bulk-Standortzuweisung — the companion to the location_id column: existing customers have their
+// devices imported long before Standorte existed, with an empty free-text Standort, so nothing can
+// be backfilled automatically (verified against the real data: 124 devices, 3 Standorte, no
+// free-text value to match on). Without this, assigning them would mean opening 124 dialogs.
+app.post("/api/customers/:id/general-devices/bulk-location", async (req, res) => {
+  const ids = (Array.isArray(req.body.ids) ? req.body.ids : [])
+    .map((v) => parseInt(v, 10))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .slice(0, 1000);
+  if (ids.length === 0) return res.status(400).json({ error: "Keine Geräte ausgewählt." });
+  let locationId;
+  try {
+    locationId = await fkFieldValue("location_id", req.body.location_id, req.params.id);
+  } catch (err) {
+    if (sendFieldError(res, err)) return;
+    throw err;
+  }
+  const { rowCount } = await pool.query(
+    `UPDATE general_devices SET location_id = $1 WHERE customer_id = $2 AND id = ANY($3::int[])`,
+    [locationId, req.params.id, ids]
+  );
+  const loc = locationId ? await locationInfo(locationId) : null;
+  await logAudit(pool, {
+    customerId: req.params.id,
+    customerName: await customerNameOf(req.params.id),
+    entityType: "general_device",
+    entityName: `${rowCount} Geräte`,
+    action: "updated",
+    detail: loc ? `Standort gesetzt: ${loc.name}` : "Standortzuordnung entfernt",
+    actor: currentUser(req),
+  });
+  res.json({ updated: rowCount });
+});
+
+// Deleting the tag itself (not just one assignment) — cascades its assignments away via the FK.
+// The only way to get rid of a typo'd tag, since tags are otherwise created implicitly on use.
+app.delete("/api/tags/:id", async (req, res) => {
+  const { rows } = await pool.query(`SELECT t.id, t.name, t.customer_id, c.name AS customer_name
+     FROM tags t JOIN customers c ON c.id = t.customer_id WHERE t.id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(204).end();
+  await pool.query(`DELETE FROM tags WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: rows[0].customer_id,
+    customerName: rows[0].customer_name,
+    entityType: "tag",
+    entityName: rows[0].name,
+    action: "deleted",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Geräte-Beziehungen (2026-09-15) ---
+// "Eine kleine Variante" by explicit request: a flat, directed A→B list with a short label, shown
+// inside the device dialog. No diagram, no topology view, no transitive/dependency resolution —
+// those were considered and deliberately declined.
+const RELATION_LABELS = ["hostet", "läuft auf", "hängt an", "versorgt", "Backup von", "ersetzt", "gehört zu"];
+
+// Both directions from one device's point of view: the relations it declared itself, plus the ones
+// pointing at it (shown mirrored, e.g. "hostet" on the other side reads as "läuft auf" here only in
+// wording chosen by the admin — the label is stored once and displayed as-is with a direction
+// marker, never rewritten, since guessing an inverse for free text would be wrong more often than right).
+app.get("/api/general-devices/:id/relations", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.label, 'out' AS direction, g.id AS device_id, g.name AS device_name, g.geraetetyp
+       FROM device_relations r JOIN general_devices g ON g.id = r.related_device_id
+      WHERE r.general_device_id = $1
+     UNION ALL
+     SELECT r.id, r.label, 'in' AS direction, g.id AS device_id, g.name AS device_name, g.geraetetyp
+       FROM device_relations r JOIN general_devices g ON g.id = r.general_device_id
+      WHERE r.related_device_id = $1
+     ORDER BY direction, device_name`,
+    [req.params.id]
+  );
+  res.json({ items: rows, labels: RELATION_LABELS });
+});
+
+app.post("/api/general-devices/:id/relations", async (req, res) => {
+  const relatedId = parseInt(req.body.related_device_id, 10);
+  if (!Number.isInteger(relatedId)) return res.status(400).json({ error: "Kein Gerät ausgewählt." });
+  if (String(relatedId) === String(req.params.id)) return res.status(400).json({ error: "Ein Gerät kann nicht mit sich selbst verknüpft werden." });
+  // Both ends must exist AND belong to the same customer — the id comes from a dropdown the
+  // frontend filled from that customer's own devices, but that's a UI convenience, not a guarantee.
+  const { rows } = await pool.query(`SELECT id, name, customer_id FROM general_devices WHERE id = ANY($1::int[])`, [
+    [parseInt(req.params.id, 10), relatedId],
+  ]);
+  const self = rows.find((r) => String(r.id) === String(req.params.id));
+  const other = rows.find((r) => r.id === relatedId);
+  if (!self || !other) return res.status(404).json({ error: "Gerät nicht gefunden." });
+  if (self.customer_id !== other.customer_id) return res.status(400).json({ error: "Geräte gehören zu verschiedenen Kunden." });
+  const label = String(req.body.label || "").trim().slice(0, 40);
+  const customerName = await customerNameOf(self.customer_id);
+  const ins = await pool.query(
+    `INSERT INTO device_relations (general_device_id, related_device_id, label, created_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (general_device_id, related_device_id, label) DO NOTHING RETURNING id`,
+    [self.id, other.id, label, currentUser(req)]
+  );
+  if (ins.rows.length === 0) return res.status(409).json({ error: "Diese Verknüpfung gibt es schon." });
+  await logAudit(pool, {
+    customerId: self.customer_id,
+    customerName,
+    entityType: "general_device",
+    entityName: self.name,
+    action: "updated",
+    detail: `Verknüpfung: ${label || "verbunden mit"} „${other.name}"`,
+    actor: currentUser(req),
+  });
+  res.status(201).json({ id: ins.rows[0].id });
+});
+
+app.delete("/api/device-relations/:id", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.id, r.label, g.name AS device_name, g.customer_id, o.name AS other_name
+       FROM device_relations r JOIN general_devices g ON g.id = r.general_device_id
+       JOIN general_devices o ON o.id = r.related_device_id WHERE r.id = $1`,
+    [req.params.id]
+  );
+  if (rows.length === 0) return res.status(204).end();
+  await pool.query(`DELETE FROM device_relations WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: rows[0].customer_id,
+    customerName: await customerNameOf(rows[0].customer_id),
+    entityType: "general_device",
+    entityName: rows[0].device_name,
+    action: "updated",
+    detail: `Verknüpfung entfernt: ${rows[0].label || "verbunden mit"} „${rows[0].other_name}"`,
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// --- Notizen / Runbooks (2026-09-15) ---
+// Plain text plus optional checkable steps. Not run through registerRecordType: the steps are a
+// child collection (that machinery is strictly one flat row of trimmed strings), and nothing here
+// is encrypted — a runbook is prose, and putting a password in one would be a misuse of the field
+// the Zugangsdaten tab exists for.
+const MAX_NOTE_STEPS = 60;
+
+function normalizeSteps(input) {
+  if (!Array.isArray(input)) return [];
+  return input
+    .slice(0, MAX_NOTE_STEPS)
+    .map((s) => ({ text: String((s && s.text) || "").trim().slice(0, 300), done: !!(s && s.done) }))
+    .filter((s) => s.text);
+}
+
+async function loadNotes(customerId, noteId) {
+  const notesRes = await pool.query(
+    noteId
+      ? `SELECT * FROM notes WHERE id = $1`
+      : `SELECT * FROM notes WHERE customer_id = $1 ORDER BY updated_at DESC, id DESC`,
+    [noteId || customerId]
+  );
+  if (notesRes.rows.length === 0) return [];
+  const stepsRes = await pool.query(
+    `SELECT id, note_id, position, text, done, done_by, done_at FROM note_steps WHERE note_id = ANY($1::int[])
+     ORDER BY position, id`,
+    [notesRes.rows.map((n) => n.id)]
+  );
+  const byNote = new Map();
+  for (const s of stepsRes.rows) {
+    if (!byNote.has(s.note_id)) byNote.set(s.note_id, []);
+    byNote.get(s.note_id).push(s);
+  }
+  return notesRes.rows.map((n) => ({ ...n, steps: byNote.get(n.id) || [] }));
+}
+
+// Replaces a note's steps with exactly what was submitted, preserving the done-state of any step
+// whose text is unchanged — editing a runbook's wording must not silently un-tick everything that
+// was already done, which a naive delete-and-reinsert would do.
+async function replaceNoteSteps(noteId, steps, actor) {
+  const existing = await pool.query(`SELECT id, text, done, done_by, done_at FROM note_steps WHERE note_id = $1`, [noteId]);
+  const byText = new Map(existing.rows.map((s) => [s.text, s]));
+  await pool.query(`DELETE FROM note_steps WHERE note_id = $1`, [noteId]);
+  for (let i = 0; i < steps.length; i++) {
+    const prev = byText.get(steps[i].text);
+    const done = prev ? prev.done : steps[i].done;
+    await pool.query(
+      `INSERT INTO note_steps (note_id, position, text, done, done_by, done_at) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [noteId, i, steps[i].text, done, done ? (prev ? prev.done_by : actor) : "", done ? (prev ? prev.done_at : new Date()) : null]
+    );
+  }
+}
+
+app.get("/api/customers/:id/notes", async (req, res) => {
+  res.json({ items: await loadNotes(req.params.id) });
+});
+
+app.post("/api/customers/:id/notes", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const titel = String(req.body.titel || "").trim().slice(0, 200);
+  if (!titel) return res.status(400).json({ error: "Titel fehlt." });
+  const actor = currentUser(req);
+  const { rows } = await pool.query(
+    `INSERT INTO notes (customer_id, titel, inhalt, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [req.params.id, titel, String(req.body.inhalt || "").slice(0, 20000), actor]
+  );
+  await replaceNoteSteps(rows[0].id, normalizeSteps(req.body.steps), actor);
+  await logAudit(pool, {
+    customerId: req.params.id,
+    customerName,
+    entityType: "note",
+    entityName: titel,
+    action: "created",
+    actor,
+  });
+  res.status(201).json({ item: (await loadNotes(req.params.id, rows[0].id))[0] });
+});
+
+app.patch("/api/notes/:id", async (req, res) => {
+  const existing = await pool.query(`SELECT * FROM notes WHERE id = $1`, [req.params.id]);
+  if (existing.rows.length === 0) return res.status(404).json({ error: "Notiz nicht gefunden" });
+  const titel = String(req.body.titel || "").trim().slice(0, 200);
+  if (!titel) return res.status(400).json({ error: "Titel fehlt." });
+  const actor = currentUser(req);
+  await pool.query(`UPDATE notes SET titel = $1, inhalt = $2, updated_at = now() WHERE id = $3`, [
+    titel,
+    String(req.body.inhalt || "").slice(0, 20000),
+    req.params.id,
+  ]);
+  await replaceNoteSteps(req.params.id, normalizeSteps(req.body.steps), actor);
+  await logAudit(pool, {
+    customerId: existing.rows[0].customer_id,
+    customerName: await customerNameOf(existing.rows[0].customer_id),
+    entityType: "note",
+    entityName: titel,
+    action: "updated",
+    actor,
+  });
+  res.json({ item: (await loadNotes(existing.rows[0].customer_id, req.params.id))[0] });
+});
+
+app.delete("/api/notes/:id", async (req, res) => {
+  const existing = await pool.query(`SELECT * FROM notes WHERE id = $1`, [req.params.id]);
+  if (existing.rows.length === 0) return res.status(204).end();
+  await pool.query(`DELETE FROM notes WHERE id = $1`, [req.params.id]);
+  await logAudit(pool, {
+    customerId: existing.rows[0].customer_id,
+    customerName: await customerNameOf(existing.rows[0].customer_id),
+    entityType: "note",
+    entityName: existing.rows[0].titel,
+    action: "deleted",
+    actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+// Ticking a single step — its own tiny route rather than a full note PATCH, so a checkbox click
+// can't race a concurrent text edit into overwriting it. Not audit-logged per tick: a runbook's
+// checkboxes get toggled constantly and would drown out the actual documentation changes in the
+// Verlauf; who ticked it and when is recorded on the step row itself instead.
+app.patch("/api/note-steps/:id", async (req, res) => {
+  const done = !!req.body.done;
+  const actor = currentUser(req);
+  const { rows } = await pool.query(
+    `UPDATE note_steps SET done = $1, done_by = $2, done_at = $3 WHERE id = $4 RETURNING id, note_id, text, done, done_by, done_at`,
+    [done, done ? actor : "", done ? new Date() : null, req.params.id]
+  );
+  if (rows.length === 0) return res.status(404).json({ error: "Schritt nicht gefunden" });
+  await pool.query(`UPDATE notes SET updated_at = now() WHERE id = $1`, [rows[0].note_id]);
+  res.json({ step: rows[0] });
+});
+
+// --- Kunden-Dashboard (2026-09-15) ---
+// Everything the customer landing page shows, in one request — the alternative (the page firing
+// eight separate list endpoints and counting client-side) would decrypt and ship every password of
+// every record just to produce a handful of numbers. Nothing here returns a credential field at all.
+app.get("/api/customers/:id/dashboard", async (req, res) => {
+  const customerId = req.params.id;
+  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1`, [customerId]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+
+  const [locationsRes, countsRes, unassignedRes, typesRes, expiringRes, recentRes, tagsRes] = await Promise.all([
+    pool.query(
+      `SELECT l.id, l.name, l.notes,
+              (SELECT count(*)::int FROM racks r WHERE r.location_id = l.id) AS rack_count,
+              (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.location_id = l.id) AS rack_device_count,
+              (SELECT count(*)::int FROM general_devices g WHERE g.location_id = l.id) AS device_count,
+              (SELECT count(*)::int FROM wlans w WHERE w.location_id = l.id) AS wlan_count,
+              (SELECT count(*)::int FROM network_overview n WHERE n.location_id = l.id AND (n.gateway <> '' OR n.ip_adressbereich <> '' OR n.domaene <> '')) AS overview_filled
+       FROM locations l WHERE l.customer_id = $1 ORDER BY l.name`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT
+         (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) AS devices,
+         (SELECT count(*)::int FROM it_users WHERE customer_id = $1) AS users,
+         (SELECT count(*)::int FROM licenses WHERE customer_id = $1) AS licenses,
+         (SELECT count(*)::int FROM providers WHERE customer_id = $1) AS providers,
+         (SELECT count(*)::int FROM access_credentials WHERE customer_id = $1) AS credentials,
+         (SELECT count(*)::int FROM vlans WHERE customer_id = $1) AS vlans,
+         (SELECT count(*)::int FROM notes WHERE customer_id = $1) AS notes,
+         (SELECT count(*)::int FROM racks WHERE customer_id = $1) AS racks,
+         (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1) AS rack_devices,
+         (SELECT count(*)::int FROM it_users WHERE customer_id = $1 AND linked_general_device_id <> '') AS linked_users`,
+      [customerId]
+    ),
+    pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1 AND location_id IS NULL`, [customerId]),
+    // Gerätetyp is free text, so this groups on the stored value as-is (trimmed) — no keyword
+    // bucketing here; the frontend maps a type name to its color the same way the list table does.
+    pool.query(
+      `SELECT CASE WHEN btrim(geraetetyp) = '' THEN 'Ohne Typ' ELSE btrim(geraetetyp) END AS typ, count(*)::int AS n
+       FROM general_devices WHERE customer_id = $1 GROUP BY 1 ORDER BY n DESC, 1`,
+      [customerId]
+    ),
+    // Same regex guard as /api/licenses/expiring: ablaufdatum is free text, and one malformed value
+    // must not 500 the whole dashboard.
+    pool.query(
+      `SELECT id, produkt, lizenz, ablaufdatum, installiert_auf,
+              (ablaufdatum::date - CURRENT_DATE) AS days_left
+       FROM licenses
+       WHERE customer_id = $1 AND ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
+         AND ablaufdatum::date <= (CURRENT_DATE + INTERVAL '90 days')
+       ORDER BY ablaufdatum ASC LIMIT 8`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT id, entity_type, entity_name, action, detail, actor, created_at FROM audit_log
+       WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 8`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT t.name, count(a.id)::int AS n FROM tags t JOIN tag_assignments a ON a.tag_id = t.id
+       WHERE t.customer_id = $1 GROUP BY t.name ORDER BY n DESC, lower(t.name) LIMIT 8`,
+      [customerId]
+    ),
+  ]);
+
+  res.json({
+    customer: customerRes.rows[0],
+    locations: locationsRes.rows,
+    counts: { ...countsRes.rows[0], devices_without_location: unassignedRes.rows[0].n },
+    deviceTypes: typesRes.rows,
+    expiringLicenses: expiringRes.rows,
+    recent: recentRes.rows,
+    topTags: tagsRes.rows,
+  });
+});
+
+// --- Echte (nullable) Fremdschlüssel-Felder im generischen Record-CRUD ---
+// Every field in registerRecordType's machinery is otherwise a plain trimmed string (see its header
+// comment). general_devices.location_id (2026-09-15) is the first real INTEGER FK to ride along:
+// writing "" into it would be a type error, and an id belonging to a *different* customer would be
+// a cross-customer data leak, so both are resolved here — before anything is persisted, never
+// inside a best-effort path (see the standing "validate-before-persist" rule).
+const FK_FIELD_SPECS = {
+  location_id: {
+    error: "Ungültiger Standort.",
+    check: async (id, customerId) => {
+      const { rows } = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [id, customerId]);
+      return rows.length > 0;
+    },
+  },
+};
+
+// Returns the integer to store, or null for "not set". Throws a plain Error carrying `.status` so
+// the route's own catch/next path turns it into a 400 instead of a 500.
+async function fkFieldValue(field, raw, customerId) {
+  const spec = FK_FIELD_SPECS[field];
+  const value = raw === undefined || raw === null ? "" : String(raw).trim();
+  if (!value) return null;
+  if (!/^\d+$/.test(value)) {
+    const err = new Error(spec.error);
+    err.status = 400;
+    throw err;
+  }
+  if (!(await spec.check(Number(value), customerId))) {
+    const err = new Error(spec.error);
+    err.status = 400;
+    throw err;
+  }
+  return Number(value);
+}
+
+// Shared by the normal single-row POST route below and the Excel bulk-importer's commit step —
+// same INSERT + audit-log shape either way, only the audit `detail` text differs.
+async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail) {
+  if (rt.table === "it_users") body = await autoLinkGeneralDevice(customerId, body);
+  const fkValues = {};
+  for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId);
+  const values = rt.fields.map((f) => {
+    if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
+    if (f === rt.urlField) return safeUrl(body[f]);
+    if (f in fkValues) return fkValues[f];
+    return String(body[f] || "").trim();
+  });
+  const { rows } = await pool.query(
+    `INSERT INTO ${rt.table} (customer_id, ${rt.fields.join(", ")}, created_by)
+     VALUES ($1, ${rt.fields.map((_, i) => `$${i + 2}`).join(", ")}, $${rt.fields.length + 2}) RETURNING *`,
+    [customerId, ...values, actor]
+  );
+  const item = {
+    ...rows[0],
+    [rt.encryptedField]: rt.secret
+      ? decryptIfAllowed(req, rows[0][rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId))
+      : decryptField(rows[0][rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId)),
+  };
+  await logAudit(pool, {
+    customerId,
+    customerName,
+    entityType: rt.entityType,
+    entityName: item[rt.nameField] || rt.entityLabel,
+    action: "created",
+    detail,
+    actor,
+  });
+  return item;
+}
+
+// A validation error raised by fkFieldValue above carries its own German message — the generic
+// error middleware at the bottom of this file deliberately flattens every 400 to "Ungültige
+// Anfrage.", so the routes that can hit one answer it themselves instead of letting it fall through.
+function sendFieldError(res, err) {
+  if (err && err.status === 400) {
+    res.status(400).json({ error: err.message });
+    return true;
+  }
+  return false;
+}
+
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable }) {
+  const rt = { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField, intFields: intFields || [], taggable: taggable || null };
+  RECORD_TYPE_REGISTRY.push(rt);
+  app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
+    const { rows } = await pool.query(`SELECT * FROM ${table} WHERE customer_id = $1 ORDER BY id`, [req.params.id]);
+    const aad = fieldAad(table, encryptedField, req.params.id);
+    // Tags ride along with the rows themselves (one extra query for the whole list, not one per
+    // row) so the list table can render badges and build its filter chips without a second
+    // round trip per record type.
+    const tagsByEntity = rt.taggable ? await tagsForEntities(rt.taggable, rows.map((r) => r.id)) : null;
+    res.json({
+      items: rows.map((r) => ({
+        ...r,
+        [encryptedField]: rt.secret ? decryptIfAllowed(req, r[encryptedField], aad) : decryptField(r[encryptedField], aad),
+        ...(tagsByEntity ? { tags: tagsByEntity.get(r.id) || [] } : {}),
+      })),
+    });
+  });
+
+  app.post(`/api/customers/:id/${urlSegment}`, async (req, res) => {
+    const customerName = await customerNameOf(req.params.id);
+    if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    let item;
+    try {
+      item = await insertRecordRow(req, rt, req.params.id, customerName, req.body, currentUser(req));
+    } catch (err) {
+      if (sendFieldError(res, err)) return;
+      throw err;
+    }
+    if (rt.taggable && Array.isArray(req.body.tags)) {
+      await setEntityTags(req.params.id, rt.taggable, item.id, req.body.tags, currentUser(req));
+      item.tags = await tagsForEntity(rt.taggable, item.id);
+    }
+    res.status(201).json({ item });
+  });
+
+  app.patch(`/api/${urlSegment}/:id`, async (req, res) => {
+    const existingRes = await pool.query(`SELECT * FROM ${table} WHERE id = $1`, [req.params.id]);
+    if (existingRes.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    const existing = existingRes.rows[0];
+    const customerName = await customerNameOf(existing.customer_id);
+    const body = table === "it_users" ? await autoLinkGeneralDevice(existing.customer_id, req.body) : req.body;
+    const aad = fieldAad(table, encryptedField, existing.customer_id);
+    // A "doku-no-secrets" user can never be shown the real current value, so the form field they're
+    // editing starts blank instead of pre-filled (see app.js) — submitting it blank here must mean
+    // "leave the password alone", not "set it to empty". Only applies to the one encrypted field;
+    // every other field on the same submit still updates normally.
+    const secretHidden = rt.secret && !getPermissions(req).canViewSecrets;
+    const fkValues = {};
+    try {
+      for (const f of rt.intFields) fkValues[f] = await fkFieldValue(f, body[f], existing.customer_id);
+    } catch (err) {
+      if (sendFieldError(res, err)) return;
+      throw err;
+    }
+    const values = fields.map((f) => {
+      if (f === rt.urlField) return safeUrl(body[f]);
+      if (f in fkValues) return fkValues[f];
+      if (f !== encryptedField) return String(body[f] || "").trim();
+      if (secretHidden && !String(body[f] || "").trim()) return existing[encryptedField];
+      return encryptField(body[f], aad);
+    });
+    const { rows } = await pool.query(
+      `UPDATE ${table} SET ${fields.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${fields.length + 1} RETURNING *`,
+      [...values, req.params.id]
+    );
+    const item = {
+      ...rows[0],
+      [encryptedField]: rt.secret ? decryptIfAllowed(req, rows[0][encryptedField], aad) : decryptField(rows[0][encryptedField], aad),
+    };
+    if (rt.taggable) {
+      // Only when the client actually sent a tags array — a PATCH from somewhere that doesn't know
+      // about tags (the assistant, an older cached frontend) must not silently strip them.
+      if (Array.isArray(body.tags)) await setEntityTags(existing.customer_id, rt.taggable, item.id, body.tags, currentUser(req));
+      item.tags = await tagsForEntity(rt.taggable, item.id);
+    }
+    await logAudit(pool, {
+      customerId: existing.customer_id,
+      customerName,
+      entityType,
+      entityName: item[nameField] || entityLabel,
+      action: "updated",
+      actor: currentUser(req),
+    });
+    res.json({ item });
+  });
+
+  app.delete(`/api/${urlSegment}/:id`, async (req, res) => {
+    const existingRes = await pool.query(`SELECT * FROM ${table} WHERE id = $1`, [req.params.id]);
+    if (existingRes.rows.length === 0) return res.status(204).end();
+    const existing = existingRes.rows[0];
+    const customerName = await customerNameOf(existing.customer_id);
+    // tag_assignments has no FK to the tagged row (entity_type varies — same tradeoff as
+    // `attachments`), so its rows would otherwise outlive the record and, worse, re-attach
+    // themselves to whatever row a future SERIAL reuse hands the same id to.
+    if (rt.taggable) {
+      await pool.query(`DELETE FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2`, [rt.taggable, req.params.id]);
+    }
+    await pool.query(`DELETE FROM ${table} WHERE id = $1`, [req.params.id]);
+    await logAudit(pool, {
+      customerId: existing.customer_id,
+      customerName,
+      entityType,
+      entityName: existing[nameField] || entityLabel,
+      action: "deleted",
+      actor: currentUser(req),
+    });
+    res.status(204).end();
+  });
+}
+
+registerRecordType(app, {
+  table: "vlans",
+  urlSegment: "vlans",
+  fields: ["vlan_id", "name", "bemerkung"],
+  encryptedField: "bemerkung",
+  entityType: "vlan",
+  entityLabel: "VLAN",
+  nameField: "vlan_id",
+});
+
+registerRecordType(app, {
+  table: "general_devices",
+  urlSegment: "general-devices",
+  fields: [
+    "ip_adresse",
+    "name",
+    "geraetetyp",
+    "standort",
+    "username",
+    "passwort",
+    "os",
+    "mac_adresse",
+    "bemerkungen",
+    "linked_device_id",
+    "location_id",
+  ],
+  encryptedField: "passwort",
+  entityType: "general_device",
+  entityLabel: "Gerät",
+  nameField: "name",
+  secret: true,
+  intFields: ["location_id"],
+  taggable: "general_device",
+});
+
+// All rack-elevation devices for one customer, across every one of their racks — used to populate
+// the "Verknüpftes Rack-Gerät" dropdown on a general_devices entry, so a physical device
+// documented in both places (the free-text inventory and the patch-panel elevation) can actually
+// be linked instead of existing as two unrelated records.
+app.get("/api/customers/:id/rack-devices", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT d.id, d.name, r.id AS rack_id, r.name AS rack_name
+     FROM devices d JOIN racks r ON r.id = d.rack_id
+     WHERE r.customer_id = $1 ORDER BY r.name, d.position_u`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+// Lightweight id/name list of a customer's general_devices (the free-text inventory, not the
+// rack elevation) — used to populate the "Server/Gerät"-Dropdown on a user entry
+// (it_users.linked_general_device_id) without fetching/decrypting every device's full row (which
+// the plain GET /api/customers/:id/general-devices route above already does, for the record-list
+// table itself).
+app.get("/api/customers/:id/general-devices-list", async (req, res) => {
+  const { rows } = await pool.query(`SELECT id, name FROM general_devices WHERE customer_id = $1 ORDER BY name`, [
+    req.params.id,
+  ]);
+  res.json({ items: rows });
+});
+
+// Distinct domain names documented across a customer's Standorte — used purely as a display hint
+// on the Geräte tab (prefixing a plain "jdoe" username as "CONTOSO\jdoe" so the full logon name is
+// visible without retyping the domain into every single username field). Usually one value; a
+// customer with several differently-domained sites gets all of them and the frontend just doesn't
+// guess which applies to which device.
+app.get("/api/customers/:id/domains", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT no.domaene FROM network_overview no JOIN locations l ON l.id = no.location_id
+     WHERE l.customer_id = $1 AND no.domaene <> '' ORDER BY no.domaene`,
+    [req.params.id]
+  );
+  res.json({ domains: rows.map((r) => r.domaene) });
+});
+
+// --- Netzwerk-Scan-Import / Re-Scan (Advanced IP Scanner: File > Save as... > .csv/.xml) ---
+const SCAN_IMPORT_EXT = ["csv", "xml", "txt", "html", "htm"];
+const MAC_RE = /^[0-9A-Fa-f]{2}:([0-9A-Fa-f]{2}:){4}[0-9A-Fa-f]{2}$/;
+
+// Local IEEE OUI vendor lookup (Wireshark's public "manuf" database, converted at build time —
+// see data/mac-vendors.tsv and its own header comment for the exact source/format). Replaced the
+// old api.macvendors.com HTTP call (2026-09-14): every MAC address that went through this no
+// longer leaves the network at all, and the lookup is now instant instead of a network round
+// trip with its own timeout/failure handling. Only called as a fallback when the scan export
+// itself didn't already resolve a manufacturer for a row (Advanced IP Scanner usually does, so
+// this only fires occasionally).
+const MAC_VENDOR_MAP = new Map();
+for (const line of fs.readFileSync(path.join(__dirname, "data", "mac-vendors.tsv"), "utf8").split("\n")) {
+  const tab = line.indexOf("\t");
+  if (tab === -1) continue;
+  MAC_VENDOR_MAP.set(line.slice(0, tab), line.slice(tab + 1).trim());
+}
+
+// IEEE allocates MAC prefixes at three sizes (24/28/36-bit) — try the most specific match first
+// (36-bit, i.e. the first 9 hex digits), then 28-bit (7 digits), then the standard 24-bit OUI
+// (6 digits), same precedence the manuf file itself encodes via its "/28"/"/36" suffixes.
+function lookupMacVendor(mac) {
+  const hex = String(mac || "")
+    .replace(/[^0-9A-Fa-f]/g, "")
+    .toUpperCase();
+  for (const len of [9, 7, 6]) {
+    if (hex.length < len) continue;
+    const hit = MAC_VENDOR_MAP.get(hex.slice(0, len));
+    if (hit) return hit;
+  }
+  return "";
+}
+
+// Step 1: parse the uploaded scan export and diff it against what's already documented — nothing
+// is written to the database here. Returns three buckets: brand-new devices, existing devices
+// whose IP/name now disagree with the scan (a re-scan), and a count of devices that matched with
+// no changes at all (not listed individually, just counted, so the review screen stays focused on
+// what actually needs a decision).
+app.post("/api/customers/:id/general-devices/import-preview", uploadScan.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
+  const ext = path.extname(req.file.originalname).slice(1).toLowerCase();
+  if (!SCAN_IMPORT_EXT.includes(ext)) {
+    return res
+      .status(400)
+      .json({ error: `Dateityp .${ext || "?"} wird nicht unterstützt (CSV, XML oder HTML aus Advanced IP Scanner).` });
+  }
+  const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  let parsed;
+  try {
+    parsed = parseScanFile(req.file.buffer, ext);
+  } catch (err) {
+    console.error("scan import parse error", err);
+    return res.status(400).json({ error: "Datei konnte nicht gelesen werden — ist es ein gültiger CSV/XML-Export?" });
+  }
+  await Promise.all(
+    parsed.rows
+      .filter((r) => !r.manufacturer && MAC_RE.test(r.mac))
+      .map(async (r) => {
+        const vendor = await lookupMacVendor(r.mac);
+        if (vendor) {
+          r.manufacturer = vendor;
+          r.suggestedType = guessDeviceType(vendor, r.mac);
+        }
+      })
+  );
+  const existingRes = await pool.query(`SELECT id, ip_adresse, name, mac_adresse FROM general_devices WHERE customer_id = $1`, [
+    req.params.id,
+  ]);
+  const diffed = diffAgainstExisting(parsed.rows, existingRes.rows);
+  const changedRows = diffed.filter((r) => r.matchStatus === "changed");
+  const unchangedCount = diffed.filter((r) => r.matchStatus === "unchanged").length;
+
+  // Newly-found devices sitting in the customer's DHCP range are dropped (dynamic-IP noise, not
+  // worth documenting) unless the device's name matches a known user (e.g. "PC-TBOPP" for
+  // "t.bopp") — those are kept, with the IP shown as "DHCP" instead of a lease that'll be stale by
+  // the next re-scan. Already-documented devices (changedRows/unchangedCount) are untouched — a
+  // re-scan must never silently drop something the admin already chose to document.
+  const locationId = await pickImportLocation(req, res, req.params.id);
+  if (!locationId) return; // 409 with the location list already sent
+  const [usersRes, networkRes] = await Promise.all([
+    pool.query(`SELECT benutzer FROM it_users WHERE customer_id = $1`, [req.params.id]),
+    pool.query(`SELECT dhcp_bereich, gateway FROM network_overview WHERE location_id = $1`, [locationId]),
+  ]);
+  const knownUsernamesNorm = usersRes.rows.map((r) => normName(r.benutzer)).filter(Boolean);
+  const dhcpRange = parseDhcpRange(networkRes.rows[0]?.dhcp_bereich);
+  const gateway = (networkRes.rows[0]?.gateway || "").trim();
+  const newRows = diffed
+    .filter((r) => r.matchStatus === "new")
+    .filter((r) => !ipInDhcpRange(r.ip, dhcpRange) || isLikelyUserDevice(r, knownUsernamesNorm))
+    .map((r) => {
+      let row = ipInDhcpRange(r.ip, dhcpRange) ? { ...r, ip: "DHCP" } : r;
+      // A device whose IP is literally the documented Gateway is almost always the
+      // router/Firewall-Appliance — a more certain signal than the vendor-based guess above, so it
+      // wins even if that guess said something else.
+      if (gateway && r.ip === gateway) row = { ...row, suggestedType: "Firewall" };
+      return row;
+    });
+
+  res.json({ newRows, changedRows, unchangedCount, locationId });
+});
+
+// Step 2: "creates" are new devices — one general_devices insert + audit entry each, exactly like
+// a manual "+ Neuer Eintrag" would leave. "updates" are re-scan-detected IP/name changes on
+// already-documented devices — a targeted UPDATE touching only ip_adresse/name, deliberately never
+// the admin-maintained columns (Passwort, Standort, Benutzername, Betriebssystem, Bemerkungen,
+// Gerätetyp), which a scan has no data for and must never overwrite.
+app.post("/api/customers/:id/general-devices/import-commit", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const creates = Array.isArray(req.body.creates) ? req.body.creates : [];
+  const updates = Array.isArray(req.body.updates) ? req.body.updates : [];
+  const actor = currentUser(req);
+  // Which Standort the imported devices land at — the caller's explicit choice, or the customer's
+  // only one. A customer with several Standorte and no choice made leaves them unassigned (null)
+  // rather than guessing; the dashboard shows those under "ohne Standort" and they can be assigned
+  // afterwards. Never a 409 here: a device import shouldn't be blocked by a question that only
+  // affects a grouping.
+  const deviceLocationId = await resolveLocationId(req.params.id, req.body.location_id);
+  let created = 0;
+  for (const row of creates) {
+    const values = [
+      String(row.ip_adresse || "").trim(),
+      String(row.name || "").trim(),
+      String(row.geraetetyp || "").trim(),
+      String(row.standort || "").trim(),
+      String(row.username || "").trim(),
+      encryptField(row.passwort, fieldAad("general_devices", "passwort", req.params.id)),
+      String(row.os || "").trim(),
+      String(row.mac_adresse || "").trim(),
+      String(row.bemerkungen || "").trim(),
+      deviceLocationId,
+    ];
+    const { rows: inserted } = await pool.query(
+      `INSERT INTO general_devices
+         (customer_id, ip_adresse, name, geraetetyp, standort, username, passwort, os, mac_adresse, bemerkungen, location_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      [req.params.id, ...values, actor]
+    );
+    const item = inserted[0];
+    await logAudit(pool, {
+      customerId: req.params.id,
+      customerName,
+      entityType: "general_device",
+      entityName: item.name || "Gerät",
+      action: "created",
+      detail: "Import via Netzwerk-Scan",
+      actor,
+    });
+    created++;
+  }
+  let updated = 0;
+  for (const u of updates) {
+    const existingRes = await pool.query(`SELECT * FROM general_devices WHERE id = $1 AND customer_id = $2`, [
+      u.id,
+      req.params.id,
+    ]);
+    if (existingRes.rows.length === 0) continue;
+    const existing = existingRes.rows[0];
+    const newIp = String(u.ip_adresse || existing.ip_adresse).trim();
+    const newName = String(u.name || existing.name).trim();
+    await pool.query(`UPDATE general_devices SET ip_adresse = $1, name = $2 WHERE id = $3`, [newIp, newName, u.id]);
+    const detailParts = [];
+    if (newIp !== existing.ip_adresse) detailParts.push(`IP ${existing.ip_adresse || "-"} → ${newIp}`);
+    if (newName !== existing.name) detailParts.push(`Name ${existing.name || "-"} → ${newName}`);
+    await logAudit(pool, {
+      customerId: req.params.id,
+      customerName,
+      entityType: "general_device",
+      entityName: newName || existing.name || "Gerät",
+      action: "updated",
+      detail: `Re-Scan: ${detailParts.join(", ")}`,
+      actor,
+    });
+    updated++;
+  }
+  res.status(201).json({ created, updated });
+});
+
+// Shared by the Windows-Server-Import and the combined-import commit routes below — only ever
+// fills in fields the export actually detected, and only when they're not already blank vs. what
+// the admin left in the review form: an explicit empty value here must never clobber an
+// already-documented field, so this is a targeted UPDATE of just these columns (COALESCE-by-hand
+// via CASE), never a full-row upsert like the plain PUT /network-overview route does.
+async function upsertNetworkOverviewPartial(locationId, customerId, customerName, actor, net, detail) {
+  if (!net || !net.include) return;
+  const domaene = String(net.domaene || "").trim();
+  const dns = String(net.dns || "").trim();
+  const gateway = String(net.gateway || "").trim();
+  const ipAdressbereich = String(net.ip_adressbereich || "").trim();
+  const dhcpBereich = String(net.dhcp_bereich || "").trim();
+  const oeffentlicheIp = String(net.oeffentliche_ip || "").trim();
+  const domaenenAdmin = String(net.domaenen_admin || "").trim();
+  await pool.query(
+    `INSERT INTO network_overview (location_id, customer_id, domaene, dns, gateway, ip_adressbereich, dhcp_bereich, oeffentliche_ip, domaenen_admin, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+     ON CONFLICT (location_id) DO UPDATE SET
+       domaene = CASE WHEN $3 <> '' THEN $3 ELSE network_overview.domaene END,
+       dns = CASE WHEN $4 <> '' THEN $4 ELSE network_overview.dns END,
+       gateway = CASE WHEN $5 <> '' THEN $5 ELSE network_overview.gateway END,
+       ip_adressbereich = CASE WHEN $6 <> '' THEN $6 ELSE network_overview.ip_adressbereich END,
+       dhcp_bereich = CASE WHEN $7 <> '' THEN $7 ELSE network_overview.dhcp_bereich END,
+       oeffentliche_ip = CASE WHEN $8 <> '' THEN $8 ELSE network_overview.oeffentliche_ip END,
+       domaenen_admin = CASE WHEN $9 <> '' THEN $9 ELSE network_overview.domaenen_admin END,
+       updated_at = now()`,
+    [locationId, customerId, domaene, dns, gateway, ipAdressbereich, dhcpBereich, oeffentlicheIp, domaenenAdmin]
+  );
+  await logAudit(pool, {
+    customerId,
+    customerName,
+    entityType: "network_overview",
+    entityName: customerName,
+    action: "updated",
+    detail,
+    actor,
+  });
+}
+
+// --- Windows-Server-Import (public/export-windows-server.ps1) ---
+// The technician runs the shipped PowerShell script on the target server, which reads server
+// info + every local/AD user (read-only, no passwords — Windows never exposes those) into one
+// JSON file. Same "parse -> admin reviews an editable preview -> explicit commit" shape as the
+// network-scan and Excel importers. The one thing unique to this importer: on commit, every
+// included user is automatically linked (it_users.linked_general_device_id) to the server device
+// they came from, so "import a server with all its users" produces one connected picture instead
+// of two disconnected lists the admin would have to cross-reference by hand.
+app.post("/api/customers/:id/windows-import/preview", uploadScan.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
+  const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  let parsed;
+  try {
+    parsed = parseWindowsExport(req.file.buffer);
+  } catch (err) {
+    // parseWindowsExport only ever throws its own static, German, first-party validation messages
+    // (no interpolated library internals) — safe to show directly, same as any other 400 here.
+    return res.status(400).json({ error: err.message });
+  }
+  const existingDeviceRes = await pool.query(
+    `SELECT id, name FROM general_devices WHERE customer_id = $1 AND lower(name) = lower($2) LIMIT 1`,
+    [req.params.id, parsed.server.name]
+  );
+  const existingUsersRes = await pool.query(`SELECT benutzer FROM it_users WHERE customer_id = $1`, [req.params.id]);
+  const existingUserNames = new Set(existingUsersRes.rows.map((r) => r.benutzer.toLowerCase()));
+  const users = parsed.users.map((u) => ({ ...u, alreadyExists: existingUserNames.has(u.benutzer.toLowerCase()) }));
+
+  const existingDevicesRes = await pool.query(`SELECT name FROM general_devices WHERE customer_id = $1`, [
+    req.params.id,
+  ]);
+  const existingDeviceNames = new Set(existingDevicesRes.rows.map((r) => r.name.toLowerCase()));
+  const computers = parsed.computers.map((c) => ({ ...c, alreadyExists: existingDeviceNames.has(c.name.toLowerCase()) }));
+
+  res.json({
+    server: parsed.server,
+    serverExisting: existingDeviceRes.rows[0] || null,
+    network: parsed.network,
+    users,
+    computers,
+  });
+});
+
+app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const actor = currentUser(req);
+  const body = req.body || {};
+  // Only needed when there's actually a Netzwerkübersicht partial-update to write below — the
+  // general_devices/it_users inserts in this route aren't location-scoped, so a customer with
+  // several Standorte and no networkOverview data to import never has to disambiguate.
+  let locationId = null;
+  if (body.networkOverview && body.networkOverview.include) {
+    locationId = await pickImportLocation(req, res, req.params.id);
+    if (!locationId) return; // 409 with the location list already sent
+  }
+  const rtDevices = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === "general-devices");
+  const rtUsers = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === "users");
+  // Same rule as the Netzwerk-Scan commit: the Standort already picked for the Netzwerkübersicht,
+  // else the customer's only one, else unassigned (never a blocking question — see there).
+  const deviceLocationId = locationId || (await resolveLocationId(req.params.id, body.location_id));
+
+  let serverDeviceId = "";
+  let serverItem = null;
+  const s = body.server || {};
+  if (s.include) {
+    if (s.existingId) {
+      const { rows } = await pool.query(`SELECT * FROM general_devices WHERE id = $1 AND customer_id = $2`, [
+        s.existingId,
+        req.params.id,
+      ]);
+      if (rows.length > 0) {
+        serverItem = { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, fieldAad("general_devices", "passwort", req.params.id)) };
+        serverDeviceId = String(rows[0].id);
+      }
+    } else {
+      serverItem = await insertRecordRow(
+        req,
+        rtDevices,
+        req.params.id,
+        customerName,
+        {
+          ip_adresse: s.ip_adresse,
+          name: s.name,
+          geraetetyp: s.geraetetyp || "Server",
+          standort: "",
+          username: "",
+          passwort: "",
+          os: s.os,
+          mac_adresse: "",
+          bemerkungen: s.bemerkungen,
+          linked_device_id: "",
+          location_id: deviceLocationId,
+        },
+        actor,
+        "Import via Windows-Server-Export"
+      );
+      serverDeviceId = String(serverItem.id);
+    }
+  }
+
+  const usersIn = Array.isArray(body.users) ? body.users : [];
+  const createdUsers = [];
+  for (const u of usersIn) {
+    if (!u.include) continue;
+    const item = await insertRecordRow(
+      req,
+      rtUsers,
+      req.params.id,
+      customerName,
+      {
+        benutzer: u.benutzer,
+        passwort: u.passwort || "",
+        email: u.email,
+        geraet: u.geraet || (serverItem ? serverItem.name : ""),
+        sonstiges: u.sonstiges,
+        linked_general_device_id: serverDeviceId,
+      },
+      actor,
+      "Import via Windows-Server-Export"
+    );
+    createdUsers.push(item);
+  }
+
+  const computersIn = Array.isArray(body.computers) ? body.computers : [];
+  const createdComputers = [];
+  for (const c of computersIn) {
+    if (!c.include) continue;
+    const item = await insertRecordRow(
+      req,
+      rtDevices,
+      req.params.id,
+      customerName,
+      {
+        ip_adresse: c.ip_adresse,
+        name: c.name,
+        geraetetyp: c.geraetetyp || "PC",
+        standort: "",
+        username: "",
+        passwort: "",
+        os: c.os,
+        mac_adresse: "",
+        bemerkungen: c.bemerkungen,
+        linked_device_id: "",
+        location_id: deviceLocationId,
+      },
+      actor,
+      "Import via Windows-Server-Export"
+    );
+    createdComputers.push(item);
+  }
+
+  if (locationId) {
+    await upsertNetworkOverviewPartial(locationId, req.params.id, customerName, actor, body.networkOverview, "Import via Windows-Server-Export");
+  }
+
+  res.status(201).json({ server: serverItem, users: createdUsers, computers: createdComputers });
+});
+
+// --- Doppelte Geräte zusammenführen ---
+// Two rows describing one physical device is the normal end state of years of documentation from
+// different sources — and every import makes it likelier. Merging keeps the OLDEST row (see
+// device-match.js's pickKeeper for why: tags, Verknüpfungen, verknüpfte Benutzer and saved links
+// already point at that id) and moves everything hanging off the others onto it before deleting them.
+async function mergeDeviceRows(req, customerId, keepId, dropIds) {
+  const { rows } = await pool.query(`SELECT * FROM general_devices WHERE customer_id = $1 AND id = ANY($2::int[])`, [
+    customerId,
+    [keepId, ...dropIds],
+  ]);
+  const keeper = rows.find((r) => r.id === keepId);
+  const losers = rows.filter((r) => dropIds.includes(r.id));
+  if (!keeper || losers.length === 0) return null;
+
+  // 1. Blanks on the keeper filled from the rows about to disappear — including password and
+  //    Standort, which an import may never touch but a merge must not throw away.
+  const fills = deviceMatch.fillsFromDuplicates(keeper, losers, deviceMatch.MERGE_FIELDS);
+  const fillNames = Object.keys(fills);
+  if (fillNames.length > 0) {
+    await pool.query(
+      `UPDATE general_devices SET ${fillNames.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${fillNames.length + 1}`,
+      [...fillNames.map((f) => fills[f]), keepId]
+    );
+  }
+
+  // 2. Verknüpfte Benutzer (it_users.linked_general_device_id is TEXT, not a real FK — see schema).
+  await pool.query(
+    `UPDATE it_users SET linked_general_device_id = $1 WHERE customer_id = $2 AND linked_general_device_id = ANY($3::text[])`,
+    [String(keepId), customerId, dropIds.map(String)]
+  );
+
+  // 3. Geräte-Beziehungen: re-inserted rather than UPDATEd, because pointing them at the keeper can
+  //    collide with the (general_device_id, related_device_id, label) unique index or produce a
+  //    self-relation — neither of which an UPDATE can express.
+  const relRes = await pool.query(
+    `SELECT id, general_device_id, related_device_id, label, created_by FROM device_relations
+     WHERE general_device_id = ANY($1::int[]) OR related_device_id = ANY($1::int[])`,
+    [dropIds]
+  );
+  for (const rel of relRes.rows) {
+    const from = dropIds.includes(rel.general_device_id) ? keepId : rel.general_device_id;
+    const to = dropIds.includes(rel.related_device_id) ? keepId : rel.related_device_id;
+    if (from !== to) {
+      await pool.query(
+        `INSERT INTO device_relations (general_device_id, related_device_id, label, created_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (general_device_id, related_device_id, label) DO NOTHING`,
+        [from, to, rel.label, rel.created_by]
+      );
+    }
+  }
+
+  // 4. Tags — same reasoning: INSERT ... ON CONFLICT DO NOTHING, then drop the originals.
+  await pool.query(
+    `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by)
+     SELECT tag_id, 'general_device', $1, created_by FROM tag_assignments
+     WHERE entity_type = 'general_device' AND entity_id = ANY($2::int[])
+     ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`,
+    [keepId, dropIds]
+  );
+  await pool.query(`DELETE FROM tag_assignments WHERE entity_type = 'general_device' AND entity_id = ANY($1::int[])`, [dropIds]);
+
+  // 5. The losers go (their own device_relations rows cascade away with them).
+  await pool.query(`DELETE FROM general_devices WHERE id = ANY($1::int[])`, [dropIds]);
+
+  await logAudit(pool, {
+    customerId,
+    customerName: await customerNameOf(customerId),
+    entityType: "general_device",
+    entityName: keeper.name || "Gerät",
+    action: "updated",
+    detail: `Zusammengeführt mit ${losers.map((l) => `„${l.name}"`).join(", ")}${
+      fillNames.length > 0 ? ` · übernommen: ${fillNames.join(", ")}` : ""
+    }`,
+    actor: currentUser(req),
+  });
+  return { keepId, merged: losers.length, filled: fillNames };
+}
+
+// Gerätetypen für schon vorhandene Geräte aus dem MAC-Hersteller nachtragen. Gegenstück zu der
+// Erkennung im Import (siehe dort) für alles, was vor dieser Verbesserung hereinkam — füllt
+// ausschließlich LEERE Typ-Felder, überschreibt also nie eine Einordnung, die jemand selbst
+// vorgenommen hat.
+app.post("/api/customers/:id/general-devices/fill-types-from-mac", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const { rows } = await pool.query(
+    `SELECT id, name, mac_adresse, bemerkungen FROM general_devices
+     WHERE customer_id = $1 AND btrim(geraetetyp) = '' AND mac_adresse <> ''`,
+    [req.params.id]
+  );
+  let filled = 0;
+  for (const row of rows) {
+    if (!MAC_RE.test(row.mac_adresse)) continue;
+    const vendor = await lookupMacVendor(row.mac_adresse);
+    if (!vendor) continue;
+    const typ = guessDeviceType(vendor, row.mac_adresse);
+    if (!typ) continue;
+    const bemerkungen = String(row.bemerkungen || "").includes(vendor)
+      ? row.bemerkungen
+      : [row.bemerkungen, `Hersteller: ${vendor}`].filter(Boolean).join(" · ");
+    await pool.query(`UPDATE general_devices SET geraetetyp = $1, bemerkungen = $2 WHERE id = $3`, [typ, bemerkungen, row.id]);
+    filled++;
+  }
+  if (filled > 0) {
+    await logAudit(pool, {
+      customerId: req.params.id,
+      customerName,
+      entityType: "general_device",
+      entityName: `${filled} Geräte`,
+      action: "updated",
+      detail: "Gerätetyp aus MAC-Hersteller nachgetragen",
+      actor: currentUser(req),
+    });
+  }
+  res.json({ filled, checked: rows.length });
+});
+
+// Doppel-Einträge im Bestand suchen — dieselbe Logik, die der Import-Abgleich benutzt, hier als
+// eigenes Werkzeug, damit die schon vorhandenen Geräte auch ohne neuen Import aufgeräumt werden können.
+app.get("/api/customers/:id/general-devices/duplicates", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, name, ip_adresse, mac_adresse, geraetetyp, os, standort, bemerkungen, location_id, created_at, created_by
+     FROM general_devices WHERE customer_id = $1 ORDER BY id`,
+    [req.params.id]
+  );
+  const groups = deviceMatch.findDuplicateGroups(rows).map((g) => {
+    const keeper = deviceMatch.pickKeeper(g.rows);
+    const others = g.rows.filter((r) => r.id !== keeper.id);
+    return {
+      reason: g.reason,
+      keepId: keeper.id,
+      // Only the import-visible fields are previewed here; the merge itself also carries username/
+      // password/Standort across (see mergeDeviceRows), which are deliberately not shown in a list
+      // that exists to compare devices, not to display credentials.
+      fills: deviceMatch.fillsFromDuplicates(keeper, others, deviceMatch.IMPORT_FIELD_NAMES),
+      rows: g.rows,
+    };
+  });
+  res.json({ groups });
+});
+
+app.post("/api/customers/:id/general-devices/merge", async (req, res) => {
+  const keepId = parseInt(req.body.keepId, 10);
+  const dropIds = (Array.isArray(req.body.dropIds) ? req.body.dropIds : [])
+    .map((v) => parseInt(v, 10))
+    .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
+  if (!Number.isInteger(keepId) || dropIds.length === 0) return res.status(400).json({ error: "Ungültige Auswahl." });
+  const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+  if (!result) return res.status(404).json({ error: "Geräte nicht gefunden." });
+  res.json(result);
+});
+
+// --- Kombinierter Geräte-Import: Windows-Export + Netzwerk-Scan + RMM-Export in einem Rutsch ---
+// Accepts up to three optional files in one request and merges their device candidates into one
+// deduplicated review list (see windows-import.js's mergeDeviceSources) instead of running three
+// separate imports the admin would have to reconcile by hand. The RMM export's "Letzte Anmeldung"
+// (last logged-on user) is the one genuinely new capability this unlocks: on commit, a device
+// whose last-logon username matches a known/just-created user auto-links them — a much more
+// reliable signal than guessing from name similarity, since it's literally "who used this PC last".
+const uploadCombinedFields = uploadScan.fields([
+  { name: "windowsFile", maxCount: 1 },
+  { name: "scanFile", maxCount: 1 },
+  { name: "rmmFile", maxCount: 1 },
+]);
+
+app.post("/api/customers/:id/combined-import/preview", uploadCombinedFields, async (req, res) => {
+  const customerRes = await pool.query(`SELECT id FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+
+  const files = req.files || {};
+  let windowsData = null;
+  let scanRows = [];
+  let rmmDevices = [];
+  try {
+    if (files.windowsFile?.[0]) windowsData = parseWindowsExport(files.windowsFile[0].buffer);
+    if (files.scanFile?.[0]) {
+      const f = files.scanFile[0];
+      const ext = path.extname(f.originalname).slice(1).toLowerCase();
+      scanRows = parseScanFile(f.buffer, ext).rows;
+    }
+    if (files.rmmFile?.[0]) rmmDevices = parseRmmExport(files.rmmFile[0].buffer).devices;
+  } catch (err) {
+    // Unlike the single-file windows-import route above, this one also runs parseScanFile — which
+    // (unlike the other two parsers here) has no validation throws of its own, so an error reaching
+    // this catch could be a raw fast-xml-parser/csv-parse/iconv-lite exception. Log it, show a
+    // generic message, same as the standalone scan-import route's equivalent catch.
+    console.error("combined-import parse error", err);
+    return res.status(400).json({ error: "Eine der hochgeladenen Dateien konnte nicht gelesen werden." });
+  }
+  if (!windowsData && scanRows.length === 0 && rmmDevices.length === 0) {
+    return res.status(400).json({ error: "Keine der hochgeladenen Dateien enthielt verwertbare Daten." });
+  }
+
+  const locationId = await pickImportLocation(req, res, req.params.id);
+  if (!locationId) return; // 409 with the location list already sent
+
+  // Priority order (most to least trusted): das Skript (AD, our own export — most accurate),
+  // dann RMM (rich, richtiger als ein bloßer Netzwerk-Scan), dann der Netzwerk-Scan zuletzt — dessen
+  // DNS-Namen stimmen erfahrungsgemäß oft nicht, also nur als Stütze für Felder, die sonst leer
+  // blieben (see windows-import.js's mergeDeviceSources: earlier sources win, later ones only fill
+  // blanks).
+  const sourceLists = [];
+  if (windowsData && windowsData.computers.length > 0) {
+    sourceLists.push({ label: "AD", items: windowsData.computers });
+  }
+  // v2-Quellen des Skripts (siehe windows-import.js). Reihenfolge nach Namensqualität: AD und
+  // Hyper-V kennen den echten Hostnamen, das RMM ebenso; eine DHCP-Reservierung trägt den Namen,
+  // den mal jemand ins DHCP getippt hat; der DNS-Eintrag beweist am wenigsten.
+  if (windowsData && windowsData.vms.length > 0) sourceLists.push({ label: "Hyper-V", items: windowsData.vms });
+  if (rmmDevices.length > 0) sourceLists.push({ label: "RMM", items: rmmDevices });
+  if (windowsData && windowsData.printers.length > 0) sourceLists.push({ label: "Drucker", items: windowsData.printers });
+  if (windowsData && windowsData.dhcpReservations.length > 0) {
+    sourceLists.push({ label: "DHCP", items: windowsData.dhcpReservations });
+  }
+  if (scanRows.length > 0) {
+    sourceLists.push({
+      label: "Netzwerk-Scan",
+      items: scanRows
+        .filter((r) => r.name)
+        .map((r) => ({
+          name: r.name,
+          ip_adresse: r.ip,
+          mac_adresse: r.mac,
+          os: "",
+          geraetetyp: r.suggestedType,
+          standort: "",
+          bemerkungen: [r.manufacturer ? `Hersteller: ${r.manufacturer}` : "", r.comment].filter(Boolean).join(" · "),
+          lastLogonUser: "",
+        })),
+    });
+  }
+  if (windowsData && windowsData.dnsRecords.length > 0) sourceLists.push({ label: "DNS", items: windowsData.dnsRecords });
+
+  const merged = mergeDeviceSources(sourceLists);
+
+  // Gerätetyp aus dem MAC-Hersteller ableiten, wo keine Quelle einen liefert. Das lief bisher NUR
+  // im alten Netzwerk-Scan-Import — im kombinierten Import fehlte es, weshalb beim ersten echten
+  // Durchlauf 64 von 124 Geräten ohne Typ ankamen (der Scan-Export bringt oft keine
+  // Hersteller-Spalte mit, die MAC aber immer). Die Datenbank dafür liegt lokal im Image
+  // (data/mac-vendors.tsv, IEEE-OUI) — es geht dabei nichts ins Netz.
+  await Promise.all(
+    merged
+      .filter((d) => !d.geraetetyp && MAC_RE.test(d.mac_adresse || ""))
+      .map(async (d) => {
+        const vendor = await lookupMacVendor(d.mac_adresse);
+        if (!vendor) return;
+        d.geraetetyp = guessDeviceType(vendor, d.mac_adresse) || d.geraetetyp;
+        if (!String(d.bemerkungen || "").includes(vendor)) {
+          d.bemerkungen = [d.bemerkungen, `Hersteller: ${vendor}`].filter(Boolean).join(" · ");
+        }
+      })
+  );
+  const [existingDevicesRes, existingUsersRes, networkRes, locationsRes] = await Promise.all([
+    pool.query(
+      `SELECT id, name, ip_adresse, mac_adresse, geraetetyp, os, standort, bemerkungen, location_id
+       FROM general_devices WHERE customer_id = $1 ORDER BY id`,
+      [req.params.id]
+    ),
+    pool.query(`SELECT benutzer FROM it_users WHERE customer_id = $1`, [req.params.id]),
+    pool.query(`SELECT dhcp_bereich, gateway FROM network_overview WHERE location_id = $1`, [locationId]),
+    pool.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name`, [req.params.id]),
+  ]);
+  const existingDevices = existingDevicesRes.rows;
+  const existingUserNames = new Set(existingUsersRes.rows.map((r) => r.benutzer.toLowerCase()));
+  const knownUsernamesNorm = existingUsersRes.rows
+    .map((r) => normName(r.benutzer))
+    .concat(windowsData ? windowsData.users.map((u) => normName(u.benutzer)) : [])
+    .filter(Boolean);
+  const dhcpRange = parseDhcpRange(networkRes.rows[0]?.dhcp_bereich);
+  const gateway = (networkRes.rows[0]?.gateway || "").trim();
+
+  // Two definite-signal overrides, applied after the merge so they win regardless of which source
+  // originally guessed the type: an OS string that says "server" (VM or physical, either way it's
+  // a server — this is what "VM oder Standalone-Server direkt als Server markieren" means in
+  // practice, since none of the three import sources has an explicit "is this a VM" flag) marks
+  // Server; an IP that matches the documented Gateway marks Firewall (the common case — a plain
+  // Router without firewall duties is rare enough on these networks that this is a fine default,
+  // same "meist die Firewall" the admin can still correct in the review step).
+  for (const d of merged) {
+    if (/server/i.test(d.os)) d.geraetetyp = "Server";
+    if (gateway && d.ip_adresse === gateway) d.geraetetyp = "Firewall";
+  }
+
+  // Same DHCP-range noise filter as the plain network-scan import: drop devices with a
+  // dynamic-looking IP unless they're clearly someone's workstation, and show "DHCP" instead of
+  // the (about-to-change) lease IP for the ones that are kept.
+  // --- DHCP-Regel (ausdrückliche Vorgabe des Nutzers) ---
+  // Ein Gerät mit einer DHCP-Adresse wird NICHT importiert, außer es steht auch in der Rechnerliste
+  // des Skripts (AD-Computer, der Server selbst, Hyper-V-VMs). Vorher entschied das eine Heuristik
+  // über Benutzernamen ("sieht aus wie jemandes Arbeitsplatz") — das war nicht, was verlangt war.
+  // Betrifft auch DHCP-Reservierungen: sie sind zwar feste Adressen, aber eben DHCP.
+  // Nichts davon verschwindet still: solche Geräte stehen mit Begründung in der Vorschau, nur eben
+  // auf "Ignorieren" vorausgewählt, und ein Klick holt sie doch herein.
+  const scriptNames = new Set();
+  const scriptMacs = new Set();
+  if (windowsData) {
+    for (const item of [windowsData.server, ...windowsData.computers, ...windowsData.vms]) {
+      const n = deviceMatch.normName(item.name);
+      if (n) scriptNames.add(n);
+      for (const m of deviceMatch.macsOf(item)) scriptMacs.add(m);
+    }
+  }
+  function inScriptList(d) {
+    if (deviceMatch.macsOf(d).some((m) => scriptMacs.has(m))) return true;
+    const n = deviceMatch.normName(d.name);
+    return !!n && scriptNames.has(n);
+  }
+
+  const devices = merged
+    .map((d) => {
+      const dynamicIp = ipInDhcpRange(d.ip_adresse, dhcpRange);
+      const isDhcp = dynamicIp || d.staticLease;
+      const skipReason =
+        isDhcp && !inScriptList(d)
+          ? d.staticLease
+            ? "DHCP-Reservierung, nicht in der Rechnerliste des Skripts"
+            : "DHCP-Adresse, nicht in der Rechnerliste des Skripts"
+          : "";
+      // Die tatsächliche Lease-Adresse ändert sich beim nächsten Neustart — dokumentiert wird
+      // deshalb "DHCP" statt einer Zahl, die morgen falsch ist. Feste Reservierungen behalten ihre.
+      const ip = dynamicIp && !d.staticLease ? "DHCP" : d.ip_adresse;
+      const candidate = { ...d, ip_adresse: ip, skipReason };
+      // Gegen den Bestand abgleichen: MAC → Name → (nur als Verdacht) IP. Siehe device-match.js.
+      const match = deviceMatch.matchExisting(candidate, existingDevices);
+      const diff = match ? deviceMatch.diffFields(candidate, match.row) : { fills: [], appends: [], conflicts: [] };
+      // Der RMM-Export bringt seinen eigenen Standort-Text mit — passt er auf einen angelegten
+      // Standort, wird das Gerät gleich dort einsortiert statt "ohne Standort" zu landen.
+      const locName = deviceMatch.normName(candidate.standort);
+      const suggestedLocation = locName ? locationsRes.rows.find((l) => deviceMatch.normName(l.name) === locName) : null;
+      return {
+        ...candidate,
+        suggestedLocationId: suggestedLocation ? suggestedLocation.id : null,
+        match: match ? { id: match.row.id, name: match.row.name, reason: match.reason } : null,
+        fills: diff.fills,
+        appends: diff.appends,
+        conflicts: diff.conflicts,
+        // Ein Treffer nur über die IP ist ein Verdacht, kein Beweis (DHCP vergibt Adressen neu) —
+        // deshalb ist die Voreinstellung dort "neu anlegen" und der Abgleich nur ein Hinweis.
+        defaultMode: match ? (match.reason === "ip" ? "create" : "update") : "create",
+        // Abgewählt kommen: Karteileichen (AD-Objekt seit über einem Jahr nicht angemeldet oder
+        // deaktiviert) und alles, was die DHCP-Regel oben aussortiert hat.
+        includeDefault: !(skipReason || d.disabled || (typeof d.inactiveDays === "number" && d.inactiveDays > 365)),
+      };
+    });
+
+  let serverExisting = null;
+  let users = [];
+  if (windowsData) {
+    const serverMatch = deviceMatch.matchExisting(windowsData.server, existingDevices);
+    serverExisting = serverMatch ? { id: serverMatch.row.id, name: serverMatch.row.name, reason: serverMatch.reason } : null;
+    users = windowsData.users.map((u) => ({
+      ...u,
+      alreadyExists: existingUserNames.has(u.benutzer.toLowerCase()),
+      includeDefault: !(u.disabled || (typeof u.inactiveDays === "number" && u.inactiveDays > 365)),
+    }));
+  }
+
+  // Doppel-Einträge, die schon vor diesem Import im Bestand lagen — im Review-Schritt mit angeboten,
+  // weil genau dann jemand hinschaut (und weil ein Import auf einen doppelten Bestand draufzuspielen
+  // die Verwirrung nur verdoppelt).
+  const duplicateGroups = deviceMatch.findDuplicateGroups(existingDevices).map((g) => {
+    const keeper = deviceMatch.pickKeeper(g.rows);
+    return {
+      reason: g.reason,
+      keepId: keeper.id,
+      rows: g.rows.map((r) => ({ id: r.id, name: r.name, ip_adresse: r.ip_adresse, mac_adresse: r.mac_adresse, geraetetyp: r.geraetetyp, os: r.os })),
+    };
+  });
+
+  res.json({
+    scriptVersion: windowsData ? windowsData.scriptVersion : null,
+    server: windowsData ? windowsData.server : null,
+    serverExisting,
+    network: windowsData ? windowsData.network : null,
+    users,
+    devices,
+    duplicateGroups,
+    locations: locationsRes.rows,
+    locationId,
+  });
+});
+
+// Ein vorhandenes Gerät aus dem Import ergänzen/korrigieren, statt es zu überspringen (das war der
+// bisherige Zustand: eine falsch dokumentierte IP blieb für immer falsch).
+//
+// Der Abgleich wird hier NEU gerechnet, nicht aus der Vorschau übernommen: zwischen Vorschau und
+// Speichern kann sich die Zeile geändert haben — im selben Commit sogar garantiert, wenn vorher
+// Doppel-Einträge zusammengeführt wurden (der erste Test hat genau das produziert: die
+// zusammengeführte Bemerkung "Altlast aus 2019" wurde von einem "Ergänzen" überschrieben, das sich
+// auf den leeren Vorher-Zustand bezog). Der Client schickt deshalb nur noch das Kandidaten-Gerät und
+// die Entscheidungen zu den Konflikten; was daraus ein Füllen, ein Anhängen oder ein Überschreiben
+// wird, entscheidet der Server am aktuellen Datenstand.
+//
+// Dadurch ist die Feld-Erlaubnisliste auch strukturell dicht: geschrieben wird ausschließlich, was
+// diffFields liefert (siehe device-match.js) — Passwort, Benutzername, Standort-Zuordnung und Tags
+// kann ein Import so gar nicht erreichen, egal was im Request steht.
+async function applyImportUpdate(req, customerId, customerName, actor, id, candidate, rawChoices, sourcesLabel) {
+  const { rows } = await pool.query(`SELECT * FROM general_devices WHERE id = $1 AND customer_id = $2`, [id, customerId]);
+  if (rows.length === 0) return null;
+  const existing = rows[0];
+  const choices = rawChoices && typeof rawChoices === "object" ? rawChoices : {};
+  const diff = deviceMatch.diffFields(candidate && typeof candidate === "object" ? candidate : {}, existing);
+  const updates = {};
+  const changes = [];
+  for (const f of diff.fills) {
+    updates[f.field] = f.value;
+    changes.push(`${f.field}: — → ${f.value}`);
+  }
+  for (const a of diff.appends) {
+    updates[a.field] = a.result;
+    changes.push(`${a.field}: ergänzt um ${a.value}`);
+  }
+  for (const c of diff.conflicts) {
+    // Voreinstellung ist die des Review-Fensters (Maschinenfelder: neuer Wert) — eine abweichende
+    // Entscheidung des Nutzers kommt als explizites "old"/"new" mit.
+    const choice = choices[c.field] || (c.defaultNew ? "new" : "old");
+    if (choice !== "new") continue;
+    updates[c.field] = c.newValue;
+    changes.push(`${c.field}: ${c.oldValue} → ${c.newValue}`);
+  }
+  const names = Object.keys(updates);
+  if (names.length === 0) return { ...existing, unchanged: true };
+  const updated = await pool.query(
+    `UPDATE general_devices SET ${names.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${names.length + 1} RETURNING *`,
+    [...names.map((f) => updates[f]), id]
+  );
+  await logAudit(pool, {
+    customerId,
+    customerName,
+    entityType: "general_device",
+    entityName: updated.rows[0].name || "Gerät",
+    action: "updated",
+    detail: `Import-Abgleich (${sourcesLabel}): ${changes.join(", ")}`,
+    actor,
+  });
+  return updated.rows[0];
+}
+
+app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const actor = currentUser(req);
+  const body = req.body || {};
+  let locationId = null;
+  if (body.networkOverview && body.networkOverview.include) {
+    locationId = await pickImportLocation(req, res, req.params.id);
+    if (!locationId) return; // 409 with the location list already sent
+  }
+  const rtDevices = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === "general-devices");
+  const rtUsers = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === "users");
+  // See the Netzwerk-Scan commit route for the rule: picked Standort, else the only one, else null.
+  const deviceLocationId = locationId || (await resolveLocationId(req.params.id, body.location_id));
+
+  let serverDeviceId = "";
+  let serverItem = null;
+  const s = body.server || {};
+  if (s.include) {
+    if (s.existingId) {
+      const { rows } = await pool.query(`SELECT * FROM general_devices WHERE id = $1 AND customer_id = $2`, [
+        s.existingId,
+        req.params.id,
+      ]);
+      if (rows.length > 0) {
+        serverItem = { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, fieldAad("general_devices", "passwort", req.params.id)) };
+        serverDeviceId = String(rows[0].id);
+      }
+    } else {
+      serverItem = await insertRecordRow(
+        req,
+        rtDevices,
+        req.params.id,
+        customerName,
+        {
+          ip_adresse: s.ip_adresse,
+          name: s.name,
+          geraetetyp: s.geraetetyp || "Server",
+          standort: "",
+          username: "",
+          passwort: "",
+          os: s.os,
+          mac_adresse: "",
+          bemerkungen: s.bemerkungen,
+          linked_device_id: "",
+          location_id: deviceLocationId,
+        },
+        actor,
+        "Import via kombinierten Geräte-Import"
+      );
+      serverDeviceId = String(serverItem.id);
+    }
+  }
+
+  // Deliberately NOT linked to the server here (unlike the standalone Windows-Server-Import,
+  // where every AD user links straight to the domain controller since there's no better target
+  // available). Here a network-scan/RMM device list is typically also present, and a user's own
+  // workstation (matched below via the RMM's "Letzte Anmeldung") is a far more useful link than
+  // "everyone points at the DC" — so users start unlinked and only fall back to the server
+  // afterwards if no per-device match was found for them.
+  const usersIn = Array.isArray(body.users) ? body.users : [];
+  const createdUsers = [];
+  for (const u of usersIn) {
+    if (!u.include) continue;
+    const item = await insertRecordRow(
+      req,
+      rtUsers,
+      req.params.id,
+      customerName,
+      {
+        // Deliberately not defaulted to the server name (unlike Windows-Server-Import's own
+        // commit route above) -- a non-blank geraet here would make insertRecordRow's own
+        // autoLinkGeneralDevice auto-link straight to the server before the device loop below
+        // ever gets a chance to link the user to their actual workstation instead.
+        benutzer: u.benutzer,
+        passwort: u.passwort || "",
+        email: u.email,
+        geraet: u.geraet || "",
+        sonstiges: u.sonstiges,
+        linked_general_device_id: "",
+      },
+      actor,
+      "Import via kombinierten Geräte-Import"
+    );
+    createdUsers.push(item);
+  }
+
+  if (locationId) {
+    await upsertNetworkOverviewPartial(locationId, req.params.id, customerName, actor, body.networkOverview, "Import via kombinierten Geräte-Import");
+  }
+
+  // Username -> {id, hasLink} lookup for the RMM last-logon auto-link below, re-read fresh so it
+  // includes both pre-existing users and the ones just created above in this same commit.
+  const allUsersRes = await pool.query(`SELECT id, benutzer, linked_general_device_id FROM it_users WHERE customer_id = $1`, [
+    req.params.id,
+  ]);
+  const usernameMap = new Map();
+  for (const u of allUsersRes.rows) {
+    usernameMap.set(normName(u.benutzer), { id: u.id, hasLink: !!String(u.linked_general_device_id || "").trim() });
+  }
+  // So the response (and the on-screen/print import summary built from it) reflects the links set
+  // below rather than each user's stale just-inserted state.
+  const createdUserById = new Map(createdUsers.map((u) => [u.id, u]));
+
+  // Doppel-Einträge zuerst zusammenführen, dann importieren: sonst gleicht der Import gegen einen
+  // Bestand ab, in dem dasselbe Gerät zweimal steht, und verteilt seine Korrekturen auf beide.
+  const mergeResults = [];
+  for (const m of Array.isArray(body.merges) ? body.merges : []) {
+    const keepId = parseInt(m.keepId, 10);
+    const dropIds = (Array.isArray(m.dropIds) ? m.dropIds : [])
+      .map((v) => parseInt(v, 10))
+      .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
+    if (!Number.isInteger(keepId) || dropIds.length === 0) continue;
+    const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+    if (result) mergeResults.push(result);
+  }
+
+  const devicesIn = Array.isArray(body.devices) ? body.devices : [];
+  const createdDevices = [];
+  const updatedDevices = [];
+  // name (lowercased) -> id of every device this commit touched, so the Hyper-V VMs can be linked
+  // to their host afterwards regardless of whether they were created now or already existed.
+  const touchedByName = new Map();
+  let autoLinkedCount = 0;
+  for (const d of devicesIn) {
+    if (!d.include) continue;
+    const sourcesLabel = Array.isArray(d.sources) ? d.sources.join("+") : "?";
+    if (d.mode === "update" && d.matchId) {
+      const updated = await applyImportUpdate(
+        req,
+        req.params.id,
+        customerName,
+        actor,
+        parseInt(d.matchId, 10),
+        d.candidate,
+        d.choices,
+        sourcesLabel
+      );
+      // Target gone (merged away or deleted between preview and commit) — skipped on purpose rather
+      // than created, which would reintroduce exactly the duplicate this whole flow exists to avoid.
+      if (!updated) continue;
+      if (!updated.unchanged) updatedDevices.push(updated);
+      touchedByName.set(String(updated.name || "").toLowerCase(), updated.id);
+      continue;
+    }
+    const item = await insertRecordRow(
+      req,
+      rtDevices,
+      req.params.id,
+      customerName,
+      {
+        ip_adresse: d.ip_adresse,
+        name: d.name,
+        geraetetyp: d.geraetetyp,
+        standort: d.standort,
+        username: "",
+        passwort: "",
+        os: d.os,
+        mac_adresse: d.mac_adresse,
+        bemerkungen: d.bemerkungen,
+        linked_device_id: "",
+        // Der vom RMM-Standort abgeleitete Vorschlag gewinnt vor dem pauschalen Import-Standort —
+        // insertRecordRow prüft ohnehin, dass die Location zu diesem Kunden gehört.
+        location_id: d.location_id || deviceLocationId,
+      },
+      actor,
+      `Import via kombinierten Geräte-Import (${sourcesLabel})`
+    );
+    createdDevices.push(item);
+    touchedByName.set(String(item.name || "").toLowerCase(), item.id);
+    if (d.lastLogonUser) {
+      const match = usernameMap.get(normName(d.lastLogonUser));
+      if (match && !match.hasLink) {
+        await pool.query(`UPDATE it_users SET linked_general_device_id = $1, geraet = $3 WHERE id = $2`, [
+          String(item.id),
+          match.id,
+          item.name,
+        ]);
+        match.hasLink = true;
+        autoLinkedCount++;
+        const cu = createdUserById.get(match.id);
+        if (cu) {
+          cu.linked_general_device_id = String(item.id);
+          cu.geraet = item.name;
+        }
+      }
+    }
+  }
+
+  // Fallback: any created user still unlinked after the per-device pass above (no RMM last-logon
+  // match — e.g. a shared/group account, or no RMM export was even uploaded) gets connected to
+  // the server instead, same as the standalone Windows-Server-Import always does — better than
+  // being left orphaned, just no longer the first choice now that a specific PC link is possible.
+  if (serverDeviceId) {
+    for (const cu of createdUsers) {
+      const entry = usernameMap.get(normName(cu.benutzer));
+      if (entry && !entry.hasLink) {
+        await pool.query(
+          `UPDATE it_users SET linked_general_device_id = $1, geraet = CASE WHEN geraet = '' THEN $3 ELSE geraet END WHERE id = $2`,
+          [serverDeviceId, entry.id, serverItem ? serverItem.name : ""]
+        );
+        entry.hasLink = true;
+        cu.linked_general_device_id = serverDeviceId;
+        if (!cu.geraet && serverItem) cu.geraet = serverItem.name;
+      }
+    }
+  }
+
+  // Hyper-V-VMs mit ihrem Host verknüpfen (device_relations, Label "hostet") — der Grund, warum VMs
+  // überhaupt als eigene Geräte importiert werden statt als Zeile in den Bemerkungen des Hosts.
+  // Braucht beide Seiten als echte Zeilen, läuft deshalb erst hier, nachdem alles angelegt wurde.
+  let vmLinks = 0;
+  if (serverDeviceId) {
+    for (const d of devicesIn) {
+      if (!d.include || !d.isVm) continue;
+      const vmId = touchedByName.get(String(d.name || "").toLowerCase());
+      if (!vmId || String(vmId) === String(serverDeviceId)) continue;
+      const ins = await pool.query(
+        `INSERT INTO device_relations (general_device_id, related_device_id, label, created_by) VALUES ($1, $2, 'hostet', $3)
+         ON CONFLICT (general_device_id, related_device_id, label) DO NOTHING RETURNING id`,
+        [parseInt(serverDeviceId, 10), vmId, actor]
+      );
+      if (ins.rows.length > 0) vmLinks++;
+    }
+  }
+
+  res.status(201).json({
+    server: serverItem,
+    users: createdUsers,
+    devices: createdDevices,
+    updatedDevices,
+    merges: mergeResults,
+    vmLinks,
+    autoLinkedCount,
+  });
+});
+
+registerRecordType(app, {
+  table: "it_users",
+  urlSegment: "users",
+  fields: ["benutzer", "passwort", "email", "geraet", "sonstiges", "linked_general_device_id"],
+  encryptedField: "passwort",
+  entityType: "user",
+  entityLabel: "Benutzer",
+  nameField: "benutzer",
+  secret: true,
+});
+
+// Retroactive bulk version of autoLinkGeneralDevice — a "Geräte automatisch verknüpfen" button on
+// the Benutzer-Tab runs this once over every already-existing, still-unlinked user (e.g. the 34
+// users a Windows-Server-Import's Excel/Re-Scan sibling created before this feature existed, or
+// any manually-typed "Gerät" text that happens to now match a device documented afterwards).
+// Same exact/unambiguous-substring matching rule, never overrides an existing link.
+app.post("/api/customers/:id/users/auto-link-devices", async (req, res) => {
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const devicesRes = await pool.query(`SELECT id, name FROM general_devices WHERE customer_id = $1`, [req.params.id]);
+  const devices = devicesRes.rows;
+  const usersRes = await pool.query(
+    `SELECT id, geraet FROM it_users WHERE customer_id = $1 AND (linked_general_device_id IS NULL OR linked_general_device_id = '') AND geraet <> ''`,
+    [req.params.id]
+  );
+  let linked = 0;
+  for (const u of usersRes.rows) {
+    const target = normName(u.geraet);
+    if (!target) continue;
+    let match = devices.find((d) => normName(d.name) === target);
+    if (!match) {
+      const candidates = devices.filter((d) => {
+        const dn = normName(d.name);
+        return dn && (target.includes(dn) || dn.includes(target));
+      });
+      if (candidates.length === 1) match = candidates[0];
+    }
+    if (!match) continue;
+    await pool.query(`UPDATE it_users SET linked_general_device_id = $1 WHERE id = $2`, [String(match.id), u.id]);
+    linked++;
+  }
+  if (linked > 0) {
+    await logAudit(pool, {
+      customerId: req.params.id,
+      customerName,
+      entityType: "user",
+      entityName: customerName,
+      action: "updated",
+      detail: `Automatische Geräte-Verknüpfung: ${linked} Benutzer verknüpft`,
+      actor: currentUser(req),
+    });
+  }
+  res.json({ linked, checked: usersRes.rows.length });
+});
+
+registerRecordType(app, {
+  table: "providers",
+  urlSegment: "providers",
+  fields: ["anbieter", "benutzername", "passwort", "kundennummer", "link", "sonstiges"],
+  encryptedField: "passwort",
+  entityType: "provider",
+  entityLabel: "Provider",
+  nameField: "anbieter",
+  secret: true,
+  urlField: "link",
+});
+
+registerRecordType(app, {
+  table: "access_credentials",
+  urlSegment: "access-credentials",
+  fields: ["anwendung", "portal", "benutzer", "passwort", "bemerkung"],
+  encryptedField: "passwort",
+  entityType: "access_credential",
+  entityLabel: "Zugangsdaten",
+  nameField: "anwendung",
+  secret: true,
+});
+
+registerRecordType(app, {
+  table: "licenses",
+  urlSegment: "licenses",
+  fields: ["produkt", "lizenz", "ablaufdatum", "sonstiges", "installiert_auf", "bemerkung_user_passwort"],
+  encryptedField: "bemerkung_user_passwort",
+  entityType: "license",
+  entityLabel: "Lizenz",
+  nameField: "produkt",
+  secret: true,
+  taggable: "license",
+});
+
+// --- Bulk-Import aus alten Excel-Vorlagen ---
+// Scope decision: only the 5 flat record-list types (general_devices/users/providers/
+// access_credentials/licenses), NOT network_overview — that's a single per-customer form, already
+// fast to fill by hand, so a bulk importer adds no real value there. The admin explicitly picks
+// which record type + which uploaded file map together (no auto-detection of "which sheet is
+// which") — see bulk-import.js's header comment for why, and expect FIELD_ALIASES there to need
+// real-world tweaking the first time this runs against an actual filled template, the same way
+// import-scan.js needed adjustment after its first real Advanced IP Scanner export.
+app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single("file"), async (req, res) => {
+  const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === req.params.urlSegment);
+  if (!rt) return res.status(404).json({ error: "Unbekannter Datentyp" });
+  if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
+  try {
+    // Unlike the global-search endpoint, the encrypted field IS included here — we're populating
+    // it (e.g. a password column), not searching ciphertext. It gets encrypted at commit time by
+    // insertRecordRow, same as a manually-typed entry; the preview just shows it in the clear
+    // while the admin still has a chance to review/correct it before that happens.
+    const result = await parseBulkImport(req.file.buffer, rt.fields);
+    res.json(result);
+  } catch (err) {
+    // Never log req.file.buffer or any parsed row/cell content here — only the error itself, which
+    // bulk-import.js's own validation errors (err.userFacing) already keep free of file content by
+    // construction (numbers and fixed strings only).
+    console.error("bulk-import preview error", err.userFacing ? err.message : err);
+    // bulk-import.js tags its own safe, self-authored validation messages (limit checks — never a
+    // library-internal detail or file content) with err.userFacing; anything else is a genuine
+    // ExcelJS-internal parse error, which stays generic since its message could leak library details.
+    const msg = err.userFacing ? err.message : "Excel-Datei konnte nicht gelesen werden. Ist es eine gültige .xlsx-Datei?";
+    res.status(400).json({ error: msg });
+  }
+});
+
+app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) => {
+  const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === req.params.urlSegment);
+  if (!rt) return res.status(404).json({ error: "Unbekannter Datentyp" });
+  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+  if (rows.length === 0) return res.status(400).json({ error: "Keine Zeilen zum Importieren" });
+  const customerName = await customerNameOf(req.params.id);
+  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const actor = currentUser(req);
+  const items = [];
+  for (const row of rows) {
+    items.push(await insertRecordRow(req, rt, req.params.id, customerName, row, actor, "Import via Excel-Vorlage"));
+  }
+  res.status(201).json({ items });
+});
+
+// Global, cross-customer view — everything expiring within `days` (default 60, generous enough to
+// give a technician real lead time) OR already expired, oldest/most-urgent first. Deliberately
+// view-only: no email/Slack alerting infra exists yet (see the security audit's D4 note), this is
+// a dashboard you check, same posture as lookup's SSL-Watchlist.
+app.get("/api/licenses/expiring", async (req, res) => {
+  const days = Math.min(Math.max(parseInt(req.query.days, 10) || 60, 1), 365);
+  // ablaufdatum is free-text (it rides the same generic string CRUD path as every other field —
+  // see registerRecordType's header comment), so a stray non-date value must be excluded here
+  // rather than cast: an unfiltered ::date cast previously meant one bad row anywhere would 500
+  // this cross-customer view for every customer, not just the one with the bad entry.
+  const { rows } = await pool.query(
+    `SELECT l.id, l.produkt, l.lizenz, l.ablaufdatum, l.installiert_auf, c.id AS customer_id, c.name AS customer_name
+     FROM licenses l JOIN customers c ON c.id = l.customer_id
+     WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$' AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
+     ORDER BY l.ablaufdatum ASC`,
+    [days]
+  );
+  res.json({ items: rows });
+});
+
+// --- Globale Suche (über alle Kunden) ---
+// Searches every record type's own non-encrypted columns (never the encrypted one — it's
+// ciphertext, searching it would be meaningless and would also mean decrypting every row just to
+// filter, which this deliberately avoids) plus rack devices and customers themselves. Column
+// names come only from RECORD_TYPE_REGISTRY (our own hardcoded config, populated at startup by
+// registerRecordType — never request input) before ever reaching SQL text; the search term itself
+// is always a parameterized placeholder.
+app.get("/api/search", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  if (q.length < 2) return res.json({ results: [] });
+  const like = `%${q}%`;
+  const results = [];
+
+  const customerRows = await pool.query(
+    `SELECT id, name FROM customers WHERE name ILIKE $1 OR notes ILIKE $1 LIMIT 10`,
+    [like]
+  );
+  customerRows.rows.forEach((c) =>
+    results.push({ type: "Kunde", label: c.name, customerId: c.id, customerName: c.name, link: `/kunden/${c.id}` })
+  );
+
+  const deviceRows = await pool.query(
+    `SELECT d.id, d.name, r.id AS rack_id, r.customer_id, c.name AS customer_name
+     FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+     WHERE d.name ILIKE $1 LIMIT 10`,
+    [like]
+  );
+  deviceRows.rows.forEach((d) =>
+    results.push({
+      type: "Rack-Gerät",
+      label: d.name,
+      customerId: d.customer_id,
+      customerName: d.customer_name,
+      link: `/schrank/${d.rack_id}`,
+    })
+  );
+
+  for (const rt of RECORD_TYPE_REGISTRY) {
+    // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against
+    // one is a Postgres type error that would take the whole search down — they carry no
+    // searchable text anyway (the Standort's *name* is found via the Kunde/Standort itself).
+    const searchableFields = rt.fields.filter((f) => f !== rt.encryptedField && !rt.intFields.includes(f));
+    if (searchableFields.length === 0) continue;
+    // Every field must stay qualified with "t." here — several of these tables have their own
+    // "name"-ish column that collides with customers.name once joined (crashed the whole process
+    // the first time this shipped: an unqualified "name ILIKE $1" against general_devices was
+    // ambiguous against customers.name, and Express 4 doesn't catch a rejected async handler, so
+    // the uncaught error took the entire service down, not just this one request).
+    const whereClause = searchableFields.map((f) => `t.${f} ILIKE $1`).join(" OR ");
+    const { rows } = await pool.query(
+      `SELECT t.id, t.customer_id, t.${rt.nameField} AS name, c.name AS customer_name
+       FROM ${rt.table} t JOIN customers c ON c.id = t.customer_id
+       WHERE ${whereClause} LIMIT 10`,
+      [like]
+    );
+    rows.forEach((r) =>
+      results.push({
+        type: rt.entityLabel,
+        label: r.name,
+        customerId: r.customer_id,
+        customerName: r.customer_name,
+        // Opens straight into the matching tab instead of always defaulting to Netzwerk-Übersicht,
+        // so a "Zugangsdaten"-Treffer doesn't leave the user hunting for it themselves.
+        // IT-Dokumentation lives at /kunden/:id/it-doku again (2026-09-15) — the bare /kunden/:id
+        // is the Kunden-Dashboard, which is not where a specific record hit belongs.
+        link: `/kunden/${r.customer_id}/it-doku?tab=${rt.urlSegment}`,
+      })
+    );
+  }
+
+  res.json({ results: results.slice(0, 60) });
+});
+
+// --- Audit log ---
+
+const AUDIT_LOG_PAGE_SIZE = 100;
+
+app.get("/api/audit-log", async (req, res) => {
+  const customerId = req.query.customer_id ? parseInt(req.query.customer_id, 10) : null;
+  const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  const { rows } = await pool.query(
+    customerId
+      ? `SELECT * FROM audit_log WHERE customer_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
+      : `SELECT * FROM audit_log ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
+    customerId ? [customerId, AUDIT_LOG_PAGE_SIZE, offset] : [AUDIT_LOG_PAGE_SIZE, offset]
+  );
+  res.json({ entries: rows, hasMore: rows.length === AUDIT_LOG_PAGE_SIZE });
+});
+
+// --- Ops assistant ---
+// The assistant only ever proposes a structured action; it never executes anything itself. The
+// widget (shared/assistant-widget.js) calls the real REST endpoint on confirm, from the user's own
+// already-authenticated browser — identical to a manual UI action, so it inherits every existing
+// validation/audit/permission path with no separate privileged code path of its own. The one thing
+// this endpoint controls (and the model never does) is which real endpoint a given action maps to.
+const ASSISTANT_ACTIONS = {
+  create_connection: { method: "POST", path: () => "/api/connections" },
+  delete_connection: { method: "DELETE", path: (p) => `/api/connections/${p.connection_id}` },
+  rename_device: { method: "PATCH", path: (p) => `/api/devices/${p.device_id}` },
+  add_device: { method: "POST", path: (p) => `/api/racks/${p.rack_id}/devices` },
+};
+
+// --- Strict server-side validation of the model's `params` output ---
+// The model's JSON response is untrusted input, no different from a request body from an anonymous
+// client — the system prompt asking for "Zahl"/"string" is a hint to the model, not a guarantee.
+// This matters here specifically because delete_connection/rename_device/add_device interpolate a
+// param straight into a URL *path* above (e.g. `/api/connections/${p.connection_id}`): an
+// unvalidated value like "5/../../customers" would let the model redirect the browser's later
+// confirm-click fetch() to a completely different endpoint than the one described to the user (URL
+// path resolution normalizes ".." segments). Each validator below returns a fresh object containing
+// ONLY the fields it explicitly checked — any other field the model added is silently dropped, never
+// forwarded — or `null` if the params don't fit, which /api/assistant/interpret below treats as
+// "not understood" rather than building a proposal from bad data. This is defense-in-depth: the real
+// REST endpoints the widget calls on confirm (POST /api/connections, PATCH /api/devices/:id, etc.)
+// already validate their own bodies independently and remain the actual authority — this layer only
+// stops a bad value from ever reaching the path-building step or the confirmation dialog's text.
+function strictInt(v) {
+  if (Number.isInteger(v)) return v;
+  if (typeof v === "string" && /^-?\d+$/.test(v)) return Number(v);
+  return null; // deliberately no parseInt()/Number() fallback — "5abc" or "5.5" must not silently become 5
+}
+function posInt(v, max) {
+  const n = strictInt(v);
+  if (n === null || n <= 0) return null;
+  if (max !== undefined && n > max) return null;
+  return n;
+}
+function nonNegInt(v, max, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = strictInt(v);
+  if (n === null || n < 0) return null;
+  if (max !== undefined && n > max) return null;
+  return n;
+}
+function reqString(v, maxLen) {
+  if (typeof v !== "string") return null;
+  const s = v.trim();
+  if (!s || s.length > maxLen) return null;
+  return s;
+}
+function optString(v, maxLen, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  return typeof v === "string" && v.length <= maxLen ? v : null;
+}
+function optBool(v, fallback) {
+  if (v === undefined || v === null) return fallback;
+  return v === true || v === false ? v : null;
+}
+
+const ASSISTANT_PARAM_VALIDATORS = {
+  create_connection(p) {
+    const port_a_id = posInt(p.port_a_id);
+    const port_b_id = posInt(p.port_b_id);
+    const vlan = nonNegInt(p.vlan, 4094, "");
+    const speed = optString(p.speed, 20, "");
+    const cable_type = optString(p.cable_type, 40, "");
+    const note = optString(p.note, 500, "");
+    const trunk = optBool(p.trunk, false);
+    const tagged_vlans = optString(p.tagged_vlans, 200, "");
+    if ([port_a_id, port_b_id, vlan, speed, cable_type, note, trunk, tagged_vlans].some((v) => v === null)) return null;
+    return { port_a_id, port_b_id, vlan, speed, cable_type, note, trunk, tagged_vlans };
+  },
+  delete_connection(p) {
+    const connection_id = posInt(p.connection_id);
+    return connection_id === null ? null : { connection_id };
+  },
+  rename_device(p) {
+    const device_id = posInt(p.device_id);
+    const name = reqString(p.name, 200);
+    return device_id === null || name === null ? null : { device_id, name };
+  },
+  add_device(p) {
+    const rack_id = posInt(p.rack_id);
+    const name = reqString(p.name, 200);
+    const type = typeof p.type === "string" && DEVICE_TYPES.includes(p.type) ? p.type : null;
+    const height_u = posInt(p.height_u, 60); // no real rack exceeds ~60 HE
+    const position_u = posInt(p.position_u, 200);
+    const port_count = nonNegInt(p.port_count, 512, 0);
+    const sfp_port_count = nonNegInt(p.sfp_port_count, 64, 0);
+    const poe = optBool(p.poe, false);
+    if ([rack_id, name, type, height_u, position_u, port_count, sfp_port_count, poe].some((v) => v === null)) return null;
+    return { rack_id, name, type, height_u, position_u, port_count, sfp_port_count, poe };
+  },
+};
+
+// Server-to-server call over the internal Docker network (doku and know share the `internal`
+// network) — never a browser cross-origin request, so this needs no CORS/cookie handling at all.
+// Read-only fallback: reuses know's own existing KB-assistant endpoint rather than reimplementing
+// retrieval+answering here.
+async function searchKnow(question) {
+  const res = await fetch("http://know:3000/api/assistant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, history: [] }),
+  });
+  if (!res.ok) throw new Error(`know request failed (${res.status})`);
+  return res.json();
+}
+
+// `scopeCustomerId`, when given, limits the rack/device/port/connection detail to that one
+// customer — the assistant previously always received every customer's full topology regardless of
+// which page the question was actually asked from. The customer name list itself stays unscoped
+// (cheap, low-sensitivity — just company names, needed either way so the assistant can recognize a
+// request about a *different* customer and decline it rather than silently act on stale/no data).
+// Falls back to the full topology when no scope is given (e.g. asked from the customer-list page,
+// where the request might reasonably be about any customer).
+async function buildAssistantContext(scopeCustomerId) {
+  const scoped = Number.isInteger(scopeCustomerId) && scopeCustomerId > 0;
+  const [customers, racks, devices, ports, connections] = await Promise.all([
+    pool.query(`SELECT id, name FROM customers ORDER BY name`),
+    scoped
+      ? pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, [scopeCustomerId])
+      : pool.query(`SELECT id, customer_id, name, height_u FROM racks ORDER BY customer_id, name`),
+    scoped
+      ? pool.query(
+          `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u
+           FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u`,
+          [scopeCustomerId]
+        )
+      : pool.query(`SELECT id, rack_id, name, type, position_u, height_u FROM devices ORDER BY rack_id, position_u`),
+    scoped
+      ? pool.query(
+          `SELECT p.id, p.device_id, p.port_number, p.kind
+           FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+           WHERE r.customer_id = $1 ORDER BY p.device_id, p.kind, p.port_number`,
+          [scopeCustomerId]
+        )
+      : pool.query(`SELECT id, device_id, port_number, kind FROM ports ORDER BY device_id, kind, port_number`),
+    scoped
+      ? pool.query(
+          `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan
+           FROM connections c
+           JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
+           WHERE ra.customer_id = $1`,
+          [scopeCustomerId]
+        )
+      : pool.query(`SELECT id, port_a_id, port_b_id, vlan FROM connections`),
+  ]);
+  const connectedPortIds = new Set();
+  connections.rows.forEach((c) => {
+    connectedPortIds.add(c.port_a_id);
+    connectedPortIds.add(c.port_b_id);
+  });
+
+  // Computed here (deterministic server code), not left for the model to work out from raw
+  // positions — free-slot arithmetic is exactly the kind of thing an LLM gets subtly wrong.
+  function freeSlots(rackDevices, rackHeight) {
+    const occupied = new Array(rackHeight + 1).fill(false);
+    for (const d of rackDevices) {
+      for (let u = d.position_u; u < d.position_u + d.height_u; u++) occupied[u] = true;
+    }
+    const ranges = [];
+    let start = null;
+    for (let u = 1; u <= rackHeight; u++) {
+      if (!occupied[u] && start === null) start = u;
+      if ((occupied[u] || u === rackHeight) && start !== null) {
+        const end = occupied[u] ? u - 1 : u;
+        ranges.push(end > start ? `HE ${start}-${end}` : `HE ${start}`);
+        start = null;
+      }
+    }
+    return ranges;
+  }
+
+  let text = "";
+  for (const c of customers.rows) {
+    text += `Kunde "${c.name}" (customer_id=${c.id}):\n`;
+    for (const r of racks.rows.filter((r) => r.customer_id === c.id)) {
+      const rackDevices = devices.rows.filter((d) => d.rack_id === r.id);
+      const free = freeSlots(rackDevices, r.height_u);
+      text += `  Schrank "${r.name}" (rack_id=${r.id}, ${r.height_u} HE, freie Positionen: ${
+        free.length > 0 ? free.join(", ") : "keine"
+      }):\n`;
+      for (const d of rackDevices) {
+        text += `    Gerät "${d.name}" (device_id=${d.id}, Typ ${d.type}, HE ${d.position_u}-${d.position_u + d.height_u - 1}):\n`;
+        for (const p of ports.rows.filter((p) => p.device_id === d.id)) {
+          text += `      Port ${p.port_number} (port_id=${p.id}, ${p.kind}, ${connectedPortIds.has(p.id) ? "belegt" : "frei"})\n`;
+        }
+      }
+    }
+  }
+  if (connections.rows.length > 0) {
+    text += "\nBestehende Verbindungen:\n";
+    for (const c of connections.rows) {
+      text += `  connection_id=${c.id}: port_a_id=${c.port_a_id} <-> port_b_id=${c.port_b_id}${c.vlan ? ", VLAN " + c.vlan : ""}\n`;
+    }
+  }
+  return text;
+}
+
+// --- Rate limiting, /api/assistant/interpret only ---
+// This is the one route in this file that makes a real, billed Anthropic API call per request —
+// every other endpoint here is a plain DB-backed CRUD operation with no external cost or rate limit
+// of its own, so this limiter is deliberately scoped to just this route rather than applied
+// globally. Single-container deployment (see docker-compose.yml — one `doku` replica), so a simple
+// in-process fixed-window counter is sufficient; no Redis/shared store needed.
+const ASSISTANT_RATE_LIMIT = 15; // requests
+const ASSISTANT_RATE_WINDOW_MS = 60 * 1000; // per rolling window, reset per key
+const assistantRateState = new Map(); // key -> { count, windowStart }
+
+function assistantRateKey(req) {
+  const email = headerUtf8(req, "X-Authentik-Email");
+  if (email) return "user:" + email;
+  // Only reached if Authentik's own header is ever missing on an authenticated request (shouldn't
+  // happen in normal operation, since Caddy's forward_auth sets it before this app ever sees the
+  // request) — falls back to the client IP (trustworthy: app.set("trust proxy", true) above, and
+  // Caddy is the only thing that can reach this container).
+  return "ip:" + (req.ip || "unknown");
+}
+
+// Plain fixed-window counter, not a sliding log — doesn't need to retain individual request
+// timestamps (bounded memory per key), at the cost of allowing a short burst right at a window
+// boundary. That trade-off is fine for "stop runaway/accidental cost", which is what this is for.
+function assistantRateLimited(req) {
+  const key = assistantRateKey(req);
+  const now = Date.now();
+  const entry = assistantRateState.get(key);
+  if (!entry || now - entry.windowStart >= ASSISTANT_RATE_WINDOW_MS) {
+    assistantRateState.set(key, { count: 1, windowStart: now });
+    return false;
+  }
+  entry.count++;
+  return entry.count > ASSISTANT_RATE_LIMIT;
+}
+
+// Without this, assistantRateState would grow by one entry per distinct user/IP forever and never
+// shrink (a real memory leak over the container's lifetime, however slow) — sweep anything whose
+// window has long since expired. .unref() so this timer alone never keeps the process alive.
+setInterval(() => {
+  const cutoff = Date.now() - ASSISTANT_RATE_WINDOW_MS * 2;
+  for (const [key, entry] of assistantRateState) {
+    if (entry.windowStart < cutoff) assistantRateState.delete(key);
+  }
+}, ASSISTANT_RATE_WINDOW_MS).unref();
+
+app.post("/api/assistant/interpret", async (req, res) => {
+  const message = (req.body.message || "").trim();
+  if (!message) return res.status(400).json({ error: "Nachricht fehlt" });
+  if (assistantRateLimited(req)) {
+    return res.status(429).json({ error: "Zu viele Anfragen an den Assistenten. Bitte kurz warten und erneut versuchen." });
+  }
+
+  try {
+    // The host page (doku's own app.js) sends which customer/rack the user is currently looking
+    // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
+    // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" rather than
+    // being usable to probe anything.
+    const rawCustomerId = req.body.pageContext && req.body.pageContext.customerId;
+    const scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
+    const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
+    const history = (req.body.history || [])
+      .slice(-6)
+      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 800,
+      system:
+        "Du bist ein Aktions-Assistent für \"doku\", eine interne App zur Dokumentation von Kunden-Serverschränken " +
+        "(Patchfelder, Switches, Verbindungen, VLANs). Du FÜHRST NIE selbst etwas aus — du übersetzt eine Anfrage in " +
+        "GENAU EINEN konkreten Vorschlag, den ein Mensch danach noch bestätigen muss.\n\n" +
+        "Verfügbare Aktionen und ihre params:\n" +
+        "- create_connection: port_a_id, port_b_id (Pflicht, Zahlen), vlan (optional, Zahl), speed (optional, string), " +
+        "cable_type (optional, string), note (optional, string), trunk (optional, bool), tagged_vlans (optional, " +
+        "kommagetrennter string)\n" +
+        "- delete_connection: connection_id (Pflicht, Zahl)\n" +
+        "- rename_device: device_id (Pflicht, Zahl), name (Pflicht, string — der NEUE Name)\n" +
+        "- add_device: rack_id (Pflicht, Zahl), name (Pflicht, string), type (Pflicht, einer von: switch, patchpanel, " +
+        "firewall, router, server, ups, other), height_u (Pflicht, Zahl, HE-Höhe), position_u (Pflicht, Zahl, Position " +
+        "von oben gezählt — nenne der Nutzer keine, wähle aus den unten pro Schrank aufgeführten 'freien Positionen' " +
+        "einen Bereich, der mindestens height_u HE groß ist, und setze position_u auf dessen Anfang), " +
+        "port_count (optional, Zahl, Standard 0), " +
+        "sfp_port_count (optional, Zahl, Standard 0), poe (optional, bool)\n\n" +
+        "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
+        context +
+        "\nRegeln:\n" +
+        "- Antworte AUSSCHLIESSLICH mit validem JSON, kein Markdown drumherum.\n" +
+        "- Erfinde NIEMALS eine ID, die nicht oben im Kontext steht.\n" +
+        "- Ist ein belegter Port als Ziel für create_connection gemeint, oder ist ein Kunde/Schrank/Gerät nicht " +
+        "eindeutig auflösbar, oder passt die Anfrage zu keiner der obigen Aktionen: " +
+        '{"understood": false, "message": "<kurze, freundliche Erklärung oder Rückfrage auf Deutsch>"}\n' +
+        "- Kannst du eindeutig auflösen: " +
+        '{"understood": true, "action": "<einer der obigen Aktionsnamen>", ' +
+        '"description": "<eine für Menschen verständliche Zusammenfassung auf Deutsch, was passieren würde>", ' +
+        '"params": {...}}',
+      messages: [...history, { role: "user", content: message }],
+    });
+
+    const raw = msg.content[0].text.trim();
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+
+    if (parsed.understood && parsed.action && ASSISTANT_ACTIONS[parsed.action]) {
+      const endpoint = ASSISTANT_ACTIONS[parsed.action];
+      const validParams = ASSISTANT_PARAM_VALIDATORS[parsed.action](
+        parsed.params && typeof parsed.params === "object" ? parsed.params : {}
+      );
+      if (!validParams) {
+        return res.json({
+          understood: false,
+          message: "Der Assistent hat ungültige Parameter für diese Aktion vorgeschlagen. Bitte die Anfrage präziser formulieren.",
+        });
+      }
+      // From here on, params is the validator's own whitelist-constructed object — never the raw
+      // model output — so both the confirmation text sent to the client and the path built below
+      // are always derived from known-good, type-checked values.
+      parsed.params = validParams;
+      parsed.api = { method: endpoint.method, path: endpoint.path(validParams) };
+      return res.json(parsed);
+    }
+
+    // Not a doku action — before giving up, try know.emha.app's knowledge base as a read-only
+    // fallback (e.g. "wie setze ich einen SIP-Trunk bei einer 3CX auf" isn't a doku action at all,
+    // it's a KB question). Safe to do without confirmation since it's pure retrieval, nothing is
+    // ever written.
+    try {
+      const knowResult = await searchKnow(message);
+      if (knowResult && knowResult.found) {
+        return res.json({
+          understood: true,
+          source: "know",
+          description: knowResult.answer,
+          sources: knowResult.sources || [],
+        });
+      }
+    } catch (err) {
+      console.error("know fallback error", err);
+    }
+
+    parsed.understood = false;
+    parsed.message = parsed.message || "Diese Aktion kenne ich noch nicht.";
+    res.json(parsed);
+  } catch (err) {
+    console.error("assistant interpret error", err);
+    res.status(500).json({ understood: false, message: "Der Assistent konnte die Anfrage gerade nicht verarbeiten." });
+  }
+});
+
+// --- "Alles exportieren": IT-Dokumentation + je ein Schrank-PDF, gebündelt als ZIP ---
+// Real downloadable files a technician can file away or attach to an email — unlike the
+// window.print()-based "Drucken"/"Drucken / Exportieren" buttons elsewhere in this app, which only
+// ever open the browser's own print dialog and can't produce a file on their own. Built with
+// pdfkit (pure JS, no headless-browser dependency), same brand palette/header-band/footer
+// convention as know.emha.app's single-entry PDF export so a PDF from either app reads as the
+// same product. Landscape, not portrait: these are wide record tables (up to 6-10 columns), and a
+// first cut at portrait A4 made column headers wrap letter-by-letter ("BENUTZE\nR") — landscape
+// plus per-column weights (below) fixes that with room to spare.
+const PDF_ACCENT = "#1f4e79";
+const PDF_ACCENT_LIGHT = "#cfe0ee";
+const PDF_TEXT = "#171b20";
+const PDF_MUTED = "#5b6167";
+const PDF_BORDER = "#d3d6cf";
+const PDF_MARGIN = 40;
+
+// Alpine's font-dejavu package (installed in the Dockerfile) — an actual embedded Unicode TTF,
+// used everywhere below instead of pdfkit's built-in "Helvetica". The standard font only carries
+// WinAnsiEncoding with no ToUnicode CMap, so a German umlaut renders as a real glyph but extracts
+// as "�" via pdftotext or copy-paste in some viewers; an embedded TTF has neither problem.
+const PDF_FONT_DIR = "/usr/share/fonts/dejavu";
+function pdfNewDoc() {
+  const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: PDF_MARGIN, bufferPages: true });
+  doc.registerFont("Body", `${PDF_FONT_DIR}/DejaVuSans.ttf`);
+  doc.registerFont("Body-Bold", `${PDF_FONT_DIR}/DejaVuSans-Bold.ttf`);
+  return doc;
+}
+
+function pdfHeaderBand(doc, title, subtitle) {
+  const pageWidth = doc.page.width;
+  doc.rect(0, 0, pageWidth, 76).fill(PDF_ACCENT);
+  doc.fillColor("white").font("Body-Bold").fontSize(11).text("doku.emha.app", PDF_MARGIN, 22, { lineBreak: false });
+  doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(subtitle, PDF_MARGIN, 38, { lineBreak: false });
+  doc
+    .fillColor(PDF_TEXT)
+    .font("Body-Bold")
+    .fontSize(16)
+    .text(title, PDF_MARGIN, 100, { width: pageWidth - PDF_MARGIN * 2 });
+  doc.moveDown(0.5);
+  doc
+    .moveTo(PDF_MARGIN, doc.y)
+    .lineTo(pageWidth - PDF_MARGIN, doc.y)
+    .strokeColor(PDF_BORDER)
+    .lineWidth(1)
+    .stroke();
+  doc.moveDown(0.5);
+}
+
+// Added to every buffered page only once the final page count is known — see know.emha.app's own
+// copy of this pattern for why every call here needs an explicit x/y with lineBreak:false (a
+// footer sitting inside the bottom margin otherwise trips pdfkit's own "does this fit" check and
+// silently inserts blank pages).
+function pdfFooter(doc) {
+  const pageWidth = doc.page.width;
+  const range = doc.bufferedPageRange();
+  for (let i = range.start; i < range.start + range.count; i++) {
+    doc.switchToPage(i);
+    const footerY = doc.page.height - 34;
+    doc
+      .moveTo(PDF_MARGIN, footerY)
+      .lineTo(pageWidth - PDF_MARGIN, footerY)
+      .strokeColor(PDF_BORDER)
+      .lineWidth(0.75)
+      .stroke();
+    doc.font("Body").fontSize(8).fillColor(PDF_MUTED);
+    doc.text(`Generiert am ${new Date().toLocaleDateString("de-DE")}`, PDF_MARGIN, footerY + 7, { lineBreak: false });
+    const pageLabel = `Seite ${i - range.start + 1} / ${range.count}`;
+    doc.text(pageLabel, pageWidth - PDF_MARGIN - doc.widthOfString(pageLabel), footerY + 7, { lineBreak: false });
+  }
+}
+
+function pdfSectionHeading(doc, label) {
+  if (doc.y > doc.page.height - doc.page.margins.bottom - 50) doc.addPage();
+  doc.moveDown(0.8);
+  doc.font("Body-Bold").fontSize(9).fillColor(PDF_ACCENT).text(label.toUpperCase(), { characterSpacing: 0.6 });
+  doc.moveDown(0.25);
+}
+
+// Minimal manually-paginated table — pdfkit has no table primitive of its own. `columns` is
+// [{ label, weight }], each column's pixel width is its share of `weight` out of the total. A
+// row is `{ cells: string[], extra?: string }` — `extra`, when given, prints as one small muted
+// line under the row (used for a record type's lower-priority fields, the PDF's equivalent of the
+// on-screen "⋯" popover for the same fields — see RECORD_TYPES' `compact` flag in app.js).
+function pdfTable(doc, { x, width, columns, rows }) {
+  const totalWeight = columns.reduce((s, c) => s + c.weight, 0);
+  const colWidths = columns.map((c) => (c.weight / totalWeight) * width);
+  const cellPad = 6;
+
+  function drawHeaderRow() {
+    doc.font("Body-Bold").fontSize(7.5).fillColor(PDF_ACCENT);
+    let cx = x;
+    columns.forEach((c, i) => {
+      doc.text(c.label.toUpperCase(), cx, doc.y, { width: colWidths[i] - cellPad });
+      cx += colWidths[i];
+    });
+    doc.moveDown(0.5);
+    doc.moveTo(x, doc.y).lineTo(x + width, doc.y).strokeColor(PDF_BORDER).lineWidth(0.75).stroke();
+    doc.moveDown(0.3);
+  }
+
+  if (rows.length === 0) {
+    doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text("Keine Einträge.");
+    doc.moveDown(0.6);
+    return;
+  }
+
+  drawHeaderRow();
+  for (const row of rows) {
+    const cellTexts = row.cells.map((v) => (v === null || v === undefined || v === "" ? "—" : String(v)));
+    doc.font("Body").fontSize(8.5);
+    const cellHeights = cellTexts.map((t, i) => doc.heightOfString(t, { width: colWidths[i] - cellPad }));
+    const rowHeight = Math.max(...cellHeights, 11);
+    const extraHeight = row.extra
+      ? doc.font("Body").fontSize(7.5).heightOfString(row.extra, { width: width - cellPad }) + 4
+      : 0;
+    const totalHeight = rowHeight + extraHeight;
+    if (doc.y + totalHeight + 8 > doc.page.height - doc.page.margins.bottom) {
+      doc.addPage();
+      drawHeaderRow();
+    }
+    const rowTop = doc.y;
+    let cx = x;
+    doc.font("Body").fontSize(8.5).fillColor(PDF_TEXT);
+    cellTexts.forEach((t, i) => {
+      doc.text(t, cx, rowTop, { width: colWidths[i] - cellPad });
+      cx += colWidths[i];
+    });
+    let y = rowTop + rowHeight;
+    if (row.extra) {
+      doc.font("Body").fontSize(7.5).fillColor(PDF_MUTED).text(row.extra, x, y + 3, { width: width - cellPad });
+      y += extraHeight;
+    }
+    doc.y = y + 8;
+    doc.moveTo(x, doc.y - 4).lineTo(x + width, doc.y - 4).strokeColor(PDF_BORDER).lineWidth(0.4).stroke();
+  }
+  doc.moveDown(0.5);
+}
+
+function pdfToBuffer(doc) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    doc.on("data", (chunk) => chunks.push(chunk));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+  });
+}
+
+const NETWORK_OVERVIEW_GROUPS_EXPORT = [
+  { key: "network", label: "Netzwerk" },
+  { key: "domain", label: "Domäne" },
+  { key: "systems", label: "Systeme & Dienste" },
+];
+// WLANs moved to their own table (2026-09-15, see the `wlans` schema/routes) — rendered as its own
+// small table right after these groups in buildItDokuPdfBuffer, not as fields here.
+const NETWORK_OVERVIEW_LAYOUT_EXPORT = [
+  { name: "oeffentliche_ip", label: "Öffentliche IP", group: "network" },
+  { name: "ip_adressbereich", label: "IP-Adressbereich", group: "network" },
+  { name: "dhcp_bereich", label: "DHCP-Bereich", group: "network" },
+  { name: "dns", label: "DNS", group: "network" },
+  { name: "gateway", label: "Gateway", group: "network" },
+  { name: "domaene", label: "Domäne", group: "domain" },
+  { name: "domaenen_admin", label: "Domänen-Admin", group: "domain" },
+  { name: "domaenen_admin_passwort", label: "Domänen-Admin-Passwort", group: "domain" },
+  { name: "telefonanlage", label: "Telefonanlage", group: "systems" },
+  { name: "telefonanlage_link", label: "Telefonanlage-Link", group: "systems" },
+  { name: "mailsystem", label: "Mailsystem", group: "systems" },
+  { name: "azure_connect", label: "Azure Connect", group: "systems" },
+  { name: "backup", label: "Backup", group: "systems" },
+  { name: "managed_service", label: "Managed Service", group: "systems" },
+  { name: "cloud_bundle", label: "Cloud-Bundle", group: "systems" },
+];
+
+// Mirrors app.js's RECORD_TYPES field/label/compact config (kept in sync by hand — small and
+// rarely changes) so the PDF's tables read the same as the on-screen ones, without needing a
+// shared module between the browser bundle and this server file. `encryptedField` must match the
+// same table's registerRecordType() call above exactly — it is the only column actually decrypted.
+// `compact` fields (mirroring the on-screen "⋯" popover fields) print as a muted sub-line under
+// each row instead of their own column — general_devices/it_users have too many fields to all fit
+// as columns even in landscape.
+const EXPORT_RECORD_TYPES = [
+  {
+    table: "vlans",
+    label: "VLANs",
+    encryptedField: "bemerkung",
+    fields: [
+      { name: "vlan_id", label: "VLAN-ID", weight: 0.6 },
+      { name: "name", label: "Name / Zweck", weight: 1.4 },
+      { name: "bemerkung", label: "Bemerkung", weight: 2.4 },
+    ],
+  },
+  {
+    table: "general_devices",
+    label: "Geräte",
+    encryptedField: "passwort",
+    secret: true,
+    fields: [
+      { name: "name", label: "Name", weight: 1.4 },
+      { name: "ip_adresse", label: "IP-Adresse", weight: 1 },
+      { name: "geraetetyp", label: "Typ", weight: 1 },
+      { name: "location_id", label: "Standort", resolve: "location", weight: 1 },
+      { name: "username", label: "Benutzer", weight: 1 },
+      { name: "passwort", label: "Passwort", weight: 1 },
+      { name: "id", label: "Tags", resolve: "tags", tagType: "general_device", compact: true },
+      { name: "standort", label: "Standort (Import)", compact: true },
+      { name: "os", label: "OS", compact: true },
+      { name: "mac_adresse", label: "MAC", compact: true },
+      { name: "bemerkungen", label: "Bemerkungen", compact: true },
+      { name: "linked_device_id", label: "Rack-Gerät", resolve: "rackDevice", compact: true },
+    ],
+  },
+  {
+    table: "it_users",
+    label: "Benutzer",
+    encryptedField: "passwort",
+    secret: true,
+    fields: [
+      { name: "benutzer", label: "Benutzer", weight: 1.2 },
+      { name: "passwort", label: "Passwort", weight: 1 },
+      { name: "linked_general_device_id", label: "Gerät", resolve: "generalDevice", weight: 1.4 },
+      { name: "email", label: "E-Mail", compact: true },
+      { name: "sonstiges", label: "Sonstiges", compact: true },
+    ],
+  },
+  {
+    table: "providers",
+    label: "Provider",
+    encryptedField: "passwort",
+    secret: true,
+    fields: [
+      { name: "anbieter", label: "Anbieter", weight: 1.2 },
+      { name: "benutzername", label: "Benutzer", weight: 1 },
+      { name: "passwort", label: "Passwort", weight: 1 },
+      { name: "kundennummer", label: "Kundennr.", weight: 1 },
+      { name: "link", label: "Link", compact: true },
+      { name: "sonstiges", label: "Sonstiges", weight: 1.6 },
+    ],
+  },
+  {
+    table: "access_credentials",
+    label: "Zugangsdaten",
+    encryptedField: "passwort",
+    secret: true,
+    fields: [
+      { name: "anwendung", label: "Anwendung", weight: 1.2 },
+      { name: "portal", label: "Portal / URL", weight: 1.4 },
+      { name: "benutzer", label: "Benutzer", weight: 1 },
+      { name: "passwort", label: "Passwort", weight: 1 },
+      { name: "bemerkung", label: "Bemerkung", weight: 1.6 },
+    ],
+  },
+  {
+    table: "licenses",
+    label: "Lizenzen",
+    encryptedField: "bemerkung_user_passwort",
+    secret: true,
+    fields: [
+      { name: "produkt", label: "Produkt", weight: 1.2 },
+      { name: "lizenz", label: "Lizenz / Key", weight: 1.4 },
+      { name: "ablaufdatum", label: "Läuft ab", date: true, weight: 0.8 },
+      { name: "installiert_auf", label: "Installiert auf", weight: 1.2 },
+      { name: "sonstiges", label: "Sonstiges", weight: 1.2 },
+      { name: "bemerkung_user_passwort", label: "Bemerkung", weight: 1.4 },
+      { name: "id", label: "Tags", resolve: "tags", tagType: "license", compact: true },
+    ],
+  },
+];
+
+function exportFieldValue(item, f, maps) {
+  if (f.resolve === "rackDevice") {
+    const d = maps.rackDevices.get(String(item[f.name]));
+    return d ? `${d.rack_name} · ${d.name}` : "";
+  }
+  if (f.resolve === "generalDevice") {
+    const d = maps.generalDevices.get(String(item[f.name]));
+    return d ? d.name : "";
+  }
+  if (f.resolve === "location") {
+    const l = maps.locations.get(String(item[f.name]));
+    return l ? l.name : "";
+  }
+  if (f.resolve === "tags") return (maps.tags.get(`${f.tagType}:${item.id}`) || []).join(", ");
+  if (f.date) return item[f.name] ? new Date(item[f.name]).toLocaleDateString("de-DE") : "";
+  return item[f.name] || "";
+}
+
+async function buildItDokuPdfBuffer(req, customerId, customerName) {
+  const [locationsRes, rackDevicesRes, generalDevicesRes] = await Promise.all([
+    pool.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name`, [customerId]),
+    pool.query(
+      `SELECT d.id, d.name, r.name AS rack_name FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1`,
+      [customerId]
+    ),
+    pool.query(`SELECT id, name FROM general_devices WHERE customer_id = $1`, [customerId]),
+  ]);
+  // Tags for every taggable row of this customer in one query, keyed "<entity_type>:<id>" — the
+  // export renders them as a muted sub-line (see EXPORT_RECORD_TYPES), so a handed-over PDF carries
+  // the same grouping the app shows rather than silently dropping it.
+  const tagRows = await pool.query(
+    `SELECT a.entity_type, a.entity_id, t.name FROM tag_assignments a JOIN tags t ON t.id = a.tag_id
+     WHERE t.customer_id = $1 ORDER BY lower(t.name)`,
+    [customerId]
+  );
+  const tagMap = new Map();
+  for (const r of tagRows.rows) {
+    const key = `${r.entity_type}:${r.entity_id}`;
+    if (!tagMap.has(key)) tagMap.set(key, []);
+    tagMap.get(key).push(r.name);
+  }
+  const maps = {
+    rackDevices: new Map(rackDevicesRes.rows.map((d) => [String(d.id), d])),
+    generalDevices: new Map(generalDevicesRes.rows.map((d) => [String(d.id), d])),
+    locations: new Map(locationsRes.rows.map((l) => [String(l.id), l])),
+    tags: tagMap,
+  };
+
+  const doc = pdfNewDoc();
+  const bufferPromise = pdfToBuffer(doc);
+  pdfHeaderBand(doc, "IT-Dokumentation", customerName);
+  const contentWidth = doc.page.width - PDF_MARGIN * 2;
+
+  // One Netzwerkübersicht per Standort now (2026-09-15) — a customer with just the one
+  // auto-created "Hauptstandort" (the common case) gets no extra heading noise; more than one
+  // location gets its own named sub-heading so the export stays unambiguous about which site each
+  // block of fields belongs to.
+  for (const loc of locationsRes.rows) {
+    const { rows } = await pool.query(`SELECT * FROM network_overview WHERE location_id = $1`, [loc.id]);
+    const overview = rows[0] || {};
+    const groups = NETWORK_OVERVIEW_GROUPS_EXPORT.map((g) => ({
+      ...g,
+      fields: NETWORK_OVERVIEW_LAYOUT_EXPORT.filter((f) => f.group === g.key)
+        .map((f) => ({
+          ...f,
+          value: f.name === "domaenen_admin_passwort" ? decryptIfAllowed(req, overview[f.name], fieldAad("network_overview", f.name, customerId)) : overview[f.name],
+        }))
+        .filter((f) => f.value),
+    })).filter((g) => g.fields.length > 0);
+    if (groups.length === 0) continue;
+    if (locationsRes.rows.length > 1) pdfSectionHeading(doc, `Standort: ${loc.name}`);
+    for (const g of groups) {
+      const withValues = g.fields;
+      pdfSectionHeading(doc, g.label);
+      // Two-up grid (landscape has room) rather than one label:value pair per line.
+      const colWidth = contentWidth / 2 - 12;
+      for (let i = 0; i < withValues.length; i += 2) {
+        const pair = [withValues[i], withValues[i + 1]].filter(Boolean);
+        const rowHeight = Math.max(
+          ...pair.map((f) => doc.font("Body-Bold").fontSize(9.5).heightOfString(f.value, { width: colWidth })),
+          14
+        );
+        if (doc.y + rowHeight + 22 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+        const rowTop = doc.y;
+        pair.forEach((f, j) => {
+          const cx = PDF_MARGIN + j * (colWidth + 24);
+          doc.font("Body").fontSize(7.5).fillColor(PDF_MUTED).text(f.label, cx, rowTop, { width: colWidth, lineBreak: false });
+          doc.font("Body-Bold").fontSize(9.5).fillColor(PDF_TEXT).text(f.value, cx, rowTop + 11, { width: colWidth });
+        });
+        doc.y = rowTop + rowHeight + 20;
+      }
+    }
+    // WLANs (2026-09-15): own small table per Standort, right after its Netzwerkübersicht groups.
+    const wlanRes = await pool.query(`SELECT * FROM wlans WHERE location_id = $1 ORDER BY id`, [loc.id]);
+    if (wlanRes.rows.length > 0) {
+      pdfSectionHeading(doc, "WLAN");
+      const wlanAad = fieldAad("wlans", "passwort", customerId);
+      pdfTable(doc, {
+        x: PDF_MARGIN,
+        width: contentWidth,
+        columns: [
+          { label: "SSID", weight: 1.4 },
+          { label: "Passwort", weight: 1 },
+          { label: "Verschlüsselung", weight: 1 },
+        ],
+        rows: wlanRes.rows.map((w) => ({
+          cells: [w.ssid, decryptIfAllowed(req, w.passwort, wlanAad), w.verschluesselung],
+        })),
+      });
+    }
+  }
+
+  for (const rt of EXPORT_RECORD_TYPES) {
+    const { rows } = await pool.query(`SELECT * FROM ${rt.table} WHERE customer_id = $1 ORDER BY id`, [customerId]);
+    const rtAad = fieldAad(rt.table, rt.encryptedField, customerId);
+    const decrypted = rows.map((r) => ({
+      ...r,
+      [rt.encryptedField]: rt.secret ? decryptIfAllowed(req, r[rt.encryptedField], rtAad) : decryptField(r[rt.encryptedField], rtAad),
+    }));
+    const mainFields = rt.fields.filter((f) => !f.compact);
+    const extraFields = rt.fields.filter((f) => f.compact);
+    pdfSectionHeading(doc, rt.label);
+    pdfTable(doc, {
+      x: PDF_MARGIN,
+      width: contentWidth,
+      columns: mainFields.map((f) => ({ label: f.label, weight: f.weight || 1 })),
+      rows: decrypted.map((item) => ({
+        cells: mainFields.map((f) => exportFieldValue(item, f, maps)),
+        extra:
+          extraFields.length > 0
+            ? extraFields
+                .map((f) => `${f.label}: ${exportFieldValue(item, f, maps) || "—"}`)
+                .join("   ·   ")
+            : undefined,
+      })),
+    });
+  }
+
+  pdfFooter(doc);
+  doc.end();
+  return bufferPromise;
+}
+
+function findPortInfo(devices, portId) {
+  for (const d of devices) {
+    const p = d.ports.find((p) => p.id === portId);
+    if (p) return { device: d, port: p };
+  }
+  return null;
+}
+
+async function buildRackPdfBuffer(rackData, customerName) {
+  const { rack, devices, connections } = rackData;
+  const doc = pdfNewDoc();
+  const bufferPromise = pdfToBuffer(doc);
+  pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE`);
+  const contentWidth = doc.page.width - PDF_MARGIN * 2;
+
+  pdfSectionHeading(doc, "Geräte");
+  pdfTable(doc, {
+    x: PDF_MARGIN,
+    width: contentWidth,
+    columns: [
+      { label: "Position", weight: 0.7 },
+      { label: "Name", weight: 1.6 },
+      { label: "Typ", weight: 1 },
+      { label: "Ports", weight: 0.9 },
+    ],
+    rows: devices.map((d) => ({
+      cells: [
+        d.height_u > 1 ? `${d.position_u}–${d.position_u + d.height_u - 1}` : String(d.position_u),
+        d.name,
+        d.type,
+        String(d.port_count || 0) + (d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""),
+      ],
+    })),
+  });
+
+  pdfSectionHeading(doc, "Verbindungen");
+  const connRows = connections.map((c) => {
+    const a = findPortInfo(devices, c.port_a_id);
+    const b = findPortInfo(devices, c.port_b_id);
+    const vlanInfo = c.trunk
+      ? `Trunk · native ${c.vlan || "—"}${c.tagged_vlans ? " · getaggt " + c.tagged_vlans : ""}`
+      : c.vlan
+      ? `VLAN ${c.vlan}`
+      : "";
+    return {
+      cells: [
+        a ? `${a.device.name} · Port ${a.port.port_number}` : "—",
+        b ? `${b.device.name} · Port ${b.port.port_number}` : "—",
+        vlanInfo,
+        c.speed,
+        c.cable_type,
+        c.note,
+      ],
+    };
+  });
+  pdfTable(doc, {
+    x: PDF_MARGIN,
+    width: contentWidth,
+    columns: [
+      { label: "Von", weight: 1.4 },
+      { label: "Nach", weight: 1.4 },
+      { label: "VLAN", weight: 1.3 },
+      { label: "Geschw.", weight: 0.9 },
+      { label: "Kabel", weight: 0.9 },
+      { label: "Notiz", weight: 1.3 },
+    ],
+    rows: connRows,
+  });
+
+  pdfFooter(doc);
+  doc.end();
+  return bufferPromise;
+}
+
+function sanitizeExportFilename(name) {
+  return String(name || "Export").replace(/[^a-zA-Z0-9äöüÄÖÜß _-]/g, "_").trim() || "Export";
+}
+
+app.get("/api/customers/:id/export-all", async (req, res) => {
+  const customerRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
+  if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const customer = customerRes.rows[0];
+  const racksRes = await pool.query(`SELECT id, name FROM racks WHERE customer_id = $1 ORDER BY name`, [req.params.id]);
+
+  try {
+    const itDokuBuffer = await buildItDokuPdfBuffer(req, customer.id, customer.name);
+    const rackBuffers = [];
+    for (const r of racksRes.rows) {
+      const data = await getRackFullData(r.id);
+      if (data) rackBuffers.push({ name: r.name, buffer: await buildRackPdfBuffer(data, customer.name) });
+    }
+
+    res.attachment(`${sanitizeExportFilename(customer.name)} - Export.zip`);
+    const archive = archiver("zip");
+    archive.on("error", (err) => {
+      console.error("export-all zip error", err);
+      if (!res.headersSent) res.status(500).end();
+    });
+    archive.pipe(res);
+    archive.append(itDokuBuffer, { name: "IT-Dokumentation.pdf" });
+    for (const rb of rackBuffers) {
+      archive.append(rb.buffer, { name: `Schrank - ${sanitizeExportFilename(rb.name)}.pdf` });
+    }
+    await archive.finalize();
+    // Logged after finalize() (which just means the ZIP was fully handed to the response stream,
+    // not that the browser finished saving it) rather than before building it — an audit entry
+    // for an export that then failed mid-build would be misleading. This pulls every credential
+    // on file for the customer into one downloadable file, worth its own trail entry distinct
+    // from a plain read, same reasoning as every create/update/delete already being logged here.
+    await logAudit(pool, {
+      customerId: customer.id,
+      customerName: customer.name,
+      entityType: "customer",
+      entityName: customer.name,
+      action: "exported",
+      detail: `Alles exportieren (IT-Dokumentation + ${rackBuffers.length} Schrank-PDF${rackBuffers.length === 1 ? "" : "s"})`,
+      actor: currentUser(req),
+    });
+  } catch (err) {
+    console.error("export-all error", err);
+    if (!res.headersSent) res.status(500).json({ error: "Export fehlgeschlagen" });
+  }
+});
+
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Centralized error handler — every async route's rejection now lands here (see the app.get/post/
+// patch/put/delete wrapping near the top of this file) instead of hanging the request. Registered
+// last, as Express requires for error-handling middleware (4-arg signature). Logs the real error
+// server-side but never forwards err.message to the client: a rejection reaching this generic
+// handler is by definition one no specific route already turned into its own clear German message,
+// so it's exactly the kind of internal/library detail (stack traces, SQL fragments, parser
+// internals) that shouldn't leak into an API response.
+app.use((err, req, res, next) => {
+  console.error("Unhandled route error:", err);
+  if (res.headersSent) return next(err);
+  // A malformed request body (express.json()'s own parse-failure error, the one case reaching this
+  // handler that isn't "our" bug) already carries a meaningful 4xx via err.status — keep that
+  // instead of flattening every error to 500.
+  const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+  res.status(status).json({ error: status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage." });
+});
+
+// Last-resort safety net for a rejection genuinely outside any request (e.g. a stray background
+// promise) — the error handler above now covers the request path itself, so this should rarely
+// fire, but costs nothing to keep as defense-in-depth against the process crashing outright.
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (outside any request, service kept running):", err);
+});
+
+const PORT = process.env.PORT || 3000;
+initDb()
+  .then(() => {
+    app.listen(PORT, () => console.log(`doku listening on ${PORT}`));
+  })
+  .catch((err) => {
+    console.error("DB init failed", err);
+    process.exit(1);
+  });

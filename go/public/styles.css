@@ -1,0 +1,107 @@
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4) var(--space-8);
+}
+
+.go-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+}
+.go-card h1 { margin: 0 0 var(--space-2); font-size: 1.3rem; }
+.go-card h3 { font-size: 0.9rem; margin: var(--space-5) 0 var(--space-2); }
+.muted { color: var(--muted); font-size: 0.9rem; }
+.list-heading { font-size: 1rem; margin: var(--space-6) 0 var(--space-3); }
+.back-link { margin-bottom: var(--space-4); display: inline-flex; }
+/* Title + management actions in one row, same convention as doku's .view-header — secondary
+   (ghost) actions before the primary CTA, top-right next to the title. */
+.view-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.view-header h1 { margin: 0; }
+.view-header-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+
+.create-fields { margin-top: var(--space-4); display: flex; flex-direction: column; gap: 2px; }
+.create-fields label { font-size: 0.85rem; font-weight: 600; margin-top: 0.7rem; }
+.create-fields input, .create-fields select {
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  box-sizing: border-box;
+}
+.create-fields details { margin-top: 0.8rem; }
+.create-fields summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
+.checkbox-row-single { display: flex; align-items: center; gap: 0.5rem; font-size: 0.88rem; font-weight: 400 !important; margin-top: 0.9rem !important; }
+.checkbox-row-single input { width: auto !important; }
+.create-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-4); }
+
+.create-success { margin-top: var(--space-4); }
+.field-error { color: var(--danger); font-size: 0.9rem; margin-top: var(--space-3); }
+
+.link-copy-row { display: flex; gap: var(--space-2); margin-top: 0.4rem; }
+.link-copy-row input {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.link-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+  text-decoration: none;
+  color: inherit;
+}
+.link-row:first-child { border-top: none; }
+.link-row-code { font-family: var(--font-mono); font-weight: 600; font-size: 0.92rem; }
+.link-row-target { font-size: 0.8rem; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-row-stats { text-align: right; display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; white-space: nowrap; }
+
+.target-line { margin: 0.4rem 0 0; word-break: break-all; }
+
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-3); margin-top: var(--space-5); }
+.stat-tile { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); text-align: center; }
+.stat-num { font-size: 1.4rem; font-weight: 700; }
+
+.bar-chart { display: flex; align-items: flex-end; gap: 3px; height: 70px; margin-top: 0.5rem; }
+.bar { width: 8px; min-width: 8px; background: var(--accent-solid); border-radius: 2px 2px 0 0; }
+
+.stat-columns { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); margin-top: var(--space-2); }
+@media (max-width: 480px) { .stat-columns { grid-template-columns: 1fr; } }
+.stat-row { display: flex; justify-content: space-between; font-size: 0.88rem; padding: 0.3rem 0; border-top: 1px solid var(--border); }
+.stat-row:first-of-type { border-top: none; }
+
+.qr-image { display: block; width: 160px; height: 160px; border-radius: var(--radius-sm); border: 1px solid var(--border); margin: 0.5rem 0; background: #fff; padding: 8px; box-sizing: border-box; }
+
+.code-block {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.danger-zone { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); display: flex; gap: var(--space-2); }

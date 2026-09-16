@@ -1,0 +1,860 @@
+const express = require("express");
+const nodeCrypto = require("crypto");
+const path = require("path");
+const fs = require("fs");
+const dns = require("dns").promises;
+const net = require("net");
+const tls = require("tls");
+const http = require("http");
+const https = require("https");
+const geoip = require("geoip-lite");
+
+const app = express();
+
+// Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
+// localhost, never reachable from outside it) — registered before the internal-secret gate so
+// it does not need X-Internal-Auth. Reveals nothing but process liveness.
+app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+// --- Interne Aufruf-Sperre ---
+// Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
+// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
+// jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
+// Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
+// zu laufen.
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+app.use((req, res, next) => {
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(INTERNAL_SECRET);
+  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+    return res.status(403).type("text/plain").send("Forbidden");
+  }
+  next();
+});
+app.use(express.json());
+
+// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
+// re-decode to fix mangled umlauts etc. in names.
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+
+function currentUser(req) {
+  return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+
+app.get("/api/me", (req, res) => {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  res.json({
+    user: currentUser(req),
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email: headerUtf8(req, "X-Authentik-Email"),
+    isAdmin: groups.includes("admins"),
+  });
+});
+
+// Accepts a bare host, or forgives a pasted URL by stripping scheme/path — never touches a shell,
+// only ever feeds into Node's own dns/net/tls modules as structured arguments, so there is no
+// command-injection surface here regardless of what a user pastes in.
+function normalizeHost(input) {
+  let h = String(input || "").trim();
+  h = h.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  h = h.split("/")[0];
+  h = h.split(":")[0];
+  h = h.replace(/\.$/, "");
+  return h;
+}
+
+function isValidHost(host) {
+  return host.length > 0 && host.length <= 253 && !/\s/.test(host);
+}
+
+// --- SSRF guard ---
+// Every check that opens an outbound connection has to prove its target is a public address
+// first. Without this, any logged-in user can point lookup at the internal Docker network and
+// use it as a scanner against the other services (which trust Caddy's forward_auth and have no
+// auth of their own), or at a cloud metadata endpoint. DNS-only endpoints are deliberately not
+// restricted — resolving a name reveals an address but can't reach anything.
+class BlockedTargetError extends Error {
+  constructor() {
+    super("Private, lokale und interne Adressen sind nicht erlaubt");
+    this.code = "EBLOCKEDTARGET";
+  }
+}
+
+function isBlockedIp(ip) {
+  if (net.isIPv4(ip)) {
+    const o = ip.split(".").map(Number);
+    if (o[0] === 0 || o[0] === 10 || o[0] === 127) return true; // this-network, private, loopback
+    if (o[0] === 169 && o[1] === 254) return true; // link-local, incl. cloud metadata 169.254.169.254
+    if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true; // private (Docker lives here)
+    if (o[0] === 192 && o[1] === 168) return true; // private
+    if (o[0] === 100 && o[1] >= 64 && o[1] <= 127) return true; // CGNAT
+    if (o[0] >= 224) return true; // multicast + reserved
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const a = ip.toLowerCase();
+    if (a === "::" || a === "::1") return true;
+    const mapped = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/); // IPv4-mapped, e.g. ::ffff:10.0.0.1
+    if (mapped) return isBlockedIp(mapped[1]);
+    if (/^fe[89ab]/.test(a)) return true; // fe80::/10 link-local
+    if (/^f[cd]/.test(a)) return true; // fc00::/7 unique-local
+    if (a.startsWith("ff")) return true; // multicast
+    return false;
+  }
+  return true; // not a recognisable IP at all — refuse rather than guess
+}
+
+// Resolves a hostname and hands back the exact IP the caller must connect to. Connecting to the
+// returned IP (rather than re-resolving the name inside net/tls/http) is what closes the
+// DNS-rebinding hole: the address that was checked is the address that gets dialled.
+async function resolveTarget(host) {
+  if (net.isIP(host)) {
+    if (isBlockedIp(host)) throw new BlockedTargetError();
+    return host;
+  }
+  let addrs = [];
+  try {
+    addrs = await dns.resolve4(host);
+  } catch {
+    try {
+      addrs = await dns.resolve6(host);
+    } catch {
+      addrs = [];
+    }
+  }
+  if (addrs.length === 0) {
+    throw Object.assign(new Error("Host nicht auflösbar"), { code: "EUNRESOLVED" });
+  }
+  // Any private answer disqualifies the whole host — a split-horizon name that mixes public and
+  // private records is exactly the shape an internal-pivot attempt would take.
+  if (addrs.some(isBlockedIp)) throw new BlockedTargetError();
+  return addrs[0];
+}
+
+// Maps a guard/resolve failure onto an HTTP response. Returns true if it handled the error.
+function handleTargetError(err, res) {
+  if (err && err.code === "EBLOCKEDTARGET") {
+    res.status(403).json({ error: err.message });
+    return true;
+  }
+  if (err && err.code === "EUNRESOLVED") {
+    res.status(400).json({ error: "Host nicht auflösbar" });
+    return true;
+  }
+  return false;
+}
+
+const DNS_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA"];
+
+function mapDnsError(err) {
+  if (err.code === "ENOTFOUND" || err.code === "ENODATA") return "Kein Eintrag gefunden";
+  if (err.code === "ETIMEOUT" || err.code === "ECONNREFUSED") return "Zeitüberschreitung / DNS-Server nicht erreichbar";
+  return err.message || "DNS-Abfrage fehlgeschlagen";
+}
+
+async function resolveDnsType(host, type) {
+  switch (type) {
+    case "A":
+      return await dns.resolve4(host);
+    case "AAAA":
+      return await dns.resolve6(host);
+    case "MX":
+      return (await dns.resolveMx(host)).map((r) => `${r.priority} ${r.exchange}`);
+    case "TXT":
+      return (await dns.resolveTxt(host)).map((chunks) => chunks.join(""));
+    case "NS":
+      return await dns.resolveNs(host);
+    case "CNAME":
+      return await dns.resolveCname(host);
+    case "SOA": {
+      const soa = await dns.resolveSoa(host);
+      return [`${soa.nsname} ${soa.hostmaster} serial=${soa.serial} refresh=${soa.refresh} retry=${soa.retry} expire=${soa.expire} minttl=${soa.minttl}`];
+    }
+    default:
+      return [];
+  }
+}
+
+app.post("/api/dns", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const type = String(req.body.type || "A").toUpperCase();
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!DNS_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Record-Typ" });
+
+  try {
+    const records = await resolveDnsType(host, type);
+    res.json({ host, type, records });
+  } catch (err) {
+    res.json({ host, type, records: [], error: mapDnsError(err) });
+  }
+});
+
+// --- Reverse DNS (PTR) ---
+// Accepts either an IP directly, or a hostname (resolved to its first A record first, so typing
+// a domain "just works" the intuitive way instead of erroring and asking for an IP).
+app.post("/api/reverse-dns", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip = host;
+  if (!net.isIP(host)) {
+    try {
+      const addrs = await dns.resolve4(host);
+      ip = addrs[0];
+    } catch (err) {
+      return res.json({ host, ip: null, hostnames: [], error: mapDnsError(err) });
+    }
+  }
+  try {
+    const hostnames = await dns.reverse(ip);
+    res.json({ host, ip, hostnames });
+  } catch (err) {
+    res.json({ host, ip, hostnames: [], error: mapDnsError(err) });
+  }
+});
+
+// --- Subnet / CIDR calculator ---
+// Pure arithmetic, no I/O and nothing to guard against SSRF-wise — the "target" here is just a
+// number, not something the server ever connects to.
+function ipToInt(ip) {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return null;
+  let n = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p)) return null;
+    const v = Number(p);
+    if (v < 0 || v > 255) return null;
+    n = (n << 8) | v;
+  }
+  return n >>> 0;
+}
+function intToIp(n) {
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
+}
+
+app.post("/api/subnet", (req, res) => {
+  const input = String(req.body.cidr || "").trim();
+  const match = input.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\/(\d{1,2})$/);
+  if (!match) return res.status(400).json({ error: "Format: IP/Prefix, z.B. 192.168.1.10/24" });
+  const ip = ipToInt(match[1]);
+  const prefix = Number(match[2]);
+  if (ip === null || prefix < 0 || prefix > 32) {
+    return res.status(400).json({ error: "Ungültige IP-Adresse oder Prefix (0-32)" });
+  }
+  const maskInt = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const network = ip & maskInt;
+  const broadcast = network | (~maskInt >>> 0);
+  const totalHosts = 2 ** (32 - prefix);
+  let usableFirst = null;
+  let usableLast = null;
+  let usableCount = 0;
+  if (prefix <= 30) {
+    usableFirst = intToIp((network >>> 0) + 1);
+    usableLast = intToIp((broadcast >>> 0) - 1);
+    usableCount = totalHosts - 2;
+  } else if (prefix === 31) {
+    // RFC 3021 point-to-point link — both addresses usable, no network/broadcast distinction.
+    usableFirst = intToIp(network);
+    usableLast = intToIp(broadcast);
+    usableCount = 2;
+  } else {
+    usableFirst = intToIp(network);
+    usableLast = intToIp(network);
+    usableCount = 1;
+  }
+  res.json({
+    input: match[1] + "/" + prefix,
+    networkAddress: intToIp(network),
+    broadcastAddress: prefix <= 30 ? intToIp(broadcast) : null,
+    subnetMask: intToIp(maskInt),
+    wildcardMask: intToIp(~maskInt >>> 0),
+    prefix,
+    totalHosts,
+    usableHosts: usableCount,
+    usableFirst,
+    usableLast,
+  });
+});
+
+// --- GeoIP / ASN lookup ---
+// Reuses the same geoip-lite MaxMind-derived local database go.emha.app already relies on for its
+// click-geo feature — no network call, no new external dependency, works offline.
+app.post("/api/geoip", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip = host;
+  if (!net.isIP(host)) {
+    try {
+      const addrs = await dns.resolve4(host);
+      ip = addrs[0];
+    } catch (err) {
+      return res.status(400).json({ error: "Host nicht auflösbar" });
+    }
+  }
+  const info = geoip.lookup(ip);
+  if (!info) return res.json({ host, ip, found: false });
+  res.json({
+    host,
+    ip,
+    found: true,
+    country: info.country || null,
+    region: info.region || null,
+    city: info.city || null,
+    timezone: info.timezone || null,
+    ll: info.ll || null,
+  });
+});
+
+// --- MAC address vendor (OUI) lookup ---
+// Local IEEE OUI database (Wireshark's public "manuf" export, converted at build time — see
+// data/mac-vendors.tsv) — replaced the old api.macvendors.com HTTP call (2026-09-14, same change
+// as doku.emha.app's identical import-time lookup) so a MAC address entered here never leaves the
+// network, and the lookup is instant instead of a live request to a third party.
+const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){2,5}[0-9A-Fa-f]{2}$|^[0-9A-Fa-f]{6}$/;
+
+const MAC_VENDOR_MAP = new Map();
+for (const line of fs.readFileSync(path.join(__dirname, "data", "mac-vendors.tsv"), "utf8").split("\n")) {
+  const tab = line.indexOf("\t");
+  if (tab === -1) continue;
+  MAC_VENDOR_MAP.set(line.slice(0, tab), line.slice(tab + 1).trim());
+}
+
+// IEEE allocates MAC prefixes at three sizes (24/28/36-bit) — try the most specific match first
+// (36-bit, i.e. the first 9 hex digits), then 28-bit (7 digits), then the standard 24-bit OUI
+// (6 digits), same precedence the manuf file itself encodes via its "/28"/"/36" suffixes.
+function lookupMacVendor(mac) {
+  const hex = String(mac || "")
+    .replace(/[^0-9A-Fa-f]/g, "")
+    .toUpperCase();
+  for (const len of [9, 7, 6]) {
+    if (hex.length < len) continue;
+    const hit = MAC_VENDOR_MAP.get(hex.slice(0, len));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+app.post("/api/mac-vendor", (req, res) => {
+  const mac = String(req.body.mac || "").trim();
+  if (!MAC_RE.test(mac)) return res.status(400).json({ error: "Ungültige MAC-Adresse" });
+  res.json({ mac, vendor: lookupMacVendor(mac) });
+});
+
+// --- Port check (also reused by the full-check supertool for its common-ports scan) ---
+function checkPortAsync(ip, port, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const socket = new net.Socket();
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(result);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish({ open: true, latencyMs: Date.now() - start }));
+    socket.once("timeout", () => finish({ open: false, error: "Zeitüberschreitung" }));
+    socket.once("error", (err) => finish({ open: false, error: err.code || err.message }));
+    socket.connect(port, ip);
+  });
+}
+
+app.post("/api/port", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const port = parseInt(req.body.port, 10);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return res.status(400).json({ error: "Ungültiger Port (1-65535)" });
+  }
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  const result = await checkPortAsync(ip, port, 5000);
+  res.json({ host, port, ...result });
+});
+
+// --- SSL/TLS check (also reused by the full-check supertool) ---
+// Connects to `ip` but presents `servername` for SNI/cert validation, so the certificate that
+// comes back is the one for the name the user actually typed.
+function checkSslAsync(ip, servername, port = 443, timeoutMs = 5000) {
+  return new Promise((resolve) => {
+    let done = false;
+    let socket;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (socket) socket.destroy();
+      resolve(result);
+    };
+    socket = tls.connect({ host: ip, port, servername, timeout: timeoutMs, rejectUnauthorized: false }, () => {
+      const cert = socket.getPeerCertificate(false);
+      if (!cert || Object.keys(cert).length === 0) return finish({ error: "Kein Zertifikat erhalten" });
+      const validTo = new Date(cert.valid_to);
+      const daysRemaining = Math.round((validTo.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+      finish({
+        subject: (cert.subject && cert.subject.CN) || "",
+        issuer: (cert.issuer && cert.issuer.CN) || "",
+        validFrom: cert.valid_from,
+        validTo: cert.valid_to,
+        daysRemaining,
+        authorized: socket.authorized,
+        authorizationError: socket.authorizationError ? String(socket.authorizationError) : null,
+      });
+    });
+    socket.on("timeout", () => finish({ error: "Zeitüberschreitung" }));
+    socket.on("error", (err) => finish({ error: err.message }));
+  });
+}
+
+app.post("/api/ssl", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  const port = parseInt(req.body.port, 10) || 443;
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  // SNI must carry a name, never an IP literal — omitted when the user typed an address.
+  const result = await checkSslAsync(ip, net.isIP(host) ? undefined : host, port, 5000);
+  res.status(result.error ? 502 : 200).json({ host, port, ...result });
+});
+
+// --- HTTP security check ---
+
+function checkHttpsHeaders(ip, hostname) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      resolve(result);
+    };
+    const req = https.request(
+      {
+        host: ip,
+        servername: net.isIP(hostname) ? undefined : hostname,
+        port: 443,
+        path: "/",
+        method: "GET",
+        timeout: 5000,
+        rejectUnauthorized: false,
+        headers: { "User-Agent": "emha-lookup", Host: hostname },
+      },
+      (response) => {
+        response.resume(); // drain body, we only need headers
+        const h = response.headers;
+        finish({
+          reachable: true,
+          statusCode: response.statusCode,
+          hsts: !!h["strict-transport-security"],
+          xContentTypeOptions: (h["x-content-type-options"] || "").toLowerCase() === "nosniff",
+          xFrameOptions: !!h["x-frame-options"],
+          csp: !!h["content-security-policy"],
+          referrerPolicy: !!h["referrer-policy"],
+          server: h["server"] || null,
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      finish({ reachable: false, error: "Zeitüberschreitung" });
+    });
+    req.on("error", (err) => finish({ reachable: false, error: err.message }));
+    req.end();
+  });
+}
+
+function checkHttpRedirect(ip, hostname) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      resolve(result);
+    };
+    const req = http.request({ host: ip, port: 80, path: "/", method: "GET", timeout: 5000, headers: { Host: hostname } }, (response) => {
+      response.resume();
+      const location = response.headers.location || "";
+      finish({
+        statusCode: response.statusCode,
+        redirectsToHttps: response.statusCode >= 300 && response.statusCode < 400 && location.startsWith("https://"),
+      });
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      finish({ redirectsToHttps: false, error: "Zeitüberschreitung" });
+    });
+    req.on("error", (err) => finish({ redirectsToHttps: false, error: err.message }));
+    req.end();
+  });
+}
+
+app.post("/api/http-check", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  const [httpsResult, redirectResult] = await Promise.all([checkHttpsHeaders(ip, host), checkHttpRedirect(ip, host)]);
+  res.json({ host, https: httpsResult, httpRedirect: redirectResult });
+});
+
+// --- Whois ---
+// Two-step lookup: ask IANA which registry is authoritative for this TLD, then ask that
+// registry. Plain-text line protocol over raw TCP, no shell involved.
+async function queryWhois(server, query, port = 43) {
+  // The referred registry server comes out of IANA's response, i.e. from outside — run it
+  // through the same guard as user input rather than dialling whatever it names.
+  const serverIp = await resolveTarget(normalizeHost(server));
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection({ host: serverIp, port });
+    let data = "";
+    socket.setTimeout(6000);
+    socket.on("connect", () => socket.write(query + "\r\n"));
+    socket.on("data", (chunk) => (data += chunk.toString("utf8")));
+    socket.on("end", () => resolve(data));
+    socket.on("timeout", () => {
+      socket.destroy();
+      reject(new Error("Zeitüberschreitung"));
+    });
+    socket.on("error", reject);
+  });
+}
+
+async function checkWhoisAsync(host) {
+  const ianaResult = await queryWhois("whois.iana.org", host);
+  // Match only within the "whois:" line itself (anchored, single-line) — some TLDs (e.g. .app)
+  // leave this field blank because they don't run a classic port-43 whois service, and a
+  // cross-line match here previously picked up the next field's label as a bogus "hostname".
+  const match = ianaResult.match(/^whois:[ \t]*(\S+)?[ \t]*$/m);
+  const referredServer = match && match[1] ? match[1] : null;
+  return referredServer ? await queryWhois(referredServer, host) : ianaResult;
+}
+
+// Best-effort field extraction across registries — formats vary a lot, so this tries several
+// known label spellings and simply returns null (not an error) if none match. Used only by the
+// full-check supertool's summary; the Whois tab always shows the complete raw text regardless.
+function extractWhoisFields(raw) {
+  const expiryMatch = raw.match(/(?:Registry Expiry Date|Registrar Registration Expiration Date|Expiry Date|Expiration Date|paid-till)\s*:\s*(.+)/i);
+  const registrarMatch = raw.match(/Registrar\s*:\s*(.+)/i);
+  return {
+    expiryDate: expiryMatch ? expiryMatch[1].trim() : null,
+    registrar: registrarMatch ? registrarMatch[1].trim() : null,
+  };
+}
+
+app.post("/api/whois", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  try {
+    const raw = await checkWhoisAsync(host);
+    res.json({ host, raw: raw.slice(0, 8000) });
+  } catch (err) {
+    res.status(502).json({ error: err.message || "Whois-Abfrage fehlgeschlagen" });
+  }
+});
+
+// --- Blacklist / RBL check ---
+// Standard reversed-octet DNSBL query format (A-record lookup against <reversed-ip>.<zone>) —
+// works identically across all of these. Eight well-established, still-operational lists as of
+// this writing; more can be added here without touching anything else.
+const BLACKLISTS = [
+  { zone: "zen.spamhaus.org", label: "Spamhaus ZEN" },
+  { zone: "b.barracudacentral.org", label: "Barracuda Reputation" },
+  { zone: "dnsbl.sorbs.net", label: "SORBS" },
+  { zone: "bl.spamcop.net", label: "SpamCop" },
+  { zone: "cbl.abuseat.org", label: "Composite Blocking List (CBL)" },
+  { zone: "psbl.surriel.com", label: "Passive Spam Block List (PSBL)" },
+  { zone: "dnsbl-1.uceprotect.net", label: "UCEPROTECT Level 1" },
+  { zone: "ubl.unsubscore.com", label: "Lashback UBL" },
+];
+
+async function checkBlacklistsAsync(host) {
+  let ip = host;
+  if (!net.isIP(host)) {
+    const addrs = await dns.resolve4(host);
+    ip = addrs[0];
+  }
+  const reversed = ip.split(".").reverse().join(".");
+  const results = await Promise.all(
+    BLACKLISTS.map(async (bl) => {
+      try {
+        await dns.resolve4(`${reversed}.${bl.zone}`);
+        return { list: bl.zone, label: bl.label, listed: true };
+      } catch {
+        return { list: bl.zone, label: bl.label, listed: false };
+      }
+    })
+  );
+  return { ip, results };
+}
+
+app.post("/api/blacklist", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  try {
+    const { ip, results } = await checkBlacklistsAsync(host);
+    res.json({ host, ip, results });
+  } catch (err) {
+    res.status(502).json({ error: err.message || "Blacklist-Prüfung fehlgeschlagen (Host nicht auflösbar?)" });
+  }
+});
+
+// --- Full check ("Supertool") ---
+// Runs every check above in parallel against one host and adds a couple of things that only
+// make sense as part of a combined view: SPF/DMARC presence (cheap TXT lookups) and a scan of
+// common ports. Every sub-check is individually best-effort (.catch) so one slow/broken piece
+// (e.g. no MX record, or a host that blocks port scans) never fails the whole report — it just
+// shows as unavailable in that section while everything else still comes back.
+const COMMON_PORTS = [
+  { port: 21, label: "FTP" },
+  { port: 22, label: "SSH" },
+  { port: 23, label: "Telnet" },
+  { port: 25, label: "SMTP" },
+  { port: 53, label: "DNS" },
+  { port: 80, label: "HTTP" },
+  { port: 110, label: "POP3" },
+  { port: 143, label: "IMAP" },
+  { port: 443, label: "HTTPS" },
+  { port: 3306, label: "MySQL" },
+  { port: 3389, label: "RDP" },
+  { port: 5432, label: "PostgreSQL" },
+  { port: 8080, label: "HTTP-Alt" },
+  { port: 8443, label: "HTTPS-Alt" },
+];
+const RISKY_OPEN_PORTS = new Set([21, 23, 3306, 3389, 5432]);
+
+// Extracted so the SSL-Watchlist's weekly digest can reuse the exact same checks/issue logic as
+// the interactive Gesamt-Check tab, instead of a second, drifting copy. `ip` is passed in by the
+// caller (both call sites already need it resolved+guarded before this runs).
+async function runFullCheck(host, ip) {
+  const sni = net.isIP(host) ? undefined : host;
+
+  const [aRecords, mxRecords, nsRecords, txtRecords, dmarcRecords, ports, ssl, httpResult, whoisRaw, blacklistData] = await Promise.all([
+    dns.resolve4(host).catch(() => []),
+    dns.resolveMx(host).then((r) => r.map((m) => `${m.priority} ${m.exchange}`)).catch(() => []),
+    dns.resolveNs(host).catch(() => []),
+    dns.resolveTxt(host).then((r) => r.map((c) => c.join(""))).catch(() => []),
+    dns
+      .resolveTxt(`_dmarc.${host}`)
+      .then((r) => r.map((c) => c.join("")))
+      .catch(() => []),
+    Promise.all(COMMON_PORTS.map(async (p) => ({ ...p, ...(await checkPortAsync(ip, p.port, 3000)) }))),
+    checkSslAsync(ip, sni, 443, 5000),
+    checkHttpsHeaders(ip, host),
+    checkWhoisAsync(host).catch(() => ""),
+    checkBlacklistsAsync(host).catch(() => ({ ip: null, results: [] })),
+  ]);
+
+  const spf = txtRecords.find((t) => t.toLowerCase().startsWith("v=spf1")) || null;
+  const dmarc = dmarcRecords.find((t) => t.toLowerCase().startsWith("v=dmarc1")) || null;
+  const whois = whoisRaw ? extractWhoisFields(whoisRaw) : { expiryDate: null, registrar: null };
+
+  const issues = [];
+  if (httpResult.reachable) {
+    if (!httpResult.hsts) issues.push({ severity: "warn", text: "Kein HSTS-Header gesetzt" });
+    if (!httpResult.csp) issues.push({ severity: "info", text: "Keine Content-Security-Policy gesetzt" });
+  } else {
+    issues.push({ severity: "warn", text: "HTTPS (Port 443) antwortet nicht auf HTTP-Ebene" });
+  }
+  if (ssl.error) {
+    issues.push({ severity: "warn", text: `Kein gültiges TLS-Handshake auf Port 443 (${ssl.error})` });
+  } else {
+    if (!ssl.authorized) issues.push({ severity: "warn", text: "TLS-Zertifikat ist nicht vertrauenswürdig (selbstsigniert o.ä.)" });
+    if (ssl.daysRemaining <= 14) issues.push({ severity: "critical", text: `TLS-Zertifikat läuft in ${ssl.daysRemaining} Tag(en) ab` });
+    else if (ssl.daysRemaining <= 30) issues.push({ severity: "warn", text: `TLS-Zertifikat läuft in ${ssl.daysRemaining} Tagen ab` });
+  }
+  if (mxRecords.length > 0 && !spf) issues.push({ severity: "warn", text: "Mailserver vorhanden, aber kein SPF-Record" });
+  if (mxRecords.length > 0 && !dmarc) issues.push({ severity: "warn", text: "Mailserver vorhanden, aber kein DMARC-Record" });
+  ports
+    .filter((p) => p.open && RISKY_OPEN_PORTS.has(p.port))
+    .forEach((p) => issues.push({ severity: "warn", text: `Port ${p.port} (${p.label}) ist von außen erreichbar` }));
+  (blacklistData.results || [])
+    .filter((r) => r.listed)
+    .forEach((r) => issues.push({ severity: "critical", text: `Auf Blacklist gelistet: ${r.label}` }));
+
+  return {
+    host,
+    dns: { a: aRecords, mx: mxRecords, ns: nsRecords, spf, dmarc },
+    ports,
+    ssl,
+    http: httpResult,
+    whois,
+    blacklist: blacklistData,
+    issues,
+  };
+}
+
+app.post("/api/fullcheck", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  let ip;
+  try {
+    ip = await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  res.json(await runFullCheck(host, ip));
+});
+
+// --- SSL-Watchlist ---
+// A small persisted list of domains to keep an eye on, re-checked in the background. Flat JSON
+// file on a named volume, same pattern as speak's library.json — this doesn't need a real
+// database. View-only: no email/Slack alerting exists yet in this stack (see the security audit
+// memory's D4 note), so this is a dashboard you check, not a paging system.
+const DATA_DIR = "/data";
+const WATCHLIST_FILE = path.join(DATA_DIR, "watchlist.json");
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+if (!fs.existsSync(WATCHLIST_FILE)) fs.writeFileSync(WATCHLIST_FILE, "[]");
+
+function readWatchlist() {
+  try {
+    return JSON.parse(fs.readFileSync(WATCHLIST_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+// Write-to-temp-then-rename so a crash mid-write can never leave a truncated/corrupt file behind.
+function saveWatchlist(list) {
+  const tmp = WATCHLIST_FILE + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
+  fs.renameSync(tmp, WATCHLIST_FILE);
+}
+
+async function refreshWatchlistEntry(entry) {
+  try {
+    const ip = await resolveTarget(entry.host);
+    const result = await checkSslAsync(ip, entry.host, 443, 5000);
+    entry.lastChecked = new Date().toISOString();
+    if (result.error) {
+      entry.ssl = null;
+      entry.error = result.error;
+    } else {
+      entry.ssl = { issuer: result.issuer, validTo: result.validTo, daysRemaining: result.daysRemaining, authorized: result.authorized };
+      entry.error = null;
+    }
+  } catch (err) {
+    entry.lastChecked = new Date().toISOString();
+    entry.ssl = null;
+    entry.error = err.message || "Prüfung fehlgeschlagen";
+  }
+  return entry;
+}
+
+app.get("/api/watchlist", (req, res) => {
+  res.json({ entries: readWatchlist() });
+});
+
+app.post("/api/watchlist", async (req, res) => {
+  const host = normalizeHost(req.body.host);
+  if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  const list = readWatchlist();
+  if (list.some((e) => e.host === host)) return res.status(400).json({ error: "Host ist bereits auf der Watchlist" });
+  // Validate the target is even allowed BEFORE adding it — a blocked target must be rejected
+  // outright, not silently added with a permanent error state sitting on the watchlist forever.
+  try {
+    await resolveTarget(host);
+  } catch (err) {
+    if (handleTargetError(err, res)) return;
+    throw err;
+  }
+  let entry = { id: nodeCrypto.randomUUID(), host, addedBy: currentUser(req), addedAt: new Date().toISOString(), lastChecked: null, ssl: null, error: null };
+  entry = await refreshWatchlistEntry(entry);
+  list.push(entry);
+  saveWatchlist(list);
+  res.status(201).json(entry);
+});
+
+app.delete("/api/watchlist/:id", (req, res) => {
+  const list = readWatchlist();
+  const next = list.filter((e) => e.id !== req.params.id);
+  if (next.length === list.length) return res.status(404).json({ error: "Nicht gefunden" });
+  saveWatchlist(next);
+  res.status(204).end();
+});
+
+app.post("/api/watchlist/:id/recheck", async (req, res) => {
+  const list = readWatchlist();
+  const idx = list.findIndex((e) => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden" });
+  list[idx] = await refreshWatchlistEntry(list[idx]);
+  saveWatchlist(list);
+  res.json(list[idx]);
+});
+
+// Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is
+// independently best-effort so one unreachable host never blocks the others.
+setInterval(async () => {
+  const list = readWatchlist();
+  if (list.length === 0) return;
+  for (const entry of list) {
+    await refreshWatchlistEntry(entry);
+  }
+  saveWatchlist(list);
+}, 60 * 60 * 1000);
+
+// Weekly "domain health digest" — reuses the exact same Gesamt-Check logic the interactive tab
+// uses, run automatically for every watchlisted domain instead of only on demand. View-only, same
+// as the rest of the watchlist: no email/Slack alerting infra exists yet, so this stores the last
+// result for the UI to show rather than pushing it anywhere.
+async function refreshDigestEntry(entry) {
+  try {
+    const ip = await resolveTarget(entry.host);
+    const result = await runFullCheck(entry.host, ip);
+    entry.digest = { generatedAt: new Date().toISOString(), issues: result.issues };
+  } catch (err) {
+    entry.digest = { generatedAt: new Date().toISOString(), issues: [], error: err.message || "Prüfung fehlgeschlagen" };
+  }
+  return entry;
+}
+
+async function runWeeklyDigests() {
+  const list = readWatchlist();
+  if (list.length === 0) return;
+  for (const entry of list) {
+    await refreshDigestEntry(entry);
+  }
+  saveWatchlist(list);
+}
+const WEEKLY_MS = 7 * 24 * 60 * 60 * 1000;
+setInterval(() => runWeeklyDigests().catch((err) => console.error("weekly digest failed", err)), WEEKLY_MS);
+
+app.post("/api/watchlist/:id/digest", async (req, res) => {
+  const list = readWatchlist();
+  const idx = list.findIndex((e) => e.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden" });
+  list[idx] = await refreshDigestEntry(list[idx]);
+  saveWatchlist(list);
+  res.json(list[idx]);
+});
+
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
+// catch a rejected promise inside an async route handler, so one bad query would otherwise take
+// the whole process down for every request, not just the one that triggered it.
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (request failed, service kept running):", err);
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`lookup listening on ${PORT}`));

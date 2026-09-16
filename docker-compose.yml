@@ -1,0 +1,417 @@
+name: stack
+
+# Bounds every container's json-file log growth on disk (D2/D4: without this, a noisy or
+# misbehaving service can fill the host disk with log data with no rotation at all).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+networks:
+  web:
+    external: true
+  internal:
+    internal: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:
+  authentik_media:
+  authentik_certs:
+  authentik_templates:
+  know_uploads:
+  speak_library:
+  share_files:
+  lookup_data:
+  status_data:
+  doku_uploads:
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      # Legacy shared secret — kept only for the pass/dashboard Caddyfile blocks, which reverse_proxy
+      # to plain static-file Caddy containers with no internal-auth check of their own (nothing there
+      # reads this header, so its value doesn't matter for them). Every real Node backend below now
+      # gets its own dedicated secret instead of this one, so a compromised backend can no longer
+      # forge a valid X-Internal-Auth for any *other* backend — see the per-service *_INTERNAL_SECRET
+      # vars and caddy/Caddyfile's per-site header_up.
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      KNOW_INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
+      DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      CONVERT_INTERNAL_SECRET: ${CONVERT_INTERNAL_SECRET}
+      LOOKUP_INTERNAL_SECRET: ${LOOKUP_INTERNAL_SECRET}
+      SPEAK_INTERNAL_SECRET: ${SPEAK_INTERNAL_SECRET}
+      SHARE_INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
+      GO_INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
+      PROFILE_INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
+      STATUS_INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
+      LABELS_INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - web
+    depends_on:
+      - dashboard
+
+  postgresql:
+    image: docker.io/library/postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      start_period: 20s
+      interval: 30s
+      retries: 5
+      timeout: 5s
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASS}
+      POSTGRES_USER: authentik
+      POSTGRES_DB: authentik
+    networks:
+      - internal
+
+  authentik-server:
+    image: ghcr.io/goauthentik/server:2026.5.7
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "ak healthcheck"]
+      start_period: 60s
+      interval: 30s
+      retries: 5
+      timeout: 10s
+    command: server
+    environment: &authentik-env
+      AUTHENTIK_HOST: https://auth.emha.app
+      AUTHENTIK_HOST_BROWSER: https://auth.emha.app
+      # 2026.8+ only honours X-Forwarded-* from these networks (web + internal)
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.18.0.0/16,172.19.0.0/16
+      AUTHENTIK_POSTGRESQL__HOST: postgresql
+      AUTHENTIK_POSTGRESQL__USER: authentik
+      AUTHENTIK_POSTGRESQL__NAME: authentik
+      AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS}
+      AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
+      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL}
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
+      AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    volumes:
+      - authentik_media:/data
+      - authentik_templates:/templates
+      - ./authentik/blueprints:/blueprints/custom
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  authentik-worker:
+    image: ghcr.io/goauthentik/server:2026.5.7
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "ak healthcheck"]
+      start_period: 60s
+      interval: 30s
+      retries: 5
+      timeout: 10s
+    command: worker
+    environment: *authentik-env
+    volumes:
+      # No /var/run/docker.sock here (B4, 2026-09-11): it was mounted for Docker-based outpost
+      # management, but authentik has zero OutpostServiceConnection objects configured — only the
+      # built-in embedded proxy outpost is in use, which needs no Docker access. The mount was
+      # effectively host root for no functional benefit. If Docker-based outposts are ever wanted,
+      # front this with a docker-socket-proxy rather than mounting the raw socket again.
+      - authentik_media:/data
+      - authentik_certs:/certs
+      - authentik_templates:/templates
+      - ./authentik/blueprints:/blueprints/custom
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  dashboard:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    command: caddy run --config /etc/caddy/Caddyfile
+    volumes:
+      - ./dashboard/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./dashboard:/srv:ro
+    networks:
+      - web
+
+  pass:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    command: caddy run --config /etc/caddy/Caddyfile
+    volumes:
+      - ./pass/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./pass:/srv:ro
+    networks:
+      - web
+
+  authbrand:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    command: caddy run --config /etc/caddy/Caddyfile
+    volumes:
+      - ./authbrand/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./authbrand:/srv:ro
+    networks:
+      - web
+
+  shared:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    command: caddy run --config /etc/caddy/Caddyfile
+    volumes:
+      - ./shared/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./shared:/srv:ro
+    networks:
+      - web
+
+  know:
+    build: ./know
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
+      PGHOST: postgresql
+      PGUSER: know
+      PGPASSWORD: ${KNOW_PG_PASS}
+      PGDATABASE: know
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+    volumes:
+      - know_uploads:/app/uploads
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  doku:
+    build: ./doku
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      PGHOST: postgresql
+      PGUSER: doku
+      PGPASSWORD: ${DOKU_PG_PASS}
+      PGDATABASE: doku
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
+      PUBLIC_BASE_URL: https://doku.emha.app
+    volumes:
+      - doku_uploads:/app/uploads
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  convert:
+    build: ./convert
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${CONVERT_INTERNAL_SECRET}
+    networks:
+      - web
+
+  lookup:
+    build: ./lookup
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${LOOKUP_INTERNAL_SECRET}
+    volumes:
+      - lookup_data:/data
+    networks:
+      - web
+
+  speak:
+    build: ./speak
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      # speak is Debian-based (node:20-slim, for Piper's glibc binary) with curl, not wget.
+      test: ["CMD", "curl", "-fsS", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${SPEAK_INTERNAL_SECRET}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
+      AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}
+      AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION}
+    volumes:
+      - speak_library:/data/library
+    networks:
+      - web
+
+  share:
+    build: ./share
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
+    volumes:
+      - share_files:/data/shares
+    networks:
+      - web
+
+  go:
+    build: ./go
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
+      PGHOST: postgresql
+      PGUSER: go
+      PGPASSWORD: ${GO_PG_PASS}
+      PGDATABASE: go
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  profile:
+    build: ./profile
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
+      PGHOST: postgresql
+      PGUSER: profile
+      PGPASSWORD: ${PROFILE_PG_PASS}
+      PGDATABASE: profile
+    networks:
+      - internal
+      - web
+    depends_on:
+      - postgresql
+
+  status:
+    build: ./status
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
+    volumes:
+      - status_data:/data
+    networks:
+      - web
+
+  labels:
+    build: ./labels
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
+    networks:
+      - web

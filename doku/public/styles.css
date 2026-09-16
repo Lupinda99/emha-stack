@@ -1,0 +1,880 @@
+:root {
+  /* Device-type identity colors — semantic categorisation, deliberately separate from the
+     product accent (--accent). Used only as small stripes/badges, never as text-on-color,
+     so they don't need per-theme contrast tuning. */
+  --type-switch: #2f8f5b;
+  --type-patchpanel: #6b7280;
+  --type-firewall: #c2410c;
+  --type-router: #7c3aed;
+  --type-server: #0891b2;
+  --type-ups: #b45309;
+  --type-other: #6b7280;
+}
+
+main {
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.view-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.view-header h1 { margin: 0; font-size: 1.4rem; }
+.view-header .crumb { color: var(--muted); font-size: 0.85rem; margin-bottom: 0.2rem; }
+.view-header .crumb a { color: var(--muted); }
+
+.muted { color: var(--muted); font-size: 0.9rem; }
+
+/* --- Lists (customers, racks-as-cards, templates) --- */
+.list { display: flex; flex-direction: column; gap: var(--space-2); }
+.load-more-btn { align-self: center; margin-top: var(--space-3); }
+.empty-state {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+  color: var(--muted);
+}
+.empty-state .icon { color: var(--muted); margin: 0 auto var(--space-3); display: block; }
+.empty-state h2 { font-size: 1.05rem; color: var(--text); margin: 0 0 0.3rem; }
+.empty-state p { margin: 0 0 var(--space-4); font-size: 0.9rem; }
+.list-row {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  text-decoration: none;
+  color: var(--text);
+}
+.list-row:hover { border-color: var(--accent-solid); }
+.list-row .name { font-weight: 600; }
+.list-row .meta { color: var(--muted); font-size: 0.85rem; margin-top: 2px; }
+.list-row .actions { display: flex; gap: var(--space-2); }
+
+.rack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+.rack-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  text-decoration: none;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.rack-card:hover { border-color: var(--accent-solid); }
+.rack-card .name { font-weight: 600; }
+.rack-card .meta { color: var(--muted); font-size: 0.8rem; font-family: var(--font-mono); }
+
+/* --- Standorte (location groups on the Schränke page) --- */
+.location-group { margin-bottom: var(--space-5); }
+.location-group + .location-group { padding-top: var(--space-5); border-top: 1px solid var(--border); }
+.location-group-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.location-group-header h2 { margin: 0; font-size: 1.05rem; }
+.location-group-header .location-notes { margin: 0; flex-basis: 100%; }
+.location-actions { display: flex; gap: var(--space-2); margin-left: auto; }
+.btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
+
+/* --- Forms / dialog --- */
+.overlay {
+  position: fixed; inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 3rem 1rem;
+  overflow-y: auto;
+  animation: overlay-fade-in 0.15s ease-out;
+}
+@keyframes overlay-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-card-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay, .dialog-card { animation: none; }
+}
+.dialog-card {
+  background: var(--card);
+  border-radius: var(--radius-lg);
+  max-width: 460px;
+  width: 100%;
+  padding: var(--space-5);
+  animation: dialog-card-in 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
+  position: relative;
+}
+.dialog-card h2 { margin: 0 0 var(--space-3); font-size: 1.15rem; }
+.dialog-card label { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.8rem 0 0.3rem; }
+.dialog-card input, .dialog-card select, .dialog-card textarea,
+.page-search-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.page-search-input { max-width: 420px; margin-bottom: var(--space-4); display: block; }
+
+/* Prominent search box on the Kunden landing page — was a small "Suche" link to a separate page,
+   now the primary, always-visible way in (mirrors know.emha.app's own big search bar). */
+.kunden-search-wrap { position: relative; max-width: 640px; }
+.kunden-search-icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.kunden-search-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 1.05rem;
+  padding: 0.85rem 1rem 0.85rem 2.6rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+}
+.kunden-search-input:focus { outline: none; border-color: var(--accent-solid); }
+
+/* Persistent search in the top app bar — reachable from every page, not just the Kunden landing
+   page (that one stays as-is, a prominent way in when you're already there). */
+.header-search { position: relative; flex: 1; max-width: 420px; margin: 0 var(--space-4); }
+.header-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.header-search-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 0.85rem;
+  padding: 0.45rem 0.6rem 0.45rem 2rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+}
+.header-search-input:focus { outline: none; border-color: var(--accent-solid); }
+.header-search-results {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  right: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  z-index: 90;
+  padding: 0.4rem;
+}
+.header-search-results .hsr-row {
+  display: block;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  text-decoration: none;
+}
+.header-search-results .hsr-row:hover { background: var(--bg); }
+.header-search-results .hsr-type { font-size: 0.72rem; color: var(--accent); font-weight: 600; }
+.header-search-results .hsr-label { font-weight: 600; font-size: 0.9rem; }
+.header-search-results .hsr-meta { font-size: 0.78rem; color: var(--muted); }
+@media (max-width: 640px) {
+  .header-search { order: 3; flex-basis: 100%; max-width: none; margin: 0; }
+}
+.dialog-card .checkbox-row { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.9rem; }
+.dialog-card .checkbox-row input { width: auto; }
+.dialog-card .checkbox-row label { margin: 0; font-weight: 400; }
+.dialog-card .actions { margin-top: var(--space-4); display: flex; gap: var(--space-2); justify-content: flex-end; }
+.dialog-card .field-error { color: var(--danger); font-size: 0.82rem; margin-top: var(--space-2); }
+.status-fail { color: var(--danger); font-weight: 600; }
+.status-warn { color: #b8860b; font-weight: 600; }
+.dialog-card .hint { color: var(--muted); font-size: 0.78rem; margin-top: 0.2rem; }
+
+/* --- IT-Dokumentation (tabs, network-overview form, record tables) --- */
+.tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.tab-btn {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 0.6rem 0.1rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active { color: var(--accent-solid); border-bottom-color: var(--accent-solid); }
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-4) var(--space-4);
+  /* Without this, a taller cell (e.g. Telefonanlage's extra Link sub-field) stretches every other
+     cell in the same grid row to match it via Grid's default align-items:stretch, leaving visible
+     empty space under their inputs — each field should just sit at its own natural height instead. */
+  align-items: start;
+}
+.field-grid .field { display: flex; flex-direction: column; gap: 0.3rem; }
+.field-grid .field label { font-size: 0.85rem; font-weight: 600; }
+.field-grid .field input {
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+}
+.field-grid .field input.mono { font-family: var(--font-mono); font-size: 0.85rem; }
+.field-grid .actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+/* Thematic grouping for long flat forms (e.g. Netzwerk/Domäne/Systeme/WLAN in der
+   IT-Dokumentation) so 15+ fields don't read as one undifferentiated grid. */
+.field-group { border: none; padding: 0; margin: 0 0 var(--space-6); }
+/* A field-group that follows plain fields (the tag input, in the record dialog) needs top spacing
+   of its own — the shared rule above only spaces groups apart from what comes after them. */
+.dialog-card form > .field-group { margin-top: var(--space-5); }
+.field-group legend {
+  width: 100%;
+  padding: 0 0 var(--space-2);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text);
+}
+#network-overview-form > .actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-6);
+}
+
+.btn-icon {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 0.95rem;
+  line-height: 1;
+  padding: 0.3rem 0.45rem;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+.btn-icon:hover { background: var(--border); color: var(--text); }
+
+.attachment-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.attachment-tile { position: relative; }
+.attachment-thumb { width: 100%; height: 90px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border); display: block; }
+.attachment-file-link { display: flex; align-items: center; justify-content: center; height: 90px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.8rem; text-align: center; padding: 0.4rem; word-break: break-word; color: var(--text); text-decoration: none; }
+.attachment-delete { position: absolute; top: 2px; right: 2px; background: var(--card); border: 1px solid var(--border); }
+
+/* Password fields: masked-by-default display (table cells) + type=password inputs (forms/
+   dialogs), both with an eye-toggle and a copy button — password-manager-style reveal/copy. */
+.sensitive-cell { white-space: nowrap; }
+.sensitive-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.sensitive-value { letter-spacing: 1px; }
+.sensitive-empty { color: var(--muted); letter-spacing: normal; }
+
+.input-with-actions { display: flex; align-items: center; gap: 4px; }
+div.input-with-actions > input { flex: 1; min-width: 0; width: auto; }
+
+.btn-icon.reveal-btn.active,
+.btn-icon.pw-reveal-btn.active { color: var(--accent-solid); }
+
+/* --- Rack elevation view --- */
+.rack-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.rack-elevation {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+}
+.rack-ruler {
+  flex-shrink: 0;
+  width: 30px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--muted);
+  text-align: right;
+  position: relative;
+}
+.rack-ruler .tick {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+}
+.rack-body {
+  position: relative;
+  flex-shrink: 0;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--bg) 0,
+    var(--bg) calc(var(--u, 28px) - 1px),
+    var(--border) calc(var(--u, 28px) - 1px),
+    var(--border) var(--u, 28px)
+  );
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+/* Device face: a labeled header strip on top (name/type/remove), the port block below it — the
+   way a real rack unit reads front-on, label above the ports rather than squeezed beside them. */
+.device {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--type-color, var(--muted));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  cursor: default;
+}
+.device.dragging { opacity: 0.5; }
+.device-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.device-name {
+  font-weight: 600; font-size: 0.72rem; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 50%;
+  cursor: pointer;
+}
+.device-name:hover { text-decoration: underline; color: var(--accent); cursor: grab; }
+.device-name:active { cursor: grabbing; }
+.device-type {
+  font-size: 0.62rem; color: var(--muted); font-family: var(--font-mono); line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.device-remove {
+  margin-left: auto;
+  flex-shrink: 0;
+  background: none; border: none; color: var(--muted); font-size: 0.85rem; padding: 0 4px; cursor: pointer; line-height: 1;
+}
+.device-remove:hover { color: var(--danger); }
+/* Small outlined badge-link to the device's know.emha.app KB entry, reading like a cable label
+   consistent with the .tag styling used for KB tags on know.emha.app itself. */
+.device-know-link {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.device-know-link:hover { background: var(--accent); color: white; }
+
+.device-label-btn {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 4px;
+  background: none;
+  cursor: pointer;
+}
+.device-label-btn:hover { border-color: var(--accent-solid); color: var(--accent); }
+
+.port-area {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* Vertical padding needs to clear the highlight outline (2px + 1px offset = 3px beyond the
+     port's own border), or the outline gets clipped by this container's overflow:hidden — same
+     for the gap between the two port rows below. */
+  padding: 5px 6px;
+  overflow: hidden;
+  min-height: 0;
+}
+.port-rows { display: flex; flex-direction: column; gap: 5px; justify-content: center; flex-shrink: 0; }
+.port-row { display: flex; gap: 2px; }
+.port {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--muted);
+  background: var(--bg);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+.port:hover { border-color: var(--accent-solid); color: var(--text); }
+.port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: white; }
+.port.pending { background: var(--accent); border-color: var(--accent); color: white; outline: 2px solid var(--accent-solid); outline-offset: 1px; }
+/* The counterpart of whichever port the pointer is over right now — lets you find the other end
+   of a cable without leaving the rack view, wherever it sits on the elevation. */
+.port.highlight { outline: 2px solid var(--danger); outline-offset: 1px; }
+/* SFP/SFP+ uplinks are a physically different port type on the same device face — dashed so
+   they read as distinct from the RJ45 group without needing a second color. */
+.port.sfp { border-style: dashed; }
+.port.sfp.connected, .port.sfp.pending { border-style: solid; }
+.port-divider { width: 1px; align-self: stretch; background: var(--border); flex-shrink: 0; }
+
+/* --- Side panel: which patch panel goes to which switch --- */
+/* stretch, not flex-start: a short rack (few HE) left the Verbindungsübersicht panel sized to
+   its own short content while the rack card carried on much taller beside it, leaving a big gap
+   under the panel — stretching both to the taller one's height keeps them visually matched. */
+.rack-layout { display: flex; gap: var(--space-4); align-items: stretch; flex-wrap: wrap; }
+/* Hug the rack's actual content width instead of stretching to fill the row — with flex:1 this
+   left a large empty border-enclosed gap once the rack got narrower than the available space. */
+.rack-layout .rack-elevation { flex: 0 1 auto; max-width: 100%; }
+.device-summary {
+  width: 260px;
+  flex-shrink: 0;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+.device-summary h2 { margin: 0 0 var(--space-3); font-size: 0.95rem; }
+.summary-row {
+  display: flex; align-items: center; gap: 0.4rem;
+  font-size: 0.82rem; padding: 0.35rem 0.3rem;
+  border-top: 1px solid var(--border);
+  width: 100%;
+  font-family: inherit;
+  color: inherit;
+  background: none;
+  border-left: none; border-right: none; border-bottom: none;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+.summary-row:first-of-type { border-top: none; }
+.summary-row:hover { background: var(--bg); }
+.summary-row span:nth-child(1), .summary-row span:nth-child(3) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary-count {
+  margin-left: auto; font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rack-legend { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: 0.78rem; color: var(--muted); }
+.rack-legend .item { display: flex; align-items: center; gap: 0.3rem; }
+.rack-legend .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+.port-popover {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  font-size: 0.85rem;
+  max-width: 420px;
+}
+.port-popover .row { margin-bottom: 4px; }
+.port-popover .actions { margin-top: var(--space-2); }
+
+/* --- Connections table --- */
+table.conn-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+table.conn-table th, table.conn-table td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border); }
+table.conn-table th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: none; }
+table.conn-table td.mono { font-family: var(--font-mono); font-size: 0.8rem; }
+table.conn-table td input[type="text"],
+table.conn-table td input[type="password"] {
+  width: 100%;
+  min-width: 110px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+table.conn-table td .input-with-actions { min-width: 130px; }
+
+/* Long freeform text columns (Bemerkungen/Sonstiges) — truncate to one line instead of blowing up
+   the row height with a multi-line wrap; the full text is still reachable via the native title
+   tooltip and by opening the entry. */
+table.conn-table td.cell-clamp {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Same device-type identity colors the rack/Patchfeld view uses, carried into the flat
+   Geräte-Tabelle as a small dot so a long device list scans as fast as the rack view does. */
+.type-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+/* Row "⋯" popover (see renderRecordListSection/closeRowMoreMenu in app.js) — appended to <body>
+   and positioned via JS (getBoundingClientRect), so `position: fixed` here, not absolute inside
+   the row, which would get clipped by the table's own overflow-x:auto scroll wrapper. */
+.row-more-menu {
+  position: fixed;
+  min-width: 220px;
+  max-width: 320px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  padding: var(--space-2) var(--space-3);
+  z-index: 200;
+}
+.row-more-menu .rmm-field { padding: 0.4rem 0; border-bottom: 1px solid var(--border); }
+.row-more-menu .rmm-field:last-child { border-bottom: none; }
+.row-more-menu .rmm-label { font-size: 0.72rem; color: var(--muted); margin-bottom: 0.15rem; }
+.row-more-menu .rmm-value { font-size: 0.85rem; color: var(--text); word-break: break-word; }
+
+/* A record-list row's name acting as a click-to-open link (e.g. Benutzer) shouldn't read as a
+   plain browser hyperlink — that clashes with the rest of the dark-themed table. */
+.rt-row-open { color: var(--text); font-weight: 600; text-decoration: none; }
+.rt-row-open:hover { color: var(--accent); text-decoration: underline; }
+
+/* Dark-theme-aware checkboxes now come from shared tokens.css (`input[type="checkbox"] {
+   accent-color: ... }`, the same one-line pattern pass.emha.app already used) — this used to be a
+   heavier local appearance:none + hand-drawn checkmark, kept only here until the shared rule
+   existed everywhere (2026-09-13 cross-app consistency pass). */
+
+/* Re-Scan diff cells: what changed since the last import/documentation */
+.diff-old { text-decoration: line-through; color: var(--muted); }
+.diff-new { color: var(--accent-solid); font-weight: 600; }
+table.conn-table .vlan-tag {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 0 5px;
+}
+
+@media (max-width: 640px) {
+  .rack-body { min-width: 320px; }
+}
+
+/* Only shown when printing (see @media print below) — a compact header carrying what a loose
+   printout needs on its own: which customer/rack this is and a QR code back to the live page. */
+.rack-print-header {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+}
+
+#device-label-print { display: none; }
+#itdoku-print-area { display: none; }
+#import-summary-print { display: none; }
+
+
+/* --- Kunden-Dashboard ---------------------------------------------------- */
+/* The customer landing page. Structure carries the information here: the KPI row is four equal
+   tiles (no hero number — none of these four is more important than the others, and inventing a
+   lead figure would be a lie about which one you came for), each tile a link to where that number
+   lives. The left rule on a tile is the patch-panel port marker the rest of the app uses, not
+   decoration: it's what makes a row of numbers read as ports on a panel rather than SaaS cards. */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+.kpi-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+  text-decoration: none;
+  color: var(--text);
+}
+.kpi-tile:hover { border-color: var(--accent); }
+.kpi-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kpi-label { font-size: var(--fs-sm); color: var(--muted); }
+/* Proportional figures deliberately (no tabular-nums): these are standalone display numbers, not a
+   column that has to align vertically. */
+.kpi-value { font-size: 2rem; font-weight: 600; line-height: 1.1; }
+.kpi-sub { font-size: var(--fs-xs); color: var(--muted); min-height: 1.1em; }
+.kpi-sub.status-warn { color: #b8860b; }
+
+/* Two deliberate columns rather than auto-fit: with three tracks the four cards wrapped into a
+   ragged 3+1 with a hole beside the last one. Paired instead — Standorte next to the type
+   breakdown, the two "what needs attention" lists below them. */
+.dash-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 1000px) {
+  .dash-grid { grid-template-columns: 1fr 1fr; }
+}
+.dash-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+}
+.dash-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.dash-card-head h2 { margin: 0; font-size: 1rem; }
+.dash-subsection { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.dash-subsection h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
+
+.loc-list, .dash-list { list-style: none; margin: 0; padding: 0; }
+.loc-item { padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+.loc-item:first-child { border-top: 0; padding-top: 0; }
+.loc-name { font-weight: 600; color: var(--text); text-decoration: none; }
+.loc-name:hover { color: var(--accent); }
+.loc-notes { font-size: var(--fs-xs); margin: 2px 0 0; }
+.loc-stats { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: 4px; font-size: var(--fs-xs); color: var(--muted); }
+.loc-item-unassigned .loc-name { color: var(--muted); }
+
+.dash-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.dash-list li:first-child { border-top: 0; }
+.dash-list-main { min-width: 0; }
+.dash-list-meta { white-space: nowrap; font-size: var(--fs-xs); }
+
+/* Horizontal magnitude bars — one hue (the accent), because the job is "compare how many", not
+   "tell these apart"; the per-type identity color stays on the dot beside the label, exactly as in
+   the Geräte table. Every bar is directly labeled, so there is no legend to keep in sync. */
+.bar-list { display: flex; flex-direction: column; gap: var(--space-2); }
+.bar-row { display: grid; grid-template-columns: minmax(80px, 9rem) 1fr 2.5rem; align-items: center; gap: var(--space-3); font-size: var(--fs-sm); }
+.bar-label { display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { background: var(--bg); border-radius: var(--radius-pill); height: 8px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-pill); min-width: 3px; }
+.bar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* --- Filter-Chips + Sortierung in den Record-Listen ---------------------- */
+.rt-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+.chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.chip-group-label { font-size: var(--fs-xs); color: var(--muted); }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.25rem 0.7rem;
+  font: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--accent); }
+.chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.chip-count { opacity: 0.7; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] .chip-count { opacity: 0.85; }
+.rt-result-count { margin-left: auto; font-size: var(--fs-xs); }
+
+/* Specificity note: the base rule is `table.conn-table th` (0,1,2), so a plain `.sortable-table th`
+   (0,1,1) would lose and the cell would keep its padding *plus* the button's — a visible ~20px
+   header/column misalignment (seen live before this was qualified). */
+table.conn-table.sortable-table th { padding: 0; }
+.sortable-table th .th-sort {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 0.5rem 0.6rem;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sortable-table th .th-sort:hover { color: var(--accent); }
+.sort-arrow { color: var(--accent); font-size: 0.8em; }
+
+/* --- Tags ---------------------------------------------------------------- */
+.tag-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tag-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.1rem 0.55rem;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.tag-remove { background: none; border: 0; padding: 0 0 0 2px; color: var(--muted); cursor: pointer; font-size: 1rem; line-height: 1; }
+.tag-remove:hover { color: var(--danger); }
+.tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tag-chips { display: contents; }
+.dialog-card .tag-input input { flex: 1; min-width: 12ch; margin: 0; }
+
+/* --- Geräte-Beziehungen (kompakte Liste im Geräte-Dialog) ---------------- */
+/* The relations block follows the tag field directly in the dialog, and a legend sitting flush
+   against the input above reads as part of it — give the fieldset its own breathing room. */
+#rt-relations { margin-top: var(--space-2); }
+.dialog-card .field-group + .field-error { margin-top: var(--space-3); }
+.relation-list { list-style: none; margin: 0 0 var(--space-3); padding: 0; }
+.relation-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.relation-dir { color: var(--muted); font-family: var(--font-mono); }
+.relation-label { color: var(--muted); }
+.relation-device { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.relation-origin { font-size: var(--fs-xs); }
+.relation-row .relation-delete-btn { margin-left: auto; }
+.relation-add { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.dialog-card .relation-add input { flex: 1 1 10rem; margin: 0; }
+.dialog-card .relation-add select { flex: 2 1 12rem; margin: 0; }
+
+/* --- Notizen / Runbooks -------------------------------------------------- */
+.note-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.note-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
+}
+.note-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.note-head h3 { margin: 0; font-size: 1rem; }
+.note-actions { display: flex; gap: var(--space-2); }
+/* Line breaks are the whole formatting model here (see linkifyText) — no Markdown, so pre-wrap is
+   what makes a pasted runbook look like the runbook it was. */
+.note-body { white-space: pre-wrap; margin-top: var(--space-2); font-size: var(--fs-base); max-width: 75ch; }
+.note-steps { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.note-step { display: flex; align-items: baseline; gap: var(--space-3); padding: 3px 0; }
+.note-step label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.note-step input { width: auto; }
+.note-step.done .note-step-text { text-decoration: line-through; color: var(--muted); }
+.note-step-meta { font-size: var(--fs-xs); margin-left: auto; white-space: nowrap; }
+.note-step-hint { font-size: var(--fs-xs); margin: var(--space-2) 0 0; }
+.note-foot { font-size: var(--fs-xs); margin-top: var(--space-3); }
+.note-step-row { display: flex; gap: var(--space-2); align-items: center; margin-bottom: 6px; }
+.dialog-card .note-step-row input { margin: 0; }
+
+
+/* --- Import-Abgleich + Doppel-Einträge ---------------------------------- */
+/* Der Abgleich-Block hängt unter der Gerätezeile, zu der er gehört — eingerückt und ohne eigene
+   Zellenränder, damit er als Erläuterung dieser Zeile liest und nicht als weiteres Gerät. */
+.import-diff { padding: var(--space-2) 0 var(--space-3) var(--space-5); font-size: var(--fs-sm); }
+.diff-fills { margin-bottom: 4px; }
+.diff-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 3px 0;
+}
+.diff-label { min-width: 9rem; font-weight: 600; }
+.diff-conflict label { display: inline-flex; align-items: center; gap: 5px; font-weight: 400; margin: 0; }
+.diff-conflict input[type="radio"] { width: auto; margin: 0; }
+
+.dup-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  background: var(--card);
+}
+.dup-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.dup-merge-toggle { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: var(--space-2); }
+.dup-merge-toggle input { width: auto; }
+.loc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+
+@media print {
+  .no-print { display: none !important; }
+  .rack-print-header { display: flex !important; }
+  body { background: #fff; color: #000; }
+  /* Port/legend colors are the whole point of a printed patch doc — without this browsers
+     default to skipping background colors entirely when printing. */
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .rack-layout { display: block; }
+  .rack-elevation { overflow: visible !important; }
+  .device { break-inside: avoid; }
+  a { color: inherit; text-decoration: none; }
+
+  #device-label-print { display: block; }
+  .device-label-sheet { display: flex; align-items: center; gap: 8mm; padding: 10mm; }
+  .device-label-sheet img { width: 30mm; height: 30mm; }
+  .dl-title { font-weight: 700; font-size: 13pt; }
+  .dl-subtitle { font-size: 10pt; color: #444; }
+
+  #itdoku-print-area { display: block; padding: 10mm; }
+  #import-summary-print { display: block; padding: 10mm; }
+  .itdoku-print h1 { font-size: 16pt; margin: 0 0 2mm; }
+  .itdoku-print h3 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+  .print-row { display: flex; justify-content: space-between; gap: 4mm; font-size: 9pt; padding: 0.5mm 0; }
+  .print-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+  .print-table th, .print-table td { border: 1px solid #ccc; padding: 1mm 2mm; text-align: left; }
+  .print-table { break-inside: auto; }
+  .print-table tr { break-inside: avoid; }
+}

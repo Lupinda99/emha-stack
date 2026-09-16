@@ -1,0 +1,188 @@
+version: 1
+metadata:
+  name: access-control
+entries:
+  - model: authentik_core.group
+    id: group-admins
+    identifiers:
+      name: admins
+    attrs:
+      name: admins
+      is_superuser: true
+
+  - model: authentik_core.group
+    id: group-tool-know
+    identifiers:
+      name: tool-know
+    attrs:
+      name: tool-know
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-know
+    identifiers:
+      name: tool-know-access
+    attrs:
+      # Superusers (the "admins" group) always pass, regardless of tool-specific group membership —
+      # per-app groups are for granting individual staff access without making them superusers.
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-know")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, know]]
+      policy: !KeyOf policy-tool-know
+    attrs:
+      target: !Find [authentik_core.application, [slug, know]]
+      policy: !KeyOf policy-tool-know
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-doku
+    identifiers:
+      name: tool-doku
+    attrs:
+      name: tool-doku
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-doku
+    identifiers:
+      name: tool-doku-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-doku")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, doku]]
+      policy: !KeyOf policy-tool-doku
+    attrs:
+      target: !Find [authentik_core.application, [slug, doku]]
+      policy: !KeyOf policy-tool-doku
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-convert
+    identifiers:
+      name: tool-convert
+    attrs:
+      name: tool-convert
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-convert
+    identifiers:
+      name: tool-convert-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-convert")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, convert]]
+      policy: !KeyOf policy-tool-convert
+    attrs:
+      target: !Find [authentik_core.application, [slug, convert]]
+      policy: !KeyOf policy-tool-convert
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-lookup
+    identifiers:
+      name: tool-lookup
+    attrs:
+      name: tool-lookup
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-lookup
+    identifiers:
+      name: tool-lookup-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-lookup")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, lookup]]
+      policy: !KeyOf policy-tool-lookup
+    attrs:
+      target: !Find [authentik_core.application, [slug, lookup]]
+      policy: !KeyOf policy-tool-lookup
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-speak
+    identifiers:
+      name: tool-speak
+    attrs:
+      name: tool-speak
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-speak
+    identifiers:
+      name: tool-speak-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-speak")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, speak]]
+      policy: !KeyOf policy-tool-speak
+    attrs:
+      target: !Find [authentik_core.application, [slug, speak]]
+      policy: !KeyOf policy-tool-speak
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-pass
+    identifiers:
+      name: tool-pass
+    attrs:
+      name: tool-pass
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-pass
+    identifiers:
+      name: tool-pass-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-pass")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, pass]]
+      policy: !KeyOf policy-tool-pass
+    attrs:
+      target: !Find [authentik_core.application, [slug, pass]]
+      policy: !KeyOf policy-tool-pass
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-share
+    identifiers:
+      name: tool-share
+    attrs:
+      name: tool-share
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-share
+    identifiers:
+      name: tool-share-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-share")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, share]]
+      policy: !KeyOf policy-tool-share
+    attrs:
+      target: !Find [authentik_core.application, [slug, share]]
+      policy: !KeyOf policy-tool-share
+      order: 0
+      enabled: true

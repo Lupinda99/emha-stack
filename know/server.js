@@ -1,0 +1,1066 @@
+const express = require("express");
+const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+const { Pool } = require("pg");
+const Anthropic = require("@anthropic-ai/sdk");
+const PDFDocument = require("pdfkit");
+const ExcelJS = require("exceljs");
+const pdfParse = require("pdf-parse");
+
+const app = express();
+
+// Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
+// localhost, never reachable from outside it) — registered before the internal-secret gate so
+// it does not need X-Internal-Auth. Reveals nothing but process liveness.
+app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+// --- Interne Aufruf-Sperre ---
+// Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
+// nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
+// direkt auf Port 3000 erreichen und damit die Pruefung komplett umgehen. Caddy stempelt daher
+// jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
+// Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
+// zu laufen.
+const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+app.use((req, res, next) => {
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(INTERNAL_SECRET);
+  if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+    return res.status(403).type("text/plain").send("Forbidden");
+  }
+  next();
+});
+app.use(express.json({ limit: "2mb" }));
+
+const pool = new Pool({
+  host: process.env.PGHOST || "postgresql",
+  user: process.env.PGUSER || "know",
+  password: process.env.PGPASSWORD,
+  database: process.env.PGDATABASE || "know",
+});
+
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+const UPLOAD_DIR = "/app/uploads";
+if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+    filename: (req, file, cb) => {
+      const safeExt = path.extname(file.originalname).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
+      cb(null, `${crypto.randomUUID()}${safeExt}`);
+    },
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+// Handles every import format (csv/xlsx/xls/pdf/txt/md), not just CSV anymore — kept the same
+// 10MB cap across all of them, which comfortably covers a vendor-supplied error list in any of
+// these formats.
+const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+
+const MAX_ATTACHMENTS_TOTAL = 5 * 1024 * 1024 * 1024; // 5 GB across all attachments combined
+const MIN_FREE_DISK = 2 * 1024 * 1024 * 1024; // refuse uploads if free disk would drop below this
+function freeDiskBytes() {
+  const stat = fs.statfsSync(UPLOAD_DIR);
+  return stat.bavail * stat.bsize;
+}
+
+async function initDb() {
+  const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
+  await pool.query(schema);
+}
+
+// Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
+// re-decode to fix mangled umlauts etc. in names.
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+
+function currentUser(req) {
+  return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+
+function isAdminReq(req) {
+  return headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins");
+}
+
+const CATEGORIES = [
+  "Telefonanlagen & VoIP",
+  "Windows & Systeme",
+  "Netzwerk",
+  "Hardware",
+  "Drucker & MFP",
+  "Microsoft 365 & Cloud",
+  "Sicherheit",
+  "Sonstiges",
+];
+
+const MIN_INPUT_LEN = 10;
+const MAX_INPUT_LEN = 10000;
+
+app.get("/api/me", (req, res) => {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  res.json({
+    user: currentUser(req),
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email: headerUtf8(req, "X-Authentik-Email"),
+    isAdmin: groups.includes("admins"),
+  });
+});
+
+app.get("/api/categories", (req, res) => {
+  res.json({ categories: CATEGORIES });
+});
+
+// AI-structure a freeform problem/solution description, plus duplicate check.
+app.post("/api/structure", async (req, res) => {
+  const { text } = req.body;
+  if (!text || typeof text !== "string") return res.status(400).json({ error: "text fehlt" });
+  const trimmed = text.trim();
+  if (trimmed.length < MIN_INPUT_LEN) {
+    return res.status(400).json({ error: `Text ist zu kurz (mindestens ${MIN_INPUT_LEN} Zeichen).` });
+  }
+  if (trimmed.length > MAX_INPUT_LEN) {
+    return res.status(400).json({ error: `Text ist zu lang (maximal ${MAX_INPUT_LEN} Zeichen).` });
+  }
+
+  try {
+    // Context from the user's own recent entries, so the AI keeps titles/tags consistent
+    // and can spot likely duplicates. Everything here is shared internally, so no per-user filtering needed.
+    const recent = await pool.query(
+      `SELECT title, tags FROM entries ORDER BY created_at DESC LIMIT 30`
+    );
+    const recentContext = recent.rows
+      .map((r) => `- ${r.title} [${(r.tags || []).join(", ")}]`)
+      .join("\n");
+
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 1500,
+      system:
+        "Du strukturierst technische Problem-/Lösungsbeschreibungen eines IT-Dienstleisters/Systemhauses " +
+        "(Telefonanlagen/VoIP, Windows-Systeme, Netzwerk, Hardware, Drucker, Microsoft 365, Sicherheit etc.) in ein festes JSON-Format. " +
+        "Antworte AUSSCHLIESSLICH mit validem JSON, keine Erklärungen, kein Markdown-Codeblock drumherum.\n\n" +
+        "Regeln:\n" +
+        '- "title": max. 70 Zeichen, Format "System – Problem", z.B. "3CX – SIP-Trunk registriert sich nicht"\n' +
+        `- "category": eine aus: ${CATEGORIES.join(", ")}\n` +
+        '- "context": PFLICHTFELD, niemals leer. 1-2 Sätze, die das Problem/Symptom beschreiben — WIE es sich zeigt bzw. WANN es auftritt (z.B. "Beim Wählen einer externen Nummer bricht der Anruf nach 2 Sekunden ab."). ' +
+        "Jeder Eintrag muss dieselbe Struktur haben: erst das Problem (dieses Feld), dann die Lösung (solution_steps) — das ist wichtiger als Kürze, wiederhole notfalls sinngemäß, was im Titel schon steht.\n" +
+        '- "solution_steps": Lösung IMMER als nummerierte Einzelschritte (Array von Strings). Menüpunkte/UI-Begriffe in Markdown fett hervorheben (**so**). Literale Befehle, Dateipfade, Konfigurationswerte, IP-Adressen und Fehlercodes IMMER in Backticks setzen (`so`), niemals fett. Erfinde KEINE Schritte, die nicht im Text stehen oder sich zwingend daraus ergeben.\n' +
+        '- "tags": maximal 5 Stichworte. Das ERSTE Tag ist immer die Marke/das Produkt (z.B. Snom, Mitel, 3CX, Microsoft, Lancom, HP, Konica Minolta, Fortinet). Falls keine Marke erkennbar ist, nimm das Hauptsystem als erstes Tag.\n' +
+        '- "possible_duplicate_of": falls einer der folgenden bestehenden Einträge inhaltlich (nicht nur wortgleich) das gleiche Problem behandelt, gib dessen exakten Titel als String zurück, sonst null.\n\n' +
+        "Bestehende Einträge (nur Titel + Tags, zum Abgleich):\n" +
+        (recentContext || "(noch keine vorhanden)") +
+        '\n\nFormat: {"title": string, "category": string, "context": string, "solution_steps": string[], "tags": string[], "possible_duplicate_of": string|null}',
+      messages: [{ role: "user", content: trimmed }],
+    });
+    const raw = msg.content[0].text.trim();
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const structured = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+
+    // DB-side trigram pre-filter as a second, independent signal alongside the AI's own judgement.
+    const dup = await pool.query(
+      `SELECT id, title, category, similarity(search_text, $1) AS score
+       FROM entries
+       WHERE search_text % $1
+          OR tags && $2::text[]
+       ORDER BY score DESC
+       LIMIT 5`,
+      [structured.title + " " + (structured.context || ""), structured.tags || []]
+    );
+
+    res.json({ structured, possible_duplicates: dup.rows });
+  } catch (err) {
+    console.error("structure error", err);
+    res.status(500).json({ error: "KI-Strukturierung fehlgeschlagen" });
+  }
+});
+
+// Chat assistant that answers ONLY from entries stored in this knowledge base — never from general model knowledge.
+// The assistant forwards its input to a paid model API, so both the question and the replayed
+// history need the same hard caps /api/structure already has — otherwise a single oversized
+// request turns into an unbounded token bill.
+const MAX_QUESTION_LEN = 2000;
+const MAX_HISTORY_TURNS = 20;
+const MAX_HISTORY_CHARS = 20000;
+
+app.post("/api/assistant", async (req, res) => {
+  const { question } = req.body;
+  let { history } = req.body;
+  if (!question || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
+  if (String(question).length > MAX_QUESTION_LEN) {
+    return res.status(400).json({ error: `Frage ist zu lang (maximal ${MAX_QUESTION_LEN} Zeichen).` });
+  }
+  if (!Array.isArray(history)) history = [];
+  // Keep the most recent turns that fit the budget — walk backwards so trimming drops the oldest
+  // context, not the turn the user just asked about.
+  const trimmed = [];
+  let historyChars = 0;
+  for (const turn of history.slice(-MAX_HISTORY_TURNS).reverse()) {
+    historyChars += JSON.stringify(turn || "").length;
+    if (historyChars > MAX_HISTORY_CHARS) break;
+    trimmed.unshift(turn);
+  }
+  history = trimmed;
+
+  try {
+    // Retrieval: narrow to relevant entries via trigram/ILIKE/tag match first; if too few hits, fall back to
+    // the most recent entries so the model still has something to reason over (and can correctly say "nicht gefunden").
+    let candidates = await pool.query(
+      `SELECT id, title, category, tags, context, solution_steps, similarity(search_text, $1) AS score
+       FROM entries
+       WHERE search_text % $1
+          OR search_text ILIKE '%' || $1 || '%'
+          OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%')
+       ORDER BY score DESC
+       LIMIT 25`,
+      [question]
+    );
+    if (candidates.rows.length < 5) {
+      const recent = await pool.query(
+        `SELECT id, title, category, tags, context, solution_steps FROM entries ORDER BY created_at DESC LIMIT 40`
+      );
+      const seen = new Set(candidates.rows.map((r) => r.id));
+      candidates = { rows: [...candidates.rows, ...recent.rows.filter((r) => !seen.has(r.id))] };
+    }
+
+    if (candidates.rows.length === 0) {
+      return res.json({
+        answer: "In know sind noch keine Einträge vorhanden, dazu kann ich also nichts finden.",
+        found: false,
+        sources: [],
+      });
+    }
+
+    const context = candidates.rows
+      .map(
+        (e) =>
+          `### Eintrag #${e.id}: ${e.title}\nKategorie: ${e.category}\nTags: ${(e.tags || []).join(", ")}\n` +
+          `${e.context ? "Kontext: " + e.context + "\n" : ""}Lösung:\n${(e.solution_steps || [])
+            .map((s, i) => `${i + 1}. ${s}`)
+            .join("\n")}`
+      )
+      .join("\n\n");
+
+    const conversationHistory = (history || [])
+      .slice(-6)
+      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 1024,
+      system:
+        "Du bist der Such-Assistent von know, der internen Wissensdatenbank für einen IT-Dienstleister/Systemhaus. " +
+        "Du darfst AUSSCHLIESSLICH die unten aufgeführten Einträge als Wissensquelle nutzen — kein allgemeines Wissen, keine Vermutungen, keine erfundenen Schritte. " +
+        "Wenn keiner der Einträge zur Frage passt, sag das ehrlich und klar (z.B. 'Dazu habe ich keinen passenden Eintrag gefunden.') statt zu raten. " +
+        "Antworte kurz und praktisch, auf Deutsch. Nenne am Ende, aus welchem/welchen Eintrag/Einträgen (Nummer) deine Antwort stammt.\n\n" +
+        "Antworte AUSSCHLIESSLICH mit validem JSON, kein Markdown drumherum: " +
+        '{"answer": string, "found": boolean, "source_entry_ids": number[]}\n\n' +
+        "Verfügbare Einträge:\n\n" +
+        context,
+      messages: [...conversationHistory, { role: "user", content: question }],
+    });
+
+    const raw = msg.content[0].text.trim();
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+
+    const sourceIds = parsed.source_entry_ids || [];
+    const sources =
+      sourceIds.length > 0
+        ? candidates.rows.filter((r) => sourceIds.includes(r.id)).map((r) => ({ id: r.id, title: r.title }))
+        : [];
+
+    pool
+      .query(`INSERT INTO assistant_log (question, found, source_count, asked_by) VALUES ($1, $2, $3, $4)`, [
+        String(question).slice(0, 2000),
+        !!parsed.found,
+        sources.length,
+        currentUser(req),
+      ])
+      .catch((err) => console.error("assistant_log insert failed (non-fatal)", err));
+
+    res.json({ answer: parsed.answer, found: !!parsed.found, sources });
+  } catch (err) {
+    console.error("assistant error", err);
+    res.status(500).json({ error: "Assistent fehlgeschlagen" });
+  }
+});
+
+// Gap analysis: questions the assistant itself said it couldn't answer well, most recent first —
+// a direct signal of what's missing from the KB, not a guess. Read-only, no PII beyond who asked.
+app.get("/api/assistant-log/gaps", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT question, asked_by, asked_at, COUNT(*) OVER (PARTITION BY lower(question)) AS times_asked
+       FROM assistant_log WHERE found = false ORDER BY asked_at DESC LIMIT 100`
+    );
+    res.json({ items: rows });
+  } catch (err) {
+    console.error("assistant-log gaps error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.post("/api/entries", async (req, res) => {
+  const { title, category, tags, context, solution_steps, raw_input } = req.body;
+  if (!title || !solution_steps || solution_steps.length === 0) {
+    return res.status(400).json({ error: "title/solution_steps fehlt" });
+  }
+  try {
+    const result = await pool.query(
+      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [
+        title,
+        category || "Sonstiges",
+        (tags || []).slice(0, 5),
+        context || "",
+        JSON.stringify(solution_steps || []),
+        raw_input || "",
+        currentUser(req),
+      ]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("insert error", err);
+    res.status(500).json({ error: "Speichern fehlgeschlagen" });
+  }
+});
+
+const ENTRIES_PAGE_SIZE = 50;
+
+app.get("/api/entries", async (req, res) => {
+  const { q, category } = req.query;
+  const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+  try {
+    let result;
+    if (q && q.trim()) {
+      result = await pool.query(
+        `SELECT *, similarity(search_text, $1) AS score
+         FROM entries
+         WHERE ($2::text IS NULL OR category = $2)
+           AND (
+             search_text % $1
+             OR search_text ILIKE '%' || $1 || '%'
+             OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%')
+           )
+         ORDER BY pinned DESC, score DESC, created_at DESC
+         LIMIT $3 OFFSET $4`,
+        [q, category || null, ENTRIES_PAGE_SIZE, offset]
+      );
+    } else {
+      result = await pool.query(
+        `SELECT * FROM entries WHERE ($1::text IS NULL OR category = $1) ORDER BY pinned DESC, created_at DESC LIMIT $2 OFFSET $3`,
+        [category || null, ENTRIES_PAGE_SIZE, offset]
+      );
+    }
+    res.json({ entries: result.rows, hasMore: result.rows.length === ENTRIES_PAGE_SIZE });
+  } catch (err) {
+    console.error("list error", err);
+    res.status(500).json({ error: "Suche fehlgeschlagen" });
+  }
+});
+
+app.get("/api/entries/:id", async (req, res) => {
+  try {
+    const entry = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
+    if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const attachments = await pool.query(
+      `SELECT id, original_name, mime_type, size_bytes, created_at FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
+      [req.params.id]
+    );
+    const feedback = await pool.query(
+      `SELECT COUNT(*) FILTER (WHERE helpful) ::int AS helpful_count,
+              COUNT(*) FILTER (WHERE NOT helpful)::int AS not_helpful_count
+       FROM entry_feedback WHERE entry_id = $1`,
+      [req.params.id]
+    );
+    res.json({ ...entry.rows[0], attachments: attachments.rows, feedback: feedback.rows[0] });
+  } catch (err) {
+    console.error("get error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.patch("/api/entries/:id", async (req, res) => {
+  const { title, category, tags, context, solution_steps } = req.body;
+  if (!title || !solution_steps || solution_steps.length === 0) {
+    return res.status(400).json({ error: "title/solution_steps fehlt" });
+  }
+  try {
+    const result = await pool.query(
+      `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5, updated_at = now()
+       WHERE id = $6 RETURNING *`,
+      [title, category || "Sonstiges", (tags || []).slice(0, 5), context || "", JSON.stringify(solution_steps || []), req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("update error", err);
+    res.status(500).json({ error: "Speichern fehlgeschlagen" });
+  }
+});
+
+// Anonymous aggregate ("war das hilfreich?") -- no upsert/one-per-user tracking, matching the
+// deliberately low-stakes nature of the signal (a rough quality indicator, not a poll requiring
+// integrity guarantees).
+app.post("/api/entries/:id/feedback", async (req, res) => {
+  const helpful = !!req.body.helpful;
+  try {
+    const entry = await pool.query(`SELECT id FROM entries WHERE id = $1`, [req.params.id]);
+    if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    await pool.query(`INSERT INTO entry_feedback (entry_id, helpful) VALUES ($1, $2)`, [req.params.id, helpful]);
+    res.status(204).end();
+  } catch (err) {
+    console.error("feedback error", err);
+    res.status(500).json({ error: "Feedback fehlgeschlagen" });
+  }
+});
+
+// Entries with at least one 👎, worst ratio first — a triage queue for the feedback collected
+// since 2026-09-12, which otherwise just sat as an unseen counter on each entry.
+app.get("/api/entries-low-feedback", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT e.id, e.title, e.category,
+              COUNT(*) FILTER (WHERE f.helpful)     ::int AS helpful_count,
+              COUNT(*) FILTER (WHERE NOT f.helpful) ::int AS not_helpful_count
+       FROM entries e JOIN entry_feedback f ON f.entry_id = e.id
+       GROUP BY e.id
+       HAVING COUNT(*) FILTER (WHERE NOT f.helpful) > 0
+       ORDER BY (COUNT(*) FILTER (WHERE NOT f.helpful))::float / COUNT(*) DESC, not_helpful_count DESC
+       LIMIT 100`
+    );
+    res.json({ items: rows });
+  } catch (err) {
+    console.error("low-feedback error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.patch("/api/entries/:id/verify", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `UPDATE entries SET last_verified_at = now() WHERE id = $1 RETURNING id, last_verified_at`,
+      [req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("verify error", err);
+    res.status(500).json({ error: "Markieren fehlgeschlagen" });
+  }
+});
+
+app.patch("/api/entries/:id/pin", async (req, res) => {
+  const { pinned } = req.body;
+  try {
+    const result = await pool.query(
+      `UPDATE entries SET pinned = $1, updated_at = now() WHERE id = $2 RETURNING *`,
+      [!!pinned, req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error("pin error", err);
+    res.status(500).json({ error: "Anpinnen fehlgeschlagen" });
+  }
+});
+
+// Löschen ist unwiderruflich (keine Papierkorb-Funktion), deshalb enger gefasst als jede andere
+// Änderung hier: nur der ursprüngliche Ersteller oder ein Admin darf es auslösen. Pin/Verify/Edit
+// bleiben bewusst für alle offen, da das gemeinsame Pflegen der KB (Tippfehler, Ergänzungen durch
+// Kollegen) erwünscht ist -- nur das endgültige Entfernen eines fremden Eintrags nicht.
+app.delete("/api/entries/:id", async (req, res) => {
+  try {
+    const owner = await pool.query(`SELECT created_by FROM entries WHERE id = $1`, [req.params.id]);
+    if (owner.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    if (!isAdminReq(req) && owner.rows[0].created_by !== currentUser(req)) {
+      return res.status(403).json({ error: "Nur der Ersteller oder Admins können diesen Eintrag löschen." });
+    }
+    const atts = await pool.query(`SELECT filename FROM attachments WHERE entry_id = $1`, [req.params.id]);
+    for (const a of atts.rows) {
+      const fp = path.join(UPLOAD_DIR, a.filename);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
+    await pool.query(`DELETE FROM entries WHERE id = $1`, [req.params.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("delete error", err);
+    res.status(500).json({ error: "Löschen fehlgeschlagen" });
+  }
+});
+
+app.post("/api/entries/:id/attachments", async (req, res) => {
+  // Cheap pre-check against the declared body size before spending any disk I/O — the real,
+  // authoritative check runs again below on req.file.size once the upload has landed.
+  const declaredSize = Number(req.header("content-length")) || 0;
+  const { rows } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
+  if (Number(rows[0].total) + declaredSize > MAX_ATTACHMENTS_TOTAL || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
+    return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
+  }
+  upload.single("file")(req, res, async (err) => {
+    if (err) {
+      const msg = err.code === "LIMIT_FILE_SIZE" ? "Datei ist größer als 25 MB." : "Upload fehlgeschlagen.";
+      return res.status(400).json({ error: msg });
+    }
+    if (!req.file) return res.status(400).json({ error: "keine Datei" });
+    // Re-check with the real file size now that it's fully written.
+    const { rows: after } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
+    if (Number(after[0].total) + req.file.size > MAX_ATTACHMENTS_TOTAL || freeDiskBytes() < MIN_FREE_DISK) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
+    }
+    try {
+      const result = await pool.query(
+        `INSERT INTO attachments (entry_id, filename, original_name, mime_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id, original_name, mime_type, size_bytes, created_at`,
+        [req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size]
+      );
+      res.json(result.rows[0]);
+    } catch (err2) {
+      console.error("attachment error", err2);
+      res.status(500).json({ error: "Upload fehlgeschlagen" });
+    }
+  });
+});
+
+app.get("/api/attachments/:id/download", async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+    if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
+    const att = result.rows[0];
+    res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
+  } catch (err) {
+    console.error("download error", err);
+    res.status(500).send("Fehler");
+  }
+});
+
+app.delete("/api/attachments/:id", async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const att = result.rows[0];
+    const fp = path.join(UPLOAD_DIR, att.filename);
+    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("attachment delete error", err);
+    res.status(500).json({ error: "Löschen fehlgeschlagen" });
+  }
+});
+
+// --- Single-entry PDF export ("an Kunde/Kollegen schicken") ---
+// Colors match shared/tokens.css's light-mode palette (auth.emha.app/shared/tokens.css) so the
+// PDF reads as the same brand as the rest of the stack, even though pdfkit can't load that
+// stylesheet directly. Built with pdfkit (pure JS, no headless-browser dependency) rather than
+// puppeteer — a real downloadable file a human can attach to an email, not a print-dialog
+// workaround (which also can't be automated/tested, see doku's window.print() gotcha).
+const PDF_ACCENT = "#1f4e79";
+const PDF_ACCENT_LIGHT = "#cfe0ee";
+const PDF_TEXT = "#171b20";
+const PDF_MUTED = "#5b6167";
+const PDF_BORDER = "#d3d6cf";
+
+// Renders **bold**/`code` markdown as a properly word-wrapped paragraph with per-word font
+// switching. Deliberately NOT using pdfkit's built-in `continued: true` text mode for this: mixing
+// fonts across a continued chain that also needs to word-wrap is a well-known pdfkit limitation
+// (later runs can overlap earlier ones once a wrap happens), so wrapping is done by hand here —
+// measuring each word with the font it will render in and placing it explicitly.
+function renderFormattedParagraph(doc, text, { x, width, size = 10.5, color = PDF_TEXT, gapAfter = 6 } = {}) {
+  const lineHeight = size * 1.32;
+  const raw = String(text || "");
+  const spanRegex = /(\*\*.+?\*\*|`[^`]+?`)/g;
+  const tokens = [];
+  let lastIndex = 0;
+  let m;
+  while ((m = spanRegex.exec(raw))) {
+    if (m.index > lastIndex) tokens.push(...raw.slice(lastIndex, m.index).split(/(\s+)/));
+    tokens.push(m[0]);
+    lastIndex = spanRegex.lastIndex;
+  }
+  if (lastIndex < raw.length) tokens.push(...raw.slice(lastIndex).split(/(\s+)/));
+
+  let curX = x;
+  let curY = doc.y;
+  doc.fontSize(size);
+  for (const tok of tokens) {
+    if (tok === "") continue;
+    if (/^\s+$/.test(tok)) {
+      const newlines = (tok.match(/\n/g) || []).length;
+      if (newlines > 0) {
+        curX = x;
+        curY += lineHeight * newlines;
+        continue;
+      }
+      doc.font("Body");
+      curX += doc.widthOfString(tok);
+      continue;
+    }
+    let font = "Body";
+    let fillColor = color;
+    let display = tok;
+    if (/^\*\*.+\*\*$/.test(tok)) {
+      font = "Body-Bold";
+      display = tok.slice(2, -2);
+    } else if (/^`[^`]+`$/.test(tok)) {
+      font = "Mono";
+      fillColor = PDF_ACCENT;
+      display = tok.slice(1, -1);
+    }
+    doc.font(font);
+    const w = doc.widthOfString(display);
+    if (curX > x && curX + w > x + width) {
+      curX = x;
+      curY += lineHeight;
+    }
+    if (curY > doc.page.height - doc.page.margins.bottom - lineHeight) {
+      doc.addPage();
+      curY = doc.page.margins.top;
+    }
+    doc.fillColor(fillColor).text(display, curX, curY, { lineBreak: false });
+    curX += w;
+  }
+  doc.x = x;
+  doc.y = curY + lineHeight + gapAfter;
+}
+
+function pdfSectionHeading(doc, label) {
+  doc.moveDown(0.9);
+  doc.font("Body-Bold").fontSize(9).fillColor(PDF_ACCENT).text(label.toUpperCase(), { characterSpacing: 0.6 });
+  doc.moveDown(0.3);
+}
+
+app.get("/api/entries/:id/pdf", async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
+    if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
+    const e = result.rows[0];
+    const attachments = await pool.query(
+      `SELECT original_name FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
+      [req.params.id]
+    );
+
+    const doc = new PDFDocument({ size: "A4", margin: 56, bufferPages: true });
+    // Alpine's font-dejavu package (installed in the Dockerfile) — an actual embedded Unicode
+    // TTF, used everywhere below instead of pdfkit's built-in "Helvetica"/"Courier". The standard
+    // fonts only carry WinAnsiEncoding with no ToUnicode CMap, so a German umlaut renders as a
+    // real glyph but extracts as "�" via pdftotext or copy-paste in some viewers; an embedded TTF
+    // has neither problem.
+    const PDF_FONT_DIR = "/usr/share/fonts/dejavu";
+    doc.registerFont("Body", `${PDF_FONT_DIR}/DejaVuSans.ttf`);
+    doc.registerFont("Body-Bold", `${PDF_FONT_DIR}/DejaVuSans-Bold.ttf`);
+    doc.registerFont("Mono", `${PDF_FONT_DIR}/DejaVuSansMono.ttf`);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="know-${e.id}.pdf"`);
+    doc.pipe(res);
+
+    const pageWidth = doc.page.width;
+    const contentWidth = pageWidth - 112;
+
+    // Header band
+    doc.rect(0, 0, pageWidth, 84).fill(PDF_ACCENT);
+    doc.fillColor("white").font("Body-Bold").fontSize(11).text("know.emha.app", 56, 28);
+    doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text("Interne Wissensdatenbank", 56, 44);
+
+    doc.fillColor(PDF_TEXT).font("Body-Bold").fontSize(18).text(e.title, 56, 112, { width: contentWidth });
+
+    doc.moveDown(0.4);
+    const metaParts = [
+      e.category,
+      `erstellt von ${e.created_by || "unbekannt"} am ${new Date(e.created_at).toLocaleDateString("de-DE")}`,
+    ];
+    if (e.last_verified_at) metaParts.push(`zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}`);
+    doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(metaParts.join("   ·   "));
+
+    if ((e.tags || []).length > 0) {
+      doc.moveDown(0.6);
+      let x = 56;
+      let y = doc.y;
+      doc.fontSize(8).font("Body");
+      for (const t of e.tags) {
+        const w = doc.widthOfString(t) + 14;
+        if (x + w > 56 + contentWidth) {
+          x = 56;
+          y += 20;
+        }
+        doc.roundedRect(x, y, w, 16, 8).strokeColor(PDF_ACCENT).lineWidth(0.75).stroke();
+        doc.fillColor(PDF_ACCENT).text(t, x + 7, y + 4, { lineBreak: false });
+        x += w + 6;
+      }
+      doc.y = y + 24;
+    } else {
+      doc.moveDown(0.8);
+    }
+
+    doc.moveTo(56, doc.y).lineTo(56 + contentWidth, doc.y).strokeColor(PDF_BORDER).lineWidth(1).stroke();
+
+    if (e.context) {
+      pdfSectionHeading(doc, "Problem");
+      renderFormattedParagraph(doc, e.context, { x: 56, width: contentWidth });
+    }
+
+    pdfSectionHeading(doc, "Lösung");
+    const steps = Array.isArray(e.solution_steps) ? e.solution_steps : [];
+    // One call for the whole list (not one per step) — see renderFormattedParagraph's own comment
+    // for why: chaining separate calls via doc.y round-tripping between them proved unreliable,
+    // so step breaks are instead forced with literal "\n\n" tokens inside a single paragraph.
+    const stepsText = steps.map((step, i) => `**${i + 1}.**  ${step}`).join("\n\n");
+    renderFormattedParagraph(doc, stepsText, { x: 56, width: contentWidth });
+
+    if (attachments.rows.length > 0) {
+      pdfSectionHeading(doc, "Anhänge (in know.emha.app)");
+      doc.x = 56;
+      doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachments.rows.map((a) => a.original_name).join(", "));
+    }
+
+    // Footer on every page, added after content so the final page count is known. Every call here
+    // uses an explicit x/y with lineBreak:false — without it, pdfkit's normal flowing-text mode
+    // runs its own "does this fit above the bottom margin" check, and since a footer is
+    // deliberately placed *inside* the margin, that check was silently inserting extra blank
+    // pages (a real bug hit while building this: a short one-page entry came out as 3 pages).
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const footerY = doc.page.height - 44;
+      doc.moveTo(56, footerY).lineTo(pageWidth - 56, footerY).strokeColor(PDF_BORDER).lineWidth(0.75).stroke();
+      doc.font("Body").fontSize(8).fillColor(PDF_MUTED);
+      doc.text(`Generiert am ${new Date().toLocaleDateString("de-DE")}`, 56, footerY + 8, { lineBreak: false });
+      const pageLabel = `Seite ${i - range.start + 1} / ${range.count}`;
+      doc.text(pageLabel, pageWidth - 56 - doc.widthOfString(pageLabel), footerY + 8, { lineBreak: false });
+    }
+
+    doc.end();
+  } catch (err) {
+    console.error("pdf export error", err);
+    res.status(500).send("PDF-Export fehlgeschlagen");
+  }
+});
+
+function csvEscape(val) {
+  const s = val === null || val === undefined ? "" : String(val);
+  // Formula injection: Excel/LibreOffice execute a cell starting with = + - @ (or a leading
+  // tab/CR) as a formula when the export is opened. KB entries are free text and CSV import, so
+  // that leading character is attacker-controllable — prefix a single quote to neutralise it.
+  // The quote is a display-only hint to the spreadsheet, it is not part of the value.
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  if (/[";\n]/.test(safe)) return '"' + safe.replace(/"/g, '""') + '"';
+  return safe;
+}
+
+function stepsToText(steps) {
+  return (Array.isArray(steps) ? steps : []).map((s, i) => `${i + 1}. ${s}`).join(" | ");
+}
+
+app.get("/api/export.csv", async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM entries ORDER BY created_at ASC`);
+    const header = ["created_at", "title", "kategorie", "kontext", "loesung", "tags", "angepinnt", "originaleingabe"];
+    const lines = [header.join(";")];
+    for (const e of result.rows) {
+      lines.push(
+        [
+          e.created_at.toISOString(),
+          csvEscape(e.title),
+          csvEscape(e.category),
+          csvEscape(e.context),
+          csvEscape(stepsToText(e.solution_steps)),
+          csvEscape((e.tags || []).join(";")),
+          e.pinned ? "1" : "0",
+          csvEscape(e.raw_input),
+        ].join(";")
+      );
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="know-export-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.send("﻿" + lines.join("\n"));
+  } catch (err) {
+    console.error("export error", err);
+    res.status(500).send("Export fehlgeschlagen");
+  }
+});
+
+// Minimal CSV parser supporting ; or , delimiter, quoted fields with "" escaping.
+function parseCsv(text) {
+  const delimiter = text.split("\n")[0].includes(";") ? ";" : ",";
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += c;
+      }
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === delimiter) {
+      row.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += c;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+}
+
+// Shared by both the CSV fast-path and the AI-assisted bulk-import commit below, so there's one
+// single place that decides "does this title already exist" and does the actual INSERT.
+async function insertEntryIfNew({ title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at }) {
+  const dup = await pool.query(`SELECT 1 FROM entries WHERE lower(title) = lower($1) LIMIT 1`, [title]);
+  if (dup.rows.length > 0) return false;
+  await pool.query(
+    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      title,
+      category || "Sonstiges",
+      (tags || []).slice(0, 5),
+      context || "",
+      JSON.stringify(solution_steps || []),
+      raw_input || "",
+      !!pinned,
+      created_by,
+      created_at || new Date(),
+    ]
+  );
+  return true;
+}
+
+async function importCsv(buffer) {
+  const text = buffer.toString("utf8").replace(/^﻿/, "");
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw Object.assign(new Error("CSV enthält keine Datenzeilen"), { status: 400 });
+
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const idx = (name) => header.indexOf(name);
+  const iCreated = idx("created_at");
+  const iTitle = idx("title");
+  const iCategory = idx("kategorie");
+  const iContext = idx("kontext");
+  const iSolution = idx("loesung");
+  const iTags = idx("tags");
+  const iPinned = idx("angepinnt");
+  const iRaw = idx("originaleingabe");
+  if (iTitle === -1) throw Object.assign(new Error("Spalte 'title' fehlt in der CSV"), { status: 400 });
+
+  let imported = 0;
+  let skipped = 0;
+  for (const r of rows.slice(1)) {
+    const title = r[iTitle]?.trim();
+    if (!title) continue;
+    const solutionRaw = iSolution >= 0 ? r[iSolution] || "" : "";
+    const steps = solutionRaw
+      .split("|")
+      .map((s) => s.replace(/^\s*\d+\.\s*/, "").trim())
+      .filter(Boolean);
+    const tags = iTags >= 0 ? (r[iTags] || "").split(";").map((t) => t.trim()).filter(Boolean) : [];
+    const createdAt = iCreated >= 0 && r[iCreated] ? new Date(r[iCreated]) : new Date();
+    const pinned = iPinned >= 0 && ["1", "true", "wahr", "ja"].includes((r[iPinned] || "").trim().toLowerCase());
+    const inserted = await insertEntryIfNew({
+      title,
+      category: iCategory >= 0 ? r[iCategory] || "Sonstiges" : "Sonstiges",
+      tags,
+      context: iContext >= 0 ? r[iContext] || "" : "",
+      solution_steps: steps.length > 0 ? steps : [solutionRaw].filter(Boolean),
+      raw_input: iRaw >= 0 ? r[iRaw] || "" : "",
+      pinned,
+      created_by: "import",
+      created_at: isNaN(createdAt.getTime()) ? new Date() : createdAt,
+    });
+    if (inserted) imported++;
+    else skipped++;
+  }
+  return { imported, skipped };
+}
+
+// Everything that isn't our own CSV round-trip format (a vendor-supplied error list in Excel,
+// a PDF troubleshooting guide, plain text) has no fixed columns to map, so it's turned into raw
+// text and then handed to the AI to split into candidate entries — reviewed by a human before
+// anything is written, same "admin approves every row before commit" shape as doku's own
+// Excel/network-scan importers.
+const BULK_IMPORT_MAX_CHARS = 60000;
+
+// Strips the kind of noise that PDF/text extraction typically carries but that adds nothing for
+// the AI to structure from — repeated page headers/footers/page numbers (any short line that
+// recurs 3+ times verbatim across the document) and runs of extra whitespace. Pure token-cost
+// reduction: same information, fewer characters sent to the model.
+function cleanExtractedText(text) {
+  let cleaned = String(text || "").replace(/[ \t]+/g, " ").replace(/\r/g, "");
+  const lines = cleaned.split("\n");
+  const counts = new Map();
+  for (const line of lines) {
+    const key = line.trim();
+    if (key.length < 3 || key.length > 80) continue; // only short lines are plausible headers/footers/page numbers
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const noisy = new Set([...counts.entries()].filter(([, c]) => c >= 3).map(([k]) => k));
+  const filtered = noisy.size > 0 ? lines.filter((l) => !noisy.has(l.trim())) : lines;
+  return filtered.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+async function extractImportText(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (ext === ".pdf") {
+    const data = await pdfParse(file.buffer);
+    return data.text;
+  }
+  if (ext === ".xlsx" || ext === ".xls") {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(file.buffer);
+    const lines = [];
+    for (const sheet of wb.worksheets) {
+      sheet.eachRow((row) => {
+        const cells = row.values
+          .slice(1)
+          .map((v) => (v == null ? "" : typeof v === "object" && v.text ? v.text : String(v)))
+          .filter((v) => v.trim() !== "");
+        if (cells.length > 0) lines.push(cells.join(" | "));
+      });
+    }
+    return lines.join("\n");
+  }
+  // .txt/.md or anything else unrecognised: treat as plain text.
+  return file.buffer.toString("utf8");
+}
+
+async function bulkStructureEntries(text) {
+  const msg = await anthropic.messages.create({
+    model: "claude-haiku-4-5-20251001",
+    max_tokens: 8000,
+    system:
+      "Du strukturierst ein Dokument, das mehrere technische Problem-/Lösungsbeschreibungen eines Herstellers/Systemhauses " +
+      "enthalten kann (z.B. eine Fehlerliste oder ein Troubleshooting-Guide), in eine Liste einzelner Einträge im festen JSON-Format. " +
+      "Finde JEDEN eigenständigen Fehler/jedes Problem im Dokument und erstelle dafür einen eigenen Eintrag. " +
+      "Ignoriere Inhaltsverzeichnisse, Deckblätter, Werbetexte und Passagen ohne konkretes Problem. " +
+      "Antworte AUSSCHLIESSLICH mit validem JSON, keine Erklärungen, kein Markdown-Codeblock drumherum.\n\n" +
+      "Regeln pro Eintrag (identisch zu einzeln erfassten Einträgen):\n" +
+      '- "title": max. 70 Zeichen, Format "System – Problem".\n' +
+      `- "category": eine aus: ${CATEGORIES.join(", ")}\n` +
+      '- "context": PFLICHTFELD, niemals leer. 1-2 Sätze, die beschreiben WIE/WANN sich das Problem zeigt.\n' +
+      '- "solution_steps": Lösung als nummerierte Einzelschritte (Array von Strings). Menüpunkte/UI-Begriffe **fett** hervorheben, literale Befehle/Dateipfade/Werte/Fehlercodes in `Backticks`. Erfinde KEINE Schritte, die nicht im Dokument stehen.\n' +
+      '- "tags": maximal 5 Stichworte, erstes Tag = Marke/Produkt falls erkennbar.\n\n' +
+      'Format: {"entries": [{"title": string, "category": string, "context": string, "solution_steps": string[], "tags": string[]}]}',
+    messages: [{ role: "user", content: text.slice(0, BULK_IMPORT_MAX_CHARS) }],
+  });
+  const raw = msg.content[0].text.trim();
+  const jsonMatch = raw.match(/\{[\s\S]*\}/);
+  const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+  return Array.isArray(parsed.entries) ? parsed.entries : [];
+}
+
+app.post("/api/import", importUpload.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "keine Datei" });
+  const ext = path.extname(req.file.originalname).toLowerCase();
+  try {
+    if (ext === ".csv" || ext === "") {
+      const result = await importCsv(req.file.buffer);
+      return res.json(result);
+    }
+
+    // Re-uploading the exact same file (double-click, or trying again after not committing the
+    // preview) reuses the cached AI result instead of spending tokens on an identical call.
+    const fileHash = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
+    const cached = await pool.query(`SELECT candidates FROM import_cache WHERE file_hash = $1`, [fileHash]);
+    if (cached.rows.length > 0) {
+      return res.json({ candidates: cached.rows[0].candidates, cached: true });
+    }
+
+    const rawText = await extractImportText(req.file);
+    if (!rawText || !rawText.trim()) {
+      return res.status(400).json({ error: "Konnte keinen Text aus der Datei extrahieren." });
+    }
+    const text = cleanExtractedText(rawText);
+    const candidates = await bulkStructureEntries(text);
+    if (candidates.length === 0) {
+      return res.status(400).json({ error: "Die KI konnte keine einzelnen Einträge im Dokument erkennen." });
+    }
+    pool
+      .query(`INSERT INTO import_cache (file_hash, candidates) VALUES ($1, $2) ON CONFLICT (file_hash) DO NOTHING`, [
+        fileHash,
+        JSON.stringify(candidates),
+      ])
+      .catch((err) => console.error("import_cache insert failed (non-fatal)", err));
+    res.json({ candidates, truncated: text.length > BULK_IMPORT_MAX_CHARS });
+  } catch (err) {
+    console.error("import error", err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : "Import fehlgeschlagen" });
+  }
+});
+
+// Commits the (human-reviewed) candidates from the AI-assisted bulk import above. Kept as its own
+// endpoint rather than folded into /api/import so the preview step is unavoidable — nothing from
+// an AI-parsed document lands in the KB without a person looking at the list first.
+app.post("/api/import/commit", async (req, res) => {
+  const { entries } = req.body;
+  if (!Array.isArray(entries) || entries.length === 0) return res.status(400).json({ error: "keine Einträge" });
+  try {
+    let imported = 0;
+    let skipped = 0;
+    for (const e of entries) {
+      if (!e || !e.title || !Array.isArray(e.solution_steps) || e.solution_steps.length === 0) continue;
+      const inserted = await insertEntryIfNew({
+        title: String(e.title).slice(0, 200),
+        category: CATEGORIES.includes(e.category) ? e.category : "Sonstiges",
+        tags: Array.isArray(e.tags) ? e.tags.slice(0, 5) : [],
+        context: e.context || "",
+        solution_steps: e.solution_steps,
+        raw_input: "",
+        created_by: currentUser(req),
+      });
+      if (inserted) imported++;
+      else skipped++;
+    }
+    res.json({ imported, skipped });
+  } catch (err) {
+    console.error("import commit error", err);
+    res.status(500).json({ error: "Import fehlgeschlagen" });
+  }
+});
+
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+
+// Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
+// catch a rejected promise inside an async route handler, so one bad query would otherwise take
+// the whole process down for every request, not just the one that triggered it.
+process.on("unhandledRejection", (err) => {
+  console.error("Unhandled rejection (request failed, service kept running):", err);
+});
+
+const PORT = process.env.PORT || 3000;
+initDb()
+  .then(() => {
+    app.listen(PORT, () => console.log(`know listening on ${PORT}`));
+  })
+  .catch((err) => {
+    console.error("DB init failed", err);
+    process.exit(1);
+  });

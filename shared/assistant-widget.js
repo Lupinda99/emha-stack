@@ -1,0 +1,258 @@
+// Shared cross-app "ops assistant" widget — a floating button + chat panel that any emha.app
+// surface can add with a single <script> tag. It talks to THIS ORIGIN's own
+// `/api/assistant/interpret` endpoint (relative path, no cross-origin calls, no CORS needed) —
+// on a surface that doesn't implement that endpoint yet, it just tells the user so. This means
+// the button can be added to every app from day one; it becomes functional the moment that app's
+// backend grows an /api/assistant/interpret route, with no widget changes needed.
+//
+// Design: the assistant NEVER executes anything itself. It only ever returns a structured
+// {understood, description, params, api:{method,path}} proposal that the human must click
+// "Ausführen" on — at which point THIS SCRIPT (running as the logged-in user, same session
+// cookies) calls the real REST endpoint, identically to a manual UI action. The server decides
+// the real api.method/path from a fixed action->endpoint table server-side; it never trusts a
+// path coming out of the model.
+//
+// Deliberately not added to know.emha.app — it already has its own distinct KI-Assistent FAB
+// (💬, bottom-right) for KB question-answering; a second competing floating button in the same
+// corner would clash. Add this script to every OTHER new app from the start.
+//
+// A host page MAY define `window.opsAssistantContext` (a plain object, or a function returning
+// one) describing what the user is currently looking at, e.g. `{customerId: 3}` — kept generic
+// (not doku-specific) since any app's backend can choose to use or ignore it. Sent as `pageContext`
+// on every request so a backend that wants to scope down what it hands the model (rather than
+// always sending its full dataset) can, without every host page needing widget changes.
+(function () {
+  const STYLE = `
+    .ops-assistant-fab {
+      position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
+      width: 52px; height: 52px; border-radius: 50%;
+      background: var(--accent-solid); color: white; border: none;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: var(--shadow-elevated); cursor: pointer;
+    }
+    .ops-assistant-fab:hover { background: var(--accent-solid-hover); }
+    .ops-assistant-panel {
+      position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
+      width: min(400px, calc(100vw - 2rem)); height: min(540px, calc(100vh - 4rem));
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-elevated); display: flex; flex-direction: column; overflow: hidden;
+      animation: ops-panel-in 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
+    }
+    .ops-assistant-panel.hidden { display: none; }
+    @keyframes ops-panel-in {
+      from { opacity: 0; transform: translateY(10px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ops-assistant-panel { animation: none; }
+    }
+    .ops-assistant-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0.9rem 1rem; border-bottom: 1px solid var(--border);
+    }
+    .ops-assistant-header strong { font-size: 0.95rem; }
+    .ops-assistant-close {
+      background: none; border: none; color: var(--muted); font-size: 1.3rem; cursor: pointer;
+      width: 44px; height: 44px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .ops-assistant-messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.7rem; }
+    .ops-assistant-msg { padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
+    .ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
+    .ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
+    .ops-assistant-proposal { background: var(--bg); border: 1px solid var(--accent-solid); border-radius: var(--radius-sm); padding: 0.7rem 0.8rem; align-self: flex-start; max-width: 92%; }
+    .ops-assistant-proposal .desc { font-size: 0.88rem; margin-bottom: 0.6rem; }
+    .ops-assistant-proposal .actions { display: flex; gap: 0.5rem; }
+    .ops-assistant-proposal button { font-size: 0.82rem; padding: 0.35rem 0.7rem; }
+    .ops-assistant-form { display: flex; gap: 0.5rem; padding: 0.8rem; border-top: 1px solid var(--border); flex-wrap: wrap; }
+    .ops-assistant-form input { flex: 1; min-width: 0; margin: 0; }
+    .ops-assistant-form .btn { margin: 0; white-space: nowrap; }
+    .ops-assistant-typing { color: var(--muted); font-style: italic; font-size: 0.85rem; }
+    /* Below ~360px the input + "Senden" side by side leaves too little room to type comfortably —
+       stack them instead of letting the input shrink toward unusable/clipped-feeling width. */
+    @media (max-width: 380px) {
+      .ops-assistant-form input { flex-basis: 100%; }
+      .ops-assistant-form .btn { flex: 1; }
+    }
+  `;
+
+  function el(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html.trim();
+    return t.content.firstElementChild;
+  }
+
+  function escapeHtml(str) {
+    const d = document.createElement("div");
+    d.textContent = str ?? "";
+    return d.innerHTML;
+  }
+
+  function init() {
+    const style = document.createElement("style");
+    style.textContent = STYLE;
+    document.head.appendChild(style);
+
+    const BOLT_ICON =
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>';
+    const fab = el(`<button class="ops-assistant-fab" aria-label="Assistent öffnen">${BOLT_ICON}</button>`);
+    const panel = el(`
+      <div class="ops-assistant-panel hidden" role="dialog" aria-label="Assistent">
+        <div class="ops-assistant-header">
+          <strong>Assistent</strong>
+          <button class="ops-assistant-close" aria-label="Schließen">×</button>
+        </div>
+        <div class="ops-assistant-messages"></div>
+        <form class="ops-assistant-form">
+          <label for="ops-assistant-input" class="sr-only">Nachricht an den Assistenten</label>
+          <input type="text" id="ops-assistant-input" placeholder="z.B. Kunde EMHA, Port 8 im EG mit Switch Port 20 verbinden" autocomplete="off">
+          <button type="submit" class="btn btn-primary">Senden</button>
+        </form>
+      </div>
+    `);
+    document.body.appendChild(fab);
+    document.body.appendChild(panel);
+
+    const messagesEl = panel.querySelector(".ops-assistant-messages");
+    const form = panel.querySelector(".ops-assistant-form");
+    const input = form.querySelector("input");
+    const closeBtn = panel.querySelector(".ops-assistant-close");
+
+    let history = [];
+    let greeted = false;
+    // Non-modal by design: the panel has no backdrop and never traps focus, so the rest of the page
+    // stays reachable while it's open (a deliberate choice, not an oversight — see the header
+    // comment at the top of this file). role="dialog" without aria-modal is the correct ARIA shape
+    // for that ("non-modal dialog" in the WAI-ARIA APG); adding aria-modal="true" here would claim
+    // background-blocking behavior the widget doesn't actually provide.
+    let previouslyFocused = null;
+
+    function open() {
+      previouslyFocused = document.activeElement;
+      panel.classList.remove("hidden");
+      if (!greeted) {
+        greeted = true;
+        addBotMessage("Was soll ich vorbereiten? Ich schlage die Aktion vor, du bestätigst sie — es passiert nichts ohne deine Bestätigung.");
+      }
+      input.focus();
+    }
+    function close() {
+      panel.classList.add("hidden");
+      // Return focus to whatever opened the panel (normally the FAB) rather than leaving it on a
+      // now-hidden element, which would otherwise drop focus back to <body>.
+      const target = previouslyFocused && document.contains(previouslyFocused) ? previouslyFocused : fab;
+      target.focus();
+      previouslyFocused = null;
+    }
+    fab.addEventListener("click", () => (panel.classList.contains("hidden") ? open() : close()));
+    closeBtn.addEventListener("click", close);
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !panel.classList.contains("hidden")) close();
+    });
+
+    function addUserMessage(text) {
+      messagesEl.appendChild(el(`<div class="ops-assistant-msg ops-assistant-msg-user">${escapeHtml(text)}</div>`));
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+    function addBotMessage(text) {
+      messagesEl.appendChild(el(`<div class="ops-assistant-msg ops-assistant-msg-bot">${escapeHtml(text)}</div>`));
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+    function addProposal(data) {
+      const card = el(`
+        <div class="ops-assistant-proposal">
+          <div class="desc">${escapeHtml(data.description)}</div>
+          <div class="actions">
+            <button type="button" class="btn btn-ghost cancel-btn">Verwerfen</button>
+            <button type="button" class="btn btn-primary confirm-btn">Ausführen</button>
+          </div>
+        </div>
+      `);
+      card.querySelector(".cancel-btn").addEventListener("click", () => {
+        card.remove();
+        addBotMessage("Verworfen — nichts wurde verändert.");
+      });
+      card.querySelector(".confirm-btn").addEventListener("click", async () => {
+        card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        try {
+          const opts = {
+            method: data.api.method,
+            headers: { "X-Via-Assistant": "1" },
+          };
+          if (data.api.method !== "DELETE") {
+            opts.headers["Content-Type"] = "application/json";
+            opts.body = JSON.stringify(data.params || {});
+          }
+          const res = await fetch(data.api.path, opts);
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || `Fehler (${res.status})`);
+          }
+          card.remove();
+          addBotMessage("Erledigt. Lade die betroffene Ansicht neu, um die Änderung zu sehen.");
+        } catch (err) {
+          card.querySelectorAll("button").forEach((b) => (b.disabled = false));
+          addBotMessage("Fehlgeschlagen: " + err.message);
+        }
+      });
+      messagesEl.appendChild(card);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      addUserMessage(text);
+      history.push({ role: "user", content: text });
+      const typing = el(`<div class="ops-assistant-typing">Denkt nach...</div>`);
+      messagesEl.appendChild(typing);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      try {
+        let pageContext;
+        try {
+          pageContext = typeof window.opsAssistantContext === "function" ? window.opsAssistantContext() : window.opsAssistantContext;
+        } catch (err) {
+          pageContext = undefined;
+        }
+        const res = await fetch("/api/assistant/interpret", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, history, pageContext }),
+        });
+        typing.remove();
+        if (res.status === 404) {
+          addBotMessage("Der Assistent ist auf dieser Seite noch nicht verfügbar.");
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (data.understood && data.api) {
+          history.push({ role: "assistant", content: data.description });
+          addProposal(data);
+        } else if (data.understood && data.source === "know") {
+          // Read-only KB answer — nothing to confirm/execute, just show it.
+          let msg = data.description;
+          if (data.sources && data.sources.length) {
+            msg += "\n\nQuelle(n): " + data.sources.map((s) => s.title).join(", ");
+          }
+          history.push({ role: "assistant", content: msg });
+          addBotMessage(msg);
+        } else {
+          const msg = data.message || "Das habe ich nicht verstanden.";
+          history.push({ role: "assistant", content: msg });
+          addBotMessage(msg);
+        }
+      } catch (err) {
+        typing.remove();
+        addBotMessage("Der Assistent ist gerade nicht erreichbar.");
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

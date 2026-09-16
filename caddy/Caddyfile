@@ -1,0 +1,404 @@
+{
+	email mh.haeberle@gmail.com
+}
+
+(strip_client_identity) {
+	request_header -X-Authentik-Username
+	request_header -X-Authentik-Groups
+	request_header -X-Authentik-Email
+	request_header -X-Authentik-Name
+	request_header -X-Authentik-Uid
+	request_header -X-Authentik-Jwt
+	request_header -X-Authentik-Meta-Jwks
+	request_header -X-Authentik-Meta-Outpost
+	request_header -X-Authentik-Meta-Provider
+	request_header -X-Authentik-Meta-App
+	request_header -X-Authentik-Meta-Version
+	request_header -X-Internal-Auth
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}
+
+(hardening) {
+	header {
+		-Server
+		-Via
+		-X-Powered-By
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Robots-Tag "noindex, nofollow"
+	}
+}
+
+# Report-only for now: violations surface in the browser console without blocking
+# anything. Deliberately NOT imported on auth.emha.app — authentik ships its own.
+(app_csp) {
+	header {
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://auth.emha.app; style-src 'self' https://auth.emha.app 'unsafe-inline'; font-src 'self' https://auth.emha.app data:; img-src 'self' https://auth.emha.app data: blob:; media-src 'self' blob:; connect-src 'self'; form-action 'self' https://auth.emha.app; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+	}
+}
+
+# Performance pass (2026-09-14): gzip/zstd compression on every response (measured 75-79% size
+# reduction on the stack's actual JS/CSS — no npm dependency, no app rebuild needed, applies at
+# the proxy regardless of which backend produced the response). Cache-Control for static JS/CSS
+# is deliberately NOT set here — every app's own express.static() already emits one (Express
+# defaults to max-age=0 when unconfigured), and Caddy's `header` directive doesn't replace a
+# header the upstream sets afterward, it just adds a second one (proven live: go.emha.app served
+# "Cache-Control: public, max-age=300, public, max-age=0" — two conflicting values on one
+# response). Fixed at the actual source instead: every app's express.static() call now passes
+# { maxAge: "5m" } directly, matching this same 300s used elsewhere in the stack.
+(perf) {
+	encode zstd gzip
+}
+
+www.emha.app {
+	import hardening
+
+	redir https://emha.app{uri} 308
+}
+
+auth.emha.app {
+	import security_headers
+	import hardening
+
+	@shared path /shared/*
+	handle @shared {
+		# Webfonts referenced from CSS are always fetched in CORS mode, even when the stylesheet
+		# itself loads fine without it — so every app subdomain pulling tokens.css from here needs
+		# an explicit allow, or the browser fetches the .woff2 (HTTP 200) and then throws the
+		# response away. This is exactly what Google's gstatic sends, and why the fonts worked
+		# before they were self-hosted. Everything under /shared is public, non-credentialed
+		# static design assets, so a wildcard is the right scope here.
+		header Access-Control-Allow-Origin "*"
+		encode zstd gzip
+		uri strip_prefix /shared
+		reverse_proxy shared:80
+	}
+
+	@ownui path /if/flow/* /account /account/* /logout /logout/* /app.js /qrcode.js
+	handle @ownui {
+		reverse_proxy authbrand:80
+	}
+	handle {
+		reverse_proxy authentik-server:9000
+	}
+}
+
+emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy dashboard:80 {
+			header_up X-Internal-Auth {env.INTERNAL_SECRET}
+		}
+	}
+}
+
+know.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy know:3000 {
+			header_up X-Internal-Auth {env.KNOW_INTERNAL_SECRET}
+		}
+	}
+}
+
+doku.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy doku:3000 {
+			header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+		}
+	}
+}
+
+convert.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy convert:3000 {
+			header_up X-Internal-Auth {env.CONVERT_INTERNAL_SECRET}
+		}
+	}
+}
+
+lookup.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy lookup:3000 {
+			header_up X-Internal-Auth {env.LOOKUP_INTERNAL_SECRET}
+		}
+	}
+}
+
+pass.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy pass:80 {
+			header_up X-Internal-Auth {env.INTERNAL_SECRET}
+		}
+	}
+}
+
+speak.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy speak:3000 {
+			header_up X-Internal-Auth {env.SPEAK_INTERNAL_SECRET}
+		}
+	}
+}
+
+share.emha.app {
+	import security_headers
+	import hardening
+	import strip_client_identity
+	import app_csp
+	import perf
+
+	# The download landing page + the actual file stream must work for a customer with no
+	# emha.app account at all — deliberately routed around forward_auth, same split pattern as
+	# auth.emha.app's @ownui/@shared. Everything else on this host (upload, list, revoke) still
+	# requires a logged-in session via the second handle block below. Public side is read-only:
+	# it can only ever fetch a share a staff member already created, never create/list/delete one.
+	#
+	# IMPORTANT: `handle` blocks must not be mixed with bare top-level directives (forward_auth,
+	# reverse_proxy) in the same site block — Caddy sorts directives by its own internal priority
+	# regardless of source order, so a bare forward_auth ends up applying to every path including
+	# ones matched by an earlier `handle` block. Every branch here is wrapped in `handle`, exactly
+	# like auth.emha.app, so the mutual-exclusivity Caddy provides between handle blocks actually
+	# takes effect.
+	@public path /d/*
+	handle @public {
+		reverse_proxy share:3000 {
+			header_up X-Internal-Auth {env.SHARE_INTERNAL_SECRET}
+		}
+	}
+
+	handle {
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy share:3000 {
+			header_up X-Internal-Auth {env.SHARE_INTERNAL_SECRET}
+		}
+	}
+}
+
+profile.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy profile:3000 {
+			header_up X-Internal-Auth {env.PROFILE_INTERNAL_SECRET}
+		}
+	}
+}
+
+status.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy status:3000 {
+			header_up X-Internal-Auth {env.STATUS_INTERNAL_SECRET}
+		}
+	}
+}
+
+labels.emha.app {
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy labels:3000 {
+			header_up X-Internal-Auth {env.LABELS_INTERNAL_SECRET}
+		}
+	}
+}
+
+go.emha.app {
+	import security_headers
+	import hardening
+	import strip_client_identity
+	import app_csp
+	import perf
+
+	# Three-way split, same reasoning as share.emha.app's @public/handle pair, extended by one
+	# more branch because this app has two different kinds of anonymous-by-design surface:
+	#   1. short-code redirects (the whole point: a recipient who never logged in must resolve
+	#      go.emha.app/<code>) and the GPS-consent interstitial's own script it may serve first
+	#   2. the conversion pixel + its report-back endpoint, called from CUSTOMERS' OWN external
+	#      websites, which obviously can't carry our SSO session either
+	# Everything else (the admin SPA + its API) needs a real login. Order matters: the specific
+	# public paths are matched BEFORE the broader /api/* admin catch-all, and every branch is
+	# wrapped in `handle` (never a bare top-level directive) so Caddy's own directive-priority
+	# sorting can't reorder a forward_auth in front of a path it shouldn't apply to.
+	@public_exact path /pixel.js /gps-redirect.js /api/conversions /api/clicks/*/gps /healthz
+	handle @public_exact {
+		reverse_proxy go:3000 {
+			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
+		}
+	}
+
+	@root path /
+	handle @root {
+		redir / /app/ 302
+	}
+
+	@admin path /app /app/* /api/* /favicon.ico /outpost.goauthentik.io/*
+	handle @admin {
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy go:3000 {
+			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
+		}
+	}
+
+	# Everything else at the root is a short code and must resolve without login.
+	handle {
+		reverse_proxy go:3000 {
+			header_up X-Internal-Auth {env.GO_INTERNAL_SECRET}
+		}
+	}
+}
