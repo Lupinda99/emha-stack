@@ -222,6 +222,27 @@ function migrateFromLegacyHistory(db, legacyFile) {
   console.log(`status: legacy history.json imported (${history.length} cycles)`);
 }
 
+// Collapses any pre-existing duplicate locked monitors (same kind+target) down to the
+// lowest-id row before the unique index below gets created — that CREATE UNIQUE INDEX would
+// otherwise fail outright on a database that already has duplicates in it (see the index's own
+// comment for how they got there). ON DELETE CASCADE (foreign_keys = ON, set in openDb) takes
+// care of each duplicate's monitor_state/checks/incidents/etc. automatically. Safe and cheap to
+// run on every start — a no-op once the data is clean.
+function dedupeLockedMonitors(db) {
+  db.exec(`
+    DELETE FROM monitors WHERE locked = 1 AND id NOT IN (
+      SELECT MIN(id) FROM monitors WHERE locked = 1 GROUP BY kind, target
+    )
+  `);
+}
+
+// Locked (code-seeded) monitors must be idempotent across restarts — INSERT OR IGNORE only
+// dedupes against an actual unique index. User-created monitors (locked = 0) are excluded so two
+// admins can still point separate monitors at the same target.
+function ensureLockedMonitorsUniqueIndex(db) {
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_monitors_locked_unique ON monitors(kind, target) WHERE locked = 1");
+}
+
 let dbInstance = null;
 function getDb() {
   if (dbInstance) return dbInstance;
@@ -229,6 +250,8 @@ function getDb() {
   const db = openDb(file);
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
   db.exec(SCHEMA);
+  dedupeLockedMonitors(db);
+  ensureLockedMonitorsUniqueIndex(db);
   ensureInternalMonitorsSeeded(db);
   ensureCertMonitorsSeeded(db);
   ensureBackupHeartbeatSeeded(db);

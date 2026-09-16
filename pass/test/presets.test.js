@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { BUILTIN_PRESETS } = require("./presets.js");
-const { generateRandom, generatePronounceable, buildCharset } = require("./generators.js");
+const { BUILTIN_PRESETS } = require("../public/lib/presets.js");
+const { generateRandom, generatePronounceable, buildCharset } = require("../public/lib/generators.js");
 
 test("every built-in preset has a unique id and a non-empty why", () => {
   const ids = new Set();

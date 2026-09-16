@@ -36,6 +36,7 @@ const TAB_LABELS = {
   subnet: "Subnetz-Rechner",
   watchlist: "SSL-Watchlist",
   batch: "Batch-Modus",
+  history: "Verlauf",
 };
 // Fachliche Gruppierung statt einer gleichrangigen Button-Wolke — Gesamt-Check zuerst (am
 // häufigsten gebraucht), Rest nach Themenbereich. Reine Anzeige-Reihenfolge; TAB_LABELS bleibt die
@@ -43,6 +44,7 @@ const TAB_LABELS = {
 const TAB_GROUPS = [
   { label: "Schnellprüfung", modes: ["full"] },
   { label: "Batch", modes: ["batch"] },
+  { label: "Verlauf", modes: ["history"] },
   { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "geoip", "subnet", "mac"] },
@@ -110,6 +112,10 @@ function render() {
   }
   if (mode === "batch") {
     renderBatchTab();
+    return;
+  }
+  if (mode === "history") {
+    renderHistoryTab();
     return;
   }
   const recent = getRecentHosts();
@@ -565,6 +571,160 @@ async function renderBatchTab() {
 
   exportBtn.addEventListener("click", () => {
     downloadTextFile(`batch-check-${new Date().toISOString().slice(0, 10)}.csv`, buildBatchCsv(lastResults, lastChecks));
+  });
+}
+
+// --- Verlauf ---
+// Re-runs a logged check with one click: switches to its tab, prefills the host (and, for checks
+// that have one, the port/selector), then submits the already-wired form exactly as if the user
+// had typed it in and pressed "Prüfen".
+function repeatHistoryEntry(entry) {
+  mode = entry.type;
+  lastHost = entry.host;
+  render();
+  if (entry.params) {
+    const portEl = document.getElementById("lf-port");
+    if (portEl && entry.params.port) portEl.value = entry.params.port;
+    const selectorEl = document.getElementById("lf-selector");
+    if (selectorEl && entry.params.selector) selectorEl.value = entry.params.selector;
+  }
+  const form = document.getElementById("lookup-form");
+  if (form) form.requestSubmit();
+}
+
+function renderHistoryCompare(el, data) {
+  const total = data.diff.changed.length + data.diff.added.length + data.diff.removed.length;
+  el.innerHTML = `
+    <h3>Vergleich: ${escapeHtml(data.a.host)}</h3>
+    <div class="result-row"><span>A — ${new Date(data.a.timestamp).toLocaleString("de-DE")}</span><span>${escapeHtml(data.a.typeLabel)}: ${escapeHtml(data.a.summary)}</span></div>
+    <div class="result-row"><span>B — ${new Date(data.b.timestamp).toLocaleString("de-DE")}</span><span>${escapeHtml(data.b.typeLabel)}: ${escapeHtml(data.b.summary)}</span></div>
+    ${total === 0 ? `<p class="status-ok" style="margin-top:var(--space-3)">Keine Unterschiede gefunden.</p>` : ""}
+    ${
+      data.diff.changed.length > 0
+        ? `<h4>Geändert</h4><ul class="issue-list">${data.diff.changed
+            .map((c) => `<li class="status-warn"><span class="mono">${escapeHtml(c.path)}</span>: ${escapeHtml(String(c.from))} → ${escapeHtml(String(c.to))}</li>`)
+            .join("")}</ul>`
+        : ""
+    }
+    ${
+      data.diff.added.length > 0
+        ? `<h4>Neu hinzugekommen</h4><ul class="issue-list">${data.diff.added
+            .map((a) => `<li class="status-info"><span class="mono">${escapeHtml(a.path)}</span>: ${escapeHtml(String(a.value))}</li>`)
+            .join("")}</ul>`
+        : ""
+    }
+    ${
+      data.diff.removed.length > 0
+        ? `<h4>Weggefallen</h4><ul class="issue-list">${data.diff.removed
+            .map((r) => `<li class="status-info"><span class="mono">${escapeHtml(r.path)}</span>: ${escapeHtml(String(r.value))}</li>`)
+            .join("")}</ul>`
+        : ""
+    }
+  `;
+}
+
+async function renderHistoryTab() {
+  view.innerHTML = `
+    <div class="card">
+      <h1>Netzwerk-Diagnose</h1>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      <div class="history-toolbar">
+        <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
+        <button type="button" class="btn btn-primary" id="history-compare-btn" disabled>Vergleichen</button>
+      </div>
+      <div id="history-list"><p class="muted">Lädt...</p></div>
+      <div id="history-compare-result"></div>
+      </div>
+    </div>
+  `;
+  wireTabs();
+
+  const listEl = document.getElementById("history-list");
+  const compareBtn = document.getElementById("history-compare-btn");
+  const compareResultEl = document.getElementById("history-compare-result");
+  let selected = [];
+
+  let data;
+  try {
+    const res = await fetch("/api/history?limit=50");
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  } catch (err) {
+    listEl.innerHTML = `<p class="field-error">${escapeHtml(err.message || "Verlauf konnte nicht geladen werden.")}</p>`;
+    return;
+  }
+  if (data.entries.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <h2>Noch keine Abfragen</h2>
+        <p>Gesamt-Check, E-Mail-Sicherheit, TLS-Tiefenprüfung, HTTP-Sicherheit, SSL-Zertifikat, Whois und Blacklist werden hier automatisch gesammelt.</p>
+      </div>
+    `;
+    return;
+  }
+  listEl.innerHTML = `
+    <div class="history-rows">
+      ${data.entries
+        .map(
+          (e) => `
+        <div class="history-row">
+          <input type="checkbox" class="history-select" data-id="${e.id}">
+          <span class="mono">${new Date(e.timestamp).toLocaleString("de-DE")}</span>
+          <span>${escapeHtml(e.typeLabel)}</span>
+          <span class="mono">${escapeHtml(e.host)}</span>
+          <span class="${emailStatusClass(e.status)}">${escapeHtml(e.summary || "—")}</span>
+          <span class="muted">${escapeHtml(e.user)}</span>
+          <button type="button" class="btn-icon history-repeat" data-id="${e.id}" title="Wiederholen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+        </div>`
+        )
+        .join("")}
+    </div>
+  `;
+
+  listEl.querySelectorAll(".history-repeat").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const r = await fetch(`/api/history/${btn.dataset.id}`);
+        if (!r.ok) return;
+        const entry = await r.json();
+        repeatHistoryEntry(entry);
+      } catch {
+        // Network hiccup on a "repeat" click — nothing to show inline per-row; the user can just click again.
+      }
+    });
+  });
+  listEl.querySelectorAll(".history-select").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (cb.checked) {
+        selected.push(cb.dataset.id);
+        if (selected.length > 2) {
+          const removedId = selected.shift();
+          const removedCb = listEl.querySelector(`.history-select[data-id="${removedId}"]`);
+          if (removedCb) removedCb.checked = false;
+        }
+      } else {
+        selected = selected.filter((id) => id !== cb.dataset.id);
+      }
+      compareBtn.disabled = selected.length !== 2;
+    });
+  });
+  compareBtn.addEventListener("click", async () => {
+    compareBtn.disabled = true;
+    compareResultEl.innerHTML = `<p class="muted">Vergleiche...</p>`;
+    try {
+      const cmpRes = await fetch("/api/history/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idA: selected[0], idB: selected[1] }),
+      });
+      const cmpData = await cmpRes.json();
+      if (!cmpRes.ok) throw new Error(cmpData.error || "Fehler");
+      renderHistoryCompare(compareResultEl, cmpData);
+    } catch (err) {
+      compareResultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    }
+    compareBtn.disabled = selected.length !== 2;
   });
 }
 

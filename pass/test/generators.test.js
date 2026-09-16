@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildCharset, generateRandom, generatePassphrase, generateTemplate, generatePronounceable, secureRandomInt, CHARSETS } = require("./generators.js");
+const { buildCharset, generateRandom, generatePassphrase, generateTemplate, generatePronounceable, secureRandomInt, CHARSETS } = require("../public/lib/generators.js");
 
 test("secureRandomInt stays within bounds and covers the range", () => {
   const seen = new Set();

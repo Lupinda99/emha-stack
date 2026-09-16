@@ -32,6 +32,7 @@ volumes:
   status_data:
   doku_uploads:
   go_uploads:
+  pass_data:
 
 services:
   caddy:
@@ -62,6 +63,7 @@ services:
       PROFILE_INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
       STATUS_INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
       LABELS_INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
+      PASS_INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
     ports:
       - "80:80"
       - "443:443"
@@ -174,19 +176,19 @@ services:
       - web
 
   pass:
-    image: caddy:2-alpine
+    build: ./pass
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/", "-T", "2"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
       start_period: 10s
       interval: 30s
       retries: 3
       timeout: 5s
-    command: caddy run --config /etc/caddy/Caddyfile
+    environment:
+      INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
     volumes:
-      - ./pass/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./pass:/srv:ro
+      - pass_data:/data
     networks:
       - web
 

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { suggestUsernames, normalize } = require("./username.js");
+const { suggestUsernames, normalize } = require("../public/lib/username.js");
 
 test("normalize transliterates umlauts and lowercases", () => {
   assert.equal(normalize("Jürgen"), "juergen");
