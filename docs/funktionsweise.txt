@@ -169,3 +169,33 @@ WAS EIN MENSCH TUN MUSS
   bei Bedarf             Agenten sperren, die es nicht mehr geben soll
 
 Alles andere laeuft von selbst.
+
+
+## Agent 2.0 — Dienstmodus (seit 2026-09-16)
+
+Dieselbe EXE, ein zusätzlicher Betriebsmodus. `--setup` (vom MSI aufgerufen) legt jetzt den
+Windows-Dienst **EMHA Agent** (`EmhaAgent`, Autostart, LocalSystem, Neustart nach Absturz) an und
+entfernt die beiden Datenaufgaben; das Taskleistensymbol bleibt eine Aufgabe bei Anmeldung.
+Schlägt das Anlegen des Dienstes fehl, bleiben die geplanten Aufgaben als Rückfall — das Gerät
+arbeitet dann wie unter 1.x.
+
+Die Dienstschleife (`AgentService.cs`):
+
+| Was | Takt | Endpunkt |
+|---|---|---|
+| Heartbeat | 60 s ± 25 % | `POST /api/agent/v1/heartbeat` — meldet Version, Zustand; bekommt Intervalle, Versionsstatus, Quarantäne, Update-Hinweis |
+| Befehle | 20 s ± 25 % | `GET /api/agent/v1/commands` → ausführen → `POST …/commands/{id}/result` |
+| Messwerte | 5 min ± 10 % | wie 1.x |
+| Vollinventar | täglich 03:xx | wie 1.x (Minute aus dem Rechnernamen) |
+
+Befehle (`CommandRunner.cs`) — genau vier, kein generischer Pfad:
+`RUN_INVENTORY`, `RUN_METRICS`, `RESTART_SERVICE {service}` (Dienstname-Whitelist, nie der Agent
+selbst), `REBOOT` (`shutdown /r /t 30`). Jede Befehls-ID wird VOR der Ausführung in
+`C:\ProgramData\EMHA\Collector\commands.json` gemerkt (letzte 1000) — auch nach einem Neustart des
+Dienstes wird nichts doppelt ausgeführt. Abgelaufenes (`expiresAt`) wird nie ausgeführt.
+
+Update: der Server nennt im Heartbeat eine neuere MSI (Version, URL, SHA-256). Der Agent zeigt
+das im Symbol und Protokoll an, **installiert aber nicht** — erst mit signierter MSI (Kap. 155.6).
+
+Zum Zusehen: `EmhaCollector.exe --service-console` fährt dieselbe Schleife im Vordergrund.
+`--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.

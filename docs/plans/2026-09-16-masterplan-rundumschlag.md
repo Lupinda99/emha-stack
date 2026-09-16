@@ -44,6 +44,14 @@ Empfohlene Ausführungsreihenfolge: **A2 → A3 → D1 → B1…B5 → D2 → C1
 
 ---
 
+## Stand nach dem ersten Lauf (2026-09-16 abends)
+
+**Erledigt und committed (Ende-zu-Ende verifiziert):** A2, A3, B1–B5, C1–C4, C6, C7, C8, D1, D2, D4, D5, D6, E1–E4, F1–F5, A5, C9 (Melde-Stufe).
+**Gebaut, aber nicht auf echtem Windows getestet:** C5 (Agent 2.0.1, MSI in `C:\Users\User\Downloads\`) — die UAC-Abfrage der Installation wurde abgebrochen.
+**Wartet auf Entscheidungen:** A1 (Remote), A4 (Off-Site-Backup; Restore-Test-Skript kann unabhängig davon nachgeholt werden), E5 (Staging), C9-Installation (Zertifikat), D3 (siehe unten).
+**Bewusst nicht:** A6 ist durch `docs/masterplan-aenderungen.md` erledigt.
+**Migrationsnummern haben sich verschoben** (008 wurde ein Hotfix): 008 audit_setnull_grant, 009 agent_commands, 010 feature_flags, 011 checks_alerts, 012 soft_delete.
+
 ## Offen für dich (wird während des Laufs gepflegt)
 
 | # | Frage | Blockiert | Empfehlung |
@@ -53,6 +61,7 @@ Empfohlene Ausführungsreihenfolge: **A2 → A3 → D1 → B1…B5 → D2 → C1
 | 3 | Staging: zweiter Compose-Stack auf demselben VPS (7,7 GB RAM, 3,6 belegt, 188 GB frei → passt) oder eigener VPS? | E5 | **Zweiter Stack auf demselben Host** (`/opt/stack-staging`, eigene DB, eigener Caddy-Host `*.staging.emha.app`, eigene Enrollment-Tokens). Eigener VPS erst, wenn RMM produktiv steuert. |
 | 4 | Code-Signing-Zertifikat beschaffen? (EV/OV, Hardware-Token oder Cloud-HSM, Vorlauf Wochen) | C9 Auto-Update, nicht der Rest | **Ja, jetzt anstoßen** — ohne Signatur ist Agent-Auto-Update per Kap. 155.6 verboten und SmartScreen blockt jede neue MSI beim Kunden. `agent/build.sh` hat den Signierhaken bereits. |
 | 5 | `sites` vs. `locations` | nichts mehr | erledigt: `locations` bleibt, Masterplan-Änderungslog in G1 |
+| 6 | MFA-Step-Up je Aktion (Kap. 111): MFA bei der Anmeldung ist bereits aktiv (Authentik-Stage `default-authentication-mfa-validation`, 2 TOTP-Geräte). Ein Step-Up **je kritischer Aktion** ist mit Proxy-Provider-Headern nicht abbildbar. Reicht MFA bei der Anmeldung, oder soll die Sitzungsdauer für `rmm-admin` verkürzt werden (z. B. 8 h, Authentik-Policy)? | D3 | **MFA-bei-Anmeldung reicht** für die Testphase; Sitzungsdauer 8 h für `rmm-admin` als nächster Schritt, wenn mehr als eine Person RMM-Admin ist. |
 
 ---
 

@@ -1,3 +1,63 @@
+# Aktualisierung 2026-09-16 abends — nach dem Rundumschlag-Plan
+
+Diese Aktualisierung steht **vor** der ursprünglichen Bestandsaufnahme vom Morgen (unten,
+unverändert gelassen als Referenz). Sie bewertet dieselben 70 Anforderungen neu, gegen den
+Produktivstand nach Commit `f37c849` ff. Legende wie unten: EXISTS · PARTIAL · MISSING · CONFLICT.
+
+## Zahlen
+
+| Status | Morgen | Abend |
+|---|---:|---:|
+| EXISTS | 8 | **39** |
+| PARTIAL | 20 | **16** |
+| MISSING | 39 | **13** |
+| CONFLICT | 2 | **0** (beide entschieden: `locations` bleibt; Migrationen eingefroren) |
+| UNGEPRÜFT | 1 | 0 (#53 Reveal-Audit: EXISTS — `decryptIfAllowed` läuft über audit-geloggte Detailrouten) |
+
+## Teil B neu bewertet (nur Änderungen gegenüber dem Morgen)
+
+| # | Anforderung | Abend | Wo |
+|---|---|---|---|
+| 1 | Repository | EXISTS | `/opt/stack` git, 34 Commits heute; **kein Remote** (Entscheidung 1) |
+| 3/4 | Migrationen + `schema_migrations` | EXISTS | 001–012, SHA-256, unveränderlich |
+| 5 | Lockfiles | EXISTS | alle 10 Node-Apps, `npm ci` |
+| 6 | Tests | EXISTS | 85 Unit + 11 API (Wegwerf-DB) + 27 go; `scripts/ci.sh` |
+| 7 | CI | PARTIAL | `scripts/ci.sh` als pre-push-Hook (Tests, Builds, Caddyfile, Migrationsprüfsummen); GitHub Actions erst mit Remote |
+| 8 | Staging | MISSING | Entscheidung 3 |
+| 10 | RBAC | EXISTS | `permissions.js`, `rmm-operator`/`rmm-admin`, serverseitig, Ablehnungen auditiert |
+| 11 | Kap.-34-Reste | EXISTS | Soft Delete (012), Rate-Limits je Nutzer, reproduzierbare Builds (Lockfiles, `ci.sh`) |
+| 16 | Geräteidentität | EXISTS | Migration 002 |
+| 18 | `rmm_*`-Tabellen | PARTIAL | 14 von 24: enrollment_profiles, agents, inventory_uploads, device_metrics(+hourly), sync_suggestions, sync_field_rules, commands, agent_versions, feature_flags, checks, check_state, alerts, device_groups. Fehlen: policies, jobs/job_runs/job_steps, scripts, remote_sessions, credential-Rotation |
+| 20–24 | Matching, Sync Suggestions, RMM-Ist-Ebene | EXISTS | B1–B5 |
+| 25–31 | Windows-Agent, Enrollment, Per-Agent-Credential, Dedupe, Heartbeat/Poll mit Jitter, Offline-Queue | EXISTS | Agent 2.0.1 (Dienst); Full/Delta-Sync (#30): PARTIAL — Vollinventar täglich, kein Delta |
+| 32 | Auto-Update | PARTIAL | Server meldet Update + SHA-256, Agent zeigt es an; Installation erst nach Code-Signing (Entscheidung 4) |
+| 35 | Geräterollen | MISSING | — |
+| 36 | Dynamische Gruppen | EXISTS | Regeln, Vorschau, Mitglieder; noch kein Aktionsziel |
+| 37/38 | Checks, Thresholds, Alerts | EXISTS | 7 Check-Typen, Zustandsmaschine; Templates/Remediation (70–72) MISSING |
+| 39 | Zeitreihen + Retention | EXISTS | Rohwerte 30 d, Stundenwerte 365 d |
+| 41 | Control Plane | PARTIAL | in doku statt `rmm.emha.app` (bewusst, siehe Änderungslog Kap. 149) |
+| 43 | Command-Queue mit Zustandsautomat, Expiry, Idempotenz, Replay-Schutz | EXISTS | 009, `command-state.js`, Agent-Historie |
+| 46 | Dienste-Neustart | PARTIAL | `RESTART_SERVICE`; Prozesse/Registry/Event Logs MISSING |
+| 48 | `rmm.*`-Rechte | EXISTS | |
+| 49 | Agent-Auth getrennt | EXISTS | |
+| 50 | Mandantentrennung getestet | EXISTS | `agent-api.test.js` |
+| 54 | MFA | PARTIAL | MFA bei der Anmeldung ist aktiv (Authentik `default-authentication-mfa-validation`, 2 TOTP-Geräte) — die Notiz vom 2026-09-11 war veraltet. Step-Up **je Aktion** (Kap. 111) ist mit Proxy-Provider-Headern nicht abbildbar; Entscheidung: reicht MFA-bei-Anmeldung? |
+| 55 | User Permission + Device Policy | PARTIAL | Feature Flags je Gerät sind die erste Device-Policy-Stufe |
+| 56 | Audit strukturiert | EXISTS | 006: request_id, session_id, source_ip, result, device/agent/location |
+| 58 | Audit append-only | EXISTS | 006 + 008 |
+| 59 | Rate Limits / Massenschaden | PARTIAL | je Nutzer + 20 offene Reboots je Kunde; Preview/Circuit-Breaker für Massenaktionen kommen mit den Massenaktionen |
+| 60 | Feature Flags | EXISTS | 010 |
+| 65/66 | Observability, liveness/readiness | EXISTS | `/readyz`, `/metrics`, JSON-Access-Log mit rid |
+| 67 | Backup | PARTIAL | Off-Site wartet auf Entscheidung 2; Restore-Test-Skript ist im Plan, nicht gebaut |
+| 69 | 3000 Geräte | EXISTS | Geräteliste seitenweise, Check-Job ohne N+1 |
+| 70 | API-Versionierung | EXISTS | `/v1/`, `schemaVersion`, `agentVersion`, Matrix, OpenAPI |
+
+## Was heute NICHT gebaut wurde (und warum)
+
+- **Remote, Off-Site-Backup, Staging, Code-Signing** — Entscheidungen 1–4 stehen aus (Plan-Kopf „Offen für dich").
+- **Restore-Test-Skript** (A4 Step 5) hängt am Backup-Ziel; kann auch ohne Off-Site laufen — nachholen.
+- **Agent 2.0 auf echtem Windows**: gebaut (2.0.1), aber die UAC-Abfrage der Installation wurde abgebrochen. MSI liegt in `C:\Users\User\Downloads\EmhaCollector-2.0.0.msi` (2.0.1 folgt). Bis dahin ist der Dienstmodus nur gegen die API getestet (Poll/Result/Expiry/Quarantäne per curl und node), nicht als laufender Windows-Dienst.
+- **Mobile Breite** der neuen Ansichten nur per CSS-Media-Query, nicht im Browser geprüft (Fensterverkleinerung in der Fernsteuerung nicht möglich).
 # EMHA – Bestandsaufnahme (current-state)
 
 **Erstellt:** 2026-09-16

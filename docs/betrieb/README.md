@@ -1,0 +1,48 @@
+# Betriebshandbuch emha.app
+
+Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf dem IONOS-VPS.
+
+| Thema | Datei | Kurz |
+|---|---|---|
+| Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
+| Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
+| Collector/Agent | [../funktionsweise.txt](../funktionsweise.txt), `agent/README.md` | Betriebsarten, Dienst, Befehle |
+| Masterplan-Abweichungen | [../masterplan-aenderungen.md](../masterplan-aenderungen.md) | was anders gebaut wurde und warum |
+| Ist-Stand | [../current-state.md](../current-state.md) | 70 Anforderungen bewertet |
+| Plan | [../plans/2026-09-16-masterplan-rundumschlag.md](../plans/2026-09-16-masterplan-rundumschlag.md) | Tasks, Reihenfolge, offene Entscheidungen |
+
+## Tägliche Handgriffe
+
+```bash
+cd /opt/stack
+./scripts/ci.sh                       # Tests, Builds, Caddyfile, Migrationsprüfsummen — läuft auch als pre-push-Hook
+docker compose build doku && docker compose up -d doku && docker compose logs --tail 20 doku
+docker compose restart caddy          # nach Änderungen am Caddyfile (Bind-Mount)
+cd agent && ./build.sh                # EmhaCollector.exe + .msi nach agent/dist (doku liefert sie aus)
+```
+
+## Datenbank
+
+- Migrationen: `doku/migrations/NNN_*.sql`, laufen beim Containerstart, unveränderlich (Prüfsumme in `schema_migrations`). Neue Änderung = neue Datei mit der nächsten Nummer. Vorher auf einer Wegwerf-Kopie proben:
+  ```bash
+  docker compose exec -T postgresql psql -U authentik -d postgres -c "CREATE DATABASE doku_migtest TEMPLATE doku"
+  docker compose exec -T postgresql psql -U authentik -d doku_migtest -v ON_ERROR_STOP=1 -f - < doku/migrations/NNN_x.sql
+  docker compose exec -T postgresql psql -U authentik -d postgres -c "DROP DATABASE doku_migtest"
+  ```
+- `audit_log` ist für die App-Rolle append-only. Aufräumen nur bewusst als Superuser.
+- Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal). **Off-Site fehlt noch.**
+
+## Hintergrundjobs (im doku-Prozess)
+
+| Job | Takt | Was |
+|---|---|---|
+| Checks | 60 s | alle aktiven Checks gegen alle Geräte mit Agent; Alerts öffnen/auflösen |
+| Aufräumen | 60 min | Stundenwerte verdichten, Rohwerte 30 d, Befehle 90 d, Eingänge 90 d, Vorschläge 180 d, Alerts 365 d, Papierkorb 30 d |
+
+Beide mit Advisory-Lock — bei mehreren Instanzen arbeitet nur eine.
+
+## Wenn etwas klemmt
+
+- `status.emha.app` — Bereitschaft je Dienst (`/readyz`) und die Befehlswarteschlange von doku.
+- Jede API-Anfrage hat eine Kennung: Antwort-Header `X-Request-Id`, Logzeile `{"rid":…}` in `docker compose logs doku`, Verlauf `#/verlauf?request=<id>`.
+- Ein Agent meldet sich nicht: `#/kunden/:id/agenten` → Zustand/Version; auf dem Gerät `EmhaCollector.exe --status`, Protokoll `C:\ProgramData\EMHA\Collector\collector.log`.
