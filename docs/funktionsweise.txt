@@ -1,0 +1,171 @@
+================================================================================
+EMHA Collector — wie das Ganze funktioniert
+Stand 16.09.2026, Collector 1.3.0
+================================================================================
+
+KURZ GESAGT
+-----------
+Auf jedem Kundenrechner laeuft ein kleines Windows-Programm. Es meldet sich
+alle fuenf Minuten mit ein paar Messwerten und schickt einmal pro Nacht ein
+volles Inventar. Beides landet in einem Eingangskorb in doku. Uebernommen in
+die Dokumentation wird nichts von allein — das macht ein Mensch.
+
+Der Grund fuer das Ganze war das Importproblem: bisher entstanden bei jedem
+Re-Import Doppeleintraege, weil ein Geraet keine feste Identitaet hatte.
+
+
+DIE BESTANDTEILE
+----------------
+EmhaCollector.exe     Das Programm auf dem Kundenrechner. 17 MB, braucht kein
+                      .NET auf dem Zielsystem, laeuft als geplante Aufgabe.
+
+EmhaCollector.msi     Die Installationsdatei. Pro Standort eine, mit dem Token
+                      dieses Standorts fest eingebaut. 12 MB.
+
+doku.emha.app         Nimmt die Daten entgegen, zeigt sie an, verwaltet Kunden,
+                      Standorte, Geraete und Agenten.
+
+Caddy                 Der Webserver davor. Sorgt dafuer, dass alles ausser dem
+                      Agent-Pfad durch die Anmeldung muss.
+
+PostgreSQL            Die Datenbank.
+
+
+DER WEG EINES GERAETS
+---------------------
+1. INSTALLIEREN
+   In doku: Kunde -> "Agent installieren" -> beim gewuenschten Standort die MSI
+   herunterladen. Beim ersten Download entsteht fuer diesen Standort automatisch
+   ein Token; danach wird immer derselbe verwendet. Von Hand muss niemand mehr
+   einen Token anlegen.
+
+   Die Datei auf dem Rechner doppelklicken. Oder per Gruppenrichtlinie / Intune
+   verteilen:  msiexec /i EmhaCollector.msi /qn
+
+   Der Installer kopiert die EXE nach C:\Program Files\EMHA\Collector und
+   schreibt Serveradresse, Version und Token nach HKLM\SOFTWARE\EMHA\Collector.
+
+2. EINRICHTEN (laeuft automatisch, direkt nach dem Kopieren)
+   Der Installer ruft die EXE einmal auf. Sie meldet sich am Server an, bekommt
+   ein eigenes Credential fuer genau diesen Rechner, loescht den Token wieder
+   aus der Registry und legt drei geplante Aufgaben an:
+
+     EMHA\Collector Messwerte   alle 5 Minuten
+     EMHA\Collector Inventar    taeglich gegen 03:xx Uhr
+     EMHA\Collector Symbol      bei jeder Anmeldung (das Taskleistensymbol)
+
+   Die Uhrzeit des Inventarlaufs ist absichtlich krumm und haengt am
+   Rechnernamen. Sonst starten dreitausend Geraete gleichzeitig um Punkt drei.
+
+3. ZUORDNEN (einmalig, von Hand)
+   Der Rechner meldet sich jetzt, gehoert aber noch zu keinem Geraet in der
+   Dokumentation. In doku unter Kunde -> Agenten steht er im Kasten "meldet
+   sich ohne Zuordnung". Zwei Moeglichkeiten:
+
+     - "Vorhandenem Geraet zuordnen"  wenn es schon dokumentiert ist
+     - "Als neues Geraet anlegen"     wenn nicht
+
+   Erkennt der Server das Geraet anhand seiner Identitaet von selbst wieder,
+   passiert dieser Schritt automatisch und der Kasten bleibt leer.
+
+   Vor dem Neuanlegen wird geprueft, ob es das Geraet unter anderem Namen schon
+   gibt. Wenn ja, verweist die Meldung dorthin, statt ein Duplikat anzulegen.
+
+4. LAUFENDER BETRIEB
+   Messwerte:  CPU, Speicher, Laufwerke, Laufzeit, angemeldeter Benutzer,
+               ausstehender Neustart, Defender, Firewall, BitLocker.
+               Landen direkt beim Geraet und sind sofort sichtbar.
+
+   Inventar:   Das volle Bild — System, Netzwerk, und auf einem Server auch
+               Active Directory, DHCP, DNS, Hyper-V und Drucker.
+               Landet im EINGANGSKORB und wartet dort auf Pruefung.
+
+   Das ist der wichtigste Unterschied: Messwerte fliessen durch, Inventar
+   nicht. Ein Agent kann die Dokumentation nicht verandern.
+
+
+WARUM KEINE DOPPELEINTRAEGE MEHR
+--------------------------------
+Frueher wurde ein Geraet an MAC-Adresse und Hostname wiedererkannt. Beides
+aendert sich: eine neue Netzwerkkarte, ein umbenannter Rechner, ein Notebook
+mal per Kabel und mal per WLAN — schon stand es zweimal drin.
+
+Jetzt hat jedes Geraet drei feste Kennungen, die es behaelt:
+
+  machine_guid    von Windows bei der Installation vergeben
+  smbios_uuid     steht im BIOS des Geraets
+  serial          Seriennummer des Herstellers
+
+Der Abgleich versucht zuerst diese drei, dann erst MAC, dann erst den Namen.
+Bekannte Platzhalter der Hersteller ("Default string", "To Be Filled By
+O.E.M.", lauter Nullen) werden dabei aussortiert — sonst waeren alle Geraete
+einer Baureihe fuer den Server dasselbe Geraet.
+
+
+WO WAS LIEGT
+------------
+Auf dem Kundenrechner:
+
+  C:\Program Files\EMHA\Collector\      die EXE
+  C:\ProgramData\EMHA\Collector\        alles Laufende, nur fuer SYSTEM
+                                        und Administratoren lesbar
+     credential.bin     das Credential, mit DPAPI an DIESE Maschine gebunden
+     spool\             Warteschlange, wenn der Server nicht erreichbar ist
+                        (max. 600 Pakete, aelteste fallen zuerst weg)
+     collector.log      Protokoll
+     status.json        was das Taskleistensymbol anzeigt
+     emha-export-*.json die letzten sieben Inventarlaeufe
+
+  HKLM\SOFTWARE\EMHA\Collector\         Serveradresse, Version, Takt
+
+Auf dem Server:
+
+  rmm_enrollment_profiles   die Standort-Token (nur als Hash + verschluesselt)
+  rmm_agents                die registrierten Rechner
+  rmm_device_metrics        die Messwerte
+  rmm_inventory_uploads     der Eingangskorb
+  general_devices           die eigentliche Dokumentation
+
+
+SICHERHEIT IN DREI SAETZEN
+--------------------------
+Der Agent-Pfad ist der einzige, der nicht durch die Anmeldung geht; er bringt
+seine eigene mit (Bearer-Token ueber TLS). Kunde und Standort kommen immer aus
+dem Token und nie aus den gesendeten Daten — ein Agent kann nicht behaupten,
+zu jemand anderem zu gehoeren. Und es gibt keine Befehlswarteschlange: der
+Server kann dem Agenten nichts zu tun auftragen, ein gestohlenes Credential
+erlaubt also nur "Daten einreichen, die ein Mensch prueft".
+
+Der Collector liest keine Passwoerter, keine Hashes, keine Schluessel.
+
+Ausfuehrlich, inklusive der bekannten Schwachstellen: docs/agent-api.md
+
+
+BEFEHLE FUER DIE HAND
+---------------------
+Alle in C:\Program Files\EMHA\Collector, als Administrator:
+
+  EmhaCollector.exe --status        zeigt, was eingerichtet ist
+  EmhaCollector.exe --upload        Inventar jetzt sammeln und senden
+  EmhaCollector.exe --metrics       Messwerte jetzt senden
+  EmhaCollector.exe --setup         Einrichtung wiederholen
+  EmhaCollector.exe --uninstall     alles entfernen
+  EmhaCollector.exe --help          die vollstaendige Liste
+
+Deinstallieren geht normal ueber Einstellungen -> Apps. Der Installer ruft
+--uninstall dabei selbst auf und raeumt auch die geplanten Aufgaben, das
+Credential und die gesammelten Daten weg.
+
+Ein Agent-Eintrag in doku bleibt nach dem Deinstallieren stehen und meldet
+sich nicht mehr. Der geht ueber "Sperren" weg. Das ist Absicht: ein Rechner
+soll seine eigene Dokumentation nicht loeschen koennen.
+
+
+WAS EIN MENSCH TUN MUSS
+-----------------------
+  einmal pro Standort    MSI herunterladen und verteilen
+  einmal pro Rechner     zuordnen oder als neues Geraet anlegen
+  laufend                eingegangenes Inventar sichten und uebernehmen
+  bei Bedarf             Agenten sperren, die es nicht mehr geben soll
+
+Alles andere laeuft von selbst.
