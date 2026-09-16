@@ -112,7 +112,18 @@ async function snapshotVersion(entryId, changedBy) {
   await pool.query(
     `INSERT INTO entry_versions (entry_id, title, category, tags, context, solution_steps, visibility, customer, template, changed_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [entryId, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.template, changedBy]
+    [
+      entryId,
+      e.title,
+      e.category,
+      e.tags,
+      e.context,
+      JSON.stringify(e.solution_steps),
+      e.visibility,
+      e.customer,
+      e.template,
+      changedBy,
+    ]
   );
   return e;
 }
@@ -659,7 +670,7 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
               visibility = $6, customer = $7, template = $8, updated_at = now()
        WHERE id = $9 RETURNING *`,
-      [v.title, v.category, v.tags, v.context, v.solution_steps, v.visibility, v.customer, v.template, req.params.id]
+      [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id]
     );
     res.json(result.rows[0]);
   } catch (err) {
