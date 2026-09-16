@@ -8,8 +8,11 @@
 //
 //   1. Kunde und Standort kommen IMMER aus dem authentifizierten Token, nie aus dem Body.
 //      Ein Agent kann seine eigene Zugehörigkeit nicht behaupten (155.3).
-//   2. Inventar landet ausschließlich in rmm_inventory_uploads. Kein Pfad hier schreibt je in
-//      general_devices, it_users oder network_overview. Die Dokumentation ändert ein Mensch.
+//   2. Inventar landet in rmm_inventory_uploads; aus ihm entstehen VORSCHLÄGE in
+//      rmm_sync_suggestions (Kap. 55). In general_devices schreibt dieses Modul nur dann, wenn
+//      ein Mensch vorher für genau dieses Feld "künftig automatisch übernehmen" gesagt hat
+//      (rmm_sync_field_rules, Kap. 54) — und auch dann nur Felder aus IMPORT_FIELDS, nie
+//      Passwörter. it_users und network_overview bleiben unberührt; die ändert ein Mensch.
 //   3. Gespeichert werden ausschließlich Hashes. Ein Token im Klartext existiert genau einmal:
 //      im Moment seiner Erzeugung, auf dem Bildschirm dessen, der ihn erzeugt hat.
 //   4. Der Enrollment-Token ist nicht die Agent-Identität (Kap. 49). Er taugt nur dazu, ein
@@ -72,7 +75,7 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit }) {
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions }) {
   // Eigener Body-Parser mit eigenen Grenzen. Der globale Parser von doku ist für Formulare
   // ausgelegt; ein Inventar eines Domain Controllers mit tausend Benutzern ist um Größenordnungen
   // größer, ein Messwertpaket um Größenordnungen kleiner. Beides pauschal zu erlauben hieße,
@@ -324,11 +327,65 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
         ]
       );
 
+      // Kap. 55: Vorschläge sofort rechnen, damit sie am Gerät liegen, ohne dass jemand den
+      // Eingangskorb öffnet. Regel bleibt: nichts wird geschrieben, nur vorgeschlagen — außer ein
+      // Mensch hat für dieses Feld eine Regel gesetzt (Kap. 54, "künftig automatisch").
+      let suggestionCount = 0;
       if (agent.general_device_id) {
         await pool.query(
           `UPDATE general_devices SET last_seen_at = now(), last_source = 'Collector' WHERE id = $1`,
           [agent.general_device_id]
         );
+        const devRes = await pool.query(`SELECT * FROM general_devices WHERE id = $1`, [agent.general_device_id]);
+        const row = devRes.rows[0];
+        if (row) {
+          const list = syncSuggestions.buildSuggestions(syncSuggestions.candidateFromInventory(payload), row);
+          const rules = await pool.query(
+            `SELECT field_name FROM rmm_sync_field_rules
+              WHERE customer_id = $1 AND (general_device_id = $2 OR general_device_id IS NULL)`,
+            [agent.customer_id, row.id]
+          );
+          const auto = new Set(rules.rows.map((r) => r.field_name));
+          for (const sgt of list) {
+            // Der Spaltenname kommt aus der festen Liste in device-match.js, nie aus dem Body —
+            // deshalb darf er unten in den SQL-Text. Alles andere wird hier abgewiesen.
+            if (!deviceMatch.IMPORT_FIELD_NAMES.includes(sgt.field_name)) continue;
+            if (auto.has(sgt.field_name)) {
+              await pool.query(`UPDATE general_devices SET ${sgt.field_name} = $1 WHERE id = $2`, [
+                syncSuggestions.valueToWrite(sgt), row.id,
+              ]);
+              await pool.query(
+                `INSERT INTO rmm_sync_suggestions (customer_id, location_id, general_device_id, agent_id, upload_id,
+                   field_name, documented_value, detected_value, kind, status, reviewed_at, reviewed_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'accepted',now(),'Feldregel')`,
+                [agent.customer_id, agent.location_id, row.id, agent.id, rows[0].id,
+                 sgt.field_name, sgt.documented_value, sgt.detected_value, sgt.kind]
+              );
+              await logAudit(pool, {
+                customerId: agent.customer_id, entityType: "general_device", entityName: row.name,
+                action: "auto-sync", deviceId: row.id, agentId: agent.id,
+                detail: `${sgt.field_name}: „${sgt.documented_value}" → „${sgt.detected_value}" (Feldregel)`,
+                actor: "agent",
+              });
+              continue;
+            }
+            // Ein neuer Wert ersetzt den offenen Vorschlag desselben Feldes (Kap. 55).
+            await pool.query(
+              `UPDATE rmm_sync_suggestions SET status = 'superseded'
+                WHERE general_device_id = $1 AND field_name = $2 AND status = 'pending' AND detected_value <> $3`,
+              [row.id, sgt.field_name, sgt.detected_value]
+            );
+            await pool.query(
+              `INSERT INTO rmm_sync_suggestions (customer_id, location_id, general_device_id, agent_id, upload_id,
+                 field_name, documented_value, detected_value, kind)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+               ON CONFLICT (general_device_id, field_name) WHERE status = 'pending' DO NOTHING`,
+              [agent.customer_id, agent.location_id, row.id, agent.id, rows[0].id,
+               sgt.field_name, sgt.documented_value, sgt.detected_value, sgt.kind]
+            );
+            suggestionCount++;
+          }
+        }
       }
 
       await logAudit(pool, {
@@ -336,11 +393,15 @@ function register(app, { pool, express, deviceMatch, logAudit }) {
         entityType: "rmm_inventory_uploads",
         entityName: agent.hostname,
         action: "received",
-        detail: "Inventar eines Agenten eingegangen, wartet auf Prüfung",
+        agentId: agent.id,
+        deviceId: agent.general_device_id || undefined,
+        detail: suggestionCount > 0
+          ? `Inventar eines Agenten eingegangen, ${suggestionCount} ${suggestionCount === 1 ? "Vorschlag" : "Vorschläge"} am Gerät`
+          : "Inventar eines Agenten eingegangen, wartet auf Prüfung",
         actor: "agent",
       });
 
-      res.json({ accepted: true, uploadId: rows[0].id });
+      res.json({ accepted: true, uploadId: rows[0].id, suggestions: suggestionCount });
     })
   );
 }

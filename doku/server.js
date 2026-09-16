@@ -12,6 +12,7 @@ const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./impor
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
+const syncSuggestions = require("./sync-suggestions");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
 const PDFDocument = require("pdfkit");
@@ -2158,7 +2159,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     device.passwort = decryptField(device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
   }
 
-  const [relations, tags, audit, metrics] = await Promise.all([
+  const [relations, tags, audit, metrics, suggestions, liveInventory] = await Promise.all([
     pool.query(
       `SELECT dr.id, dr.label, dr.related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
          FROM device_relations dr JOIN general_devices gd ON gd.id = dr.related_device_id
@@ -2184,6 +2185,25 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
       `SELECT * FROM rmm_device_metrics WHERE general_device_id = $1 ORDER BY collected_at DESC LIMIT 1`,
       [device.id]
     ),
+    // Offene Vorschläge des Agenten (Kap. 122) — das Panel "n erkannte Änderungen".
+    pool.query(
+      `SELECT s.*, COALESCE(a.hostname, '') AS agent_hostname
+         FROM rmm_sync_suggestions s LEFT JOIN rmm_agents a ON a.id = s.agent_id
+        WHERE s.general_device_id = $1 AND s.status = 'pending' ORDER BY s.detected_at DESC`,
+      [device.id]
+    ),
+    // Live-Inventar (Kap. 56): das neueste Vollinventar des verknüpften Agenten als eigene,
+    // schreibgeschützte Ebene. Bewusst nur server/collector — keine Benutzerlisten (Kap. 163),
+    // die bleiben im Prüfpfad des Eingangskorbs.
+    pool.query(
+      `SELECT u.received_at, u.collector_version, u.payload->'server' AS server, u.payload->'collector' AS collector,
+              jsonb_array_length(COALESCE(u.payload->'vms', '[]'::jsonb)) AS n_vms,
+              jsonb_array_length(COALESCE(u.payload->'printers', '[]'::jsonb)) AS n_printers,
+              jsonb_array_length(COALESCE(u.payload->'computers', '[]'::jsonb)) AS n_computers
+         FROM rmm_inventory_uploads u JOIN rmm_agents a ON a.id = u.agent_id
+        WHERE a.general_device_id = $1 ORDER BY u.received_at DESC LIMIT 1`,
+      [device.id]
+    ),
   ]);
 
   res.json({
@@ -2192,9 +2212,115 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     tags: tags.rows,
     audit: audit.rows,
     metrics: metrics.rows[0] || null,
+    suggestions: suggestions.rows,
+    liveInventory: liveInventory.rows[0] || null,
     canViewSecrets: perms.canViewSecrets,
   });
 });
+
+// --- Doku-Vorschläge (Masterplan Kap. 54/55/122) -----------------------------------------------
+//
+// Was ein Agent meldet, wird hier NICHT geschrieben, sondern entschieden. Drei Antworten, wie in
+// Kap. 54: übernehmen, ignorieren, oder für dieses Feld künftig automatisch übernehmen (dann legt
+// die Agent-API beim nächsten Inventar selbst Hand an — nur für dieses Feld, nur an diesem Gerät).
+
+app.get("/api/general-devices/:id/suggestions", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT s.*, COALESCE(a.hostname, '') AS agent_hostname
+       FROM rmm_sync_suggestions s LEFT JOIN rmm_agents a ON a.id = s.agent_id
+      WHERE s.general_device_id = $1 AND s.status = 'pending'
+      ORDER BY s.detected_at DESC`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+app.post("/api/suggestions/:id/decide", async (req, res) => {
+  // Die globale Schreibsperre oben fängt doku-readonly bereits ab; hier nur noch die Sachprüfung.
+  const decision = String(req.body?.decision || "");
+  if (!["accept", "ignore", "accept_always"].includes(decision)) {
+    return res.status(400).json({ error: "Ungültige Entscheidung." });
+  }
+  const actor = currentUser(req);
+  const sRes = await pool.query(`SELECT * FROM rmm_sync_suggestions WHERE id = $1 AND status = 'pending'`, [req.params.id]);
+  const sgt = sRes.rows[0];
+  if (!sgt) return res.status(404).json({ error: "Vorschlag nicht gefunden oder bereits entschieden." });
+  // Der Spaltenname steht in der Datenbank, wurde dort aber von der Agent-API aus der festen Liste
+  // geschrieben. Trotzdem noch einmal prüfen, bevor er in den SQL-Text darf.
+  if (!deviceMatch.IMPORT_FIELD_NAMES.includes(sgt.field_name)) return res.status(400).json({ error: "Unbekanntes Feld." });
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (decision !== "ignore") {
+      await client.query(`UPDATE general_devices SET ${sgt.field_name} = $1 WHERE id = $2`, [
+        syncSuggestions.valueToWrite(sgt), sgt.general_device_id,
+      ]);
+    }
+    if (decision === "accept_always") {
+      await client.query(
+        `INSERT INTO rmm_sync_field_rules (customer_id, general_device_id, field_name, created_by)
+         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        [sgt.customer_id, sgt.general_device_id, sgt.field_name, actor]
+      );
+    }
+    await client.query(
+      `UPDATE rmm_sync_suggestions SET status = $1, reviewed_at = now(), reviewed_by = $2 WHERE id = $3`,
+      [decision === "ignore" ? "ignored" : "accepted", actor, sgt.id]
+    );
+    const dev = await client.query(`SELECT name FROM general_devices WHERE id = $1`, [sgt.general_device_id]);
+    await logAudit(client, {
+      customerId: sgt.customer_id,
+      entityType: "general_device",
+      entityName: dev.rows[0]?.name || "",
+      action: decision === "ignore" ? "suggestion-ignored" : "suggestion-accepted",
+      deviceId: sgt.general_device_id,
+      agentId: sgt.agent_id || undefined,
+      detail: `${sgt.field_name}: „${sgt.documented_value}" → „${sgt.detected_value}"${
+        decision === "accept_always" ? " (künftig automatisch)" : ""
+      }`,
+      actor,
+    });
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  res.status(204).end();
+});
+
+// Feldregeln wieder entfernen können — sonst wäre "künftig automatisch" eine Einbahnstraße.
+app.get("/api/customers/:id/sync-rules", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT r.*, COALESCE(g.name, '') AS device_name FROM rmm_sync_field_rules r
+       LEFT JOIN general_devices g ON g.id = r.general_device_id
+      WHERE r.customer_id = $1 ORDER BY g.name NULLS FIRST, r.field_name`,
+    [req.params.id]
+  );
+  res.json({ items: rows });
+});
+
+app.delete("/api/sync-rules/:id", async (req, res) => {
+  const { rows } = await pool.query(`DELETE FROM rmm_sync_field_rules WHERE id = $1 RETURNING customer_id, field_name, general_device_id`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: "Regel nicht gefunden." });
+  await logAudit(pool, {
+    customerId: rows[0].customer_id, entityType: "rmm_sync_field_rules", entityName: rows[0].field_name,
+    action: "deleted", deviceId: rows[0].general_device_id || undefined,
+    detail: "Feldregel „künftig automatisch“ entfernt", actor: currentUser(req),
+  });
+  res.status(204).end();
+});
+
+app.get("/api/customers/:id/suggestions-count", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT count(*)::int AS pending FROM rmm_sync_suggestions WHERE customer_id = $1 AND status = 'pending'`,
+    [req.params.id]
+  );
+  res.json(rows[0]);
+});
+
 
 // --- Agent-Download -------------------------------------------------------------------------
 //
@@ -2976,7 +3102,7 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-agentApi.register(app, { pool, express, deviceMatch, logAudit });
+agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions });
 
 // --- Aufbewahrung der Messwerte (Kap. 131) ---------------------------------------------------
 // Rohwerte 30 Tage. Bei 3000 Geräten im Fünf-Minuten-Takt sind das rund 26 Millionen Zeilen —
