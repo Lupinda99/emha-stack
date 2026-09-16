@@ -3477,7 +3477,7 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics });
+agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq });
 
 // --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------

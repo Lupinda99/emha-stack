@@ -34,6 +34,7 @@ internal sealed class AgentLoop
     private DateTime _nextInventory;
     private readonly HashSet<string> _done;
     private bool _quarantined;
+    private string _announcedUpdate = "";
 
     public AgentLoop(string serverUrl)
     {
@@ -139,7 +140,21 @@ internal sealed class AgentLoop
             }
             _quarantined = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";
-            Config.WriteStatus(true, _quarantined ? "Verbunden (Quarantäne)" : version == "unsupported" ? "Verbunden — Version nicht mehr unterstützt" : "Verbunden");
+            // Update nur melden (Kap. 96–98, Stufe 1). Installiert wird erst, wenn die MSI signiert
+            // ist und der Agent die Signatur prüfen kann (Kap. 155.6).
+            var updateText = "";
+            if (root.TryGetProperty("update", out var up) && up.ValueKind == JsonValueKind.Object &&
+                up.TryGetProperty("version", out var uv))
+            {
+                var newVersion = uv.GetString() ?? "";
+                if (newVersion.Length > 0 && newVersion != _announcedUpdate)
+                {
+                    _announcedUpdate = newVersion;
+                    Config.Log($"Update verfügbar: {newVersion} (installiert {Program.Version}) — Installation folgt nach Code-Signing");
+                }
+                updateText = $" — Update {newVersion} verfügbar";
+            }
+            Config.WriteStatus(true, (_quarantined ? "Verbunden (Quarantäne)" : version == "unsupported" ? "Verbunden — Version nicht mehr unterstützt" : "Verbunden") + updateText);
         }
         catch (Exception ex)
         {

@@ -64,7 +64,19 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics }) {
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo }) {
+  // SHA-256 der bereitliegenden MSI, nach mtime gecacht — der Heartbeat kommt 3000-mal pro Minute.
+  const nodeFs = require("fs");
+  let msiDigest = { mtime: 0, sha256: "", size: 0 };
+  function currentMsi() {
+    const info = agentFileInfo ? agentFileInfo("msi") : null;
+    if (!info) return null;
+    const mtime = Number(info.mtime);
+    if (msiDigest.mtime !== mtime) {
+      msiDigest = { mtime, size: info.size, sha256: nodeCrypto.createHash("sha256").update(nodeFs.readFileSync(info.full)).digest("hex") };
+    }
+    return { size: msiDigest.size, sha256: msiDigest.sha256 };
+  }
   // Eigener Body-Parser mit eigenen Grenzen. Der globale Parser von doku ist für Formulare
   // ausgelegt; ein Inventar eines Domain Controllers mit tausend Benutzern ist um Größenordnungen
   // größer, ein Messwertpaket um Größenordnungen kleiner. Beides pauschal zu erlauben hieße,
@@ -420,11 +432,20 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
       metrics.inc("agent_heartbeats_total");
       const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
+      const versionStatus = commandState.versionStatus(version || agent.agent_version, matrix);
+      // Kap. 96–98, erste Stufe: nur MELDEN, dass es etwas Neueres gibt. Installieren darf der
+      // Agent erst nach Signaturprüfung (Kap. 155.6) — dafür fehlt noch das Zertifikat.
+      let update = null;
+      if (versionStatus !== "current" && matrix.current_version) {
+        const msi = currentMsi();
+        if (msi) update = { version: matrix.current_version, url: "/api/agent/v1/installer/msi", ...msi };
+      }
       res.json({
         ok: true,
-        versionStatus: commandState.versionStatus(version || agent.agent_version, matrix),
+        versionStatus,
         intervals: { heartbeatSeconds: 60, pollSeconds: 20, metricsSeconds: 300 },
         quarantined: agent.status === "quarantined",
+        update,
       });
     })
   );
