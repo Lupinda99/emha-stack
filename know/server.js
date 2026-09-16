@@ -8,6 +8,7 @@ const Anthropic = require("@anthropic-ai/sdk");
 const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
 const pdfParse = require("pdf-parse");
+const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
 
 const app = express();
 
@@ -125,6 +126,19 @@ app.get("/api/categories", (req, res) => {
   res.json({ categories: CATEGORIES });
 });
 
+// Bekannte Kundennamen fürs Autocomplete beim Erfassen + für den Kundenfilter in Liste/Assistent.
+app.get("/api/customers", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT customer, COUNT(*)::int AS count FROM entries WHERE customer <> '' GROUP BY customer ORDER BY customer`
+    );
+    res.json({ customers: rows });
+  } catch (err) {
+    console.error("customers error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
 // AI-structure a freeform problem/solution description, plus duplicate check.
 app.post("/api/structure", async (req, res) => {
   const { text } = req.body;
@@ -198,7 +212,7 @@ const MAX_HISTORY_TURNS = 20;
 const MAX_HISTORY_CHARS = 20000;
 
 app.post("/api/assistant", async (req, res) => {
-  const { question } = req.body;
+  const { question, customer } = req.body;
   let { history } = req.body;
   if (!question || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
   if (String(question).length > MAX_QUESTION_LEN) {
@@ -219,19 +233,29 @@ app.post("/api/assistant", async (req, res) => {
   try {
     // Retrieval: narrow to relevant entries via trigram/ILIKE/tag match first; if too few hits, fall back to
     // the most recent entries so the model still has something to reason over (and can correctly say "nicht gefunden").
+    // Kundenfilter (falls gesetzt) gilt für BEIDE Stufen: ein Kunde darf nie die "kunde"-Einträge
+    // eines anderen Kunden zu sehen bekommen, auch nicht als Fallback.
+    const visClause = visibilityFilterClause(customer, null, 2);
     let candidates = await pool.query(
-      `SELECT id, title, category, tags, context, solution_steps, similarity(search_text, $1) AS score
+      `SELECT id, title, category, tags, context, solution_steps, visibility, customer, last_verified_at,
+              similarity(search_text, $1) AS score
        FROM entries
-       WHERE search_text % $1
-          OR search_text ILIKE '%' || $1 || '%'
-          OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%')
+       WHERE ${visClause.sql}
+         AND (
+           search_text % $1
+           OR search_text ILIKE '%' || $1 || '%'
+           OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE '%' || $1 || '%')
+         )
        ORDER BY score DESC
        LIMIT 25`,
-      [question]
+      [question, ...visClause.params]
     );
     if (candidates.rows.length < 5) {
+      const recentVisClause = visibilityFilterClause(customer, null, 1);
       const recent = await pool.query(
-        `SELECT id, title, category, tags, context, solution_steps FROM entries ORDER BY created_at DESC LIMIT 40`
+        `SELECT id, title, category, tags, context, solution_steps, visibility, customer, last_verified_at
+         FROM entries WHERE ${recentVisClause.sql} ORDER BY created_at DESC LIMIT 40`,
+        recentVisClause.params
       );
       const seen = new Set(candidates.rows.map((r) => r.id));
       candidates = { rows: [...candidates.rows, ...recent.rows.filter((r) => !seen.has(r.id))] };
@@ -316,14 +340,16 @@ app.get("/api/assistant-log/gaps", async (req, res) => {
 });
 
 app.post("/api/entries", async (req, res) => {
-  const { title, category, tags, context, solution_steps, raw_input } = req.body;
+  const { title, category, tags, context, solution_steps, raw_input, visibility, customer } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
+  const vis = normalizeVisibility(visibility, customer);
+  if (vis.error) return res.status(400).json({ error: vis.error });
   try {
     const result = await pool.query(
-      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -332,6 +358,8 @@ app.post("/api/entries", async (req, res) => {
         JSON.stringify(solution_steps || []),
         raw_input || "",
         currentUser(req),
+        vis.visibility,
+        vis.customer,
       ]
     );
     res.json(result.rows[0]);
@@ -344,15 +372,17 @@ app.post("/api/entries", async (req, res) => {
 const ENTRIES_PAGE_SIZE = 50;
 
 app.get("/api/entries", async (req, res) => {
-  const { q, category } = req.query;
+  const { q, category, customer, visibility } = req.query;
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
   try {
     let result;
     if (q && q.trim()) {
+      const visClause = visibilityFilterClause(customer, visibility, 5);
       result = await pool.query(
         `SELECT *, similarity(search_text, $1) AS score
          FROM entries
          WHERE ($2::text IS NULL OR category = $2)
+           AND ${visClause.sql}
            AND (
              search_text % $1
              OR search_text ILIKE '%' || $1 || '%'
@@ -360,12 +390,14 @@ app.get("/api/entries", async (req, res) => {
            )
          ORDER BY pinned DESC, score DESC, created_at DESC
          LIMIT $3 OFFSET $4`,
-        [q, category || null, ENTRIES_PAGE_SIZE, offset]
+        [q, category || null, ENTRIES_PAGE_SIZE, offset, ...visClause.params]
       );
     } else {
+      const visClause = visibilityFilterClause(customer, visibility, 4);
       result = await pool.query(
-        `SELECT * FROM entries WHERE ($1::text IS NULL OR category = $1) ORDER BY pinned DESC, created_at DESC LIMIT $2 OFFSET $3`,
-        [category || null, ENTRIES_PAGE_SIZE, offset]
+        `SELECT * FROM entries WHERE ($1::text IS NULL OR category = $1) AND ${visClause.sql}
+         ORDER BY pinned DESC, created_at DESC LIMIT $2 OFFSET $3`,
+        [category || null, ENTRIES_PAGE_SIZE, offset, ...visClause.params]
       );
     }
     res.json({ entries: result.rows, hasMore: result.rows.length === ENTRIES_PAGE_SIZE });
@@ -397,15 +429,27 @@ app.get("/api/entries/:id", async (req, res) => {
 });
 
 app.patch("/api/entries/:id", async (req, res) => {
-  const { title, category, tags, context, solution_steps } = req.body;
+  const { title, category, tags, context, solution_steps, visibility, customer } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
+  const vis = normalizeVisibility(visibility, customer);
+  if (vis.error) return res.status(400).json({ error: vis.error });
   try {
     const result = await pool.query(
-      `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5, updated_at = now()
-       WHERE id = $6 RETURNING *`,
-      [title, category || "Sonstiges", (tags || []).slice(0, 5), context || "", JSON.stringify(solution_steps || []), req.params.id]
+      `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
+              visibility = $6, customer = $7, updated_at = now()
+       WHERE id = $8 RETURNING *`,
+      [
+        title,
+        category || "Sonstiges",
+        (tags || []).slice(0, 5),
+        context || "",
+        JSON.stringify(solution_steps || []),
+        vis.visibility,
+        vis.customer,
+        req.params.id,
+      ]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     res.json(result.rows[0]);
@@ -771,7 +815,18 @@ function stepsToText(steps) {
 app.get("/api/export.csv", async (req, res) => {
   try {
     const result = await pool.query(`SELECT * FROM entries ORDER BY created_at ASC`);
-    const header = ["created_at", "title", "kategorie", "kontext", "loesung", "tags", "angepinnt", "originaleingabe"];
+    const header = [
+      "created_at",
+      "title",
+      "kategorie",
+      "kontext",
+      "loesung",
+      "tags",
+      "angepinnt",
+      "originaleingabe",
+      "sichtbarkeit",
+      "kunde",
+    ];
     const lines = [header.join(";")];
     for (const e of result.rows) {
       lines.push(
@@ -784,6 +839,8 @@ app.get("/api/export.csv", async (req, res) => {
           csvEscape((e.tags || []).join(";")),
           e.pinned ? "1" : "0",
           csvEscape(e.raw_input),
+          csvEscape(e.visibility),
+          csvEscape(e.customer),
         ].join(";")
       );
     }
@@ -840,12 +897,25 @@ function parseCsv(text) {
 
 // Shared by both the CSV fast-path and the AI-assisted bulk-import commit below, so there's one
 // single place that decides "does this title already exist" and does the actual INSERT.
-async function insertEntryIfNew({ title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at }) {
+async function insertEntryIfNew({
+  title,
+  category,
+  tags,
+  context,
+  solution_steps,
+  raw_input,
+  pinned,
+  created_by,
+  created_at,
+  visibility,
+  customer,
+}) {
   const dup = await pool.query(`SELECT 1 FROM entries WHERE lower(title) = lower($1) LIMIT 1`, [title]);
   if (dup.rows.length > 0) return false;
+  const vis = normalizeVisibility(visibility, customer);
   await pool.query(
-    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       title,
       category || "Sonstiges",
@@ -856,6 +926,8 @@ async function insertEntryIfNew({ title, category, tags, context, solution_steps
       !!pinned,
       created_by,
       created_at || new Date(),
+      vis.error ? "intern" : vis.visibility,
+      vis.error ? "" : vis.customer,
     ]
   );
   return true;
@@ -876,6 +948,8 @@ async function importCsv(buffer) {
   const iTags = idx("tags");
   const iPinned = idx("angepinnt");
   const iRaw = idx("originaleingabe");
+  const iVisibility = idx("sichtbarkeit");
+  const iCustomer = idx("kunde");
   if (iTitle === -1) throw Object.assign(new Error("Spalte 'title' fehlt in der CSV"), { status: 400 });
 
   let imported = 0;
@@ -901,6 +975,8 @@ async function importCsv(buffer) {
       pinned,
       created_by: "import",
       created_at: isNaN(createdAt.getTime()) ? new Date() : createdAt,
+      visibility: iVisibility >= 0 ? r[iVisibility] || "intern" : "intern",
+      customer: iCustomer >= 0 ? r[iCustomer] || "" : "",
     });
     if (inserted) imported++;
     else skipped++;

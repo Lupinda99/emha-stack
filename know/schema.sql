@@ -19,10 +19,19 @@ CREATE TABLE IF NOT EXISTS entries (
 -- simply "never verified", not a false "verified at creation time" default.
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMPTZ;
 
+-- Mandantenfähigkeit light (2026-09-16): "visibility" ist intern/kunde/alle (siehe VISIBILITIES in
+-- server.js), "customer" ein reines Freitextfeld mit Autocomplete aus vorhandenen Werten im
+-- Frontend -- KEINE Anbindung an doku, absichtlich getrennt gehalten. Nur bei visibility='kunde'
+-- gefüllt, sonst leer (siehe Validierung in server.js).
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'intern';
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS customer TEXT NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_entries_search_trgm ON entries USING gin (search_text gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries (category);
 CREATE INDEX IF NOT EXISTS idx_entries_tags ON entries USING gin (tags);
 CREATE INDEX IF NOT EXISTS idx_entries_pinned ON entries (pinned);
+CREATE INDEX IF NOT EXISTS idx_entries_visibility ON entries (visibility);
+CREATE INDEX IF NOT EXISTS idx_entries_customer ON entries (customer) WHERE customer <> '';
 
 CREATE TABLE IF NOT EXISTS attachments (
   id SERIAL PRIMARY KEY,
