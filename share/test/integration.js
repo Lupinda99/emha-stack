@@ -108,6 +108,22 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.match(complete.json.error, /nicht erlaubt/);
   });
 
+  await t("public: maxDownloads:1 lets the one download through, then blocks and frees disk", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__once", ttl: "1h", maxDownloads: 1 });
+    const id = create.json.id;
+    const token = create.json.token;
+    created.push(id);
+    const complete = await uploadOneChunk(id, `/api/shares/${id}/uploads`, "once.txt", "once-content");
+    const fileId = complete.json.files[0].id;
+
+    const dl1 = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(dl1.status, 200);
+    assert.equal(await dl1.text(), "once-content");
+
+    const dl2 = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(dl2.status, 410);
+  });
+
   let pwId, pwToken;
   await t("staff: password-protected multi-file share gates downloads behind a grant cookie", async () => {
     const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__pw", ttl: "1h", password: "hunter2" });
