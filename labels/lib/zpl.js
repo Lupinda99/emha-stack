@@ -25,7 +25,9 @@ const BARCODE_COMMANDS = {
 };
 
 function zplLabel(widthDots, heightDots, bodyLines) {
-  return [`^XA`, `^PW${widthDots}`, `^LL${heightDots}`, ...bodyLines, `^XZ`].join("\n");
+  // ^CI28 schaltet den Drucker auf UTF-8 — ohne das druckt ein Zebra mit Standard-Codepage 850 den
+  // Mittelpunkt (·) und Umlaute in den Feldtexten als zwei Fremdzeichen.
+  return [`^XA`, `^CI28`, `^PW${widthDots}`, `^LL${heightDots}`, ...bodyLines, `^XZ`].join("\n");
 }
 
 function zplForCodeEntry(format, item, codeType) {

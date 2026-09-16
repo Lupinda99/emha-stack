@@ -204,10 +204,11 @@ function cableWrapPlan(doc, label, tapeWidthMm) {
   return { fontSize, segmentMm, totalMm: Math.max(segmentMm * CABLE_WRAP_REPEATS, tapeWidthMm * 4) };
 }
 
-// "Flag": a wrap zone (plain, wound around the cable) between two identical text halves that get
-// folded together face-to-face. The SECOND half is mirrored left-right — folding flips it over, so
-// printing it as a mirror image is what makes it read the right way round once folded, matching
-// how real cable-flag label software (Brother/Dymo "flag" templates) lays this out.
+// "Flag": a wrap zone (plain, wound around the cable) between two identical text halves whose
+// BACKS get glued together, so the flag sticks out with a printed face on each side. Both halves
+// are printed the normal way round: folding about the vertical fold line turns the second half to
+// face away, and seen from that side it reads normally — a fold is not a mirror. (An earlier
+// version mirrored the second half and produced mirror-image text on the back of every flag.)
 function cableFlagPlan(doc, label, tapeWidthMm) {
   const wrapLenMm = Math.max(tapeWidthMm * 1.2, 10);
   const fontSize = fitFontSize(doc, label, mmToPt(tapeWidthMm) * 3, { maxSize: Math.max(tapeWidthMm * 1.2, 8), minSize: 5 });
@@ -233,10 +234,7 @@ function renderCable(doc, x, y, w, h, item, opts = {}) {
     });
     doc.font("Helvetica-Bold").fontSize(fontSize).fillColor("#000");
     doc.text(item.label, x + wrapLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
-    doc.save();
-    doc.translate(x + wrapLenPt + 2 * flagLenPt, y).scale(-1, 1);
-    doc.text(item.label, 0, (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
-    doc.restore();
+    doc.text(item.label, x + wrapLenPt + flagLenPt, y + (h - fontSize) / 2, { width: flagLenPt, align: "center", lineBreak: false });
   } else {
     const { fontSize, segmentMm } = cableWrapPlan(doc, item.label, tapeWidthMm);
     const segmentPt = mmToPt(segmentMm);
