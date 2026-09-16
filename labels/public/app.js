@@ -12,6 +12,8 @@ const codetypeSelect = document.getElementById("codetype-select");
 const codetypeNote = document.getElementById("codetype-note");
 const patchFields = document.getElementById("patch-fields");
 const formatSelect = document.getElementById("format-select");
+const outputformatWrap = document.getElementById("outputformat-wrap");
+const outputformatSelect = document.getElementById("outputformat-select");
 const formatNote = document.getElementById("format-note");
 const calibrationWrap = document.getElementById("calibration-wrap");
 const calibrationLink = document.getElementById("calibration-link");
@@ -669,6 +671,20 @@ function updateFormatUi() {
   }
   calibrationWrap.classList.toggle("hidden", f.kind !== "sheet");
   updateCalibrationLink();
+  updateOutputformatUi(f);
+}
+
+// PDF is always available. PNG (300dpi, for Brother-/Dymo-Beschriftungssoftware) needs a
+// fixed-or-per-entry label size, so sheet formats are excluded — a PNG export of one cell out of
+// a whole sheet doesn't match how that software expects a label. ZPL (native Zebra printer
+// commands) additionally needs a single FIXED size to place things in dots against, so it's
+// restricted to "single" (die-cut) formats only — not the variable-length tape formats.
+function updateOutputformatUi(f) {
+  const isPatch = labelType === "patch"; // patch always uses its own dedicated PDF-only route
+  outputformatWrap.classList.toggle("hidden", isPatch || f.kind === "sheet");
+  const zplOption = outputformatSelect.querySelector('option[value="zpl"]');
+  zplOption.disabled = f.kind !== "single";
+  if (outputformatSelect.value === "zpl" && f.kind !== "single") outputformatSelect.value = "pdf";
 }
 
 function updateCalibrationLink() {
@@ -686,17 +702,25 @@ formatSelect.addEventListener("change", updateFormatUi);
 offsetXInput.addEventListener("input", updateCalibrationLink);
 offsetYInput.addEventListener("input", updateCalibrationLink);
 
-async function downloadPdf(res) {
+function filenameFromResponse(res, fallback) {
+  const match = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/);
+  return match ? match[1] : fallback;
+}
+
+async function downloadFile(res, fallbackFilename) {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || "Fehler");
   }
+  const filename = filenameFromResponse(res, fallbackFilename);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   pdfDownloadLink.href = url;
+  pdfDownloadLink.download = filename;
+  pdfDownloadLink.textContent = `${filename} erneut herunterladen`;
   pdfResult.classList.remove("hidden");
-  pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-PDF-Viewer in jedem Chrome (Policy "PDFs immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
-  formStatus.textContent = "PDF heruntergeladen.";
+  pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-Viewer in jedem Chrome (Policy "immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
+  formStatus.textContent = `${filename} heruntergeladen.`;
 }
 
 generateBtn.addEventListener("click", async () => {
@@ -706,11 +730,11 @@ generateBtn.addEventListener("click", async () => {
     return;
   }
   generateBtn.disabled = true;
-  formStatus.textContent = "Erzeuge PDF...";
+  formStatus.textContent = "Erzeuge...";
   pdfResult.classList.add("hidden");
   try {
     if (labelType === "patch") {
-      await downloadPdf(
+      await downloadFile(
         await fetch("/api/labels/patch-pdf", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -721,26 +745,37 @@ generateBtn.addEventListener("click", async () => {
             portCount: document.getElementById("patch-count").value,
             spacingMm: document.getElementById("patch-spacing").value,
           }),
-        })
+        }),
+        "patchfeld.pdf"
       );
     } else {
       const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
-      await downloadPdf(
-        await fetch("/api/labels/pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: labelType,
-            entries,
-            formatId: format.id,
-            codeType: codetypeSelect.value,
-            offsetXMm: Number(offsetXInput.value) || 0,
-            offsetYMm: Number(offsetYInput.value) || 0,
-            blackWhite: blackWhiteCheck.checked,
-            templateId: activeTemplateId || undefined,
+      const outputFormat = outputformatWrap.classList.contains("hidden") ? "pdf" : outputformatSelect.value;
+      const body = {
+        type: labelType,
+        entries,
+        formatId: format.id,
+        codeType: codetypeSelect.value,
+        offsetXMm: Number(offsetXInput.value) || 0,
+        offsetYMm: Number(offsetYInput.value) || 0,
+        blackWhite: blackWhiteCheck.checked,
+        templateId: activeTemplateId || undefined,
+      };
+      if (outputFormat === "pdf") {
+        await downloadFile(
+          await fetch("/api/labels/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+          "labels.pdf"
+        );
+      } else {
+        await downloadFile(
+          await fetch("/api/labels/export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...body, outputFormat }),
           }),
-        })
-      );
+          outputFormat === "zpl" ? "labels.zpl" : "label.png"
+        );
+      }
       addRecent(labelType, entries);
     }
   } catch (err) {
