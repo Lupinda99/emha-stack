@@ -1252,3 +1252,202 @@ table.conn-table.sortable-table th { padding: 0; }
 .agent-revoked td { color: var(--muted); text-decoration: line-through; }
 .agent-revoked td a { text-decoration: line-through; }
 .agent-link-select { max-width: 320px; }
+
+.enroll-step { margin: var(--space-4) 0 0; font-size: var(--fs-sm); font-weight: 600; }
+.enroll-step:first-of-type { margin-top: var(--space-3); }
+
+/* ============================================================================
+   Geräte-Detailansicht, zweiter Anlauf
+   ----------------------------------------------------------------------------
+   Der erste Entwurf war eine Kette gleich aussehender Karten untereinander —
+   viel Fläche, wenig Aussage, und beim Öffnen musste man erst lesen, statt zu
+   sehen. Jetzt: Reiter oben, darunter drei Spalten. Links die Ressourcen als
+   eigene kleine Bausteine, in der Mitte die Fakten, rechts was passiert ist.
+   Struktur aus den großen RMM-Werkzeugen übernommen, Formensprache bleibt
+   unsere eigene.
+   ========================================================================= */
+
+/* --- Reiter --------------------------------------------------------------
+   Unterstrich statt Pillen: die Reiter sollen die Seite gliedern und nicht mit
+   den Schaltflächen daneben um Aufmerksamkeit konkurrieren. */
+.dev-tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: var(--space-4);
+}
+.dev-tab {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  padding: var(--space-2) 0 var(--space-3);
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.dev-tab:hover { color: var(--text); }
+.dev-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent-solid); }
+:root[data-theme="dark"] .dev-tab[aria-selected="true"] { border-bottom-color: var(--accent); }
+.dev-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+/* --- Drei Spalten --------------------------------------------------------
+   Erst ab 1200px wirklich dreispaltig: darunter wird die Faktenspalte so
+   schmal, dass jede zweite Zeile umbricht, und dann liest sich eine Liste
+   schlechter als dieselbe Liste untereinander. */
+.ov-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 760px) {
+  .ov-grid { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); }
+  .ov-activity { grid-column: 1 / -1; }
+}
+@media (min-width: 1200px) {
+  .ov-grid { grid-template-columns: minmax(200px, 230px) minmax(0, 1fr) minmax(220px, 290px); }
+  .ov-activity { grid-column: auto; }
+}
+.ov-col { display: flex; flex-direction: column; gap: var(--space-3); }
+
+/* --- Ressourcen-Bausteine ------------------------------------------------ */
+.res-card { padding: var(--space-4); }
+.res-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+/* Tabellarische Ziffern: diese Zahlen ändern sich bei jedem Lauf, und
+   proportionale Ziffern würden die Kachelbreite sichtbar zappeln lassen. */
+.res-big {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.6rem;
+  font-weight: 500;
+  line-height: 1.1;
+  margin-bottom: var(--space-2);
+}
+.res-big .unit { font-size: var(--fs-sm); color: var(--muted); margin-left: 2px; }
+.res-sub { display: block; margin-top: var(--space-2); font-size: var(--fs-xs); color: var(--muted); }
+.res-row + .res-row { margin-top: var(--space-3); }
+.res-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: var(--fs-sm);
+  margin-bottom: 4px;
+}
+.res-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* --- Sicherheit ----------------------------------------------------------
+   Zeichen UND Farbe. Eine reine Ampel wäre für farbfehlsichtige Nutzer keine
+   Aussage, sondern eine Behauptung. */
+.sec-list { list-style: none; margin: 0; padding: 0; }
+.sec-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+  padding: 3px 0;
+}
+.sec-mark {
+  width: 1.1em;
+  flex-shrink: 0;
+  font-weight: 700;
+  text-align: center;
+}
+.sec-row.is-ok .sec-mark { color: var(--ok); }
+.sec-row.is-bad .sec-mark { color: var(--danger); }
+.sec-row.is-unknown .sec-mark { color: var(--muted); }
+.sec-label { flex: 1; min-width: 0; }
+.sec-value { color: var(--muted); font-size: var(--fs-xs); text-align: right; }
+.sec-row.is-bad .sec-value { color: var(--danger); }
+
+/* --- Faktenliste ---------------------------------------------------------
+   Bezeichnung links, Wert rechts, feine Trennlinien. Bewusst kein Raster aus
+   Kästchen: eine Faktenliste liest man von oben nach unten, und Spalten
+   zwingen das Auge dabei in Zickzack. */
+.fact-list { margin: 0; display: block; }
+.fact {
+  display: flex;
+  gap: var(--space-4);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.fact:first-child { border-top: 0; padding-top: 0; }
+.fact dt { flex: 0 0 11rem; color: var(--muted); font-size: var(--fs-xs); }
+.fact dd { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fact dd.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+@media (max-width: 520px) {
+  .fact { flex-direction: column; gap: 0; }
+  .fact dt { flex: none; }
+}
+
+/* --- Aktivität ----------------------------------------------------------- */
+.act-list { list-style: none; margin: 0; padding: 0; }
+.act-item { padding: var(--space-2) 0; border-top: 1px solid var(--border); }
+.act-item:first-child { border-top: 0; padding-top: 0; }
+.act-main { font-size: var(--fs-sm); }
+.act-meta { font-size: var(--fs-xs); color: var(--muted); margin-top: 1px; }
+
+.ov-empty { padding: var(--space-4); flex-direction: column; align-items: flex-start; }
+.ov-empty p { font-size: var(--fs-sm); }
+
+/* --- Korrekturen an der Liste -------------------------------------------
+   Drei Dinge, die live aufgefallen sind. */
+
+/* 1. Das Suchfeld erschien im dunklen Thema weiß. Diese App setzt Eingabefelder
+      NICHT global, sondern je Bereich (.dialog-card input, .page-search-input)
+      — ohne eigene Regel fällt ein Feld auf den Browservorgabewert zurück, und
+      der ist weiß. Gleiche Klasse Fehler wie bei den Linkfarben. */
+.dev-rail-head input[type="search"] {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  max-width: none;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.dev-rail-head input[type="search"]::placeholder { color: var(--muted); }
+.dev-rail-head input[type="search"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 2. Der Bildlauf sah unruhig aus: fetter Standard-Scrollbalken, und die
+      klebende Standortzeile saß ohne Absetzung auf der halb sichtbaren Zeile
+      darunter. Schmaler Balken in Themefarbe, und ein feiner Schatten macht
+      die klebende Zeile als obenauf liegende Ebene erkennbar. */
+.dev-rail-list { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.dev-rail-list::-webkit-scrollbar { width: 8px; }
+.dev-rail-list::-webkit-scrollbar-track { background: transparent; }
+.dev-rail-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-pill); }
+.dev-rail-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+.dev-group {
+  box-shadow: 0 1px 0 var(--border), 0 4px 6px -4px rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="dark"] .dev-group { box-shadow: 0 1px 0 var(--border), 0 4px 8px -4px rgba(0, 0, 0, 0.6); }
+
+/* 3. Die Zeilen standen zu eng für eine Liste, durch die man sich klickt, und
+      der Treffertyp rechts verschwand fast. Etwas mehr Luft, und der Typ wird
+      zum ruhigen Etikett statt zu grauem Kleingedruckten. */
+.dev-item { padding: 7px var(--space-3); gap: var(--space-2); }
+.dev-item-type {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+.dev-item[aria-current="true"] .dev-item-type { border-color: var(--accent); color: var(--text); }

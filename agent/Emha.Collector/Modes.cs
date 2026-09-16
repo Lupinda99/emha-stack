@@ -35,8 +35,16 @@ internal static class Modes
         var token = explicitToken.Length > 0 ? explicitToken : Config.ReadEnrollmentToken();
         if (token.Length == 0)
         {
-            Console.Error.WriteLine("Kein Enrollment-Token. Entweder --enroll <token> angeben oder das");
-            Console.Error.WriteLine("MSI-Paket mit ENROLLMENT_TOKEN=... installieren.");
+            // Ins Protokoll, nicht nur auf stderr: aus dem MSI heraus laeuft die Einrichtung
+            // unsichtbar im Hintergrund, und dann ist die Logdatei die einzige Spur. Genau dieser
+            // Fall ist bei der ersten echten Installation eingetreten und war von aussen nicht
+            // von "hat funktioniert" zu unterscheiden.
+            Config.Log("Registrierung abgebrochen: kein Enrollment-Token (weder als Argument noch in der Registry).");
+            Console.Error.WriteLine("Kein Enrollment-Token.");
+            Console.Error.WriteLine("In doku unter Kunde -> Agent installieren einen Token erzeugen, dann:");
+            Console.Error.WriteLine("  msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=emha_...");
+            Console.Error.WriteLine("oder auf einem bereits installierten Rechner:");
+            Console.Error.WriteLine("  EmhaCollector.exe --setup --enroll emha_...");
             return 2;
         }
 
@@ -137,6 +145,7 @@ internal static class Modes
     // auch von Hand nachholen, wenn eine Verteilung schiefgegangen ist, und man sieht dabei zu.
     public static async Task<int> SetupAsync(string serverUrl, int metricsMinutes)
     {
+        Config.Log($"Einrichtung gestartet (Version {Program.Version}, Server {serverUrl}, erhoehte Rechte: {Config.IsElevated()})");
         Console.WriteLine($"EMHA Collector {Program.Version} — Einrichtung");
         Console.WriteLine($"Server: {serverUrl}");
         Console.WriteLine();

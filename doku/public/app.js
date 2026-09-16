@@ -860,10 +860,11 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
   // Die Agent-Info kommt parallel mit und darf scheitern, ohne die Seite mitzunehmen: sie beschreibt
   // nur, welche Installationsdateien bereitliegen.
-  const [{ customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags }, agentInfo] =
+  const [{ customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags }, agentInfo, tokenRes] =
     await Promise.all([
       api(`/api/customers/${customerId}/dashboard`),
       api(`/api/agent/info`).catch(() => null),
+      api(`/api/customers/${customerId}/enrollment-profiles`).catch(() => ({ items: [] })),
     ]);
   setHeaderPath(customer.name);
   const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
@@ -1069,12 +1070,12 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         }
       </section>
 
-      ${agentCardHtml(customerId, agentInfo)}
+      ${agentCardHtml(customerId, agentInfo, tokenRes.items, locations)}
     </div>
   `;
 
   wireToolsMenu();
-  wireAgentCard();
+  wireAgentCard(customerId, locations, () => renderCustomerDashboard(customerId, opts));
   // Der Weg von "Dieses Gerät meldet sich noch nicht" zur Installationsdatei: die Geräteansicht
   // verlinkt hierher mit ?agent=1, und dann soll die Karte auch im Blick sein und nicht irgendwo
   // weiter unten auf der Seite stehen.
@@ -5484,7 +5485,7 @@ async function renderDevicesView(customerId, deviceId) {
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
         <div class="dev-rail-head">
-          <input type="search" id="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
+          <input type="search" id="dev-search" class="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
                  value="${escapeHtml(deviceViewState.filter)}">
           <span class="dev-rail-count" id="dev-count"></span>
         </div>
@@ -5554,7 +5555,7 @@ function renderDeviceRail(selectedId) {
                        aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dev-dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(d.name)}</span>
-            <span class="dev-item-type">${escapeHtml(d.geraetetyp || "")}</span>
+            ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
           </button></li>`;
         })
         .join("");
@@ -5582,21 +5583,34 @@ function renderDeviceRail(selectedId) {
   }
 }
 
-async function renderDeviceDetail(deviceId) {
+// --- Detailansicht eines Geräts --------------------------------------------------------------
+//
+// Aufbau nach dem Muster der großen RMM-Werkzeuge, weil es sich bewährt hat: Reiter oben,
+// darunter drei Spalten — links die Ressourcen als eigene Bausteine, in der Mitte die Fakten zum
+// Gerät, rechts was zuletzt passiert ist. Man sieht damit beim Öffnen sofort, wie es dem Gerät
+// geht, ohne irgendwo hinzuscrollen.
+//
+// Bewusst nur drei Reiter, und zwar die drei, zu denen es auch wirklich Inhalt gibt. Leere Reiter
+// für Patching oder Software wären ein Versprechen, das die Oberfläche nicht halten kann.
+
+let deviceTab = "ueberblick";
+
+async function renderDeviceDetail(deviceId, keepTab) {
   const target = document.getElementById("dev-detail");
   if (!target) return;
   target.innerHTML = loadingHtml("Lädt Gerät...");
+  if (!keepTab) deviceTab = "ueberblick";
 
-  const { device, relations, tags, audit, metrics, canViewSecrets } = await api(`/api/general-devices/${deviceId}/detail`);
+  const data = await api(`/api/general-devices/${deviceId}/detail`);
+  const { device } = data;
   const st = deviceStatus(device);
   const customerId = deviceViewState.customerId || device.customer_id;
 
-  const identity = [
-    ["Seriennummer", device.serial, true],
-    ["Machine GUID", device.machine_guid, true],
-    ["SMBIOS UUID", device.smbios_uuid, true],
-    ["AD ObjectGUID", device.ad_object_guid, true],
-  ].filter(([, v]) => v);
+  const tabs = [
+    { key: "ueberblick", label: "Überblick" },
+    { key: "inventar", label: "Inventar" },
+    { key: "verlauf", label: "Verlauf" },
+  ];
 
   target.innerHTML = `
     <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
@@ -5618,8 +5632,178 @@ async function renderDeviceDetail(deviceId) {
       </div>
     </div>
 
-    ${healthSectionHtml(device, customerId, metrics)}
+    <div class="dev-tabs" role="tablist" aria-label="Geräteansicht">
+      ${tabs
+        .map(
+          (t) => `<button type="button" role="tab" id="devtab-${t.key}" data-tab="${t.key}"
+                    class="dev-tab" aria-selected="${t.key === deviceTab}">${t.label}</button>`
+        )
+        .join("")}
+    </div>
 
+    <div id="dev-panel">${deviceTabPanelHtml(data, customerId)}</div>
+  `;
+
+  const tablist = target.querySelector(".dev-tabs");
+  wireTablist(tablist, (tab) => {
+    deviceTab = tab.dataset.tab;
+    renderDeviceDetail(deviceId, true).then(() => document.getElementById(tab.id)?.focus());
+  });
+}
+
+function deviceTabPanelHtml(data, customerId) {
+  if (deviceTab === "inventar") return deviceInventarHtml(data, customerId);
+  if (deviceTab === "verlauf") return deviceVerlaufHtml(data, customerId);
+  return deviceUeberblickHtml(data, customerId);
+}
+
+// --- Überblick -------------------------------------------------------------------------------
+
+function deviceUeberblickHtml({ device, metrics, relations, audit }, customerId) {
+  return `
+    <div class="ov-grid">
+      <div class="ov-col">${resourcesHtml(device, metrics, customerId)}</div>
+
+      <section class="dash-card ov-facts">
+        <header class="dash-card-head"><h2>Informationen zum Gerät</h2></header>
+        <dl class="fact-list">
+          ${factHtml("Betriebssystem", device.os)}
+          ${factHtml("Gerätetyp", device.geraetetyp)}
+          ${factHtml("IP-Adresse", device.ip_adresse)}
+          ${factHtml("MAC-Adresse", device.mac_adresse, true)}
+          ${factHtml("Standort", device.location_name || device.standort)}
+          ${factHtml("Seriennummer", device.serial, true)}
+          ${metrics ? factHtml("Angemeldet", metrics.logged_on_user) : ""}
+          ${metrics ? factHtml("Laufzeit", uptimeText(metrics.uptime_seconds)) : ""}
+          ${factHtml("Zuletzt gemeldet", device.last_seen_at ? new Date(device.last_seen_at).toLocaleString("de-DE") : "")}
+          ${factHtml("Quelle", device.last_source)}
+          ${factHtml("Bemerkungen", device.bemerkungen)}
+        </dl>
+        ${
+          relations.length > 0
+            ? `<div class="dash-subsection"><h3>Beziehungen</h3>
+                 <ul class="rel-list">${relations
+                   .map(
+                     (r) => `<li class="rel-item"><span class="rel-verb">${escapeHtml(r.label)}</span>
+                       <a href="#/kunden/${customerId}/geraete/${r.related_device_id}">${escapeHtml(r.related_name)}</a></li>`
+                   )
+                   .join("")}</ul>
+               </div>`
+            : ""
+        }
+      </section>
+
+      <section class="dash-card ov-activity">
+        <header class="dash-card-head"><h2>Aktivität</h2></header>
+        ${activityHtml(audit, 8)}
+      </section>
+    </div>`;
+}
+
+// Die Bausteine links. Jeder beantwortet eine Frage, und zwar dieselbe Frage, die man auch bei
+// einem Anruf "der Rechner ist langsam" als erstes stellt.
+function resourcesHtml(device, metrics, customerId) {
+  if (!device.last_seen_at) {
+    return `<div class="dev-empty ov-empty">
+      <p><strong>Meldet sich noch nicht.</strong>
+         Sobald der EMHA Collector darauf läuft, stehen hier Auslastung, Laufzeit und
+         Sicherheitsstatus.</p>
+      <a class="btn btn-primary btn-sm" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
+    </div>`;
+  }
+  if (!metrics) {
+    return `<div class="dev-empty ov-empty">
+      <p><strong>Noch keine Messwerte.</strong>
+         Das Gerät wurde erfasst, meldet aber noch keine laufenden Werte.</p>
+    </div>`;
+  }
+
+  const disks = Array.isArray(metrics.disks) ? metrics.disks : [];
+
+  return `
+    ${resCardHtml("Prozessor", metrics.cpu_percent, "%", metrics.cpu_percent, 80, 92, "ausgelastet")}
+    ${resCardHtml(
+      "Arbeitsspeicher",
+      metrics.mem_percent,
+      "%",
+      metrics.mem_percent,
+      85,
+      95,
+      metrics.mem_total_gb
+        ? `${(((metrics.mem_percent || 0) / 100) * metrics.mem_total_gb).toFixed(1)} von ${metrics.mem_total_gb} GB`
+        : "ausgelastet"
+    )}
+
+    <section class="dash-card res-card">
+      <h3 class="res-title">Laufwerke</h3>
+      ${
+        disks.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">keine erfasst</p>`
+          : disks
+              .map((d) => {
+                const used = d.totalGb ? ((d.totalGb - d.freeGb) / d.totalGb) * 100 : 0;
+                const tone = used >= 92 ? "is-fail" : used >= 85 ? "is-warn" : "";
+                return `<div class="res-row">
+                  <div class="res-row-head">
+                    <span>${escapeHtml(d.drive || "")}</span>
+                    <span class="res-num">${Math.round(used)} %</span>
+                  </div>
+                  <div class="health-bar ${tone}"><span style="width:${used.toFixed(0)}%"></span></div>
+                  <span class="res-sub">${d.freeGb} von ${d.totalGb} GB frei</span>
+                </div>`;
+              })
+              .join("")
+      }
+    </section>
+
+    <section class="dash-card res-card">
+      <h3 class="res-title">Sicherheit</h3>
+      <ul class="sec-list">
+        ${secRowHtml("Defender", metrics.defender_ok)}
+        ${secRowHtml("Firewall", metrics.firewall_ok)}
+        ${secRowHtml("BitLocker", metrics.bitlocker ? metrics.bitlocker.startsWith("Aktiv") : null, metrics.bitlocker)}
+        ${secRowHtml("Neustart erforderlich", metrics.pending_reboot === true ? false : metrics.pending_reboot === false ? true : null,
+                     metrics.pending_reboot === true ? "ja" : metrics.pending_reboot === false ? "nein" : "")}
+      </ul>
+    </section>`;
+}
+
+function resCardHtml(title, value, unit, level, warnAt, failAt, sub) {
+  if (value === null || value === undefined) return "";
+  const pct = Math.max(0, Math.min(100, level ?? 0));
+  const tone = pct >= failAt ? "is-fail" : pct >= warnAt ? "is-warn" : "";
+  return `<section class="dash-card res-card">
+    <h3 class="res-title">${escapeHtml(title)}</h3>
+    <div class="res-big">${Math.round(value)}<span class="unit">${escapeHtml(unit)}</span></div>
+    <div class="health-bar ${tone}"><span style="width:${pct.toFixed(0)}%"></span></div>
+    ${sub ? `<span class="res-sub">${escapeHtml(sub)}</span>` : ""}
+  </section>`;
+}
+
+// Form UND Farbe, nicht Farbe allein — sonst ist der Sicherheitsstatus für farbfehlsichtige
+// Nutzer nicht lesbar.
+function secRowHtml(label, ok, text) {
+  const state = ok === null || ok === undefined ? "unknown" : ok ? "ok" : "bad";
+  const mark = state === "ok" ? "✓" : state === "bad" ? "!" : "–";
+  const value = text || (state === "ok" ? "aktiv" : state === "bad" ? "nicht aktiv" : "unbekannt");
+  return `<li class="sec-row is-${state}">
+    <span class="sec-mark" aria-hidden="true">${mark}</span>
+    <span class="sec-label">${escapeHtml(label)}</span>
+    <span class="sec-value">${escapeHtml(value)}</span>
+  </li>`;
+}
+
+// --- Inventar --------------------------------------------------------------------------------
+
+function deviceInventarHtml({ device, tags, canViewSecrets }, customerId) {
+  const identity = [
+    ["Seriennummer", device.serial],
+    ["Machine GUID", device.machine_guid],
+    ["SMBIOS UUID", device.smbios_uuid],
+    ["AD ObjectGUID", device.ad_object_guid],
+  ].filter(([, v]) => v);
+
+  return `
     <section class="dash-card">
       <header class="dash-card-head"><h2>Dokumentation</h2></header>
       <dl class="field-grid">
@@ -5641,159 +5825,69 @@ async function renderDeviceDetail(deviceId) {
       }
     </section>
 
-    ${
-      identity.length > 0
-        ? `<section class="dash-card">
-             <header class="dash-card-head"><h2>Identität</h2></header>
-             <p class="agent-hint" style="margin-top:0;">Woran dieses Gerät bei einem erneuten Lauf
-                wiedererkannt wird — auch nach Umbenennung oder Hardwaretausch.</p>
-             <dl class="field-grid">
-               ${identity.map(([label, value]) => fieldHtml(label, value, "mono")).join("")}
-             </dl>
-           </section>`
-        : ""
-    }
+    <section class="dash-card">
+      <header class="dash-card-head"><h2>Identität</h2></header>
+      ${
+        identity.length === 0
+          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm); max-width:60ch;">
+               Für dieses Gerät ist noch keine Identität hinterlegt. Sie entsteht beim ersten Lauf
+               des Collectors — ab dann wird das Gerät auch nach Umbenennung oder Hardwaretausch
+               wiedererkannt statt doppelt angelegt.
+             </p>`
+          : `<p class="agent-hint" style="margin-top:0;">Woran dieses Gerät wiedererkannt wird.</p>
+             <dl class="field-grid">${identity.map(([l, v]) => fieldHtml(l, v, "mono")).join("")}</dl>`
+      }
+    </section>`;
+}
 
-    ${
-      relations.length > 0
-        ? `<section class="dash-card">
-             <header class="dash-card-head"><h2>Beziehungen</h2></header>
-             <ul class="rel-list">
-               ${relations
-                 .map(
-                   (r) =>
-                     `<li class="rel-item"><span class="rel-verb">${escapeHtml(r.label)}</span>
-                      <a href="#/kunden/${customerId}/geraete/${r.related_device_id}">${escapeHtml(
-                       r.related_name
-                     )}</a>${r.related_type ? `<span class="rel-type">${escapeHtml(r.related_type)}</span>` : ""}</li>`
-                 )
-                 .join("")}
-             </ul>
-           </section>`
-        : ""
-    }
+// --- Verlauf ---------------------------------------------------------------------------------
 
+function deviceVerlaufHtml({ audit }, customerId) {
+  return `
     <section class="dash-card">
       <header class="dash-card-head">
         <h2>Verlauf</h2>
-        <a class="btn btn-ghost btn-sm" href="#/verlauf/${customerId}">Alle Änderungen</a>
+        <a class="btn btn-ghost btn-sm" href="#/verlauf/${customerId}">Alle Änderungen des Kunden</a>
       </header>
-      ${
-        audit.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Für dieses Gerät wurde noch keine Änderung aufgezeichnet.</p>`
-          : `<ul class="dash-list">${audit
-              .map(
-                (a) =>
-                  `<li class="loc-item"><span>${escapeHtml(a.action)}</span>
-                   ${a.detail ? `<span class="muted"> — ${escapeHtml(a.detail)}</span>` : ""}
-                   <div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(
-                     a.actor || "unbekannt"
-                   )} · ${new Date(a.created_at).toLocaleString("de-DE")}</div></li>`
-              )
-              .join("")}</ul>`
-      }
-    </section>
-  `;
+      ${activityHtml(audit, 50)}
+    </section>`;
 }
 
-// Die Zustandsleiste — die eine Stelle auf dieser Seite, die laut sein darf.
-//
-// Solange kein Collector auf dem Gerät gelaufen ist, gibt es nichts zu messen. Dann stehen hier
-// keine vier Kacheln mit Gedankenstrichen, sondern was fehlt und was zu tun ist.
-function healthSectionHtml(device, customerId, metrics) {
-  if (!device.last_seen_at) {
-    return `
-      <div class="dev-empty">
-        <p><strong>Dieses Gerät meldet sich noch nicht.</strong>
-           Sobald der EMHA Collector einmal darauf gelaufen ist, stehen hier Auslastung,
-           Laufzeit und Sicherheitsstatus — und das Gerät wird bei jedem weiteren Lauf
-           zuverlässig wiedererkannt statt doppelt angelegt.</p>
-        <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
-      </div>`;
+function activityHtml(audit, limit) {
+  if (!audit || audit.length === 0) {
+    return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+      Für dieses Gerät wurde noch nichts aufgezeichnet.
+    </p>`;
   }
-
-  if (!metrics) {
-    // Das Gerät war schon einmal da, hat aber noch keine Messwerte geschickt — etwa weil bisher
-    // nur ein einmaliger Inventarlauf stattgefunden hat.
-    return `
-      <div class="dev-empty">
-        <p><strong>Noch keine Messwerte.</strong>
-           Das Gerät wurde erfasst, meldet aber noch keine laufenden Werte. Die kommen, sobald der
-           Collector dort regelmäßig läuft.</p>
-      </div>`;
-  }
-
-  // BIGINT kommt aus node-postgres als Zeichenkette zurück, damit bei sehr großen Zahlen keine
-  // Genauigkeit verloren geht. Ohne diese Umwandlung würde aus der Laufzeit eine Textaddition.
-  const uptimeDays = Math.floor(Number(metrics.uptime_seconds || 0) / 86400);
-  const uptimeHours = Math.floor((Number(metrics.uptime_seconds || 0) % 86400) / 3600);
-
-  const disks = Array.isArray(metrics.disks) ? metrics.disks : [];
-  // Das Systemlaufwerk ist das, worauf es ankommt; die übrigen stehen weiter unten im Detail.
-  const sys = disks.find((d) => String(d.drive || "").toUpperCase().startsWith("C")) || disks[0] || null;
-  const freePercent = sys && sys.totalGb ? (sys.freeGb / sys.totalGb) * 100 : null;
-
-  const cells = [
-    gaugeCellHtml("Prozessor", metrics.cpu_percent, "%", metrics.cpu_percent, 80, 92),
-    gaugeCellHtml(
-      "Arbeitsspeicher",
-      metrics.mem_percent,
-      "%",
-      metrics.mem_percent,
-      85,
-      95,
-      metrics.mem_total_gb ? `von ${Math.round(metrics.mem_total_gb)} GB` : ""
-    ),
-    sys
-      ? gaugeCellHtml(
-          `Laufwerk ${escapeHtml(sys.drive || "C:")}`,
-          Math.round(sys.freeGb),
-          "GB frei",
-          // Beim Speicherplatz ist WENIG der Alarmfall — die Schwellen sind deshalb gespiegelt:
-          // gezeigt wird die Belegung, gewarnt wird ab wenig freiem Platz.
-          freePercent === null ? null : 100 - freePercent,
-          85,
-          92
-        )
-      : "",
-    `<div class="health-cell">
-       <span class="health-label">Laufzeit</span>
-       <span class="health-value">${uptimeDays}<span class="unit">d</span> ${uptimeHours}<span class="unit">h</span></span>
-     </div>`,
-  ].filter(Boolean);
-
-  const chips = [
-    metrics.pending_reboot === true ? { label: "Neustart erforderlich", tone: "warn" } : null,
-    metrics.defender_ok === false ? { label: "Defender aus", tone: "fail" } : null,
-    metrics.firewall_ok === false ? { label: "Firewall aus", tone: "fail" } : null,
-    metrics.bitlocker ? { label: `BitLocker: ${metrics.bitlocker}`, tone: "" } : null,
-    metrics.logged_on_user ? { label: `Angemeldet: ${metrics.logged_on_user}`, tone: "" } : null,
-  ].filter(Boolean);
-
-  return `
-    <div class="health-strip">${cells.join("")}</div>
-    ${
-      chips.length > 0
-        ? `<div class="health-chips">${chips
-            .map((c) => `<span class="health-chip ${c.tone ? "is-" + c.tone : ""}">${escapeHtml(c.label)}</span>`)
-            .join("")}</div>`
-        : ""
-    }`;
+  return `<ul class="act-list">${audit
+    .slice(0, limit)
+    .map(
+      (a) => `<li class="act-item">
+        <div class="act-main">${escapeHtml(a.action)}${a.detail ? ` — ${escapeHtml(a.detail)}` : ""}</div>
+        <div class="act-meta">${escapeHtml(a.actor || "unbekannt")} · ${new Date(a.created_at).toLocaleString("de-DE")}</div>
+      </li>`
+    )
+    .join("")}</ul>`;
 }
 
-// Eine Kachel mit Wert und Balken. `level` ist der Wert, an dem die Warnschwellen hängen — der ist
-// nicht immer derselbe wie der angezeigte (beim Speicherplatz wird "frei" gezeigt, aber auf
-// "belegt" gewarnt).
-function gaugeCellHtml(label, value, unit, level, warnAt, failAt, sub) {
-  if (value === null || value === undefined) return "";
-  const pct = level === null || level === undefined ? null : Math.max(0, Math.min(100, level));
-  const tone = pct === null ? "" : pct >= failAt ? "is-fail" : pct >= warnAt ? "is-warn" : "";
-  return `<div class="health-cell">
-    <span class="health-label">${escapeHtml(label)}</span>
-    <span class="health-value">${Math.round(value)}<span class="unit">${escapeHtml(unit)}</span></span>
-    ${pct === null ? "" : `<div class="health-bar ${tone}"><span style="width:${pct.toFixed(0)}%"></span></div>`}
-    ${sub ? `<span class="health-label">${escapeHtml(sub)}</span>` : ""}
+// --- Kleinkram -------------------------------------------------------------------------------
+
+function factHtml(label, value, mono) {
+  const has = value !== null && value !== undefined && String(value).trim() !== "";
+  if (!has) return "";
+  return `<div class="fact">
+    <dt>${escapeHtml(label)}</dt>
+    <dd${mono ? ' class="mono"' : ""}>${escapeHtml(String(value))}</dd>
   </div>`;
+}
+
+function uptimeText(seconds) {
+  // BIGINT kommt aus node-postgres als Zeichenkette — ohne Umwandlung wäre das eine Textaddition.
+  const s = Number(seconds || 0);
+  if (!s) return "";
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  return d > 0 ? `${d} Tage, ${h} Stunden` : `${h} Stunden`;
 }
 
 function fieldHtml(label, value, extraClass) {
@@ -5806,7 +5900,7 @@ function fieldHtml(label, value, extraClass) {
 
 // --- Agent-Installation (Karte auf der Kundenübersicht) ---------------------
 
-function agentCardHtml(customerId, info) {
+function agentCardHtml(customerId, info, tokens, locations) {
   if (!info || !info.available) {
     return `
       <section class="dash-card" id="agent">
@@ -5850,11 +5944,27 @@ function agentCardHtml(customerId, info) {
       ${
         msi
           ? `<div class="agent-cmd">
-               <code id="agent-cmd-text">msiexec /i EmhaCollector.msi /qn</code>
+               <code id="agent-cmd-text">msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=&lt;Token&gt;</code>
                <button type="button" class="btn btn-ghost btn-sm" id="agent-copy-cmd">Kopieren</button>
              </div>`
           : ""
       }
+
+      <div class="dash-subsection">
+        <h3>Enrollment-Token</h3>
+        <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm); max-width:60ch;">
+          Ohne Token kann sich kein Gerät registrieren — es installiert sich dann zwar, meldet sich
+          aber nie. Der Token gehört beim Verteilen an die Befehlszeile.
+        </p>
+        ${enrollTokenListHtml(tokens || [])}
+        ${
+          meState.isAdmin
+            ? `<button type="button" class="btn btn-primary btn-sm" id="agent-new-token"
+                       style="margin-top:var(--space-3);">Token erzeugen</button>`
+            : `<p class="muted" style="margin-top:var(--space-3); font-size:var(--fs-xs);">
+                 Token ausstellen dürfen nur Admins.</p>`
+        }
+      </div>
 
       <div class="dash-subsection">
         <h3>Prüfsumme</h3>
@@ -5866,7 +5976,19 @@ function agentCardHtml(customerId, info) {
     </section>`;
 }
 
-function wireAgentCard() {
+function wireAgentCard(customerId, locations, reload) {
+  document.getElementById("agent-new-token")?.addEventListener("click", () => {
+    openEnrollTokenDialog(customerId, locations || [], reload);
+  });
+
+  view.querySelectorAll(".token-revoke-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      if (!confirm(`Token „${b.dataset.name}" widerrufen?\n\nBereits registrierte Geräte melden sich weiter — nur neue Registrierungen mit diesem Token werden abgelehnt.`)) return;
+      await api(`/api/enrollment-profiles/${b.dataset.id}/revoke`, { method: "POST" });
+      if (reload) await reload();
+    });
+  });
+
   const btn = document.getElementById("agent-copy-cmd");
   if (!btn) return;
   btn.addEventListener("click", async () => {
@@ -6131,4 +6253,170 @@ async function openUploadReview(customerId, uploadId, onDone) {
     body: JSON.stringify({ status: "reviewed" }),
   });
   await onDone();
+}
+
+// ============================================================================
+// Enrollment-Token erzeugen
+// ----------------------------------------------------------------------------
+// Ohne einen Token kann sich kein Gerät registrieren — und ohne diese
+// Oberfläche gab es keinen Weg, an einen zu kommen. Genau daran ist die erste
+// echte Installation gescheitert: MSI sauber installiert, Registry gesetzt,
+// EnrollmentToken leer, Einrichtung still abgebrochen.
+//
+// Der Klartext existiert genau einmal: in der Antwort auf das Erzeugen. Deshalb
+// wird er hier nicht nur angezeigt, sondern gleich als fertige
+// msiexec-Befehlszeile — das ist die Form, in der man ihn tatsächlich braucht.
+// ============================================================================
+
+function openEnrollTokenDialog(customerId, locations, onCreated) {
+  openDialog(`
+    <div class="dialog-card">
+      <h2>Enrollment-Token erzeugen</h2>
+      <p class="muted" style="font-size:var(--fs-sm); max-width:56ch;">
+        Mit diesem Token ordnet sich jedes damit installierte Gerät diesem Kunden zu.
+        Er wird einmal angezeigt und danach nur noch als Prüfsumme gespeichert.
+      </p>
+
+      <form id="enroll-form">
+        <div class="field-group">
+          <label for="enroll-name">Bezeichnung</label>
+          <input id="enroll-name" type="text" value="Standard" maxlength="120" required>
+        </div>
+
+        <div class="field-group">
+          <label for="enroll-location">Standort</label>
+          <select id="enroll-location">
+            <option value="">— kein bestimmter Standort —</option>
+            ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="enroll-days">Gültig für (Tage)</label>
+          <input id="enroll-days" type="number" min="1" max="365" value="30">
+          <span class="field-hint">Leer lassen für unbegrenzt. Kürzer ist sicherer.</span>
+        </div>
+
+        <div class="field-group">
+          <label for="enroll-max">Höchstens so viele Installationen</label>
+          <input id="enroll-max" type="number" min="1" max="10000" placeholder="unbegrenzt">
+        </div>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-ghost" id="enroll-cancel">Abbrechen</button>
+          <button type="submit" class="btn btn-primary">Token erzeugen</button>
+        </div>
+      </form>
+    </div>
+  `);
+
+  document.getElementById("enroll-cancel").addEventListener("click", closeDialog);
+  document.getElementById("enroll-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const days = document.getElementById("enroll-days").value;
+    const max = document.getElementById("enroll-max").value;
+    try {
+      const result = await api(`/api/customers/${customerId}/enrollment-profiles`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: document.getElementById("enroll-name").value,
+          locationId: document.getElementById("enroll-location").value || null,
+          expiresInDays: days ? Number(days) : null,
+          maxUses: max ? Number(max) : null,
+        }),
+      });
+      showEnrollToken(result.token, onCreated);
+    } catch (err) {
+      alert(err.message || "Token konnte nicht erzeugt werden.");
+    }
+  });
+}
+
+// Der Moment, in dem der Token sichtbar ist. Danach nie wieder — deshalb steht hier alles, was
+// man damit anfangen will, fertig zum Kopieren, statt nur der nackten Zeichenkette.
+function showEnrollToken(token, onCreated) {
+  const msi = `msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=${token}`;
+  const exe = `EmhaCollector.exe --setup --enroll ${token}`;
+
+  openDialog(`
+    <div class="dialog-card">
+      <h2>Token erzeugt</h2>
+      <p class="muted" style="font-size:var(--fs-sm); max-width:56ch;">
+        Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopieren Sie die Zeile, die
+        Sie brauchen — verloren heißt neu erzeugen, nicht nachschlagen.
+      </p>
+
+      <h3 class="enroll-step">Verteilung per GPO oder Intune</h3>
+      <div class="agent-cmd">
+        <code id="enroll-msi">${escapeHtml(msi)}</code>
+        <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="enroll-msi">Kopieren</button>
+      </div>
+
+      <h3 class="enroll-step">Einzelner Rechner, von Hand</h3>
+      <div class="agent-cmd">
+        <code id="enroll-exe">${escapeHtml(exe)}</code>
+        <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="enroll-exe">Kopieren</button>
+      </div>
+
+      <h3 class="enroll-step">Nur der Token</h3>
+      <div class="agent-cmd">
+        <code id="enroll-raw">${escapeHtml(token)}</code>
+        <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="enroll-raw">Kopieren</button>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-primary" id="enroll-done">Fertig</button>
+      </div>
+    </div>
+  `);
+
+  dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = document.getElementById(btn.dataset.target)?.textContent || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        const before = btn.textContent;
+        btn.textContent = "Kopiert";
+        setTimeout(() => (btn.textContent = before), 1500);
+      } catch {
+        btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
+      }
+    });
+  });
+
+  document.getElementById("enroll-done").addEventListener("click", () => {
+    closeDialog();
+    if (onCreated) onCreated();
+  });
+}
+
+function enrollTokenListHtml(tokens) {
+  if (tokens.length === 0) {
+    return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+      Noch kein Token ausgestellt. Ohne einen kann sich kein Gerät registrieren.
+    </p>`;
+  }
+  const now = Date.now();
+  return `<ul class="rel-list">${tokens
+    .map((t) => {
+      const expired = t.expires_at && new Date(t.expires_at).getTime() < now;
+      const dead = t.revoked_at || !t.enabled || expired;
+      const uses = t.max_uses ? `${t.use_count} / ${t.max_uses}` : `${t.use_count}`;
+      const note = t.revoked_at ? "widerrufen" : expired ? "abgelaufen" : t.expires_at
+        ? `bis ${new Date(t.expires_at).toLocaleDateString("de-DE")}`
+        : "unbegrenzt";
+      return `<li class="rel-item"${dead ? ' style="opacity:.55;"' : ""}>
+        <strong>${escapeHtml(t.name)}</strong>
+        ${t.location_name ? `<span class="muted">${escapeHtml(t.location_name)}</span>` : ""}
+        <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)</span>
+        ${
+          dead
+            ? ""
+            : `<button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
+                       data-id="${t.id}" data-name="${escapeHtml(t.name)}"
+                       style="margin-left:auto;">Widerrufen</button>`
+        }
+      </li>`;
+    })
+    .join("")}</ul>`;
 }
