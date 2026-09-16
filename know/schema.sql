@@ -33,12 +33,19 @@ CREATE INDEX IF NOT EXISTS idx_entries_pinned ON entries (pinned);
 CREATE INDEX IF NOT EXISTS idx_entries_visibility ON entries (visibility);
 CREATE INDEX IF NOT EXISTS idx_entries_customer ON entries (customer) WHERE customer <> '';
 
+-- solution_steps ist JSONB ("["Schritt 1", "Schritt 2"]") -- ::text würde die JSON-Syntax
+-- (Anführungszeichen, \n-Escapes) mit in Suchindex UND in die ts_headline-Ausschnitte in server.js
+-- durchschleifen (live so gesehen: Snippets mit rohen \n/\"-Zeichen). Dieser Helfer verbindet die
+-- Schritte stattdessen zu sauberem Fließtext, von beiden Stellen genutzt.
+CREATE OR REPLACE FUNCTION jsonb_text_array_join(arr JSONB, sep TEXT DEFAULT ' ') RETURNS TEXT AS $$
+  SELECT string_agg(value, sep) FROM jsonb_array_elements_text(coalesce(arr, '[]'::jsonb));
+$$ LANGUAGE sql IMMUTABLE;
+
 -- Richtige Volltextsuche (2026-09-16) neben dem bisherigen Trigram-Index: gewichtet Titel am
--- staerksten, dann Tags, dann Problem/Loesung, dann Kategorie/Kunde. solution_steps ist JSONB --
--- ::text reicht zum Durchsuchen, die JSON-Syntaxzeichen sind fuer den Textsuche-Parser ohnehin nur
--- Trennzeichen. Kein GENERATED-Spalte: to_tsvector(regconfig, text) ist STABLE, keine IMMUTABLE
--- Funktion (die Textsuchekonfiguration koennte sich theoretisch aendern) -- Postgres verweigert das
--- als Generierungsausdruck ("generation expression is not immutable"). Trigger statt dessen.
+-- staerksten, dann Tags, dann Problem/Loesung, dann Kategorie/Kunde. Kein GENERATED-Spalte:
+-- to_tsvector(regconfig, text) ist STABLE, keine IMMUTABLE Funktion (die Textsuchekonfiguration
+-- koennte sich theoretisch aendern) -- Postgres verweigert das als Generierungsausdruck
+-- ("generation expression is not immutable"). Trigger statt dessen.
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS search_tsv tsvector;
 
 CREATE OR REPLACE FUNCTION entries_search_tsv_update() RETURNS trigger AS $$
@@ -46,7 +53,7 @@ BEGIN
   NEW.search_tsv :=
     setweight(to_tsvector('german', coalesce(NEW.title, '')), 'A') ||
     setweight(to_tsvector('german', coalesce(array_to_string(NEW.tags, ' '), '')), 'B') ||
-    setweight(to_tsvector('german', coalesce(NEW.context, '') || ' ' || coalesce(NEW.solution_steps::text, '')), 'C') ||
+    setweight(to_tsvector('german', coalesce(NEW.context, '') || ' ' || coalesce(jsonb_text_array_join(NEW.solution_steps), '')), 'C') ||
     setweight(to_tsvector('german', coalesce(NEW.category, '') || ' ' || coalesce(NEW.customer, '')), 'D');
   RETURN NEW;
 END;
@@ -58,9 +65,11 @@ CREATE TRIGGER trg_entries_search_tsv BEFORE INSERT OR UPDATE ON entries
 
 CREATE INDEX IF NOT EXISTS idx_entries_search_tsv ON entries USING gin (search_tsv);
 
--- Einmaliger Nachtrag für vor diesem Trigger angelegte Zeilen (No-Op-Update stößt ihn an, ohne den
--- Suchausdruck ein zweites Mal hier zu duplizieren); danach betrifft die WHERE-Bedingung keine Zeile mehr.
-UPDATE entries SET id = id WHERE search_tsv IS NULL;
+-- No-Op-Update stößt den Trigger für alle Zeilen an, ohne den Suchausdruck hier ein zweites Mal zu
+-- duplizieren -- läuft bei jedem Start, aber bei KB-Größenordnung (nicht Millionen Zeilen) ist das
+-- vernachlässigbar und macht die Spalte robust gegen künftige Änderungen an der Trigger-Funktion,
+-- statt nur einmalig neue/NULL-Zeilen nachzuziehen.
+UPDATE entries SET id = id;
 
 CREATE TABLE IF NOT EXISTS attachments (
   id SERIAL PRIMARY KEY,

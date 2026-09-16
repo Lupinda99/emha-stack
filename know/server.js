@@ -436,7 +436,7 @@ app.get("/api/entries", async (req, res) => {
       );
       const optionsParam = push(HEADLINE_OPTIONS);
       selectExtra.push(
-        `ts_headline('german', coalesce(context, '') || '. ' || coalesce(solution_steps::text, ''), websearch_to_tsquery('german', ${qParam}), ${optionsParam}) AS snippet`
+        `ts_headline('german', coalesce(context, '') || '. ' || coalesce(jsonb_text_array_join(solution_steps), ''), websearch_to_tsquery('german', ${qParam}), ${optionsParam}) AS snippet`
       );
       orderSql = "pinned DESC, score DESC, created_at DESC";
     }
