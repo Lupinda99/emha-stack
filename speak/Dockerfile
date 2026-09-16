@@ -4,7 +4,10 @@
 FROM node:20-slim
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates ffmpeg && rm -rf /var/lib/apt/lists/*
+# python3/make/g++ are only a fallback for better-sqlite3's native module: npm normally pulls a
+# prebuilt binary for linux-x64 glibc, these just make sure `npm ci` still succeeds if that ever
+# fails to resolve.
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates ffmpeg python3 make g++ && rm -rf /var/lib/apt/lists/*
 
 # Piper TTS engine — a real download at build time, not a runtime call: once these bytes are in
 # the image, /opt/piper/piper does all inference locally with zero network access per request.
@@ -35,7 +38,7 @@ RUN echo "Testlauf" | /opt/piper/piper --model /opt/voices/de_DE-thorsten-high/m
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js ./
+COPY server.js db.js library.js templates.js templates-data.js holidays.js presets.js pricing.js ./
 COPY public ./public
 # Pre-create the library mount point owned by node — a named volume mounted here on first run
 # inherits an empty directory's permissions from the image, so this avoids a root-owned volume
