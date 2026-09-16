@@ -335,6 +335,7 @@ profile.emha.app {
 status.emha.app {
 	import security_headers
 	import hardening
+	import strip_client_identity
 	import app_csp
 	import perf
 
@@ -345,6 +346,13 @@ status.emha.app {
 	# second handle block below. `handle` blocks must not be mixed with bare top-level directives
 	# in the same site block (see share.emha.app's own comment on this) — every branch here is
 	# wrapped in `handle` so Caddy's block-level mutual exclusivity actually applies.
+	#
+	# `import strip_client_identity` has to stay at site-root level, above @public, like every
+	# other split-handle site in this file — NOT inside the authenticated `handle {}` below. Moved
+	# it there once (mirroring the old single-`route` block's structure) and every X-Authentik-*
+	# header silently came back empty for every real, correctly-authorized request: forward_auth
+	# itself still succeeded (200, real content, real authorization events logged in authentik),
+	# only copy_headers' output was empty. Root-level fixed it; found and verified live 2026-09-16.
 	@public path /h/* /p/* /api/public/* /public.css /public.js
 	handle @public {
 		reverse_proxy status:3000 {
@@ -353,7 +361,6 @@ status.emha.app {
 	}
 
 	handle {
-		import strip_client_identity
 		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
 
 		forward_auth authentik-server:9000 {
