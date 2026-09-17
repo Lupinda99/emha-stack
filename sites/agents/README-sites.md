@@ -31,6 +31,6 @@ Fixes Team für jede neue Kundenwebsite auf `sites.emha.app` (statisches Hosting
    `site-legal` läuft bereits ab Schritt 1 parallel mit, ist aber Gate vor Launch.
 7. `site-qa` — finaler Cross-Check, erteilt Deploy-Freigabe.
 8. `site-deploy` — Build, Deploy, Live-Verifikation.
-9. `site-google` — nach erstem Deploy: Search-Console-/Business-Profile-Checkliste, Indexierungsstatus.
+9. `site-google` — **nur auf ausdrücklichen Wunsch** (Standard seit 2026-09-17: Präsentations-Sites für Kunden, keine Google-Einrichtung). Wenn gewünscht: nach erstem Deploy Search-Console-/Business-Profile-Checkliste, Indexierungsstatus.
 
 Kein Agent überspringt sein Gate ohne Beleg der vorherigen Phase — siehe `plan.md`/`launch-checklist.md`, die `site-lead` pro Projekt führt.
