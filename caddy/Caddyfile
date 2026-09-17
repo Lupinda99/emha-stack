@@ -313,7 +313,7 @@ pass.emha.app {
 	# /d/*. Everything else (the generator/checker/create-link UI) still requires a logged-in
 	# session via the second handle block below. See pass/server.js's top comment for the full
 	# trust-boundary reasoning (unguessable id, server never sees the decryption key, etc).
-	@public path /s/*
+	@public path /s/* /reveal.js /lib/crypto-envelope.js
 	handle @public {
 		reverse_proxy pass:3000 {
 			header_up X-Internal-Auth {env.PASS_INTERNAL_SECRET}
