@@ -836,7 +836,19 @@ app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), (req, res) => {
   res.status(201).json({ uploadId });
 });
 
-app.put("/u/:token/uploads/:uploadId", rateLimit(publicWriteLimiter), (req, res) => {
+// Deliberately NOT behind publicWriteLimiter (unlike init/complete/simple below): chunked-upload.js
+// sends one PUT per 8 MB chunk, so any file past roughly 144 MB (20 req/min * 8 MB) or any request
+// with several queued files ran head-first into that 20-requests-per-minute budget mid-transfer,
+// with every further chunk answered 409/429 until the client's retry loop (max ~17s of backoff)
+// gave up -- from the customer's side the file just silently never finished. Found live: a direct
+// curl loop against this route hit "429 Zu viele Anfragen" on the ~21st chunk PUT and stayed there
+// for dozens of follow-up attempts. The equivalent staff route (/api/shares/:id/uploads/:uploadId)
+// never had this limiter and uploads fine at any size, because the real guards against abuse are
+// already here: an uploadId is unguessable and only ever handed out by the (still rate-limited)
+// init call above, and startUpload() already rejects anything over MAX_FILE_SIZE/MAX_TOTAL_SIZE/
+// MIN_FREE_DISK before a chunk route is ever reached. A per-request counter on top added no
+// additional protection, only broke every transfer big enough to need it.
+app.put("/u/:token/uploads/:uploadId", (req, res) => {
   const entry = shareByToken(store.loadIndex(), req.params.token);
   const u = pendingUploads.get(req.params.uploadId);
   if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
