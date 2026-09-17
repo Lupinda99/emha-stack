@@ -13,7 +13,7 @@ const PRICING = {
     elevenlabs: {
       perThousandChars: 0.1,
       currency: "USD",
-      note: "ElevenLabs (Eleven Multilingual v2): ca. $0,10 je 1.000 Zeichen, abhängig vom gebuchten Zeichen-Kontingent.",
+      note: "ElevenLabs (Standard-Stimme, Modell Multilingual v2): ca. $0,10 je 1.000 Zeichen, abhängig vom gebuchten Zeichen-Kontingent. Das günstigere Modell „Flash v2.5\" kostet die Hälfte des Zeichen-Guthabens.",
     },
     piper: {
       perThousandChars: 0,

@@ -23,6 +23,8 @@ function fillTemplateClient(body, values) {
 // --- globaler Zustand ---
 let azureVoices = [], azureAvailable = false, azureDefaultVoiceId = null, azureDefaultVoiceLabel = "";
 let elevenlabsVoices = [], elevenlabsAvailable = false, elevenlabsDefaultVoiceId = null, elevenlabsDefaultVoiceLabel = "";
+let elevenlabsModels = [], elevenlabsModel = "multilingual", elevenlabsDegraded = false;
+let elevenlabsQuota = null; // { available, tier?, characterCount?, characterLimit?, reason? } — /api/elevenlabs-quota
 let piperVoices = [];
 let engine = "azure"; // falls back to whichever cloud engine is actually configured, else piper
 let presets = [], presetsById = {};
@@ -78,11 +80,12 @@ function buildLibraryUrl() {
 
 async function loadAll() {
   renderLoadingSkeleton();
-  let azRes, elRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes;
+  let azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes;
   try {
-    [azRes, elRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes] = await Promise.all([
+    [azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes] = await Promise.all([
       fetch("/api/azure-voices").then((r) => r.json()),
       fetch("/api/elevenlabs-voices").then((r) => r.json()),
+      fetch("/api/elevenlabs-quota").then((r) => r.json()),
       fetch("/api/piper-voices").then((r) => r.json()),
       fetch("/api/library").then((r) => r.json()),
       fetch("/api/presets").then((r) => r.json()),
@@ -104,6 +107,10 @@ async function loadAll() {
   elevenlabsVoices = elRes.voices || [];
   elevenlabsDefaultVoiceId = elRes.defaultVoiceId;
   elevenlabsDefaultVoiceLabel = elRes.defaultVoiceLabel || "";
+  elevenlabsModels = elRes.models || [];
+  elevenlabsModel = elRes.defaultModelKey || "multilingual";
+  elevenlabsDegraded = !!elRes.degraded;
+  elevenlabsQuota = quotaRes || null;
   piperVoices = piperRes.voices || [];
   library = libRes.items || [];
   presets = presetsRes.items || [];
@@ -163,12 +170,37 @@ function voiceOptionsHtml() {
   return voiceOptionsHtmlFor(engine);
 }
 
+// Textual (never colour-only) quota line under the ElevenLabs tab. The account's API key is
+// scoped down to voices/text-to-speech and doesn't have the "user_read" permission /v1/user/
+// subscription needs, so this usually can't show a live number — but it says so explicitly
+// instead of just omitting the line, with the fix (which permission to add) spelled out.
+function elevenlabsQuotaHtml() {
+  if (!elevenlabsQuota) return "";
+  if (elevenlabsQuota.available && Number.isFinite(elevenlabsQuota.characterCount) && Number.isFinite(elevenlabsQuota.characterLimit)) {
+    const used = elevenlabsQuota.characterCount.toLocaleString("de-DE");
+    const limit = elevenlabsQuota.characterLimit.toLocaleString("de-DE");
+    const tier = elevenlabsQuota.tier ? ` · Tarif: ${escapeHtml(elevenlabsQuota.tier)}` : "";
+    return `<p class="muted eleven-hint">ElevenLabs-Kontingent: ${used} von ${limit} Zeichen genutzt${tier}</p>`;
+  }
+  if (elevenlabsQuota.reason === "permission") {
+    return `<p class="muted eleven-hint">ElevenLabs-Kontingent: nicht abrufbar — der API-Key hat keine „user_read"-Berechtigung (in den ElevenLabs-Kontoeinstellungen ergänzen, um die Anzeige zu aktivieren).</p>`;
+  }
+  if (!elevenlabsQuota.available) {
+    return `<p class="muted eleven-hint">ElevenLabs-Kontingent: aktuell nicht abrufbar.</p>`;
+  }
+  return "";
+}
+
 function engineHintHtml() {
   if (engine === "azure") {
     return `<p class="muted eleven-hint">Kostenpflichtig ab dem Freikontingent, für Telefonansagen ausgelegt — sehr natürliche deutsche Stimmen.</p>`;
   }
   if (engine === "elevenlabs") {
-    return `<p class="muted eleven-hint">Kostenpflichtig (verbraucht ElevenLabs-Zeichen-Guthaben). Hinweis: manche Stimmen sind auf diesem Plan nur eingeschränkt per API nutzbar.</p>`;
+    return `
+      <p class="muted eleven-hint">Kostenpflichtig (verbraucht ElevenLabs-Zeichen-Guthaben). Es werden nur Standard-Stimmen angeboten, die auf jedem ElevenLabs-Plan per API nutzbar sind.</p>
+      ${elevenlabsDegraded ? `<p class="muted eleven-hint">Stimmenliste von ElevenLabs gerade nicht abrufbar — es wird eine bekannte, funktionierende Auswahl angezeigt.</p>` : ""}
+      ${elevenlabsQuotaHtml()}
+    `;
   }
   if (!azureAvailable && !elevenlabsAvailable) {
     return `<p class="muted eleven-hint">Keine Cloud-Engine konfiguriert (kein API-Key hinterlegt) — es läuft nur die lokale Piper-Stimme, kostenlos und ohne Internetzugriff.</p>`;
@@ -303,6 +335,13 @@ function renderErzeugen(panel) {
       <label for="sp-voice">Stimme</label>
       <select id="sp-voice">${voiceOptionsHtml()}</select>
 
+      ${
+        engine === "elevenlabs" && elevenlabsModels.length
+          ? `<label for="sp-model">Modell</label>
+             <select id="sp-model">${elevenlabsModels.map((m) => `<option value="${escapeHtml(m.key)}" ${m.key === elevenlabsModel ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}</select>`
+          : ""
+      }
+
       <label for="sp-preset">Telefonanlage</label>
       <select id="sp-preset">${presetOptionsHtmlFor(currentPreset)}</select>
       <p class="muted preset-hint">${escapeHtml(preset.hint)}</p>
@@ -368,6 +407,12 @@ function renderErzeugen(panel) {
   document.getElementById("sp-volume").addEventListener("input", (ev) => {
     document.getElementById("volume-val").textContent = Number(ev.target.value).toFixed(1) + "×";
   });
+  const modelSelect = document.getElementById("sp-model");
+  if (modelSelect) {
+    modelSelect.addEventListener("change", (ev) => {
+      elevenlabsModel = ev.target.value;
+    });
+  }
 
   document.getElementById("speak-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -378,6 +423,7 @@ function renderErzeugen(panel) {
     const presetId = document.getElementById("sp-preset").value;
     const bitDepthBox = document.getElementById("sp-8bit");
     const bitDepth = bitDepthBox && bitDepthBox.checked ? "8" : "16";
+    const model = engine === "elevenlabs" ? (document.getElementById("sp-model")?.value || elevenlabsModel) : undefined;
     const tplName = templates.find((t) => t.id === selectedTemplateId)?.name;
     const resultEl = document.getElementById("speak-result");
     const submitBtn = document.getElementById("sp-submit");
@@ -387,13 +433,13 @@ function renderErzeugen(panel) {
       const res = await fetch("/api/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, name: tplName }),
+        body: JSON.stringify({ text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, name: tplName, model }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Fehler (${res.status})`);
       }
-      lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId };
+      lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, model };
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const presetInfo = presetsById[presetId] || presetsById.generic;

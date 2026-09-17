@@ -13,6 +13,7 @@ const presetsMod = require("./presets");
 const pricingMod = require("./pricing");
 const { CATEGORIES, fillTemplate } = require("./templates-data");
 const { PIPER_VOICES, isPiperVoice } = require("./voices");
+const elevenlabsMod = require("./elevenlabs-voices");
 
 const app = express();
 
@@ -81,15 +82,19 @@ migrateJsonLibrary(db, LEGACY_JSON_PATH);
 const AZURE_DEFAULT_VOICE_ID = "de-DE-ConradNeural"; // male, calm — closest match to what "Daniel" was meant to be
 const AZURE_DEFAULT_VOICE_LABEL = "Conrad (männlich, ruhig)";
 
-// ElevenLabs — secondary engine (kept available; German TTS works fine through the multilingual
-// model with any *premade*-category voice, just not with the account's paid-tier-only voices —
-// see emha_app_speak_phone_rebuild.md for the full story). Calls ElevenLabs' own REST API
-// directly with a server-side API key (ELEVENLABS_API_KEY); this is a plain HTTPS call, not
-// related to any Claude-side MCP connector, so it works independently of whatever Claude session
-// configured this app.
-const ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
-const ELEVENLABS_DEFAULT_VOICE_ID = "jdKpAe6rxAe99tFGbsAc"; // "Daniel – Corporate Narration", tested 2026-08-28
-const ELEVENLABS_DEFAULT_VOICE_LABEL = "Daniel – Corporate Narration (männlich, ruhig, warm)";
+// ElevenLabs — secondary engine. Free-tier accounts CAN call the Text-to-Speech REST API directly
+// with a server-side key (ELEVENLABS_API_KEY); this is a plain HTTPS call, not related to any
+// Claude-side MCP connector, so it works independently of whatever Claude session configured this
+// app. What actually fails on free is calling it with a "professional"/"cloned"/"generated" voice
+// from ElevenLabs' shared Voice Library (402 "Free users cannot use library voices via the API"),
+// even once such a voice has been added to the account's own workspace. Any "premade" voice (their
+// own stock catalogue) works fine through eleven_multilingual_v2 for German — see
+// elevenlabs-voices.js for the full rule and the curated/tested voice list, and
+// emha_app_speak_phone_rebuild.md for history. Re-verified live against this account 2026-09-17:
+// the previous default ("Daniel – Corporate Narration", professional) does 402; a premade voice at
+// the same quality does 200.
+const ELEVENLABS_DEFAULT_VOICE_ID = elevenlabsMod.DEFAULT_VOICE_ID;
+const ELEVENLABS_DEFAULT_VOICE_LABEL = elevenlabsMod.DEFAULT_VOICE_LABEL;
 
 function escapeXml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
@@ -145,21 +150,68 @@ app.get("/api/azure-voices", async (req, res) => {
   }
 });
 
-// Only ever returns voices already in the account's own ElevenLabs workspace (GET /v1/voices) —
-// never the public shared-voice library — which is exactly the set that actually works on a
-// plan that rejects library voices with 400 'free_users_not_allowed'. No extra filtering needed:
-// if it comes back from this endpoint, it's safe to use.
+// Only ever returns "premade" voices (ElevenLabs' own stock catalogue) — the one category the
+// free-plan Text-to-Speech API actually accepts, see elevenlabs-voices.js. GET /v1/voices would
+// also list any paid-tier "professional"/"cloned" voice already added to the account's workspace,
+// but those still 402 on synthesis, so they're filtered out here rather than left for the user to
+// discover by trial and error. Falls back to a static, previously-verified voice list (same
+// filtering rule) if the live call fails, so the tab keeps working.
 app.get("/api/elevenlabs-voices", async (req, res) => {
   const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) return res.json({ available: false, voices: [], defaultVoiceId: null });
+  const models = elevenlabsMod.modelListForClient();
+  const defaultModelKey = elevenlabsMod.DEFAULT_MODEL_KEY;
+  if (!apiKey) {
+    return res.json({ available: false, voices: [], defaultVoiceId: null, models, defaultModelKey });
+  }
+  const base = {
+    available: true,
+    defaultVoiceId: ELEVENLABS_DEFAULT_VOICE_ID,
+    defaultVoiceLabel: ELEVENLABS_DEFAULT_VOICE_LABEL,
+    models,
+    defaultModelKey,
+  };
   try {
     const r = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": apiKey } });
-    if (!r.ok) return res.json({ available: false, voices: [], defaultVoiceId: null });
+    if (!r.ok) throw new Error(`voices list ${r.status}`);
     const data = await r.json();
-    const voices = (data.voices || []).map((v) => ({ id: v.voice_id, name: v.name, category: v.category || null }));
-    res.json({ available: true, voices, defaultVoiceId: ELEVENLABS_DEFAULT_VOICE_ID, defaultVoiceLabel: ELEVENLABS_DEFAULT_VOICE_LABEL });
+    const voices = elevenlabsMod.filterElevenLabsVoices(data.voices);
+    res.json({ ...base, voices: voices.length ? voices : elevenlabsMod.staticFallbackVoices() });
   } catch (err) {
-    res.json({ available: false, voices: [], defaultVoiceId: null });
+    // Live listing unreachable/erroring — degrade to the known-good static list instead of hiding
+    // the whole engine; synthesis still gives a clear error later if the key itself is the problem.
+    res.json({ ...base, voices: elevenlabsMod.staticFallbackVoices(), degraded: true });
+  }
+});
+
+// Remaining monthly character quota, shown next to the ElevenLabs engine selector. Needs the
+// key's "user_read" permission — API keys can be scoped down in the ElevenLabs dashboard, and a
+// key restricted to voices/text-to-speech only (as this account's currently is) gets a plain 401
+// here even though synthesis itself works fine. Degrades to a clear explanation rather than
+// silently hiding the quota line in that case.
+app.get("/api/elevenlabs-quota", async (req, res) => {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) return res.json({ available: false, reason: "no_key" });
+  try {
+    const r = await fetch("https://api.elevenlabs.io/v1/user/subscription", { headers: { "xi-api-key": apiKey } });
+    if (!r.ok) {
+      let detail = null;
+      try {
+        detail = await r.json();
+      } catch {
+        /* non-JSON error body */
+      }
+      const missingPermission = r.status === 401 && detail && detail.detail && detail.detail.status === "missing_permissions";
+      return res.json({ available: false, reason: missingPermission ? "permission" : "error" });
+    }
+    const data = await r.json();
+    res.json({
+      available: true,
+      tier: data.tier || null,
+      characterCount: Number.isFinite(data.character_count) ? data.character_count : null,
+      characterLimit: Number.isFinite(data.character_limit) ? data.character_limit : null,
+    });
+  } catch (err) {
+    res.json({ available: false, reason: "error" });
   }
 });
 
@@ -230,19 +282,26 @@ async function synthesizeAzure(text, voiceId) {
   return Buffer.from(await res.arrayBuffer());
 }
 
-async function synthesizeElevenLabs(text, voiceId) {
+async function synthesizeElevenLabs(text, voiceId, modelKey) {
   const apiKey = process.env.ELEVENLABS_API_KEY;
   if (!apiKey) {
     const err = new Error("ElevenLabs ist auf diesem Server nicht konfiguriert (kein API-Key hinterlegt).");
     err.code = "NO_API_KEY";
     throw err;
   }
+  // Unknown/missing keys fall back to the default model inside resolveElevenLabsModel().
+  const model = elevenlabsMod.resolveElevenLabsModel(modelKey);
+  const body = { text, model_id: model.id };
+  // language_code is rejected by eleven_multilingual_v2 ("not supported for multilingual_v2
+  // models" per ElevenLabs' own API docs) but improves language enforcement/text normalization on
+  // the Flash/Turbo v2.5 models — only sent when the chosen model actually accepts it.
+  if (model.supportsLanguageCode) body.language_code = "de";
   let res;
   try {
     res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
       method: "POST",
       headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-      body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL_ID }),
+      body: JSON.stringify(body),
     });
   } catch (err) {
     const e = new Error("ElevenLabs nicht erreichbar.");
@@ -256,17 +315,9 @@ async function synthesizeElevenLabs(text, voiceId) {
     } catch {
       /* non-JSON error body, fall through to generic message */
     }
-    const status = detail && detail.detail && detail.detail.status;
-    if (status === "free_users_not_allowed") {
-      const err = new Error(
-        "Diese Stimme ist auf dem aktuellen ElevenLabs-Plan nicht verfügbar (Library-Stimme statt Workspace-eigener Stimme). Bitte eine andere Stimme wählen."
-      );
-      err.code = "VOICE_NOT_ALLOWED";
-      throw err;
-    }
-    const rawMsg = detail && detail.detail && (detail.detail.message || detail.detail);
-    const err = new Error(typeof rawMsg === "string" ? rawMsg : `ElevenLabs-Fehler (${res.status})`);
-    err.code = "ELEVENLABS_ERROR";
+    const mapped = elevenlabsMod.mapElevenLabsError(res.status, detail);
+    const err = new Error(mapped.message);
+    err.code = mapped.code;
     throw err;
   }
   return Buffer.from(await res.arrayBuffer());
@@ -340,12 +391,12 @@ function resolveEngine(body) {
 }
 
 async function synthesizePhoneAnnouncement(opts, finalPath) {
-  const { engine, text, voice, speed, volume, preset, bitDepth } = opts;
+  const { engine, text, voice, speed, volume, preset, bitDepth, model } = opts;
   const rawPath = finalPath + (engine === "elevenlabs" ? ".raw.mp3" : ".raw.wav");
   if (engine === "azure") {
     fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
   } else if (engine === "elevenlabs") {
-    fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice));
+    fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice, model));
   } else {
     await runPiper(text, voice, speed, rawPath);
   }
@@ -366,8 +417,17 @@ function validateSpeakInput(body, preset) {
   return null;
 }
 
+// Everything not listed here (unreachable engine, ffmpeg/ffprobe failure, ...) is a server-side
+// problem and stays 500.
+const ERROR_STATUS_BY_CODE = {
+  RATE_LIMITED: 429,
+  NO_API_KEY: 400,
+  VOICE_NOT_ALLOWED: 400,
+  QUOTA_EXCEEDED: 400,
+  UNAUTHORIZED: 400,
+};
 function errorStatus(err) {
-  return err.code === "NO_API_KEY" || err.code === "VOICE_NOT_ALLOWED" ? 400 : 500;
+  return ERROR_STATUS_BY_CODE[err.code] || 500;
 }
 
 app.post("/api/speak", async (req, res) => {
@@ -381,7 +441,16 @@ app.post("/api/speak", async (req, res) => {
   const outPath = path.join(TMP_DIR, `${jobId}.wav`);
   try {
     await synthesizePhoneAnnouncement(
-      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
+      {
+        engine,
+        text: req.body.text.trim(),
+        voice: req.body.voice,
+        speed: parseFloat(req.body.speed),
+        volume: parseFloat(req.body.volume),
+        preset,
+        bitDepth,
+        model: req.body.model,
+      },
       outPath
     );
   } catch (err) {
@@ -471,7 +540,10 @@ app.post("/api/holiday-sets", async (req, res) => {
     const id = crypto.randomUUID();
     const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
     try {
-      await synthesizePhoneAnnouncement({ engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth }, finalPath);
+      await synthesizePhoneAnnouncement(
+        { engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth, model: req.body.model },
+        finalPath
+      );
     } catch (err) {
       console.error("holiday-set error", h.name, err);
       if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
@@ -580,7 +652,16 @@ app.post("/api/library", async (req, res) => {
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
   try {
     await synthesizePhoneAnnouncement(
-      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
+      {
+        engine,
+        text: req.body.text.trim(),
+        voice: req.body.voice,
+        speed: parseFloat(req.body.speed),
+        volume: parseFloat(req.body.volume),
+        preset,
+        bitDepth,
+        model: req.body.model,
+      },
       finalPath
     );
   } catch (err) {
@@ -628,7 +709,16 @@ app.post("/api/library/:id/new-version", async (req, res) => {
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
   try {
     await synthesizePhoneAnnouncement(
-      { engine, text: req.body.text.trim(), voice: req.body.voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth },
+      {
+        engine,
+        text: req.body.text.trim(),
+        voice: req.body.voice,
+        speed: parseFloat(req.body.speed),
+        volume: parseFloat(req.body.volume),
+        preset,
+        bitDepth,
+        model: req.body.model,
+      },
       finalPath
     );
   } catch (err) {

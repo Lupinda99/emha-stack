@@ -38,7 +38,7 @@ RUN echo "Testlauf" | /opt/piper/piper --model /opt/voices/de_DE-thorsten-high/m
 
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js db.js library.js templates.js templates-data.js holidays.js presets.js pricing.js voices.js ./
+COPY server.js db.js library.js templates.js templates-data.js holidays.js presets.js pricing.js voices.js elevenlabs-voices.js ./
 COPY public ./public
 # Pre-create the library mount point owned by node — a named volume mounted here on first run
 # inherits an empty directory's permissions from the image, so this avoids a root-owned volume
