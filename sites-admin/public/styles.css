@@ -1,0 +1,16 @@
+/* sites.emha.app -- nur was es ausschliesslich hier gibt. Header, Konto, Karten, Felder,
+   .btn/.btn-icon/.badge/.table/.dialog-card kommen aus shared/tokens.css.
+   Siehe https://auth.emha.app/shared/design.html */
+
+main { max-width: var(--w-page); margin: 0 auto; padding: var(--space-5) var(--space-4); }
+
+.lede { margin-bottom: var(--space-6); }
+.lede h1 { font-size: var(--fs-xl); margin: 0 0 var(--space-1); }
+.lede p { color: var(--muted); margin: 0; }
+
+#create-card { margin-bottom: var(--space-6); }
+
+.col-pw { display: flex; flex-direction: column; gap: var(--space-1); min-width: 260px; }
+.col-pw .input-with-actions { max-width: 260px; }
+
+table.table td, table.table th { vertical-align: middle; }

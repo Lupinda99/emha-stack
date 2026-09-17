@@ -582,3 +582,26 @@ staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha
 	import perf
 	reverse_proxy staging-caddy-1:80
 }
+
+sites.emha.app {
+	import accesslog
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	route {
+		import strip_client_identity
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy sites-admin:3000 {
+			header_up X-Internal-Auth {env.SITES_ADMIN_INTERNAL_SECRET}
+		}
+	}
+}

@@ -480,3 +480,25 @@ services:
       - /opt/client-sites-staging:/data/sites-staging-readonly:ro
     networks:
       - web
+
+  # sites-admin: SSO-geschuetzte Verwaltungsoberflaeche fuer sites.emha.app (Kunde anlegen/
+  # loeschen, Passwort setzen). Bewusst ein eigener Dienst statt im oeffentlichen sites-gateway --
+  # "komplett offen" und "SSO-geschuetzt" sollen nie im selben Prozess gemischt sein. Schreibender
+  # Zugriff auf dasselbe /opt/client-sites, das sites-gateway nur lesend mountet.
+  sites-admin:
+    build: ./sites-admin
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      INTERNAL_SECRET: ${SITES_ADMIN_INTERNAL_SECRET}
+      SITE_DOMAIN_SUFFIX: .sites.emha.app
+    volumes:
+      - /opt/client-sites:/data/sites:rw
+    networks:
+      - web

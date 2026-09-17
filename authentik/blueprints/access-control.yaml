@@ -186,3 +186,28 @@ entries:
       policy: !KeyOf policy-tool-share
       order: 0
       enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-sites
+    identifiers:
+      name: tool-sites
+    attrs:
+      name: tool-sites
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-sites
+    identifiers:
+      name: tool-sites-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-sites")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, sites]]
+      policy: !KeyOf policy-tool-sites
+    attrs:
+      target: !Find [authentik_core.application, [slug, sites]]
+      policy: !KeyOf policy-tool-sites
+      order: 0
+      enabled: true
