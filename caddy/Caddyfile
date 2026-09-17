@@ -1,5 +1,12 @@
 {
 	email mh.haeberle@gmail.com
+	# Kunden-Site-Hosting (sites.emha.app): der Ask-Endpunkt entscheidet fail-closed, welche
+	# *.sites.emha.app / *.sites.staging.emha.app-Slugs ueberhaupt ein Zertifikat bekommen --
+	# ohne ihn koennte jede erfundene Subdomain unter dem Wildcard eine Let's-Encrypt-Anfrage
+	# ausloesen. Siehe docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md.
+	on_demand_tls {
+		ask http://sites-gateway:3000/ask
+	}
 }
 
 (strip_client_identity) {
@@ -551,5 +558,27 @@ staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha
 	import security_headers
 	import hardening
 	import accesslog
+	reverse_proxy staging-caddy-1:80
+}
+
+*.sites.emha.app {
+	tls {
+		on_demand
+	}
+	import accesslog
+	import security_headers
+	import hardening
+	import perf
+	reverse_proxy sites-gateway:3000
+}
+
+*.sites.staging.emha.app {
+	tls {
+		on_demand
+	}
+	import accesslog
+	import security_headers
+	import hardening
+	import perf
 	reverse_proxy staging-caddy-1:80
 }

@@ -64,6 +64,18 @@ for vol in $BACKUP_VOLUMES; do
     alpine sh -c "umask 077 && tar czf '/backup/${vol}.tar.gz' -C /source ."
 done
 
+# Host-Pfade ausserhalb von Docker-Volumes (2026-09-17: sites-gateway-Kundendaten unter
+# /opt/client-sites -- siehe scripts/backup-scope.sh, BACKUP_HOST_PATHS). Existiert der Pfad
+# (noch) nicht, wird er stillschweigend uebersprungen, statt das ganze Backup abzubrechen.
+for hostpath in $BACKUP_HOST_PATHS; do
+  [ -d "$hostpath" ] || continue
+  name="$(basename "$hostpath")"
+  docker run --rm \
+    -v "${hostpath}:/source:ro" \
+    -v "$DEST:/backup" \
+    alpine sh -c "umask 077 && tar czf '/backup/hostpath-${name}.tar.gz' -C /source ."
+done
+
 # Stack config/code/.env — everything needed to rebuild the app from nothing on a fresh server:
 # every app's source (server.js, Dockerfiles, public/), docker-compose.yml, Caddyfile, and .env
 # (INTERNAL_SECRET, DOKU_ENCRYPTION_KEY, PG_PASS, API keys), plus the full .git history.

@@ -47,7 +47,8 @@ docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PG
 # Eintragsformat: <App>:<Testverzeichnis im Container>:<Pfad für node --test>
 if [ -z "${CI_SKIP_APPS:-}" ]; then
   for eintrag in know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
-                 pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/; do
+                 pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
+                 sites:test:test/unit/; do
     app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
     [ -d "$app/$dir" ] || continue
     echo "== $app: node --test $ziel =="
@@ -59,7 +60,7 @@ fi
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
-for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass; do
+for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites; do
   [ -f "$app/Dockerfile" ] || continue
   if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
   echo "-- build $app"

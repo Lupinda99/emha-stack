@@ -1,0 +1,14 @@
+{
+  "name": "sites",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/unit/"
+  },
+  "dependencies": {
+    "express": "^4.21.1"
+  }
+}

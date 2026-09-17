@@ -455,3 +455,28 @@ services:
       - labels_data:/data
     networks:
       - web
+
+  # Kunden-Site-Hosting (sites.emha.app, siehe docs/superpowers/specs/2026-09-17-client-sites-
+  # hosting-design.md). Bewusst OHNE Internal-Auth-Middleware/emha-CSP -- liefert fremden,
+  # oeffentlichen Kundencode aus, keine SSO-gebundene interne Oberflaeche. Beide Datenverzeichnisse
+  # liegen ausserhalb von Git; der zweite (Staging-)Mount dient nur dem /ask-Endpunkt fuer
+  # On-Demand-TLS der *.sites.staging.emha.app-Domains (Prod-Caddy haengt nicht am Staging-Netz).
+  sites-gateway:
+    build: ./sites
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      SITE_DOMAIN_SUFFIX: .sites.emha.app
+      STAGING_DELEGATE_SUFFIX: .sites.staging.emha.app
+      STAGING_DATA_DIR: /data/sites-staging-readonly
+    volumes:
+      - /opt/client-sites:/data/sites:ro
+      - /opt/client-sites-staging:/data/sites-staging-readonly:ro
+    networks:
+      - web

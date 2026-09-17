@@ -15,8 +15,25 @@ DST=caddy/Caddyfile.staging
     -e 's#^([a-z]+)\.emha\.app \{#http://\1.staging.emha.app {#' \
     -e 's#^emha\.app \{#http://staging.emha.app {#' \
     -e 's#redir https://emha\.app\{uri\} 308#redir https://staging.emha.app{uri} 308#' \
+    -e '/^\*\.sites\.emha\.app \{$/,/^}$/d' \
+    -e '/^\*\.sites\.staging\.emha\.app \{$/,/^}$/d' \
     "$SRC"
 } > "$DST"
+
+# *.sites.emha.app passt auf keines der obigen Muster (zweistufiger Wildcard-Host) und wird
+# darum oben per sed-Bereich geloescht statt transformiert -- der richtige Block fuer den
+# Staging-internen Caddy wird hier von Hand angehaengt (ohne eigenen tls{on_demand}-Block:
+# TLS terminiert schon an der Kante, dieser Caddy laeuft mit auto_https off).
+cat >> "$DST" <<'SITES_EOF'
+
+http://*.sites.staging.emha.app {
+	import accesslog
+	import security_headers
+	import hardening
+	import perf
+	reverse_proxy sites-gateway:3000
+}
+SITES_EOF
 
 # Sicherheitsnetz: es darf kein produktiver Host mehr als Site-Adresse auftauchen.
 if grep -qE '^[a-z]*\.?emha\.app \{' "$DST"; then

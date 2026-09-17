@@ -56,3 +56,11 @@ services:
   go:
     environment:
       BASE_URL: https://go.staging.emha.app
+
+  # Eigene, ausschliesslich lesende Sicht auf die Staging-Kundendaten -- kein Delegate-Mount noetig,
+  # dieser Container ist fuer *.sites.staging.emha.app allein zustaendig (siehe docker-compose.yml).
+  sites-gateway:
+    volumes: !override
+      - /opt/client-sites-staging:/data/sites:ro
+    environment:
+      SITE_DOMAIN_SUFFIX: .sites.staging.emha.app
