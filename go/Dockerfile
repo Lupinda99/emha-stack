@@ -2,7 +2,7 @@ FROM node:20-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js schema.sql ./
+COPY server.js schema.sql seed-demo.js ./
 COPY lib ./lib
 COPY routes ./routes
 COPY data ./data
