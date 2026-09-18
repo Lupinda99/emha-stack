@@ -19,12 +19,18 @@ function escapeHtml(str) {
 // The value is attacker-controlled: anyone can hand out a link to the real, TLS-valid
 // auth.emha.app carrying any redirect_uri they like. Shown unchecked, that turns our own login
 // screen into a convincing "Bei <fremde-marke.example> anmelden" phishing page. It is therefore
-// only displayed when it is one of ours — emha.app itself or any subdomain, which keeps the
-// staging hosts (*.staging.emha.app) working — and otherwise falls back to the neutral default.
-// URL.hostname is already lowercased and punycoded, so a homograph host arrives as xn--… and
-// simply fails the check.
+// only displayed when it is one of ours — the stack's base domain itself or any subdomain, which
+// keeps the staging hosts (*.staging.emha.app) working — and otherwise falls back to the neutral
+// default. URL.hostname is already lowercased and punycoded, so a homograph host arrives as xn--…
+// and simply fails the check.
+//
+// The base domain comes from shared/links.js (window.stack: DOMAIN from the environment, else this
+// page's own hostname minus its "auth." label) — no hostname is written into this file, the same
+// build runs on emha.app, staging and on a customer's own domain.
+const BASE_DOMAIN = (window.stack && window.stack.domain) || location.hostname.replace(/^auth\./, "");
+const DASHBOARD_URL = `https://${BASE_DOMAIN}`;
 function isOwnHost(host) {
-  return host === "emha.app" || host.endsWith(".emha.app");
+  return host === BASE_DOMAIN || host.endsWith(`.${BASE_DOMAIN}`);
 }
 function getTargetHost() {
   try {
@@ -36,7 +42,7 @@ function getTargetHost() {
   } catch (e) {
     /* fall through to default below */
   }
-  return "emha.app";
+  return BASE_DOMAIN;
 }
 
 // Reads a cookie by name — used for authentik_csrf below, the same pattern authentik's own
@@ -424,7 +430,7 @@ function showLoggedOut() {
   // Listener instead of an onclick= attribute: inline handlers are inline script as far as CSP
   // is concerned, and script-src here carries no 'unsafe-inline'.
   document.getElementById("relogin-btn").addEventListener("click", () => {
-    window.location.href = "https://emha.app";
+    window.location.href = DASHBOARD_URL;
   });
 }
 
@@ -435,7 +441,7 @@ function showPasswordChanged() {
     <div class="center">
       <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg></div>
       <h1>Passwort geändert</h1>
-      <a class="text-link" href="https://emha.app">Zurück zum Dashboard</a>
+      <a class="text-link" href="${DASHBOARD_URL}">Zurück zum Dashboard</a>
     </div>
   `)
   );
@@ -468,7 +474,7 @@ if (path.startsWith("/if/flow/")) {
       <p class="sub">Passwort ändern oder abmelden.</p>
       <button class="btn btn-primary" id="account-pwchange-btn">Passwort ändern</button>
       <button class="btn btn-ghost" id="account-logout-btn">Abmelden</button>
-      <p class="sub-text" style="margin-top:1.2rem"><a class="text-link" href="https://emha.app">← Zurück zum Dashboard</a></p>
+      <p class="sub-text" style="margin-top:1.2rem"><a class="text-link" href="${DASHBOARD_URL}">← Zurück zum Dashboard</a></p>
     </div>
   `)
   );
@@ -480,5 +486,5 @@ if (path.startsWith("/if/flow/")) {
     window.location.href = "/logout";
   });
 } else {
-  goto("https://emha.app");
+  goto(DASHBOARD_URL);
 }

@@ -1,9 +1,13 @@
 {
-	email mh.haeberle@gmail.com
-	# Kunden-Site-Hosting (sites.emha.app): der Ask-Endpunkt entscheidet fail-closed, welche
-	# *.sites.emha.app / *.sites.staging.emha.app-Slugs ueberhaupt ein Zertifikat bekommen --
-	# ohne ihn koennte jede erfundene Subdomain unter dem Wildcard eine Let's-Encrypt-Anfrage
-	# ausloesen. Siehe docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md.
+	# Kontakt fuer Let's Encrypt und die Basisdomain kommen aus .env (Whitelabel, siehe
+	# docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md): {$DOMAIN} wird beim
+	# Parsen durch den Wert der Umgebungsvariable ersetzt — dieselbe Datei laeuft auf emha.app,
+	# auf Staging (DOMAIN=staging.emha.app) und bei einem Kunden auf dessen Domain.
+	email {$ACME_EMAIL}
+	# Kunden-Site-Hosting (sites.<domain>): der Ask-Endpunkt entscheidet fail-closed, welche
+	# *.sites.<domain>-Slugs ueberhaupt ein Zertifikat bekommen -- ohne ihn koennte jede erfundene
+	# Subdomain unter dem Wildcard eine Let's-Encrypt-Anfrage ausloesen.
+	# Siehe docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md.
 	on_demand_tls {
 		ask http://sites-gateway:3000/ask
 	}
@@ -33,7 +37,7 @@
 	}
 }
 
-# auth.emha.app setzt X-Frame-Options, X-Content-Type-Options und Referrer-Policy selbst — und
+# auth.<domain> setzt X-Frame-Options, X-Content-Type-Options und Referrer-Policy selbst — und
 # zwar strenger (DENY statt SAMEORIGIN, same-origin statt strict-origin-when-cross-origin).
 # Importiert man dort den Block oben, stehen alle drei doppelt in der Antwort; bei doppelter
 # Referrer-Policy ist das Ergebnis nicht vorhersagbar (Audit 2026-09-16, N11). HSTS bringt
@@ -60,10 +64,13 @@
 # frame-ancestors 'none'. Offen bleibt 'unsafe-inline' in style-src — der Umstieg auf Hashes
 # oder Nonces ist der nächste Schritt und bricht bei unvorsichtiger Umsetzung live die
 # Oberflächen, deshalb hier bewusst nicht mitgemacht.
-# Deliberately NOT imported on auth.emha.app — authentik ships its own.
+# Seit dem Whitelabel-Umbau laedt jede App das Designsystem relativ unter /shared/* von der
+# eigenen Origin (Snippet shared_assets unten) — darum steht hier kein fremder Host mehr, nur
+# form-action fuer die SSO-Formulare auf auth.<domain>.
+# Deliberately NOT imported on auth.<domain> — authentik ships its own.
 (app_csp) {
 	header {
-		Content-Security-Policy "default-src 'self'; script-src 'self' https://auth.emha.app; style-src 'self' https://auth.emha.app 'unsafe-inline'; font-src 'self' https://auth.emha.app data:; img-src 'self' https://auth.emha.app data: blob:; media-src 'self' blob:; connect-src 'self'; form-action 'self' https://auth.emha.app; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; form-action 'self' https://auth.{$DOMAIN}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 	}
 }
 
@@ -72,7 +79,7 @@
 # the proxy regardless of which backend produced the response). Cache-Control for static JS/CSS
 # is deliberately NOT set here — every app's own express.static() already emits one (Express
 # defaults to max-age=0 when unconfigured), and Caddy's `header` directive doesn't replace a
-# header the upstream sets afterward, it just adds a second one (proven live: go.emha.app served
+# header the upstream sets afterward, it just adds a second one (proven live: go served
 # "Cache-Control: public, max-age=300, public, max-age=0" — two conflicting values on one
 # response). Fixed at the actual source instead: every app's express.static() call now passes
 # { maxAge: "5m" } directly, matching this same 300s used elsewhere in the stack.
@@ -111,15 +118,50 @@
 	}
 }
 
-www.emha.app {
+# Designsystem und Branding (tokens.css, theme.js, links.js, brand.js, Fonts, branding/*) — auf
+# JEDEM Host unter /shared/* von der eigenen Origin, damit keine Seite einen fremden Hostnamen
+# kennen muss und die CSP bei 'self' bleiben kann. Oeffentlich (kein forward_auth), denn auch die
+# anonymen Seiten (share /d/*, status /p/*, pass /s/*, know /share/*) laden es. Muss auf Hosts
+# mit forward_auth als eigener handle-Block VOR dem geschuetzten Zweig stehen (Bauregel 8: keine
+# nackte Direktive neben handle-Bloecken).
+(shared_assets) {
+	@shared_assets path /shared/*
+	handle @shared_assets {
+		uri strip_prefix /shared
+		reverse_proxy shared:80
+	}
+}
+
+# Der SSO-Zweig einer normalen App: Outpost-Callback, forward_auth, dann die App mit ihrem
+# eigenen Internal-Secret. Reihenfolge ist wichtig, darum route {}.
+(sso_app) {
+	handle {
+		route {
+			import strip_client_identity
+			reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+			forward_auth authentik-server:9000 {
+				uri /outpost.goauthentik.io/auth/caddy
+				copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+				trusted_proxies private_ranges
+			}
+
+			reverse_proxy {args[0]} {
+				header_up X-Internal-Auth {args[1]}
+			}
+		}
+	}
+}
+
+www.{$DOMAIN} {
 	import security_headers
 	import hardening
 	import accesslog
 
-	redir https://emha.app{uri} 308
+	redir https://{$DOMAIN}{uri} 308
 }
 
-auth.emha.app {
+auth.{$DOMAIN} {
 	import security_headers_hsts_only
 	import hardening
 	import accesslog
@@ -127,11 +169,11 @@ auth.emha.app {
 	@shared path /shared/*
 	handle @shared {
 		# Webfonts referenced from CSS are always fetched in CORS mode, even when the stylesheet
-		# itself loads fine without it — so every app subdomain pulling tokens.css from here needs
-		# an explicit allow, or the browser fetches the .woff2 (HTTP 200) and then throws the
-		# response away. This is exactly what Google's gstatic sends, and why the fonts worked
-		# before they were self-hosted. Everything under /shared is public, non-credentialed
-		# static design assets, so a wildcard is the right scope here.
+		# itself loads fine without it — every app used to pull tokens.css from here, so an
+		# explicit allow was needed or the browser fetched the .woff2 (HTTP 200) and then threw the
+		# response away. Apps now load /shared/* from their own origin (shared_assets snippet);
+		# this block stays for the design reference (/shared/design.html) and authbrand itself.
+		# Everything under /shared is public, non-credentialed static design assets.
 		header Access-Control-Allow-Origin "*"
 		encode zstd gzip
 		uri strip_prefix /shared
@@ -147,71 +189,49 @@ auth.emha.app {
 	}
 }
 
-emha.app {
+{$DOMAIN} {
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 	import accesslog
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy dashboard:80 {
-			header_up X-Internal-Auth {env.INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app dashboard:80 {env.INTERNAL_SECRET}
 }
 
-know.emha.app {
+know.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
+	import shared_assets
+
+	# Read-only-Freigabelinks (server.js /share/:token): bewusst öffentlich ohne SSO, für
+	# Kunden ohne eigenen Login. Muss vor forward_auth stehen, sonst leitet Caddy anonyme
+	# Besucher zur Login-Seite um. Der Token selbst trägt die Berechtigung (Ablauf/Widerruf
+	# macht ihn serverseitig ungültig), keine Anbindung an share/go.
+	@share path /share/*
+	handle @share {
 		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		# Read-only-Freigabelinks (server.js /share/:token): bewusst öffentlich ohne SSO, für
-		# Kunden ohne eigenen Login. Muss vor forward_auth stehen, sonst leitet Caddy anonyme
-		# Besucher zur Login-Seite um. Der Token selbst trägt die Berechtigung (Ablauf/Widerruf
-		# macht ihn serverseitig ungültig), keine Anbindung an share.emha.app/go.emha.app.
-		@share path /share/*
-		handle @share {
-			reverse_proxy know:3000 {
-				header_up X-Internal-Auth {env.KNOW_INTERNAL_SECRET}
-			}
-		}
-
-		handle {
-			forward_auth authentik-server:9000 {
-				uri /outpost.goauthentik.io/auth/caddy
-				copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-				trusted_proxies private_ranges
-			}
-
-			reverse_proxy know:3000 {
-				header_up X-Internal-Auth {env.KNOW_INTERNAL_SECRET}
-			}
+		reverse_proxy know:3000 {
+			header_up X-Internal-Auth {env.KNOW_INTERNAL_SECRET}
 		}
 	}
+
+	import sso_app know:3000 {env.KNOW_INTERNAL_SECRET}
 }
 
-doku.emha.app {
+doku.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
+
+	import shared_assets
 
 	# Die Agent-API. Ein Collector auf einem Kundenserver kann sich nicht per SSO anmelden, also
 	# muss dieser eine Pfad an forward_auth vorbei — er bringt seine eigene Authentifizierung mit
@@ -222,7 +242,7 @@ doku.emha.app {
 	# reverse_proxy) daneben geben. Caddy sortiert Direktiven nach eigener interner Rangfolge und
 	# nicht nach der Reihenfolge in der Datei — ein nacktes forward_auth wuerde sonst auch fuer den
 	# Agent-Pfad gelten und die Trennung stillschweigend aushebeln. Dieselbe Falle hat bei
-	# share.emha.app schon einmal zugeschlagen; der Block dort ist die Vorlage.
+	# share schon einmal zugeschlagen; der Block dort ist die Vorlage.
 	#
 	# strip_client_identity bleibt auch hier drin: der Agent darf keine X-Authentik-*-Header
 	# mitschicken und sich damit als angemeldeter Techniker ausgeben (Masterplan Kap. 7).
@@ -254,53 +274,29 @@ doku.emha.app {
 	}
 }
 
-convert.emha.app {
+convert.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy convert:3000 {
-			header_up X-Internal-Auth {env.CONVERT_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app convert:3000 {env.CONVERT_INTERNAL_SECRET}
 }
 
-lookup.emha.app {
+lookup.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy lookup:3000 {
-			header_up X-Internal-Auth {env.LOOKUP_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app lookup:3000 {env.LOOKUP_INTERNAL_SECRET}
 }
 
-pass.emha.app {
+pass.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
@@ -308,10 +304,12 @@ pass.emha.app {
 	import app_csp
 	import perf
 
-	# The /s/:id confirmation page and its reveal POST must work for a recipient with no emha.app
-	# account at all -- deliberately routed around forward_auth, same split pattern as share's
-	# /d/*. Everything else (the generator/checker/create-link UI) still requires a logged-in
-	# session via the second handle block below. See pass/server.js's top comment for the full
+	import shared_assets
+
+	# The /s/:id confirmation page and its reveal POST must work for a recipient with no account
+	# at all -- deliberately routed around forward_auth, same split pattern as share's /d/*.
+	# Everything else (the generator/checker/create-link UI) still requires a logged-in session
+	# via the second handle block below. See pass/server.js's top comment for the full
 	# trust-boundary reasoning (unguessable id, server never sees the decryption key, etc).
 	@public path /s/* /reveal.js /lib/crypto-envelope.js
 	handle @public {
@@ -335,30 +333,18 @@ pass.emha.app {
 	}
 }
 
-speak.emha.app {
+speak.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy speak:3000 {
-			header_up X-Internal-Auth {env.SPEAK_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app speak:3000 {env.SPEAK_INTERNAL_SECRET}
 }
 
-share.emha.app {
+share.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
@@ -366,19 +352,21 @@ share.emha.app {
 	import app_csp
 	import perf
 
+	import shared_assets
+
 	# The download landing page (/d/*) and the file-request upload page (/u/*) must both work for
-	# a customer with no emha.app account at all — deliberately routed around forward_auth, same
-	# split pattern as auth.emha.app's @ownui/@shared. Everything else on this host (create/list/
-	# revoke a share) still requires a logged-in session via the second handle block below. The
-	# public side can only ever fetch a share, or add a file to a request, that a staff member
-	# already deliberately created — never list/delete anything.
+	# a customer with no account at all — deliberately routed around forward_auth, same split
+	# pattern as auth's @ownui/@shared. Everything else on this host (create/list/revoke a share)
+	# still requires a logged-in session via the second handle block below. The public side can
+	# only ever fetch a share, or add a file to a request, that a staff member already
+	# deliberately created — never list/delete anything.
 	#
 	# IMPORTANT: `handle` blocks must not be mixed with bare top-level directives (forward_auth,
 	# reverse_proxy) in the same site block — Caddy sorts directives by its own internal priority
 	# regardless of source order, so a bare forward_auth ends up applying to every path including
 	# ones matched by an earlier `handle` block. Every branch here is wrapped in `handle`, exactly
-	# like auth.emha.app, so the mutual-exclusivity Caddy provides between handle blocks actually
-	# takes effect.
+	# like auth's, so the mutual-exclusivity Caddy provides between handle blocks actually takes
+	# effect.
 	@public path /d/* /u/*
 	handle @public {
 		reverse_proxy share:3000 {
@@ -401,30 +389,18 @@ share.emha.app {
 	}
 }
 
-profile.emha.app {
+profile.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy profile:3000 {
-			header_up X-Internal-Auth {env.PROFILE_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app profile:3000 {env.PROFILE_INTERNAL_SECRET}
 }
 
-status.emha.app {
+status.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
@@ -432,13 +408,15 @@ status.emha.app {
 	import app_csp
 	import perf
 
+	import shared_assets
+
 	# Heartbeat pings (/h/<token>) and customer-facing status pages (/p/<token>, its JSON API
-	# and its two static assets) have to work for callers with no emha.app account at all —
-	# a cron job, an agent, or a customer with a shared link. Same split pattern as share.emha.app's
-	# @public/@d handle. Everything else on this host still requires a logged-in session via the
-	# second handle block below. `handle` blocks must not be mixed with bare top-level directives
-	# in the same site block (see share.emha.app's own comment on this) — every branch here is
-	# wrapped in `handle` so Caddy's block-level mutual exclusivity actually applies.
+	# and its two static assets) have to work for callers with no account at all — a cron job,
+	# an agent, or a customer with a shared link. Same split pattern as share's @public handle.
+	# Everything else on this host still requires a logged-in session via the second handle
+	# block below. `handle` blocks must not be mixed with bare top-level directives in the same
+	# site block (see share's own comment on this) — every branch here is wrapped in `handle` so
+	# Caddy's block-level mutual exclusivity actually applies.
 	#
 	# `import strip_client_identity` has to stay at site-root level, above @public, like every
 	# other split-handle site in this file — NOT inside the authenticated `handle {}` below. Moved
@@ -468,30 +446,18 @@ status.emha.app {
 	}
 }
 
-labels.emha.app {
+labels.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy labels:3000 {
-			header_up X-Internal-Auth {env.LABELS_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app labels:3000 {env.LABELS_INTERNAL_SECRET}
 }
 
-go.emha.app {
+go.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
@@ -499,10 +465,12 @@ go.emha.app {
 	import app_csp
 	import perf
 
-	# Three-way split, same reasoning as share.emha.app's @public/handle pair, extended by one
-	# more branch because this app has two different kinds of anonymous-by-design surface:
+	import shared_assets
+
+	# Three-way split, same reasoning as share's @public/handle pair, extended by one more branch
+	# because this app has two different kinds of anonymous-by-design surface:
 	#   1. short-code redirects (the whole point: a recipient who never logged in must resolve
-	#      go.emha.app/<code>) and the GPS-consent interstitial's own script it may serve first
+	#      go.<domain>/<code>) and the GPS-consent interstitial's own script it may serve first
 	#   2. the conversion pixel + its report-back endpoint, called from CUSTOMERS' OWN external
 	#      websites, which obviously can't carry our SSO session either
 	# Everything else (the admin SPA + its API) needs a real login. Order matters: the specific
@@ -544,24 +512,7 @@ go.emha.app {
 	}
 }
 
-# --- Staging (Masterplan Kap. 157) -----------------------------------------------------------
-# Der zweite Stack unter /opt/stack-staging hat keinen eigenen Port 80/443. Dieser Caddy holt die
-# Zertifikate für die Staging-Hosts (HTTP-01, deshalb eine feste Liste statt Wildcard) und reicht
-# alles per HTTP über das externe Netz "staging-link" an den Staging-Caddy weiter, der dort mit
-# auto_https off dieselbe Routing-Logik wie hier fährt (caddy/Caddyfile.staging, erzeugt).
-# Host-Header bleibt erhalten, X-Forwarded-Proto ist https — authentik dort vertraut diesem Proxy.
-staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha.app, doku.staging.emha.app, convert.staging.emha.app, lookup.staging.emha.app, pass.staging.emha.app, speak.staging.emha.app, share.staging.emha.app, go.staging.emha.app, profile.staging.emha.app, status.staging.emha.app, labels.staging.emha.app {
-	# Der Staging-Caddy strippt zwar selbst noch einmal — aber dessen Caddyfile wird von
-	# scripts/staging/make-caddyfile.sh erzeugt. Der Schutz gehört an die Kante, nicht an einen
-	# Generatorlauf (Audit 2026-09-16, M4).
-	import strip_client_identity
-	import security_headers
-	import hardening
-	import accesslog
-	reverse_proxy staging-caddy-1:80
-}
-
-*.sites.emha.app {
+*.sites.{$DOMAIN} {
 	tls {
 		on_demand
 	}
@@ -572,36 +523,17 @@ staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha
 	reverse_proxy sites-gateway:3000
 }
 
-*.sites.staging.emha.app {
-	tls {
-		on_demand
-	}
-	import accesslog
-	import security_headers
-	import hardening
-	import perf
-	reverse_proxy staging-caddy-1:80
-}
-
-sites.emha.app {
+sites.{$DOMAIN} {
 	import accesslog
 	import security_headers
 	import hardening
 	import app_csp
 	import perf
 
-	route {
-		import strip_client_identity
-		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
-
-		forward_auth authentik-server:9000 {
-			uri /outpost.goauthentik.io/auth/caddy
-			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
-			trusted_proxies private_ranges
-		}
-
-		reverse_proxy sites-admin:3000 {
-			header_up X-Internal-Auth {env.SITES_ADMIN_INTERNAL_SECRET}
-		}
-	}
+	import shared_assets
+	import sso_app sites-admin:3000 {env.SITES_ADMIN_INTERNAL_SECRET}
 }
+
+# Installationsspezifische Zusatzbloecke (bei emha: die Kante fuer den Staging-Stack). Ein leerer
+# Glob ist fuer Caddy nur eine Warnung, kein Fehler — ein Kunde ohne solche Datei braucht nichts.
+import /etc/caddy/extra/*.Caddyfile

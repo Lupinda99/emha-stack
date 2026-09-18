@@ -158,7 +158,7 @@
         <div class="ops-assistant-messages"></div>
         <form class="ops-assistant-form">
           <label for="ops-assistant-input" class="sr-only">Nachricht an den Assistenten</label>
-          <input type="text" id="ops-assistant-input" placeholder="z.B. Kunde EMHA, Port 8 im EG mit Switch Port 20 verbinden" autocomplete="off">
+          <input type="text" id="ops-assistant-input" placeholder="z.B. Kunde Musterbau, Port 8 im EG mit Switch Port 20 verbinden" autocomplete="off">
           <button type="submit" class="btn btn-primary">Senden</button>
         </form>
       </div>

@@ -36,15 +36,18 @@ docker exec -e PGPASSWORD="$PROD_PASS" stack-postgresql-1 pg_dump -U authentik -
   | $PG -d authentik -q 2>&1 | grep -vE "^(NOTICE|ERROR:  role|WARNING)" || true
 
 echo "== Hostnamen umschreiben, Flüchtiges löschen"
-$PG -d authentik <<'SQL'
+# Produktiv- und Staging-Domain aus den beiden .env (DOMAIN, Whitelabel) — keine festen Hosts hier.
+PROD_DOMAIN="$(grep '^DOMAIN=' $PROD/.env | cut -d= -f2-)"
+STAGING_DOMAIN="${DOMAIN:?DOMAIN fehlt in der Staging-.env}"
+$PG -d authentik -v prod="$PROD_DOMAIN" -v staging="$STAGING_DOMAIN" <<'SQL'
 UPDATE authentik_providers_proxy_proxyprovider
-   SET external_host = replace(replace(external_host, 'https://emha.app', 'https://staging.emha.app'), '.emha.app', '.staging.emha.app')
- WHERE external_host NOT LIKE '%staging.emha.app%';
+   SET external_host = replace(replace(external_host, 'https://' || :'prod', 'https://' || :'staging'), '.' || :'prod', '.' || :'staging')
+ WHERE external_host NOT LIKE '%' || :'staging' || '%';
 UPDATE authentik_providers_oauth2_oauth2provider
-   SET _redirect_uris = replace(replace(_redirect_uris::text, 'https://emha.app', 'https://staging.emha.app'), '.emha.app', '.staging.emha.app')::jsonb
- WHERE _redirect_uris::text NOT LIKE '%staging.emha.app%';
+   SET _redirect_uris = replace(replace(_redirect_uris::text, 'https://' || :'prod', 'https://' || :'staging'), '.' || :'prod', '.' || :'staging')::jsonb
+ WHERE _redirect_uris::text NOT LIKE '%' || :'staging' || '%';
 UPDATE authentik_outposts_outpost
-   SET _config = replace(_config::text, 'https://auth.emha.app', 'https://auth.staging.emha.app')::jsonb;
+   SET _config = replace(_config::text, 'https://auth.' || :'prod', 'https://auth.' || :'staging')::jsonb;
 TRUNCATE authentik_core_session, authentik_providers_oauth2_accesstoken, authentik_providers_oauth2_refreshtoken,
          authentik_providers_oauth2_authorizationcode, authentik_events_event CASCADE;
 SQL

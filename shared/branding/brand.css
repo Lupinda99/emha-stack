@@ -1,0 +1,16 @@
+/* Branding-Overlay — wird in jeder Seite NACH /shared/tokens.css geladen.
+   Hier stehen nur Überschreibungen von Design-Variablen, keine Komponenten.
+   Leer = das mitgelieferte Design (emha) gilt unverändert.
+
+   Beispiel für einen Kunden mit grüner Akzentfarbe:
+
+   :root {
+     --accent: #2f855a;
+     --accent-solid: #2f855a;
+   }
+   :root[data-theme="dark"] {
+     --accent: #48bb78;
+     --accent-solid: #48bb78;
+   }
+
+   Welche Variablen es gibt, steht am Anfang von shared/tokens.css. */

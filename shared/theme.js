@@ -1,13 +1,14 @@
 // Gemeinsamer Hell/Dunkel-Schalter.
 //
 // Standard ist hell, umgeschaltet wird ausschließlich von Hand, und die Wahl
-// liegt in einem Cookie auf .emha.app — damit sie über jede Unterdomäne hinweg
-// gilt (Startseite, know, doku, auth). localStorage allein kann das nicht: es
-// ist pro Herkunft getrennt, und jede Unterdomäne ist eine eigene.
+// liegt in einem Cookie auf der Basisdomain (.emha.app bzw. beim Kunden dessen
+// Domain) — damit sie über jede Unterdomäne hinweg gilt (Startseite, know, doku,
+// auth). localStorage allein kann das nicht: es ist pro Herkunft getrennt, und
+// jede Unterdomäne ist eine eigene.
 //
 // WICHTIG — diese Datei gehört in den <head> und NICHT ans Ende des <body>:
 //
-//   <script src="https://auth.emha.app/shared/theme.js"></script>
+//   <script src="/shared/theme.js"></script>
 //
 // Vorher stand sie unten und hat das Thema erst beim DOMContentLoaded gesetzt.
 // Folge: wer dunkel eingestellt hat, bekam bei JEDEM Seitenaufruf für ein paar
@@ -35,10 +36,24 @@
     return match ? decodeURIComponent(match[1]) : null;
   }
 
+  // Die Basisdomain, auf der das Cookie gilt: aus der Umgebung (brand.js, falls davor geladen),
+  // sonst der eigene Hostname ohne sein erstes Label (know.kunde.de → kunde.de). Das Dashboard
+  // liegt auf dem Apex selbst und sagt das per <html data-apex>. Keine feste Domain mehr —
+  // dieselbe Datei läuft auf emha.app, staging.emha.app und bei Kunden auf deren Domain.
+  function cookieDomain() {
+    const env = window.stackBrand && window.stackBrand.domain;
+    if (env && String(env).trim()) return String(env).trim();
+    const host = location.hostname;
+    if (document.documentElement.hasAttribute("data-apex")) return host;
+    const labels = host.split(".");
+    return labels.length > 1 ? labels.slice(1).join(".") : "";
+  }
+
   function setCookie(name, value) {
-    // Der führende Punkt macht das Cookie von jeder *.emha.app-Unterdomäne les-
-    // und schreibbar, nicht nur von der, die es gesetzt hat.
-    const domain = location.hostname.endsWith("emha.app") ? "; domain=.emha.app" : "";
+    // Der führende Punkt macht das Cookie von jeder Unterdomäne les- und schreibbar, nicht nur
+    // von der, die es gesetzt hat. Ohne Punkt im Host (localhost) gibt es kein domain-Attribut.
+    const base = cookieDomain();
+    const domain = base.includes(".") ? `; domain=.${base}` : "";
     document.cookie = `${name}=${value}; path=/; max-age=31536000; samesite=lax${domain}`;
   }
 

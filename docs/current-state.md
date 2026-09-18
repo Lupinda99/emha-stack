@@ -1,3 +1,21 @@
+# Aktualisierung 2026-09-18 — Whitelabel (Domain, Branding, Demo-Daten)
+
+Der Stack kennt seine Domain und seinen Markennamen nur noch aus `.env` (`DOMAIN`, `ACME_EMAIL`,
+`BRAND_NAME`, `BRAND_WORDMARK`, `BRAND_TAGLINE`); Entwurf und Konventionen in
+`docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md`. Alles unten, was
+`emha.app` oder `auth.emha.app/shared/…` wörtlich nennt, ist seither so zu lesen:
+
+- Caddyfile arbeitet mit `{$DOMAIN}`; `/shared/*` liegt auf jedem Host relativ (Snippet
+  `shared_assets`), die CSP kennt keinen fremden Host mehr. emha-spezifische Blöcke (Staging-Kante)
+  liegen in `caddy/extra/`. `make-caddyfile.sh` schreibt keine Hostnamen mehr um.
+- Jede App-Seite lädt `/shared/brand.js` (vom shared-Container aus der Umgebung gerendert),
+  `/shared/theme.js`, `/shared/links.js`; Links/Markenname im Markup über `data-link`/`data-brand`.
+  Dashboard und authbrand setzen die Werte serverseitig per Caddy-`templates`.
+- Marken-Overlay in `shared/branding/` (favicon, logo, brand.css).
+- Authentik-Blueprints lesen `DOMAIN`/`BRAND_NAME` per `!Env`.
+- Demo-Daten: `scripts/demo/seed-all.sh` ruft `<app>/seed-demo.js` (idempotent, `--dry-run`) auf;
+  drei fiktive Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster & Partner).
+
 # Aktualisierung 2026-09-16 abends — nach dem Rundumschlag-Plan
 
 Diese Aktualisierung steht **vor** der ursprünglichen Bestandsaufnahme vom Morgen (unten,

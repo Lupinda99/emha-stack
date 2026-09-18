@@ -68,7 +68,17 @@ for app in doku know go profile status labels share speak lookup convert authbra
 done
 
 echo "== Caddyfile validieren =="
-docker run --rm -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
+# {$DOMAIN}/{$ACME_EMAIL} werden beim Parsen aus der Umgebung ersetzt (Whitelabel) — ohne die
+# Variablen stuende dort "know. {" und die Validierung schluege zu Recht fehl. .env ist oben schon
+# geladen; caddy/extra wird mit validiert, weil die Haupt-Caddyfile es importiert.
+docker run --rm -e DOMAIN="${DOMAIN:?DOMAIN fehlt in .env}" -e ACME_EMAIL="${ACME_EMAIL:-ci@example.invalid}" \
+  -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$PWD/caddy/extra:/etc/caddy/extra:ro" \
+  caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
+echo "== Caddyfile.staging erzeugen und validieren =="
+scripts/staging/make-caddyfile.sh >/dev/null
+docker run --rm -e DOMAIN=staging.example -e ACME_EMAIL=ci@example.invalid \
+  -v "$PWD/caddy/Caddyfile.staging:/etc/caddy/Caddyfile:ro" \
+  caddy:2 caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1
 
 echo "== Migrationen: keine angewendete Datei geändert (Kap. 150) =="
 # Derselbe Check wie runMigrations() in doku/server.js, nur vor dem Push statt beim Containerstart.

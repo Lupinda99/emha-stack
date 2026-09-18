@@ -1,17 +1,20 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-app="Anmeldung">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>emha.app</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
-<script src="https://auth.emha.app/shared/theme.js"></script>
-<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<title>Anmeldung</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/links.js"></script>
 <style>
-  /* auth.emha.app — die Anmeldung. Nur was es ausschließlich hier gibt.
+  /* auth.<domain> — die Anmeldung. Nur was es ausschließlich hier gibt.
      Karte, Felder, Beschriftungen, Schaltflächen, .spinner, .field-error und
      .callout kommen aus shared/tokens.css.
-     Siehe https://auth.emha.app/shared/design.html
+     Siehe /shared/design.html auf dem auth-Host
 
      Das ist die erste Seite, die jemand von emha.app sieht — sie ist deshalb
      absichtlich karg: eine Karte, mittig, nichts daneben. Wer sich anmeldet,
@@ -109,7 +112,7 @@
 </head>
 <body>
   <header class="app-header">
-    <a class="brand" href="https://emha.app">emha<span class="sep">.app</span></a>
+    <a class="brand" href="#" data-link="dashboard"><span data-brand="wordmark">emha</span><span class="sep" data-brand="wordmark-suffix">.app</span></a>
     <nav>
       <button class="icon-btn" id="theme-toggle" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
     </nav>

@@ -8,6 +8,15 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Whitelabel (docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md): Domain und
+# Marke kommen aus .env und gehen als Block in JEDEN Dienst (<<: *branding-env). DOMAIN ist Pflicht
+# — ohne sie wuerden Caddy-Hosts, Authentik-Provider und alle absoluten URLs ins Leere zeigen.
+x-branding-env: &branding-env
+  DOMAIN: ${DOMAIN:?DOMAIN fehlt in .env (Basisdomain, z. B. emha.app)}
+  BRAND_NAME: ${BRAND_NAME:-emha.app}
+  BRAND_WORDMARK: ${BRAND_WORDMARK:-emha}
+  BRAND_TAGLINE: ${BRAND_TAGLINE:-Interne Tools & Dienste}
+
 networks:
   web:
     external: true
@@ -50,6 +59,8 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL fehlt in .env (Kontakt fuer Let's Encrypt)}
       # Legacy shared secret — kept only for the pass/dashboard Caddyfile blocks, which reverse_proxy
       # to plain static-file Caddy containers with no internal-auth check of their own (nothing there
       # reads this header, so its value doesn't matter for them). Every real Node backend below now
@@ -74,6 +85,9 @@ services:
       - "443:443"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Installationsspezifische Zusatzbloecke (bei emha die Staging-Kante); die Haupt-Caddyfile
+      # importiert /etc/caddy/extra/*.Caddyfile, ein leeres Verzeichnis ist in Ordnung.
+      - ./caddy/extra:/etc/caddy/extra:ro
       - caddy_data:/data
       - caddy_config:/config
       - caddy_logs:/var/log/caddy
@@ -114,8 +128,10 @@ services:
       timeout: 10s
     command: server
     environment: &authentik-env
-      AUTHENTIK_HOST: https://auth.emha.app
-      AUTHENTIK_HOST_BROWSER: https://auth.emha.app
+      # DOMAIN/BRAND_* auch hier: die Blueprints unter authentik/blueprints lesen sie per !Env.
+      <<: *branding-env
+      AUTHENTIK_HOST: https://auth.${DOMAIN}
+      AUTHENTIK_HOST_BROWSER: https://auth.${DOMAIN}
       # 2026.8+ only honours X-Forwarded-* from these networks (web + internal)
       AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.18.0.0/16,172.19.0.0/16
       AUTHENTIK_POSTGRESQL__HOST: postgresql
@@ -174,6 +190,8 @@ services:
       interval: 30s
       retries: 3
       timeout: 5s
+    environment:
+      <<: *branding-env
     command: caddy run --config /etc/caddy/Caddyfile
     volumes:
       - ./dashboard/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -192,6 +210,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
     volumes:
       - pass_data:/data
@@ -208,6 +227,8 @@ services:
       interval: 30s
       retries: 3
       timeout: 5s
+    environment:
+      <<: *branding-env
     command: caddy run --config /etc/caddy/Caddyfile
     volumes:
       - ./authbrand/Caddyfile:/etc/caddy/Caddyfile:ro
@@ -225,8 +246,13 @@ services:
       interval: 30s
       retries: 3
       timeout: 5s
+    environment:
+      <<: *branding-env
     command: caddy run --config /etc/caddy/Caddyfile
     volumes:
+      # Enthaelt auch das Marken-Overlay shared/branding/ (Favicon, Logo, brand.css) → auf jedem
+      # Host unter /shared/branding/*. Bewusst kein eigener Mount: ein Bind-Mount in einen
+      # schreibgeschuetzten Bind-Mount hinein scheitert am fehlenden Mountpoint.
       - ./shared/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./shared:/srv:ro
     networks:
@@ -243,6 +269,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
       PGHOST: postgresql
       PGUSER: know
@@ -268,6 +295,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
       PGHOST: postgresql
       PGUSER: doku
@@ -275,7 +303,7 @@ services:
       PGDATABASE: doku
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
-      PUBLIC_BASE_URL: https://doku.emha.app
+      PUBLIC_BASE_URL: https://doku.${DOMAIN}
     volumes:
       - doku_uploads:/app/uploads
       # Die gebauten Collector-Dateien, nur lesbar. Als Bind-Mount statt im Image, damit ein neuer
@@ -299,6 +327,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${CONVERT_INTERNAL_SECRET}
     networks:
       - web
@@ -314,6 +343,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${LOOKUP_INTERNAL_SECRET}
     volumes:
       - lookup_data:/data
@@ -332,6 +362,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${SPEAK_INTERNAL_SECRET}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}
@@ -352,7 +383,9 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
+      PUBLIC_BASE_URL: https://share.${DOMAIN}
     volumes:
       - share_files:/data/shares
     networks:
@@ -369,9 +402,10 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
       DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
-      BASE_URL: https://go.emha.app
+      BASE_URL: https://go.${DOMAIN}
       UPLOAD_ROOT: /data/uploads
       PGHOST: postgresql
       PGUSER: go
@@ -396,6 +430,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${PROFILE_INTERNAL_SECRET}
       PGHOST: postgresql
       PGUSER: profile
@@ -418,7 +453,9 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
+      PUBLIC_BASE_URL: https://status.${DOMAIN}
       # Nur zum Lesen von doku:3000/metrics (Warteschlangentiefe fuer die Statusseite).
       DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
       # Optional: E-Mail-Alarmkanal. Fehlt eine dieser Variablen in .env, bleibt der Kanaltyp in
@@ -451,6 +488,7 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
     volumes:
       - labels_data:/data
@@ -473,8 +511,10 @@ services:
       retries: 3
       timeout: 5s
     environment:
-      SITE_DOMAIN_SUFFIX: .sites.emha.app
-      STAGING_DELEGATE_SUFFIX: .sites.staging.emha.app
+      <<: *branding-env
+      SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
+      # emha-spezifisch (Staging-Delegation); bei einem Kunden ohne Staging-Stack wirkungslos.
+      STAGING_DELEGATE_SUFFIX: .sites.staging.${DOMAIN}
       STAGING_DATA_DIR: /data/sites-staging-readonly
     volumes:
       - /opt/client-sites:/data/sites:ro
@@ -497,8 +537,9 @@ services:
       retries: 3
       timeout: 5s
     environment:
+      <<: *branding-env
       INTERNAL_SECRET: ${SITES_ADMIN_INTERNAL_SECRET}
-      SITE_DOMAIN_SUFFIX: .sites.emha.app
+      SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
     volumes:
       - /opt/client-sites:/data/sites:rw
     networks:

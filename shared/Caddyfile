@@ -1,5 +1,13 @@
 :80 {
 	root * /srv
+	# brand.js ist die einzige Datei mit Template-Syntax: sie trägt DOMAIN/BRAND_* aus der
+	# Umgebung in die Seiten (siehe links.js). Alles andere wird unangetastet ausgeliefert.
+	# `mime` ist noetig: ohne die Angabe fasst templates nur text/html und text/plain an, eine
+	# .js-Datei (text/javascript) liefe unverarbeitet mit den {{ }} durch.
+	@brand path /brand.js
+	templates @brand {
+		mime text/javascript application/javascript
+	}
 	file_server
 	header Cache-Control "public, max-age=300"
 }

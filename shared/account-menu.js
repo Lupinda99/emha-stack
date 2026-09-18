@@ -8,14 +8,16 @@
 //         <div class="account-email" id="account-email"></div>
 //       </div>
 //       <hr>
-//       <a class="account-item" href="https://auth.emha.app/if/flow/default-password-change/">Passwort ändern</a>
-//       <a class="account-item hidden" id="admin-link" href="https://auth.emha.app/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
-//       <a class="account-item" href="https://auth.emha.app/logout">Abmelden</a>
+//       <a class="account-item" href="#" data-link="profile">Profil bearbeiten</a>
+//       <a class="account-item" href="#" data-link="password">Passwort ändern</a>
+//       <a class="account-item hidden" id="admin-link" href="#" data-link="admin" target="_blank" rel="noopener">Admin-Panel</a>
+//       <a class="account-item" href="#" data-link="logout">Abmelden</a>
 //     </div>
 //   </div>
 //
-// User info source: window.__USER__ if already set on the page (e.g. injected server-side via
-// Caddy templates), otherwise falls back to fetching /api/me from the current origin's backend.
+// The hrefs are resolved at runtime by shared/links.js from the stack's base domain (data-link),
+// so no hostname lives in any app's markup. User info source: the hidden #user-data element
+// (injected server-side via Caddy templates), otherwise /api/me from the current origin's backend.
 (function () {
   function init() {
     const accountBtn = document.getElementById("account-btn");

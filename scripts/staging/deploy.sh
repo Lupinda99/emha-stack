@@ -13,4 +13,4 @@ scripts/staging/make-caddyfile.sh
 docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --build --remove-orphans
 sleep 10
 docker compose -f docker-compose.yml -f docker-compose.staging.yml ps --format '{{.Name}} {{.Status}}' | grep -v healthy || true
-echo "Staging läuft: https://doku.staging.emha.app"
+echo "Staging läuft: https://${DOMAIN:-staging.emha.app}"

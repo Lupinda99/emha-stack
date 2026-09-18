@@ -6,7 +6,7 @@
 // this only adds the shared keyboard/focus behavior on top, so it can be re-run after every
 // re-render without needing to know anything about what a given tab actually does.
 //
-// Usage: <script src="https://auth.emha.app/shared/tablist.js"></script>, then after rendering a
+// Usage: <script src="/shared/tablist.js"></script>, then after rendering a
 // `[role="tablist"]` element with its `[role="tab"]` children already carrying the right
 // aria-selected state and a STABLE, deterministic `id` (e.g. `tab-${mode}`, same id scheme every
 // render):
