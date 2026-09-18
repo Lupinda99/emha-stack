@@ -4,6 +4,8 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 
 | Thema | Datei | Kurz |
 |---|---|---|
+| Kundeninstallation | [installation.md](installation.md) | `install.sh`/`update.sh`, Anforderungen, DNS, Dienste, Benutzer & Gruppen, Fremddienste |
+| Produkt vs. emha-intern | [produkt-vs-emha.md](produkt-vs-emha.md) | was ins Produkt gehört, was nur emha's eigene Infrastruktur ist |
 | Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
 | Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
 | Sicherheitsaudit | [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md) | alle Befunde, Behebungen und was offen blieb |

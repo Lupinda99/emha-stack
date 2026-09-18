@@ -25,6 +25,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: dashboard-app
@@ -51,6 +58,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://know.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://know.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: know-app
@@ -77,6 +91,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://doku.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://doku.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: doku-app
@@ -103,6 +124,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://convert.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://convert.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: convert-app
@@ -129,6 +157,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://lookup.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://lookup.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: lookup-app
@@ -155,6 +190,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://speak.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://speak.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: speak-app
@@ -181,6 +223,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://pass.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://pass.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: pass-app
@@ -207,6 +256,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://share.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://share.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: share-app
@@ -233,6 +289,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://go.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://go.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: go-app
@@ -259,6 +322,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://status.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://status.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: status-app
@@ -285,6 +355,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://labels.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://labels.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: labels-app
@@ -311,6 +388,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://profile.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://profile.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: profile-app
@@ -337,6 +421,13 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
         - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://sites.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://sites.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
 
   - model: authentik_core.application
     id: sites-app

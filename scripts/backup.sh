@@ -19,7 +19,9 @@ set -euo pipefail
 # verlaesslicher als ein chmod je Datei.
 umask 077
 
-STACK_DIR=/opt/stack
+# Relativ zum Skript, nicht fest /opt/stack: eine Kundeninstallation kann in einem anderen
+# Verzeichnis liegen (install.sh traegt diesen Pfad so in die crontab ein).
+STACK_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BACKUP_ROOT=/opt/backups
 RETENTION_DAYS=14
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
@@ -86,14 +88,18 @@ done
 # large. Leaving bin/obj in made this archive 136 MB instead of 35 MB. agent/dist IS kept on
 # purpose (29 MB): it holds the signed installer customers download, so a restored server can
 # hand out the agent immediately instead of first rebuilding it.
+# Pfade relativ zu STACK_DIR (Kundeninstallation kann anderswo als /opt/stack liegen); im Archiv
+# steht das Verzeichnis unter seinem Basisnamen, backup-restore-test.sh liest ihn genauso.
+STACK_PARENT="$(dirname "$STACK_DIR")"
+STACK_BASE="$(basename "$STACK_DIR")"
 tar czf "$DEST/stack-config.tar.gz" \
   --exclude='doku.bak-*' \
   --exclude='*.bak-*' \
   --exclude='node_modules' \
-  --exclude='opt/stack/agent/*/bin' \
-  --exclude='opt/stack/agent/*/obj' \
-  --exclude='opt/stack/backups' \
-  -C / opt/stack
+  --exclude="$STACK_BASE/agent/*/bin" \
+  --exclude="$STACK_BASE/agent/*/obj" \
+  --exclude="$STACK_BASE/backups" \
+  -C "$STACK_PARENT" "$STACK_BASE"
 chmod 600 "$DEST/stack-config.tar.gz"
 
 find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*-[0-9]*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} +

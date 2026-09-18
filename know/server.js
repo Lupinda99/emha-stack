@@ -16,6 +16,7 @@ const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
+const anthropicGuard = require("./lib/anthropicGuard");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -227,6 +228,7 @@ app.get("/api/tags", async (req, res) => {
 // AI-structure a freeform problem/solution description, plus duplicate check.
 // Gleiche Begrenzung wie der Assistent: derselbe kostenpflichtige Modellaufruf, dieselbe Gefahr.
 app.post("/api/structure", rateLimit.perUser(15, "structure", currentUser), async (req, res) => {
+  if (!anthropicGuard.requireConfigured(req, res)) return;
   const { text, template } = req.body;
   const tpl = getTemplate(template);
   if (!text || typeof text !== "string") return res.status(400).json({ error: "text fehlt" });
@@ -306,6 +308,7 @@ const LINKED_CONTEXT_LIMIT = 10;
 // angemeldeter Nutzer (oder ein Skript in einer Schleife) das Modellbudget beliebig schnell
 // verbrauchen. 15/min liegt weit über jedem echten Chatverlauf.
 app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
+  if (!anthropicGuard.requireConfigured(req, res)) return;
   const { question, customer } = req.body;
   let { history } = req.body;
   if (!question || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
@@ -1566,6 +1569,7 @@ app.post("/api/import", rateLimit.perUser(10, "import", currentUser), importUplo
       return res.status(400).json({ error: "Konnte keinen Text aus der Datei extrahieren." });
     }
     const text = cleanExtractedText(rawText);
+    if (!anthropicGuard.requireConfigured(req, res)) return;
     const candidates = await bulkStructureEntries(text);
     if (candidates.length === 0) {
       return res.status(400).json({ error: "Die KI konnte keine einzelnen Einträge im Dokument erkennen." });

@@ -24,6 +24,14 @@ image_bereit() {
   fi
 }
 
+echo "== Installer: Syntax und Funktionstests =="
+# Zuerst, weil es Sekunden dauert und kein Docker braucht: ein Tippfehler in install.sh soll nicht
+# erst nach zehn Minuten Image-Bau auffallen. bash -n nimmt nur eine Datei je Aufruf.
+for skript in install.sh update.sh scripts/install/lib.sh scripts/promote.sh; do
+  bash -n "$skript"
+done
+scripts/install/test.sh
+
 echo "== doku: node --test =="
 docker run --rm -v "$PWD/doku:/app:ro" -w /app node:20-alpine node --test
 

@@ -22,6 +22,7 @@ const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
+const anthropicGuard = require("./lib/anthropic-guard");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 
@@ -5388,6 +5389,7 @@ setInterval(() => {
 }, ASSISTANT_RATE_WINDOW_MS).unref();
 
 app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
+  if (!anthropicGuard.requireConfigured(req, res)) return;
   const message = (req.body.message || "").trim();
   if (!message) return res.status(400).json({ error: "Nachricht fehlt" });
   if (assistantRateLimited(req)) {

@@ -1,0 +1,79 @@
+version: 1
+metadata:
+  name: auth-hardening
+# Haertung des Anmelde-Flows fuer den Installer (Kapitel 3 der Installer-Spec). Modell- und
+# Feldnamen sowie die uebernommenen Werte wurden am 2026-09-18 per SELECT gegen die
+# Produktions-Authentik-DB verifiziert (authentik 2026.5.7), nicht geraten:
+#
+#   authentik_policies_reputation_reputationpolicy JOIN authentik_policies_policy:
+#     name=emha-brute-force-block, check_ip=true, check_username=true, threshold=-5
+#   authentik_policies_policybinding auf diese Policy (target loest ueber
+#     authentik_flows_flow.policybindingmodel_ptr_id auf default-authentication-flow auf,
+#     NICHT ueber flow_uuid — beide UUIDs sind unterschiedlich):
+#     negate=true, order=0, enabled=true, failure_result=false
+#   Tabelle fuer die MFA-Validierungsstufe ist von Postgres auf 63 Zeichen gekuerzt
+#     (SELECT table_name FROM information_schema.tables WHERE table_name LIKE
+#     'authentik_stages_authenticator_validate%' liefert drei Treffer; die mit den Spalten
+#     not_configured_action/device_classes ist authentik_stages_authenticator_validate_authenticatorvalida499c).
+#     Stage "default-authentication-mfa-validation": not_configured_action=configure,
+#     device_classes={static,totp,webauthn,duo,sms,email}; die m2m-Tabelle fuer
+#     configuration_stages (…3e25) verweist auf die Stage "default-authenticator-totp-setup".
+#   authentik_flows_flow: default-authentication-flow und default-source-authentication haben
+#     title="Anmeldung bei EMHA", initial-setup hat title="EMHA - Ersteinrichtung" — diese drei
+#     Eintraege ersetzen nur `attrs: title`, damit sonst nichts am Flow angefasst wird.
+#
+# Name der Reputation-Policy bewusst wie in der Produktions-DB (identifiers.name), damit die
+# Anwendung auf emha die vorhandene Policy trifft (Update) statt eine zweite anzulegen. Der
+# Blueprint-interne Key "brute-force-block" ist nur die !KeyOf-Kurzform fuer die Bindung unten.
+entries:
+  - model: authentik_policies_reputation.reputationpolicy
+    id: brute-force-block
+    identifiers:
+      name: emha-brute-force-block
+    attrs:
+      check_ip: true
+      check_username: true
+      threshold: -5
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+      policy: !KeyOf brute-force-block
+    attrs:
+      order: 0
+      negate: true
+      enabled: true
+      failure_result: false
+
+  - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+    identifiers:
+      name: default-authentication-mfa-validation
+    attrs:
+      not_configured_action: configure
+      device_classes:
+        - static
+        - totp
+        - webauthn
+        - duo
+        - sms
+        - email
+      configuration_stages:
+        - !Find [authentik_stages_authenticator_totp.authenticatortotpstage, [name, default-authenticator-totp-setup]]
+
+  - model: authentik_flows.flow
+    identifiers:
+      slug: default-authentication-flow
+    attrs:
+      title: !Format ["Anmeldung bei %s", !Env [BRAND_NAME, "emha.app"]]
+
+  - model: authentik_flows.flow
+    identifiers:
+      slug: default-source-authentication
+    attrs:
+      title: !Format ["Anmeldung bei %s", !Env [BRAND_NAME, "emha.app"]]
+
+  - model: authentik_flows.flow
+    identifiers:
+      slug: initial-setup
+    attrs:
+      title: !Format ["%s - Ersteinrichtung", !Env [BRAND_NAME, "emha.app"]]

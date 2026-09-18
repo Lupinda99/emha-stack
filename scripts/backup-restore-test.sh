@@ -102,7 +102,7 @@ else
   echo "   FEHLER  globals.sql.gz fehlt — ohne die Rollen lässt sich kein Dump einspielen"
   FEHLER=1
 fi
-if tar tzf "$LATEST/stack-config.tar.gz" opt/stack/.env >/dev/null 2>&1; then
+if tar tzf "$LATEST/stack-config.tar.gz" "$(basename "$PWD")/.env" >/dev/null 2>&1; then
   echo "   ok      stack-config.tar.gz enthält .env (ohne DOKU_ENCRYPTION_KEY wäre jedes"
   echo "           verschlüsselte Kundenpasswort dauerhaft unlesbar)"
 else
