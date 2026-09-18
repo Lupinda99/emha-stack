@@ -35,12 +35,20 @@ entries:
       check_username: true
       threshold: -5
 
+  # Zwei Fallen, beide auf Staging gegen authentik 2026.5.7 gesehen:
+  #  * !KeyOf auf den Eintrag oben scheiterte beim Validieren mit "failed to find entry … and a
+  #    model instance", obwohl dieselbe Form in access-control.yaml funktioniert — darum !Find.
+  #  * Ein Flow in den identifiers findet die vorhandene Bindung NICHT (Flow hat eine eigene
+  #    flow_uuid als Primärschlüssel, die Bindung zeigt auf policybindingmodel_ptr_id), der
+  #    Importer wollte dann eine zweite Bindung anlegen ("policy, target, order must make a unique
+  #    set"). Application in access-control.yaml hat dieses Problem nicht (pk = pbm_uuid).
+  #    Deshalb identifiziert policy+order die Bindung, der Flow steht nur in den attrs.
   - model: authentik_policies.policybinding
     identifiers:
-      target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
-      policy: !KeyOf brute-force-block
-    attrs:
+      policy: !Find [authentik_policies_reputation.reputationpolicy, [name, emha-brute-force-block]]
       order: 0
+    attrs:
+      target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
       negate: true
       enabled: true
       failure_result: false
