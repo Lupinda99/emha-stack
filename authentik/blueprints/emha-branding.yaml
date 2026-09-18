@@ -6,11 +6,13 @@ entries:
     identifiers:
       default: true
     attrs:
-      # Produktname aus der Umgebung (BRAND_NAME in .env, siehe docker-compose.yml x-branding-env);
-      # Logo/Favicon bleiben das mitgelieferte Icon, bis ein Kunde sie hier austauscht.
+      # Produktname aus der Umgebung (BRAND_NAME in .env, siehe docker-compose.yml x-branding-env).
+      # Logo und Favicon stehen bewusst NICHT mehr hier: seit authentik 2026.5 akzeptiert der
+      # Brand-Serializer nur noch Dateinamen/Pfade, keine data:-URIs — mit den alten Base64-Werten
+      # schlug der ganze Blueprint fehl (Status "error", auch branding_title kam nicht an).
+      # Die in der Datenbank vorhandenen Werte bleiben unberührt; ein Kunde tauscht sie im
+      # Admin-Interface (Brands) oder über shared/branding/ aus.
       branding_title: !Env [BRAND_NAME, "emha.app"]
-      branding_logo: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMzYjgyZjYiLz4KICA8dGV4dCB4PSIzMiIgeT0iNDMiIGZvbnQtZmFtaWx5PSItYXBwbGUtc3lzdGVtLEJsaW5rTWFjU3lzdGVtRm9udCxTZWdvZSBVSSxSb2JvdG8sc2Fucy1zZXJpZiIgZm9udC1zaXplPSIzMCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+ZTwvdGV4dD4KPC9zdmc+Cg=="
-      branding_favicon: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMzYjgyZjYiLz4KICA8dGV4dCB4PSIzMiIgeT0iNDMiIGZvbnQtZmFtaWx5PSItYXBwbGUtc3lzdGVtLEJsaW5rTWFjU3lzdGVtRm9udCxTZWdvZSBVSSxSb2JvdG8sc2Fucy1zZXJpZiIgZm9udC1zaXplPSIzMCIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiIgdGV4dC1hbmNob3I9Im1pZGRsZSI+ZTwvdGV4dD4KPC9zdmc+Cg=="
       branding_custom_css: |
         :root { --ak-accent: #3b82f6; }
         .pf-c-brand { max-height: 42px; }
