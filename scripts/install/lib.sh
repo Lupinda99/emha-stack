@@ -524,16 +524,21 @@ blueprint_fehlerprotokoll() {
 # deterministisch (wir warten auf "successful", statt zu hoffen). Ein Aufruf kann Minuten dauern,
 # deshalb timeout; danach zählt ohnehin nur der Status in der Datenbank.
 blueprints_anwenden() {
-  local verzeichnis="$1" datei status fehler=0
+  local verzeichnis="$1" datei status cli_ok fehler=0
   while IFS= read -r datei; do
     [ -n "$datei" ] || continue
+    cli_ok=1
     if ! timeout "${BLUEPRINT_TIMEOUT:-600}" docker compose exec -T authentik-worker \
          ak apply_blueprint "/blueprints/custom/$datei" >/dev/null 2>&1; then
-      warnung "$datei: 'ak apply_blueprint' brach ab oder lief in die Zeitüberschreitung"
+      cli_ok=0
+      warnung "$datei: 'ak apply_blueprint' meldete einen Fehler oder lief in die Zeitüberschreitung"
     fi
+    # Der Status in der Datenbank wird nur vom Worker-Task gesetzt, nicht vom CLI-Aufruf. Eine
+    # frisch entdeckte Datei steht deshalb nach erfolgreichem CLI-Lauf noch auf "unknown" (live
+    # gesehen 2026-09-18 auf emha.app). Erfolg = CLI ohne Fehler UND kein "error" in der DB.
     status="$(blueprint_status "$datei")"
-    if [ "$status" = "successful" ]; then
-      hinweis "$datei: successful"
+    if [ "$cli_ok" = "1" ] && [ "$status" != "error" ]; then
+      hinweis "$datei: angewendet (Status '${status:-noch nicht entdeckt}')"
     else
       warnung "$datei: Status '${status:-nicht in der Datenbank}'"
       fehler=1
