@@ -194,7 +194,7 @@ const MUSTERBAU = {
     { name: "Ablauf prüfen", general_devices: [], licenses: ["ESET PROTECT Entry (Virenschutz)", "Veeam Backup Essentials"] },
     { name: "Bauhof", general_devices: ["ROUTER-BAUHOF", "SW-BAUHOF-01", "AP-BAUHOF-01", "DRU-BAUHOF-01", "PC-BAUHOF-01", "NB-POLIER"], licenses: [] },
   ],
-  notes: [
+  runbooks: [
     {
       titel: "Runbook: Neuer Mitarbeiter einrichten",
       inhalt:
@@ -313,7 +313,7 @@ const PRAXIS = {
     { name: "Ablauf prüfen", general_devices: [], licenses: ["G DATA Antivirus Business"] },
     { name: "Behandlung", general_devices: ["PC-BEHANDLUNG-1", "PC-BEHANDLUNG-2", "PC-ROENTGEN"], licenses: [] },
   ],
-  notes: [
+  runbooks: [
     {
       titel: "Runbook: Praxis-Backup prüfen",
       inhalt: "Wöchentlich am Freitagnachmittag, vor dem Plattentausch.",
@@ -470,7 +470,7 @@ const KANZLEI = {
     { name: "Homeoffice", general_devices: ["SRV-TS01", "NB-MUSTER", "NB-EMPFANG"], licenses: ["RDS-Zugriffslizenzen (Terminalserver)"] },
     { name: "Ablauf prüfen", general_devices: [], licenses: ["Kanzleisoftware SmartCard-Verlängerung"] },
   ],
-  notes: [
+  runbooks: [
     {
       titel: "Runbook: Homeoffice-Zugang einrichten",
       inhalt: "SSL-VPN auf der Sophos plus Terminalserver-Sitzung. Dauer etwa 20 Minuten.",
@@ -523,8 +523,8 @@ function countCustomer(c) {
     licenses: c.licenses.length,
     tags: c.tags.length,
     tag_assignments: c.tags.reduce((n, t) => n + t.general_devices.length + t.licenses.length, 0),
-    notes: c.notes.length,
-    note_steps: c.notes.reduce((n, t) => n + t.steps.length, 0),
+    notes: c.runbooks.length,
+    note_steps: c.runbooks.reduce((n, t) => n + t.steps.length, 0),
   };
 }
 
@@ -772,7 +772,7 @@ async function insertCustomer(client, c) {
     }
   }
 
-  for (const n of c.notes) {
+  for (const n of c.runbooks) {
     const res = await client.query(
       `INSERT INTO notes (customer_id, titel, inhalt, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
       [customerId, n.titel, n.inhalt, ACTOR]
