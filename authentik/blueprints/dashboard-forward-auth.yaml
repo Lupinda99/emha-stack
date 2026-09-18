@@ -164,6 +164,12 @@ entries:
       slug: share
       provider: !KeyOf share-provider
 
+  # ACHTUNG: `providers` ist eine VOLLSTAENDIGE Liste, kein Zusatz. Jede Anwendung des Blueprints
+  # setzt die Outpost-Zuordnung exakt auf diese Eintraege — Provider, die spaeter von Hand
+  # angelegt wurden (go, status, labels, profile, sites) fielen am 2026-09-18 bei einer
+  # Neuanwendung heraus, und die vier Apps antworteten nur noch mit Fehlern. Darum stehen hier
+  # ALLE Proxy-Provider des Stacks; die fuenf ohne eigenen Blueprint-Eintrag ueber !Find.
+  # Neue App => hier eintragen, sonst wirft der naechste Blueprint-Lauf sie wieder raus.
   - model: authentik_outposts.outpost
     identifiers:
       name: authentik Embedded Outpost
@@ -177,6 +183,11 @@ entries:
         - !KeyOf speak-provider
         - !KeyOf pass-provider
         - !KeyOf share-provider
+        - !Find [authentik_providers_proxy.proxyprovider, [name, go-provider]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, status-provider]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, labels-provider]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, profile-provider]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, sites-provider]]
       config:
         authentik_host: !Format ["https://auth.%s", !Env DOMAIN]
         authentik_host_insecure: false
