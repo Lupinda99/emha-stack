@@ -1,8 +1,13 @@
 version: 1
 metadata:
   name: dashboard-forward-auth
+# Alle 13 Proxy-Provider und Anwendungen des Stacks (forward_auth ueber den Embedded Outpost).
 # Hostnamen kommen aus der Umgebung des authentik-Containers (DOMAIN aus .env, siehe
 # docker-compose.yml x-branding-env): dieselbe Datei gilt fuer emha.app, Staging und Kunden.
+#
+# property_mappings stehen absichtlich bei jedem Provider: ohne sie legt authentik einen neuen
+# Provider mit LEERER Zuordnung an und der Login scheitert mit einem generischen invalid_request
+# (Bauregel 6). grant_types muss nicht gesetzt werden, der Serializer berechnet sie beim Speichern.
 entries:
   - model: authentik_providers_proxy.proxyprovider
     id: dashboard-provider
@@ -14,6 +19,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: dashboard-app
@@ -34,6 +45,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://know.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: know-app
@@ -54,6 +71,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://doku.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: doku-app
@@ -74,6 +97,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://convert.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: convert-app
@@ -94,6 +123,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://lookup.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: lookup-app
@@ -114,6 +149,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://speak.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: speak-app
@@ -134,6 +175,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://pass.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: pass-app
@@ -154,6 +201,12 @@ entries:
       mode: forward_single
       external_host: !Format ["https://share.%s", !Env DOMAIN]
       cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
 
   - model: authentik_core.application
     id: share-app
@@ -164,12 +217,141 @@ entries:
       slug: share
       provider: !KeyOf share-provider
 
+  - model: authentik_providers_proxy.proxyprovider
+    id: go-provider
+    identifiers:
+      name: go-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://go.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+
+  - model: authentik_core.application
+    id: go-app
+    identifiers:
+      slug: go
+    attrs:
+      name: go
+      slug: go
+      provider: !KeyOf go-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: status-provider
+    identifiers:
+      name: status-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://status.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+
+  - model: authentik_core.application
+    id: status-app
+    identifiers:
+      slug: status
+    attrs:
+      name: Status
+      slug: status
+      provider: !KeyOf status-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: labels-provider
+    identifiers:
+      name: labels-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://labels.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+
+  - model: authentik_core.application
+    id: labels-app
+    identifiers:
+      slug: labels
+    attrs:
+      name: Labels
+      slug: labels
+      provider: !KeyOf labels-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: profile-provider
+    identifiers:
+      name: profile-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://profile.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+
+  - model: authentik_core.application
+    id: profile-app
+    identifiers:
+      slug: profile
+    attrs:
+      name: Profil
+      slug: profile
+      provider: !KeyOf profile-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: sites-provider
+    identifiers:
+      name: sites-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://sites.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+
+  - model: authentik_core.application
+    id: sites-app
+    identifiers:
+      slug: sites
+    attrs:
+      name: Sites
+      slug: sites
+      provider: !KeyOf sites-provider
+
   # ACHTUNG: `providers` ist eine VOLLSTAENDIGE Liste, kein Zusatz. Jede Anwendung des Blueprints
-  # setzt die Outpost-Zuordnung exakt auf diese Eintraege — Provider, die spaeter von Hand
-  # angelegt wurden (go, status, labels, profile, sites) fielen am 2026-09-18 bei einer
-  # Neuanwendung heraus, und die vier Apps antworteten nur noch mit Fehlern. Darum stehen hier
-  # ALLE Proxy-Provider des Stacks; die fuenf ohne eigenen Blueprint-Eintrag ueber !Find.
-  # Neue App => hier eintragen, sonst wirft der naechste Blueprint-Lauf sie wieder raus.
+  # setzt die Outpost-Zuordnung exakt auf diese Eintraege — Provider, die nur von Hand angelegt
+  # waren (go, status, labels, profile, sites), fielen am 2026-09-18 bei einer Neuanwendung heraus,
+  # und die Apps antworteten nur noch mit Fehlern. Neue App => Provider, Anwendung UND dieser
+  # Eintrag hier, sonst wirft der naechste Blueprint-Lauf sie wieder raus.
   - model: authentik_outposts.outpost
     identifiers:
       name: authentik Embedded Outpost
@@ -183,11 +365,11 @@ entries:
         - !KeyOf speak-provider
         - !KeyOf pass-provider
         - !KeyOf share-provider
-        - !Find [authentik_providers_proxy.proxyprovider, [name, go-provider]]
-        - !Find [authentik_providers_proxy.proxyprovider, [name, status-provider]]
-        - !Find [authentik_providers_proxy.proxyprovider, [name, labels-provider]]
-        - !Find [authentik_providers_proxy.proxyprovider, [name, profile-provider]]
-        - !Find [authentik_providers_proxy.proxyprovider, [name, sites-provider]]
+        - !KeyOf go-provider
+        - !KeyOf status-provider
+        - !KeyOf labels-provider
+        - !KeyOf profile-provider
+        - !KeyOf sites-provider
       config:
         authentik_host: !Format ["https://auth.%s", !Env DOMAIN]
         authentik_host_insecure: false
