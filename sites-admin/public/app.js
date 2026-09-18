@@ -242,6 +242,18 @@
     });
   }
 
+  // Adress-Suffix ("sites.kunde.de") kommt zur Laufzeit vom Server statt fest im Markup zu
+  // stehen -- dieselbe Domain, die auch tatsaechlich fuer neu angelegte Kunden verwendet wird.
+  (async function loadSiteSuffix() {
+    const suffixEl = document.getElementById("f-slug-suffix");
+    try {
+      const me = await api("/api/me");
+      if (me && me.siteSuffix) suffixEl.textContent = `(${me.siteSuffix})`;
+    } catch (err) {
+      /* Label bleibt leer, Anlegen funktioniert trotzdem */
+    }
+  })();
+
   const form = document.getElementById("create-form");
   const labelInput = document.getElementById("f-label");
   const slugInput = document.getElementById("f-slug");

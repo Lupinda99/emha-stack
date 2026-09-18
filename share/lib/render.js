@@ -3,6 +3,13 @@
 // (download a file, or upload one small file via a plain form) — progressive enhancement scripts
 // (public/download.js, public/upload-request.js) only add chunked resume, live progress, and
 // inline preview on top.
+// Whitelabel: no domain/brand name is hardcoded here. Every render.js function accepts an
+// optional `brandName` (falls back to BRAND_NAME, then DOMAIN, then "localhost") so a caller —
+// server.js in production, or a test with a throwaway value — can pin exactly what shows up in
+// the page title, footer and upload-request copy without an env var round-trip.
+const DOMAIN = process.env.DOMAIN || "localhost";
+const DEFAULT_BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -34,15 +41,16 @@ const ICONS = {
   check: `<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
 };
 
-function pageShell({ title, body, scripts, wide }) {
+function pageShell({ title, body, scripts, wide, brandName = DEFAULT_BRAND_NAME }) {
   return `<!doctype html>
 <html lang="de">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>${escapeHtml(title)}</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
-<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
 <style>
   body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); width: 100%; max-width: ${wide ? "480px" : "380px"}; }
@@ -84,16 +92,17 @@ function pageShell({ title, body, scripts, wide }) {
 <body>
   <div class="card">
     ${body}
-    <footer>emha.app</footer>
+    <footer>${escapeHtml(brandName)}</footer>
   </div>
   ${(scripts || []).map((s) => `<script src="${s}"></script>`).join("\n  ")}
 </body>
 </html>`;
 }
 
-function invalidPage({ reason }) {
+function invalidPage({ reason, brandName = DEFAULT_BRAND_NAME }) {
   return pageShell({
-    title: "emha.app — nicht verfügbar",
+    title: `${brandName} — nicht verfügbar`,
+    brandName,
     body: `
       <div class="center">
         <div class="icon-big">${ICONS.lock}</div>
@@ -103,9 +112,10 @@ function invalidPage({ reason }) {
   });
 }
 
-function passwordPage({ entry, action, wrongPassword }) {
+function passwordPage({ entry, action, wrongPassword, brandName = DEFAULT_BRAND_NAME }) {
   return pageShell({
-    title: "emha.app — Passwort erforderlich",
+    title: `${brandName} — Passwort erforderlich`,
+    brandName,
     body: `
       <div class="center">
         ${entry.brandingLogoUrl ? `<img class="logo-img" src="${escapeHtml(entry.brandingLogoUrl)}" alt="">` : `<div class="icon-big">${ICONS.lock}</div>`}
@@ -120,7 +130,7 @@ function passwordPage({ entry, action, wrongPassword }) {
   });
 }
 
-function downloadPage({ entry, files }) {
+function downloadPage({ entry, files, brandName = DEFAULT_BRAND_NAME }) {
   const multi = files.length > 1;
   const fileRows = files
     .map(
@@ -137,7 +147,8 @@ function downloadPage({ entry, files }) {
     .join("");
   const totalSize = files.reduce((s, f) => s + f.size, 0);
   return pageShell({
-    title: `emha.app — ${entry.title}`,
+    title: `${brandName} — ${entry.title}`,
+    brandName,
     wide: multi,
     body: `
       <div class="center">
@@ -156,10 +167,11 @@ function downloadPage({ entry, files }) {
   });
 }
 
-function requestPage({ entry, error, senderName, message, done }) {
+function requestPage({ entry, error, senderName, message, done, brandName = DEFAULT_BRAND_NAME }) {
   if (done) {
     return pageShell({
-      title: "emha.app — Danke",
+      title: `${brandName} — Danke`,
+      brandName,
       body: `
         <div class="center">
           <div class="icon-big">${ICONS.check}</div>
@@ -169,13 +181,14 @@ function requestPage({ entry, error, senderName, message, done }) {
     });
   }
   return pageShell({
-    title: `emha.app — ${entry.title}`,
+    title: `${brandName} — ${entry.title}`,
+    brandName,
     scripts: ["/chunked-upload.js", "/upload-request.js"],
     body: `
       <div class="center">
         ${entry.brandingLogoUrl ? `<img class="logo-img" src="${escapeHtml(entry.brandingLogoUrl)}" alt="">` : `<div class="icon-big">${ICONS.upload}</div>`}
         <h1>${escapeHtml(entry.title)}</h1>
-        <p class="sub">Datei-Anfrage von emha.app</p>
+        <p class="sub">Datei-Anfrage von ${escapeHtml(brandName)}</p>
       </div>
       ${entry.message ? `<div class="msg">${escapeHtml(entry.message)}</div>` : ""}
       <div id="request-app" data-token="${entry.token}" data-max-files="${entry.maxFiles || ""}" data-max-total="${entry.maxTotalSize || ""}" data-has-password="${entry.passwordHash ? "1" : ""}">
@@ -197,4 +210,4 @@ function requestPage({ entry, error, senderName, message, done }) {
   });
 }
 
-module.exports = { escapeHtml, formatSize, formatRelativeExpiry, pageShell, invalidPage, passwordPage, downloadPage, requestPage, ICONS };
+module.exports = { escapeHtml, formatSize, formatRelativeExpiry, pageShell, invalidPage, passwordPage, downloadPage, requestPage, ICONS, DOMAIN, DEFAULT_BRAND_NAME };

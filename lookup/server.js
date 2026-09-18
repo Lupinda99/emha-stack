@@ -20,6 +20,10 @@ const reportPdf = require("./lib/report-pdf");
 const PDFDocument = require("pdfkit");
 const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
+const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
+
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 
@@ -93,69 +97,8 @@ function isValidHost(host) {
   return host.length > 0 && host.length <= 253 && !/\s/.test(host);
 }
 
-// --- SSRF guard ---
-// Every check that opens an outbound connection has to prove its target is a public address
-// first. Without this, any logged-in user can point lookup at the internal Docker network and
-// use it as a scanner against the other services (which trust Caddy's forward_auth and have no
-// auth of their own), or at a cloud metadata endpoint. DNS-only endpoints are deliberately not
-// restricted — resolving a name reveals an address but can't reach anything.
-class BlockedTargetError extends Error {
-  constructor() {
-    super("Private, lokale und interne Adressen sind nicht erlaubt");
-    this.code = "EBLOCKEDTARGET";
-  }
-}
-
-function isBlockedIp(ip) {
-  if (net.isIPv4(ip)) {
-    const o = ip.split(".").map(Number);
-    if (o[0] === 0 || o[0] === 10 || o[0] === 127) return true; // this-network, private, loopback
-    if (o[0] === 169 && o[1] === 254) return true; // link-local, incl. cloud metadata 169.254.169.254
-    if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true; // private (Docker lives here)
-    if (o[0] === 192 && o[1] === 168) return true; // private
-    if (o[0] === 100 && o[1] >= 64 && o[1] <= 127) return true; // CGNAT
-    if (o[0] >= 224) return true; // multicast + reserved
-    return false;
-  }
-  if (net.isIPv6(ip)) {
-    const a = ip.toLowerCase();
-    if (a === "::" || a === "::1") return true;
-    const mapped = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/); // IPv4-mapped, e.g. ::ffff:10.0.0.1
-    if (mapped) return isBlockedIp(mapped[1]);
-    if (/^fe[89ab]/.test(a)) return true; // fe80::/10 link-local
-    if (/^f[cd]/.test(a)) return true; // fc00::/7 unique-local
-    if (a.startsWith("ff")) return true; // multicast
-    return false;
-  }
-  return true; // not a recognisable IP at all — refuse rather than guess
-}
-
-// Resolves a hostname and hands back the exact IP the caller must connect to. Connecting to the
-// returned IP (rather than re-resolving the name inside net/tls/http) is what closes the
-// DNS-rebinding hole: the address that was checked is the address that gets dialled.
-async function resolveTarget(host) {
-  if (net.isIP(host)) {
-    if (isBlockedIp(host)) throw new BlockedTargetError();
-    return host;
-  }
-  let addrs = [];
-  try {
-    addrs = await dns.resolve4(host);
-  } catch {
-    try {
-      addrs = await dns.resolve6(host);
-    } catch {
-      addrs = [];
-    }
-  }
-  if (addrs.length === 0) {
-    throw Object.assign(new Error("Host nicht auflösbar"), { code: "EUNRESOLVED" });
-  }
-  // Any private answer disqualifies the whole host — a split-horizon name that mixes public and
-  // private records is exactly the shape an internal-pivot attempt would take.
-  if (addrs.some(isBlockedIp)) throw new BlockedTargetError();
-  return addrs[0];
-}
+// SSRF guard (BlockedTargetError, isBlockedIp, resolveTarget) lives in ./lib/ssrf-guard so
+// seed-demo.js can call the exact same guard before writing a watchlist entry.
 
 // Maps a guard/resolve failure onto an HTTP response. Returns true if it handled the error.
 function handleTargetError(err, res) {
@@ -735,7 +678,7 @@ function checkHttpsHeaders(ip, hostname) {
         method: "GET",
         timeout: 5000,
         rejectUnauthorized: false,
-        headers: { "User-Agent": "emha-lookup", Host: hostname },
+        headers: { "User-Agent": `${DOMAIN}-lookup`, Host: hostname },
       },
       (response) => {
         response.resume(); // drain body, we only need headers
@@ -770,7 +713,7 @@ function requestOnce(ip, hostname, port, path, useHttps, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const mod = useHttps ? https : http;
     const req = mod.request(
-      { host: ip, servername: useHttps && !net.isIP(hostname) ? hostname : undefined, port, path, method: "GET", timeout: timeoutMs, rejectUnauthorized: false, headers: { Host: hostname, "User-Agent": "emha-lookup" } },
+      { host: ip, servername: useHttps && !net.isIP(hostname) ? hostname : undefined, port, path, method: "GET", timeout: timeoutMs, rejectUnauthorized: false, headers: { Host: hostname, "User-Agent": `${DOMAIN}-lookup` } },
       (response) => {
         response.resume();
         resolve({ statusCode: response.statusCode, headers: response.headers });
@@ -898,7 +841,7 @@ function fetchMtaStsPolicy(ip, hostname, timeoutMs = 5000) {
         method: "GET",
         timeout: timeoutMs,
         rejectUnauthorized: true, // MTA-STS verlangt ausdrücklich ein gültiges Zertifikat für den Policy-Host
-        headers: { Host: hostname, "User-Agent": "emha-lookup" },
+        headers: { Host: hostname, "User-Agent": `${DOMAIN}-lookup` },
       },
       (response) => {
         if (response.statusCode !== 200) {
@@ -952,7 +895,7 @@ function checkStarttls(ip, timeoutMs = 6000) {
         }
         stage = "ehlo";
         buffer = "";
-        socket.write("EHLO lookup.emha.app\r\n");
+        socket.write(`EHLO lookup.${DOMAIN}\r\n`);
         return;
       }
       if (stage === "ehlo" && /(^|\r\n)250 /.test(buffer)) {

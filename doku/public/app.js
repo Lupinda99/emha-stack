@@ -297,8 +297,18 @@ function setHeaderPath(...segments) {
     return `<span class="sep">/</span>${body}`;
   });
   brandEl.innerHTML =
-    '<a href="https://emha.app">emha</a><span class="sep">/</span><a href="#/">doku</a>' +
+    '<a href="#" data-link="dashboard" data-brand="wordmark"></a><span class="sep">/</span><a href="#/">doku</a>' +
     parts.join("");
+  // Der Brand-Block wird hier neu gebaut, nachdem links.js beim DOMContentLoaded einmal ueber das
+  // Markup gelaufen ist — ohne diesen Aufruf blieben Wortmarke und Dashboard-Ziel leer.
+  if (window.stack && window.stack.apply) window.stack.apply(brandEl);
+}
+
+// Platzhalter fuer das Wissensdatenbank-Feld (frueher hart auf know.emha.app verdrahtet). Die
+// Basisdomain kommt zur Laufzeit von links.js; ohne dieses Modul bleibt nur ein neutrales Beispiel.
+function knowUrlPlaceholder() {
+  if (window.stack && window.stack.url) return `${window.stack.url("know")}/#/...`;
+  return "https://…/#/...";
 }
 
 async function api(path, opts) {
@@ -1833,8 +1843,8 @@ async function openEditDeviceDialog(device, rack) {
     <form id="rename-form">
       <label for="rn-name">Name</label>
       <input id="rn-name" name="name" type="text" required autofocus value="${escapeHtml(device.name)}">
-      <label for="rn-know">know.emha.app-Link <span class="muted">(optional)</span></label>
-      <input id="rn-know" name="know_url" type="url" placeholder="https://know.emha.app/#/..." value="${escapeHtml(
+      <label for="rn-know">Wissensdatenbank-Link <span class="muted">(optional)</span></label>
+      <input id="rn-know" name="know_url" type="url" placeholder="${escapeHtml(knowUrlPlaceholder())}" value="${escapeHtml(
         device.know_url || ""
       )}">
       <label for="rn-power">Stromquelle <span class="muted">(optional)</span></label>
@@ -2081,7 +2091,7 @@ function renderDevice(device, connections) {
           device.know_url
             ? `<a class="device-know-link" href="${escapeHtml(
                 device.know_url
-              )}" target="_blank" rel="noopener noreferrer" title="In know.emha.app öffnen">KB</a>`
+              )}" target="_blank" rel="noopener noreferrer" title="In der Wissensdatenbank öffnen">KB</a>`
             : ""
         }
         <button type="button" class="device-label-btn no-print" data-device-id="${device.id}" title="Asset-Label drucken (QR-Code zu diesem Schrank)">QR</button>
@@ -5968,7 +5978,7 @@ function resourcesHtml(device, metrics, customerId) {
   if (!device.last_seen_at) {
     return `<div class="dev-empty ov-empty">
       <p><strong>Meldet sich noch nicht.</strong>
-         Sobald der EMHA Collector darauf läuft, stehen hier Auslastung, Laufzeit und
+         Sobald der Collector darauf läuft, stehen hier Auslastung, Laufzeit und
          Sicherheitsstatus.</p>
       <a class="btn btn-primary btn-sm" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
     </div>`;

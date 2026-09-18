@@ -5,7 +5,7 @@ WORKDIR /app
 RUN apk add --no-cache ghostscript
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js ./
+COPY server.js seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
 RUN chown -R node:node /app && mkdir -p /data && chown -R node:node /data

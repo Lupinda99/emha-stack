@@ -2,7 +2,6 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
-const { execFile } = require("child_process");
 const archiver = require("archiver");
 
 const { createDb, migrateJsonLibrary } = require("./db");
@@ -14,6 +13,13 @@ const pricingMod = require("./pricing");
 const { CATEGORIES, fillTemplate } = require("./templates-data");
 const { PIPER_VOICES, isPiperVoice } = require("./voices");
 const elevenlabsMod = require("./elevenlabs-voices");
+const synth = require("./synth");
+
+// Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
+// jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
+// haben einen Default, damit die App auch ohne gesetzte Variablen startet.
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
 
@@ -60,9 +66,6 @@ app.use(express.json());
 const TMP_DIR = "/tmp/speak-jobs";
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
 
-const PIPER_BIN = "/opt/piper/piper";
-const VOICES_DIR = "/opt/voices";
-
 // Persistent (named Docker volume) — die "Bibliothek" gespeicherter Telefonansagen, WAV-Dateien
 // plus die SQLite-Datenbank (Kunden-Ordner, Vorlagen, Metadaten/Versionen/Tags), beides im selben
 // Volume, damit sie bei Container-Neubau/-Neustart erhalten bleiben.
@@ -95,10 +98,6 @@ const AZURE_DEFAULT_VOICE_LABEL = "Conrad (männlich, ruhig)";
 // the same quality does 200.
 const ELEVENLABS_DEFAULT_VOICE_ID = elevenlabsMod.DEFAULT_VOICE_ID;
 const ELEVENLABS_DEFAULT_VOICE_LABEL = elevenlabsMod.DEFAULT_VOICE_LABEL;
-
-function escapeXml(str) {
-  return String(str).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-}
 
 function sanitizeFilename(name) {
   return String(name || "").replace(/[^a-zA-Z0-9-_ äöüÄÖÜß]/g, "").trim();
@@ -225,192 +224,11 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000);
 
-function runPiper(text, voiceId, speed, outPath) {
-  return new Promise((resolve, reject) => {
-    const modelPath = path.join(VOICES_DIR, voiceId, "model.onnx");
-    // User-facing "speed" is intuitive (>1 = faster); Piper's own --length-scale is the inverse
-    // (it scales duration, so a smaller number means faster speech).
-    const lengthScale = Number.isFinite(speed) && speed > 0 ? 1 / speed : 1;
-    const child = execFile(
-      PIPER_BIN,
-      ["--model", modelPath, "--output_file", outPath, "--length_scale", String(lengthScale)],
-      (err) => (err ? reject(err) : resolve())
-    );
-    child.stdin.write(text);
-    child.stdin.end();
-  });
-}
-
-async function synthesizeAzure(text, voiceId) {
-  const key = process.env.AZURE_SPEECH_KEY;
-  const region = process.env.AZURE_SPEECH_REGION;
-  if (!key || !region) {
-    const err = new Error("Azure Speech ist auf diesem Server nicht konfiguriert (Key/Region fehlen).");
-    err.code = "NO_API_KEY";
-    throw err;
-  }
-  // Requesting Azure's own high-quality PCM output rather than its 8kHz option deliberately —
-  // the same enforcePhoneFormat() ffmpeg pass downsamples every engine's raw output uniformly,
-  // so engine-specific output-format quirks never leak into the shared pipeline.
-  const locale = voiceId.split("-").slice(0, 2).join("-"); // "de-DE-ConradNeural" -> "de-DE"
-  // Every interpolated value gets escaped, not just the spoken text — voiceId/locale come in from
-  // the request body and would otherwise be able to inject SSML markup of their own.
-  const ssml = `<speak version='1.0' xml:lang='${escapeXml(locale)}'><voice xml:lang='${escapeXml(locale)}' name='${escapeXml(voiceId)}'>${escapeXml(text)}</voice></speak>`;
-  let res;
-  try {
-    res = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-      method: "POST",
-      headers: {
-        "Ocp-Apim-Subscription-Key": key,
-        "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
-        "User-Agent": "emha-speak",
-      },
-      body: ssml,
-    });
-  } catch (err) {
-    const e = new Error("Azure Speech nicht erreichbar.");
-    e.code = "AZURE_ERROR";
-    throw e;
-  }
-  if (!res.ok) {
-    const bodyText = await res.text().catch(() => "");
-    const err = new Error(bodyText || `Azure-Fehler (${res.status})`);
-    err.code = res.status === 401 || res.status === 403 ? "NO_API_KEY" : "AZURE_ERROR";
-    throw err;
-  }
-  return Buffer.from(await res.arrayBuffer());
-}
-
-async function synthesizeElevenLabs(text, voiceId, modelKey) {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
-  if (!apiKey) {
-    const err = new Error("ElevenLabs ist auf diesem Server nicht konfiguriert (kein API-Key hinterlegt).");
-    err.code = "NO_API_KEY";
-    throw err;
-  }
-  // Unknown/missing keys fall back to the default model inside resolveElevenLabsModel().
-  const model = elevenlabsMod.resolveElevenLabsModel(modelKey);
-  const body = { text, model_id: model.id };
-  // language_code is rejected by eleven_multilingual_v2 ("not supported for multilingual_v2
-  // models" per ElevenLabs' own API docs) but improves language enforcement/text normalization on
-  // the Flash/Turbo v2.5 models — only sent when the chosen model actually accepts it.
-  if (model.supportsLanguageCode) body.language_code = "de";
-  let res;
-  try {
-    res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
-      method: "POST",
-      headers: { "xi-api-key": apiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-      body: JSON.stringify(body),
-    });
-  } catch (err) {
-    const e = new Error("ElevenLabs nicht erreichbar.");
-    e.code = "ELEVENLABS_ERROR";
-    throw e;
-  }
-  if (!res.ok) {
-    let detail = null;
-    try {
-      detail = await res.json();
-    } catch {
-      /* non-JSON error body, fall through to generic message */
-    }
-    const mapped = elevenlabsMod.mapElevenLabsError(res.status, detail);
-    const err = new Error(mapped.message);
-    err.code = mapped.code;
-    throw err;
-  }
-  return Buffer.from(await res.arrayBuffer());
-}
-
-// Zielformat ist jetzt je Preset (Telefonanlagen-Presets, presets.js) unterschiedlich — der
-// "generic"-Preset ist das bisherige Verhalten (8 kHz/mono/PCM, 8- oder 16-bit per Checkbox),
-// alle anderen legen Samplerate/Codec fest nach Herstellervorgabe vor.
-function buildAudioFilter(volume) {
-  const v = parseFloat(volume);
-  const filters = ["loudnorm=I=-16:TP=-1.5:LRA=11"];
-  if (Number.isFinite(v) && v > 0 && Math.abs(v - 1) > 0.01) filters.push(`volume=${v}`);
-  return filters.join(",");
-}
-
-function codecForPreset(preset, bitDepth) {
-  if (preset.id === "generic") return bitDepth === "8" ? "pcm_u8" : "pcm_s16le";
-  return preset.codec;
-}
-
-function enforcePhoneFormat(inputPath, outputPath, preset, bitDepth, volume) {
-  const codec = codecForPreset(preset, bitDepth);
-  const af = buildAudioFilter(volume);
-  return new Promise((resolve, reject) => {
-    execFile(
-      "ffmpeg",
-      ["-y", "-loglevel", "error", "-i", inputPath, "-ar", String(preset.sampleRate), "-ac", String(preset.channels), "-acodec", codec, "-af", af, outputPath],
-      (err) => (err ? reject(err) : resolve())
-    );
-  });
-}
-
-function verifyPhoneFormat(filePath, preset, bitDepth) {
-  const expectedCodec = codecForPreset(preset, bitDepth);
-  return new Promise((resolve, reject) => {
-    execFile(
-      "ffprobe",
-      ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,sample_rate,channels", "-of", "json", filePath],
-      (err, stdout) => {
-        if (err) return reject(new Error("ffprobe fehlgeschlagen"));
-        let info;
-        try {
-          info = JSON.parse(stdout).streams[0];
-        } catch {
-          return reject(new Error("ffprobe-Ausgabe unlesbar"));
-        }
-        if (
-          !info ||
-          info.codec_name !== expectedCodec ||
-          String(info.sample_rate) !== String(preset.sampleRate) ||
-          info.channels !== preset.channels
-        ) {
-          return reject(
-            new Error(
-              `Format-Verifikation fehlgeschlagen: ${info ? `${info.codec_name}, ${info.sample_rate} Hz, ${info.channels} Kanal/Kanäle` : "keine Audiospur"}`
-            )
-          );
-        }
-        resolve(info);
-      }
-    );
-  });
-}
-
-// Shared by the live-preview endpoint and the "save to library" endpoint, so what you hear during
-// preview is exactly what gets stored — same principle as the pre-rebuild version, now spanning
-// two possible source engines that both funnel through the same format-enforcement step.
-const ENGINES = ["azure", "elevenlabs", "piper"];
-function resolveEngine(body) {
-  return ENGINES.includes(body.engine) ? body.engine : "azure";
-}
-
-async function synthesizePhoneAnnouncement(opts, finalPath) {
-  const { engine, text, voice, speed, volume, preset, bitDepth, model } = opts;
-  const rawPath = finalPath + (engine === "elevenlabs" ? ".raw.mp3" : ".raw.wav");
-  if (engine === "azure") {
-    fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
-  } else if (engine === "elevenlabs") {
-    fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice, model));
-  } else {
-    await runPiper(text, voice, speed, rawPath);
-  }
-  await enforcePhoneFormat(rawPath, finalPath, preset, bitDepth, volume);
-  const info = await verifyPhoneFormat(finalPath, preset, bitDepth);
-  if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
-  return info;
-}
-
 function validateSpeakInput(body, preset) {
   const text = String(body.text || "").trim();
   if (!text) return "Text fehlt";
   if (text.length > 2000) return "Text zu lang (max. 2000 Zeichen)";
-  const engine = resolveEngine(body);
+  const engine = synth.resolveEngine(body);
   if (engine === "piper" && !isPiperVoice(body.voice)) return "Ungültige Stimme";
   if ((engine === "azure" || engine === "elevenlabs") && !String(body.voice || "").trim()) return "Ungültige Stimme";
   if (body.bitDepth !== undefined && !["8", "16"].includes(String(body.bitDepth))) return "Ungültige Bit-Tiefe";
@@ -434,13 +252,13 @@ app.post("/api/speak", async (req, res) => {
   const preset = presetsMod.resolvePreset(req.body.preset);
   const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });
-  const engine = resolveEngine(req.body);
+  const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
 
   const jobId = crypto.randomUUID();
   const outPath = path.join(TMP_DIR, `${jobId}.wav`);
   try {
-    await synthesizePhoneAnnouncement(
+    await synth.synthesizePhoneAnnouncement(
       {
         engine,
         text: req.body.text.trim(),
@@ -524,7 +342,7 @@ app.post("/api/holiday-sets", async (req, res) => {
     return res.status(400).json({ error: "Kunde nicht gefunden" });
   }
   const preset = presetsMod.resolvePreset(req.body.preset);
-  const engine = resolveEngine(req.body);
+  const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
   const voice = req.body.voice;
   if (engine === "piper" && !isPiperVoice(voice)) return res.status(400).json({ error: "Ungültige Stimme" });
@@ -540,7 +358,7 @@ app.post("/api/holiday-sets", async (req, res) => {
     const id = crypto.randomUUID();
     const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
     try {
-      await synthesizePhoneAnnouncement(
+      await synth.synthesizePhoneAnnouncement(
         { engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth, model: req.body.model },
         finalPath
       );
@@ -642,7 +460,7 @@ app.post("/api/library", async (req, res) => {
   if (req.body.customerId && !db.prepare("SELECT 1 FROM customers WHERE id = ?").get(req.body.customerId)) {
     return res.status(400).json({ error: "Kunde nicht gefunden" });
   }
-  const engine = resolveEngine(req.body);
+  const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
   const tags = Array.isArray(req.body.tags)
     ? Array.from(new Set(req.body.tags.map((t) => String(t).trim()).filter(Boolean)))
@@ -651,7 +469,7 @@ app.post("/api/library", async (req, res) => {
   const id = crypto.randomUUID();
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
   try {
-    await synthesizePhoneAnnouncement(
+    await synth.synthesizePhoneAnnouncement(
       {
         engine,
         text: req.body.text.trim(),
@@ -702,13 +520,13 @@ app.post("/api/library/:id/new-version", async (req, res) => {
   const preset = presetsMod.resolvePreset(req.body.preset || parent.preset);
   const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });
-  const engine = resolveEngine(req.body);
+  const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
 
   const id = crypto.randomUUID();
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
   try {
-    await synthesizePhoneAnnouncement(
+    await synth.synthesizePhoneAnnouncement(
       {
         engine,
         text: req.body.text.trim(),

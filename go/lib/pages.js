@@ -1,11 +1,14 @@
-const { escapeHtml } = require("./util");
-const SHELL = (title, body) => `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>${title}</title>
+const { escapeHtml, BRAND_NAME } = require("./util");
+const SHELL = (title, body) => `<!doctype html><html lang="de"><head><meta charset="utf-8"><title>${escapeHtml(title)} · ${escapeHtml(BRAND_NAME)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/shared/tokens.css">
 <style>body{font-family:system-ui,sans-serif;background:#0b0b0c;color:#eee;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:1rem}
+.page{display:flex;flex-direction:column;align-items:center;gap:1rem}
 .card{max-width:420px;text-align:center;background:#161618;border:1px solid #2a2a2d;border-radius:14px;padding:1.75rem}
 h1{font-size:1.15rem;margin:0 0 .5rem}p{color:#aaa;font-size:.92rem;line-height:1.5}
 button{display:block;width:100%;margin-top:.9rem;padding:.7rem 1rem;border-radius:8px;border:none;font-size:.95rem;font-weight:600;cursor:pointer;font-family:inherit}
-.primary{background:#e07b39;color:#fff}.ghost{background:transparent;color:#999;border:1px solid #333}</style></head><body>${body}</body></html>`;
+.primary{background:#e07b39;color:#fff}.ghost{background:transparent;color:#999;border:1px solid #333}
+.brand-footer{font-size:.75rem;color:#555}</style></head><body><div class="page">${body}<p class="brand-footer">${escapeHtml(BRAND_NAME)}</p></div></body></html>`;
 
 function notFoundPage() {
   return SHELL("Link nicht gefunden", `<div class="card"><h1>Link nicht gefunden</h1><p>Dieser Kurzlink existiert nicht (mehr) oder ist abgelaufen.</p></div>`);

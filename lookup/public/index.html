@@ -1,19 +1,22 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" data-app="lookup">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<title>lookup.emha.app</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
-<script src="https://auth.emha.app/shared/theme.js"></script>
-<link rel="icon" type="image/svg+xml" href="https://auth.emha.app/shared/favicon.svg">
+<title>lookup</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="app-header">
-    <span class="brand"><a href="https://emha.app">emha</a><span class="sep">/</span><a href="/">lookup</a></span>
+    <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark"></a><span class="sep">/</span><a href="/">lookup</a></span>
     <nav>
-      <a href="https://emha.app" class="btn btn-ghost">← Dashboard</a>
+      <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
       <div class="account-menu">
         <button class="icon-btn account-btn" id="account-btn" aria-label="Konto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></button>
@@ -23,10 +26,10 @@
             <div class="account-email" id="account-email"></div>
           </div>
           <hr>
-          <a class="account-item" href="https://profile.emha.app">Profil bearbeiten</a>
-          <a class="account-item" href="https://auth.emha.app/if/flow/default-password-change/">Passwort ändern</a>
-          <a class="account-item hidden" id="admin-link" href="https://auth.emha.app/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
-          <a class="account-item" href="https://auth.emha.app/logout">Abmelden</a>
+          <a class="account-item" href="#" data-link="profile">Profil bearbeiten</a>
+          <a class="account-item" href="#" data-link="password">Passwort ändern</a>
+          <a class="account-item hidden" id="admin-link" href="#" data-link="admin" target="_blank" rel="noopener">Admin-Panel</a>
+          <a class="account-item" href="#" data-link="logout">Abmelden</a>
         </div>
       </div>
     </nav>
@@ -41,9 +44,9 @@
     </div>
   </main>
 
-  <script src="https://auth.emha.app/shared/account-menu.js"></script>
-  <script src="https://auth.emha.app/shared/tablist.js"></script>
-  <script src="https://auth.emha.app/shared/assistant-widget.js"></script>
+  <script src="/shared/account-menu.js"></script>
+  <script src="/shared/tablist.js"></script>
+  <script src="/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

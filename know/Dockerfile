@@ -9,7 +9,7 @@ WORKDIR /app
 RUN apk add --no-cache font-dejavu
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js schema.sql ./
+COPY server.js schema.sql seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
 RUN mkdir -p /app/uploads && chown -R node:node /app

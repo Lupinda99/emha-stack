@@ -1,6 +1,8 @@
 const crypto = require("crypto");
 
-const BASE_URL = process.env.BASE_URL || "https://go.emha.app";
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+const BASE_URL = process.env.BASE_URL || `https://go.${DOMAIN}`;
 const RESERVED_CODES = new Set(["app", "api", "pixel.js", "t.js", "gps-redirect.js", "interstitial.js", "healthz", "favicon.ico", "px", "i", "f", "datenschutz", "settings"]);
 const CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
 const CODE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -44,4 +46,4 @@ function trimOrNull(v, max = 500) {
   return s ? s.slice(0, max) : null;
 }
 
-module.exports = { BASE_URL, RESERVED_CODES, CODE_RE, headerUtf8, currentUser, escapeHtml, randomCode, isValidTargetUrl, appendParam, parseIntOrNull, trimOrNull };
+module.exports = { DOMAIN, BRAND_NAME, BASE_URL, RESERVED_CODES, CODE_RE, headerUtf8, currentUser, escapeHtml, randomCode, isValidTargetUrl, appendParam, parseIntOrNull, trimOrNull };

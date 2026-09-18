@@ -48,3 +48,24 @@ test("requestPage done view thanks the sender without the upload form", () => {
   assert.match(html, /Danke/);
   assert.doesNotMatch(html, /request-form/);
 });
+
+test("pages fall back to DEFAULT_BRAND_NAME (from BRAND_NAME/DOMAIN env, no hardcoded brand)", () => {
+  const html = render.invalidPage({ reason: "Testgrund" });
+  assert.match(html, new RegExp(`<title>${render.DEFAULT_BRAND_NAME} — nicht verfügbar</title>`));
+  assert.match(html, new RegExp(`<footer>${render.DEFAULT_BRAND_NAME}</footer>`));
+});
+
+test("a caller-supplied brandName overrides the default everywhere it is shown", () => {
+  const entry = { token: "tok", title: "Anfrage", message: "" };
+  const html = render.requestPage({ entry, brandName: "Kundenstack" });
+  assert.match(html, /<title>Kundenstack — Anfrage<\/title>/);
+  assert.match(html, /<footer>Kundenstack<\/footer>/);
+  assert.match(html, /Datei-Anfrage von Kundenstack/);
+});
+
+test("no page loads shared assets from an absolute emha.app URL", () => {
+  const html = render.downloadPage({ entry: { token: "tok", title: "x", message: "", expiresAt: Date.now() + 3600e3, senderName: "", brandingLogoUrl: null }, files: [] });
+  assert.doesNotMatch(html, /https:\/\/auth\.emha\.app/);
+  assert.match(html, /href="\/shared\/tokens\.css"/);
+  assert.match(html, /href="\/shared\/branding\/favicon\.svg"/);
+});

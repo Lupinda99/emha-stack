@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js ./
+COPY seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
 COPY test ./test

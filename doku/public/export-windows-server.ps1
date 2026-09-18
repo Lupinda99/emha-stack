@@ -1,10 +1,10 @@
 <#
-  doku.emha.app - Windows-Server-Export (Version 2)
+  die IT-Dokumentation (doku) - Windows-Server-Export (Version 2)
   --------------------------------------------------
   Read-only inventory script: liest Servername, IP/Domaene/DNS/Gateway, Betriebssystem, alle
   lokalen bzw. Active-Directory-Benutzer UND (falls Active Directory vorhanden) alle Computer/PCs
   der Domaene aus und schreibt alles als eine JSON-Datei auf den Desktop. Nichts wird veraendert -
-  die Datei wird anschliessend manuell in doku.emha.app hochgeladen (Kunde -> IT-Dokumentation ->
+  die Datei wird anschliessend manuell in die IT-Dokumentation (doku) hochgeladen (Kunde -> IT-Dokumentation ->
   Geraete -> Geraete-Import). Eine einzige Ausnahme von "nichts wird ins Netz geschickt":
   fuer die oeffentliche IP fragt das Skript kurz einen externen "was ist meine IP"-Dienst ab (kein
   Datenversand, nur die eigene sichtbare Adresse kommt zurueck) - schlaegt das fehl (kein Internet,
@@ -322,4 +322,4 @@ if ($dhcpReservations.Count -gt 0) { Write-Host "$($dhcpReservations.Count) DHCP
 if ($dnsRecords.Count -gt 0)       { Write-Host "$($dnsRecords.Count) DNS-Eintraege gefunden." }
 if ($vms.Count -gt 0)              { Write-Host "$($vms.Count) virtuelle Maschinen gefunden." }
 if ($printers.Count -gt 0)         { Write-Host "$($printers.Count) Netzwerkdrucker gefunden." }
-Write-Host "Diese Datei jetzt in doku.emha.app hochladen (Kunde -> IT-Dokumentation -> Geraete -> Geraete-Import)."
+Write-Host "Diese Datei jetzt in die IT-Dokumentation (doku) hochladen (Kunde -> IT-Dokumentation -> Geraete -> Geraete-Import)."

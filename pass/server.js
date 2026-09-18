@@ -19,6 +19,9 @@ const secrets = require("./lib/secrets");
 const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
 const app = express();
 const db = getDb();
 
@@ -154,8 +157,10 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>emha.app — Geheimnis</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<title>${escapeHtml(BRAND_NAME)} — Geheimnis</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
 <style>
   body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: var(--space-4); }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); width: 100%; max-width: 420px; }
@@ -179,7 +184,7 @@ function landingPage({ invalid, id, hasPassphrase, expiresAt }) {
 <body>
   <div class="card">
     ${body}
-    <footer>emha.app</footer>
+    <footer>${escapeHtml(BRAND_NAME)}</footer>
   </div>
   ${invalid ? "" : `<script src="/lib/crypto-envelope.js"></script><script src="/reveal.js"></script>`}
 </body>

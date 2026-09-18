@@ -19,7 +19,8 @@ function createNotifier(env = process.env) {
     secure: env.SHARE_SMTP_SECURE === "true",
     auth: env.SHARE_SMTP_USER ? { user: env.SHARE_SMTP_USER, pass: env.SHARE_SMTP_PASS } : undefined,
   });
-  const from = env.SHARE_SMTP_FROM || "share@emha.app";
+  const domain = env.DOMAIN || "localhost";
+  const from = env.SHARE_SMTP_FROM || `share@${domain}`;
   async function notify({ to, subject, text }) {
     if (!to) return;
     try {
@@ -28,7 +29,7 @@ function createNotifier(env = process.env) {
       console.error("share: E-Mail-Benachrichtigung fehlgeschlagen:", e.message);
     }
   }
-  return { enabled: true, notify };
+  return { enabled: true, notify, from };
 }
 
 module.exports = { createNotifier };

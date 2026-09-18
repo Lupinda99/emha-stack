@@ -16,6 +16,10 @@ const { renderSlaPdf } = require("./lib/sla");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
 
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;
+
 const app = express();
 
 // Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
@@ -224,7 +228,7 @@ app.get("/api/monitors/:id/heartbeat-url", requireAdmin, (req, res) => {
   const row = db.prepare("SELECT * FROM monitors WHERE id = ? AND kind = 'heartbeat'").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Nicht gefunden" });
   const config = JSON.parse(row.config || "{}");
-  const base = `https://status.emha.app/h/${config.heartbeatToken}`;
+  const base = `${PUBLIC_BASE_URL}/h/${config.heartbeatToken}`;
   res.json({
     url: base,
     snippets: {
@@ -361,7 +365,7 @@ app.post("/api/alert-channels/:id/test", requireAdmin, async (req, res) => {
   const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Nicht gefunden" });
   try {
-    await sendToChannel(row, { kind: "test", monitorName: "Testalarm", customerName: null, detail: "Dies ist ein Testalarm von status.emha.app.", ts: Date.now() });
+    await sendToChannel(row, { kind: "test", monitorName: "Testalarm", customerName: null, detail: `Dies ist ein Testalarm von ${BRAND_NAME}.`, ts: Date.now() });
     res.json({ ok: true });
   } catch (err) {
     res.status(502).json({ error: String(err.message || err) });
@@ -391,7 +395,7 @@ app.get("/api/alert-log", requireAdmin, (req, res) => {
 app.get("/api/public-pages", requireAdmin, (req, res) => {
   const rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
   const getMonitors = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?");
-  res.json({ pages: rows.map((r) => ({ id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at, url: `https://status.emha.app/p/${r.token}`, monitors: getMonitors.all(r.id) })) });
+  res.json({ pages: rows.map((r) => ({ id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at, url: `${PUBLIC_BASE_URL}/p/${r.token}`, monitors: getMonitors.all(r.id) })) });
 });
 app.post("/api/public-pages", requireAdmin, (req, res) => {
   const b = req.body || {};

@@ -24,7 +24,27 @@ const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { createNotifier } = require("./lib/notify");
-const render = require("./lib/render");
+const rawRender = require("./lib/render");
+
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+// Used only in the plain-text notification emails below (a link back to the app for the staff
+// member who gets pinged) — the download/upload pages themselves are already domain-relative.
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://share.${DOMAIN}`;
+
+// lib/render.js already falls back to BRAND_NAME/DOMAIN on its own (so a test can import it
+// directly without going through server.js), but every call from here pins BRAND_NAME
+// explicitly — one source of truth, no reliance on two modules reading the same env var in sync.
+function withBrand(fn) {
+  return (opts) => fn({ brandName: BRAND_NAME, ...opts });
+}
+const render = {
+  ...rawRender,
+  invalidPage: withBrand(rawRender.invalidPage),
+  passwordPage: withBrand(rawRender.passwordPage),
+  downloadPage: withBrand(rawRender.downloadPage),
+  requestPage: withBrand(rawRender.requestPage),
+};
 
 const app = express();
 
@@ -645,7 +665,7 @@ function registerDownloadEvent(items, entry, fileIds) {
   }
   store.saveIndex(items);
   if (entry.notifyOnDownload && entry.createdByEmail) {
-    notifier.notify({ to: entry.createdByEmail, subject: `Freigabe „${entry.title}“ wurde heruntergeladen`, text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.\n\nhttps://share.emha.app` });
+    notifier.notify({ to: entry.createdByEmail, subject: `Freigabe „${entry.title}“ wurde heruntergeladen`, text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.\n\n${PUBLIC_BASE_URL}` });
   }
 }
 
@@ -880,7 +900,7 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
   items[idx].files.push(file);
   store.saveIndex(items);
   if (entry.notifyOnUpload && entry.createdByEmail) {
-    notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei bei „${entry.title}“`, text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}\n\nhttps://share.emha.app` });
+    notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei bei „${entry.title}“`, text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}\n\n${PUBLIC_BASE_URL}` });
   }
   res.status(201).json({ ok: true });
 });
@@ -931,7 +951,7 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res) => {
     fresh[idx].files.push(...accepted);
     store.saveIndex(fresh);
     if (entry.notifyOnUpload && entry.createdByEmail) {
-      notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei(en) bei „${entry.title}“`, text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.\n\nhttps://share.emha.app` });
+      notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei(en) bei „${entry.title}“`, text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.\n\n${PUBLIC_BASE_URL}` });
     }
     res.send(render.requestPage({ entry: { token: entry.token, title: entry.title }, done: true }));
   });

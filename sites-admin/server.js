@@ -9,7 +9,7 @@ const { hashPassword } = require('./lib/auth');
 const app = express();
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || '/data/sites';
-const SITE_SUFFIX = process.env.SITE_DOMAIN_SUFFIX || '.sites.emha.app';
+const SITE_SUFFIX = process.env.SITE_DOMAIN_SUFFIX || `.sites.${process.env.DOMAIN || "localhost"}`;
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '16kb' }));
@@ -42,6 +42,9 @@ app.get('/api/me', (req, res) => {
   res.json({
     name: headerUtf8(req, 'X-Authentik-Name'),
     email: headerUtf8(req, 'X-Authentik-Email'),
+    // Ohne fuehrenden Punkt -- das ist die Form, die im Adress-Feld-Label angezeigt wird
+    // ("Adresse (sites.kunde.de)"), nicht die Form, mit der ein Link zusammengesetzt wird.
+    siteSuffix: SITE_SUFFIX.replace(/^\./, ''),
   });
 });
 

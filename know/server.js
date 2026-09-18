@@ -17,6 +17,11 @@ const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 
+// Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
+// verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
 const app = express();
 
 // Express 4 fängt eine abgelehnte Zusage aus einem async-Handler nicht: die Anfrage hängt dann
@@ -995,8 +1000,8 @@ function renderSharePage({ title, bodyHtml, statusCode }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} – know.emha.app</title>
-<link rel="stylesheet" href="https://auth.emha.app/shared/tokens.css">
+<title>${title} – know.${DOMAIN}</title>
+<link rel="stylesheet" href="/shared/tokens.css">
 <style>
   body { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; background: var(--bg); color: var(--text); font-family: var(--font-sans, system-ui, sans-serif); line-height: var(--lh-base, 1.55); }
   header { border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 1.5rem; }
@@ -1012,7 +1017,7 @@ function renderSharePage({ title, bodyHtml, statusCode }) {
 </head>
 <body>
   <header>
-    <div class="brand">know.emha.app · freigegebene Anleitung</div>
+    <div class="brand">know.${DOMAIN} · freigegebene Anleitung</div>
     ${statusCode ? "" : `<h1>${title}</h1>`}
   </header>
   ${bodyHtml}
@@ -1191,7 +1196,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
 
     // Header band
     doc.rect(0, 0, pageWidth, 84).fill(PDF_ACCENT);
-    doc.fillColor("white").font("Body-Bold").fontSize(11).text("know.emha.app", 56, 28);
+    doc.fillColor("white").font("Body-Bold").fontSize(11).text(`know.${DOMAIN}`, 56, 28);
     doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text("Interne Wissensdatenbank", 56, 44);
 
     doc.fillColor(PDF_TEXT).font("Body-Bold").fontSize(18).text(e.title, 56, 112, { width: contentWidth });
@@ -1240,7 +1245,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     renderFormattedParagraph(doc, stepsText, { x: 56, width: contentWidth });
 
     if (attachments.rows.length > 0) {
-      pdfSectionHeading(doc, "Anhänge (in know.emha.app)");
+      pdfSectionHeading(doc, `Anhänge (in know.${DOMAIN})`);
       doc.x = 56;
       doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachments.rows.map((a) => a.original_name).join(", "));
     }

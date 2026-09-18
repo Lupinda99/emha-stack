@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "seed:demo": "node seed-demo.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

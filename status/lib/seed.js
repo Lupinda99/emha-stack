@@ -1,11 +1,12 @@
 // Fixed, code-defined monitors that ship with the app and aren't user-editable (locked = 1) —
 // same idea as internal-checks.js's service list, just for the two Punkt-7 stack-overview extras
-// that fit naturally as monitors: TLS-expiry watch for every public *.emha.app host, and a
+// that fit naturally as monitors: TLS-expiry watch for every public *.$DOMAIN host, and a
 // heartbeat for the daily backup job.
+const DOMAIN = process.env.DOMAIN || "localhost";
 const PUBLIC_HOSTS = [
-  "emha.app", "www.emha.app", "auth.emha.app", "convert.emha.app", "doku.emha.app",
-  "go.emha.app", "know.emha.app", "labels.emha.app", "lookup.emha.app", "pass.emha.app",
-  "profile.emha.app", "share.emha.app", "speak.emha.app", "status.emha.app",
+  DOMAIN, `www.${DOMAIN}`, `auth.${DOMAIN}`, `convert.${DOMAIN}`, `doku.${DOMAIN}`,
+  `go.${DOMAIN}`, `know.${DOMAIN}`, `labels.${DOMAIN}`, `lookup.${DOMAIN}`, `pass.${DOMAIN}`,
+  `profile.${DOMAIN}`, `share.${DOMAIN}`, `speak.${DOMAIN}`, `status.${DOMAIN}`, `sites.${DOMAIN}`,
 ];
 
 const CERT_CHECK_INTERVAL_SECONDS = 6 * 60 * 60; // certs barely change; checking every 6h is plenty

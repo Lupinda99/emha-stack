@@ -27,6 +27,12 @@ const archiver = require("archiver");
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
+// Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
+// jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
+// haben einen Default, damit die App auch ohne gesetzte Variablen startet.
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
 const app = express();
 
 // Caddy is the only thing that can ever reach this container (see the internal-secret gate below),
@@ -5515,7 +5521,7 @@ function pdfNewDoc() {
 function pdfHeaderBand(doc, title, subtitle) {
   const pageWidth = doc.page.width;
   doc.rect(0, 0, pageWidth, 76).fill(PDF_ACCENT);
-  doc.fillColor("white").font("Body-Bold").fontSize(11).text("doku.emha.app", PDF_MARGIN, 22, { lineBreak: false });
+  doc.fillColor("white").font("Body-Bold").fontSize(11).text(`doku.${DOMAIN}`, PDF_MARGIN, 22, { lineBreak: false });
   doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(subtitle, PDF_MARGIN, 38, { lineBreak: false });
   doc
     .fillColor(PDF_TEXT)
