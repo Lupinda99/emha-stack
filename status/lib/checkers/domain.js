@@ -57,9 +57,16 @@ function daysUntil(isoDate, now = Date.now()) {
 const MIN_PLAUSIBLE_WHOIS_CHARS = 40;
 // Wortgrenzen, damit ein Registrar namens „… Limited" nicht als Rate-Limit-Abweisung gilt.
 const WHOIS_REFUSAL_RE = /\b(limit|exceeded|quota|denied|blocked)\b|too many/i;
+// „Die Domain gibt es nicht (mehr)" — der schlimmste Fall für einen Ablaufmonitor und der
+// einzige, der hier wirklich „gestört" heißt. Am Zeilenanfang verankert, damit ein beiläufiges
+// „not found" in einem Disclaimer nicht zählt. DENIC schreibt „Status: free".
+const WHOIS_NOT_REGISTERED_RE = /^(No match|NOT FOUND|No entries found|Status:\s*free|Domain not found)/im;
 
 function classifyMissingExpiry(raw, fromIana) {
   const text = String(raw || "").trim();
+  // Zuerst: eine nicht registrierte Domain sieht sonst wie eine harmlose Auskunft ohne
+  // Ablaufdatum aus („Status: free" träfe auch den by-design-Zweig).
+  if (WHOIS_NOT_REGISTERED_RE.test(text)) return "not-registered";
   if (text.length < MIN_PLAUSIBLE_WHOIS_CHARS || WHOIS_REFUSAL_RE.test(text)) return "unusable";
   // DENIC & Co. führen eine eigene `Status:`-Zeile am Zeilenanfang (gTLD-Registries schreiben
   // stattdessen „Domain Status:"), und eine TLD ohne klassischen Port-43-Dienst (.app) lässt es
@@ -185,6 +192,9 @@ async function checkDomain(target, config = {}, deps = { queryWhois, now: Date.n
 
   if (!parsed.valid) {
     const verdict = classifyMissingExpiry(raw, fromIana);
+    if (verdict === "not-registered") {
+      return { up: false, latencyMs, detail: "Domain nicht registriert (Whois: No match)", meta: null };
+    }
     if (verdict === "unusable") {
       return { up: false, latencyMs, detail: "Whois-Antwort nicht auswertbar (Rate-Limit?)", meta: null };
     }
@@ -198,14 +208,16 @@ async function checkDomain(target, config = {}, deps = { queryWhois, now: Date.n
         meta: { expiresAt: null, unknownExpiry: true, registrar, warn: false },
       };
     }
-    // Plausible Registry-Antwort, aber keine bekannte Ablauf-Feldbeschriftung: das Ziel ist
-    // erreichbar, die Frage des Monitors bleibt aber unbeantwortet — als Warnung sichtbar machen,
-    // statt sie als „alles in Ordnung" zu verbuchen.
+    // Plausible Registry-Antwort, aber keine bekannte Ablauf-Feldbeschriftung. Der Text sagt das
+    // offen, aber ohne `warn`: nic.at (.at), SWITCH (.ch), .eu und .nl veröffentlichen
+    // grundsätzlich kein Ablaufdatum und führen auch keine `Status:`-Zeile — eine Warnung hier
+    // wäre je solchem Monitor ein Alarm und danach ein Badge, das nie wieder verschwindet.
+    // Die wirklich gefährlichen Fälle (Abweisung, nicht registriert) sind oben abgefangen.
     return {
       up: true,
       latencyMs,
       detail: "Ablaufdatum nicht erkannt (Whois erreichbar)",
-      meta: { expiresAt: null, unknownExpiry: true, registrar, warn: true },
+      meta: { expiresAt: null, unknownExpiry: true, registrar, warn: false },
     };
   }
 

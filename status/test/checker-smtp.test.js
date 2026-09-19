@@ -272,17 +272,32 @@ test("nicht auflösbares Ziel ist down", async () => {
   assert.equal(result.detail, "Ziel nicht auflösbar");
 });
 
-test("config.port überschreibt den Port im Ziel", async () => {
+// N4: wer „mail.kunde.de:2525" einträgt, meint 2525. Vorher gewann ein per API gesetztes
+// config.port still über die Eingabe, und der Monitor prüfte einen ganz anderen Dienst.
+test("Port im Ziel gewinnt über config.port", async () => {
   const seen = [];
   const result = await withFakeSmtp(
     scriptedServer("220 mail.example.test ESMTP\r\n", { EHLO: "250 mail.example.test\r\n" }),
-    (port) => checkSmtp("mail.example.test:25", { port, starttls: false }, {
+    (port) => checkSmtp(`mail.example.test:${port}`, { port: 9, starttls: false }, {
       ...OK_DEPS,
       connect: (options) => { seen.push(options.port); return net.connect(options); },
-    }),
+    }).then((res) => ({ res, port })),
   );
-  assert.deepEqual(seen.length, 1);
-  assert.equal(result.up, true);
+  assert.deepEqual(seen, [result.port], "verbunden wurde mit dem Port aus dem Ziel, nicht mit config.port");
+  assert.equal(result.res.up, true);
+});
+
+test("config.port greift nur, wenn das Ziel keinen Port nennt", async () => {
+  const seen = [];
+  const result = await withFakeSmtp(
+    scriptedServer("220 mail.example.test ESMTP\r\n", { EHLO: "250 mail.example.test\r\n" }),
+    (port) => checkSmtp("mail.example.test", { port, starttls: false }, {
+      ...OK_DEPS,
+      connect: (options) => { seen.push(options.port); return net.connect(options); },
+    }).then((res) => ({ res, port })),
+  );
+  assert.deepEqual(seen, [result.port]);
+  assert.equal(result.res.up, true);
 });
 
 test("EHLO-Name aus der Konfiguration wird geprüft und gesendet", async () => {

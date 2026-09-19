@@ -200,7 +200,9 @@ async function checkSmtp(target, config = {}, deps = {}) {
 
   const raw = String(target == null ? "" : target).trim();
   const [hostPart, portPart] = raw.split(":");
-  const port = Number(config.port || portPart || DEFAULT_PORT);
+  // Das Ziel gewinnt: wer `mail.kunde.de:2525` einträgt, meint 2525. `config.port` ist nur noch
+  // der Rückfall für Ziele ohne Portangabe — vorher überschrieb er die Eingabe stillschweigend.
+  const port = Number(portPart || config.port || DEFAULT_PORT);
   if (!hostPart || !Number.isInteger(port) || port < 1 || port > 65535) {
     return { up: false, latencyMs: null, detail: "Ungültiges Ziel (host[:port])", meta: null };
   }

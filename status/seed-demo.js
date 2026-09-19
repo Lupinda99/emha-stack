@@ -46,7 +46,9 @@ function demoMonitors() {
     { kind: "emailsec", name: "E-Mail-Sicherheit", target: "example.com", config: { dkimSelectors: [], requireDkim: false, requireDmarcEnforce: false }, intervalSeconds: 21600 },
     { kind: "dnsdrift", name: "DNS-Änderung", target: "example.com", config: { types: DEFAULT_DRIFT_TYPES.slice() }, intervalSeconds: 3600 },
     // Kein `port` in der config — der Port gehört ins Ziel (host[:port]), sonst gewinnt er dort.
-    { kind: "smtp", name: "Mailserver SMTP", target: "example.com:25", config: { starttls: true, tlsWarnDays: 21 }, intervalSeconds: 300 },
+    // Port 587 statt 25: ausgehend ist 25 auf vielen Servern gesperrt, ein Demo-Monitor auf 25
+    // stünde von Anfang an auf „Zeitüberschreitung".
+    { kind: "smtp", name: "Mailserver SMTP", target: "example.com:587", config: { starttls: true, tlsWarnDays: 21 }, intervalSeconds: 300 },
   ];
 }
 

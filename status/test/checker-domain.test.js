@@ -144,7 +144,10 @@ test("checkDomain: blank whois: field means the IANA answer is the only answer",
   assert.equal(res.detail, "Registry veröffentlicht kein Ablaufdatum (Whois erreichbar)");
 });
 
-test("checkDomain: unparseable expiry text stays up but warns instead of passing silently", async () => {
+// N3: der Text sagt offen, dass nichts erkannt wurde — aber ohne Dauerwarnung. nic.at (.at),
+// SWITCH (.ch), .eu und .nl veröffentlichen grundsätzlich kein Ablaufdatum und führen auch keine
+// `Status:`-Zeile; ein warn hier wäre je Monitor ein Alarm und danach ein Badge für immer.
+test("checkDomain: unparseable expiry text stays up and does not raise a permanent warning", async () => {
   const queryWhois = fakeQuery({
     "whois.iana.org": IANA_WITH_REFERRAL,
     "whois.verisign-grs.com": "Domain Name: kunde-beispiel.com\r\nRegistry Expiry Date: see registrar website\r\n",
@@ -153,7 +156,44 @@ test("checkDomain: unparseable expiry text stays up but warns instead of passing
   assert.equal(res.up, true);
   assert.equal(res.detail, "Ablaufdatum nicht erkannt (Whois erreichbar)");
   assert.equal(res.meta.unknownExpiry, true);
-  assert.equal(res.meta.warn, true, "die Frage des Monitors bleibt unbeantwortet — das muss sichtbar sein");
+  assert.equal(res.meta.warn, false);
+});
+
+test("checkDomain: a .at/.ch-style answer without expiry and without Status: line stays quiet", async () => {
+  const nicAt = [
+    "% Copyright (c)2026 by NIC.AT (1)",
+    "domain:          kunde-beispiel.at",
+    "registrant:      ABCD-NICAT",
+    "tech-c:          EFGH-NICAT",
+    "nserver:         ns1.kunde-beispiel.at",
+    "changed:         20240115 10:00:00",
+    "source:          AT-DOM",
+    "",
+  ].join("\r\n");
+  const queryWhois = fakeQuery({ "whois.iana.org": IANA_WITH_REFERRAL, "whois.verisign-grs.com": nicAt });
+  const res = await checkDomain("kunde-beispiel.at", {}, { queryWhois, now });
+  assert.equal(res.up, true);
+  assert.equal(res.meta.warn, false);
+  assert.equal(res.meta.unknownExpiry, true);
+});
+
+// N3, zweiter Teil: eine gelöschte oder nie registrierte Domain ist der teuerste Fall für einen
+// Ablaufmonitor — vorher landete sie im „unbekannt"-Weg und blieb up.
+test("checkDomain: an unregistered domain is down, not 'expiry unknown'", async () => {
+  const answers = [
+    "No match for \"KUNDE-BEISPIEL.COM\".\r\n>>> Last update of whois database: 2026-09-19T00:00:00Z <<<\r\nTerms of Use: ...",
+    "NOT FOUND\r\nThis query returned no objects, see https://example.invalid/ for terms of use.",
+    "No entries found for the selected source(s).\r\nCopyright notice and a long enough disclaimer text.",
+    "Domain not found.\r\nThis domain name is available for registration, see the terms of use below.",
+    "Domain: kunde-beispiel.de\r\nStatus: free\r\nChanged: 2026-01-01T00:00:00+01:00\r\nDisclaimer text.",
+  ];
+  for (const answer of answers) {
+    const queryWhois = fakeQuery({ "whois.iana.org": IANA_WITH_REFERRAL, "whois.verisign-grs.com": answer });
+    const res = await checkDomain("kunde-beispiel.com", {}, { queryWhois, now });
+    assert.equal(res.up, false, answer.slice(0, 30));
+    assert.equal(res.detail, "Domain nicht registriert (Whois: No match)");
+    assert.equal(res.meta, null);
+  }
 });
 
 // C1: eine Antwort ohne Datum ist nur dann „in Ordnung", wenn sie plausibel eine Registry-Auskunft

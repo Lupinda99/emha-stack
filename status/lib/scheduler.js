@@ -23,6 +23,18 @@ const MAX_CONCURRENT = 8;
 // loadState → advance → UPDATE überschnitten und Zählerstände verloren.
 const inFlight = new Set();
 
+// Prüfen und Reservieren in EINEM synchronen Schritt. Getrennt („has(...)" hier, „add(...)" dort)
+// liegt zwischen beiden ein Yield-Punkt, an dem eine wartende Continuation den Slot belegen kann —
+// genau die Lücke, die die erste Fassung noch offen ließ.
+function acquire(monitorId) {
+  if (inFlight.has(monitorId)) return false;
+  inFlight.add(monitorId);
+  return true;
+}
+function release(monitorId) {
+  inFlight.delete(monitorId);
+}
+
 // Deterministic per-monitor jitter (0–10% of its interval, capped at 5s) so monitors sharing an
 // interval don't all fire in the same tick forever.
 function jitterMs(monitorId, intervalMs) {
@@ -124,18 +136,28 @@ async function runEscalations(db, now) {
   }
 }
 
-async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
-  // Slot synchron belegen, bevor irgendein await passiert — dadurch kann zwischen dem Warten der
-  // Rebaseline-Route und diesem add() kein Tick dazwischenfunken.
-  inFlight.add(monitor.id);
+// `options.locked` sagt: der Aufrufer hält den Slot schon (die Rebaseline-Route, die zwischen
+// ihrem acquire und diesem Aufruf die Konfiguration schreibt). Ohne dieses Kennzeichen müsste sie
+// den Slot vor dem Aufruf freigeben — und genau dann könnte ein Tick dazwischenrutschen.
+async function evaluateMonitor(db, monitor, now, maintenanceWindows, options = {}) {
+  if (options.locked) return evaluateMonitorInner(db, monitor, now, maintenanceWindows);
+  if (!acquire(monitor.id)) return; // läuft bereits — kein zweiter Durchgang
   try {
     return await evaluateMonitorInner(db, monitor, now, maintenanceWindows);
   } finally {
-    inFlight.delete(monitor.id);
+    release(monitor.id);
   }
 }
 
-async function evaluateMonitorInner(db, monitor, now, maintenanceWindows) {
+async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
+  // Die Zeile frisch lesen, nicht die aus dem Tick-Start verwenden: zwischen `SELECT * FROM
+  // monitors` am Anfang eines Ticks und dem Moment, in dem ein Arbeiter diesen Monitor abarbeitet,
+  // liegen bis zu mehrere Sekunden — in denen eine Admin-Aktion Ziel, Konfiguration (dnsdrift-
+  // Basis!) oder den Aktiv-Zustand geändert haben kann. Mit dem veralteten Objekt hätte der Tick
+  // gegen die alte Basis geprüft und die gerade abgenickte Änderung als Störung gemeldet.
+  const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(fromCaller.id);
+  if (!monitor || !monitor.active) return; // zwischenzeitlich gelöscht oder pausiert
+
   let result;
   if (monitor.kind === "internal") {
     result = await runInternalCheck(monitor.target);
@@ -206,11 +228,12 @@ async function tick(db) {
     return now - lastCheckAt >= intervalMs + jitterMs(m.id, intervalMs);
   });
 
-  // Die zweite Prüfung ist die tragende: `due` wird einmal am Anfang gefiltert, die acht Arbeiter
-  // greifen sich ihre Monitore aber nacheinander ab — bis ein Arbeiter an Monitor 7 kommt, kann
-  // die Rebaseline-Route ihn längst übernommen haben.
+  // `due` wird einmal am Anfang gefiltert, die acht Arbeiter greifen sich ihre Monitore aber
+  // nacheinander ab — bis ein Arbeiter an Monitor 7 kommt, kann die Rebaseline-Route ihn längst
+  // übernommen haben. Deshalb reserviert erst evaluateMonitor selbst (synchron, prüfen und
+  // belegen in einem Schritt) und überspringt, wenn der Slot belegt ist.
   await runWithConcurrency(due, MAX_CONCURRENT, (m) =>
-    inFlight.has(m.id) ? Promise.resolve() : evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
+    evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
   );
   await runEscalations(db, now).catch((err) => console.error("escalation sweep failed", err));
 
@@ -226,4 +249,4 @@ function start(db) {
   return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
 }
 
-module.exports = { start, tick, evaluateMonitor, jitterMs, shouldAlertWarn, inFlight };
+module.exports = { start, tick, evaluateMonitor, jitterMs, shouldAlertWarn, inFlight, acquire, release };

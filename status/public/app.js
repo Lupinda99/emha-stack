@@ -421,14 +421,15 @@ function monitorFormFields(kind, m) {
       // hat den eingetippten `:2525` stillschweigend überschrieben. Das Ziel ist die eine Quelle.
       field(
         `<label for="mf-target">Mailserver (host[:port])</label>`,
-        `<input id="mf-target" required placeholder="mail.kunde-beispiel.de:25" value="${escapeHtml(m?.target || "")}">
-         <p class="muted">Ohne Portangabe wird 25 geprüft. 465 = implizites TLS, 587 = Submission. Kein IPv6-Literal als Ziel — Hostname oder IPv4-Adresse.</p>`
+        `<input id="mf-target" required placeholder="mail.kunde.de:587" value="${escapeHtml(m?.target || "")}">
+         <p class="muted">Port 25 ist ausgehend auf vielen Servern gesperrt — für Prüfungen von hier meist 587 (STARTTLS) oder 465 (TLS) verwenden. Kein IPv6-Literal.</p>`
       ) +
       field(
         `<label>STARTTLS</label>`,
         `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} style="margin-right:5px;">STARTTLS nutzen, wenn der Server es anbietet</label>`
       ) +
-      field(`<label for="mf-smtpwarn">Warnung ab wie vielen Tagen vor Zertifikatsablauf</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="365" value="${cfg.tlsWarnDays ?? 21}">`)
+      // 180 wie beim tls-Monitor: darüber lehnt validateKindConfig serverseitig ab.
+      field(`<label for="mf-smtpwarn">Warnung ab wie vielen Tagen vor Zertifikatsablauf</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">`)
     );
   }
   return "";

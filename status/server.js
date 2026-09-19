@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { start: startScheduler, evaluateMonitor, inFlight } = require("./lib/scheduler");
+const { start: startScheduler, evaluateMonitor, acquire, release } = require("./lib/scheduler");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
 const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
@@ -122,6 +122,15 @@ function sanitizeDriftTypes(types) {
   return DRIFT_TYPES.filter((t) => chosen.includes(t));
 }
 
+// `snapshotDns` wertet ENOTFOUND/ENODATA bewusst als leere Menge — ein gelöschter MX-Eintrag ist
+// eine Änderung, kein Fehler. Beim Erfassen einer Basis heißt „in allen Typen leer" aber, dass das
+// Ziel gar nicht existiert: ohne diese Prüfung ließ sich `does-not-exist.invalid` mit 201 und der
+// Basis {A:[],MX:[],…} anlegen, und der Monitor stand danach dauerhaft auf „unverändert".
+function emptySnapshotError(target, types, snapshot) {
+  const hasAny = types.some((type) => Array.isArray(snapshot[type]) && snapshot[type].length > 0);
+  return hasAny ? null : `Keine DNS-Einträge für ${target} gefunden — Ziel prüfen`;
+}
+
 app.get("/api/monitors", (req, res) => {
   let rows = db.prepare("SELECT * FROM monitors ORDER BY locked DESC, sort_order ASC, id ASC").all();
   if (req.query.kind) rows = rows.filter((r) => r.kind === req.query.kind);
@@ -190,12 +199,15 @@ app.post("/api/monitors", requireAdmin, async (req, res) => {
     delete config.baseline;
     delete config.baselineAt;
     config.types = sanitizeDriftTypes(config.types);
+    const driftTarget = String(req.body.target).trim();
     try {
-      config.baseline = await snapshotDns(String(req.body.target).trim(), config.types);
+      config.baseline = await snapshotDns(driftTarget, config.types);
       config.baselineAt = now;
     } catch (snapshotErr) {
       return res.status(400).json({ error: snapshotErr.message });
     }
+    const emptyErr = emptySnapshotError(driftTarget, config.types, config.baseline);
+    if (emptyErr) return res.status(400).json({ error: emptyErr });
   }
   if (kind === "heartbeat") {
     config.heartbeatToken = crypto.randomBytes(24).toString("hex");
@@ -239,6 +251,8 @@ app.put("/api/monitors/:id", requireAdmin, async (req, res) => {
       } catch (snapshotErr) {
         return res.status(400).json({ error: snapshotErr.message });
       }
+      const emptyErr = emptySnapshotError(newTarget, types, config.baseline);
+      if (emptyErr) return res.status(400).json({ error: emptyErr });
     } else {
       config.baseline = existingConfig.baseline;
       config.baselineAt = existingConfig.baselineAt;
@@ -277,13 +291,16 @@ app.post("/api/monitors/:id/test", requireAdmin, async (req, res) => {
   res.json(await runCheck(row.kind, row.target, config));
 });
 
-// Wartet, bis der Scheduler diesen Monitor gerade nicht auswertet. Ein laufender dnsdrift-Check
+// Belegt den Auswertungs-Slot des Monitors, notfalls nach Warten. Ein laufender dnsdrift-Check
 // darf bis 5 s je Record-Typ dauern und trägt noch die alte Basis im Speicher — schriebe die Route
 // in dieser Zeit, käme der Tick danach mit einem „geändert"-Ergebnis an und löste Vorfall und
 // GESTÖRT-Alarm aus, obwohl die Änderung gerade abgenickt wurde.
-async function waitUntilNotInFlight(monitorId, timeoutMs = 10000) {
+//
+// `acquire` prüft und belegt in einem synchronen Schritt; erst dadurch gibt es zwischen „ist frei"
+// und „gehört mir" keinen Yield-Punkt mehr, an dem ein Arbeiter des Ticks dazwischenkommt.
+async function acquireMonitorSlot(monitorId, timeoutMs = 10000) {
   const deadline = Date.now() + timeoutMs;
-  while (inFlight.has(Number(monitorId))) {
+  while (!acquire(monitorId)) {
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
@@ -305,19 +322,25 @@ app.post("/api/monitors/:id/rebaseline", requireAdmin, async (req, res) => {
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
-  // Erst nach der (langsamen) Abfrage warten, dann ohne weiteres await schreiben und nachprüfen:
-  // evaluateMonitor belegt den Slot synchron, es kann also kein Tick dazwischenrutschen.
-  if (!(await waitUntilNotInFlight(row.id))) {
+  const emptyErr = emptySnapshotError(row.target, types, baseline);
+  if (emptyErr) return res.status(400).json({ error: emptyErr });
+  // Erst nach der (langsamen) Abfrage den Slot belegen und ihn über Schreiben UND Nachprüfen
+  // halten — evaluateMonitor läuft deshalb mit `locked: true` und reserviert nicht noch einmal.
+  if (!(await acquireMonitorSlot(row.id))) {
     return res.status(409).json({ error: "Prüfung läuft gerade, bitte erneut versuchen" });
   }
-  const baselineAt = Date.now();
-  config.types = types;
-  config.baseline = baseline;
-  config.baselineAt = baselineAt;
-  db.prepare("UPDATE monitors SET config = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(config), baselineAt, row.id);
-  const updated = db.prepare("SELECT * FROM monitors WHERE id = ?").get(row.id);
-  await evaluateMonitor(db, updated, Date.now(), loadActiveWindows(db));
-  res.json({ ok: true, baselineAt });
+  try {
+    const baselineAt = Date.now();
+    config.types = types;
+    config.baseline = baseline;
+    config.baselineAt = baselineAt;
+    db.prepare("UPDATE monitors SET config = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(config), baselineAt, row.id);
+    const updated = db.prepare("SELECT * FROM monitors WHERE id = ?").get(row.id);
+    await evaluateMonitor(db, updated, Date.now(), loadActiveWindows(db), { locked: true });
+    res.json({ ok: true, baselineAt });
+  } finally {
+    release(row.id);
+  }
 });
 
 app.post("/api/monitors/preview-test", requireAdmin, async (req, res) => {
@@ -330,8 +353,13 @@ app.post("/api/monitors/preview-test", requireAdmin, async (req, res) => {
   // erfasst" melden. Stattdessen einmal abfragen und zeigen, was die Basis enthalten wird.
   if (kind === "dnsdrift" && !(config && config.baseline)) {
     const types = sanitizeDriftTypes(config && config.types);
+    const driftTarget = String(target || "").trim();
     try {
-      const current = await snapshotDns(String(target || "").trim(), types);
+      const current = await snapshotDns(driftTarget, types);
+      // Dieselbe Prüfung wie beim Speichern, damit der Testlauf nicht „Basis: A 0, MX 0" als
+      // Erfolg zeigt und das Speichern danach mit 400 antwortet.
+      const emptyErr = emptySnapshotError(driftTarget, types, current);
+      if (emptyErr) return res.json({ up: false, latencyMs: null, detail: emptyErr, meta: null });
       const summary = types.map((t) => `${t} ${(current[t] || []).length}`).join(", ");
       return res.json({ up: true, latencyMs: null, detail: `Basis wird beim Speichern erfasst: ${summary}`, meta: { current } });
     } catch (err) {
