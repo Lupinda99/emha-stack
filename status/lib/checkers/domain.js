@@ -40,8 +40,32 @@ function parseWhoisExpiry(raw) {
   return { valid: true, date: d.toISOString() };
 }
 
+// Aufgerundet, nicht gerundet: „noch 1 Tag" muss heißen „die Registrierung läuft noch", nicht
+// „sie ist seit 11 Stunden weg". Mit Math.round wäre eine Domain, die in 10 Stunden abläuft,
+// bereits bei 0 gelandet und der Monitor hätte einen halben Tag zu früh „GESTÖRT" gemeldet.
+// Damit gilt: daysRemaining > 0 ⇔ noch gültig, <= 0 ⇔ abgelaufen.
 function daysUntil(isoDate, now = Date.now()) {
-  return Math.round((new Date(isoDate).getTime() - now) / (1000 * 60 * 60 * 24));
+  const days = Math.ceil((new Date(isoDate).getTime() - now) / (1000 * 60 * 60 * 24));
+  return days === 0 ? 0 : days; // Math.ceil liefert für knapp negative Werte -0
+}
+
+// Eine Whois-Antwort ohne erkanntes Ablaufdatum hat drei sehr verschiedene Ursachen, und ein
+// Ablaufmonitor darf sie nicht in einen Topf werfen: „die Registry veröffentlicht grundsätzlich
+// keins" ist in Ordnung, „wir wurden abgewiesen" ist es nicht. Steht eine .de-Domain fünf Tage
+// vor dem Ablauf und antwortet DENIC in dieser Woche mit einem Rate-Limit, darf der Monitor nicht
+// durchgehend grün bleiben.
+const MIN_PLAUSIBLE_WHOIS_CHARS = 40;
+// Wortgrenzen, damit ein Registrar namens „… Limited" nicht als Rate-Limit-Abweisung gilt.
+const WHOIS_REFUSAL_RE = /\b(limit|exceeded|quota|denied|blocked)\b|too many/i;
+
+function classifyMissingExpiry(raw, fromIana) {
+  const text = String(raw || "").trim();
+  if (text.length < MIN_PLAUSIBLE_WHOIS_CHARS || WHOIS_REFUSAL_RE.test(text)) return "unusable";
+  // DENIC & Co. führen eine eigene `Status:`-Zeile am Zeilenanfang (gTLD-Registries schreiben
+  // stattdessen „Domain Status:"), und eine TLD ohne klassischen Port-43-Dienst (.app) lässt es
+  // bei der IANA-Antwort bewenden. Beides sind reguläre Auskünfte ohne Ablaufdatum.
+  if (/^Status:/im.test(text) || fromIana) return "no-expiry-by-design";
+  return "unknown";
 }
 
 // Best-effort field extraction across registries — label spellings vary a lot, so this tries the
@@ -115,11 +139,14 @@ function referredWhoisServer(ianaResponse) {
   return match && match[1] ? match[1] : null;
 }
 
+// Liefert `fromIana` mit: ob die Antwort von der Registry selbst kam oder ob es bei der
+// IANA-Auskunft blieb (kein Referral-Server) — das entscheidet mit darüber, ob eine Antwort ohne
+// Ablaufdatum in Ordnung ist oder nicht (siehe classifyMissingExpiry).
 async function lookupWhois(domain, queryFn) {
   const ianaResult = await queryFn(IANA_WHOIS_SERVER, domain);
   const referred = referredWhoisServer(ianaResult);
-  if (!referred) return String(ianaResult || "");
-  return String((await queryFn(referred, domain)) || "");
+  if (!referred) return { raw: String(ianaResult || ""), fromIana: true };
+  return { raw: String((await queryFn(referred, domain)) || ""), fromIana: false };
 }
 
 // Formatted in UTC rather than via toLocaleDateString so the shown day never depends on the
@@ -139,9 +166,9 @@ async function checkDomain(target, config = {}, deps = { queryWhois, now: Date.n
 
   const warnDays = Math.min(Math.max(Number(config.domainWarnDays) || DEFAULT_WARN_DAYS, MIN_WARN_DAYS), MAX_WARN_DAYS);
 
-  let raw;
+  let whois;
   try {
-    raw = await lookupWhois(domain, queryFn);
+    whois = await lookupWhois(domain, queryFn);
   } catch (err) {
     if (err instanceof BlockedTargetError || err.code === "EBLOCKEDTARGET") {
       return { up: false, latencyMs: Date.now() - startedAt, detail: err.message, meta: null };
@@ -150,19 +177,35 @@ async function checkDomain(target, config = {}, deps = { queryWhois, now: Date.n
   }
 
   const latencyMs = Date.now() - startedAt;
+  const { raw, fromIana } = whois;
   // The raw text never goes into meta: it is long, varies per registry and would bloat every
   // state row and alert payload. Only the extracted fields are kept.
   const { expiryDate, registrar } = extractWhoisFields(raw);
   const parsed = parseWhoisExpiry(expiryDate);
 
   if (!parsed.valid) {
-    // DENIC (.de) and registries without a classic port-43 service (.app) answer without an
-    // expiry date at all. That is not a failure — the domain is fine as far as we can tell.
+    const verdict = classifyMissingExpiry(raw, fromIana);
+    if (verdict === "unusable") {
+      return { up: false, latencyMs, detail: "Whois-Antwort nicht auswertbar (Rate-Limit?)", meta: null };
+    }
+    if (verdict === "no-expiry-by-design") {
+      // DENIC (.de) and registries without a classic port-43 service (.app) answer without an
+      // expiry date at all. That is not a failure — the domain is fine as far as we can tell.
+      return {
+        up: true,
+        latencyMs,
+        detail: "Registry veröffentlicht kein Ablaufdatum (Whois erreichbar)",
+        meta: { expiresAt: null, unknownExpiry: true, registrar, warn: false },
+      };
+    }
+    // Plausible Registry-Antwort, aber keine bekannte Ablauf-Feldbeschriftung: das Ziel ist
+    // erreichbar, die Frage des Monitors bleibt aber unbeantwortet — als Warnung sichtbar machen,
+    // statt sie als „alles in Ordnung" zu verbuchen.
     return {
       up: true,
       latencyMs,
-      detail: "Registry veröffentlicht kein Ablaufdatum (Whois erreichbar)",
-      meta: { expiresAt: null, unknownExpiry: true, registrar, warn: false },
+      detail: "Ablaufdatum nicht erkannt (Whois erreichbar)",
+      meta: { expiresAt: null, unknownExpiry: true, registrar, warn: true },
     };
   }
 
@@ -170,7 +213,9 @@ async function checkDomain(target, config = {}, deps = { queryWhois, now: Date.n
   const up = daysRemaining > 0;
   let detail;
   if (up) detail = `läuft ab am ${formatDateDe(parsed.date)} (noch ${daysRemaining} Tage)`;
-  else if (daysRemaining === 0) detail = `läuft heute ab (${formatDateDe(parsed.date)})`;
+  // Mit Math.ceil heißt 0 nicht mehr „läuft irgendwann heute ab", sondern „ist innerhalb der
+  // letzten 24 Stunden abgelaufen" — der Text muss das sagen.
+  else if (daysRemaining === 0) detail = `abgelaufen (heute, ${formatDateDe(parsed.date)})`;
   else detail = `abgelaufen seit ${Math.abs(daysRemaining)} Tagen`;
   if (registrar) detail += ` · Registrar ${registrar}`;
 

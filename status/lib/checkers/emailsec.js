@@ -134,7 +134,10 @@ async function checkEmailsec(target, config = {}, deps = { dnsResolver: dnsPromi
     const lookups = spf.lookupCount || 0;
     // Mehrere SPF-Einträge an der Domain sind laut RFC 7208 ein PermError — die Lib führt das als
     // Issue, nicht als Status, also hier eigens abfragen.
-    const spfMultiple = (spf.issues || []).some((i) => i.includes("Mehrere SPF-Einträge"));
+    // ... aber nur an der überwachten Domain. Die Lib erzeugt denselben Issue für jede Domain der
+    // include-Kette; ein fremder Anbieter mit zwei SPF-Records würde den Kunden-Monitor sonst auf
+    // „gestört" setzen, obwohl der Kunde nichts falsch gemacht hat und nichts reparieren kann.
+    const spfMultiple = (spf.issues || []).some((i) => i.startsWith(`Mehrere SPF-Einträge bei ${host} `));
     const spfOk = spf.found && spf.status !== "fail" && !spfMultiple && lookups <= 10;
     const dmarcPolicy = dmarc.parsed ? dmarc.parsed.p : null;
     const dmarcOk = dmarc.found && dmarc.status !== "fail";

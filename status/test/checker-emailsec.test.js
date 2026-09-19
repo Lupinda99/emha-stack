@@ -78,6 +78,23 @@ test("mehrere SPF-Einträge an der Domain: down (PermError)", async () => {
   assert.ok(result.meta.issues.some((i) => i.text.includes("Mehrere SPF-Einträge")));
 });
 
+// I3: die Lib meldet „Mehrere SPF-Einträge" für JEDE Domain der include-Kette. Nur die überwachte
+// Domain darf den Monitor rot färben — an einer fremden Anbieter-Domain kann der Kunde nichts
+// reparieren.
+test("mehrere SPF-Einträge bei einer eingebundenen Fremddomain: bleibt up", async () => {
+  const records = {
+    "example.com": ["v=spf1 include:fremd.test -all"],
+    "fremd.test": ["v=spf1 ip4:203.0.113.0/24 -all", "v=spf1 ip4:198.51.100.1 -all"],
+    "_dmarc.example.com": ["v=DMARC1; p=reject; rua=mailto:dmarc@example.com"],
+    "default._domainkey.example.com": ["v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC"],
+  };
+  const result = await checkEmailsec("example.com", {}, { dnsResolver: fakeResolver(records) });
+  assert.equal(result.up, true, "fremde Kette darf den Kunden-Monitor nicht stören");
+  assert.ok(result.detail.startsWith("SPF ok"), result.detail);
+  // Sichtbar bleibt der Befund trotzdem — nur eben als Warnung, nicht als Ausfall.
+  assert.ok(result.meta.issues.some((i) => i.text.includes("Mehrere SPF-Einträge bei fremd.test")));
+});
+
 test("DMARC p=none: bleibt up, setzt aber die Warnung", async () => {
   const records = { ...OK_RECORDS, "_dmarc.example.com": ["v=DMARC1; p=none; rua=mailto:dmarc@example.com"] };
   const result = await checkEmailsec("example.com", {}, { dnsResolver: fakeResolver(records) });

@@ -45,7 +45,8 @@ function demoMonitors() {
     { kind: "domain", name: "Domain-Ablauf", target: "example.org", config: { domainWarnDays: 30 }, intervalSeconds: 86400 },
     { kind: "emailsec", name: "E-Mail-Sicherheit", target: "example.com", config: { dkimSelectors: [], requireDkim: false, requireDmarcEnforce: false }, intervalSeconds: 21600 },
     { kind: "dnsdrift", name: "DNS-Änderung", target: "example.com", config: { types: DEFAULT_DRIFT_TYPES.slice() }, intervalSeconds: 3600 },
-    { kind: "smtp", name: "Mailserver SMTP", target: "example.com", config: { port: 25, starttls: true, tlsWarnDays: 21 }, intervalSeconds: 300 },
+    // Kein `port` in der config — der Port gehört ins Ziel (host[:port]), sonst gewinnt er dort.
+    { kind: "smtp", name: "Mailserver SMTP", target: "example.com:25", config: { starttls: true, tlsWarnDays: 21 }, intervalSeconds: 300 },
   ];
 }
 

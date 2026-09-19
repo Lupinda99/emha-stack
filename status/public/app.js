@@ -2,10 +2,13 @@ const view = document.getElementById("view");
 let me = { name: "", email: "", isAdmin: false };
 let customersCache = [];
 
+// textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
+// stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
+// ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function fmtDate(ts) {
   return ts ? new Date(ts).toLocaleString("de-DE") : "—";
@@ -413,16 +416,13 @@ function monitorFormFields(kind, m) {
     );
   }
   if (kind === "smtp") {
-    const port = cfg.port || 25;
     return (
+      // Kein zweites Port-Feld: ein Select neben einem Ziel, das selbst einen Port tragen darf,
+      // hat den eingetippten `:2525` stillschweigend überschrieben. Das Ziel ist die eine Quelle.
       field(
         `<label for="mf-target">Mailserver (host[:port])</label>`,
-        `<input id="mf-target" required placeholder="mail.kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">
-         <p class="muted">Kein IPv6-Literal als Ziel — Hostname oder IPv4-Adresse.</p>`
-      ) +
-      field(
-        `<label for="mf-smtpport">Port</label>`,
-        `<select id="mf-smtpport">${[25, 465, 587].map((p) => `<option value="${p}" ${port === p ? "selected" : ""}>${p}${p === 465 ? " (implizites TLS)" : p === 587 ? " (Submission)" : ""}</option>`).join("")}</select>`
+        `<input id="mf-target" required placeholder="mail.kunde-beispiel.de:25" value="${escapeHtml(m?.target || "")}">
+         <p class="muted">Ohne Portangabe wird 25 geprüft. 465 = implizites TLS, 587 = Submission. Kein IPv6-Literal als Ziel — Hostname oder IPv4-Adresse.</p>`
       ) +
       field(
         `<label>STARTTLS</label>`,
@@ -468,8 +468,9 @@ function collectMonitorConfig(kind) {
     return { types };
   }
   if (kind === "smtp") {
+    // Kein `port`: der Port steht im Ziel (host[:port]). Schickte die Oberfläche hier einen mit,
+    // gewänne er im Checker über die Eingabe des Admins.
     return {
-      port: Number(document.getElementById("mf-smtpport").value) || 25,
       starttls: document.getElementById("mf-starttls").checked,
       tlsWarnDays: Number(document.getElementById("mf-smtpwarn").value) || 21,
     };

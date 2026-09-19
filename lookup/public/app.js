@@ -1,9 +1,12 @@
 const view = document.getElementById("view");
 
+// textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
+// stehen. Mehrere Stellen setzen Werte in `value="…"`/`data-…="…"`, wo ein `"` aus dem Attribut
+// ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 async function api(path, body) {

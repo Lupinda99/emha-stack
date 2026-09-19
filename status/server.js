@@ -5,9 +5,9 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { start: startScheduler, evaluateMonitor } = require("./lib/scheduler");
+const { start: startScheduler, evaluateMonitor, inFlight } = require("./lib/scheduler");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
-const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor } = require("./lib/kinds");
+const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
 const { summarizeMonitor, dailySeries } = require("./lib/availability");
 const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
@@ -179,7 +179,11 @@ app.post("/api/monitors", requireAdmin, async (req, res) => {
   if (err) return res.status(400).json({ error: err });
   const now = Date.now();
   const kind = req.body.kind;
-  const config = { ...(req.body.config || {}) };
+  // Ablehnender Schritt vor dem Persistieren: erst prüfen, dann auf die bekannten Schlüssel der
+  // Art eindampfen. Erst danach ergänzt der Server sein eigenes Material (Basis, Heartbeat-Token).
+  const configErr = validateKindConfig(kind, req.body.config);
+  if (configErr) return res.status(400).json({ error: configErr });
+  const config = pickKnownConfigKeys(kind, req.body.config || {});
   if (kind === "dnsdrift") {
     // Die Basis wird ausschließlich hier erfasst, nie vom Client übernommen — sonst könnte jemand
     // eine Basis setzen, die nie existiert hat, und der Monitor bestätigt sich selbst.
@@ -215,7 +219,9 @@ app.put("/api/monitors/:id", requireAdmin, async (req, res) => {
   const err = validateMonitorInput(req.body, row.kind);
   if (err) return res.status(400).json({ error: err });
   const existingConfig = JSON.parse(row.config || "{}");
-  const config = { ...existingConfig, ...(req.body.config || {}) };
+  const configErr = validateKindConfig(row.kind, req.body.config);
+  if (configErr) return res.status(400).json({ error: configErr });
+  const config = pickKnownConfigKeys(row.kind, { ...existingConfig, ...(req.body.config || {}) });
   // Never let a client overwrite the heartbeat token via a normal edit — regenerate.js/route below is the only way.
   if (row.kind === "heartbeat") config.heartbeatToken = existingConfig.heartbeatToken;
   if (row.kind === "dnsdrift") {
@@ -271,6 +277,19 @@ app.post("/api/monitors/:id/test", requireAdmin, async (req, res) => {
   res.json(await runCheck(row.kind, row.target, config));
 });
 
+// Wartet, bis der Scheduler diesen Monitor gerade nicht auswertet. Ein laufender dnsdrift-Check
+// darf bis 5 s je Record-Typ dauern und trägt noch die alte Basis im Speicher — schriebe die Route
+// in dieser Zeit, käme der Tick danach mit einem „geändert"-Ergebnis an und löste Vorfall und
+// GESTÖRT-Alarm aus, obwohl die Änderung gerade abgenickt wurde.
+async function waitUntilNotInFlight(monitorId, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (inFlight.has(Number(monitorId))) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return true;
+}
+
 // „Neue Basis übernehmen": erfasst den DNS-Zustand von jetzt als neue Basis und prüft sofort nach,
 // damit Tabelle und Zustand nicht bis zum nächsten Scheduler-Tick eine Änderung anzeigen, die
 // gerade eben abgenickt wurde.
@@ -286,6 +305,11 @@ app.post("/api/monitors/:id/rebaseline", requireAdmin, async (req, res) => {
   } catch (err) {
     return res.status(400).json({ error: err.message });
   }
+  // Erst nach der (langsamen) Abfrage warten, dann ohne weiteres await schreiben und nachprüfen:
+  // evaluateMonitor belegt den Slot synchron, es kann also kein Tick dazwischenrutschen.
+  if (!(await waitUntilNotInFlight(row.id))) {
+    return res.status(409).json({ error: "Prüfung läuft gerade, bitte erneut versuchen" });
+  }
   const baselineAt = Date.now();
   config.types = types;
   config.baseline = baseline;
@@ -299,6 +323,9 @@ app.post("/api/monitors/:id/rebaseline", requireAdmin, async (req, res) => {
 app.post("/api/monitors/preview-test", requireAdmin, async (req, res) => {
   const { kind, target, config } = req.body || {};
   if (!MONITOR_KINDS.includes(kind) || kind === "heartbeat") return res.status(400).json({ error: "Ungültiger Typ" });
+  // Auch der einmalige Testlauf spricht mit der Außenwelt — dieselbe Prüfung wie beim Speichern.
+  const configErr = validateKindConfig(kind, config);
+  if (configErr) return res.status(400).json({ error: configErr });
   // dnsdrift hat vor dem Speichern noch keine Basis — der Checker würde hier immer „Keine DNS-Basis
   // erfasst" melden. Stattdessen einmal abfragen und zeigen, was die Basis enthalten wird.
   if (kind === "dnsdrift" && !(config && config.baseline)) {

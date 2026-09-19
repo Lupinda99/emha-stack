@@ -1,6 +1,15 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, formatSeconds, intervalErrorFor } = require("../lib/kinds");
+const {
+  MONITOR_KINDS,
+  KIND_INTERVALS,
+  intervalBoundsFor,
+  formatSeconds,
+  intervalErrorFor,
+  validateKindConfig,
+  pickKnownConfigKeys,
+  CONFIG_KEYS,
+} = require("../lib/kinds");
 
 test("every selectable kind has interval bounds", () => {
   for (const kind of MONITOR_KINDS) {
@@ -48,4 +57,73 @@ test("interval error text names the bounds of the kind", () => {
   assert.equal(intervalErrorFor("domain"), "Intervall muss zwischen 1 Stunde und 24 Stunden liegen");
   assert.equal(intervalErrorFor("dnsdrift"), "Intervall muss zwischen 5 Minuten und 24 Stunden liegen");
   assert.equal(intervalErrorFor("http"), "Intervall muss zwischen 1 Minute und 1 Stunde liegen");
+});
+
+// --- validateKindConfig (I8) ------------------------------------------------------------------
+// Ohne diese Prüfung landete jedes Feld aus req.body.config ungeprüft in der Datenbank.
+
+test("blacklist zones must be a non-empty subset of the known zones", () => {
+  assert.equal(validateKindConfig("blacklist", {}), null, "ohne zones gilt die Standardliste");
+  assert.equal(validateKindConfig("blacklist", { zones: ["zen.spamhaus.org", "bl.spamcop.net"] }), null);
+  assert.equal(validateKindConfig("blacklist", { zones: ["ZEN.SPAMHAUS.ORG"] }), null, "Groß-/Kleinschreibung egal");
+  // Der eigentliche Grund für diese Prüfung: eine fremde Zone wäre ein wiederkehrender
+  // DNS-Kanal, über den die geprüften IPs abfließen.
+  assert.match(validateKindConfig("blacklist", { zones: ["exfil.angreifer.tld"] }), /Unbekannte Blacklist-Zone/);
+  assert.match(validateKindConfig("blacklist", { zones: [] }), /nicht-leere Liste/);
+  assert.match(validateKindConfig("blacklist", { zones: "zen.spamhaus.org" }), /nicht-leere Liste/);
+});
+
+test("smtp port is limited to the known mail ports and heloName to hostname characters", () => {
+  for (const port of [25, 465, 587, 2525]) assert.equal(validateKindConfig("smtp", { port }), null, String(port));
+  assert.match(validateKindConfig("smtp", { port: 9200 }), /SMTP-Port/);
+  assert.match(validateKindConfig("smtp", { port: "nope" }), /SMTP-Port/);
+  assert.equal(validateKindConfig("smtp", { heloName: "status-check.invalid" }), null);
+  assert.match(validateKindConfig("smtp", { heloName: "böse\r\nMAIL FROM:<x>" }), /HELO-Name/);
+  assert.match(validateKindConfig("smtp", { starttls: "ja" }), /starttls/);
+  assert.equal(validateKindConfig("smtp", { starttls: false }), null);
+});
+
+test("emailsec selectors and flags are checked", () => {
+  assert.equal(validateKindConfig("emailsec", { dkimSelectors: ["s1", "mail._x-1"] }), null);
+  assert.equal(validateKindConfig("emailsec", { dkimSelectors: [] }), null);
+  assert.match(validateKindConfig("emailsec", { dkimSelectors: 's1" onfocus="x' }), /Liste/);
+  assert.match(validateKindConfig("emailsec", { dkimSelectors: ['s1" onfocus="x'] }), /Ungültiger DKIM-Selektor/);
+  assert.match(validateKindConfig("emailsec", { dkimSelectors: new Array(21).fill("s1") }), /Höchstens 20/);
+  assert.match(validateKindConfig("emailsec", { requireDkim: "ja" }), /requireDkim/);
+  assert.equal(validateKindConfig("emailsec", { requireDkim: true, requireDmarcEnforce: false }), null);
+});
+
+test("day and timeout limits apply across kinds", () => {
+  assert.equal(validateKindConfig("domain", { domainWarnDays: 180 }), null);
+  assert.match(validateKindConfig("domain", { domainWarnDays: 0 }), /Domain-Ablauf/);
+  assert.match(validateKindConfig("domain", { domainWarnDays: 181 }), /Domain-Ablauf/);
+  assert.match(validateKindConfig("tls", { tlsWarnDays: 999 }), /Zertifikatsablauf/);
+  assert.match(validateKindConfig("smtp", { timeoutMs: 999999 }), /Zeitlimit/);
+  assert.equal(validateKindConfig("smtp", { timeoutMs: 8000 }), null);
+});
+
+test("dnsdrift types must be known record types", () => {
+  assert.equal(validateKindConfig("dnsdrift", { types: ["a", "MX"] }), null);
+  assert.match(validateKindConfig("dnsdrift", { types: ["A", "HTTPS"] }), /Unbekannter Eintragstyp/);
+  assert.match(validateKindConfig("dnsdrift", { types: "A" }), /Liste/);
+});
+
+test("unknown config keys are dropped per kind", () => {
+  const picked = pickKnownConfigKeys("smtp", { starttls: true, tlsWarnDays: 21, schadhaft: "x", port: 587 });
+  assert.deepEqual(picked, { port: 587, starttls: true, tlsWarnDays: 21 });
+  assert.deepEqual(pickKnownConfigKeys("domain", { domainWarnDays: 30, zones: ["exfil.tld"] }), { domainWarnDays: 30 });
+  // dnsdrift behält die servereigene Basis, damit ein PUT sie nicht verliert.
+  assert.deepEqual(Object.keys(pickKnownConfigKeys("dnsdrift", { types: ["A"], baseline: { A: [] }, baselineAt: 1, x: 2 })).sort(), [
+    "baseline",
+    "baselineAt",
+    "types",
+  ]);
+});
+
+test("every kind has a config whitelist", () => {
+  for (const kind of MONITOR_KINDS) assert.ok(Array.isArray(CONFIG_KEYS[kind]), `${kind} fehlt in CONFIG_KEYS`);
+});
+
+test("a config that is not an object is treated as empty, never as an error", () => {
+  for (const value of [null, undefined, "x", 5, []]) assert.equal(validateKindConfig("smtp", value), null, String(value));
 });

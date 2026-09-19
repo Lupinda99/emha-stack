@@ -120,9 +120,16 @@ async function checkBlacklist(target, config = {}, deps = { resolve4: dns.resolv
   const checked = zones.length - errors.length - skipped.length;
   const up = listed.length === 0;
 
-  let detail = up
-    ? `Nicht gelistet · ${checked} ${listWord(checked)} · IP ${ip}`
-    : `Gelistet: ${listed.map((l) => l.label).join(", ")} · IP ${ip}`;
+  // Hat keine einzige Zone geantwortet, ist „nicht gelistet" keine Auskunft, sondern das Fehlen
+  // einer Auskunft. Das Ziel selbst ist deshalb nicht gestört (up bleibt true), aber der Monitor
+  // muss sagen, dass er nichts weiß — sonst steht er grün, obwohl er nichts geprüft hat (etwa
+  // wenn ein Admin config.zones auf Spamhaus/Barracuda einschränkt, die über öffentliche
+  // Resolver dauerhaft ablehnen).
+  const nothingChecked = checked === 0;
+  let detail;
+  if (!up) detail = `Gelistet: ${listed.map((l) => l.label).join(", ")} · IP ${ip}`;
+  else if (nothingChecked) detail = `Keine Liste abfragbar · IP ${ip}`;
+  else detail = `Nicht gelistet · ${checked} ${listWord(checked)} · IP ${ip}`;
   if (errors.length > 0) detail += ` · ${errors.length} ${listWord(errors.length)} ohne Antwort`;
   if (skipped.length > 0) detail += ` · ${skipped.length} ${listWord(skipped.length)} nicht abfragbar`;
 
@@ -130,7 +137,7 @@ async function checkBlacklist(target, config = {}, deps = { resolve4: dns.resolv
     up,
     latencyMs: Date.now() - startedAt,
     detail,
-    meta: { ip, checked, listed, errors, skipped, warn: errors.length > 0 && listed.length === 0 },
+    meta: { ip, checked, listed, errors, skipped, warn: up && (errors.length > 0 || nothingChecked) },
   };
 }
 

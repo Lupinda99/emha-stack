@@ -66,15 +66,18 @@ test("Spamhaus-Fehlercode 127.255.255.254 ist weder Listung noch Fehler, sondern
   assert.equal(res.detail, "Nicht gelistet · 1 Liste · IP 1.2.3.4 · 1 Liste nicht abfragbar");
 });
 
-test("alle Ablehnungscodes 127.255.255.252–255 zählen als skipped", async () => {
+// I5: „nicht gelistet" darf nur dastehen, wenn wenigstens eine Liste geantwortet hat. Hat keine
+// geantwortet, weiß der Monitor nichts — das Ziel ist nicht gestört (up bleibt true), aber die
+// Warnung muss stehen, sonst meldet er grün, ohne etwas geprüft zu haben.
+test("alle Ablehnungscodes 127.255.255.252–255 zählen als skipped und warnen, wenn nichts übrig bleibt", async () => {
   for (const code of ["127.255.255.252", "127.255.255.253", "127.255.255.254", "127.255.255.255"]) {
     const resolve4 = fakeResolver({ "4.3.2.1.zen.spamhaus.org": [code] });
     const res = await checkBlacklist("1.2.3.4", { zones: ["zen.spamhaus.org"] }, { resolve4 });
     assert.equal(res.up, true, code);
     assert.equal(res.meta.skipped.length, 1, code);
-    assert.equal(res.meta.warn, false, code);
     assert.equal(res.meta.checked, 0, code);
-    assert.equal(res.detail, "Nicht gelistet · 0 Listen · IP 1.2.3.4 · 1 Liste nicht abfragbar", code);
+    assert.equal(res.meta.warn, true, code);
+    assert.equal(res.detail, "Keine Liste abfragbar · IP 1.2.3.4 · 1 Liste nicht abfragbar", code);
   }
 });
 
@@ -88,9 +91,17 @@ test("abgelehnte und gestörte Zonen werden getrennt ausgewiesen", async () => {
   assert.equal(res.meta.checked, 0);
   assert.equal(res.meta.errors.length, 1);
   assert.equal(res.meta.skipped.length, 1);
-  // warn kommt nur von echten Resolver-Fehlern, nicht von der Ablehnung.
   assert.equal(res.meta.warn, true);
-  assert.equal(res.detail, "Nicht gelistet · 0 Listen · IP 1.2.3.4 · 1 Liste ohne Antwort · 1 Liste nicht abfragbar");
+  assert.equal(res.detail, "Keine Liste abfragbar · IP 1.2.3.4 · 1 Liste ohne Antwort · 1 Liste nicht abfragbar");
+});
+
+test("eine geantwortete Liste reicht für ein echtes „nicht gelistet“", async () => {
+  const resolve4 = fakeResolver({ "4.3.2.1.zen.spamhaus.org": ["127.255.255.254"] });
+  const res = await checkBlacklist("1.2.3.4", { zones: [...TWO_ZONES] }, { resolve4 });
+  assert.equal(res.up, true);
+  assert.equal(res.meta.checked, 1);
+  assert.equal(res.meta.warn, false, "eine dauerhaft ablehnende Zone allein ist kein Grund zur Warnung");
+  assert.match(res.detail, /^Nicht gelistet · 1 Liste/);
 });
 
 test("Antwort außerhalb 127/8 ist keine Listung", async () => {

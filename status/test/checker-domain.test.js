@@ -64,9 +64,9 @@ test("checkDomain: follows the IANA referral and reports the registry expiry dat
   assert.deepEqual(queryWhois.calls.map((c) => c.server), ["whois.iana.org", "whois.verisign-grs.com"]);
   assert.equal(queryWhois.calls[1].query, "kunde-beispiel.com");
   assert.equal(res.up, true);
-  assert.equal(res.detail, "läuft ab am 12.03.2027 (noch 174 Tage) · Registrar Example Registrar GmbH");
+  assert.equal(res.detail, "läuft ab am 12.03.2027 (noch 175 Tage) · Registrar Example Registrar GmbH");
   assert.equal(res.meta.expiresAt, "2027-03-12T10:00:00.000Z");
-  assert.equal(res.meta.daysRemaining, 174);
+  assert.equal(res.meta.daysRemaining, 175);
   assert.equal(res.meta.registrar, "Example Registrar GmbH");
   assert.equal(res.meta.warn, false);
   assert.ok(typeof res.latencyMs === "number");
@@ -140,16 +140,78 @@ test("checkDomain: blank whois: field means the IANA answer is the only answer",
   assert.equal(queryWhois.calls.length, 1, "no second query — and no bogus server name from the next line");
   assert.equal(res.up, true);
   assert.equal(res.meta.unknownExpiry, true);
+  assert.equal(res.meta.warn, false, "eine TLD ohne Port-43-Dienst ist kein Grund zur Warnung");
+  assert.equal(res.detail, "Registry veröffentlicht kein Ablaufdatum (Whois erreichbar)");
 });
 
-test("checkDomain: unparseable expiry text is treated as 'no date published'", async () => {
+test("checkDomain: unparseable expiry text stays up but warns instead of passing silently", async () => {
   const queryWhois = fakeQuery({
     "whois.iana.org": IANA_WITH_REFERRAL,
-    "whois.verisign-grs.com": "Registry Expiry Date: see registrar website\r\n",
+    "whois.verisign-grs.com": "Domain Name: kunde-beispiel.com\r\nRegistry Expiry Date: see registrar website\r\n",
   });
   const res = await checkDomain("kunde-beispiel.com", {}, { queryWhois, now });
   assert.equal(res.up, true);
+  assert.equal(res.detail, "Ablaufdatum nicht erkannt (Whois erreichbar)");
   assert.equal(res.meta.unknownExpiry, true);
+  assert.equal(res.meta.warn, true, "die Frage des Monitors bleibt unbeantwortet — das muss sichtbar sein");
+});
+
+// C1: eine Antwort ohne Datum ist nur dann „in Ordnung", wenn sie plausibel eine Registry-Auskunft
+// ist. Rate-Limit und leere Antwort dürfen den Monitor nicht grün lassen.
+test("checkDomain: a rate-limit answer is down, not 'no date published'", async () => {
+  for (const refusal of [
+    "WHOIS LIMIT EXCEEDED - SEE HTTPS://WWW.PIR.ORG/ FOR DETAILS AND TERMS OF USE",
+    "Query rate exceeded. Please try again later, this is a long enough answer to be plausible.",
+    "Access to this whois service is denied because of excessive querying from your address.",
+    "Your host has been blocked for exceeding the query quota of this whois service, sorry.",
+  ]) {
+    const queryWhois = fakeQuery({ "whois.iana.org": IANA_WITH_REFERRAL, "whois.verisign-grs.com": refusal });
+    const res = await checkDomain("kunde-beispiel.org", {}, { queryWhois, now });
+    assert.equal(res.up, false, refusal);
+    assert.equal(res.detail, "Whois-Antwort nicht auswertbar (Rate-Limit?)");
+    assert.equal(res.meta, null);
+  }
+});
+
+test("checkDomain: an empty registry answer is down, not 'no date published'", async () => {
+  const queryWhois = fakeQuery({ "whois.iana.org": IANA_WITH_REFERRAL, "whois.verisign-grs.com": "" });
+  const res = await checkDomain("kunde-beispiel.com", {}, { queryWhois, now });
+  assert.equal(res.up, false);
+  assert.equal(res.detail, "Whois-Antwort nicht auswertbar (Rate-Limit?)");
+  assert.equal(res.meta, null);
+});
+
+test("checkDomain: a registrar named '… Limited' is not mistaken for a rate limit", async () => {
+  const queryWhois = fakeQuery({
+    "whois.iana.org": IANA_WITH_REFERRAL,
+    "whois.verisign-grs.com": "Domain Name: kunde-beispiel.com\r\nRegistrar: 123-Reg Limited\r\nRegistry Expiry Date: 2027-03-12T10:00:00Z\r\n",
+  });
+  const res = await checkDomain("kunde-beispiel.com", {}, { queryWhois, now });
+  assert.equal(res.up, true);
+  assert.equal(res.meta.daysRemaining, 175);
+});
+
+test("checkDomain: ceil means a domain with hours left is still up", async () => {
+  // 10 Stunden Restlaufzeit: mit Math.round wäre das 0 Tage gewesen und der Monitor hätte einen
+  // halben Tag zu früh „GESTÖRT" gemeldet.
+  const soon = fakeQuery({
+    "whois.iana.org": IANA_WITH_REFERRAL,
+    "whois.verisign-grs.com": "Registry Expiry Date: 2026-09-19T10:00:00Z\r\n",
+  });
+  const res = await checkDomain("kunde-beispiel.com", {}, { queryWhois: soon, now });
+  assert.equal(res.up, true);
+  assert.equal(res.meta.daysRemaining, 1);
+  assert.equal(res.meta.warn, true);
+
+  // Zwölf Stunden nach dem Ablauf: 0 heißt jetzt „abgelaufen", nicht „läuft heute noch ab".
+  const past = fakeQuery({
+    "whois.iana.org": IANA_WITH_REFERRAL,
+    "whois.verisign-grs.com": "Registry Expiry Date: 2026-09-18T12:00:00Z\r\n",
+  });
+  const gone = await checkDomain("kunde-beispiel.com", {}, { queryWhois: past, now });
+  assert.equal(gone.up, false);
+  assert.equal(gone.detail, "abgelaufen (heute, 18.09.2026)");
+  assert.equal(gone.meta.daysRemaining, 0);
 });
 
 test("checkDomain: whois timeout is down, not a throw", async () => {
