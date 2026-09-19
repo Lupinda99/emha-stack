@@ -11,11 +11,11 @@ process.env.STATUS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "status-seed
 const { getDb } = require("../lib/db");
 const { run, DEMO_CUSTOMERS, demoMonitors, HEARTBEAT_NAME } = require("../seed-demo");
 
-const MONITORS_PER_CUSTOMER = demoMonitors().length; // Website, Mailserver, Zertifikat
+const MONITORS_PER_CUSTOMER = demoMonitors().length; // Website, Mailserver, Zertifikat, Blacklist, Domain, E-Mail-Sicherheit, DNS-Änderung, SMTP
 
-test("--dry-run reports what would be created without writing anything", () => {
+test("--dry-run reports what would be created without writing anything", async () => {
   const db = getDb();
-  const summary = run({ dryRun: true });
+  const summary = await run({ dryRun: true });
   assert.equal(summary.customersCreated, DEMO_CUSTOMERS.length);
   assert.equal(summary.monitorsCreated, DEMO_CUSTOMERS.length * MONITORS_PER_CUSTOMER);
   assert.equal(summary.heartbeatsCreated, DEMO_CUSTOMERS.length);
@@ -27,10 +27,10 @@ test("--dry-run reports what would be created without writing anything", () => {
   }
 });
 
-test("first real run creates all demo data, second run is a no-op", () => {
+test("first real run creates all demo data, second run is a no-op", async () => {
   const db = getDb();
 
-  const first = run({ dryRun: false });
+  const first = await run({ dryRun: false });
   assert.equal(first.customersCreated, DEMO_CUSTOMERS.length);
   assert.equal(first.monitorsCreated, DEMO_CUSTOMERS.length * MONITORS_PER_CUSTOMER);
   assert.equal(first.heartbeatsCreated, DEMO_CUSTOMERS.length);
@@ -52,14 +52,14 @@ test("first real run creates all demo data, second run is a no-op", () => {
     assert.ok(page, "öffentliche Statusseite wurde angelegt");
     assert.equal(page.title, c.publicTitle);
     const links = db.prepare("SELECT * FROM public_page_monitors WHERE public_page_id = ?").all(page.id);
-    assert.equal(links.length, MONITORS_PER_CUSTOMER, "Statusseite zeigt Website/Mailserver/Zertifikat, nicht den Heartbeat");
+    assert.equal(links.length, MONITORS_PER_CUSTOMER, "Statusseite zeigt alle aktiven Demo-Monitore, nicht den Heartbeat");
   }
 
   const customersBefore = db.prepare("SELECT COUNT(*) as n FROM customers").get().n;
   const monitorsBefore = db.prepare("SELECT COUNT(*) as n FROM monitors").get().n;
   const pagesBefore = db.prepare("SELECT COUNT(*) as n FROM public_pages").get().n;
 
-  const second = run({ dryRun: false });
+  const second = await run({ dryRun: false });
   assert.equal(second.customersCreated, 0);
   assert.equal(second.customersExisting, DEMO_CUSTOMERS.length);
   assert.equal(second.monitorsCreated, 0);

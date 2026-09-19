@@ -1,9 +1,12 @@
 const view = document.getElementById("view");
 
+// textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
+// stehen. Mehrere Stellen setzen Werte in `value="…"`/`data-…="…"`, wo ein `"` aus dem Attribut
+// ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
-  return d.innerHTML;
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 async function api(path, body) {
@@ -15,6 +18,17 @@ async function api(path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
   return data;
+}
+
+// lookup prüft immer nur genau jetzt. Dauerhafte Überwachung mit Alarm liegt in status — dieser
+// Hinweis zeigt den Weg dorthin, ohne dass hier eine Domain im Code steht: data-link wird von
+// /shared/links.js aufgelöst. Weil er in dynamisch gerendertes Markup kommt, muss nach dem
+// innerHTML-Setzen applyStackLinks() laufen (links.js löst nur beim DOMContentLoaded von selbst).
+function monitoringHintHtml(reasonText) {
+  return `<p class="muted">${escapeHtml(reasonText)} Dauerhaft überwachen mit Alarm → <a href="#" data-link="app:status">status</a></p>`;
+}
+function applyStackLinks(scope) {
+  if (window.stack && typeof window.stack.apply === "function") window.stack.apply(scope || document);
 }
 
 const DNS_TYPE_LABELS = { A: "A", AAAA: "AAAA", MX: "MX", TXT: "TXT", NS: "NS", CNAME: "CNAME", SOA: "SOA" };
@@ -338,6 +352,7 @@ async function renderWatchlistTab() {
       <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
       <form id="watchlist-add-form" class="responsive-row" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
         <label for="wl-host" class="sr-only">Host</label>
         <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:2; min-width:160px">
@@ -357,6 +372,7 @@ async function renderWatchlistTab() {
     </div>
   `;
   wireTabs();
+  applyStackLinks(view);
 
   const statusEl = document.getElementById("wl-status");
   const tableEl = document.getElementById("wl-table");
@@ -1637,7 +1653,9 @@ function renderBlacklistResult(el, data) {
           }">${r.listed ? "Gelistet" : "Sauber"}</span></div>`
       )
       .join("")}
+    ${monitoringHintHtml("Diese Prüfung ist eine Momentaufnahme.")}
   `;
+  applyStackLinks(el);
 }
 
 render();

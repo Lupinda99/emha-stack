@@ -56,9 +56,12 @@ async function postWebhook(url, body) {
   }
 }
 
-// event: { kind: 'down'|'up'|'escalation'|'test', monitorName, customerName, detail, ts }
+// event: { kind: 'down'|'up'|'warn'|'escalation'|'test', monitorName, customerName, detail, ts }
+// 'warn' = der Monitor ist erreichbar, meldet aber etwas, das bald zum Ausfall wird (Zertifikat
+// läuft ab, Domain läuft ab, DNSBL antwortet nicht, DMARC nur p=none).
+const STATE_WORDS = { down: "GESTÖRT", up: "WIEDER ERREICHBAR", warn: "WARNUNG", escalation: "WEITERHIN GESTÖRT" };
 function buildMessage(event) {
-  const stateWord = event.kind === "down" ? "GESTÖRT" : event.kind === "up" ? "WIEDER ERREICHBAR" : event.kind === "escalation" ? "WEITERHIN GESTÖRT" : "TEST";
+  const stateWord = STATE_WORDS[event.kind] || "TEST";
   const who = event.customerName ? `${event.customerName} — ${event.monitorName}` : event.monitorName;
   const title = `${stateWord}: ${who}`;
   const text = `${title}\n${event.detail || ""}\n${new Date(event.ts).toLocaleString("de-DE")}`;

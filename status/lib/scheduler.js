@@ -14,6 +14,27 @@ const { sendToChannel } = require("./alerts");
 const TICK_MS = 20000;
 const MAX_CONCURRENT = 8;
 
+// IDs der Monitore, deren Auswertung gerade läuft. Nötig, seit es eine schreibende Admin-Aktion
+// auf `monitors.config` mit sofortigem Re-Check gibt („Neue Basis übernehmen"): ohne diese Sperre
+// konnte ein Tick, der den Monitor mit der ALTEN Basis im Speicher hat und dessen DNS-Abfragen
+// mehrere Sekunden dauern, nach dem Rebaseline fertig werden, den Zustand auf „gestört" setzen,
+// einen Vorfall anlegen und einen GESTÖRT-Alarm schicken — unmittelbar nachdem der Admin die
+// Änderung abgenickt hat. Zusätzlich hätten sich beide Läufe im Fenster
+// loadState → advance → UPDATE überschnitten und Zählerstände verloren.
+const inFlight = new Set();
+
+// Prüfen und Reservieren in EINEM synchronen Schritt. Getrennt („has(...)" hier, „add(...)" dort)
+// liegt zwischen beiden ein Yield-Punkt, an dem eine wartende Continuation den Slot belegen kann —
+// genau die Lücke, die die erste Fassung noch offen ließ.
+function acquire(monitorId) {
+  if (inFlight.has(monitorId)) return false;
+  inFlight.add(monitorId);
+  return true;
+}
+function release(monitorId) {
+  inFlight.delete(monitorId);
+}
+
 // Deterministic per-monitor jitter (0–10% of its interval, capped at 5s) so monitors sharing an
 // interval don't all fire in the same tick forever.
 function jitterMs(monitorId, intervalMs) {
@@ -32,6 +53,30 @@ async function runWithConcurrency(items, limit, fn) {
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
+}
+
+function parseMeta(raw) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null; // eine kaputte meta-Zeile darf keinen Tick abbrechen
+  }
+}
+
+// Alarm bei „up, aber Warnung" (Zertifikat läuft bald ab, DNSBL antwortet nicht, SPF nur ~all …).
+// Rein und ohne db, damit die Regel ohne Datenbank testbar bleibt.
+//
+// Es feuert ausschließlich der Übergang false→true MIT vorhandenem Vorzustand: beim allerersten
+// Check eines Monitors ist prevMeta null, und Dauerwarnungen (p=none, ~all) würden dann beim
+// Anlegen oder beim Seeden eine Alarmflut auslösen. Der Rückweg (true→false) meldet nichts — eine
+// verschwundene Warnung ist keine Nachricht wert, solange der Monitor durchgehend up war.
+function shouldAlertWarn(prevMeta, result, inMaintenance) {
+  if (inMaintenance) return false;
+  if (!result || !result.up) return false;
+  if (!result.meta || result.meta.warn !== true) return false;
+  if (prevMeta == null) return false;
+  return prevMeta.warn !== true;
 }
 
 function loadState(db, monitorId) {
@@ -72,7 +117,12 @@ async function runEscalations(db, now) {
     const incident = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id);
     if (!incident) continue;
     for (const rule of rules) {
-      const lastAlert = db.prepare("SELECT ts FROM alert_log WHERE monitor_id = ? AND channel_id = ? ORDER BY ts DESC LIMIT 1").get(monitor.id, rule.channel_id);
+      // Nur Störungs-Alarme zählen als „zuletzt gemeldet". Ein Warn-Alarm (Monitor ist erreichbar,
+      // meldet aber eine bald ablaufende Frist) würde die fällige Eskalation eines offenen
+      // Vorfalls sonst um die volle Eskalationsfrist verschieben.
+      const lastAlert = db
+        .prepare("SELECT ts FROM alert_log WHERE monitor_id = ? AND channel_id = ? AND kind IN ('down','escalation') ORDER BY ts DESC LIMIT 1")
+        .get(monitor.id, rule.channel_id);
       const sinceIncidentMin = (now - incident.started_at) / 60000;
       const sinceLastAlertMin = lastAlert ? (now - lastAlert.ts) / 60000 : Infinity;
       const dueEscalation = rule.escalate_after_minutes != null && sinceIncidentMin >= rule.escalate_after_minutes && sinceLastAlertMin >= rule.escalate_after_minutes;
@@ -86,7 +136,28 @@ async function runEscalations(db, now) {
   }
 }
 
-async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
+// `options.locked` sagt: der Aufrufer hält den Slot schon (die Rebaseline-Route, die zwischen
+// ihrem acquire und diesem Aufruf die Konfiguration schreibt). Ohne dieses Kennzeichen müsste sie
+// den Slot vor dem Aufruf freigeben — und genau dann könnte ein Tick dazwischenrutschen.
+async function evaluateMonitor(db, monitor, now, maintenanceWindows, options = {}) {
+  if (options.locked) return evaluateMonitorInner(db, monitor, now, maintenanceWindows);
+  if (!acquire(monitor.id)) return; // läuft bereits — kein zweiter Durchgang
+  try {
+    return await evaluateMonitorInner(db, monitor, now, maintenanceWindows);
+  } finally {
+    release(monitor.id);
+  }
+}
+
+async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
+  // Die Zeile frisch lesen, nicht die aus dem Tick-Start verwenden: zwischen `SELECT * FROM
+  // monitors` am Anfang eines Ticks und dem Moment, in dem ein Arbeiter diesen Monitor abarbeitet,
+  // liegen bis zu mehrere Sekunden — in denen eine Admin-Aktion Ziel, Konfiguration (dnsdrift-
+  // Basis!) oder den Aktiv-Zustand geändert haben kann. Mit dem veralteten Objekt hätte der Tick
+  // gegen die alte Basis geprüft und die gerade abgenickte Änderung als Störung gemeldet.
+  const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(fromCaller.id);
+  if (!monitor || !monitor.active) return; // zwischenzeitlich gelöscht oder pausiert
+
   let result;
   if (monitor.kind === "internal") {
     result = await runInternalCheck(monitor.target);
@@ -100,14 +171,24 @@ async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
   }
 
   const inMaintenance = isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now);
+  // Vor jedem UPDATE lesen: danach steht in last_meta schon das neue Ergebnis, und der
+  // Warn-Übergang wäre nicht mehr erkennbar.
+  const prevMetaRow = db.prepare("SELECT last_meta FROM monitor_state WHERE monitor_id = ?").get(monitor.id);
+  const prevMeta = parseMeta(prevMetaRow ? prevMetaRow.last_meta : null);
 
   db.prepare("INSERT INTO checks_raw (monitor_id, ts, up, latency_ms, detail, meta, counted) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     monitor.id, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, inMaintenance ? 0 : 1
   );
 
   if (inMaintenance) {
-    db.prepare("UPDATE monitor_state SET last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ? WHERE monitor_id = ?").run(
-      now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, monitor.id
+    // `last_meta` wird hier bewusst NICHT mitgeschrieben. Der Warn-Alarm erkennt den Übergang
+    // false→true am Vergleich mit last_meta; würde das Wartungsfenster die neue meta hinterlegen,
+    // wäre nach dem Fenster prevMeta.warn bereits true, der Übergang hätte also stattgefunden,
+    // ohne dass je jemand benachrichtigt wurde — und er fände nie wieder statt, solange die
+    // Warnung anhält (Beispiel: Fenster Sa 02:00–06:00, Zertifikatswarnung entsteht um 03:00).
+    // Der aktuelle Text steht in last_detail, die vollständige meta jedes Laufs in checks_raw.
+    db.prepare("UPDATE monitor_state SET last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ? WHERE monitor_id = ?").run(
+      now, result.up ? 1 : 0, result.latencyMs, result.detail || null, monitor.id
     );
     return;
   }
@@ -127,6 +208,10 @@ async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
     db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
     await dispatchAlerts(db, monitor, "up", result.detail, now);
   }
+
+  if (shouldAlertWarn(prevMeta, result, inMaintenance)) {
+    await dispatchAlerts(db, monitor, "warn", result.detail, now);
+  }
 }
 
 async function tick(db) {
@@ -134,6 +219,7 @@ async function tick(db) {
   const monitors = db.prepare("SELECT * FROM monitors WHERE active = 1").all();
   const maintenanceWindows = loadActiveWindows(db);
   const due = monitors.filter((m) => {
+    if (inFlight.has(m.id)) return false; // läuft noch aus einem früheren Tick oder aus einer Route
     if (m.kind === "heartbeat") return true; // freshness check is free, always re-evaluate
     const state = db.prepare("SELECT last_check_at FROM monitor_state WHERE monitor_id = ?").get(m.id);
     const lastCheckAt = state ? state.last_check_at : null;
@@ -142,7 +228,13 @@ async function tick(db) {
     return now - lastCheckAt >= intervalMs + jitterMs(m.id, intervalMs);
   });
 
-  await runWithConcurrency(due, MAX_CONCURRENT, (m) => evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err)));
+  // `due` wird einmal am Anfang gefiltert, die acht Arbeiter greifen sich ihre Monitore aber
+  // nacheinander ab — bis ein Arbeiter an Monitor 7 kommt, kann die Rebaseline-Route ihn längst
+  // übernommen haben. Deshalb reserviert erst evaluateMonitor selbst (synchron, prüfen und
+  // belegen in einem Schritt) und überspringt, wenn der Slot belegt ist.
+  await runWithConcurrency(due, MAX_CONCURRENT, (m) =>
+    evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
+  );
   await runEscalations(db, now).catch((err) => console.error("escalation sweep failed", err));
 
   const lastCompact = db.prepare("SELECT value FROM meta WHERE key = 'last_compact_at'").get();
@@ -157,4 +249,4 @@ function start(db) {
   return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
 }
 
-module.exports = { start, tick, evaluateMonitor, jitterMs };
+module.exports = { start, tick, evaluateMonitor, jitterMs, shouldAlertWarn, inFlight, acquire, release };
