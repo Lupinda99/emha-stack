@@ -7,6 +7,14 @@ const dns = require("dns").promises;
 const { Agent, request: undiciRequest } = require("undici");
 const { execFile } = require("child_process");
 const { resolveGuardedTarget, BlockedTargetError } = require("./ssrf");
+// Die fünf Domain-/Mail-Checker liegen je in einem eigenen Modul unter checkers/ — sie sind
+// deutlich umfangreicher als die fünf Basisprüfungen hier und laden bewusst keine npm-Pakete,
+// damit ihre Tests ohne node_modules laufen.
+const { checkBlacklist, DEFAULT_BLACKLISTS } = require("./checkers/blacklist");
+const { checkDomain } = require("./checkers/domain");
+const { checkEmailsec } = require("./checkers/emailsec");
+const { checkDnsDrift, snapshotDns, diffSnapshots, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./checkers/dnsdrift");
+const { checkSmtp, DEFAULT_HELO } = require("./checkers/smtp");
 
 function blockedResult(err) {
   return { up: false, latencyMs: null, detail: err.message, meta: null };
@@ -217,12 +225,43 @@ async function checkTls(target, config = {}) {
   });
 }
 
-const CHECKERS = { http: checkHttp, tcp: checkTcp, ping: checkPing, dns: checkDns, tls: checkTls };
+const CHECKERS = {
+  http: checkHttp,
+  tcp: checkTcp,
+  ping: checkPing,
+  dns: checkDns,
+  tls: checkTls,
+  blacklist: checkBlacklist,
+  domain: checkDomain,
+  emailsec: checkEmailsec,
+  dnsdrift: checkDnsDrift,
+  smtp: checkSmtp,
+};
 
+// Bewusst zweistellig aufgerufen: jeder Checker nimmt als dritten Parameter ein deps-Objekt mit
+// Standardwerten, das ausschließlich Tests füllen — die Produktion nimmt immer die Vorgaben.
 async function runCheck(kind, target, config) {
   const fn = CHECKERS[kind];
   if (!fn) return { up: false, latencyMs: null, detail: "Unbekannter Monitor-Typ", meta: null };
   return fn(target, config || {});
 }
 
-module.exports = { runCheck, checkHttp, checkTcp, checkPing, checkDns, checkTls };
+module.exports = {
+  runCheck,
+  checkHttp,
+  checkTcp,
+  checkPing,
+  checkDns,
+  checkTls,
+  checkBlacklist,
+  checkDomain,
+  checkEmailsec,
+  checkDnsDrift,
+  checkSmtp,
+  snapshotDns,
+  diffSnapshots,
+  DEFAULT_BLACKLISTS,
+  DRIFT_TYPES,
+  DEFAULT_DRIFT_TYPES,
+  DEFAULT_HELO,
+};

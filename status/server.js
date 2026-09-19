@@ -5,8 +5,9 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { start: startScheduler } = require("./lib/scheduler");
-const { runCheck } = require("./lib/checkers");
+const { start: startScheduler, evaluateMonitor } = require("./lib/scheduler");
+const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
+const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
 const { summarizeMonitor, dailySeries } = require("./lib/availability");
 const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
@@ -101,11 +102,24 @@ function stateRow(row) {
 
 // Never expose a heartbeat token or webhook secret through the listing endpoint — only the
 // detail endpoint (still admin-gated) does, and only there for the masked+eye+copy UI to reveal.
-function redactConfig(kind, config) {
+// `dropBaseline` ist keine Geheimhaltung, sondern Nutzlast: die DNS-Basis eines dnsdrift-Monitors
+// sind je Typ alle Records — in der Liste aller Monitore summiert sich das, in der Detailansicht
+// (genau ein Monitor) ist es gewollt.
+function redactConfig(kind, config, { dropBaseline = false } = {}) {
   const out = { ...config };
   if (kind === "heartbeat" && out.heartbeatToken) out.heartbeatToken = null;
   if (out.basicAuthPass) out.basicAuthPass = null;
+  if (dropBaseline) delete out.baseline;
   return out;
+}
+
+// Nur bekannte Typen, ohne Dubletten, sonst die Standardauswahl. Der Client darf die Liste
+// bestimmen, aber nichts erfinden.
+function sanitizeDriftTypes(types) {
+  const list = Array.isArray(types) ? types.map((t) => String(t).trim().toUpperCase()).filter((t) => DRIFT_TYPES.includes(t)) : [];
+  const unique = [...new Set(list)];
+  const chosen = unique.length ? unique : DEFAULT_DRIFT_TYPES;
+  return DRIFT_TYPES.filter((t) => chosen.includes(t));
 }
 
 app.get("/api/monitors", (req, res) => {
@@ -116,7 +130,7 @@ app.get("/api/monitors", (req, res) => {
   const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
   const out = rows.map((r) => {
     const m = monitorRow(r);
-    m.config = redactConfig(m.kind, m.config);
+    m.config = redactConfig(m.kind, m.config, { dropBaseline: true });
     m.state = stateRow(getState.get(r.id));
     m.availability = summarizeMonitor(db, r.id);
     return m;
@@ -136,7 +150,12 @@ app.get("/api/monitors/:id", (req, res) => {
   res.json(m);
 });
 
-const MONITOR_KINDS = ["http", "tcp", "ping", "dns", "tls", "heartbeat"];
+// Welche Arten es gibt und welches Intervall je Art erlaubt ist, steht in lib/kinds.js — die
+// Oberfläche holt dieselben Zahlen über /api/kinds, damit Formular und Validierung nie auseinander
+// laufen. Reine Konstanten, deshalb ohne Auth-Gate (die Internal-Auth-Middleware greift ohnehin).
+app.get("/api/kinds", (req, res) => {
+  res.json({ kinds: MONITOR_KINDS, intervals: KIND_INTERVALS });
+});
 
 function validateMonitorInput(body, existingKind) {
   const kind = existingKind || body.kind;
@@ -148,18 +167,32 @@ function validateMonitorInput(body, existingKind) {
     if (!target) return "Ziel erforderlich";
   }
   const interval = Number(body.intervalSeconds);
-  if (kind !== "heartbeat" && (!Number.isFinite(interval) || interval < 60 || interval > 3600)) {
-    return "Intervall muss zwischen 1 und 60 Minuten liegen";
+  const bounds = intervalBoundsFor(kind);
+  if (kind !== "heartbeat" && (!Number.isFinite(interval) || interval < bounds.min || interval > bounds.max)) {
+    return intervalErrorFor(kind);
   }
   return null;
 }
 
-app.post("/api/monitors", requireAdmin, (req, res) => {
+app.post("/api/monitors", requireAdmin, async (req, res) => {
   const err = validateMonitorInput(req.body);
   if (err) return res.status(400).json({ error: err });
   const now = Date.now();
   const kind = req.body.kind;
   const config = { ...(req.body.config || {}) };
+  if (kind === "dnsdrift") {
+    // Die Basis wird ausschließlich hier erfasst, nie vom Client übernommen — sonst könnte jemand
+    // eine Basis setzen, die nie existiert hat, und der Monitor bestätigt sich selbst.
+    delete config.baseline;
+    delete config.baselineAt;
+    config.types = sanitizeDriftTypes(config.types);
+    try {
+      config.baseline = await snapshotDns(String(req.body.target).trim(), config.types);
+      config.baselineAt = now;
+    } catch (snapshotErr) {
+      return res.status(400).json({ error: snapshotErr.message });
+    }
+  }
   if (kind === "heartbeat") {
     config.heartbeatToken = crypto.randomBytes(24).toString("hex");
     config.heartbeatIntervalSec = Math.min(Math.max(Number(config.heartbeatIntervalSec) || 3600, 60), 7 * 24 * 60 * 60);
@@ -170,12 +203,12 @@ app.post("/api/monitors", requireAdmin, (req, res) => {
       `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`
     )
-    .run(kind, req.body.name.trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || 300), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
+    .run(kind, req.body.name.trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
   db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
   res.status(201).json({ id: info.lastInsertRowid });
 });
 
-app.put("/api/monitors/:id", requireAdmin, (req, res) => {
+app.put("/api/monitors/:id", requireAdmin, async (req, res) => {
   const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Nicht gefunden" });
   if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht bearbeitet werden" });
@@ -185,6 +218,26 @@ app.put("/api/monitors/:id", requireAdmin, (req, res) => {
   const config = { ...existingConfig, ...(req.body.config || {}) };
   // Never let a client overwrite the heartbeat token via a normal edit — regenerate.js/route below is the only way.
   if (row.kind === "heartbeat") config.heartbeatToken = existingConfig.heartbeatToken;
+  if (row.kind === "dnsdrift") {
+    const newTarget = String(req.body.target || "").trim();
+    const types = sanitizeDriftTypes(config.types);
+    const oldTypes = sanitizeDriftTypes(existingConfig.types);
+    config.types = types;
+    // Basis wieder nur vom Server. Anderes Ziel oder andere Typen heißt: die alte Basis beschreibt
+    // etwas anderes und würde beim nächsten Lauf eine Änderung vortäuschen.
+    const needsNewBaseline = newTarget !== row.target || types.join(",") !== oldTypes.join(",") || !existingConfig.baseline;
+    if (needsNewBaseline) {
+      try {
+        config.baseline = await snapshotDns(newTarget, types);
+        config.baselineAt = Date.now();
+      } catch (snapshotErr) {
+        return res.status(400).json({ error: snapshotErr.message });
+      }
+    } else {
+      config.baseline = existingConfig.baseline;
+      config.baselineAt = existingConfig.baselineAt;
+    }
+  }
   db.prepare(
     `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, updated_at = ? WHERE id = ?`
   ).run(
@@ -218,9 +271,46 @@ app.post("/api/monitors/:id/test", requireAdmin, async (req, res) => {
   res.json(await runCheck(row.kind, row.target, config));
 });
 
+// „Neue Basis übernehmen": erfasst den DNS-Zustand von jetzt als neue Basis und prüft sofort nach,
+// damit Tabelle und Zustand nicht bis zum nächsten Scheduler-Tick eine Änderung anzeigen, die
+// gerade eben abgenickt wurde.
+app.post("/api/monitors/:id/rebaseline", requireAdmin, async (req, res) => {
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+  if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+  if (row.kind !== "dnsdrift") return res.status(400).json({ error: "Nur für DNS-Änderungs-Monitore" });
+  const config = JSON.parse(row.config || "{}");
+  const types = sanitizeDriftTypes(config.types);
+  let baseline;
+  try {
+    baseline = await snapshotDns(row.target, types);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const baselineAt = Date.now();
+  config.types = types;
+  config.baseline = baseline;
+  config.baselineAt = baselineAt;
+  db.prepare("UPDATE monitors SET config = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(config), baselineAt, row.id);
+  const updated = db.prepare("SELECT * FROM monitors WHERE id = ?").get(row.id);
+  await evaluateMonitor(db, updated, Date.now(), loadActiveWindows(db));
+  res.json({ ok: true, baselineAt });
+});
+
 app.post("/api/monitors/preview-test", requireAdmin, async (req, res) => {
   const { kind, target, config } = req.body || {};
   if (!MONITOR_KINDS.includes(kind) || kind === "heartbeat") return res.status(400).json({ error: "Ungültiger Typ" });
+  // dnsdrift hat vor dem Speichern noch keine Basis — der Checker würde hier immer „Keine DNS-Basis
+  // erfasst" melden. Stattdessen einmal abfragen und zeigen, was die Basis enthalten wird.
+  if (kind === "dnsdrift" && !(config && config.baseline)) {
+    const types = sanitizeDriftTypes(config && config.types);
+    try {
+      const current = await snapshotDns(String(target || "").trim(), types);
+      const summary = types.map((t) => `${t} ${(current[t] || []).length}`).join(", ");
+      return res.json({ up: true, latencyMs: null, detail: `Basis wird beim Speichern erfasst: ${summary}`, meta: { current } });
+    } catch (err) {
+      return res.json({ up: false, latencyMs: null, detail: err.message, meta: null });
+    }
+  }
   res.json(await runCheck(kind, target, config || {}));
 });
 

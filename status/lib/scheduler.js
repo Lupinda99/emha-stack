@@ -34,6 +34,30 @@ async function runWithConcurrency(items, limit, fn) {
   return results;
 }
 
+function parseMeta(raw) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null; // eine kaputte meta-Zeile darf keinen Tick abbrechen
+  }
+}
+
+// Alarm bei „up, aber Warnung" (Zertifikat läuft bald ab, DNSBL antwortet nicht, SPF nur ~all …).
+// Rein und ohne db, damit die Regel ohne Datenbank testbar bleibt.
+//
+// Es feuert ausschließlich der Übergang false→true MIT vorhandenem Vorzustand: beim allerersten
+// Check eines Monitors ist prevMeta null, und Dauerwarnungen (p=none, ~all) würden dann beim
+// Anlegen oder beim Seeden eine Alarmflut auslösen. Der Rückweg (true→false) meldet nichts — eine
+// verschwundene Warnung ist keine Nachricht wert, solange der Monitor durchgehend up war.
+function shouldAlertWarn(prevMeta, result, inMaintenance) {
+  if (inMaintenance) return false;
+  if (!result || !result.up) return false;
+  if (!result.meta || result.meta.warn !== true) return false;
+  if (prevMeta == null) return false;
+  return prevMeta.warn !== true;
+}
+
 function loadState(db, monitorId) {
   const row = db.prepare("SELECT state, consecutive_fail as consecutiveFail, consecutive_ok as consecutiveOk, flap_transitions as flapTransitions FROM monitor_state WHERE monitor_id = ?").get(monitorId);
   if (!row) return { state: "unknown", consecutiveFail: 0, consecutiveOk: 0, flapTransitions: [] };
@@ -100,6 +124,10 @@ async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
   }
 
   const inMaintenance = isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now);
+  // Vor jedem UPDATE lesen: danach steht in last_meta schon das neue Ergebnis, und der
+  // Warn-Übergang wäre nicht mehr erkennbar.
+  const prevMetaRow = db.prepare("SELECT last_meta FROM monitor_state WHERE monitor_id = ?").get(monitor.id);
+  const prevMeta = parseMeta(prevMetaRow ? prevMetaRow.last_meta : null);
 
   db.prepare("INSERT INTO checks_raw (monitor_id, ts, up, latency_ms, detail, meta, counted) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
     monitor.id, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, inMaintenance ? 0 : 1
@@ -126,6 +154,10 @@ async function evaluateMonitor(db, monitor, now, maintenanceWindows) {
   } else if (transition === "up") {
     db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
     await dispatchAlerts(db, monitor, "up", result.detail, now);
+  }
+
+  if (shouldAlertWarn(prevMeta, result, inMaintenance)) {
+    await dispatchAlerts(db, monitor, "warn", result.detail, now);
   }
 }
 
@@ -157,4 +189,4 @@ function start(db) {
   return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
 }
 
-module.exports = { start, tick, evaluateMonitor, jitterMs };
+module.exports = { start, tick, evaluateMonitor, jitterMs, shouldAlertWarn };

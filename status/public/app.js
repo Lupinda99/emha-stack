@@ -71,7 +71,48 @@ function stateBadge(state) {
   return `<span class="badge ${STATE_BADGE[state] || ""}">${STATE_LABELS[state] || state}</span>`;
 }
 
-const KIND_LABELS = { internal: "Stack-Dienst", http: "HTTP(S)", tcp: "TCP-Port", ping: "Ping", dns: "DNS", tls: "TLS-Zertifikat", heartbeat: "Heartbeat" };
+const KIND_LABELS = {
+  internal: "Stack-Dienst",
+  http: "HTTP(S)",
+  tcp: "TCP-Port",
+  ping: "Ping",
+  dns: "DNS",
+  tls: "TLS-Zertifikat",
+  blacklist: "Blacklist (DNSBL)",
+  domain: "Domain-Ablauf",
+  emailsec: "E-Mail-Sicherheit",
+  dnsdrift: "DNS-Änderung",
+  smtp: "Mailserver (SMTP)",
+  heartbeat: "Heartbeat",
+};
+// Reihenfolge im Typ-Auswahlfeld: erst die Erreichbarkeitsprüfungen, dann die Domain-/Mail-Themen.
+const SELECTABLE_KINDS = ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp"];
+const DRIFT_TYPES = ["A", "AAAA", "MX", "NS", "CNAME", "TXT", "SPF", "DMARC", "CAA"];
+const DEFAULT_DRIFT_TYPES = ["A", "MX", "NS", "SPF", "DMARC"];
+
+// Grenzen und Standardwerte je Art kommen vom Server (lib/kinds.js) — hier nur ein Fallback, damit
+// das Formular auch dann benutzbar bleibt, wenn /api/kinds einmal nicht antwortet.
+let kindIntervals = {};
+function intervalBounds(kind) {
+  return kindIntervals[kind] || { min: 60, max: 3600, default: 300 };
+}
+async function loadKindIntervals() {
+  if (Object.keys(kindIntervals).length > 0) return kindIntervals;
+  try {
+    const data = await api("/api/kinds");
+    kindIntervals = data.intervals || {};
+  } catch {
+    kindIntervals = {};
+  }
+  return kindIntervals;
+}
+// Minuten, weil das Intervallfeld in Minuten rechnet.
+function fmtMinutes(seconds) {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes === 1 ? "1 Minute" : `${minutes} Minuten`;
+  const hours = Math.round((minutes / 60) * 10) / 10;
+  return hours === 1 ? "1 Stunde" : `${String(hours).replace(".", ",")} Stunden`;
+}
 
 async function loadCustomers() {
   const data = await api("/api/customers");
@@ -226,6 +267,7 @@ let monitorsFilter = { customerId: "" };
 
 async function renderMonitors() {
   await loadCustomers();
+  await loadKindIntervals();
   const data = await api("/api/monitors?locked=false");
   const monitors = data.monitors.filter((m) => m.kind !== "heartbeat");
   const filtered = monitorsFilter.customerId ? monitors.filter((m) => String(m.customerId) === monitorsFilter.customerId) : monitors;
@@ -263,7 +305,7 @@ async function renderMonitors() {
       <td>${escapeHtml(m.name)}${m.active ? "" : ` <span class="badge">Pausiert</span>`}</td>
       <td>${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td>${KIND_LABELS[m.kind] || m.kind}</td>
-      <td>${stateBadge(m.state.state)}</td>
+      <td>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""}</td>
       <td class="num">${fmtPct(m.availability.h24)}</td>
       <td class="num">${fmtPct(m.availability.d7)}</td>
       <td class="num">${fmtPct(m.availability.d30)}</td>
@@ -322,6 +364,73 @@ function monitorFormFields(kind, m) {
       field(`<label for="mf-warndays">Warnung ab wie vielen Tagen vor Ablauf</label>`, `<input id="mf-warndays" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">`)
     );
   }
+  if (kind === "blacklist") {
+    return field(
+      `<label for="mf-target">Hostname oder IPv4-Adresse</label>`,
+      `<input id="mf-target" required placeholder="mail.kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">
+       <p class="muted">DNSBLs führen ausschließlich IPv4-Adressen. Ein Hostname wird zur ersten A-Adresse aufgelöst.</p>`
+    );
+  }
+  if (kind === "domain") {
+    return (
+      field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      field(
+        `<label for="mf-domainwarn">Warnung ab wie vielen Tagen vor Ablauf</label>`,
+        `<input id="mf-domainwarn" type="number" min="1" max="180" value="${cfg.domainWarnDays ?? 30}">
+         <p class="muted">Manche Registrys (z. B. DENIC für .de) veröffentlichen kein Ablaufdatum — der Monitor prüft dann nur, ob Whois antwortet.</p>`
+      )
+    );
+  }
+  if (kind === "emailsec") {
+    return (
+      field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      field(
+        `<label for="mf-dkim">Zusätzliche DKIM-Selektoren (kommagetrennt, optional)</label>`,
+        `<input id="mf-dkim" placeholder="s1, mail" value="${escapeHtml((cfg.dkimSelectors || []).join(", "))}">
+         <p class="muted">Gängige Selektoren werden ohnehin automatisch versucht.</p>`
+      ) +
+      field(
+        `<label>DKIM verlangen</label>`,
+        `<label class="chip"><input type="checkbox" id="mf-requiredkim" ${cfg.requireDkim ? "checked" : ""} style="margin-right:5px;">Ohne gefundenen DKIM-Selektor gilt der Monitor als gestört</label>`
+      ) +
+      field(
+        `<label>DMARC-Durchsetzung verlangen</label>`,
+        `<label class="chip"><input type="checkbox" id="mf-requiredmarc" ${cfg.requireDmarcEnforce ? "checked" : ""} style="margin-right:5px;">p=none gilt als gestört statt nur als Warnung</label>`
+      )
+    );
+  }
+  if (kind === "dnsdrift") {
+    const selected = Array.isArray(cfg.types) && cfg.types.length ? cfg.types : DEFAULT_DRIFT_TYPES;
+    return (
+      field(`<label for="mf-target">Domain oder Hostname</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      field(
+        `<label>Überwachte Eintragstypen</label>`,
+        `<div class="chips" id="mf-drift-types">${DRIFT_TYPES.map(
+          (t) => `<label class="chip"><input type="checkbox" value="${t}" ${selected.includes(t) ? "checked" : ""} style="margin-right:5px;">${t}</label>`
+        ).join("")}</div>
+         <p class="muted">Die Basis wird beim Speichern erfasst. Ändern sich Ziel oder Typen, wird sie neu erfasst.</p>`
+      )
+    );
+  }
+  if (kind === "smtp") {
+    const port = cfg.port || 25;
+    return (
+      field(
+        `<label for="mf-target">Mailserver (host[:port])</label>`,
+        `<input id="mf-target" required placeholder="mail.kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">
+         <p class="muted">Kein IPv6-Literal als Ziel — Hostname oder IPv4-Adresse.</p>`
+      ) +
+      field(
+        `<label for="mf-smtpport">Port</label>`,
+        `<select id="mf-smtpport">${[25, 465, 587].map((p) => `<option value="${p}" ${port === p ? "selected" : ""}>${p}${p === 465 ? " (implizites TLS)" : p === 587 ? " (Submission)" : ""}</option>`).join("")}</select>`
+      ) +
+      field(
+        `<label>STARTTLS</label>`,
+        `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} style="margin-right:5px;">STARTTLS nutzen, wenn der Server es anbietet</label>`
+      ) +
+      field(`<label for="mf-smtpwarn">Warnung ab wie vielen Tagen vor Zertifikatsablauf</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="365" value="${cfg.tlsWarnDays ?? 21}">`)
+    );
+  }
   return "";
 }
 
@@ -340,6 +449,30 @@ function collectMonitorConfig(kind) {
   }
   if (kind === "tls") {
     return { tlsWarnDays: Number(document.getElementById("mf-warndays").value) || 21 };
+  }
+  if (kind === "domain") {
+    return { domainWarnDays: Number(document.getElementById("mf-domainwarn").value) || 30 };
+  }
+  if (kind === "emailsec") {
+    const raw = document.getElementById("mf-dkim").value || "";
+    const dkimSelectors = raw.split(",").map((s) => s.trim()).filter(Boolean);
+    return {
+      dkimSelectors,
+      requireDkim: document.getElementById("mf-requiredkim").checked,
+      requireDmarcEnforce: document.getElementById("mf-requiredmarc").checked,
+    };
+  }
+  if (kind === "dnsdrift") {
+    const types = [...document.querySelectorAll("#mf-drift-types input:checked")].map((el) => el.value);
+    // Die Basis schickt der Client nie mit — sie wird ausschließlich serverseitig erfasst.
+    return { types };
+  }
+  if (kind === "smtp") {
+    return {
+      port: Number(document.getElementById("mf-smtpport").value) || 25,
+      starttls: document.getElementById("mf-starttls").checked,
+      tlsWarnDays: Number(document.getElementById("mf-smtpwarn").value) || 21,
+    };
   }
   return {};
 }
@@ -428,10 +561,14 @@ function openMonitorDialog(monitor) {
       ${field(`<label for="mf-customer">Kunde</label>`, `<select id="mf-customer">${customerOptionsHtml(monitor?.customerId)}</select>`)}
       ${field(
         `<label for="mf-kind">Typ</label>`,
-        `<select id="mf-kind" ${monitor ? "disabled" : ""}>${["http", "tcp", "ping", "dns", "tls"].map((k) => `<option value="${k}" ${monitor?.kind === k ? "selected" : ""}>${KIND_LABELS[k]}</option>`).join("")}</select>`
+        `<select id="mf-kind" ${monitor ? "disabled" : ""}>${SELECTABLE_KINDS.map((k) => `<option value="${k}" ${monitor?.kind === k ? "selected" : ""}>${KIND_LABELS[k]}</option>`).join("")}</select>`
       )}
       <div id="mf-kind-fields"></div>
-      ${field(`<label for="mf-interval">Intervall (Minuten)</label>`, `<input id="mf-interval" type="number" min="1" max="60" value="${monitor ? Math.round(monitor.intervalSeconds / 60) : 5}">`)}
+      ${field(
+        `<label for="mf-interval">Intervall (Minuten)</label>`,
+        `<input id="mf-interval" type="number" min="1" max="1440" value="${monitor ? Math.round(monitor.intervalSeconds / 60) : 5}">
+         <p class="muted" id="mf-interval-hint"></p>`
+      )}
       ${field(`<label for="mf-retries">Wiederholungen vor „gestört“</label>`, `<input id="mf-retries" type="number" min="1" max="10" value="${monitor?.retriesBeforeDown || 2}">`)}
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
@@ -443,11 +580,26 @@ function openMonitorDialog(monitor) {
   `);
   const kindSelect = overlay.querySelector("#mf-kind");
   const fieldsEl = overlay.querySelector("#mf-kind-fields");
+  const intervalEl = overlay.querySelector("#mf-interval");
+  const intervalHintEl = overlay.querySelector("#mf-interval-hint");
+  // Die Grenzen sind je Art verschieden (ein Whois-Monitor im Minutentakt wäre Missbrauch) — das
+  // Feld übernimmt sie, damit die Ablehnung nicht erst vom Server kommt.
+  function applyIntervalBounds(setDefault) {
+    const bounds = intervalBounds(kindSelect.value);
+    intervalEl.min = String(Math.max(1, Math.round(bounds.min / 60)));
+    intervalEl.max = String(Math.round(bounds.max / 60));
+    intervalHintEl.textContent = `Erlaubt: ${fmtMinutes(bounds.min)} bis ${fmtMinutes(bounds.max)} · Standard ${fmtMinutes(bounds.default)}`;
+    if (setDefault) intervalEl.value = String(Math.round(bounds.default / 60));
+  }
   function refreshFields() {
     fieldsEl.innerHTML = monitorFormFields(kindSelect.value, monitor);
   }
   refreshFields();
-  kindSelect.addEventListener("change", refreshFields);
+  applyIntervalBounds(false);
+  kindSelect.addEventListener("change", () => {
+    refreshFields();
+    applyIntervalBounds(true);
+  });
   overlay.querySelector("#mf-cancel").addEventListener("click", () => overlay.remove());
   overlay.querySelector("#mf-test-btn").addEventListener("click", async () => {
     const resultEl = overlay.querySelector("#mf-test-result");
@@ -485,11 +637,108 @@ function openMonitorDialog(monitor) {
   });
 }
 
+// --- „Letztes Ergebnis" je Monitor-Art ------------------------------------------------------
+// Die fünf Domain-/Mail-Arten liefern eine meta, die mehr sagt als die eine detail-Zeile: welche
+// Liste gelistet hat, welcher DNS-Eintrag sich geändert hat, welche Erweiterungen der Mailserver
+// kann. Ohne diese Blöcke bliebe das nur in der Datenbank stehen.
+function factRow(label, value) {
+  return `<div class="fact"><span>${escapeHtml(label)}</span><span>${value}</span></div>`;
+}
+const ISSUE_SEVERITY_WORDS = { fail: "Fehler", warn: "Warnung", info: "Hinweis" };
+const ISSUE_SEVERITY_BADGES = { fail: "badge-danger", warn: "badge-warn", info: "badge-info" };
+
+function blacklistMetaHtml(meta) {
+  const rows = [
+    ...meta.listed.map((l) => ({ label: l.label || l.zone, badge: "badge-danger", word: "Gelistet", note: l.code || "" })),
+    ...(meta.errors || []).map((e) => ({ label: e.label || e.zone, badge: "badge-warn", word: "Ohne Antwort", note: e.error || "" })),
+    ...(meta.skipped || []).map((s) => ({ label: s.label || s.zone, badge: "", word: "Nicht abfragbar", note: s.reason || "" })),
+  ];
+  return `<div class="facts">${factRow("Geprüfte IP", `<span class="mono">${escapeHtml(meta.ip || "—")}</span>`)}${factRow("Listen mit Antwort", String(meta.checked ?? "—"))}</div>
+    ${
+      rows.length === 0
+        ? `<p class="muted">Alle geprüften Listen haben geantwortet, keine Listung.</p>`
+        : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Liste</th><th>Ergebnis</th><th>Hinweis</th></tr></thead><tbody>
+          ${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td><span class="badge ${r.badge}">${r.word}</span></td><td class="mono">${escapeHtml(r.note)}</td></tr>`).join("")}
+        </tbody></table></div>`
+    }`;
+}
+
+function domainMetaHtml(meta) {
+  if (meta.unknownExpiry) {
+    return `<div class="facts">${factRow("Ablaufdatum", "Registry veröffentlicht keines")}${factRow("Registrar", escapeHtml(meta.registrar || "—"))}</div>`;
+  }
+  return `<div class="facts">
+    ${factRow("Läuft ab am", escapeHtml(meta.expiresAt ? new Date(meta.expiresAt).toLocaleDateString("de-DE") : "—"))}
+    ${factRow("Verbleibende Tage", meta.daysRemaining == null ? "—" : String(meta.daysRemaining))}
+    ${factRow("Registrar", escapeHtml(meta.registrar || "—"))}
+  </div>`;
+}
+
+function emailsecMetaHtml(meta) {
+  const issues = meta.issues || [];
+  return `<div class="facts">
+    ${factRow("SPF", meta.spf?.present ? `vorhanden · ${meta.spf.lookups} Lookups` : "fehlt")}
+    ${factRow("DKIM", (meta.dkim?.found || []).length ? escapeHtml((meta.dkim.found || []).join(", ")) : "kein Selektor gefunden")}
+    ${factRow("DMARC", meta.dmarc?.present ? `vorhanden · p=${escapeHtml(meta.dmarc.policy || "?")}` : "fehlt")}
+  </div>
+  ${
+    issues.length === 0
+      ? `<p class="muted">Keine Beanstandungen.</p>`
+      : `<ul class="list">${issues
+          .map(
+            (i) =>
+              `<li class="list-row"><span class="badge ${ISSUE_SEVERITY_BADGES[i.severity] || ""}">${ISSUE_SEVERITY_WORDS[i.severity] || i.severity}</span> ${escapeHtml(i.text)}</li>`
+          )
+          .join("")}</ul>`
+  }`;
+}
+
+function dnsdriftMetaHtml(meta, isAdmin) {
+  const diff = meta.diff || [];
+  return `<div class="facts">${factRow("Basis erfasst am", meta.baselineAt ? fmtDate(meta.baselineAt) : "—")}</div>
+    ${
+      diff.length === 0
+        ? `<p class="muted">Keine Abweichung zur Basis.</p>`
+        : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Typ</th><th>Neu (+)</th><th>Entfallen (−)</th></tr></thead><tbody>
+          ${diff
+            .map(
+              (d) =>
+                `<tr><td>${escapeHtml(d.type)}</td><td class="mono">${(d.added || []).map((v) => escapeHtml(v)).join("<br>") || "—"}</td><td class="mono">${(d.removed || []).map((v) => escapeHtml(v)).join("<br>") || "—"}</td></tr>`
+            )
+            .join("")}
+        </tbody></table></div>`
+    }
+    ${isAdmin ? `<div class="actions"><button type="button" class="btn btn-sm" id="md-rebaseline">Neue Basis übernehmen</button><span id="md-rebaseline-result" class="muted"></span></div>` : ""}`;
+}
+
+function smtpMetaHtml(meta) {
+  return `<div class="facts">
+    ${factRow("Begrüßung", `<span class="mono">${escapeHtml(meta.banner || "—")}</span>`)}
+    ${factRow("Transportverschlüsselung", meta.starttls === true ? "aktiv" : meta.starttls === false ? "nicht angeboten" : "unbekannt")}
+    ${factRow("Zertifikat gültig bis", meta.tlsValidTo ? `${escapeHtml(new Date(meta.tlsValidTo).toLocaleDateString("de-DE"))} (noch ${meta.tlsDaysRemaining} Tage)` : "—")}
+    ${factRow("PTR (Reverse-DNS)", (meta.ptr || []).length ? `<span class="mono">${escapeHtml((meta.ptr || []).join(", "))}</span>` : "keiner")}
+    ${factRow("Erweiterungen", (meta.extensions || []).length ? `<span class="mono">${escapeHtml((meta.extensions || []).join(", "))}</span>` : "—")}
+  </div>`;
+}
+
+function monitorMetaHtml(m, isAdmin) {
+  const meta = m.state.lastMeta;
+  if (!meta) return "";
+  let inner = "";
+  if (m.kind === "blacklist") inner = blacklistMetaHtml(meta);
+  else if (m.kind === "domain") inner = domainMetaHtml(meta);
+  else if (m.kind === "emailsec") inner = emailsecMetaHtml(meta);
+  else if (m.kind === "dnsdrift") inner = dnsdriftMetaHtml(meta, isAdmin);
+  else if (m.kind === "smtp") inner = smtpMetaHtml(meta);
+  if (!inner) return "";
+  return `<h3 style="margin-top:var(--space-4);">Letztes Ergebnis</h3>${inner}`;
+}
+
 async function openMonitorDetail(id) {
   const m = await api(`/api/monitors/${id}`);
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
-    <p>${stateBadge(m.state.state)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
+    <p>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap" style="margin:var(--space-3) 0;">${sparklineSvg(m.recentChecks)}</div>
     <div class="facts">
       <div class="fact"><span>Verfügbarkeit 24 h</span><span>${fmtPct(m.availability.h24)}</span></div>
@@ -497,6 +746,7 @@ async function openMonitorDetail(id) {
       <div class="fact"><span>Verfügbarkeit 30 Tage</span><span>${fmtPct(m.availability.d30)}</span></div>
       <div class="fact"><span>Verfügbarkeit 90 Tage</span><span>${fmtPct(m.availability.d90)}</span></div>
     </div>
+    ${monitorMetaHtml(m, me.isAdmin)}
     <h3 style="margin-top:var(--space-4);">Letzte Vorfälle</h3>
     ${
       m.incidents.length === 0
@@ -511,6 +761,26 @@ async function openMonitorDetail(id) {
     </div>
   `);
   overlay.querySelector("#md-close").addEventListener("click", () => overlay.remove());
+  const rebaselineBtn = overlay.querySelector("#md-rebaseline");
+  if (rebaselineBtn) {
+    rebaselineBtn.addEventListener("click", async () => {
+      const resultEl = overlay.querySelector("#md-rebaseline-result");
+      rebaselineBtn.disabled = true;
+      resultEl.textContent = "Erfasse neue Basis...";
+      resultEl.className = "muted";
+      try {
+        const data = await api(`/api/monitors/${m.id}/rebaseline`, { method: "POST" });
+        resultEl.textContent = `Neue Basis vom ${fmtDate(data.baselineAt)} übernommen.`;
+        resultEl.className = "flash";
+        overlay.remove();
+        render();
+      } catch (err) {
+        resultEl.textContent = "Fehlgeschlagen: " + err.message;
+        resultEl.className = "flash-error";
+        rebaselineBtn.disabled = false;
+      }
+    });
+  }
   if (!m.locked) {
     overlay.querySelector("#md-edit").addEventListener("click", () => { overlay.remove(); openMonitorDialog(m); });
     overlay.querySelector("#md-toggle").addEventListener("click", async () => {

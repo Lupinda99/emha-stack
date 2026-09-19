@@ -8,12 +8,15 @@
 
 const crypto = require("crypto");
 const { getDb } = require("./lib/db");
+// Direkt aus dem Checker-Modul statt über lib/checkers — dnsdrift lädt keine npm-Pakete.
+const { snapshotDns, DEFAULT_DRIFT_TYPES } = require("./lib/checkers/dnsdrift");
 
 const HELP = `Demo-Seed für status
 
-Legt drei fiktive Demo-Kunden mit je drei Monitoren (Website/Mailserver/Zertifikat), einem
-inaktiven Backup-Heartbeat-Monitor und einer öffentlichen Statusseite an. Erkennt vorhandene
-Demo-Daten am Kundennamen/Monitor-/Seitentitel und legt nichts doppelt an.
+Legt drei fiktive Demo-Kunden mit je acht Monitoren (Website, Mailserver, Zertifikat, Blacklist,
+Domain-Ablauf, E-Mail-Sicherheit, DNS-Änderung, SMTP), einem inaktiven Backup-Heartbeat-Monitor
+und einer öffentlichen Statusseite an. Erkennt vorhandene Demo-Daten am
+Kundennamen/Monitor-/Seitentitel und legt nichts doppelt an.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -38,7 +41,26 @@ function demoMonitors() {
     { kind: "http", name: "Website", target: "https://example.com", config: {}, intervalSeconds: 300 },
     { kind: "tcp", name: "Mailserver", target: "example.com:443", config: {}, intervalSeconds: 300 },
     { kind: "tls", name: "Zertifikat", target: "example.org:443", config: { tlsWarnDays: 21 }, intervalSeconds: 21600 },
+    { kind: "blacklist", name: "Blacklist Mailserver", target: "example.com", config: {}, intervalSeconds: 21600 },
+    { kind: "domain", name: "Domain-Ablauf", target: "example.org", config: { domainWarnDays: 30 }, intervalSeconds: 86400 },
+    { kind: "emailsec", name: "E-Mail-Sicherheit", target: "example.com", config: { dkimSelectors: [], requireDkim: false, requireDmarcEnforce: false }, intervalSeconds: 21600 },
+    { kind: "dnsdrift", name: "DNS-Änderung", target: "example.com", config: { types: DEFAULT_DRIFT_TYPES.slice() }, intervalSeconds: 3600 },
+    { kind: "smtp", name: "Mailserver SMTP", target: "example.com", config: { port: 25, starttls: true, tlsWarnDays: 21 }, intervalSeconds: 300 },
   ];
+}
+
+// Im Serverpfad ist eine leere Basis verboten (der Monitor würde sich selbst bestätigen); im Seed
+// ist sie der bessere Kompromiss: die Demo-Domains lösen in einer abgeschotteten Umgebung
+// womöglich nicht auf, und ein Monitor, der „geändert" zeigt, ist aussagekräftiger als einer, der
+// „keine Basis erfasst" zeigt. --dry-run fragt gar nicht erst.
+async function driftBaseline(target, types, dryRun) {
+  if (dryRun) return {};
+  try {
+    // Kurzer Timeout: der Seed darf nicht minutenlang an einem stummen Resolver hängen.
+    return await snapshotDns(target, types, { timeoutMs: 3000 });
+  } catch {
+    return {};
+  }
 }
 
 function findCustomer(db, name) {
@@ -51,7 +73,8 @@ function findPublicPage(db, customerId, title) {
   return db.prepare("SELECT * FROM public_pages WHERE customer_id = ? AND title = ?").get(customerId, title);
 }
 
-function run({ dryRun = false } = {}) {
+// async, weil ein dnsdrift-Monitor ohne erfasste DNS-Basis nichts vergleichen kann.
+async function run({ dryRun = false } = {}) {
   const db = getDb();
   const summary = {
     customersCreated: 0, customersExisting: 0,
@@ -86,12 +109,17 @@ function run({ dryRun = false } = {}) {
       summary.monitorsCreated++;
       if (!dryRun && customerId) {
         const now = Date.now();
+        const config = { ...m.config };
+        if (m.kind === "dnsdrift") {
+          config.baseline = await driftBaseline(m.target, config.types, dryRun);
+          config.baselineAt = now;
+        }
         const info = db
           .prepare(
             `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, 2, 1, 0, 0, ?, ?)`
           )
-          .run(m.kind, m.name, customerId, m.target, JSON.stringify(m.config), m.intervalSeconds, now, now);
+          .run(m.kind, m.name, customerId, m.target, JSON.stringify(config), m.intervalSeconds, now, now);
         db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
         linkedMonitorIds.push(info.lastInsertRowid);
       }
@@ -159,8 +187,12 @@ if (require.main === module) {
     process.exit(0);
   }
   const dryRun = args.includes("--dry-run");
-  const summary = run({ dryRun });
-  printSummary(summary, dryRun);
+  run({ dryRun })
+    .then((summary) => printSummary(summary, dryRun))
+    .catch((err) => {
+      console.error("Demo-Seed fehlgeschlagen:", err.message);
+      process.exit(1);
+    });
 }
 
 module.exports = { run, DEMO_CUSTOMERS, demoMonitors, HEARTBEAT_NAME };
