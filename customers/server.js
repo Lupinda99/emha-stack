@@ -1,0 +1,808 @@
+// customers — zentraler Kundenstamm des Werkzeug-Stacks: die eine Kundenakte, aus der sich alle
+// anderen Apps bedienen. Routen und Verdrahtung; die Logik (Validierung, Nummernkreis, Cockpit,
+// Zusammenführen, CSV) liegt in lib/.
+//
+// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
+//
+// Zwei APIs hinter demselben Geheimnis:
+//   /api/internal/*  für die App-Backends (Pull, match, Kontakte, lookup) — im Stack heißt das
+//                    Geheimnis bei den Apps CUSTOMERS_INTERNAL_SECRET, hier INTERNAL_SECRET.
+//   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
+"use strict";
+const express = require("express");
+const crypto = require("crypto");
+const path = require("path");
+
+const { getDb, currentVersion, nextVersion, newId, logChange, findByNormalizedName, getMeta } = require("./lib/db");
+const { normalizeName, normalizeEmail } = require("./lib/normalize");
+const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require("./lib/numbers");
+const { COCKPIT_APPS } = require("./lib/apps");
+const { cockpit } = require("./lib/cockpit");
+const { mergeCustomers, mergePreview, parseTags } = require("./lib/merge");
+const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
+const V = require("./lib/validate");
+
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://customers.${DOMAIN}`;
+const LIST_LIMIT = 500;
+
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+function authUser(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  const username = headerUtf8(req, "X-Authentik-Username");
+  const email = headerUtf8(req, "X-Authentik-Email");
+  return {
+    username: username || email || "",
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email,
+    groups,
+    isAdmin: groups.includes("admins"),
+  };
+}
+
+// Spaltenzuordnung für Teil-Updates: Feldname der API → Spalte der Tabelle.
+const COLUMNS = {
+  name: "name",
+  shortName: "short_name",
+  status: "status",
+  industry: "industry",
+  website: "website",
+  email: "email",
+  phone: "phone",
+  street: "street",
+  zip: "zip",
+  city: "city",
+  country: "country",
+  vatId: "vat_id",
+  notes: "notes",
+};
+const FIELD_LABELS = {
+  name: "Name", shortName: "Kurzname", status: "Status", industry: "Branche", website: "Website",
+  email: "E-Mail", phone: "Telefon", street: "Straße", zip: "PLZ", city: "Ort", country: "Land",
+  vatId: "USt-ID", notes: "Notizen", tags: "Tags",
+};
+
+function createApp(options = {}) {
+  const app = express();
+  const db = getDb();
+  // Für die Tests injizierbar; im Betrieb das fetch von Node 20.
+  const fetchImpl = options.fetch || ((...args) => globalThis.fetch(...args));
+  const cockpitApps = options.cockpitApps || COCKPIT_APPS;
+  const cockpitTimeoutMs = options.cockpitTimeoutMs;
+
+  // Express 4's router does not catch a promise rejected inside an async handler — left alone,
+  // such a request just hangs forever with no response ever sent. Wrapping the route methods here,
+  // once and before any route is registered, forwards every async rejection to the central error
+  // middleware at the bottom of this file instead (same pattern as status/profile/tickets).
+  ["get", "post", "put", "patch", "delete"].forEach((method) => {
+    const original = app[method].bind(app);
+    app[method] = (routePath, ...handlers) => {
+      const wrapped = handlers.map((h) =>
+        typeof h === "function" && h.length < 4
+          ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+          : h
+      );
+      return original(routePath, ...wrapped);
+    };
+  });
+
+  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+  app.use((req, res, next) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(INTERNAL_SECRET);
+    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    next();
+  });
+  app.set("trust proxy", true);
+  app.use(express.json({ limit: "256kb" }));
+  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+
+  function requireAdmin(req, res, next) {
+    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+    next();
+  }
+
+  // --- Statements und Umwandlung ------------------------------------------------------------------
+  const q = {
+    customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
+    contact: db.prepare("SELECT * FROM contacts WHERE id = ?"),
+    contactsOf: db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND deleted_at IS NULL ORDER BY is_primary DESC, name COLLATE NOCASE ASC"),
+    changesOf: db.prepare("SELECT id, ts, actor, app, summary FROM changes WHERE customer_id = ? ORDER BY id DESC LIMIT 200"),
+  };
+
+  function customerOut(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      number: row.number,
+      name: row.name,
+      shortName: row.short_name,
+      status: row.status,
+      industry: row.industry,
+      website: row.website,
+      email: row.email,
+      phone: row.phone,
+      street: row.street,
+      zip: row.zip,
+      city: row.city,
+      country: row.country,
+      vatId: row.vat_id,
+      notes: row.notes,
+      tags: parseTags(row.tags_json),
+      originApp: row.origin_app,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      deletedAt: row.deleted_at,
+      mergedInto: row.merged_into,
+      version: row.version,
+    };
+  }
+  function contactOut(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      customerId: row.customer_id,
+      name: row.name,
+      role: row.role,
+      email: row.email,
+      phone: row.phone,
+      mobile: row.mobile,
+      isPrimary: !!row.is_primary,
+      notes: row.notes,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      deletedAt: row.deleted_at,
+      version: row.version,
+    };
+  }
+
+  function ctxOf(req) {
+    const user = authUser(req);
+    return {
+      actor: (headerUtf8(req, "X-Actor") || user.username || "").slice(0, V.LIMITS.actor) || null,
+      app: (headerUtf8(req, "X-Origin-App") || "").slice(0, V.LIMITS.app) || null,
+      user,
+    };
+  }
+
+  // Tag-Vorschlagsliste ergänzen, damit ein per API oder Import vergebener Tag im Filter auftaucht.
+  const upsertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, 'grau') ON CONFLICT(name) DO NOTHING");
+  function rememberTags(tags) {
+    for (const t of tags || []) upsertTag.run(t);
+  }
+
+  // --- Schreibpfade -------------------------------------------------------------------------------
+  const insertCustomerStmt = db.prepare(
+    `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
+       country, vat_id, notes, tags_json, custom_json, origin_app, created_by, created_at, updated_at, version)
+     VALUES (@id, @number, @name, @name_norm, @short_name, @status, @industry, @website, @email, @phone, @street, @zip, @city,
+       @country, @vat_id, @notes, @tags_json, '{}', @origin_app, @created_by, @created_at, @updated_at, @version)`
+  );
+
+  // value kommt aus V.validateCustomer (vollständig). number: aus dem CSV-Import übernommen oder
+  // null für die nächste freie Nummer.
+  function insertCustomer(value, { originApp = null, actor = null, app = null, number = null } = {}) {
+    const existing = findByNormalizedName(db, value.name);
+    if (existing) {
+      return { status: 409, error: "Kunde mit diesem Namen existiert bereits", existing: { id: existing.id, name: existing.name, number: existing.number } };
+    }
+    const now = Date.now();
+    const id = newId();
+    const row = db.transaction(() => {
+      let num = number;
+      if (num && db.prepare("SELECT 1 FROM customers WHERE number = ?").get(num)) num = null;
+      insertCustomerStmt.run({
+        id,
+        number: num || nextNumber(db),
+        name: value.name,
+        name_norm: normalizeName(value.name),
+        short_name: value.shortName ?? null,
+        status: value.status || "aktiv",
+        industry: value.industry ?? null,
+        website: value.website ?? null,
+        email: value.email ?? null,
+        phone: value.phone ?? null,
+        street: value.street ?? null,
+        zip: value.zip ?? null,
+        city: value.city ?? null,
+        country: value.country ?? "DE",
+        vat_id: value.vatId ?? null,
+        notes: value.notes ?? null,
+        tags_json: JSON.stringify(value.tags || []),
+        origin_app: originApp,
+        created_by: actor,
+        created_at: now,
+        updated_at: now,
+        version: nextVersion(db),
+      });
+      logChange(db, id, { actor, app, ts: now, summary: `Kunde angelegt: ${value.name}` });
+      return q.customer.get(id);
+    })();
+    rememberTags(value.tags);
+    return { customer: row };
+  }
+
+  function updateCustomer(row, value, { actor = null, app = null } = {}) {
+    if (value.name !== undefined && normalizeName(value.name) !== row.name_norm) {
+      const other = findByNormalizedName(db, value.name);
+      if (other && other.id !== row.id) {
+        return { status: 409, error: "Kunde mit diesem Namen existiert bereits", existing: { id: other.id, name: other.name, number: other.number } };
+      }
+    }
+    const sets = [];
+    const params = [];
+    const changed = [];
+    for (const [key, column] of Object.entries(COLUMNS)) {
+      if (value[key] === undefined) continue;
+      const next = value[key] ?? null;
+      if ((row[column] ?? null) === next) continue;
+      sets.push(`${column} = ?`);
+      params.push(next);
+      changed.push(FIELD_LABELS[key] || key);
+      if (key === "name") {
+        sets.push("name_norm = ?");
+        params.push(normalizeName(next));
+      }
+    }
+    if (value.tags !== undefined) {
+      const nextTags = JSON.stringify(value.tags || []);
+      if (nextTags !== (row.tags_json || "[]")) {
+        sets.push("tags_json = ?");
+        params.push(nextTags);
+        changed.push("Tags");
+      }
+    }
+    if (!sets.length) return { customer: row, changed: [] };
+    const now = Date.now();
+    const updated = db.transaction(() => {
+      sets.push("updated_at = ?", "version = ?");
+      params.push(now, nextVersion(db), row.id);
+      db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+      logChange(db, row.id, { actor, app, ts: now, summary: `Geändert: ${changed.join(", ")}` });
+      return q.customer.get(row.id);
+    })();
+    rememberTags(value.tags);
+    return { customer: updated, changed };
+  }
+
+  function softDeleteCustomer(row, { actor = null, app = null } = {}) {
+    const now = Date.now();
+    return db.transaction(() => {
+      db.prepare("UPDATE customers SET deleted_at = ?, updated_at = ?, version = ? WHERE id = ?").run(now, now, nextVersion(db), row.id);
+      logChange(db, row.id, { actor, app, ts: now, summary: "In den Papierkorb gelegt" });
+      return q.customer.get(row.id);
+    })();
+  }
+
+  function restoreCustomer(row, { actor = null, app = null } = {}) {
+    const now = Date.now();
+    return db.transaction(() => {
+      db.prepare("UPDATE customers SET deleted_at = NULL, updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), row.id);
+      logChange(db, row.id, { actor, app, ts: now, summary: "Aus dem Papierkorb wiederhergestellt" });
+      return q.customer.get(row.id);
+    })();
+  }
+
+  function insertContact(customerId, value, { actor = null, app = null } = {}) {
+    const now = Date.now();
+    const id = newId();
+    return db.transaction(() => {
+      if (value.isPrimary) clearPrimary(customerId, now);
+      db.prepare(
+        `INSERT INTO contacts (id, customer_id, name, role, email, phone, mobile, is_primary, notes, created_at, updated_at, version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, customerId, value.name, value.role ?? null, value.email ?? null, value.phone ?? null, value.mobile ?? null, value.isPrimary ? 1 : 0, value.notes ?? null, now, now, nextVersion(db));
+      logChange(db, customerId, { actor, app, ts: now, summary: `Ansprechpartner angelegt: ${value.name}` });
+      return q.contact.get(id);
+    })();
+  }
+
+  function clearPrimary(customerId, now) {
+    const others = db.prepare("SELECT id FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").all(customerId);
+    const stmt = db.prepare("UPDATE contacts SET is_primary = 0, updated_at = ?, version = ? WHERE id = ?");
+    for (const o of others) stmt.run(now, nextVersion(db), o.id);
+  }
+
+  const CONTACT_COLUMNS = { name: "name", role: "role", email: "email", phone: "phone", mobile: "mobile", notes: "notes" };
+
+  function updateContact(row, value, { actor = null, app = null } = {}) {
+    const now = Date.now();
+    return db.transaction(() => {
+      const sets = [];
+      const params = [];
+      for (const [key, column] of Object.entries(CONTACT_COLUMNS)) {
+        if (value[key] === undefined) continue;
+        sets.push(`${column} = ?`);
+        params.push(value[key] ?? null);
+      }
+      if (value.isPrimary !== undefined) {
+        if (value.isPrimary) clearPrimary(row.customer_id, now);
+        sets.push("is_primary = ?");
+        params.push(value.isPrimary ? 1 : 0);
+      }
+      if (!sets.length) return row;
+      sets.push("updated_at = ?", "version = ?");
+      params.push(now, nextVersion(db), row.id);
+      db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner geändert: ${value.name || row.name}` });
+      return q.contact.get(row.id);
+    })();
+  }
+
+  function deleteContact(row, { actor = null, app = null } = {}) {
+    const now = Date.now();
+    return db.transaction(() => {
+      db.prepare("UPDATE contacts SET deleted_at = ?, is_primary = 0, updated_at = ?, version = ? WHERE id = ?").run(now, now, nextVersion(db), row.id);
+      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner entfernt: ${row.name}` });
+    })();
+  }
+
+  function liveCustomer(id) {
+    const row = q.customer.get(id);
+    if (!row || row.merged_into) return null;
+    return row;
+  }
+
+  // --- Interne API ---------------------------------------------------------------------------------
+  // Pull: alles mit version > since, inklusive Tombstones (deletedAt/mergedInto). Ohne sie erführe
+  // eine App nie, dass ein Kunde gelöscht oder zusammengeführt wurde.
+  app.get("/api/internal/customers", (req, res) => {
+    const since = Math.max(0, Number(req.query.since) || 0);
+    const customers = db.prepare("SELECT * FROM customers WHERE version > ? ORDER BY version ASC").all(since).map(customerOut);
+    const contacts = db.prepare("SELECT * FROM contacts WHERE version > ? ORDER BY version ASC").all(since).map(contactOut);
+    res.json({ version: currentVersion(db), customers, contacts });
+  });
+
+  app.post("/api/internal/customers/match", (req, res) => {
+    const ctx = ctxOf(req);
+    const b = req.body || {};
+    const v = V.validateCustomer({ name: b.name }, { partial: true });
+    if (v.error || !v.value.name) return res.status(400).json({ error: v.error || "Name erforderlich" });
+    const existing = findByNormalizedName(db, v.value.name);
+    if (existing) return res.json({ customer: customerOut(existing), created: false });
+    const originApp = V.optLine(b.origin_app || b.originApp || ctx.app, V.LIMITS.app);
+    const result = insertCustomer({ name: v.value.name, status: "aktiv", country: "DE", tags: [] }, { originApp, actor: ctx.actor, app: ctx.app });
+    if (result.error) {
+      // Zwischen Prüfung und Anlage hat jemand denselben Namen angelegt — dann ist das der Treffer.
+      const again = findByNormalizedName(db, v.value.name);
+      if (again) return res.json({ customer: customerOut(again), created: false });
+      return res.status(result.status || 400).json({ error: result.error });
+    }
+    res.json({ customer: customerOut(result.customer), created: true });
+  });
+
+  app.get("/api/internal/lookup", (req, res) => {
+    const email = normalizeEmail(req.query.email);
+    if (!email || email.length > V.LIMITS.email) return res.status(400).json({ error: "Parameter email erforderlich" });
+    const contacts = db.prepare("SELECT * FROM contacts WHERE email IS NOT NULL AND lower(email) = ? AND deleted_at IS NULL ORDER BY is_primary DESC, created_at ASC").all(email);
+    for (const c of contacts) {
+      const customer = liveCustomer(c.customer_id);
+      if (customer && !customer.deleted_at) return res.json({ customer: customerOut(customer), contact: contactOut(c) });
+    }
+    const byCustomer = db.prepare("SELECT * FROM customers WHERE email IS NOT NULL AND lower(email) = ? AND deleted_at IS NULL AND merged_into IS NULL ORDER BY created_at ASC").get(email);
+    if (byCustomer) return res.json({ customer: customerOut(byCustomer), contact: null });
+    res.status(404).json({ error: "Keine Zuordnung zu dieser Adresse" });
+  });
+
+  app.get("/api/internal/customers/:id", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ customer: customerOut(row), contacts: q.contactsOf.all(row.id).map(contactOut) });
+  });
+
+  app.post("/api/internal/customers", (req, res) => {
+    const ctx = ctxOf(req);
+    const v = V.validateCustomer(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = insertCustomer(v.value, { originApp: ctx.app, actor: ctx.actor, app: ctx.app });
+    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.status(201).json({ customer: customerOut(result.customer) });
+  });
+
+  app.put("/api/internal/customers/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateCustomer(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = updateCustomer(row, v.value, { actor: ctx.actor, app: ctx.app });
+    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.json({ customer: customerOut(result.customer) });
+  });
+
+  app.delete("/api/internal/customers/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!row.deleted_at) softDeleteCustomer(row, { actor: ctx.actor, app: ctx.app });
+    res.status(204).end();
+  });
+
+  app.get("/api/internal/customers/:id/contacts", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ contacts: q.contactsOf.all(row.id).map(contactOut) });
+  });
+
+  app.post("/api/internal/customers/:id/contacts", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateContact(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.status(201).json({ contact: contactOut(insertContact(row.id, v.value, { actor: ctx.actor, app: ctx.app })) });
+  });
+
+  app.put("/api/internal/contacts/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateContact(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: ctx.app })) });
+  });
+
+  app.delete("/api/internal/contacts/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    deleteContact(row, { actor: ctx.actor, app: ctx.app });
+    res.status(204).end();
+  });
+
+  // --- Oberfläche: Stammdaten -----------------------------------------------------------------------
+  app.get("/api/me", (req, res) => {
+    const u = authUser(req);
+    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, brandName: BRAND_NAME });
+  });
+
+  app.get("/api/meta", (req, res) => {
+    res.json({
+      statuses: V.STATUSES,
+      statusLabels: V.STATUS_LABELS,
+      tagColors: V.TAG_COLORS,
+      industries: V.INDUSTRY_SUGGESTIONS,
+      apps: cockpitApps.map((a) => ({ slug: a.slug, label: a.label })),
+      numberPrefix: numberPrefix(db),
+      limits: V.LIMITS,
+      baseUrl: PUBLIC_BASE_URL,
+    });
+  });
+
+  function listCustomers({ q: search, status, tag, trash }) {
+    const where = trash ? ["c.deleted_at IS NOT NULL"] : ["c.deleted_at IS NULL"];
+    where.push("c.merged_into IS NULL");
+    const params = [];
+    if (status && V.STATUSES.includes(status)) { where.push("c.status = ?"); params.push(status); }
+    if (search) {
+      const like = `%${String(search).slice(0, 100)}%`;
+      where.push("(c.name LIKE ? OR c.short_name LIKE ? OR c.number LIKE ? OR c.city LIKE ? OR c.email LIKE ? OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? OR email LIKE ?)))");
+      params.push(like, like, like, like, like, like, like);
+    }
+    const rows = db.prepare(`SELECT c.* FROM customers c WHERE ${where.join(" AND ")} ORDER BY c.name COLLATE NOCASE ASC LIMIT ${LIST_LIMIT}`).all(...params);
+    const wanted = tag ? String(tag).toLowerCase() : null;
+    const out = [];
+    for (const row of rows) {
+      const customer = customerOut(row);
+      if (wanted && !customer.tags.some((t) => t.toLowerCase() === wanted)) continue;
+      const contacts = q.contactsOf.all(row.id);
+      const primary = contacts.find((c) => c.is_primary) || contacts[0] || null;
+      out.push({ ...customer, contactCount: contacts.length, primaryContact: primary ? { name: primary.name, email: primary.email, phone: primary.phone || primary.mobile, isPrimary: !!primary.is_primary } : null });
+    }
+    return out;
+  }
+
+  app.get("/api/customers", (req, res) => {
+    const customers = listCustomers({ q: req.query.q, status: req.query.status, tag: req.query.tag, trash: false });
+    const total = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").get().n;
+    const trash = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NOT NULL AND merged_into IS NULL").get().n;
+    res.json({ customers, total, trashCount: trash, limit: LIST_LIMIT });
+  });
+
+  app.get("/api/trash", (req, res) => {
+    res.json({ customers: listCustomers({ trash: true }) });
+  });
+
+  app.get("/api/customers/:id", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({
+      customer: customerOut(row),
+      contacts: q.contactsOf.all(row.id).map(contactOut),
+      changes: q.changesOf.all(row.id),
+      mergedFrom: db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(row.id),
+    });
+  });
+
+  app.post("/api/customers", (req, res) => {
+    const ctx = ctxOf(req);
+    const v = V.validateCustomer(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = insertCustomer(v.value, { originApp: "customers", actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.status(201).json({ customer: customerOut(result.customer) });
+  });
+
+  app.put("/api/customers/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateCustomer(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = updateCustomer(row, v.value, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.json({ customer: customerOut(result.customer) });
+  });
+
+  app.delete("/api/customers/:id", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.deleted_at) return res.status(409).json({ error: "Kunde liegt bereits im Papierkorb" });
+    res.json({ customer: customerOut(softDeleteCustomer(row, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  app.post("/api/customers/:id/restore", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!row.deleted_at) return res.status(409).json({ error: "Kunde liegt nicht im Papierkorb" });
+    res.json({ customer: customerOut(restoreCustomer(row, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  // --- Oberfläche: Ansprechpartner ------------------------------------------------------------------
+  app.get("/api/customers/:id/contacts", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ contacts: q.contactsOf.all(row.id).map(contactOut) });
+  });
+
+  app.post("/api/customers/:id/contacts", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateContact(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.status(201).json({ contact: contactOut(insertContact(row.id, v.value, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  app.put("/api/contacts/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateContact(req.body, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  app.delete("/api/contacts/:id", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    deleteContact(row, { actor: ctx.actor, app: "customers" });
+    res.json({ ok: true });
+  });
+
+  // --- Oberfläche: Tags und Einstellungen -----------------------------------------------------------
+  function tagUsage() {
+    const counts = new Map();
+    for (const row of db.prepare("SELECT tags_json FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").all()) {
+      for (const t of parseTags(row.tags_json)) {
+        const key = t.toLowerCase();
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  app.get("/api/tags", (req, res) => {
+    const counts = tagUsage();
+    const rows = db.prepare("SELECT name, color FROM tags ORDER BY name COLLATE NOCASE ASC").all();
+    res.json({ tags: rows.map((t) => ({ name: t.name, color: t.color || "grau", count: counts.get(t.name.toLowerCase()) || 0 })) });
+  });
+
+  app.post("/api/tags", (req, res) => {
+    const v = V.validateTag(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    if (db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(v.value.name)) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
+    db.prepare("INSERT INTO tags (name, color) VALUES (?, ?)").run(v.value.name, v.value.color);
+    res.status(201).json({ tag: { ...v.value, count: 0 } });
+  });
+
+  // Umbenennen schreibt den Tag in jedem Kunden mit, sonst zeigte die Akte einen Namen, den es in
+  // der Vorschlagsliste nicht mehr gibt. Jeder betroffene Kunde bekommt dabei eine neue Version.
+  app.put("/api/tags/:name", (req, res) => {
+    const old = db.prepare("SELECT * FROM tags WHERE name = ?").get(req.params.name);
+    if (!old) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateTag({ name: req.body?.name ?? old.name, color: req.body?.color ?? old.color });
+    if (v.error) return res.status(400).json({ error: v.error });
+    if (v.value.name !== old.name && db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(v.value.name)) {
+      return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
+    }
+    const ctx = ctxOf(req);
+    db.transaction(() => {
+      db.prepare("UPDATE tags SET name = ?, color = ? WHERE name = ?").run(v.value.name, v.value.color, old.name);
+      if (v.value.name !== old.name) renameTagOnCustomers(old.name, v.value.name, ctx);
+    })();
+    res.json({ tag: v.value });
+  });
+
+  app.delete("/api/tags/:name", (req, res) => {
+    const old = db.prepare("SELECT * FROM tags WHERE name = ?").get(req.params.name);
+    if (!old) return res.status(404).json({ error: "Nicht gefunden" });
+    const ctx = ctxOf(req);
+    db.transaction(() => {
+      db.prepare("DELETE FROM tags WHERE name = ?").run(old.name);
+      renameTagOnCustomers(old.name, null, ctx);
+    })();
+    res.json({ ok: true });
+  });
+
+  function renameTagOnCustomers(from, to, ctx) {
+    const now = Date.now();
+    const rows = db.prepare("SELECT id, tags_json FROM customers").all();
+    const stmt = db.prepare("UPDATE customers SET tags_json = ?, updated_at = ?, version = ? WHERE id = ?");
+    for (const row of rows) {
+      const tags = parseTags(row.tags_json);
+      if (!tags.some((t) => t.toLowerCase() === from.toLowerCase())) continue;
+      const next = [];
+      for (const t of tags) {
+        const value = t.toLowerCase() === from.toLowerCase() ? to : t;
+        if (value && !next.some((x) => x.toLowerCase() === value.toLowerCase())) next.push(value);
+      }
+      stmt.run(JSON.stringify(next), now, nextVersion(db), row.id);
+      logChange(db, row.id, { actor: ctx.actor, app: "customers", ts: now, summary: to ? `Tag „${from}“ heißt jetzt „${to}“` : `Tag „${from}“ entfernt` });
+    }
+  }
+
+  app.get("/api/settings", (req, res) => {
+    res.json({ numberPrefix: numberPrefix(db), nextNumberExample: `${numberPrefix(db)}${Number(getMeta(db, "number_seq") || 1000) + 1}` });
+  });
+
+  app.put("/api/settings", (req, res) => {
+    const v = validatePrefix(req.body?.numberPrefix);
+    if (v.error) return res.status(400).json({ error: v.error });
+    setNumberPrefix(db, v.value);
+    logChange(db, null, { actor: ctxOf(req).actor, app: "customers", summary: `Nummernkreis-Präfix auf „${v.value}“ gesetzt` });
+    res.json({ numberPrefix: numberPrefix(db) });
+  });
+
+  app.get("/api/changes", (req, res) => {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+    const rows = req.query.customerId
+      ? db.prepare("SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id WHERE ch.customer_id = ? ORDER BY ch.id DESC LIMIT ?").all(req.query.customerId, limit)
+      : db.prepare("SELECT ch.*, c.name AS customer_name FROM changes ch LEFT JOIN customers c ON c.id = ch.customer_id ORDER BY ch.id DESC LIMIT ?").all(limit);
+    res.json({ changes: rows.map((r) => ({ id: r.id, customerId: r.customer_id, customerName: r.customer_name, ts: r.ts, actor: r.actor, app: r.app, summary: r.summary })) });
+  });
+
+  // --- Cockpit und Zusammenführen -------------------------------------------------------------------
+  app.get("/api/customers/:id/cockpit", async (req, res) => {
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = await cockpit(row.id, { apps: cockpitApps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name });
+    res.json(result);
+  });
+
+  app.post("/api/customers/:id/merge-preview", requireAdmin, (req, res) => {
+    const preview = mergePreview(db, req.params.id, String(req.body?.targetId || ""));
+    if (preview.error) return res.status(400).json({ error: preview.error });
+    res.json({ preview: preview.value });
+  });
+
+  app.post("/api/customers/:id/merge", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const result = mergeCustomers(db, { sourceId: req.params.id, targetId: String(req.body?.targetId || ""), actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json({ customer: customerOut(result.value.target), plan: result.value.plan });
+  });
+
+  // --- Import und Export ----------------------------------------------------------------------------
+  app.get("/api/export.csv", (req, res) => {
+    const customers = listCustomers({ q: req.query.q, status: req.query.status, tag: req.query.tag, trash: false });
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="kunden.csv"');
+    res.send(customersToCsv(customers));
+  });
+
+  app.get("/api/import/template.csv", (req, res) => {
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="kunden-vorlage.csv"');
+    res.send(csvTemplate());
+  });
+
+  // Die CSV kommt als Text (eine Datei kann deutlich größer als ein JSON-Formular sein), deshalb
+  // hier ein eigener Parser mit 2 MB statt der 256 kB des JSON-Parsers.
+  const csvBody = express.text({ type: ["text/csv", "text/plain"], limit: "2mb" });
+
+  app.post("/api/import", requireAdmin, csvBody, (req, res) => {
+    const ctx = ctxOf(req);
+    const dryRun = req.query.dryRun === "1" || req.query.dryRun === "true";
+    const text = typeof req.body === "string" ? req.body : (req.body && typeof req.body.csv === "string" ? req.body.csv : "");
+    if (!text.trim()) return res.status(400).json({ error: "Keine CSV-Daten empfangen" });
+    const parsed = parseCustomerCsv(text);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+
+    const report = { dryRun, rows: parsed.value.rows.length, created: 0, skipped: 0, failed: 0, delimiter: parsed.value.delimiter, messages: [] };
+    const seen = new Map();
+    for (const row of parsed.value.rows) {
+      const v = V.validateCustomer({ ...row, tags: row.tags });
+      if (v.error) {
+        report.failed++;
+        report.messages.push({ line: row._line, level: "error", name: row.name || "", text: v.error });
+        continue;
+      }
+      const norm = normalizeName(v.value.name);
+      if (seen.has(norm)) {
+        report.skipped++;
+        report.messages.push({ line: row._line, level: "skip", name: v.value.name, text: `Doppelt in der Datei (schon in Zeile ${seen.get(norm)}) — übersprungen` });
+        continue;
+      }
+      seen.set(norm, row._line);
+      const existing = findByNormalizedName(db, v.value.name);
+      if (existing) {
+        report.skipped++;
+        report.messages.push({ line: row._line, level: "skip", name: v.value.name, text: `Gibt es schon als ${existing.number || "Kunde"} — übersprungen` });
+        continue;
+      }
+      if (dryRun) {
+        report.created++;
+        report.messages.push({ line: row._line, level: "ok", name: v.value.name, text: "Würde angelegt" });
+        continue;
+      }
+      const result = insertCustomer(v.value, { originApp: "import", actor: ctx.actor, app: "customers", number: row.number ? String(row.number).slice(0, 40) : null });
+      if (result.error) {
+        report.failed++;
+        report.messages.push({ line: row._line, level: "error", name: v.value.name, text: result.error });
+        continue;
+      }
+      report.created++;
+      report.messages.push({ line: row._line, level: "ok", name: v.value.name, text: `Angelegt als ${result.customer.number}` });
+    }
+    if (!dryRun && report.created > 0) {
+      logChange(db, null, { actor: ctx.actor, app: "customers", summary: `CSV-Import: ${report.created} Kunde(n) angelegt, ${report.skipped} übersprungen` });
+    }
+    res.json(report);
+  });
+
+  app.get("*", (req, res) => {
+    if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
+    res.sendFile(path.join(__dirname, "public", "index.html"));
+  });
+
+  // Central error handler (4-arg signature, registered last as Express requires). It never returns
+  // err.message: anything arriving here carries internal detail that must not reach a client.
+  app.use((err, req, res, next) => {
+    console.error("Unhandled route error:", (err && err.stack) || err);
+    if (res.headersSent) return next(err);
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+    const message = status === 500 ? "Interner Fehler" : "Ungültige Anfrage.";
+    if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+      return res.status(status).json({ error: message });
+    }
+    res.status(status).type("text/plain").send(message);
+  });
+
+  return app;
+}
+
+function start() {
+  process.on("unhandledRejection", (err) => {
+    console.error("Unhandled rejection (request failed, service kept running):", err);
+  });
+  // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
+  const PORT = Number(process.env.PORT) || 3000;
+  return createApp().listen(PORT, () => console.log(`customers listening on ${PORT}`));
+}
+
+if (require.main === module) start();
+
+module.exports = { createApp, start, authUser, headerUtf8 };

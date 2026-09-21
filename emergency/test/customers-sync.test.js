@@ -1,0 +1,267 @@
+// Integration mit dem zentralen Kundenstamm (Variante A, siehe docs/superpowers/plans/
+// 2026-09-21-kundenstamm-integration-auftrag.md und docs/module/customers.md). Die echte
+// customers/server.js ist im Image nicht verfügbar — hier steht ein kleiner HTTP-Stub, der
+// GET …/customers?since=, POST …/customers, POST …/customers/match, PUT/DELETE …/customers/:id
+// so beantwortet, wie es customers-sync.js erwartet.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const http = require("http");
+
+process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-sync-"));
+process.env.INTERNAL_SECRET = "test";
+const STUB_SECRET = "kundenstamm-test-secret";
+process.env.CUSTOMERS_INTERNAL_SECRET = STUB_SECRET;
+
+function createCentralStub() {
+  const customers = new Map();
+  let version = 0;
+  let nextNumber = 1001;
+  function bump(c) {
+    version++;
+    c.version = version;
+    return c;
+  }
+  function findActiveByName(name) {
+    const norm = name.trim().toLowerCase();
+    return [...customers.values()].find((c) => !c.deletedAt && c.name.trim().toLowerCase() === norm);
+  }
+  const server = http.createServer((req, res) => {
+    const secret = req.headers["x-internal-auth"];
+    if (secret !== STUB_SECRET) {
+      res.writeHead(403, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ error: "Forbidden" }));
+    }
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      let json = {};
+      try {
+        json = body ? JSON.parse(body) : {};
+      } catch {
+        json = {};
+      }
+      const u = new URL(req.url, "http://stub");
+      const send = (status, obj) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(obj == null ? "" : JSON.stringify(obj));
+      };
+
+      if (req.method === "GET" && u.pathname === "/api/internal/customers") {
+        const since = Number(u.searchParams.get("since") || 0);
+        const list = [...customers.values()].filter((c) => c.version > since);
+        return send(200, { version, customers: list, contacts: [] });
+      }
+      if (req.method === "POST" && u.pathname === "/api/internal/customers") {
+        const name = String(json.name || "").trim();
+        if (!name) return send(400, { error: "Name erforderlich" });
+        const dup = findActiveByName(name);
+        if (dup) return send(409, { error: "Ein Kunde mit diesem Namen existiert bereits", existing: { id: dup.id, name: dup.name } });
+        const id = "central-" + (customers.size + 1);
+        const c = bump({ id, name, number: `K-${nextNumber++}`, deletedAt: null, mergedInto: null });
+        customers.set(id, c);
+        return send(201, { customer: c });
+      }
+      if (req.method === "POST" && u.pathname === "/api/internal/customers/match") {
+        const name = String(json.name || "").trim();
+        let found = findActiveByName(name);
+        let created = false;
+        if (!found) {
+          const id = "central-" + (customers.size + 1);
+          found = bump({ id, name, number: `K-${nextNumber++}`, deletedAt: null, mergedInto: null });
+          customers.set(found.id, found);
+          created = true;
+        }
+        return send(200, { customer: found, created });
+      }
+      const idMatch = /^\/api\/internal\/customers\/([^/]+)$/.exec(u.pathname);
+      if (req.method === "PUT" && idMatch) {
+        const c = customers.get(decodeURIComponent(idMatch[1]));
+        if (!c) return send(404, { error: "Kunde nicht gefunden" });
+        if (json.name) c.name = json.name;
+        bump(c);
+        return send(200, { customer: c });
+      }
+      if (req.method === "DELETE" && idMatch) {
+        const c = customers.get(decodeURIComponent(idMatch[1]));
+        if (!c) return send(404, { error: "Kunde nicht gefunden" });
+        c.deletedAt = Date.now();
+        bump(c);
+        return send(204, null);
+      }
+      send(404, { error: "Nicht gefunden" });
+    });
+  });
+  return { server, customers };
+}
+
+let stub;
+let stubBase;
+
+// Ein lokaler Bestandskunde ohne central_id — angelegt, bevor die Anwendung (und damit sync.start())
+// zum ersten Mal läuft, damit die Übernahme (adopt) beim Start ihn erfassen kann.
+const { getDb } = require("../lib/db");
+const preDb = getDb();
+const ADOPT_NAME = "Adoptions GmbH";
+preDb.prepare("INSERT INTO customers (name, address, notes, created_at) VALUES (?, '', '', ?)").run(ADOPT_NAME, Date.now());
+
+const { createApp } = require("../server");
+
+let server;
+let base;
+let app;
+
+// Ein einziger before()-Hook, bewusst nicht zwei: node:test führt mehrere Top-Level-before()-Hooks
+// PARALLEL aus, nicht nacheinander — sonst liefe createApp() (und damit sync.start()) los, bevor
+// CUSTOMERS_URL überhaupt auf den Stub zeigt, und liefe ins 5s-Timeout ("nicht erreichbar").
+before(async () => {
+  stub = createCentralStub();
+  await new Promise((resolve) => stub.server.listen(0, "127.0.0.1", resolve));
+  stubBase = `http://127.0.0.1:${stub.server.address().port}`;
+  process.env.CUSTOMERS_URL = stubBase;
+
+  app = createApp();
+  await app.locals.customerSyncReady;
+  server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => {
+  app.locals.customerSync?.stop();
+  server.close();
+  stub.server.close();
+});
+
+const AUTH_HEADERS = {
+  "X-Internal-Auth": "test",
+  "X-Authentik-Username": "tester",
+  "X-Authentik-Name": Buffer.from("Tina Tester", "utf8").toString("latin1"),
+  "X-Authentik-Email": "tina@example.com",
+  "X-Authentik-Groups": "admins|tool-emergency",
+};
+
+async function call(method, urlPath, body, extraHeaders = {}) {
+  const res = await fetch(base + urlPath, {
+    method,
+    headers: { ...AUTH_HEADERS, ...(body ? { "content-type": "application/json" } : {}), ...extraHeaders },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { status: res.status, data };
+}
+
+test("Adoption ordnet einen lokalen Bestandskunden ohne central_id beim Start dem Kundenstamm zu", () => {
+  const row = preDb.prepare("SELECT * FROM customers WHERE name = ?").get(ADOPT_NAME);
+  assert.ok(row.central_id, "central_id wurde beim adopt() gesetzt");
+  assert.ok(row.number, "Nummer wurde übernommen");
+  assert.ok(stub.customers.has(row.central_id), "Kundenstamm kennt den übernommenen Kunden");
+});
+
+test("GET /api/kinds meldet customersSyncEnabled", async () => {
+  const r = await call("GET", "/api/kinds");
+  assert.equal(r.data.customersSyncEnabled, true);
+});
+
+test("POST /api/customers legt zentral an und speichert central_id/number lokal", async () => {
+  const created = await call("POST", "/api/customers", { name: "Sync-Kunde GmbH", notes: "Testnotiz" });
+  assert.equal(created.status, 201);
+  assert.ok(created.data.centralId);
+  assert.match(created.data.number, /^K-\d+$/);
+
+  const row = preDb.prepare("SELECT * FROM customers WHERE id = ?").get(created.data.id);
+  assert.equal(row.central_id, created.data.centralId);
+  assert.equal(row.number, created.data.number);
+  assert.equal(row.notes, "Testnotiz", "App-eigenes Feld wurde lokal ergänzt");
+  assert.ok(row.created_at, "created_at wurde von der Anlegen-Route gesetzt (Befund: Bibliothek liefert es nicht)");
+  assert.ok(stub.customers.has(created.data.centralId));
+});
+
+test("409: Namensdublette im Kundenstamm liefert existing", async () => {
+  await call("POST", "/api/customers", { name: "Dublette GmbH" });
+  const dup = await call("POST", "/api/customers", { name: "Dublette GmbH" });
+  assert.equal(dup.status, 409);
+  assert.ok(dup.data.existing);
+  assert.equal(dup.data.existing.name, "Dublette GmbH");
+});
+
+test("503: nicht erreichbarer Kundenstamm liefert 'Kundenstamm nicht erreichbar'", async () => {
+  const savedUrl = process.env.CUSTOMERS_URL;
+  process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // niemand hört hier zu
+  const unreachableApp = createApp();
+  await unreachableApp.locals.customerSyncReady;
+  const unreachableServer = unreachableApp.listen(0);
+  await new Promise((resolve) => unreachableServer.once("listening", resolve));
+  const unreachableBase = `http://127.0.0.1:${unreachableServer.address().port}`;
+  try {
+    const res = await fetch(unreachableBase + "/api/customers", {
+      method: "POST",
+      headers: { ...AUTH_HEADERS, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Unerreichbar GmbH" }),
+    });
+    assert.equal(res.status, 503);
+    const data = await res.json();
+    assert.equal(data.error, "Kundenstamm nicht erreichbar");
+  } finally {
+    unreachableApp.locals.customerSync?.stop();
+    unreachableServer.close();
+    process.env.CUSTOMERS_URL = savedUrl;
+  }
+});
+
+test("Kunde löschen (mit Kundenstamm) ist ein Soft-Delete: Daten bleiben, active wird 0", async () => {
+  const created = await call("POST", "/api/customers", { name: "Löschbar GmbH" });
+  await call("POST", `/api/customers/${created.data.id}/contacts`, { role: "Bereitschaft", name: "Hotline", phone: "0731 1" });
+  const del = await call("DELETE", `/api/customers/${created.data.id}`);
+  assert.equal(del.status, 200);
+  const after = await call("GET", `/api/customers/${created.data.id}`);
+  assert.equal(after.status, 200, "Kunde bleibt abrufbar (weiter angezeigt)");
+  assert.equal(after.data.active, false);
+  assert.equal(after.data.contacts.length, 1, "Notfalldaten bleiben erhalten");
+});
+
+// --- /api/internal/customers/:centralId/summary -------------------------------------------------
+test("summary: ohne konfiguriertes CUSTOMERS_INTERNAL_SECRET 404", async () => {
+  const savedSecret = process.env.CUSTOMERS_INTERNAL_SECRET;
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+  const noSecretApp = createApp();
+  await noSecretApp.locals.customerSyncReady;
+  const noSecretServer = noSecretApp.listen(0);
+  await new Promise((resolve) => noSecretServer.once("listening", resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${noSecretServer.address().port}/api/internal/customers/irgendwas/summary`, {
+      headers: { "X-Internal-Auth": STUB_SECRET },
+    });
+    assert.equal(res.status, 404);
+  } finally {
+    noSecretApp.locals.customerSync?.stop();
+    noSecretServer.close();
+    process.env.CUSTOMERS_INTERNAL_SECRET = savedSecret;
+  }
+});
+
+test("summary: falsches Secret 403, unbekannte central_id 404, richtiges Secret 200 mit Deep-Link", async () => {
+  const created = await call("POST", "/api/customers", { name: "Cockpit GmbH" });
+
+  const wrong = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: { "X-Internal-Auth": "falsch" } });
+  assert.equal(wrong.status, 403);
+
+  const unknown = await fetch(`${base}/api/internal/customers/gibt-es-nicht/summary`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  assert.equal(unknown.status, 404);
+
+  const ok = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  assert.equal(ok.status, 200);
+  const data = await ok.json();
+  assert.ok(Array.isArray(data.items) && data.items.length >= 2 && data.items.length <= 4);
+  for (const item of data.items) {
+    assert.ok(item.label);
+    assert.match(item.url, new RegExp(`^https://emergency\\.localhost/#/kunden/${created.data.id}$`));
+  }
+});

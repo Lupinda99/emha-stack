@@ -384,7 +384,8 @@ async function renderWatchlistTab() {
         <label for="wl-host" class="sr-only">Host</label>
         <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:2; min-width:160px">
         <label for="wl-customer" class="sr-only">Kunde</label>
-        <input id="wl-customer" type="text" placeholder="Kunde (optional)" style="flex:1; min-width:140px">
+        <input id="wl-customer" type="text" placeholder="Kunde (optional)" list="wl-customer-options" autocomplete="off" style="flex:1; min-width:140px">
+        <datalist id="wl-customer-options"></datalist>
         <label for="wl-type" class="sr-only">Typ</label>
         <select id="wl-type" style="flex:0 0 auto">
           ${Object.keys(WATCHLIST_TYPE_LABELS)
@@ -403,6 +404,29 @@ async function renderWatchlistTab() {
 
   const statusEl = document.getElementById("wl-status");
   const tableEl = document.getElementById("wl-table");
+
+  // Kundenstamm-Combobox (Variante B, GET /api/customers): Freitext bleibt möglich, ein Treffer
+  // aus der Liste liefert zusätzlich die central_id fürs Speichern. Einmal pro Tab-Aufruf geladen —
+  // der Server cacht ohnehin 60s, ein erneuter Fetch bei jedem Tastendruck wäre unnötig.
+  let centralCustomers = [];
+  async function loadCentralCustomers() {
+    try {
+      const res = await fetch("/api/customers");
+      const data = await res.json();
+      centralCustomers = Array.isArray(data.customers) ? data.customers : [];
+    } catch {
+      centralCustomers = [];
+    }
+    const datalist = document.getElementById("wl-customer-options");
+    if (datalist) datalist.innerHTML = centralCustomers.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
+  }
+  function centralIdForCustomerName(name) {
+    const needle = String(name || "").trim().toLowerCase();
+    if (!needle) return null;
+    const hit = centralCustomers.find((c) => c.name.trim().toLowerCase() === needle);
+    return hit ? hit.id : null;
+  }
+  loadCentralCustomers();
 
   async function runGroupDigest(customerLabel, entries, resultEl) {
     resultEl.classList.remove("hidden");
@@ -452,11 +476,18 @@ async function renderWatchlistTab() {
     }
     const groups = groupWatchlist(data.entries);
     tableEl.innerHTML = groups
-      .map(
-        ([customer, entries], gi) => `
+      .map(([customer, entries], gi) => {
+        // Deep-Link in den Kundenstamm: nimmt die erste central_id, die irgendein Eintrag der
+        // Gruppe schon trägt (Freitext-Einträge ohne Treffer haben keine und bekommen keinen Link).
+        const centralId = entries.map((e) => e.customerCentralId).find(Boolean);
+        const centralLink = centralId
+          ? `<a class="btn btn-ghost" href="${window.stack.url("customers")}#/kunden/${encodeURIComponent(centralId)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`
+          : "";
+        return `
       <div class="wl-group">
         <div class="wl-group-header">
           <h3>${escapeHtml(customer)}</h3>
+          ${centralLink}
           <button type="button" class="btn btn-ghost wl-group-digest-btn" data-gi="${gi}">Bericht für Gruppe</button>
         </div>
         <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
@@ -480,8 +511,8 @@ async function renderWatchlistTab() {
           </div>`;
           })
           .join("")}
-      </div>`
-      )
+      </div>`;
+      })
       .join("");
 
     tableEl.querySelectorAll(".wl-group-digest-btn").forEach((btn) => {
@@ -543,12 +574,13 @@ async function renderWatchlistTab() {
     const customerInput = document.getElementById("wl-customer");
     const typeInput = document.getElementById("wl-type");
     const host = hostInput.value.trim();
+    const customerName = customerInput.value.trim();
     statusEl.textContent = "Prüfe...";
     try {
       const res = await fetch("/api/watchlist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host, customer: customerInput.value.trim(), type: typeInput.value }),
+        body: JSON.stringify({ host, customer: customerName, customerCentralId: centralIdForCustomerName(customerName), type: typeInput.value }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Fehler");

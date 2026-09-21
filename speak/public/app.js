@@ -20,6 +20,17 @@ function fillTemplateClient(body, values) {
   });
 }
 
+// Nummer vor dem Namen (Kundenstamm-Anbindung, siehe docs/module/customers.md). Kunden ohne
+// Nummer (noch nicht im Kundenstamm übernommen) zeigen nur den Namen.
+function customerOptionLabel(c) {
+  return (c.number ? `${c.number} · ` : "") + c.name;
+}
+// Auswahlfelder/Filter blenden inaktive (deaktivierte) Kunden aus; nur bestehende Datensätze
+// zeigen sie weiterhin (siehe renderLibraryList).
+function activeCustomers() {
+  return customers.filter((c) => c.active !== 0);
+}
+
 // --- globaler Zustand ---
 let azureVoices = [], azureAvailable = false, azureDefaultVoiceId = null, azureDefaultVoiceLabel = "";
 let elevenlabsVoices = [], elevenlabsAvailable = false, elevenlabsDefaultVoiceId = null, elevenlabsDefaultVoiceLabel = "";
@@ -123,7 +134,20 @@ async function loadAll() {
   holidayStates = statesRes.items || [];
   if (!azureAvailable) engine = elevenlabsAvailable ? "elevenlabs" : "piper";
   holidayForm.engine = engine;
+  applyDeepLinkFromHash();
   render();
+}
+
+// Deep-Link aus dem zentralen Kundenstamm-Cockpit: #/bibliothek?customer=<localId> springt direkt
+// in die Bibliothek, gefiltert auf diesen Kunden (siehe GET /api/internal/customers/:id/summary).
+function applyDeepLinkFromHash() {
+  const m = /^#\/(\w+)(?:\?(.*))?$/.exec(location.hash || "");
+  if (!m) return;
+  if (m[1] === "bibliothek") {
+    section = "bibliothek";
+    const customerId = new URLSearchParams(m[2] || "").get("customer");
+    if (customerId) libFilters.customerId = customerId;
+  }
 }
 
 async function reloadLibrary() {
@@ -464,7 +488,7 @@ function renderErzeugen(panel) {
           <label for="lib-customer">Kunde (optional)</label>
           <select id="lib-customer">
             <option value="">Kein Kunde</option>
-            ${customers.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("")}
+            ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
           </select>
           <label for="lib-tags">Tags (Komma-getrennt, optional)</label>
           <input id="lib-tags" type="text" placeholder="z.B. support, warteschleife">
@@ -654,7 +678,7 @@ function renderFeiertageSection(panel) {
       <label for="hol-customer">Kunde (optional)</label>
       <select id="hol-customer">
         <option value="">Kein Kunde</option>
-        ${customers.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === holidayForm.customerId ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+        ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === holidayForm.customerId ? "selected" : ""}>${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
       </select>
 
       <label for="hol-engine">Sprach-Engine</label>
@@ -753,10 +777,21 @@ function renderFeiertageSection(panel) {
 
 function customerFilterOptionsHtml() {
   let html = `<option value="">Alle Kunden</option><option value="none" ${libFilters.customerId === "none" ? "selected" : ""}>Ohne Kunde</option>`;
-  html += customers
-    .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === libFilters.customerId ? "selected" : ""}>${escapeHtml(c.name)} (${c.itemCount})</option>`)
+  html += activeCustomers()
+    .map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === libFilters.customerId ? "selected" : ""}>${escapeHtml(customerOptionLabel(c))} (${c.itemCount})</option>`)
     .join("");
   return html;
+}
+
+// "Im Kundenstamm öffnen": nur wenn ein einzelner Kunde gefiltert ist und dieser bereits eine
+// centralId hat (im Kundenstamm übernommen — bei brandneuen, noch nicht abgeglichenen lokalen
+// Kunden ist das nicht der Fall).
+function selectedCustomerCockpitLinkHtml() {
+  if (!libFilters.customerId || libFilters.customerId === "none") return "";
+  const c = customers.find((x) => x.id === libFilters.customerId);
+  if (!c || !c.centralId || !window.stack) return "";
+  const url = `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}`;
+  return `<a class="btn btn-ghost" href="${escapeHtml(url)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`;
 }
 
 function renderBibliothekSection(panel) {
@@ -782,6 +817,7 @@ function renderBibliothekSection(panel) {
     <div class="lib-actions">
       <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">+ Neuer Kunde</button>
       ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="btn btn-ghost" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
+      ${selectedCustomerCockpitLinkHtml()}
     </div>
     <div id="lib-new-customer-form"></div>
 
@@ -806,6 +842,7 @@ function renderBibliothekSection(panel) {
     el.innerHTML = `
       <label for="new-cust-name">Name des Kunden</label>
       <input id="new-cust-name" type="text" maxlength="100">
+      <p class="muted">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <button type="button" class="btn btn-primary" id="new-cust-confirm" style="margin-top:var(--space-2);">Anlegen</button>`;
     document.getElementById("new-cust-confirm").addEventListener("click", async () => {
       const name = document.getElementById("new-cust-name").value.trim();
@@ -841,7 +878,7 @@ function renderLibraryList() {
       (item) => `
     <div class="library-item" data-id="${item.id}">
       <div class="library-item-info">
-        <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
+        <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}${item.customerActive === 0 ? " (inaktiv)" : ""}</span>` : ""}</div>
         <div class="muted">${escapeHtml(item.text.slice(0, 80))}${item.text.length > 80 ? "…" : ""}</div>
         <div class="muted lib-meta">${escapeHtml(engineLabel(item.engine))} · ${escapeHtml((presetsById[item.preset] || {}).label || item.preset)}${item.versionCount > 1 ? ` · Version ${item.version} von ${item.versionCount}` : ""}</div>
         ${item.tags.length ? `<div class="lib-tags">${item.tags.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join("")}</div>` : ""}

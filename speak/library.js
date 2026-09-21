@@ -23,7 +23,7 @@ function createCustomer(db, name) {
 function listCustomers(db) {
   return db
     .prepare(
-      `SELECT c.id, c.name, c.created_at,
+      `SELECT c.id, c.name, c.created_at, c.central_id AS centralId, c.number, c.active,
               (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id
                  AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)) AS itemCount
        FROM customers c ORDER BY c.name COLLATE NOCASE`
@@ -47,7 +47,7 @@ function deleteCustomer(db, id) {
 function listLibrary(db, filters = {}) {
   const rows = db
     .prepare(
-      `SELECT l.*, c.name AS customerName
+      `SELECT l.*, c.name AS customerName, c.active AS customerActive, c.central_id AS customerCentralId
        FROM library l LEFT JOIN customers c ON c.id = l.customer_id
        WHERE l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)
        ORDER BY l.created_at DESC`

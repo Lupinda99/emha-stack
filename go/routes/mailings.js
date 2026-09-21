@@ -53,15 +53,15 @@ function mount(app) {
     const campaignId = parseIntOrNull(b.campaign_id);
     const user = currentUser(req);
     const m = await pool.query(
-      `INSERT INTO mailings (name, subject, body_html, campaign_id, customer_id, customer_name, created_by)
+      `INSERT INTO mailings (name, subject, body_html, campaign_id, customer_central_id, customer_name, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [name, trimOrNull(b.subject), String(b.body_html || ""), campaignId, parseIntOrNull(b.customer_id), trimOrNull(b.customer_name), user]
+      [name, trimOrNull(b.subject), String(b.body_html || ""), campaignId, trimOrNull(b.customer_central_id), trimOrNull(b.customer_name), user]
     );
     const mailing = m.rows[0];
     // Auto-create the mailing's open-tracking pixel.
     const px = await pool.query(
-      "INSERT INTO pixels (name, token, created_by, campaign_id, customer_id, customer_name, mailing_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
-      [`Mailing: ${name}`, newToken(), user, campaignId, parseIntOrNull(b.customer_id), trimOrNull(b.customer_name), mailing.id]
+      "INSERT INTO pixels (name, token, created_by, campaign_id, customer_central_id, customer_name, mailing_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      [`Mailing: ${name}`, newToken(), user, campaignId, trimOrNull(b.customer_central_id), trimOrNull(b.customer_name), mailing.id]
     );
     await pool.query("UPDATE mailings SET pixel_id = $1 WHERE id = $2", [px.rows[0].id, mailing.id]);
     mailing.pixel_id = px.rows[0].id;
@@ -85,7 +85,7 @@ function mount(app) {
       body_html: b.body_html !== undefined ? String(b.body_html) : old.body_html,
       from_address: b.from_address !== undefined ? trimOrNull(b.from_address) : old.from_address,
       campaign_id: b.campaign_id !== undefined ? parseIntOrNull(b.campaign_id) : old.campaign_id,
-      customer_id: b.customer_id !== undefined ? parseIntOrNull(b.customer_id) : old.customer_id,
+      customer_central_id: b.customer_central_id !== undefined ? trimOrNull(b.customer_central_id) : old.customer_central_id,
       customer_name: b.customer_name !== undefined ? trimOrNull(b.customer_name) : old.customer_name,
     };
     const keys = Object.keys(set);

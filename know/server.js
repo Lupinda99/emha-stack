@@ -9,7 +9,7 @@ const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
 const { pdfToText } = require("./lib/pdfText");
 const { parseModelJson } = require("./lib/llmJson");
-const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
+const { normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId } = require("./lib/visibility");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
@@ -18,6 +18,8 @@ const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
+const { createCustomersProxy } = require("./lib/customersProxy");
+const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -70,6 +72,65 @@ app.get("/readyz", async (req, res) => {
     res.status(200).send("ready");
   } catch {
     res.status(503).send("db");
+  }
+});
+
+// --- Zentraler Kundenstamm: Cockpit-Endpunkt + KB-Suche für andere Apps ---
+// Diese beiden Pfade werden nicht von einem Menschen über die SPA aufgerufen, sondern vom
+// Kundenstamm-Dienst (Cockpit-Kachel in dessen Kundenakte) bzw. von tickets (KB-Vorschläge beim
+// Erfassen eines Tickets). Sie prüfen NUR CUSTOMERS_INTERNAL_SECRET, nicht das INTERNAL_SECRET
+// dieser App (siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md, "Kunden-Cockpit") --
+// deshalb VOR der allgemeinen Internal-Auth-Sperre weiter unten registriert: alles, was hier
+// fertig beantwortet wird (auch eine Absage), erreicht diese nie.
+const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+// Für Deep-Links in Cockpit-Kacheln/KB-Vorschlägen zurück in diese App -- gleiche Vorgabe wie beim
+// Kundenstamm selbst (siehe docs/module/customers.md), Fallback auf DOMAIN oben.
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://know.${DOMAIN}`).replace(/\/+$/, "");
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+
+app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
+
+// Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
+// Liste. know hat keine lokale Kundentabelle (Variante B des Integrations-Auftrags) -- gezählt
+// wird über customer_central_id (bereits verknüpfte Einträge) und optional zusätzlich per
+// Namensabgleich (?name=), falls der Aufrufer den aktuellen Kundennamen mitschickt, damit auch
+// noch unverknüpfte Alteinträge mitzählen.
+app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
+  const centralId = req.params.centralId;
+  const name = req.query.name;
+  try {
+    const where = buildSummaryWhere(centralId, name);
+    const { rows } = await pool.query(`SELECT COUNT(*)::int AS count FROM entries WHERE ${where.sql}`, where.params);
+    const count = rows[0]?.count || 0;
+    res.json({ items: [{ label: "KB-Einträge", value: count, url: summaryUrl(PUBLIC_BASE_URL, centralId, name) }] });
+  } catch (err) {
+    console.error("customers summary error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+// KB-Vorschläge für tickets beim Erfassen: dieselbe Volltextsuche wie /api/entries (Titel/Tags/
+// Kontext/Lösung), aber nur die fünf besten Treffer und ohne Sichtbarkeitsfilter -- die interne
+// API ist ohnehin nur für vertrauenswürdige Backends erreichbar, nie für Endnutzer direkt.
+const INTERNAL_SEARCH_LIMIT = 5;
+app.get("/api/internal/search", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  if (!q) return res.json({ items: [] });
+  try {
+    const { rows } = await pool.query(
+      `SELECT id, title,
+              GREATEST(ts_rank_cd(search_tsv, websearch_to_tsquery('german', $1)), similarity(search_text, $1)) AS score
+       FROM entries
+       WHERE search_tsv @@ websearch_to_tsquery('german', $1) OR search_text % $1 OR search_text ILIKE '%' || $1 || '%'
+       ORDER BY score DESC
+       LIMIT $2`,
+      [q, INTERNAL_SEARCH_LIMIT]
+    );
+    res.json({ items: rows.map((r) => ({ id: r.id, title: r.title, url: searchEntryUrl(PUBLIC_BASE_URL, r.id) })) });
+  } catch (err) {
+    console.error("internal search error", err);
+    res.status(500).json({ error: "Suche fehlgeschlagen" });
   }
 });
 
@@ -214,15 +275,16 @@ app.get("/api/templates", (req, res) => {
   });
 });
 
-// Bekannte Kundennamen fürs Autocomplete beim Erfassen + für den Kundenfilter in Liste/Assistent.
+// Server-Proxy auf den zentralen Kundenstamm (2026-09-21, Integrations-Auftrag Variante B) fürs
+// Auswahlfeld beim Erfassen/Bearbeiten + für den Kundenfilter in Liste/Assistent -- ersetzt die
+// frühere Aggregation über lokal bereits vergebene `entries.customer`-Werte. `available:false`
+// (ohne CUSTOMERS_INTERNAL_SECRET oder wenn der Dienst nicht erreichbar ist) lässt das Frontend auf
+// Freitext zurückfallen, die App bleibt ohne Kundenstamm voll benutzbar.
 app.get("/api/customers", async (req, res) => {
   try {
-    const { rows } = await pool.query(
-      `SELECT customer, COUNT(*)::int AS count FROM entries WHERE customer <> '' GROUP BY customer ORDER BY customer`
-    );
-    res.json({ customers: rows });
+    res.json(await customersProxy.list());
   } catch (err) {
-    console.error("customers error", err);
+    console.error("customers proxy error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
@@ -488,16 +550,17 @@ app.get("/api/assistant-log/gaps", async (req, res) => {
 });
 
 app.post("/api/entries", async (req, res) => {
-  const { title, category, tags, context, solution_steps, raw_input, visibility, customer, template } = req.body;
+  const { title, category, tags, context, solution_steps, raw_input, visibility, customer, customer_central_id, template } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
+  const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
   try {
     const result = await pool.query(
-      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, template)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+      `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -508,6 +571,7 @@ app.post("/api/entries", async (req, res) => {
         currentUser(req),
         vis.visibility,
         vis.customer,
+        centralId,
         getTemplate(template).key,
       ]
     );
@@ -526,7 +590,7 @@ const ENTRIES_PAGE_SIZE = 50;
 const HEADLINE_OPTIONS = "StartSel=\x01,StopSel=\x02,MaxWords=40,MinWords=12,MaxFragments=2,FragmentDelimiter= … ";
 
 app.get("/api/entries", async (req, res) => {
-  const { q, category, customer, visibility } = req.query;
+  const { q, category, customer, customerCentralId, visibility } = req.query;
   const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
   const parsed = parseSearchQuery(q || "");
   const effectiveCategory = parsed.category || category || null;
@@ -543,6 +607,11 @@ app.get("/api/entries", async (req, res) => {
     const visClause = visibilityFilterClause(parsed.customer || customer, visibility, params.length + 1);
     params.push(...visClause.params);
     whereClauses.push(visClause.sql);
+
+    // Deep-Link aus dem Kunden-Cockpit (siehe /api/internal/customers/:centralId/summary), wenn der
+    // Aufrufer den Kundennamen nicht kennt: filtert direkt auf die central_id-Verknüpfung, unabhängig
+    // von der oben stehenden namensbasierten Sichtbarkeitsklausel.
+    if (customerCentralId) whereClauses.push(`customer_central_id = ${push(String(customerCentralId))}`);
 
     if (parsed.tag) {
       whereClauses.push(`EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE ${push("%" + parsed.tag + "%")})`);
@@ -680,19 +749,20 @@ app.delete("/api/entries/:id/links/:linkedId", async (req, res) => {
 });
 
 app.patch("/api/entries/:id", async (req, res) => {
-  const { title, category, tags, context, solution_steps, visibility, customer, template } = req.body;
+  const { title, category, tags, context, solution_steps, visibility, customer, customer_central_id, template } = req.body;
   if (!title || !solution_steps || solution_steps.length === 0) {
     return res.status(400).json({ error: "title/solution_steps fehlt" });
   }
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
+  const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
   try {
     const existing = await snapshotVersion(req.params.id, currentUser(req));
     if (!existing) return res.status(404).json({ error: "nicht gefunden" });
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
-              visibility = $6, customer = $7, template = $8, updated_at = now()
-       WHERE id = $9 RETURNING *`,
+              visibility = $6, customer = $7, customer_central_id = $8, template = $9, updated_at = now()
+       WHERE id = $10 RETURNING *`,
       [
         title,
         category || "Sonstiges",
@@ -701,6 +771,7 @@ app.patch("/api/entries/:id", async (req, res) => {
         JSON.stringify(solution_steps || []),
         vis.visibility,
         vis.customer,
+        centralId,
         getTemplate(template).key,
         req.params.id,
       ]

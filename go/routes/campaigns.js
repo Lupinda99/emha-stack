@@ -2,7 +2,7 @@
 // combined reporting. Aggregates non-bot hits across all of them.
 const { pool } = require("../lib/db");
 const { CARRIER_TABLE, CARRIER_LABEL } = require("../lib/hits");
-const { BASE_URL, currentUser, parseIntOrNull, trimOrNull } = require("../lib/util");
+const { BASE_URL, currentUser, trimOrNull } = require("../lib/util");
 
 const CARRIER_ORDER = ["link", "pixel", "image", "file", "site"];
 
@@ -22,7 +22,13 @@ async function carrierHitCount(campaignId) {
 
 function mount(app) {
   app.get("/api/campaigns", async (req, res) => {
-    const camps = (await pool.query("SELECT * FROM campaigns ORDER BY created_at DESC")).rows;
+    const centralId = req.query.customer_central_id ? String(req.query.customer_central_id) : null;
+    const camps = (
+      await pool.query(
+        centralId ? "SELECT * FROM campaigns WHERE customer_central_id = $1 ORDER BY created_at DESC" : "SELECT * FROM campaigns ORDER BY created_at DESC",
+        centralId ? [centralId] : []
+      )
+    ).rows;
     const items = [];
     for (const c of camps) items.push({ ...c, hit_count: await carrierHitCount(c.id) });
     res.json({ items });
@@ -32,8 +38,8 @@ function mount(app) {
     const name = String((req.body || {}).name || "").trim();
     if (!name) return res.status(400).json({ error: "Name ist erforderlich" });
     const { rows } = await pool.query(
-      "INSERT INTO campaigns (name, created_by, customer_id, customer_name) VALUES ($1,$2,$3,$4) RETURNING *",
-      [name, currentUser(req), parseIntOrNull(req.body.customer_id), trimOrNull(req.body.customer_name)]
+      "INSERT INTO campaigns (name, created_by, customer_central_id, customer_name) VALUES ($1,$2,$3,$4) RETURNING *",
+      [name, currentUser(req), trimOrNull(req.body.customer_central_id), trimOrNull(req.body.customer_name)]
     );
     res.status(201).json({ item: rows[0] });
   });

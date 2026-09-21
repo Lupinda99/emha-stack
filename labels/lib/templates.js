@@ -45,6 +45,13 @@ function createTemplateStore(filePath) {
       blackWhite: !!data.blackWhite,
       logoMime: data.logoMime || null,
       logoBase64: data.logoBase64 || null,
+      // Additiv (Variante B, docs/superpowers/specs/2026-09-21-kundenstamm-design.md): Kunde, dem
+      // diese Vorlage zugeordnet ist. customerName bleibt Freitext (wie bisher der Vorlagenname
+      // selbst oft den Kunden trug), customerCentralId ist nur gesetzt, wenn die Auswahl über die
+      // Kundenstamm-Combobox (GET /api/customers) kam. Beides optional — eine Vorlage ohne
+      // Kundenbezug funktioniert unverändert.
+      customerName: String(data.customerName || "").trim().slice(0, 120) || "",
+      customerCentralId: data.customerCentralId ? String(data.customerCentralId).trim() : null,
       createdAt: new Date().toISOString(),
     };
     templates.push(record);

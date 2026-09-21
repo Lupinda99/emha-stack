@@ -89,16 +89,39 @@ CREATE TABLE IF NOT EXISTS users_seen (
 // hier angehängt und laufen genau einmal (schema_version merkt sich den Stand).
 const MIGRATIONS = [
   { version: 1, up: (db) => db.exec(SCHEMA) },
+  {
+    // Anbindung an den zentralen Kundenstamm (customers/client/customers-sync.js): die lokale
+    // Tabelle wird zu dessen Cache. Nur ADD COLUMN, bestehende Spalten/Zeilen bleiben.
+    //
+    // `created_at` bleibt NOT NULL ohne eigenen DEFAULT — die generische sqliteAdapter.insert() der
+    // Client-Bibliothek schreibt sie trotzdem mit: server.js übergibt dem Adapter
+    // `defaults: () => ({ created_at: Date.now() })`, seit die Bibliothek diese Option kennt. Kein
+    // Tabellen-Rebuild nötig.
+    version: 2,
+    up: (db) =>
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN central_id TEXT;
+        ALTER TABLE customers ADD COLUMN number TEXT;
+        ALTER TABLE customers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN central_version INTEGER;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
+      `),
+  },
 ];
 
 function migrate(db) {
   db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
   const row = db.prepare("SELECT version FROM schema_version LIMIT 1").get();
   let current = row ? row.version : 0;
+  let hasRow = Boolean(row);
   const apply = db.transaction((step) => {
     step.up(db);
-    if (row || current > 0) db.prepare("UPDATE schema_version SET version = ?").run(step.version);
-    else db.prepare("INSERT INTO schema_version (version) VALUES (?)").run(step.version);
+    if (hasRow) {
+      db.prepare("UPDATE schema_version SET version = ?").run(step.version);
+    } else {
+      db.prepare("INSERT INTO schema_version (version) VALUES (?)").run(step.version);
+      hasRow = true;
+    }
     current = step.version;
   });
   for (const step of MIGRATIONS) {

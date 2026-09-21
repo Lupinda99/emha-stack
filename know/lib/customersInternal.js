@@ -1,0 +1,71 @@
+"use strict";
+// customersInternal -- Hilfsbausteine für die beiden internen Endpunkte, die der zentrale
+// Kundenstamm (`customers`) bzw. tickets bei know abrufen: das Cockpit (`/summary`) und die
+// KB-Treffervorschläge (`/search`). Siehe docs/superpowers/specs/2026-09-21-kundenstamm-design.md
+// ("Kunden-Cockpit") und den Integrations-Auftrag, Variante B Punkt 3.
+//
+// Reine, DB-freie Bausteine hier (Auth-Middleware, WHERE-Klausel, Deep-Link-URLs), damit sie ohne
+// Postgres testbar sind (siehe test/customersInternal.test.js) -- die eigentlichen pool.query()-
+// Aufrufe bleiben in server.js.
+
+const crypto = require("crypto");
+
+// Eigene Prüfung NUR gegen CUSTOMERS_INTERNAL_SECRET (nicht gegen das INTERNAL_SECRET dieser App
+// selbst) -- der Kundenstamm kennt ausschließlich dieses eine, stackweite Geheimnis. Muss in
+// server.js VOR der allgemeinen Internal-Auth-Sperre registriert werden UND für /api/internal/*
+// die Antwort selbst abschließen (nie next() an die allgemeine Sperre durchreichen), sonst würde
+// diese zusätzlich noch das app-eigene INTERNAL_SECRET verlangen, das der Kundenstamm nicht kennt.
+//
+// Fehlt CUSTOMERS_INTERNAL_SECRET in der Umgebung, antwortet JEDER Pfad unter /api/internal/* mit
+// 404 (der Endpunkt existiert dann praktisch nicht) statt mit 403 -- eine falsch/gar nicht
+// konfigurierte Installation soll nicht verraten, dass es diese Route überhaupt gibt.
+function createInternalAuthMiddleware(secret) {
+  return function internalAuth(req, res, next) {
+    if (!secret) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(secret);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    next();
+  };
+}
+
+// Zählt Einträge, die zu einem Kunden gehören: entweder schon über `customer_central_id`
+// verknüpft, oder (wenn der Aufrufer den aktuellen Kundennamen mitschickt) noch per reinem
+// Freitextnamen -- ältere/nicht neu gespeicherte Einträge tragen central_id sonst nie. `name` ist
+// bewusst optional: der generische Cockpit-Aufruf aus dem Kundenstamm (design.md) schickt nur die
+// centralId, kein `name`-Query-Parameter -- ohne ihn zählt ausschließlich die central_id-Spalte.
+function buildSummaryWhere(centralId, name) {
+  const id = String(centralId || "").trim();
+  const trimmedName = String(name || "").trim();
+  if (!trimmedName) {
+    return { sql: "customer_central_id = $1", params: [id] };
+  }
+  return {
+    sql: "(customer_central_id = $1 OR lower(trim(customer)) = lower(trim($2)))",
+    params: [id, trimmedName],
+  };
+}
+
+// Deep-Link ins Frontend fürs Cockpit: know hat keine Hash-Route je Kunde, deshalb ein
+// Query-Parameter, den public/app.js beim Laden liest und auf den Kundenfilter anwendet (siehe
+// dort, applyDeepLinkFromLocation). `name` bevorzugt (matcht den bestehenden textbasierten Filter
+// direkt); ohne `name` central_id als Fallback (siehe customerCentralId-Filter in /api/entries).
+function summaryUrl(publicBaseUrl, centralId, name) {
+  const base = String(publicBaseUrl || "").replace(/\/+$/, "");
+  const trimmedName = String(name || "").trim();
+  const qs = trimmedName
+    ? `customer=${encodeURIComponent(trimmedName)}`
+    : `customerCentralId=${encodeURIComponent(String(centralId || ""))}`;
+  return `${base}/?${qs}`;
+}
+
+// Deep-Link zu einem einzelnen Treffer (KB-Vorschläge in tickets): öffnet den Eintrag direkt beim
+// Laden (siehe applyDeepLinkFromLocation/openDetail in public/app.js).
+function searchEntryUrl(publicBaseUrl, entryId) {
+  const base = String(publicBaseUrl || "").replace(/\/+$/, "");
+  return `${base}/?entry=${encodeURIComponent(String(entryId))}`;
+}
+
+module.exports = { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl };

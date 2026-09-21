@@ -151,6 +151,7 @@
         <button type="button" class="btn btn-ghost btn-sm" id="template-delete-btn">Löschen</button>
       </div>
       <p id="template-active-note" class="muted hidden"></p>
+      <a id="template-customer-link" class="hidden" href="#" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>
 
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="template-save-toggle-btn">Aktuelle Einstellungen als Vorlage speichern</button>
@@ -167,6 +168,11 @@
             Logo wählen (PNG/JPG, optional)
             <input type="file" id="template-logo-file" accept="image/png,image/jpeg" class="sr-only">
           </label>
+        </div>
+        <div class="label-row">
+          <label for="template-customer" class="sr-only">Kunde</label>
+          <input type="text" id="template-customer" placeholder="Kunde (optional)" list="template-customer-options" autocomplete="off">
+          <datalist id="template-customer-options"></datalist>
         </div>
         <p id="template-logo-note" class="muted hidden"></p>
         <button type="button" class="btn btn-primary btn-sm" id="template-save-btn">Vorlage speichern</button>

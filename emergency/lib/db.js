@@ -87,6 +87,35 @@ CREATE INDEX IF NOT EXISTS idx_revisions_customer ON revisions(customer_id, crea
 // jeder weitere Schritt hängt hier an und wird nur ausgeführt, wenn seine Nummer noch fehlt.
 const MIGRATIONS = [
   { version: 1, up: (db) => db.exec(SCHEMA) },
+  // Anbindung an den zentralen Kundenstamm (customers-sync.js, siehe docs/module/customers.md).
+  // central_id/number/active/central_version sind additiv (ADD COLUMN), wie dort vorgegeben.
+  // central_id bekommt statt einer Inline-UNIQUE-Klausel einen eigenen Unique-Index: SQLite
+  // erlaubt UNIQUE nicht in ALTER TABLE ADD COLUMN, ein Index mit denselben NULL-Regeln ist
+  // gleichwertig (mehrere NULL erlaubt, für noch nicht übernommene Zeilen).
+  //
+  // Befund (siehe Abgabe): sqliteAdapter().insert() aus customers-sync.js schreibt beim Anlegen
+  // ausschließlich name/central_id/number/active/central_version. customers.created_at war bisher
+  // NOT NULL ohne DEFAULT — ein solches INSERT hätte die Zeile nie angelegt (SQLite-Fehler). Die
+  // Bibliothek bleibt byteidentisch (customers/test/client-copies.test.js), deshalb wird hier
+  // stattdessen die Altspalte NULL-fähig gemacht (ADD/DROP/RENAME, SQLite kennt kein ALTER COLUMN
+  // SET DEFAULT); bestehende Werte bleiben über eine Zwischenspalte erhalten. Die Anlegen-Route
+  // setzt created_at für neue, über den Kundenstamm angelegte Kunden danach selbst.
+  {
+    version: 2,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN central_id TEXT;
+        ALTER TABLE customers ADD COLUMN number TEXT;
+        ALTER TABLE customers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN central_version INTEGER;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
+      `);
+      db.exec(`ALTER TABLE customers ADD COLUMN created_at_tmp INTEGER;`);
+      db.exec(`UPDATE customers SET created_at_tmp = created_at;`);
+      db.exec(`ALTER TABLE customers DROP COLUMN created_at;`);
+      db.exec(`ALTER TABLE customers RENAME COLUMN created_at_tmp TO created_at;`);
+    },
+  },
 ];
 
 function migrate(db) {

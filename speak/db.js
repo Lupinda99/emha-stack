@@ -45,6 +45,8 @@ function createDb(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_library_parent ON library(parent_id);
   `);
 
+  migrateCustomersColumns(db);
+
   const seedTemplate = db.prepare(
     "INSERT INTO templates (id, category, name, body, builtin, created_at, created_by) VALUES (@id, @category, @name, @body, 1, @created_at, NULL) " +
       "ON CONFLICT(id) DO UPDATE SET category=excluded.category, name=excluded.name, body=excluded.body"
@@ -55,6 +57,22 @@ function createDb(dbPath) {
   seedAll(BUILTIN_TEMPLATES);
 
   return db;
+}
+
+// Anbindung an den zentralen Kundenstamm (customers, siehe docs/module/customers.md): die lokale
+// customers-Tabelle bleibt ein Cache und braucht dafür vier zusätzliche Spalten. Nur ADD COLUMN,
+// bestehende Spalten/Daten bleiben unangetastet; per PRAGMA table_info idempotent — ein zweiter
+// Aufruf auf derselben Datei tut nichts.
+function migrateCustomersColumns(db) {
+  const cols = db.prepare("PRAGMA table_info(customers)").all().map((c) => c.name);
+  const addColumn = (name, def) => {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE customers ADD COLUMN ${name} ${def}`);
+  };
+  addColumn("central_id", "TEXT");
+  addColumn("number", "TEXT");
+  addColumn("active", "INTEGER NOT NULL DEFAULT 1");
+  addColumn("central_version", "INTEGER");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id)");
 }
 
 // Einmalige Migration der bisherigen library.json in die neue SQLite-Tabelle — nur wenn die
@@ -94,4 +112,4 @@ function migrateJsonLibrary(db, jsonPath) {
   return items.length;
 }
 
-module.exports = { createDb, migrateJsonLibrary };
+module.exports = { createDb, migrateJsonLibrary, migrateCustomersColumns };

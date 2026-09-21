@@ -13,6 +13,13 @@
     site: { plural: "Websites", singular: "Website", nav: "sites", api: "sites", hasUpload: false },
   };
 
+  // Zuletzt vom Kundenstamm-Proxy geladene Kunden — merkt sich showCreate() für customerFields(),
+  // damit der Text im Combobox-Feld beim Absenden auf { id, number, name } zurückgeführt werden kann.
+  let lastCustomers = [];
+  function customerLabel(c) {
+    return c.number ? `${c.number} – ${c.name}` : c.name;
+  }
+
   async function loadCampaigns() {
     try {
       return (await g.api("GET", "/api/campaigns")).items || [];
@@ -28,7 +35,7 @@
     }
   }
 
-  window.renderCarrierList = async function (type) {
+  window.renderCarrierList = async function (type, customerCentralId) {
     const c = CFG[type];
     g.view.innerHTML = `
       <div class="card">
@@ -47,7 +54,8 @@
       const q = document.getElementById("q").value.trim();
       const sort = document.getElementById("sort").value;
       const archived = document.getElementById("show-archived").checked ? "&archived=1" : "";
-      const { items } = await g.api("GET", `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}`);
+      const cust = customerCentralId ? `&customer_central_id=${encodeURIComponent(customerCentralId)}` : "";
+      const { items } = await g.api("GET", `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}${cust}`);
       document.getElementById("list").innerHTML = items.length ? items.map((it) => rowHtml(type, it)).join("") : `<p class="muted">Nichts gefunden.</p>`;
     };
     document.getElementById("q").addEventListener("input", debounce(reload, 250));
@@ -67,9 +75,14 @@
     const c = CFG[type];
     const slot = document.getElementById("create-slot");
     const [campaigns, customers] = await Promise.all([loadCampaigns(), loadCustomers()]);
+    lastCustomers = customers;
     const campOpts = `<option value="">— keine —</option>` + campaigns.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("");
+    // Combobox mit Suche (Auftrag Variante B): natives <input list> + <datalist> statt <select> —
+    // filterbar per Tastatur, erlaubt trotzdem Freitext, wenn der gewünschte Kunde nicht (mehr)
+    // in der Liste steht. Ohne erreichbaren Kundenstamm bleibt es beim reinen Freitextfeld.
     const custField = customers.length
-      ? `<label for="f-customer">Kunde</label><select id="f-customer"><option value="">— keiner —</option>${customers.map((x) => `<option value="${x.id}" data-name="${esc(x.name)}">${esc(x.name)}</option>`).join("")}</select>`
+      ? `<label for="f-customer">Kunde</label><input type="text" id="f-customer" list="f-customer-list" placeholder="Kunde suchen …" autocomplete="off">
+         <datalist id="f-customer-list">${customers.map((x) => `<option value="${esc(customerLabel(x))}">`).join("")}</datalist>`
       : `<label for="f-customer-name">Kunde (Freitext)</label><input type="text" id="f-customer-name">`;
     let fields = "";
     if (type === "link") {
@@ -102,7 +115,14 @@
 
   function customerFields() {
     const sel = document.getElementById("f-customer");
-    if (sel) return { customer_id: sel.value || null, customer_name: sel.selectedOptions[0]?.dataset.name || null };
+    if (sel) {
+      const val = sel.value.trim();
+      const match = lastCustomers.find((x) => customerLabel(x) === val || x.name === val);
+      if (match) return { customer_central_id: match.id, customer_name: match.name };
+      // Kein Treffer in der Liste: bleibt Freitext (z. B. wenn der Kundenstamm gerade neu geladen
+      // wurde oder der gesuchte Kunde noch fehlt) — central_id bleibt in dem Fall leer.
+      return { customer_name: val || null };
+    }
     const txt = document.getElementById("f-customer-name");
     return { customer_name: txt ? txt.value.trim() : null };
   }
@@ -124,7 +144,7 @@
         const name = document.getElementById("f-name").value.trim() || file.name;
         const qs = new URLSearchParams({ name, filename: file.name });
         if (campaign_id) qs.set("campaign_id", campaign_id);
-        if (cust.customer_id) qs.set("customer_id", cust.customer_id);
+        if (cust.customer_central_id) qs.set("customer_central_id", cust.customer_central_id);
         if (cust.customer_name) qs.set("customer_name", cust.customer_name);
         const res = await fetch(`/api/${c.api}?${qs}`, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Type": file.type || "" }, body: file });
         const data = await res.json();

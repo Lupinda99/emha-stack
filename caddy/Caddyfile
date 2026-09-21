@@ -548,6 +548,17 @@ sites.{$DOMAIN} {
 
 # --- Neue Module 2026-09-21 (docs/module/<app>.md) -------------------------------------------
 
+customers.{$DOMAIN} {
+	import accesslog
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	import shared_assets
+	import sso_app customers:3000 {env.CUSTOMERS_INTERNAL_SECRET}
+}
+
 # tickets: alles hinter SSO, ausser dem Kunden-Meldeformular (/f/<token>, seine JSON-API und die
 # zwei statischen Dateien der Formularseite). Gleiches Split-Muster wie status/share: jeder Zweig
 # in einem handle-Block, strip_client_identity auf Site-Ebene.
@@ -561,7 +572,8 @@ tickets.{$DOMAIN} {
 
 	import shared_assets
 
-	@public path /f/* /api/public/* /form.css /form.js
+	# /t/<token>: Statuslink fuer Melder (tickets Stufe 2), /f/<token>: Meldeformular.
+	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
 	handle @public {
 		reverse_proxy tickets:3000 {
 			header_up X-Internal-Auth {env.TICKETS_INTERNAL_SECRET}

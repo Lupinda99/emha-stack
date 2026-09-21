@@ -7,14 +7,60 @@ const path = require("path");
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-db-"));
 
 const { openDb, migrate, MIGRATIONS, getDb } = require("../lib/db");
+const { sqliteAdapter } = require("../lib/customers-sync");
+
+const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 test("migrate ist idempotent und schreibt schema_version", () => {
   const db = openDb(":memory:");
-  assert.equal(migrate(db), MIGRATIONS[MIGRATIONS.length - 1].version);
-  assert.equal(migrate(db), MIGRATIONS[MIGRATIONS.length - 1].version);
+  assert.equal(migrate(db), LATEST_VERSION);
+  assert.equal(migrate(db), LATEST_VERSION);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM schema_version").get().n, 1);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
   for (const t of ["customers", "templates", "template_versions", "runs", "run_steps", "users_seen", "schema_version"]) assert.ok(tables.includes(t), t);
+});
+
+test("Migration v2: central_id/number/active/central_version kommen hinzu, bestehende Zeilen bleiben, central_id ist eindeutig", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', 1, 1)").run();
+  const oldId = db.prepare("INSERT INTO customers (name, created_at) VALUES (?, ?)").run("Alt GmbH", 123456).lastInsertRowid;
+  db.prepare("INSERT INTO runs (template_id, template_version, customer_id, title, created_at) VALUES (1, 1, ?, 'r', 999)").run(oldId);
+
+  const cols = db.prepare("PRAGMA table_info(customers)").all().map((c) => c.name);
+  for (const c of ["central_id", "number", "active", "central_version", "created_at"]) assert.ok(cols.includes(c), c);
+
+  const old = db.prepare("SELECT * FROM customers WHERE id = ?").get(oldId);
+  assert.equal(old.name, "Alt GmbH");
+  assert.equal(old.created_at, 123456, "bestehender Wert bleibt erhalten, created_at bleibt NOT NULL");
+  assert.equal(old.active, 1, "DEFAULT 1 gilt rückwirkend für bestehende Zeilen");
+
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [], "Fremdschlüssel bleiben nach ADD COLUMN intakt");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE customer_id = ?").get(oldId).n, 1);
+
+  // central_id ist eindeutig, mehrere NULL sind erlaubt.
+  db.prepare("INSERT INTO customers (name, central_id, created_at) VALUES ('Dup-Quelle', 'abc-123', 1)").run();
+  assert.throws(() => db.prepare("INSERT INTO customers (name, central_id, created_at) VALUES ('Dup-Ziel', 'abc-123', 1)").run());
+  db.prepare("INSERT INTO customers (name, created_at) VALUES ('NullA', 1)").run();
+  db.prepare("INSERT INTO customers (name, created_at) VALUES ('NullB', 1)").run();
+
+  // Idempotent: ein zweiter migrate()-Lauf verändert nichts mehr.
+  assert.equal(migrate(db), LATEST_VERSION);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM customers").get().n, 4);
+});
+
+test("sqliteAdapter.insert() mit defaults schreibt central_id/number UND created_at (NOT NULL ohne eigenen DEFAULT)", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const adapter = sqliteAdapter(db, { table: "customers", refs: [], defaults: () => ({ created_at: 555 }) });
+  const row = adapter.insert({ name: "Neu GmbH", central_id: "abc-123", number: "K-1001", active: 1, central_version: 5 });
+  assert.equal(row.central_id, "abc-123");
+  assert.equal(row.number, "K-1001");
+  assert.equal(row.created_at, 555, "defaults liefert die sonst fehlende Pflichtspalte");
+
+  // Ohne defaults würde derselbe Aufruf an der NOT-NULL-Pflicht scheitern.
+  const bare = sqliteAdapter(db, { table: "customers", refs: [] });
+  assert.throws(() => bare.insert({ name: "Ohne Defaults GmbH", central_id: "xyz-1", active: 1 }));
 });
 
 test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein", () => {

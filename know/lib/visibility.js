@@ -28,4 +28,15 @@ function visibilityFilterClause(customer, visibility, paramOffset) {
   return { sql: "TRUE", params: [] };
 }
 
-module.exports = { VISIBILITIES, normalizeVisibility, visibilityFilterClause };
+// Central-ID-Verknüpfung zum zentralen Kundenstamm (2026-09-21, Integrations-Auftrag Variante B):
+// wie `customer` selbst nur bei visibility='kunde' sinnvoll -- sonst würde ein stehen gebliebener
+// central_id-Wert (z.B. nach dem Umschalten von "kunde" auf "intern" im Formular) eine falsche
+// Verknüpfung vortäuschen. Rein additiv: bestehende Einträge ohne central_id bleiben unverändert
+// (Wert bleibt NULL), es gibt keine Pflicht, einen Kunden aus dem Kundenstamm zu wählen.
+function normalizeCustomerCentralId(visibility, value) {
+  if (visibility !== "kunde") return null;
+  const v = String(value || "").trim();
+  return v ? v.slice(0, 100) : null;
+}
+
+module.exports = { VISIBILITIES, normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId };

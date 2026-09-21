@@ -12,6 +12,7 @@ const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo, MAX_LOGO_BYTES } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
+const { createCustomersProxy } = require("./lib/customers-proxy");
 const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
 const archiver = require("archiver");
@@ -87,6 +88,20 @@ app.get("/api/me", (req, res) => {
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
   });
+});
+
+// --- Zentraler Kundenstamm (Variante B, docs/superpowers/specs/2026-09-21-kundenstamm-design.md) ---
+// Kein lokaler Cache, keine Kopie der customers-sync.js-Bibliothek: nur ein Server-Proxy für die
+// Kunden-Combobox der Vorlagen. Ohne CUSTOMERS_INTERNAL_SECRET läuft labels unverändert weiter
+// (Freitext im Kundenfeld), siehe lib/customers-proxy.js.
+const customersProxy = createCustomersProxy({
+  app: "labels",
+  baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
+  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
+});
+
+app.get("/api/customers", async (req, res) => {
+  res.json(await customersProxy.list());
 });
 
 // Just the fields the format picker needs to render itself — the full geometry (margins, pitch)
@@ -383,6 +398,10 @@ app.post("/api/labels/templates", upload.single("logo"), (req, res) => {
     blackWhite: req.body.blackWhite === "true" || req.body.blackWhite === true,
     logoMime,
     logoBase64,
+    // Additiv (Variante B): Kunde, dem die Vorlage zugeordnet ist — Freitext oder ein Treffer aus
+    // der Kundenstamm-Combobox (GET /api/customers, siehe public/app.js).
+    customerName: req.body.customerName,
+    customerCentralId: req.body.customerCentralId,
   });
   res.json({ id: record.id });
 });

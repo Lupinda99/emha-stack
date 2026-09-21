@@ -9,6 +9,7 @@ const path = require("path");
 const { getDb } = require("./lib/db");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const {
   validateCustomer,
   validateContact,
@@ -63,7 +64,63 @@ function createApp() {
   });
   const db = getDb();
 
+  // --- Zentraler Kundenstamm (customers-sync.js, siehe docs/module/customers.md) --------------
+  // Ohne CUSTOMERS_INTERNAL_SECRET bleibt der Sync aus: die App läuft lokal weiter wie bisher,
+  // Tests brauchen keinen Kundenstamm. refs sind alle Tabellen mit Fremdschlüssel auf customers.id.
+  const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  let customerSync = null;
+  if (CUSTOMERS_INTERNAL_SECRET) {
+    customerSync = createCustomerSync({
+      app: "emergency",
+      baseUrl: CUSTOMERS_URL,
+      secret: CUSTOMERS_INTERNAL_SECRET,
+      adapter: sqliteAdapter(db, {
+        table: "customers",
+        refs: [
+          ["contacts", "customer_id"],
+          ["systems", "customer_id"],
+          ["scenarios", "customer_id"],
+          ["handbook_meta", "customer_id"],
+          ["revisions", "customer_id"],
+        ],
+      }),
+      log: console,
+    });
+  } else {
+    console.warn("customers-sync (emergency): CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich aus, Kunden bleiben lokal.");
+  }
+  app.locals.customerSync = customerSync;
+  // start() wirft laut Bibliothek nie (adopt()/pull() fangen ihre Fehler selbst ab) — trotzdem mit
+  // .catch() abgesichert, damit ein unerwarteter Fehler nicht als unhandledRejection landet.
+  app.locals.customerSyncReady = customerSync ? customerSync.start().catch((err) => { console.warn("customers-sync (emergency): start() fehlgeschlagen:", err.message); return null; }) : Promise.resolve(null);
+
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  // Kunden-Cockpit-Kachel für den Kundenstamm: eigene, davorliegende Middleware NUR für
+  // /api/internal/*, die ausschließlich gegen CUSTOMERS_INTERNAL_SECRET prüft — nicht gegen das
+  // app-eigene INTERNAL_SECRET weiter unten. Ohne konfiguriertes Secret 404 (Funktion aus), bei
+  // falschem Secret 403, bei unbekannter central_id 404.
+  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+    if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).json({ error: "Nicht gefunden" });
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
+    if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const data = loadAll(row.id);
+    const comp = computeCompleteness(data);
+    const url = `https://emergency.${DOMAIN}/#/kunden/${row.id}`;
+    res.json({
+      items: [
+        { label: "Notfallhandbuch", value: `${comp.percent} %`, url },
+        { label: "Kontakte", value: data.contacts.length, url },
+        { label: "Kritische Systeme", value: data.systems.filter((s) => s.criticality === "hoch").length, url },
+      ],
+    });
+  });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
@@ -97,6 +154,7 @@ function createApp() {
       scenarioKindLabels: SCENARIO_KIND_LABELS,
       standardScenarioKinds: STANDARD_SCENARIOS.map((s) => s.kind),
       brandName: BRAND_NAME,
+      customersSyncEnabled: !!customerSync,
     });
   });
 
@@ -162,7 +220,15 @@ function createApp() {
   }
 
   // --- Kunden ---------------------------------------------------------------------------------
-  app.get("/api/customers", (req, res) => {
+  // Zusätzliche Felder centralId/number/active kommen aus der lokalen Cache-Tabelle (siehe
+  // customers-sync.js); sie sind auch ohne aktiven Sync vorhanden (Vorgaben: number/central_id
+  // NULL, active 1).
+  function customerRow(c) {
+    return { id: c.id, name: c.name, address: c.address, created_at: c.created_at, centralId: c.central_id, number: c.number, active: !!c.active };
+  }
+
+  app.get("/api/customers", async (req, res) => {
+    if (customerSync) await customerSync.ensureFresh();
     const rows = db.prepare("SELECT * FROM customers ORDER BY name ASC").all();
     const now = Date.now();
     res.json({
@@ -170,10 +236,7 @@ function createApp() {
         const data = loadAll(c.id);
         const completeness = computeCompleteness(data, now);
         return {
-          id: c.id,
-          name: c.name,
-          address: c.address,
-          created_at: c.created_at,
+          ...customerRow(c),
           completeness: { percent: completeness.percent, complete: completeness.complete },
           valid_until: data.meta.valid_until,
           last_reviewed_at: data.meta.last_reviewed_at,
@@ -183,9 +246,31 @@ function createApp() {
     });
   });
 
-  app.post("/api/customers", (req, res) => {
+  // Anlegen geht, wenn der Kundenstamm angebunden ist, immer zuerst zentral (sync.create); Adresse
+  // und Notizen sind App-eigene Felder und werden danach lokal ergänzt. Ohne Secret in der Umgebung
+  // läuft die App wie vor der Anbindung: lokal, ohne Abhängigkeit vom Kundenstamm.
+  app.post("/api/customers", async (req, res) => {
     const v = validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+
+    if (customerSync) {
+      let row;
+      try {
+        row = await customerSync.create({ name: v.value.name, actor: actorOf(req) });
+      } catch (err) {
+        if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+        if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+        throw err;
+      }
+      write(() => {
+        // COALESCE: eine über pull()/adopt() bereits bekannte Zeile behält ihr echtes created_at.
+        db.prepare("UPDATE customers SET address = ?, notes = ?, created_at = COALESCE(created_at, ?) WHERE id = ?").run(v.value.address, v.value.notes, Date.now(), row.id);
+        db.prepare("INSERT OR IGNORE INTO handbook_meta (customer_id) VALUES (?)").run(row.id);
+        logRevision(row.id, req, `Kunde ${quoted(row.name)} angelegt`);
+      });
+      return res.status(201).json({ id: row.id, centralId: row.central_id, number: row.number });
+    }
+
     let id;
     try {
       id = write(() => {
@@ -204,12 +289,28 @@ function createApp() {
 
   app.get("/api/customers/:id", loadCustomer, (req, res) => {
     const data = loadAll(req.customer.id);
-    res.json({ ...req.customer, ...data, completeness: computeCompleteness(data) });
+    res.json({ ...customerRow(req.customer), ...data, completeness: computeCompleteness(data) });
   });
 
-  app.put("/api/customers/:id", loadCustomer, (req, res) => {
+  app.put("/api/customers/:id", loadCustomer, async (req, res) => {
     const v = validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+
+    if (customerSync) {
+      try {
+        await customerSync.rename(req.customer.id, v.value.name, actorOf(req));
+      } catch (err) {
+        if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+        if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+        throw err;
+      }
+      write(() => {
+        db.prepare("UPDATE customers SET address = ?, notes = ? WHERE id = ?").run(v.value.address, v.value.notes, req.customer.id);
+        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`);
+      });
+      return res.json({ ok: true });
+    }
+
     try {
       write(() => {
         db.prepare("UPDATE customers SET name = ?, address = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.address, v.value.notes, req.customer.id);
@@ -222,9 +323,21 @@ function createApp() {
     res.json({ ok: true });
   });
 
-  // Löschen entfernt per ON DELETE CASCADE Kontakte, Systeme, Szenarien, Meta und Protokoll —
-  // deshalb nur für Administratoren.
-  app.delete("/api/customers/:id", requireAdmin, loadCustomer, (req, res) => {
+  // Mit angebundenem Kundenstamm ist Löschen ein Soft-Delete (sync.remove setzt nur active = 0,
+  // ohne die Bibliothek zu ändern bleiben Kontakte/Systeme/Szenarien/Protokoll erhalten — das
+  // Notfallhandbuch eines abgemeldeten Kunden bleibt einsehbar und druckbar). Ohne Kundenstamm
+  // bleibt es beim bisherigen harten Löschen samt ON DELETE CASCADE. Nur für Administratoren.
+  app.delete("/api/customers/:id", requireAdmin, loadCustomer, async (req, res) => {
+    if (customerSync) {
+      try {
+        await customerSync.remove(req.customer.id, actorOf(req));
+      } catch (err) {
+        if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+        throw err;
+      }
+      write(() => logRevision(req.customer.id, req, `Kunde ${quoted(req.customer.name)} deaktiviert`));
+      return res.json({ ok: true });
+    }
     db.prepare("DELETE FROM customers WHERE id = ?").run(req.customer.id);
     res.json({ ok: true });
   });

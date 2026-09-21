@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS campaigns (
 );
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS customer_id INTEGER;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS customer_name TEXT;
+-- Zentraler Kundenstamm (2026-09-21, docs/module/customers.md): customer_id (Integer, kam bisher
+-- aus doku) wird nicht mehr beschrieben, bleibt aber für Altdaten stehen. customer_central_id ist
+-- die TEXT-UUID des Kundenstamms.
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_campaigns_customer_central ON campaigns(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS links (
   id SERIAL PRIMARY KEY,
@@ -25,6 +30,8 @@ CREATE TABLE IF NOT EXISTS links (
 ALTER TABLE links ADD COLUMN IF NOT EXISTS capture_mode TEXT NOT NULL DEFAULT 'redirect';
 ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_id INTEGER;
 ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_links_customer_central ON links(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS mailings (
   id SERIAL PRIMARY KEY,
@@ -39,6 +46,7 @@ CREATE TABLE IF NOT EXISTS mailings (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   archived_at TIMESTAMPTZ
 );
+ALTER TABLE mailings ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 
 CREATE TABLE IF NOT EXISTS mailing_recipients (
   id SERIAL PRIMARY KEY,
@@ -65,6 +73,7 @@ CREATE TABLE IF NOT EXISTS pixels (
 );
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_id INTEGER;
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_name TEXT;
+ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS mailing_id INTEGER REFERENCES mailings(id) ON DELETE SET NULL;
 
 CREATE TABLE IF NOT EXISTS images (
@@ -82,6 +91,7 @@ CREATE TABLE IF NOT EXISTS images (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   archived_at TIMESTAMPTZ
 );
+ALTER TABLE images ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 
 CREATE TABLE IF NOT EXISTS files (
   id SERIAL PRIMARY KEY,
@@ -97,6 +107,7 @@ CREATE TABLE IF NOT EXISTS files (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   archived_at TIMESTAMPTZ
 );
+ALTER TABLE files ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 
 CREATE TABLE IF NOT EXISTS sites (
   id SERIAL PRIMARY KEY,
@@ -109,6 +120,7 @@ CREATE TABLE IF NOT EXISTS sites (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   archived_at TIMESTAMPTZ
 );
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 
 CREATE TABLE IF NOT EXISTS visitors (
   id UUID PRIMARY KEY,

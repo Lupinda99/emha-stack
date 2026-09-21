@@ -1,9 +1,12 @@
-// Small admin endpoints: identity, the doku-customer proxy (for the customer picker), and settings.
+// Small admin endpoints: identity, the central customer-registry proxy (for the customer picker),
+// and settings.
 const { pool, getSetting, setSetting } = require("../lib/db");
 const { headerUtf8, currentUser } = require("../lib/util");
+const { createCustomersProxy } = require("../lib/customers");
 
-const DOKU_URL = process.env.DOKU_URL || "http://doku:3000";
-const DOKU_SECRET = process.env.DOKU_INTERNAL_SECRET || "";
+const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_SECRET, app: "go" });
 
 function mount(app) {
   app.get("/api/me", (req, res) => {
@@ -11,22 +14,11 @@ function mount(app) {
     res.json({ user: currentUser(req), name: headerUtf8(req, "X-Authentik-Name"), isAdmin: groups.includes("admins") });
   });
 
-  // Customer picker — proxies doku's own /api/customers. Never throws: on any failure the UI falls
-  // back to a free-text customer field.
+  // Customer picker — proxies the central customer registry's internal API (docs/module/
+  // customers.md), 60s cached. Never throws: without CUSTOMERS_INTERNAL_SECRET or on any failure
+  // the UI falls back to a free-text customer field.
   app.get("/api/customers", async (req, res) => {
-    if (!DOKU_SECRET) return res.json({ customers: [], error: "doku nicht konfiguriert" });
-    try {
-      const r = await fetch(`${DOKU_URL}/api/customers`, {
-        headers: { "X-Internal-Auth": DOKU_SECRET },
-        signal: AbortSignal.timeout(2000),
-      });
-      if (!r.ok) return res.json({ customers: [], error: "doku nicht erreichbar" });
-      const data = await r.json();
-      const customers = (data.customers || []).map((c) => ({ id: c.id, name: c.name }));
-      res.json({ customers });
-    } catch {
-      res.json({ customers: [], error: "doku nicht erreichbar" });
-    }
+    res.json(await customersProxy.list());
   });
 
   app.get("/api/settings", async (req, res) => {

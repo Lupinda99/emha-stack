@@ -28,6 +28,16 @@ ALTER TABLE entries ADD COLUMN IF NOT EXISTS last_verified_by TEXT;
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'intern';
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS customer TEXT NOT NULL DEFAULT '';
 
+-- Verknüpfung zum zentralen Kundenstamm (2026-09-21, docs/superpowers/plans/
+-- 2026-09-21-kundenstamm-integration-auftrag.md, Variante B): know bleibt bei einem reinen
+-- Freitext-Kundennamen (siehe `customer` oben, KEINE lokale Kundentabelle/Kopie von
+-- customers/client/customers-sync.js), bekommt aber zusätzlich die central_id aus dem
+-- Kundenstamm-Dienst, wenn beim Anlegen/Bearbeiten aus dem Auswahlfeld (statt Freitext) gewählt
+-- wurde. NULL bleibt für jeden Eintrag, der nie mit dem Kundenstamm abgeglichen wurde -- rein
+-- additiv, keine bestehende Spalte/Zeile wird angefasst.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_entries_customer_central_id ON entries (customer_central_id) WHERE customer_central_id IS NOT NULL;
+
 -- Eintragsvorlagen (2026-09-16, siehe lib/templates.js): steuert nur Feldbeschriftung/Darstellung
 -- (z.B. Checkliste statt nummerierter Liste) und das Zielschema für den KI-Strukturierer -- das
 -- gespeicherte Feldschema selbst bleibt für alle Vorlagen gleich.

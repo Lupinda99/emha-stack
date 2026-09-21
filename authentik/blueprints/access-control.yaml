@@ -299,6 +299,31 @@ entries:
   # Neue Module 2026-09-21 — offen fuer jeden angemeldeten Benutzer, Gruppe zum Einschraenken vorhanden.
 
   - model: authentik_core.group
+    id: group-tool-customers
+    identifiers:
+      name: tool-customers
+    attrs:
+      name: tool-customers
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-customers
+    identifiers:
+      name: tool-customers-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, customers]]
+      policy: !KeyOf policy-tool-customers
+    attrs:
+      target: !Find [authentik_core.application, [slug, customers]]
+      policy: !KeyOf policy-tool-customers
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
     id: group-tool-tickets
     identifiers:
       name: tool-tickets

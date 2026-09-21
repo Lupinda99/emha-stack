@@ -247,6 +247,7 @@ cat <<NAECHSTE
      AZURE_SPEECH_*       Alternative dazu
      STATUS_SMTP_*        E-Mail-Alarme der Statusseite
      TICKETS_SMTP_*       Bestätigungs-E-Mails des Service Desks an Melder
+     TICKETS_IMAP_*       E-Mail-Eingang des Service Desks (Postfach → Tickets)
      SHARE_SMTP_*         Benachrichtigung bei Download/Upload einer Freigabe
   5. Backup: läuft täglich um 03:15 nach /opt/backups, 14 Tage Vorhaltung — ausschließlich auf
      diesem Server. Ein Ziel außerhalb dieser Maschine einrichten, sonst ist ein Totalverlust

@@ -15,38 +15,96 @@ HaloPSA, zugeschnitten auf kleine Systemhäuser.
 - **Kunden** melden Störungen ohne Konto über ein Meldeformular mit geheimem Link.
 
 Alle angemeldeten Nutzer der Gruppe `tool-tickets` (und Superuser) dürfen Tickets, Kunden und
-Verträge anlegen und bearbeiten. Nur Mitglieder der Gruppe `admins` dürfen Kunden und Verträge
-löschen; Zeiteinträge löscht oder ändert nur der Ersteller oder ein Admin.
+Verträge anlegen und bearbeiten, Tags vergeben, Checklisten führen und Dateien anhängen. Nur
+Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und den Reiter „Verwaltung“
+öffnen (Kategorien, Tags, Vorlagen, SLA-Standard, E-Mail-Konto, Signatur); Zeiteinträge und
+Anhänge löscht oder ändert nur der Ersteller oder ein Admin.
+
+Kunden kommen aus dem zentralen Kundenstamm (App `customers`) — tickets hält davon einen lokalen
+Zwischenspeicher (Cache), damit Tickets, Verträge und Zeiteinträge auch dann funktionieren, wenn
+der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstamm“ unten.
 
 ## Erste Schritte
 
-1. **Kunden** → „Kunde anlegen“ (Name, Ansprechpartner, E-Mail).
+1. **Kunden** → „Kunde anlegen“ (nur der Name geht an den Kundenstamm; Ansprechpartner-E-Mail und
+   Notizen bleiben App-eigene, lokale Felder).
 2. **Verträge** → „Vertrag anlegen“: Art (Stundenpaket, Flatrate, Einzelabrechnung), Periode
    (Monat, Quartal, Jahr, einmalig), Periodenbeginn, optional Ablaufdatum, Stundensatz und
    eigene SLA-Stunden je Priorität. Leere SLA-Felder übernehmen den Standard.
 3. **Tickets** → „Ticket anlegen“. Der erste aktive Vertrag des Kunden wird automatisch zugeordnet
    (oder im Dialog gewählt) und bestimmt die Fristen.
-4. Im Ticket: Status-Knöpfe, Zuständigkeit, Priorität, Kommentar (öffentlich = zählt als erste
-   Reaktion, intern = Notiz), „Zeit erfassen“ (Minuten, abrechenbar, Beschreibung, Datum).
+4. Im Ticket: Status-Knöpfe, Zuständigkeit, Priorität, Tags, Checkliste, Anhänge, Kommentar
+   (öffentlich = zählt als erste Reaktion, intern = Notiz, wahlweise „An Melder senden“),
+   „Zeit erfassen“ (Minuten, abrechenbar, Beschreibung, Datum) und „Beobachten“.
 5. **Kunden** → „Meldeformular“ → „Aktivieren“ und den Link (maskiert, Auge, Kopieren) an den
    Kunden geben.
 6. **Leistungsnachweis** → Kunde und Zeitraum wählen → Anzeigen, CSV, Drucken.
+7. Als Administrator: **Verwaltung** → Kategorien und Tags anlegen, eine Ticket-Vorlage bauen,
+   SLA-Standardwerte und Signatur setzen, E-Mail-Konto prüfen.
 
 Die Übersicht zeigt Kennzahlen (offen je Status, SLA verletzt, bald fällig, nicht zugewiesen,
 gelöst in 7 Tagen) sowie die Listen „SLA verletzt“ und „Mir zugewiesen“ (Listen auf 50 Zeilen
 gekappt, die Zähler nicht). Alle Ansichten sind über die Adresse erreichbar (`#/tickets`,
-`#/tickets/12`, `#/customers`, `#/contracts`, `#/report`).
+`#/tickets/12`, `#/customers`, `#/contracts`, `#/report`, `#/admin`). Die Glocke in der Kopfzeile
+sammelt Benachrichtigungen zu beobachteten Tickets.
 
 ## Funktionen
+
+### Kundenstamm
+- tickets ist eine „App mit eigener Kundentabelle“ (Variante A der Kundenstamm-Integration):
+  `customers` bleibt die alleinige Quelle für Name, Kundennummer und Status; tickets' Tabelle
+  `customers` ist nur noch ein Cache mit den Zusatzspalten `central_id`, `number`, `active`,
+  `central_version` (additiv, `lib/db.js`-Migration Version 3) und behält daneben ihre eigenen
+  Felder `contact_name`, `contact_email`, `notes`, `form_token`/`form_enabled` — die bleiben lokal
+  (siehe „Grenzen“).
+- **Lesen**: lokal, aus dem Cache — tickets läuft also weiter, wenn `customers` gerade steht. Vor
+  jeder Kundenliste wird nachgezogen, wenn der letzte Abgleich älter als 30 s ist (alle 60 s
+  sowieso automatisch im Hintergrund).
+- **Schreiben** (anlegen, umbenennen, deaktivieren) geht immer zuerst über den Kundenstamm; erst
+  danach die lokale Zeile. Ist `customers` nicht erreichbar, antwortet tickets mit 503 statt
+  einen stillen lokalen Kunden anzulegen. Eine Namensdublette im Kundenstamm ergibt 409.
+  „Deaktivieren“ ist seither ein Soft-Delete (die Zeile bleibt mit ihren Verträgen erhalten,
+  `active` wird 0) statt eines harten Löschens — weiterhin nur ohne offene Tickets und nur als
+  Administrator.
+- **Ohne `CUSTOMERS_INTERNAL_SECRET`** ist der Abgleich komplett aus (eine Warnung im Log beim
+  Start): Kunden anlegen/umbenennen/deaktivieren läuft dann rein lokal wie vor der Anbindung —
+  so bleiben lokale Entwicklung und die bestehenden Tests ohne den Kundenstamm-Dienst lauffähig.
+- **Übernahme (Adoption)** beim Start: lokale Kunden ohne `central_id` (Alt-Daten, Demo-Seed)
+  werden dem Kundenstamm über den normalisierten Namen zugeordnet oder dort neu angelegt —
+  idempotent, additiv, löscht nie etwas.
+- **Auswahlfelder** (Ticket/Vertrag anlegen, Filter, Leistungsnachweis) zeigen Kundennummer vor
+  dem Namen und blenden deaktivierte Kunden aus — außer es ist gerade der an einem bestehenden
+  Datensatz eingetragene Wert, der bleibt sichtbar. Die Kundenliste zeigt deaktivierte Kunden mit
+  dem Wort „inaktiv“ und einem eigenen Filter „Inaktive einblenden“.
+- **Sammelkunde „Unzugeordnet“**: bleibt in tickets ein normaler, benutzbarer Kunde (der
+  E-Mail-Eingang braucht ihn als Ziel für nicht zuordenbare Mails). Im Kundenstamm bekommt er nach
+  der Übernahme den Status „inaktiv“ gesetzt, damit er in den Auswahlfeldern anderer Apps nicht
+  auftaucht (`lib/db.js`, `deactivateUnassignedCentrally()`).
+- **E-Mail-Zuordnung** (`lib/customer-lookup.js`) fragt seit der Anbindung zuerst den Kundenstamm
+  (`GET /api/internal/lookup?email=`, kennt auch dort gepflegte Ansprechpartner-Adressen; ein noch
+  nie gepullter Treffer wird einmal nachgezogen) und fällt erst danach auf die lokale Suche
+  zurück (Kontakt-E-Mail → Ticket-Historie → eindeutige Firmendomain), unverändert falls kein
+  Secret gesetzt oder der Kundenstamm nicht erreichbar ist.
+- **Cockpit-Endpunkt** für die Kundenakte im Kundenstamm: `GET
+  /api/internal/customers/:centralId/summary` liefert „Offene Tickets“, „Tickets gesamt“ und
+  „Aktive Verträge“ mit Deep-Links `#/tickets?customer=<lokale ID>` bzw.
+  `#/contracts?customer=<lokale ID>` (öffnet die jeweilige Liste vorgefiltert auf den Kunden).
+  Geprüft wird ausschließlich `CUSTOMERS_INTERNAL_SECRET` (nicht `INTERNAL_SECRET`) in einer
+  eigenen, früh registrierten Route — unbekannte `central_id`, falscher/fehlender Header oder ein
+  nicht gesetztes `CUSTOMERS_INTERNAL_SECRET` ergeben einheitlich 404, nie 403.
+- Link „Im Kundenstamm öffnen“ im Bearbeiten-Dialog eines Kunden (sobald er eine `central_id`
+  hat) führt zur Kundenakte in `customers`.
 
 ### Tickets
 - Fortlaufende Nummer ab **T-1001**. Status `neu` → `offen` → `wartet_kunde` → `geloest` →
   `geschlossen`; jeder Wechsel, jede Zuweisung und jede Prioritätsänderung landet im Verlauf.
 - Erste Zuweisung eines neuen Tickets setzt es automatisch auf `offen`.
 - `geloest` setzt `resolved_at`, `geschlossen` zusätzlich `closed_at`; Wiedereröffnen löscht beide.
-- Liste mit Filtern (Status, Kunde, Zuständig, Priorität, Volltext oder Nummer), Sortierung und
-  Seiten zu 50 Einträgen.
-- Quelle je Ticket: `intern`, `formular` oder `email` (letztere nur als Wert vorgesehen).
+- Liste mit Filtern (Status, Kunde, Zuständig, Priorität, **Tag**, Volltext oder Nummer),
+  Sortierung und Seiten zu 50 Einträgen.
+- Quelle je Ticket: `intern`, `formular` oder `email`.
+- Am Ticket hängen außerdem: **Tags** (Etiketten mit Farbe), eine **Checkliste**, **Anhänge**
+  und **Beobachter**.
 - „Bearbeiten“ kann Kunde und Vertrag wechseln; SLA-Fristen werden aus dem neuen Vertrag ab der
   ursprünglichen Anlagezeit neu berechnet, und die Zeiteinträge des Tickets wandern mit (sonst
   zählten sie beim alten Kunden im Leistungsnachweis und Kontingent weiter).
@@ -54,8 +112,9 @@ gekappt, die Zähler nicht). Alle Ansichten sind über die Adresse erreichbar (`
   und Steuerzeichen bereinigt; die Beschreibung bleibt mehrzeilig.
 
 ### SLA
-- Fristen aus dem Vertrag (Stunden je Priorität, Reaktion und Lösung) oder aus dem Standard:
-  kritisch 1 h / 8 h, hoch 4 h / 24 h, normal 8 h / 72 h, niedrig 24 h / 168 h.
+- Fristen aus dem Vertrag (Stunden je Priorität, Reaktion und Lösung) oder aus dem Standard, der
+  im Reiter „Verwaltung“ gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
+  normal 8 h / 72 h, niedrig 24 h / 168 h.
 - Berechnung ab Anlagezeit; Prioritätswechsel berechnet die Fristen neu.
 - Reaktion gilt mit dem ersten **öffentlichen** Kommentar eines Mitarbeiters als erfüllt
   (interne Notizen zählen nicht), Lösung mit `geloest`/`geschlossen`.
@@ -91,10 +150,96 @@ gekappt, die Zähler nicht). Alle Ansichten sind über die Adresse erreichbar (`
 - Ergebnis: Ticket mit Quelle `formular`, Kategorie „Störung“, erster aktiver Vertrag des Kunden;
   der Melder sieht die Ticketnummer.
 
-### E-Mail (optional)
-- Bei gesetztem SMTP: Eingangsbestätigung mit Ticketnummer nach Anlage per Formular und
-  Lösungsmeldung bei Status `geloest` — jeweils an die Melder-E-Mail des Tickets.
+### Tags, Kategorien, Vorlagen und Checklisten
+- **Tags** sind frei vergebbare Etiketten (Name + Farbe aus einer festen Palette: grau, blau,
+  grün, gelb, rot). Angelegt werden sie in der Verwaltung, vergeben im Ticket (Auswahlliste +
+  „Hinzufügen“, Entfernen über das ✕ am Etikett, beides mit der Tastatur bedienbar). Die
+  Ticketliste filtert nach Tag; in jeder Zeile stehen die Tags unter dem Titel. Die Farbe ist
+  immer nur Verstärkung — der Name steht überall dabei. Höchstens 20 Tags je Ticket.
+- **Kategorien** ordnen Tickets grob ein (Störung, Anfrage, Änderung, Projekt sind vorbelegt).
+  Umbenennen zieht bestehende Tickets mit; Deaktivieren nimmt die Kategorie aus der Auswahl,
+  lässt sie an bestehenden Tickets aber stehen. Löschen einer benutzten Kategorie verlangt eine
+  ausdrückliche Bestätigung (die Tickets behalten den Text).
+- **Ticket-Vorlagen** füllen Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste
+  vor. In der Ticketliste steht dafür „Neu aus Vorlage“; danach lässt sich noch alles ändern.
+  Höchstens 50 Checklistenpunkte je Vorlage.
+- **Checkliste** am Ticket: Punkte hinzufügen, abhaken (mit Name und Zeitpunkt), umbenennen,
+  löschen. Das Kästchen ist 24 × 24 px groß, der Fortschritt steht als „x von y erledigt“ dabei.
+
+### Anhänge
+- Upload am Ticket und an einem Kommentar (dort gehen die Dateien bei „An Melder senden“ als
+  E-Mail-Anhang mit). Höchstens **5 Dateien je Vorgang**, **10 MB je Datei**.
+- Erlaubt sind Bilder (.jpg, .jpeg, .png, .gif, .webp), .pdf, Office (.doc, .docx, .xls, .xlsx,
+  .ppt, .pptx, .odt, .ods), .txt, .log, .csv und .zip. Geprüft werden Endung **und** Inhaltstyp;
+  bewusst nicht erlaubt sind .svg (kann Skript enthalten) und ausführbare Formate.
+- Ablage unter `TICKETS_DATA_DIR/attachments/<Ticket-ID>/<UUID>` — der Dateiname des Clients
+  landet nur in der Datenbank und im Download-Kopf, nie im Pfad.
+- Download immer als Datei (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`),
+  nie im Browser dargestellt.
+- Löschen darf nur, wer die Datei hochgeladen hat, oder ein Administrator; die Datei verschwindet
+  dabei auch von der Platte.
+
+### E-Mail-Versand (optional)
+- Bei gesetztem SMTP: Eingangsbestätigung mit Ticketnummer nach Anlage per Formular oder per
+  E-Mail, Lösungsmeldung bei Status `geloest`, und **Antworten aus dem Ticket heraus**.
+- Antworten: öffentlicher Kommentar mit dem Schalter „An Melder senden“. Betreff
+  `[T-1234] <Titel>` (die Nummer in Klammern ist der Anker, an dem eine Antwort des Kunden wieder
+  dem Ticket zugeordnet wird), Signatur aus der Verwaltung, Anhänge des Kommentars bis zu einer
+  Summe von 10 MB; `In-Reply-To`/`References` aus der letzten Mail des Ticketstrangs, damit die
+  Antwort im Postfach des Kunden im selben Strang landet.
+- Eine interne Notiz lässt sich nicht an den Melder senden — der Versuch wird mit einer Meldung
+  abgelehnt statt stillschweigend ignoriert. Ohne Melder-Adresse oder ohne SMTP ist der Schalter
+  ausgegraut und nennt den Grund.
 - Ohne SMTP passiert nichts, keine Fehler, keine UI-Elemente.
+
+### E-Mail-Eingang (IMAP, optional)
+- Ist `TICKETS_IMAP_HOST` gesetzt, ruft der Dienst **alle 60 Sekunden** ungelesene Nachrichten ab,
+  verarbeitet sie und markiert sie als gelesen. **Gelöscht wird nie** — das Postfach bleibt die
+  Quelle der Wahrheit.
+- Betreff enthält `[T-1234]` → öffentlicher Kommentar am Ticket. Steht das Ticket auf `geloest`
+  oder `geschlossen`, wird es dabei automatisch wieder geöffnet. Eine Antwort des Kunden zählt
+  **nicht** als Reaktion im SLA-Sinn.
+- Sonst entsteht ein neues Ticket (Quelle `email`, Priorität normal, Kategorie „Störung“). Der
+  Kunde wird über die Absenderadresse gesucht: exakte Kontakt-E-Mail → Melder-Adresse aus der
+  Ticket-Historie → eindeutige Firmendomain. Findet sich nichts, gehört das Ticket dem
+  Sammelkunden **„Unzugeordnet“** und wird von Hand umgehängt. (Freemail-Domains wie gmail.com
+  und mehrdeutige Domains gelten ausdrücklich als „nicht gefunden“.)
+- Anhänge der Mail werden übernommen — dieselben Grenzen wie beim Upload; nicht erlaubte Dateien
+  fallen weg, die Mail wird trotzdem zum Ticket.
+- **Nicht** zu Tickets werden: Auto-Antworten und Abwesenheitsnotizen (`Auto-Submitted`,
+  `Precedence: bulk/list/junk`, `X-Auto-Response-Suppress`, Verteilerlisten, typische Betreffe),
+  Bounces (leerer `Return-Path`, Absender `MAILER-DAEMON`/`postmaster`) und Mails von der eigenen
+  Absenderadresse (Schleifenschutz). Sie werden vermerkt und beim nächsten Durchlauf nicht erneut
+  geprüft.
+- Jede Nachricht wird über ihre `Message-ID` genau einmal verarbeitet; fehlt sie, entsteht eine
+  stabile Ersatzkennung aus Absender, Betreff, Datum und Textanfang.
+- HTML-Mails werden zu Text (bevorzugt der Textteil der Mail, sonst die von Tags befreite
+  HTML-Fassung). Mails über 20 MB werden übersprungen.
+- Bei Anlage per Mail bekommt der Absender eine Bestätigung mit Ticketnummer — nur, wenn SMTP
+  eingerichtet ist.
+
+### Beobachter und Benachrichtigungen
+- Jedes Ticket hat einen Schalter „Beobachten“. Wer ein Ticket anlegt, kommentiert oder zugewiesen
+  bekommt, beobachtet es automatisch.
+- Beobachter bekommen bei Kommentaren, Statuswechseln, Zuweisungen, Prioritätsänderungen und
+  eingegangenen E-Mails einen Eintrag in der **Glocke** in der Kopfzeile (mit Zähler; neue
+  Einträge werden zusätzlich als Text angesagt). Der Auslöser selbst bekommt nie eine Meldung
+  über seine eigene Eingabe.
+- Zusätzlich eine E-Mail an den Techniker — aber nur, wenn seine Adresse in `users_seen` steht
+  (also nachdem er die App einmal geöffnet hat) **und** SMTP eingerichtet ist, und höchstens
+  **eine Mail je Nutzer, Ticket und 10 Minuten**. Der Eintrag in der Glocke kommt immer.
+
+### Verwaltung (nur Administratoren)
+Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
+1. **Kategorien** pflegen (anlegen, umbenennen, Reihenfolge, aktiv/inaktiv, löschen).
+2. **Tags** pflegen (Name, Farbe aus der Palette, löschen).
+3. **Ticket-Vorlagen** pflegen (inkl. Tags und Checkliste, ein Punkt je Zeile).
+4. **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
+   für Prioritäten, die ein Vertrag nicht regelt.
+5. **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
+   Ordner. Zugangsdaten stehen ausschließlich in der Umgebung und werden **nie** angezeigt oder
+   über die Oberfläche geändert.
+6. **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -116,7 +261,9 @@ keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@pub
 | Variable | Pflicht | Bedeutung |
 |---|---|---|
 | `INTERNAL_SECRET` | ja | Geheimnis, das Caddy als `X-Internal-Auth` mitschickt; leer = alles 403 |
-| `PUBLIC_BASE_URL` | ja (Compose setzt `https://tickets.${DOMAIN}`) | Basis für Meldeformular-Links |
+| `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich; leer = Abgleich komplett aus, Kunden bleiben lokal (siehe Abschnitt „Kundenstamm“) |
+| `PUBLIC_BASE_URL` | ja (Compose setzt `https://tickets.${DOMAIN}`) | Basis für Meldeformular-Links und die Deep-Links im Kundenstamm-Cockpit |
 | `DOMAIN` | optional | Fallback für `PUBLIC_BASE_URL` und `BRAND_NAME` |
 | `BRAND_NAME` | optional | Absender-/Betreffname in E-Mails, Name auf der Formularseite |
 | `TICKETS_DATA_DIR` | optional (Standard `/data`) | Ablage der SQLite-Datei |
@@ -124,16 +271,54 @@ keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@pub
 | `TICKETS_SMTP_PORT` | optional | 465 = TLS, sonst STARTTLS/klar |
 | `TICKETS_SMTP_FROM` | optional | Absenderadresse |
 | `TICKETS_SMTP_USER` / `TICKETS_SMTP_PASS` | optional | Anmeldung am SMTP-Server |
+| `TICKETS_IMAP_HOST` | optional | IMAP-Server für den E-Mail-Eingang; **ohne diesen Wert ist der Eingang komplett aus** |
+| `TICKETS_IMAP_PORT` | optional (Standard 993) | Port des IMAP-Servers |
+| `TICKETS_IMAP_USER` / `TICKETS_IMAP_PASS` | optional (für den Eingang nötig) | Anmeldung am Postfach; werden nie angezeigt |
+| `TICKETS_IMAP_SECURE` | optional | `1`/`true` = TLS, `0` = STARTTLS; ohne Angabe gilt TLS bei Port 993 |
+| `TICKETS_IMAP_FOLDER` | optional (Standard `INBOX`) | Ordner, aus dem gelesen wird |
 | `PORT` | nur lokal | Abweichender Port für die lokale Prüfung (im Stack immer 3000) |
+
+### E-Mail-Konto einrichten
+
+1. Beim Provider ein eigenes Postfach anlegen, z. B. `service@<Domain>`, und die Adresse als
+   Antwortadresse des Service Desks verwenden. Kein persönliches Postfach nehmen: alles, was dort
+   ungelesen liegt, wird zu Tickets.
+2. In der `.env` des Stacks setzen (Versand und Eingang sind unabhängig voneinander):
+   `TICKETS_SMTP_HOST`, `TICKETS_SMTP_PORT`, `TICKETS_SMTP_FROM` (dieselbe Adresse) und bei Bedarf
+   `TICKETS_SMTP_USER`/`TICKETS_SMTP_PASS`; für den Eingang `TICKETS_IMAP_HOST`,
+   `TICKETS_IMAP_USER`, `TICKETS_IMAP_PASS`, optional `TICKETS_IMAP_PORT`, `TICKETS_IMAP_SECURE`,
+   `TICKETS_IMAP_FOLDER`.
+3. Dienst neu starten. Im Reiter „Verwaltung“ muss bei „E-Mail-Konto“ zweimal „✓ eingerichtet“
+   stehen.
+4. Probe: von außen eine Mail an das Postfach schicken. Nach spätestens 60 Sekunden gibt es ein
+   Ticket, die Mail im Postfach ist gelesen (nicht gelöscht), und der Absender hat eine
+   Bestätigung mit Ticketnummer. Auf die Bestätigung antworten (Betreff behalten!) — die Antwort
+   muss als Kommentar am selben Ticket landen.
+5. Signatur in der Verwaltung eintragen, sonst gehen die Mails ohne Absenderkennung raus.
 
 ## Datenhaltung und Backup
 
 - SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `TICKETS_DATA_DIR/tickets.sqlite`;
   Volume `tickets_data` → `/data`. Sichern heißt: das Volume sichern (WAL-Dateien `-wal`/`-shm`
-  mit).
+  mit). **Die Anhänge liegen im selben Volume** unter `/data/attachments/<Ticket-ID>/<UUID>` —
+  ein Backup des Volumes hat Datenbank und Dateien zusammen, ein Backup nur der SQLite-Datei
+  wäre unvollständig.
 - Tabellen: `customers`, `contracts`, `tickets`, `ticket_comments`, `time_entries`,
-  `ticket_events`, `users_seen`, `schema_version`. Zeitstempel in Unix-Millisekunden, Datumsfelder
-  als `JJJJ-MM-TT`.
+  `ticket_events`, `users_seen`, `schema_version` sowie `settings`, `tags`, `ticket_tags`,
+  `categories`, `ticket_templates`, `ticket_checklist`, `attachments`, `mail_messages`,
+  `ticket_watchers`, `notifications`, `notify_throttle`. Zeitstempel in Unix-Millisekunden,
+  Datumsfelder als `JJJJ-MM-TT`.
+- `mail_messages` hält je `Message-ID` fest, was mit einer Mail passiert ist (Ticket, Kommentar,
+  Auto-Antwort, Dublette) und trägt die References-Kette für Antworten. Zeilen dieser Tabelle
+  nicht löschen — sonst kann dieselbe Mail erneut zu einem Ticket werden.
+- Der Sammelkunde **„Unzugeordnet“** wird von der Migration angelegt und sollte nicht gelöscht
+  werden; er ist das Ziel für E-Mails ohne erkennbaren Kunden. Im Kundenstamm steht er nach der
+  Übernahme als Kunde mit Status „inaktiv“ (siehe „Kundenstamm“) — lokal bleibt er für tickets
+  ganz normal aktiv nutzbar.
+- `customers` ist additiv um `central_id TEXT` (eindeutig, viele `NULL` erlaubt), `number TEXT`,
+  `active INTEGER NOT NULL DEFAULT 1` und `central_version INTEGER` erweitert (Migration Version
+  3); `contact_name`, `contact_email`, `notes`, `form_token`, `form_enabled` bleiben unverändert
+  App-eigene, lokale Felder.
 - `users_seen` füllt sich bei jedem Aufruf von `/api/me` und liefert die Zuweisungsliste — ein
   Kollege erscheint dort erst, nachdem er die App einmal geöffnet hat.
 - Schema per `CREATE TABLE IF NOT EXISTS`, spätere Änderungen als nummerierte Schritte in
@@ -147,16 +332,29 @@ keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@pub
 Demo-Kunden Musterbau GmbH (Stundenpaket 10 h/Monat, Meldeformular aktiv), Zahnarztpraxis
 Dr. Beispiel (Flatrate, läuft bald ab) und Kanzlei Muster & Partner (Einzelabrechnung), zehn
 Tickets in allen Status und Prioritäten mit Kommentaren, Zeiteinträgen, Verlauf, einem
-SLA-verletzten und einem bald fälligen Ticket, dazu zwei Demo-Mitarbeiter in `users_seen`.
-Idempotent über Kundenname und Tickettitel.
+SLA-verletzten und einem bald fälligen Ticket, dazu zwei Demo-Mitarbeiter in `users_seen`, vier
+Tags (Hardware, Netzwerk, Rückruf, Vor Ort) an einigen Tickets und eine Ticket-Vorlage „Neuer
+Mitarbeiter“ mit fünf Checklistenpunkten. Idempotent über Kundenname, Tickettitel, Tag- und
+Vorlagenname.
 
 ## Grenzen / nicht enthalten
 
-- **Kein E-Mail-Eingang (IMAP)**: Tickets entstehen intern oder per Formular; der Quellwert
-  `email` ist nur vorgesehen.
 - **Kein Pausieren der SLA-Uhr** bei „Wartet auf Kunde“ (siehe oben).
 - Keine Geschäftszeiten-Kalender: SLA-Stunden sind Kalenderstunden.
-- Keine Anhänge an Tickets oder Kommentaren.
-- Keine Kundenansicht des Ticketstatus (der Melder bekommt nur Nummer und optional E-Mails).
+- E-Mail-Eingang: **ein** Postfach, **ein** Abruf alle 60 Sekunden, kein IDLE/Push, keine Regeln
+  pro Kunde, keine Zuordnung nach Empfängeradresse (`support-kunde@…`), kein Entfernen zitierter
+  Vorgängertexte aus der Antwort, keine Signaturerkennung. Inline-Bilder einer HTML-Mail werden
+  nicht als Anhänge übernommen.
+- Keine Verschlüsselung/Signatur der E-Mails (S/MIME, PGP), keine Virenprüfung der Anhänge.
+- Anhänge werden nicht dedupliziert und nicht komprimiert; ein gelöschtes Ticket gibt es nicht,
+  entsprechend auch keine automatische Aufräumroutine für Dateien.
+- Benachrichtigungen erreichen nur Nutzer, die die App schon einmal geöffnet haben (nur dann
+  kennt `users_seen` ihre Adresse). Kein Push, kein Chat, keine Eskalationsketten.
+- Keine Kundenansicht des Ticketstatus (der Melder bekommt nur Nummer und E-Mails).
 - Keine Rechnungserstellung — der Leistungsnachweis ist die Vorlage dafür.
 - Rate-Limits sind prozesslokal (ein Container), nach Neustart zurückgesetzt.
+- Stammdaten wie Adresse, weitere Ansprechpartner und Tags gehören seit der Kundenstamm-Anbindung
+  in die App `customers` — tickets zeigt sie nicht mehr im Kunden-Dialog. `lib/customers-sync.js`
+  ist eine byteidentische Kopie aus `customers/client/` (Test `customers/test/
+  client-copies.test.js` prüft das im Repo); Änderungen an der Sync-Logik gehören dort hin, nicht
+  in die Kopie unter `tickets/lib/`.

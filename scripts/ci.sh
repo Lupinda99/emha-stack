@@ -44,8 +44,11 @@ echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 set -a; source .env; set +a
 docker build -q -t stack-doku doku >/dev/null
 PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
-  -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js
+  -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" \
+  -v "$PWD/doku/documents.test.js:/app/documents.test.js:ro" \
+  -v "$PWD/doku/assets-db.test.js:/app/assets-db.test.js:ro" \
+  -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
+  -w /app stack-doku node --test agent-api.test.js documents.test.js assets-db.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
@@ -60,7 +63,7 @@ if [ -z "${CI_SKIP_APPS:-}" ]; then
   for eintrag in know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
                  pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
                  sites:test:test/unit/ sites-admin:test:test/unit/ profile:test:test/ \
-                 tickets:test:test/ runbooks:test:test/ emergency:test:test/; do
+                 customers:test:test/ tickets:test:test/ runbooks:test:test/ emergency:test:test/; do
     app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
     [ -d "$app/$dir" ] || continue
     echo "== $app: node --test $ziel =="
@@ -72,7 +75,7 @@ fi
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
-for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin tickets runbooks emergency; do
+for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin customers tickets runbooks emergency; do
   [ -f "$app/Dockerfile" ] || continue
   if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
   echo "-- build $app"

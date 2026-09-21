@@ -45,8 +45,13 @@ async function listCarrier(type, req, res) {
     params.push(parseIntOrNull(req.query.campaign_id));
   }
   if (parseIntOrNull(req.query.customer_id) != null) {
+    // Alte Integer-Spalte, kam bisher aus doku — für Altdaten filterbar, wird nicht mehr beschrieben.
     where.push(`c.customer_id = $${i++}`);
     params.push(parseIntOrNull(req.query.customer_id));
+  }
+  if (req.query.customer_central_id) {
+    where.push(`c.customer_central_id = $${i++}`);
+    params.push(String(req.query.customer_central_id));
   }
   if (req.query.created_by) {
     where.push(`c.created_by = $${i++}`);
@@ -115,10 +120,10 @@ function mount(app) {
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
     const expiresAt = b.expires_at ? new Date(b.expires_at) : null;
     const { rows } = await pool.query(
-      `INSERT INTO links (short_code, target_url, title, capture_mode, utm_source, utm_medium, utm_campaign, utm_term, utm_content, created_by, expires_at, campaign_id, customer_id, customer_name)
+      `INSERT INTO links (short_code, target_url, title, capture_mode, utm_source, utm_medium, utm_campaign, utm_term, utm_content, created_by, expires_at, campaign_id, customer_central_id, customer_name)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [code, targetUrl, trimOrNull(b.title), capture, trimOrNull(b.utm_source), trimOrNull(b.utm_medium), trimOrNull(b.utm_campaign), trimOrNull(b.utm_term), trimOrNull(b.utm_content),
-        currentUser(req), expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt.toISOString() : null, campaignId, parseIntOrNull(b.customer_id), trimOrNull(b.customer_name)]
+        currentUser(req), expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt.toISOString() : null, campaignId, trimOrNull(b.customer_central_id), trimOrNull(b.customer_name)]
     );
     res.status(201).json({ item: decorate("link", rows[0]) });
   });
@@ -159,7 +164,7 @@ function mount(app) {
       utm_content: b.utm_content !== undefined ? trimOrNull(b.utm_content) : old.utm_content,
       expires_at: b.expires_at !== undefined ? (b.expires_at ? new Date(b.expires_at).toISOString() : null) : old.expires_at,
       campaign_id: campaignId,
-      customer_id: b.customer_id !== undefined ? parseIntOrNull(b.customer_id) : old.customer_id,
+      customer_central_id: b.customer_central_id !== undefined ? trimOrNull(b.customer_central_id) : old.customer_central_id,
       customer_name: b.customer_name !== undefined ? trimOrNull(b.customer_name) : old.customer_name,
     };
     const keys = Object.keys(set);
@@ -188,8 +193,8 @@ function mount(app) {
     const campaignId = parseIntOrNull(req.body.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
     const { rows } = await pool.query(
-      "INSERT INTO pixels (name, token, created_by, campaign_id, customer_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
-      [name, newToken(), currentUser(req), campaignId, parseIntOrNull(req.body.customer_id), trimOrNull(req.body.customer_name)]
+      "INSERT INTO pixels (name, token, created_by, campaign_id, customer_central_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
+      [name, newToken(), currentUser(req), campaignId, trimOrNull(req.body.customer_central_id), trimOrNull(req.body.customer_name)]
     );
     res.status(201).json({ item: decorate("pixel", rows[0]) });
   });
@@ -210,8 +215,8 @@ function mount(app) {
     const campaignId = parseIntOrNull(req.body.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
     const { rows } = await pool.query(
-      "INSERT INTO sites (name, domain, site_key, created_by, campaign_id, customer_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
-      [name, trimOrNull(req.body.domain), randomCode(16), currentUser(req), campaignId, parseIntOrNull(req.body.customer_id), trimOrNull(req.body.customer_name)]
+      "INSERT INTO sites (name, domain, site_key, created_by, campaign_id, customer_central_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+      [name, trimOrNull(req.body.domain), randomCode(16), currentUser(req), campaignId, trimOrNull(req.body.customer_central_id), trimOrNull(req.body.customer_name)]
     );
     res.status(201).json({ item: decorate("site", rows[0]) });
   });
@@ -241,9 +246,9 @@ function mount(app) {
     const p = saveUpload("image", token, buf, kind.ext);
     const dim = imageDimensions(buf, kind.mime) || {};
     const { rows } = await pool.query(
-      `INSERT INTO images (name, token, mime, ext, size_bytes, width, height, storage_path, created_by, campaign_id, customer_id, customer_name)
+      `INSERT INTO images (name, token, mime, ext, size_bytes, width, height, storage_path, created_by, campaign_id, customer_central_id, customer_name)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [name, token, kind.mime, kind.ext, buf.length, dim.width ?? null, dim.height ?? null, p, currentUser(req), campaignId, parseIntOrNull(req.query.customer_id), trimOrNull(req.query.customer_name)]
+      [name, token, kind.mime, kind.ext, buf.length, dim.width ?? null, dim.height ?? null, p, currentUser(req), campaignId, trimOrNull(req.query.customer_central_id), trimOrNull(req.query.customer_name)]
     );
     res.status(201).json({ item: decorate("image", rows[0]) });
   });
@@ -273,9 +278,9 @@ function mount(app) {
     const ext = (path.extname(filename).replace(".", "") || "bin").toLowerCase();
     const p = saveUpload("file", token, buf, ext);
     const { rows } = await pool.query(
-      `INSERT INTO files (name, token, filename, mime, size_bytes, storage_path, created_by, campaign_id, customer_id, customer_name)
+      `INSERT INTO files (name, token, filename, mime, size_bytes, storage_path, created_by, campaign_id, customer_central_id, customer_name)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-      [name, token, filename, mime, buf.length, p, currentUser(req), campaignId, parseIntOrNull(req.query.customer_id), trimOrNull(req.query.customer_name)]
+      [name, token, filename, mime, buf.length, p, currentUser(req), campaignId, trimOrNull(req.query.customer_central_id), trimOrNull(req.query.customer_name)]
     );
     res.status(201).json({ item: decorate("file", rows[0]) });
   });

@@ -1,0 +1,133 @@
+// Zusammenführen zweier Kunden (Dubletten aus der Adoption verschiedener Apps).
+//
+// Regel: das ZIEL behält id und Kundennummer — sie stehen in den Caches der Apps, auf Rechnungen
+// und in Links. Die Quelle bleibt als Tombstone mit `merged_into` stehen; genau daran erkennt die
+// Client-Bibliothek beim nächsten Pull, dass sie ihre lokalen Fremdschlüssel auf die Zielzeile
+// umbiegen muss. Gelöscht wird nichts.
+//
+// Was wandert: Ansprechpartner, Tags (vereinigt), Notizen (angehängt), leere Stammdatenfelder des
+// Ziels (aus der Quelle gefüllt) und das Änderungsprotokoll. Die Vorschau (mergePreview) nennt
+// genau das, bevor jemand den Knopf drückt.
+"use strict";
+const { nextVersion, logChange } = require("./db");
+const { LIMITS } = require("./validate");
+
+// Stammdatenfelder, die aus der Quelle übernommen werden, WENN das Ziel dort leer ist.
+const ADOPTABLE = [
+  ["short_name", "Kurzname"],
+  ["industry", "Branche"],
+  ["website", "Website"],
+  ["email", "E-Mail"],
+  ["phone", "Telefon"],
+  ["street", "Straße"],
+  ["zip", "PLZ"],
+  ["city", "Ort"],
+  ["vat_id", "USt-ID"],
+];
+
+function parseTags(json) {
+  try {
+    const list = JSON.parse(json || "[]");
+    return Array.isArray(list) ? list.filter((t) => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function isEmpty(v) {
+  return v == null || String(v).trim() === "";
+}
+
+function loadPair(db, sourceId, targetId) {
+  if (!sourceId || !targetId) return { error: "Quelle und Ziel erforderlich" };
+  if (sourceId === targetId) return { error: "Quelle und Ziel sind derselbe Kunde" };
+  const source = db.prepare("SELECT * FROM customers WHERE id = ?").get(sourceId);
+  const target = db.prepare("SELECT * FROM customers WHERE id = ?").get(targetId);
+  if (!source) return { error: "Quelle nicht gefunden" };
+  if (!target) return { error: "Ziel nicht gefunden" };
+  if (source.merged_into) return { error: "Die Quelle wurde bereits zusammengeführt" };
+  if (target.merged_into) return { error: "Das Ziel wurde bereits zusammengeführt" };
+  if (target.deleted_at) return { error: "Das Ziel liegt im Papierkorb" };
+  return { source, target };
+}
+
+// Was der Merge tun würde — dieselbe Berechnung wie mergeCustomers, ohne zu schreiben.
+function mergePreview(db, sourceId, targetId) {
+  const pair = loadPair(db, sourceId, targetId);
+  if (pair.error) return { error: pair.error };
+  const { source, target } = pair;
+
+  const sourceTags = parseTags(source.tags_json);
+  const targetTags = parseTags(target.tags_json);
+  const tagsAdded = sourceTags.filter((t) => !targetTags.some((x) => x.toLowerCase() === t.toLowerCase()));
+
+  const fieldsAdopted = ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
+
+  const contacts = db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ? AND deleted_at IS NULL").get(source.id).n;
+  const changes = db.prepare("SELECT COUNT(*) AS n FROM changes WHERE customer_id = ?").get(source.id).n;
+
+  return {
+    value: {
+      source: { id: source.id, name: source.name, number: source.number },
+      target: { id: target.id, name: target.name, number: target.number },
+      contactsMoved: contacts,
+      tagsAdded,
+      fieldsAdopted,
+      notesAppended: !isEmpty(source.notes),
+      changesMoved: changes,
+    },
+  };
+}
+
+function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
+  const preview = mergePreview(db, sourceId, targetId);
+  if (preview.error) return { error: preview.error };
+  const pair = loadPair(db, sourceId, targetId);
+  const { source, target } = pair;
+  const now = Date.now();
+  const plan = preview.value;
+
+  const result = db.transaction(() => {
+    // 1. Stammdaten: leere Felder des Ziels aus der Quelle füllen.
+    for (const f of plan.fieldsAdopted) {
+      db.prepare(`UPDATE customers SET ${f.field} = ? WHERE id = ?`).run(f.value, target.id);
+    }
+    // 2. Tags vereinigen.
+    if (plan.tagsAdded.length) {
+      const merged = parseTags(db.prepare("SELECT tags_json FROM customers WHERE id = ?").get(target.id).tags_json).concat(plan.tagsAdded);
+      db.prepare("UPDATE customers SET tags_json = ? WHERE id = ?").run(JSON.stringify(merged), target.id);
+    }
+    // 3. Notizen anhängen, mit Herkunftszeile — sonst weiß später niemand, woher der Absatz kommt.
+    if (plan.notesAppended) {
+      const current = db.prepare("SELECT notes FROM customers WHERE id = ?").get(target.id).notes || "";
+      const header = `Aus zusammengeführtem Kunden „${source.name}“${source.number ? ` (${source.number})` : ""}:`;
+      const combined = `${current ? current.trimEnd() + "\n\n" : ""}${header}\n${source.notes}`.slice(0, LIMITS.notes);
+      db.prepare("UPDATE customers SET notes = ? WHERE id = ?").run(combined, target.id);
+    }
+    // 4. Ansprechpartner wandern. Einen zweiten Hauptkontakt gibt es nicht — das Ziel behält seinen.
+    const targetHasPrimary = !!db.prepare("SELECT 1 FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(target.id);
+    const moving = db.prepare("SELECT * FROM contacts WHERE customer_id = ?").all(source.id);
+    const moveContact = db.prepare("UPDATE contacts SET customer_id = ?, is_primary = ?, updated_at = ?, version = ? WHERE id = ?");
+    let primarySeen = targetHasPrimary;
+    for (const c of moving) {
+      let isPrimary = c.is_primary;
+      if (isPrimary && primarySeen) isPrimary = 0;
+      else if (isPrimary) primarySeen = true;
+      moveContact.run(target.id, isPrimary, now, nextVersion(db), c.id);
+    }
+    // 5. Änderungsprotokoll der Quelle gehört jetzt zur Akte des Ziels.
+    db.prepare("UPDATE changes SET customer_id = ? WHERE customer_id = ?").run(target.id, source.id);
+    // 6. Quelle wird Tombstone: merged_into + deleted_at, damit sie aus jeder Liste verschwindet.
+    db.prepare("UPDATE customers SET merged_into = ?, deleted_at = ?, status = 'inaktiv', updated_at = ?, version = ? WHERE id = ?")
+      .run(target.id, now, now, nextVersion(db), source.id);
+    // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
+    db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
+
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s)` });
+    return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
+  })();
+
+  return { value: { target: result, plan } };
+}
+
+module.exports = { mergeCustomers, mergePreview, ADOPTABLE, parseTags };

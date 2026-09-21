@@ -7,8 +7,10 @@ Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Strom
 Internetausfall oder Datenverlust sofort zu tun ist. Daraus entstehen zwei Druckstücke: die
 einseitige **Notfallkarte** zum Aushängen (A4 oder DIN lang, große Schrift, angelehnt an das
 BSI-Muster „IT-Notfallkarte“) und das mehrseitige **Notfallhandbuch** mit Wiederanlaufplan und
-Änderungsprotokoll. Das Modul ist eigenständig — es hat keine Verbindung zu doku, status oder
-einem anderen Modul und führt seine Kundenliste selbst.
+Änderungsprotokoll. Die Kundenliste ist ein Cache aus dem zentralen Kundenstamm (`customers`,
+siehe `docs/module/customers.md`) — Name und Nummer kommen von dort, Adresse und interne Notizen
+für die Karte bleiben app-eigen. Ohne konfigurierten Kundenstamm läuft emergency wie zuvor
+eigenständig mit rein lokaler Kundenliste weiter.
 
 ## Für wen
 
@@ -17,12 +19,16 @@ einem anderen Modul und führt seine Kundenliste selbst.
 - **Der Kunde** bekommt nur die Druckstücke; er hat keinen Zugang zur Anwendung.
 
 Zugang: Authentik-Gruppe `tool-emergency` (Administratoren immer). Jeder mit Zugang darf Kunden
-anlegen und bearbeiten; **Kunden löschen** (inklusive aller Daten darunter) dürfen nur
-Administratoren (Gruppe `admins`).
+anlegen und bearbeiten; **Kunden löschen** dürfen nur Administratoren (Gruppe `admins`) — mit
+angebundenem Kundenstamm ein Deaktivieren (Daten bleiben, siehe „Kundenliste“), ohne Kundenstamm
+wie bisher inklusive aller Daten darunter.
 
 ## Erste Schritte
 
-1. Anwendung öffnen, „Kunde anlegen“: Name, Adresse (erscheint auf der Karte), interne Notizen.
+1. Anwendung öffnen, „Kunde anlegen“: mit angebundenem Kundenstamm zunächst nur Name (+ interne
+   Notizen) — die Adresse pflegt man danach über „Kunde bearbeiten“ direkt in emergency (erscheint
+   auf der Karte; der Kundenstamm synchronisiert sie nicht automatisch, siehe „Grenzen“). Ohne
+   Kundenstamm wie bisher Name, Adresse und Notizen in einem Schritt.
 2. Reiter **Kontakte**: mindestens zwei Kontakte, davon einer mit einer Rolle, die „Bereitschaft“
    enthält (z. B. „Systemhaus Bereitschaft“). Reihenfolge = Anrufreihenfolge auf der Karte,
    per Pfeiltasten hoch/runter. Ein Kontakt kann als Hauptkontakt markiert werden.
@@ -41,8 +47,11 @@ Administratoren (Gruppe `admins`).
 
 ## Funktionen
 
-- **Kundenliste** mit Vollständigkeit in Prozent und Wort („vollständig“/„lückenhaft“), letzter
-  Prüfung und „Gültig bis“.
+- **Kundenliste** mit Nummer aus dem Kundenstamm vor dem Namen, Vollständigkeit in Prozent und
+  Wort („vollständig“/„lückenhaft“), letzter Prüfung und „Gültig bis“. Im Kundenstamm deaktivierte
+  Kunden erscheinen mit dem Wort „inaktiv“, sind standardmäßig ausgeblendet (Filter „Inaktive
+  anzeigen“) und bleiben mit allen Notfalldaten abrufbar. In der Kundenakte verlinkt „Im
+  Kundenstamm öffnen“ auf die zugehörige Kundenakte in `customers`.
 - **Vollständigkeits-Prüfliste** (acht Punkte): mindestens zwei Kontakte; ein Bereitschaftskontakt;
   mindestens ein System mit Kritikalität „hoch“ und Wiederanlaufschritten; Szenarien Ransomware,
   Stromausfall und Internetausfall vorhanden; „Gültig bis“ in der Zukunft; „Freigegeben durch“
@@ -63,7 +72,8 @@ Administratoren (Gruppe `admins`).
 
 | Pfad | Zweck |
 | --- | --- |
-| `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id` | Kunden (DELETE nur Admin) |
+| `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id` | Kunden (DELETE nur Admin; mit Kundenstamm ein Soft-Delete — `active` wird 0, Daten bleiben); Antworten tragen zusätzlich `centralId`, `number`, `active` |
+| `GET /api/internal/customers/:centralId/summary` | Cockpit-Kachel für `customers`; eigene Auth NUR über `X-Internal-Auth == CUSTOMERS_INTERNAL_SECRET`, davor registriert; ohne konfiguriertes Secret oder unbekannte `centralId` → 404 |
 | `…/:id/contacts`, `…/:id/systems`, `…/:id/scenarios` (GET/POST, PUT/DELETE mit `/:cid`) | Kontakte, Systeme, Szenarien |
 | `PATCH …/:id/{contacts,systems,scenarios}/order` `{ ids: [...] }` | Reihenfolge; die Liste muss genau die vorhandenen Einträge enthalten |
 | `POST …/:id/scenarios/from-template` | fehlende Standard-Szenarien anlegen (idempotent) |
@@ -91,17 +101,23 @@ Keine. Einzig `/healthz` (Docker-Healthcheck, nur im Container-Netz) antwortet o
 | `DOMAIN` | optional | Basisdomain, Vorgabe `localhost` |
 | `BRAND_NAME` | optional | Name des Systemhauses, erscheint als „Erstellt von …“ auf Karte und Deckblatt; Vorgabe `DOMAIN` |
 | `PORT` | optional | nur lokale Entwicklung, Vorgabe 3000 |
+| `CUSTOMERS_URL` | optional | Basis-URL des Kundenstamms, Vorgabe `http://customers:3000` |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich; leer = Sync aus, emergency läuft rein lokal weiter (siehe „Zweck“) |
 
-Kein E-Mail-Versand, keine externen Dienste.
+Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm.
 
 ## Datenhaltung und Backup
 
 SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `EMERGENCY_DATA_DIR`, Datei
 `emergency.sqlite` (+ `-wal`/`-shm`). Docker-Volume `emergency_data` → `/data`. Tabellen:
 `customers`, `contacts`, `systems`, `scenarios`, `handbook_meta`, `revisions`, `schema_version`.
-Löschen eines Kunden entfernt per `ON DELETE CASCADE` alles darunter. Für das Backup reicht
-das Volume; ein konsistenter Stand entsteht mit `sqlite3 emergency.sqlite ".backup …"` oder bei
-gestopptem Container.
+`customers` ist zugleich der Cache des Kundenstamms: `central_id` (eindeutig, über einen eigenen
+Index statt einer Spalten-UNIQUE-Klausel — SQLite erlaubt UNIQUE nicht per `ADD COLUMN`),
+`number`, `active`, `central_version` (`lib/customers-sync.js`, byteidentische Kopie aus
+`customers/client/customers-sync.js`). Löschen mit angebundenem Kundenstamm ist ein Soft-Delete
+(`active = 0`, alles darunter bleibt); ohne Kundenstamm entfernt es per `ON DELETE CASCADE`
+weiterhin alles darunter. Für das Backup reicht das Volume; ein konsistenter Stand entsteht mit
+`sqlite3 emergency.sqlite ".backup …"` oder bei gestopptem Container.
 
 Die Daten enthalten Namen, Telefonnummern und E-Mail-Adressen von Ansprechpartnern sowie
 Standort- und Systembeschreibungen der Kunden — entsprechend schützenswert; keine Passwörter
@@ -130,5 +146,7 @@ Alle Telefonnummern sind erfunden (0800-/0731-/0821-/0711-Muster), Domains `.exa
   Erreichbarkeit) eine Seite; ab dem neunten Kontakt läuft sie auf eine zweite Seite.
 - Kein Versand an den Kunden, keine Freigabe-Workflows, keine Erinnerung bei ablaufendem
   „Gültig bis“ (die Kundenliste zeigt es, mehr nicht).
-- Keine Verknüpfung mit Kunden anderer Module; Kunden werden hier separat gepflegt.
 - Kein Import/Export außer über die JSON-API.
+- Die Adresse für die Notfallkarte wird vom Kundenstamm nicht mitsynchronisiert (die Bibliothek
+  gleicht nur Name/Nummer/Status ab) und bleibt ein app-eigenes Feld, das nach dem Anlegen über
+  „Kunde bearbeiten“ gepflegt wird — siehe Befund in der Abgabe der Kundenstamm-Integration.

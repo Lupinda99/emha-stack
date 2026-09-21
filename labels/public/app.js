@@ -887,6 +887,8 @@ const templateLogoFile = document.getElementById("template-logo-file");
 const templateLogoNote = document.getElementById("template-logo-note");
 const templateSaveBtn = document.getElementById("template-save-btn");
 const templateImportFile = document.getElementById("template-import-file");
+const templateCustomerInput = document.getElementById("template-customer");
+const templateCustomerLink = document.getElementById("template-customer-link");
 const blackWhiteCheck = document.getElementById("blackwhite-check");
 
 let activeTemplateId = null;
@@ -894,6 +896,7 @@ let activeTemplateId = null;
 function clearActiveTemplate() {
   activeTemplateId = null;
   templateActiveNote.classList.add("hidden");
+  templateCustomerLink.classList.add("hidden");
 }
 
 async function loadTemplateList() {
@@ -901,11 +904,39 @@ async function loadTemplateList() {
     const list = await (await fetch("/api/labels/templates")).json();
     templateSelect.innerHTML =
       '<option value="">— keine Vorlage —</option>' +
-      list.map((t) => `<option value="${t.id}">${escapeHtml(t.name)}${t.hasLogo ? " (mit Logo)" : ""}</option>`).join("");
+      list
+        .map(
+          (t) =>
+            `<option value="${t.id}">${escapeHtml(t.name)}${t.customerName ? ` — ${escapeHtml(t.customerName)}` : ""}${t.hasLogo ? " (mit Logo)" : ""}</option>`
+        )
+        .join("");
   } catch {
     // template list is a convenience — a failed fetch just leaves the placeholder option
   }
 }
+
+// Kundenstamm-Combobox (Variante B, GET /api/customers): Freitext bleibt möglich, ein Treffer aus
+// der Liste liefert zusätzlich die central_id fürs Speichern. Einmal beim Laden der Seite geholt —
+// der Server cacht ohnehin 60s.
+let centralCustomers = [];
+async function loadCentralCustomers() {
+  try {
+    const res = await fetch("/api/customers");
+    const data = await res.json();
+    centralCustomers = Array.isArray(data.customers) ? data.customers : [];
+  } catch {
+    centralCustomers = [];
+  }
+  const datalist = document.getElementById("template-customer-options");
+  if (datalist) datalist.innerHTML = centralCustomers.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
+}
+function centralIdForCustomerName(name) {
+  const needle = String(name || "").trim().toLowerCase();
+  if (!needle) return null;
+  const hit = centralCustomers.find((c) => c.name.trim().toLowerCase() === needle);
+  return hit ? hit.id : null;
+}
+loadCentralCustomers();
 
 templateLoadBtn.addEventListener("click", async () => {
   const id = templateSelect.value;
@@ -927,6 +958,12 @@ templateLoadBtn.addEventListener("click", async () => {
     activeTemplateId = tpl.id;
     templateActiveNote.textContent = `Vorlage „${tpl.name}“ geladen${tpl.logoBase64 ? " (Logo wird mitgedruckt)" : ""}.`;
     templateActiveNote.classList.remove("hidden");
+    if (tpl.customerCentralId) {
+      templateCustomerLink.href = `${window.stack.url("customers")}#/kunden/${encodeURIComponent(tpl.customerCentralId)}`;
+      templateCustomerLink.classList.remove("hidden");
+    } else {
+      templateCustomerLink.classList.add("hidden");
+    }
   } catch (err) {
     formStatus.textContent = "Fehler beim Laden der Vorlage: " + err.message;
   }
@@ -986,6 +1023,9 @@ templateSaveBtn.addEventListener("click", async () => {
   fd.append("formatId", formatSelect.value || "");
   fd.append("codeType", codetypeSelect.value || "qr");
   fd.append("blackWhite", blackWhiteCheck.checked ? "true" : "false");
+  const customerName = templateCustomerInput.value.trim();
+  fd.append("customerName", customerName);
+  fd.append("customerCentralId", centralIdForCustomerName(customerName) || "");
   if (templateLogoFile.files[0]) fd.append("logo", templateLogoFile.files[0]);
   try {
     const res = await fetch("/api/labels/templates", { method: "POST", body: fd });
@@ -993,6 +1033,7 @@ templateSaveBtn.addEventListener("click", async () => {
     if (!res.ok) throw new Error(data.error || "Fehler");
     templateSavePanel.classList.add("hidden");
     templateNameInput.value = "";
+    templateCustomerInput.value = "";
     templateLogoFile.value = "";
     templateLogoNote.classList.add("hidden");
     await loadTemplateList();

@@ -4,10 +4,11 @@
   const esc = g.escapeHtml;
   const NAV = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
 
-  window.renderCampaignList = async function () {
+  window.renderCampaignList = async function (customerCentralId) {
     g.view.innerHTML = `<div class="card">
       <div class="view-header"><h1>Kampagnen</h1><button type="button" class="btn btn-primary" id="new-btn">+ Neue Kampagne</button></div>
       <p class="muted">Gruppiert Links, Pixel, Bilder, Dateien, Websites und Mailings einer Aktion für gemeinsame Auswertung.</p>
+      ${customerCentralId ? `<p class="muted">Gefiltert nach Kunde · <a href="#/campaigns">Filter aufheben</a></p>` : ""}
       <div id="create-slot"></div>
       <div id="list"><p class="muted">Lade …</p></div></div>`;
     document.getElementById("new-btn").addEventListener("click", () => {
@@ -18,17 +19,18 @@
         try {
           await g.api("POST", "/api/campaigns", { name: document.getElementById("c-name").value.trim() });
           slot.innerHTML = "";
-          reload();
+          reload(customerCentralId);
         } catch (e) {
           document.getElementById("c-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
         }
       });
     });
-    await reload();
+    await reload(customerCentralId);
   };
 
-  async function reload() {
-    const { items } = await g.api("GET", "/api/campaigns");
+  async function reload(customerCentralId) {
+    const qs = customerCentralId ? `?customer_central_id=${encodeURIComponent(customerCentralId)}` : "";
+    const { items } = await g.api("GET", `/api/campaigns${qs}`);
     document.getElementById("list").innerHTML = items.length
       ? items.map((c) => `<a class="link-row" href="#/campaign/${c.id}"><div class="link-row-main"><div class="link-row-code">${esc(c.name)}</div><div class="muted link-row-target">erstellt ${g.formatDate(c.created_at)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.hit_count)} Treffer</span></div></a>`).join("")
       : `<p class="muted">Noch keine Kampagnen.</p>`;

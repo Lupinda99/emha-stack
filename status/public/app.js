@@ -137,15 +137,32 @@ async function loadCustomers() {
   customersCache = data.customers;
   return customersCache;
 }
+// Kunden kommen jetzt aus dem zentralen Kundenstamm (Cache in der lokalen customers-Tabelle) —
+// Nummer vor dem Namen in jeder Liste, wie im Kundenstamm selbst.
+function customerLabel(c) {
+  return `${c.number ? c.number + " – " : ""}${c.name}`;
+}
 function customerName(id) {
   const c = customersCache.find((c) => c.id === id);
-  return c ? c.name : null;
+  if (!c) return null;
+  return customerLabel(c) + (c.active ? "" : " (inaktiv)");
 }
+// Inaktive Kunden bleiben an bestehenden Datensätzen sichtbar (customerName oben), aber in jedem
+// Auswahlfeld ausgeblendet — ein neuer Monitor/Wartungsfenster/etc. soll keinem deaktivierten
+// Kunden mehr zugeordnet werden können.
 function customerOptionsHtml(selected) {
   return (
     `<option value="">— kein Kunde —</option>` +
-    customersCache.map((c) => `<option value="${c.id}" ${selected === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")
+    customersCache
+      .filter((c) => c.active)
+      .map((c) => `<option value="${c.id}" ${selected === c.id ? "selected" : ""}>${escapeHtml(customerLabel(c))}</option>`)
+      .join("")
   );
+}
+// Link in den Kundenstamm — nur wenn der Kunde dort schon übernommen wurde (central_id gesetzt).
+function customersAppLink(centralId) {
+  if (!centralId || !(window.stack && window.stack.url)) return "";
+  return `${window.stack.url("customers")}/#/kunden/${centralId}`;
 }
 
 // --- Sparkline (inline SVG, no chart library) -------------------------------------------------
@@ -295,7 +312,10 @@ async function renderMonitors() {
     <div class="toolbar" style="margin-bottom:var(--space-4);">
       <select id="filter-customer" style="max-width:220px;">
         <option value="">Alle Kunden</option>
-        ${customersCache.map((c) => `<option value="${c.id}" ${monitorsFilter.customerId === String(c.id) ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+        ${customersCache
+          .filter((c) => c.active)
+          .map((c) => `<option value="${c.id}" ${monitorsFilter.customerId === String(c.id) ? "selected" : ""}>${escapeHtml(customerLabel(c))}</option>`)
+          .join("")}
       </select>
       <span class="spacer"></span>
       ${me.isAdmin ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button><button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
@@ -529,30 +549,61 @@ function confirmDialog(message) {
 // Monitore tab.
 async function openCustomersDialog() {
   await loadCustomers();
+  let editingId = null;
   const overlay = openDialog(`
     <h2>Kunden verwalten</h2>
     <div id="customers-list"></div>
     <form id="customer-add-form" class="field-group" style="margin-top:var(--space-4);">
       ${field(`<label for="customer-name">Neuer Kunde</label>`, `<input id="customer-name" required placeholder="Kunde Beispiel GmbH">`)}
+      <p class="muted" style="margin:0;">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <p id="customer-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="customers-close">Schließen</button>
-        <button type="submit" class="btn btn-primary">Anlegen</button>
+        <button type="submit" class="btn btn-primary" id="customer-submit-btn">Anlegen</button>
       </div>
     </form>
   `);
+  const nameInput = overlay.querySelector("#customer-name");
+  const submitBtn = overlay.querySelector("#customer-submit-btn");
   function renderList() {
     const listEl = overlay.querySelector("#customers-list");
     listEl.innerHTML =
       customersCache.length === 0
         ? `<p class="muted">Noch keine Kunden.</p>`
-        : `<ul class="list">${customersCache.map((c) => `<li class="list-row">${escapeHtml(c.name)} <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}" style="float:right;">Löschen</button></li>`).join("")}</ul>`;
+        : `<ul class="list">${customersCache
+            .map((c) => {
+              const openLink = customersAppLink(c.centralId);
+              return `<li class="list-row">
+                ${escapeHtml(customerLabel(c))}${c.active ? "" : ` <span class="badge">inaktiv</span>`}
+                ${openLink ? ` <a href="${escapeHtml(openLink)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
+                <span style="float:right;">
+                  <button type="button" class="btn btn-sm customer-edit-btn" data-id="${c.id}">Umbenennen</button>
+                  <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}">Löschen</button>
+                </span>
+              </li>`;
+            })
+            .join("")}</ul>`;
+    listEl.querySelectorAll(".customer-edit-btn").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const c = customersCache.find((x) => String(x.id) === btn.dataset.id);
+        if (!c) return;
+        editingId = c.id;
+        nameInput.value = c.name;
+        submitBtn.textContent = "Speichern";
+        nameInput.focus();
+      })
+    );
     listEl.querySelectorAll(".customer-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
-        if (!(await confirmDialog("Kunden wirklich löschen? Zugehörige Monitore verlieren die Kundenzuordnung."))) return;
-        await api(`/api/customers/${btn.dataset.id}`, { method: "DELETE" });
-        await loadCustomers();
-        renderList();
+        if (!(await confirmDialog("Kunden wirklich entfernen? Zentral verwaltete Kunden werden nur deaktiviert, zugehörige Daten bleiben erhalten."))) return;
+        try {
+          await api(`/api/customers/${btn.dataset.id}`, { method: "DELETE" });
+          await loadCustomers();
+          renderList();
+        } catch (err) {
+          overlay.querySelector("#customer-error").textContent = err.message;
+          announceError(err.message);
+        }
       })
     );
   }
@@ -561,7 +612,13 @@ async function openCustomersDialog() {
   overlay.querySelector("#customer-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     try {
-      await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
+      if (editingId) {
+        await api(`/api/customers/${editingId}`, { method: "PUT", body: { name: nameInput.value } });
+      } else {
+        await api("/api/customers", { method: "POST", body: { name: nameInput.value } });
+      }
+      editingId = null;
+      submitBtn.textContent = "Anlegen";
       document.getElementById("customer-name").value = "";
       await loadCustomers();
       renderList();
@@ -1359,7 +1416,17 @@ async function renderReports() {
 }
 
 // --- Boot ----------------------------------------------------------------------------------------
+// Deep-Link vom Kundenstamm-Cockpit: #/monitors?customer=<lokale Kunden-ID> öffnet die Monitore
+// direkt gefiltert auf diesen Kunden (siehe GET /api/internal/customers/:centralId/summary).
+function applyDeepLinkFromHash() {
+  const m = /^#\/monitors\?customer=(\d+)$/.exec(location.hash);
+  if (!m) return;
+  activeTab = "monitors";
+  monitorsFilter.customerId = m[1];
+}
+
 (async function init() {
+  applyDeepLinkFromHash();
   wireTabs();
   try {
     me = await api("/api/me");

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeVisibility, visibilityFilterClause } = require("../lib/visibility");
+const { normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId } = require("../lib/visibility");
 
 test("normalizeVisibility defaults to intern with empty customer", () => {
   assert.deepEqual(normalizeVisibility(undefined, undefined), { visibility: "intern", customer: "" });
@@ -50,4 +50,25 @@ test("visibilityFilterClause prefers customer over visibility when both given", 
 test("visibilityFilterClause ignores an unknown visibility value", () => {
   const clause = visibilityFilterClause(undefined, "nonsense", 1);
   assert.equal(clause.sql, "TRUE");
+});
+
+test("normalizeCustomerCentralId is null when visibility is not 'kunde', even with a value given", () => {
+  assert.equal(normalizeCustomerCentralId("intern", "c-1"), null);
+  assert.equal(normalizeCustomerCentralId("alle", "c-1"), null);
+  assert.equal(normalizeCustomerCentralId(undefined, "c-1"), null);
+});
+
+test("normalizeCustomerCentralId trims and keeps a value for visibility 'kunde'", () => {
+  assert.equal(normalizeCustomerCentralId("kunde", "  c-1  "), "c-1");
+});
+
+test("normalizeCustomerCentralId returns null for an empty/whitespace-only value even with visibility 'kunde'", () => {
+  assert.equal(normalizeCustomerCentralId("kunde", ""), null);
+  assert.equal(normalizeCustomerCentralId("kunde", "   "), null);
+  assert.equal(normalizeCustomerCentralId("kunde", undefined), null);
+});
+
+test("normalizeCustomerCentralId caps the length at 100 characters", () => {
+  const long = "x".repeat(150);
+  assert.equal(normalizeCustomerCentralId("kunde", long), "x".repeat(100));
 });

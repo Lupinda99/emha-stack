@@ -12,7 +12,7 @@ die Produktsicht aller Module steht in
 | tickets | `tickets.<domain>` | [tickets.md](tickets.md) | 2026-09-21 |
 | runbooks | `runbooks.<domain>` | [runbooks.md](runbooks.md) | 2026-09-21 |
 | emergency | `emergency.<domain>` | [emergency.md](emergency.md) | 2026-09-21 |
-| doku | `doku.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen), Rechte in [rechte.md](../betrieb/rechte.md), Agent-API in [agent-api.md](../agent-api.md) — Handbuch folgt | — |
+| doku | `doku.<domain>` | [doku.md](doku.md) (Rechte in [rechte.md](../betrieb/rechte.md), Agent-API in [agent-api.md](../agent-api.md)) | 2026-09-21 |
 | know | `know.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
 | status | `status.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
 | lookup | `lookup.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |

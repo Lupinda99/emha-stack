@@ -176,25 +176,34 @@ function wireImagePaste(textarea, entryId, onInserted) {
   });
 }
 
+// Kommt seit 2026-09-21 aus dem zentralen Kundenstamm (Server-Proxy /api/customers, siehe
+// server.js) statt aus lokal schon vergebenen entries.customer-Werten -- knownCustomers trägt
+// jetzt {id, number, name, active} statt reiner Namen, damit beim Speichern die central_id
+// mitgeschickt werden kann (siehe saveBtn/edit-save-btn unten). customersAvailable ist false ohne
+// erreichbaren Kundenstamm; das Kundenfeld bleibt dann ein reines Freitextfeld.
 let knownCustomers = [];
+let customersAvailable = true;
 
 async function loadCustomers() {
   const res = await fetch("/api/customers");
   const data = await res.json();
-  knownCustomers = (data.customers || []).map((c) => c.customer);
+  knownCustomers = data.customers || [];
+  customersAvailable = data.available !== false;
   customerDatalist.innerHTML = "";
-  for (const name of knownCustomers) {
+  for (const c of knownCustomers) {
     const opt = document.createElement("option");
-    opt.value = name;
+    opt.value = c.name;
     customerDatalist.appendChild(opt);
   }
+  const oldGroup = filterCustomer.querySelector("optgroup");
+  if (oldGroup) oldGroup.remove();
   if (knownCustomers.length > 0) {
     const group = document.createElement("optgroup");
     group.label = "Kunde";
-    for (const name of knownCustomers) {
+    for (const c of knownCustomers) {
       const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
+      opt.value = c.name;
+      opt.textContent = c.number ? `${c.number} · ${c.name}` : c.name;
       group.appendChild(opt);
     }
     filterCustomer.appendChild(group);
@@ -359,6 +368,10 @@ cancelBtn.addEventListener("click", () => {
 });
 
 saveBtn.addEventListener("click", async () => {
+  const customerName = pCustomer.value.trim();
+  // Nur mitschicken, wenn der eingegebene Name exakt einer Combobox-Option aus dem Kundenstamm
+  // entspricht -- Freitext (kein Treffer, oder Kundenstamm nicht erreichbar) bleibt ohne central_id.
+  const matchedCustomer = knownCustomers.find((c) => c.name === customerName);
   const payload = {
     title: pTitle.value.trim(),
     category: pCategory.value,
@@ -367,7 +380,8 @@ saveBtn.addEventListener("click", async () => {
     solution_steps: pSolution.value.split("\n").map((s) => s.trim()).filter(Boolean),
     raw_input: rawInput.value,
     visibility: pVisibility.value,
-    customer: pCustomer.value.trim(),
+    customer: customerName,
+    customer_central_id: matchedCustomer ? matchedCustomer.id : null,
     template: document.getElementById("template-select").value,
   };
   if (!payload.title || payload.solution_steps.length === 0) {
@@ -402,12 +416,39 @@ saveBtn.addEventListener("click", async () => {
 // Übersetzt die Kunden-Filterauswahl (echter Kundenname vs. die beiden Sonderwerte) in den
 // passenden Query-Parameter -- geteilt von Liste, KI-Suche und Assistent, damit alle drei
 // dieselbe Sichtbarkeitsregel anwenden (siehe visibilityFilterClause in server.js).
+//
+// Deep-Link aus dem Kunden-Cockpit (?customerCentralId=, siehe applyDeepLinkFromLocation): nur
+// gesetzt, wenn der Filter selbst leer ist, und nur EINMAL wirksam -- der allererste Suchlauf nach
+// dem Laden der Seite, danach verhält sich der Filter wieder normal (kein unsichtbar "hängender"
+// Filter nach dem nächsten Klick).
+let deepLinkCustomerCentralId = null;
 function applyCustomerFilterParam(params) {
   const v = filterCustomer.value;
-  if (!v) return;
-  if (v === "__intern__") params.set("visibility", "intern");
-  else if (v === "__alle__") params.set("visibility", "alle");
-  else params.set("customer", v);
+  if (v === "__intern__") return params.set("visibility", "intern");
+  if (v === "__alle__") return params.set("visibility", "alle");
+  if (v) return params.set("customer", v);
+  if (deepLinkCustomerCentralId) {
+    params.set("customerCentralId", deepLinkCustomerCentralId);
+    deepLinkCustomerCentralId = null;
+  }
+}
+
+// ?customer=<Name>, ?customerCentralId=<id> und ?entry=<id> in der Adresszeile -- Deep-Links aus
+// dem Kunden-Cockpit im Kundenstamm bzw. aus KB-Vorschlägen in tickets (siehe
+// /api/internal/customers/:centralId/summary und /api/internal/search in server.js). know hat
+// keine Detail-Routen/pushState, das hier liest die Startparameter nur einmal beim Laden.
+function applyDeepLinkFromLocation() {
+  const params = new URLSearchParams(location.search);
+  const customer = params.get("customer");
+  const centralId = params.get("customerCentralId");
+  const entryId = params.get("entry");
+  if (customer) {
+    const hasOption = [...filterCustomer.options].some((o) => o.value === customer);
+    if (hasOption) filterCustomer.value = customer;
+  } else if (centralId) {
+    deepLinkCustomerCentralId = centralId;
+  }
+  if (entryId && /^\d+$/.test(entryId)) openDetail(Number(entryId));
 }
 function currentCustomerScopeName() {
   const v = filterCustomer.value;
@@ -974,6 +1015,17 @@ function editEntry(e) {
   wireImagePaste(editSolutionEl, e.id);
   document.getElementById("edit-cancel-btn").addEventListener("click", () => openDetail(e.id));
   document.getElementById("edit-save-btn").addEventListener("click", async () => {
+    const customerName = document.getElementById("edit-customer").value.trim();
+    // Wie im Composer: central_id nur bei exaktem Treffer im Kundenstamm setzen. Blieb der Name
+    // dabei unverändert (Nutzer hat das Feld gar nicht angefasst), die bereits vorhandene
+    // Verknüpfung des Eintrags beibehalten -- sonst würde ein kurzzeitig nicht erreichbarer
+    // Kundenstamm (leere knownCustomers-Liste) beim nächsten Speichern die Verknüpfung löschen.
+    const matchedCustomer = knownCustomers.find((c) => c.name === customerName);
+    const customerCentralId = matchedCustomer
+      ? matchedCustomer.id
+      : customerName === (e.customer || "").trim()
+      ? e.customer_central_id || null
+      : null;
     const payload = {
       title: document.getElementById("edit-title").value.trim(),
       category: document.getElementById("edit-category").value,
@@ -985,7 +1037,8 @@ function editEntry(e) {
         .map((s) => s.trim())
         .filter(Boolean),
       visibility: document.getElementById("edit-visibility").value,
-      customer: document.getElementById("edit-customer").value.trim(),
+      customer: customerName,
+      customer_central_id: customerCentralId,
       template: document.getElementById("edit-template").value,
     };
     if (!payload.title || payload.solution_steps.length === 0) {
@@ -1423,7 +1476,10 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-Promise.all([loadCategories(), loadCustomers(), loadTags(), loadTemplates(), loadMe()]).then(() => runSearch());
+Promise.all([loadCategories(), loadCustomers(), loadTags(), loadTemplates(), loadMe()]).then(() => {
+  applyDeepLinkFromLocation();
+  runSearch();
+});
 
 // --- Assistant chat ---
 const assistantFab = document.getElementById("assistant-fab");

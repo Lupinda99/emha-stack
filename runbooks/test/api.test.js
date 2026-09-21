@@ -10,6 +10,8 @@ process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-
 process.env.INTERNAL_SECRET = "test";
 
 const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+const db = getDb();
 
 let server;
 let base;
@@ -137,15 +139,29 @@ test("Vorlage duplizieren und archivieren", async () => {
   assert.equal(edit.status, 400);
 });
 
+// Diese Datei setzt bewusst kein CUSTOMERS_INTERNAL_SECRET — "Tests brauchen keinen Kundenstamm"
+// (customers.md). Kunden-Schreibrouten laufen deshalb über sync = null und antworten 503; ein
+// Kunde für die restlichen Tests (Durchläufe, Filter, Dashboard) wird direkt in der DB angelegt.
+// Das eigentliche Zusammenspiel mit dem Kundenstamm (Adoption, central_id/number, 409, 503 bei
+// nicht erreichbarem Dienst) prüft test/customers-sync.test.js mit einem HTTP-Stub.
 let customerId;
-test("Kunden: anlegen, Dublette 400, umbenennen", async () => {
-  const r = await call("POST", "/api/customers", { name: "Musterbau GmbH" });
-  assert.equal(r.status, 201);
-  customerId = r.data.id;
-  const dup = await call("POST", "/api/customers", { name: "Musterbau GmbH" });
-  assert.equal(dup.status, 400);
-  const ren = await call("PUT", `/api/customers/${customerId}`, { name: "Musterbau GmbH & Co." });
-  assert.equal(ren.data.name, "Musterbau GmbH & Co.");
+test("Kunden-Schreibrouten ohne CUSTOMERS_INTERNAL_SECRET (Sync aus) → 503, Lesen bleibt möglich", async () => {
+  const create = await call("POST", "/api/customers", { name: "Musterbau GmbH" });
+  assert.equal(create.status, 503);
+  assert.match(create.data.error, /Kundenstamm nicht erreichbar/);
+
+  customerId = db.prepare("INSERT INTO customers (name, created_at) VALUES (?, ?)").run("Musterbau GmbH", Date.now()).lastInsertRowid;
+
+  const rename = await call("PUT", `/api/customers/${customerId}`, { name: "Musterbau GmbH & Co." });
+  assert.equal(rename.status, 503);
+
+  const list = await call("GET", "/api/customers");
+  assert.equal(list.status, 200);
+  const row = list.data.customers.find((c) => c.id === customerId);
+  assert.equal(row.name, "Musterbau GmbH");
+  assert.equal(row.centralId, null);
+  assert.equal(row.number, null);
+  assert.equal(row.active, true);
 });
 
 let runId;
@@ -268,11 +284,11 @@ test("Report liefert Druckdaten mit Status je Schritt", async () => {
   assert.ok(r.data.steps.some((s) => s.status === "offen"));
 });
 
-test("Kunde löschen setzt Durchläufe auf „kein Kunde“, 404 für Unbekanntes, ungültiges JSON → 400", async () => {
+test("Kunde löschen ohne Kundenstamm → 503 (kein stilles lokales Löschen mehr), 404 für Unbekanntes, ungültiges JSON → 400", async () => {
   const del = await call("DELETE", `/api/customers/${customerId}`);
-  assert.equal(del.status, 200);
+  assert.equal(del.status, 503, "Löschen ist jetzt ein Soft-Delete über den Kundenstamm, ohne Secret nicht möglich");
   const run = (await call("GET", `/api/runs/${runId}`)).data;
-  assert.equal(run.customerId, null);
+  assert.equal(run.customerId, customerId, "Kunde bleibt zugeordnet, da nicht gelöscht");
   assert.equal((await call("GET", "/api/runs/999999")).status, 404);
   assert.equal((await call("GET", "/api/runs/abc/report")).status, 404);
   assert.equal((await call("GET", "/api/templates/999999")).status, 404);

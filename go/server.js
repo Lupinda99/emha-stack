@@ -13,6 +13,7 @@ const carriers = require("./routes/carriers");
 const mailings = require("./routes/mailings");
 const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
+const internal = require("./routes/internal");
 
 const app = express();
 
@@ -41,6 +42,12 @@ app.get("/readyz", async (req, res) => {
     res.status(503).send("db");
   }
 });
+
+// Kunden-Cockpit-Route für den zentralen Kundenstamm: eigene Auth-Sperre (nur
+// CUSTOMERS_INTERNAL_SECRET, siehe routes/internal.js), registriert VOR der normalen
+// Internal-Auth-Sperre unten, damit der Kundenstamm sie direkt im Docker-Netz erreicht, ohne
+// go's eigenes INTERNAL_SECRET zu kennen.
+internal.mount(app);
 
 // Internal-secret gate: this service has no login of its own, it trusts the X-Authentik-* headers
 // Caddy sets after forward_auth. Anything on the web network could reach port 3000 directly and

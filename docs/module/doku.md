@@ -1,0 +1,278 @@
+# doku — Kundendokumentation und CMDB
+
+## Zweck
+
+doku ist die Wissensablage über die Netze der Kunden: was steht wo, wie hängt es zusammen, womit
+meldet man sich an, wann läuft es ab. Vergleichbar mit Hudu oder IT Glue, plus Serverschrank-Plan
+und RMM-Anbindung. Jeder Datensatz gehört genau einem Kunden; Passwortfelder liegen
+feldverschlüsselt in der Datenbank (AES-256-GCM, siehe `doku/crypto-fields.js`), und jede
+schreibende Aktion steht im Änderungsverlauf.
+
+**Achtung, echte Daten:** seit dem 14.09.2026 stehen in der Produktionsinstanz echte
+Kundenzugangsdaten und Netztopologien. Änderungen an Verschlüsselung, Migrationen sowie Lösch- und
+Exportpfaden brauchen entsprechende Sorgfalt.
+
+## Für wen
+
+- **Technik und Service Desk**: nachschlagen, dokumentieren, Geräte und Zugangsdaten pflegen.
+- **Azubis / Externe**: Gruppe `doku-no-secrets` — sieht alles außer Passwörtern (Dokumente
+  vollständig, siehe unten).
+- **Nur-Lesen**: Gruppe `doku-readonly` — jede schreibende Anfrage endet mit 403.
+- **Administration**: Gruppe `admins`, Superuser für alles; dazu `rmm-operator` und `rmm-admin`
+  für die Agentenverwaltung.
+
+Die vollständige Rechtematrix steht in [docs/betrieb/rechte.md](../betrieb/rechte.md), die Quelle
+der Wahrheit ist `doku/permissions.js`.
+
+## Bereiche
+
+| Bereich | Pfad in der Oberfläche | Was darin steht |
+|---|---|---|
+| Kundenliste | `#/kunden` | alle Kunden, globale Suche, Papierkorb gelöschter Kunden |
+| Kunden-Dashboard | `#/kunden/:id` | Kennzahlen, offene Alerts, ablaufende Lizenzen, letzte Änderungen |
+| **Dokumente** | `#/kunden/:id/dokumente` | Fließtext-Dokumente mit Ordnern, Schlagworten, Versionshistorie |
+| **Assets** | `#/kunden/:id/assets` | frei definierbare Datensatz-Arten (Drucker, Firewall, Domain, …) |
+| **Abläufe** | `#/ablauf` | alles, was demnächst abläuft — Assets und Lizenzen, über alle Kunden |
+| **Asset-Typen** | `#/verwaltung/asset-typen` | Feld-Editor der Asset-Arten (nur `admins`) |
+| IT-Dokumentation | `#/kunden/:id/it-doku` | Netzwerk-Übersicht je Standort, WLANs, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen, Notizen, Dokumente, Assets |
+| Geräteansicht | `#/kunden/:id/geraete` | Master-Detail je Gerät: Messwerte, Inventar, Beziehungen, Verlauf |
+| Schränke | `#/kunden/:id/schraenke`, `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
+| Agenten | `#/kunden/:id/agenten` | Enrollment-Token, gemeldete Agenten, Eingangskorb, Wiederanmeldungen |
+| RMM | `#/rmm`, `#/rmm/checks`, `#/rmm/gruppen` | Checks, Alerts, dynamische Gruppen, Agent-Versionen, Feature Flags |
+| Änderungsverlauf | `#/verlauf`, `#/verlauf/:kunde` | wer hat was wann geändert, inklusive abgelehnter Anfragen |
+
+## Kundendokumente (seit 21.09.2026)
+
+### Wofür — und wofür nicht
+
+Eine **Notiz** ist ein Merkzettel mit Haken dran. Ein **Dokument** ist der Fließtext, den man einem
+Kunden oder einem neuen Kollegen in die Hand gibt: Netzwerkübersicht, Backup-Konzept,
+Wartungsvertrag, Notfall-Kontakte. Dokumente haben Ordner, Schlagworte, Verknüpfungen und eine
+Versionshistorie — Notizen nicht.
+
+> **In ein Dokument gehört kein Passwort.** Der Text liegt im Klartext in der Datenbank und ist
+> volltextindiziert. Zugangsdaten gehören in den gleichnamigen Reiter, wo sie verschlüsselt liegen
+> und vor `doku-no-secrets` verborgen bleiben. Die Oberfläche weist in Liste und Editor darauf hin.
+> Umgekehrt heißt das: **`doku-no-secrets` darf Dokumente vollständig lesen.**
+
+### Erste Schritte
+
+1. **Kunde → Dokumente** (Schaltfläche auf dem Kunden-Dashboard) oder Reiter „Dokumente" in der
+   IT-Dokumentation.
+2. **„+ Neues Dokument"**: entweder leer oder aus einer der mitgelieferten Vorlagen
+   (Netzwerkübersicht, Backup-Konzept, Wartungsvertrag & SLA, Notfall-Kontakte, Onboarding neuer
+   Mitarbeiter, Standort-Beschreibung). Die Vorlage füllt Titel, Ordner und einen ausgefüllten
+   Rahmen vor.
+3. Der Editor öffnet sich sofort. Geschrieben wird **Markdown**: `## Abschnitt`, `- Liste`,
+   `1. Nummerierung`, `**fett**`, `*kursiv*`, `` `code` ``, Tabellen mit `|`, Zitate mit `>`.
+   Die Werkzeugleiste setzt das Nötige ein, `Strg`+`B` / `Strg`+`I` ebenfalls.
+4. **`Strg`+`S`** speichert. Jedes Speichern mit geändertem Text erhöht die Fassung und legt eine
+   Kopie in der Historie ab; die Änderungszusammenfassung ist optional und wird sonst automatisch
+   erzeugt („3 Zeilen ergänzt, 1 Zeile entfernt").
+5. **Verknüpfen** (linke Spalte) verbindet das Dokument mit einem Gerät, einem Rack-Gerät, einem
+   Zugangsdatensatz, einer Lizenz, einem Standort oder einem anderen Dokument. Die Verknüpfung
+   erscheint auch an der Gegenstelle — in der Geräte-Detailansicht steht das Dokument unter
+   „Aktivität".
+
+### Funktionen im Einzelnen
+
+- **Ordner** als flacher Pfad, höchstens drei Ebenen (`Standorte/Ulm`). Der Baum links entsteht aus
+  den tatsächlich vergebenen Pfaden; Zwischenebenen ohne eigenes Dokument erscheinen mit.
+- **Schlagworte** frei vergeben, höchstens 20 je Dokument. Die Wolke links filtert.
+- **Angepinnt** hebt ein Dokument in der Liste nach oben.
+- **Suche** im Reiter durchsucht Titel und Volltext (Postgres-Volltext, deutsche Wortstämme —
+  „Backup" findet auch „Backups"). Die globale Kopfzeilen-Suche über alle Kunden führt denselben
+  Treffertyp **Dokument**.
+- **Inhaltsverzeichnis** entsteht automatisch aus den Überschriften.
+- **Versionshistorie** mit zeilenweisem Vergleich zweier beliebiger Fassungen. Unveränderte Bereiche
+  werden zusammengefasst; jede Zeile trägt zusätzlich zur Farbe ein Zeichen (`+`, `−`, `·`).
+  „Wiederherstellen" setzt eine alte Fassung als **neue** Fassung obenauf — nichts geht verloren.
+- **Papierkorb**: Löschen markiert nur (`deleted_at`), wiederherstellen jederzeit möglich. Ein
+  inzwischen vergebener Slug wird beim Wiederherstellen automatisch umgangen.
+- **Export** als PDF (Hochformat, Überschriften, Listen, Tabellen, Zitate, Codeblöcke; Fett/Kursiv
+  fallen auf Klartext zurück) und als Markdown-Datei mit Kopfangaben. **Drucken** nutzt den
+  Browser-Dialog und blendet die Bedienung aus.
+- **Entwurf**: der Editor sichert ungespeicherten Text im `sessionStorage` des Browsers. Er
+  überlebt ein versehentliches Wegklicken innerhalb der Sitzung und verschwindet mit dem Tab — ein
+  Entwurf ist kein Stand der Dokumentation und erreicht den Server nie.
+- **Vorlagen** gelten für alle Kunden. Anlegen, Ändern und Löschen dürfen nur `admins`; ansehen und
+  benutzen darf jeder.
+
+### API
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /api/customers/:id/documents` | Liste mit Ordnerbaum und Schlagworten; `?folder=`, `?tag=`, `?q=`, `?deleted=1` |
+| `POST /api/customers/:id/documents` | anlegen, mit `template_id` aus einer Vorlage |
+| `GET /api/documents/:id` | Dokument, Verknüpfungen, Anzahl Fassungen |
+| `PATCH /api/documents/:id` | ändern; Textänderung erhöht die Fassung und schreibt die Historie |
+| `DELETE /api/documents/:id` · `POST /api/documents/:id/restore` | Papierkorb |
+| `GET /api/documents/:id/versions` · `GET /api/document-versions/:id` | Historie, einzelne Fassung im Volltext |
+| `POST /api/documents/:id/restore-version` | alte Fassung als neue Fassung setzen |
+| `GET/POST /api/documents/:id/links` · `DELETE /api/document-links/:id` | Dokumentverknüpfungen (Altbestand, siehe unten) |
+| `GET /api/general-devices/:id/documents` u. a. | Gegenrichtung (auch `devices`, `access-credentials`, `licenses`, `locations`) |
+| `GET /api/document-templates` · `POST` · `PATCH/:id` · `DELETE/:id` | Vorlagen (Schreiben nur `admins`) |
+| `GET /api/documents/:id/export.pdf` · `export.md` | Download |
+
+Schreibende Anfragen fallen unter die globale Schreibsperre in `doku/server.js` (`doku-readonly`
+kommt nicht durch) und landen im Änderungsverlauf als Entität `document`.
+
+## Flexible Assets (seit 21.09.2026)
+
+### Wofür — und wofür nicht
+
+Die IT-Dokumentation hat **feste** Datensatz-Typen mit festen Spalten: Geräte, Benutzer, Provider,
+Zugangsdaten, Lizenzen. Ein Drucker mit Tonertyp, ein Microsoft-365-Tenant mit Lizenzmodell, ein
+Wartungsvertrag mit Kündigungsfrist passt in keinen davon — und jede dieser Arten hätte bisher eine
+eigene Migration samt Reiter und Formular gebraucht.
+
+Ein **Asset** ist ein Datensatz, dessen Felder ein Administrator selbst festlegt. Der Typ (die
+„Art") gilt für alle Kunden, die Datensätze gehören je einem Kunden. Vorbild: Flexible Assets in IT
+Glue, Asset Layouts in Hudu.
+
+> **In ein Asset gehört kein Passwort** — dieselbe Regel und derselbe Grund wie bei den Dokumenten:
+> die Werte liegen im Klartext und sind volltextindiziert. Auch hier gilt umgekehrt:
+> **`doku-no-secrets` darf Assets vollständig lesen.**
+
+### Mitgeliefert
+
+Acht Arten legt Migration `015` an (nur auf einer leeren Tabelle, ein zweiter Lauf zaubert sie nicht
+zurück): **Drucker/MFP, Firewall, Microsoft-365-Tenant, Backup-Job, Domain, SSL-Zertifikat,
+Wartungsvertrag, Telefonanlage**. Jede bringt mindestens ein Ablauffeld mit.
+
+### Feldtypen
+
+`text`, `textarea`, `number`, `date`, `checkbox`, `select` (mit Optionen), `url`, `email`,
+`device_ref` (zeigt auf ein Gerät oder Rack-Gerät desselben Kunden), `document_ref` (zeigt auf ein
+Dokument desselben Kunden). Je Feld: **Pflicht**, **in der Liste** (bestimmt die Tabellenspalten)
+und **läuft ab** (nur bei `date` — das Feld erscheint dann im Ablauf-Dashboard).
+
+Geprüft wird serverseitig als eigener, ablehnender Schritt **vor** dem Speichern
+(`doku/assets.js`, `validateValues`): Pflicht, Typ, Auswahloption, ISO-Datum (`2026-02-30` wird
+abgelehnt, nicht stillschweigend zum 2. März), `http(s)`-Adresse, E-Mail-Form, und für jeden
+Verweis zusätzlich: gibt es das Ziel, und gehört es demselben Kunden?
+
+### Bedienung
+
+- **Kunde → Assets** oder Reiter „Assets" in der IT-Dokumentation. Links die Arten mit Zähler, dazu
+  Schlagwortwolke, Suche und Papierkorb.
+- Mit gewählter Art wird die Liste eine **Tabelle** aus deren Listenfeldern, und es gibt einen
+  **CSV-Export** (Semikolon, BOM, Verweise als Name statt als Kennung).
+- Das Formular entsteht aus der Felddefinition. Ablauffelder stehen als Wort da
+  („läuft ab in 40 Tagen", „abgelaufen seit 3 Tagen") — nie nur als Farbe.
+- **Löschen** legt in den Papierkorb (`deleted_at`), Wiederherstellen jederzeit.
+- **Suche**: die globale Kopfzeilen-Suche kennt den Treffertyp **Asset** und findet auch über
+  Feldwerte (Postgres-Volltext, deutsche Wortstämme).
+- **Asset-Typen** (`#/verwaltung/asset-typen`, nur `admins`): Feld-Editor mit hinzufügen, entfernen,
+  hoch/runter, Typ, Optionen und den drei Schaltern. Ein Typ, an dem Assets hängen, lässt sich
+  **nicht löschen**, nur **archivieren** — dann verschwindet er aus der Auswahl und bleibt lesbar.
+  Ein entferntes Feld wirft seinen Wert **nicht** weg; er bleibt in der Datenbank stehen.
+
+## Verknüpfungen (Related Items, seit 21.09.2026)
+
+Eine **ungerichtete** Kante zwischen zwei Dingen eines Kunden. Verknüpfbar sind: Gerät, Rack-Gerät,
+Asset, Zugangsdaten, Lizenz, Dokument, Standort, Benutzer. Die Verknüpfung erscheint an **beiden**
+Enden gleich; ein „von/nach" gibt es bewusst nicht, die freiwillige Beschreibung („gehört zu",
+„sichert") gilt für beide Leserichtungen.
+
+Der Baustein „Verknüpfungen" sitzt auf der **Geräte-Ansicht** (Reiter Überblick), im
+**Lizenz-Dialog**, in der Seitenspalte der **Dokumentseite** und auf der **Asset-Seite**.
+
+Die alten **`document_links`** aus Migration 014 bleiben, wo sie sind — kein Datenumzug. `GET
+/api/related` blendet sie mit ein (Feld `source`), ihr Entfernen geht weiterhin an
+`DELETE /api/document-links/:id`, und eine neue Kante, die dieselbe Aussage doppeln würde, wird mit
+409 abgelehnt.
+
+## Ablauf-Dashboard (`#/ablauf`, seit 21.09.2026)
+
+Eine Liste über alle Kunden aus **zwei** Quellen: den Ablauffeldern der Assets und den
+Ablaufdaten der Lizenzen (dieselbe Abfrage wie `/api/licenses/expiring`, als Funktion
+wiederverwendet statt abgeschrieben). Filter: Zeitraum (30/60/90/180/365 Tage), Kunde, Art.
+Das Kunden-Dashboard trägt dazu die Kachel „Abläufe in 90 Tagen".
+
+Die frühere Seite `#/lizenzen-ablauf` ist hier aufgegangen; der alte Hash leitet auf
+`#/ablauf?tage=60&art=license` weiter.
+
+### API
+
+| Methode und Pfad | Zweck |
+|---|---|
+| `GET /api/asset-types` | Arten (mit `?archived=1` auch archivierte), Feldtypen, Symbolnamen |
+| `POST /api/asset-types` · `PATCH/:id` · `DELETE/:id` | Arten pflegen (nur `admins`; Löschen nur ohne Assets) |
+| `GET /api/customers/:id/assets` | Liste mit Arten (inkl. Zähler und Listenfeldern) und Schlagworten; `?type=`, `?q=`, `?tag=`, `?deleted=1` |
+| `POST /api/customers/:id/assets` | anlegen |
+| `GET /api/assets/:id` | Asset, Art, Ablauftermine, aufgelöste Verweise, Verknüpfungen |
+| `PATCH /api/assets/:id` | ändern (nur mitgeschickte Felder) |
+| `DELETE /api/assets/:id` · `POST /api/assets/:id/restore` | Papierkorb |
+| `GET /api/customers/:id/assets/export.csv?type=` | CSV je Art und Kunde |
+| `GET /api/ablauf?days=&customerId=&art=` | Ablauftermine aus Assets und Lizenzen |
+| `GET /api/related?type=&id=` | Verknüpfungen beider Richtungen, inklusive `document_links` |
+| `POST /api/relations` · `DELETE /api/relations/:id` | Verknüpfung anlegen/entfernen |
+
+Im Änderungsverlauf stehen diese Aktionen als Entität `asset`, `asset_type` bzw. `relation`.
+
+## Öffentliche Pfade und was sie preisgeben
+
+- `/healthz`, `/readyz` — Betriebszustand, keine Daten.
+- `/metrics` — Zählwerte für die Überwachung, keine Kundendaten.
+- `/api/agent/v1/*` — die Agent-API mit eigener Authentifizierung (Bearer-Credential), siehe
+  [docs/agent-api.md](../agent-api.md).
+
+Alles Übrige liegt hinter der Authentik-Anmeldung (`tool-doku`, Superuser-Bypass) und zusätzlich
+hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
+
+## Umgebungsvariablen
+
+| Variable | Bedeutung |
+|---|---|
+| `DOKU_ENCRYPTION_KEY` | Schlüssel der Feldverschlüsselung. Ohne ihn startet der Dienst nicht bereit. |
+| `DOKU_ENCRYPTION_KEYS_RETIRED` | frühere Schlüssel, damit alte Werte nach einer Rotation lesbar bleiben |
+| `PGHOST`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` | Datenbank |
+| `DOMAIN`, `BRAND_NAME` | Whitelabel — nie im Code verdrahtet |
+| `PUBLIC_BASE_URL` | feste Basisadresse für erzeugte Artefakte (QR-Codes, Installationsskripte) |
+| `INTERNAL_SECRET` | Internal-Auth-Middleware |
+| `ANTHROPIC_API_KEY` | Assistent-Widget |
+| `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
+| `PORT` | Standard 3000 |
+
+## Datenhaltung und Backup
+
+Postgres-Datenbank `doku`, Anhänge im Volume unter `/app/uploads`. Beides ist im Sicherungsumfang
+(`scripts/backup-scope.sh`, geprüft in der CI). Schema-Änderungen laufen ausschließlich über
+`doku/migrations/NNN_*.sql`; jede Datei wird beim Start genau einmal angewendet und ist danach
+**unveränderlich** — eine Prüfsummenabweichung hält den Dienst an. Die Kundendokumente stehen in
+`014_documents.sql` (`documents`, `document_versions`, `document_templates`, `document_links`),
+die flexiblen Assets und die Verknüpfungen in `015_assets_relations.sql` (`asset_types`, `assets`,
+`relations`).
+
+## Demo-Daten
+
+`docker compose exec doku node seed-demo.js` legt drei frei erfundene Kunden an (Musterbau GmbH,
+Zahnarztpraxis Dr. Beispiel, Kanzlei Muster & Partner) — idempotent, nur Einfügen, nie Ändern.
+Darin je zwei bis drei ausgefüllte Kundendokumente mit Fassung 1 in der Historie und
+Verknüpfungen auf eigene Geräte und Standorte, dazu je vier bis fünf Assets (Firewall,
+Microsoft-365-Tenant, Domain, Backup-Job, bei einem Kunden ein Wartungsvertrag) und zwei
+Verknüpfungen. Die **Ablaufdaten der Assets liegen relativ zum Lauf** (die Domain läuft in 40 Tagen
+ab), damit die Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat — anders als die fest
+eingetragenen Lizenz-Ablaufdaten. `--dry-run` zeigt ohne Datenbank, was entstünde, `--help` erklärt
+den Aufruf.
+
+## Grenzen / nicht enthalten
+
+- **Keine Geheimnisse in Dokumenten und Assets** — bewusst; dafür gibt es die Zugangsdaten.
+- Assets haben **keine Versionshistorie** (anders als Dokumente): wer was wann geändert hat, steht
+  im Änderungsverlauf, der vorherige Wert nicht. Für eine Tabellenzeile ist das die richtige Tiefe;
+  ein Dokument ist Prosa und braucht mehr.
+- Ein Asset-Typ kennt **keine bedingten Felder** („zeige dieses Feld nur, wenn …") und keine
+  Rechnungen zwischen Feldern. Ein Formular, das sich selbst umbaut, ist eine Anwendung, kein Typ.
+- Eine Verknüpfung ist **ungerichtet und ohne Bedeutung für die Anwendung**: sie beschreibt, sie
+  steuert nichts. Ein Löschen des einen Endes räumt die Kante nicht ab, sie wird nur nicht mehr
+  angezeigt (dieselbe Entscheidung wie bei `document_links`).
+- Der Markdown-Renderer ist absichtlich klein: kein rohes HTML, keine Bilder, keine Fußnoten, keine
+  Referenz-Links. Ein Kundendokument ist Fließtext, keine Webseite.
+- Kein gleichzeitiges Bearbeiten durch mehrere Personen: wer zuletzt speichert, gewinnt. Die
+  Versionshistorie macht den überschriebenen Stand wiederherstellbar.
+- Im PDF fallen Fett, Kursiv und Inline-Code auf Klartext zurück; die Gliederung bleibt erhalten.
+- Anhänge (Bilder, Dateien) hängen an Geräten und Schränken, nicht an Dokumenten.
+- Ein endgültiges Löschen aus dem Papierkorb gibt es für Dokumente noch nicht; sie verschwinden
+  erst mit dem Kunden.

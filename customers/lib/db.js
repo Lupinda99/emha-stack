@@ -1,0 +1,183 @@
+// SQLite-Speicher des Kundenstamms: Kunden, Ansprechpartner, Änderungsprotokoll, Tag-Vorschläge
+// und die Schlüssel/Wert-Tabelle `meta` (globaler Versionszähler, Nummernkreis-Präfix).
+// Zeitstempel sind Unix-Millisekunden.
+//
+// Der globale Zähler `meta.version` ist das Herzstück der Synchronisation: JEDE Änderung an einem
+// Kunden ODER einem Kontakt erhöht ihn um 1 und schreibt den neuen Wert in die geänderte Zeile.
+// `GET /api/internal/customers?since=<n>` liefert damit genau die Zeilen mit `version > n` —
+// inklusive gelöschter und zusammengeführter (Tombstones), sonst erführe eine App nie, dass ein
+// Kunde verschwunden ist.
+"use strict";
+const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+const Database = require("better-sqlite3");
+
+const { normalizeName } = require("./normalize");
+
+function dataDir() {
+  return process.env.CUSTOMERS_DATA_DIR || "/data";
+}
+
+function openDb(file) {
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  return db;
+}
+
+// name_norm steht als eigene Spalte in der Tabelle, weil SQLites lower() nur ASCII kennt:
+// lower('Ölmüller') bliebe 'Ölmüller' und der Abgleich ginge für jeden Umlautnamen daneben.
+// Geschrieben wird sie ausschließlich über normalizeName() aus lib/normalize.js.
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS schema_version (
+  version INTEGER PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id TEXT PRIMARY KEY,
+  number TEXT UNIQUE,
+  name TEXT NOT NULL,
+  name_norm TEXT NOT NULL,
+  short_name TEXT,
+  status TEXT NOT NULL DEFAULT 'aktiv',
+  industry TEXT,
+  website TEXT,
+  email TEXT,
+  phone TEXT,
+  street TEXT,
+  zip TEXT,
+  city TEXT,
+  country TEXT DEFAULT 'DE',
+  vat_id TEXT,
+  notes TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  custom_json TEXT NOT NULL DEFAULT '{}',
+  origin_app TEXT,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  merged_into TEXT,
+  version INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_customers_norm ON customers(name_norm);
+CREATE INDEX IF NOT EXISTS idx_customers_version ON customers(version);
+CREATE INDEX IF NOT EXISTS idx_customers_merged ON customers(merged_into);
+
+CREATE TABLE IF NOT EXISTS contacts (
+  id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  role TEXT,
+  email TEXT,
+  phone TEXT,
+  mobile TEXT,
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  version INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contacts_customer ON contacts(customer_id);
+CREATE INDEX IF NOT EXISTS idx_contacts_version ON contacts(version);
+
+CREATE TABLE IF NOT EXISTS changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  customer_id TEXT,
+  ts INTEGER NOT NULL,
+  actor TEXT,
+  app TEXT,
+  summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_changes_customer ON changes(customer_id, id);
+
+CREATE TABLE IF NOT EXISTS tags (
+  name TEXT PRIMARY KEY,
+  color TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+`;
+
+// Nummerierte, idempotente Schritte für spätere ALTER-Änderungen. Version 1 ist das Grundschema
+// oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
+const MIGRATIONS = [
+  { version: 1, up: () => {} },
+];
+
+function migrate(db) {
+  db.exec(SCHEMA);
+  const applied = new Set(db.prepare("SELECT version FROM schema_version").all().map((r) => r.version));
+  const insert = db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)");
+  for (const m of MIGRATIONS) {
+    if (applied.has(m.version)) continue;
+    db.transaction(() => {
+      m.up(db);
+      insert.run(m.version, Date.now());
+    })();
+  }
+}
+
+let dbInstance = null;
+function getDb() {
+  if (dbInstance) return dbInstance;
+  const dir = dataDir();
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const db = openDb(path.join(dir, "customers.sqlite"));
+  migrate(db);
+  dbInstance = db;
+  return db;
+}
+
+// --- meta ---------------------------------------------------------------------------------------
+function getMeta(db, key) {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key);
+  return row ? row.value : null;
+}
+function setMeta(db, key, value) {
+  db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+}
+
+function currentVersion(db) {
+  const v = Number(getMeta(db, "version"));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+// Liefert die nächste globale Versionsnummer und schreibt sie zurück. better-sqlite3 arbeitet
+// synchron in einem Prozess, deshalb genügt Lesen+Schreiben — aber IMMER innerhalb der
+// Transaktion des Aufrufers, sonst könnten Zeile und Zähler auseinanderlaufen.
+function nextVersion(db) {
+  const v = currentVersion(db) + 1;
+  setMeta(db, "version", v);
+  return v;
+}
+
+function newId() {
+  return crypto.randomUUID();
+}
+
+function logChange(db, customerId, { actor, app, summary, ts } = {}) {
+  db.prepare("INSERT INTO changes (customer_id, ts, actor, app, summary) VALUES (?, ?, ?, ?, ?)")
+    .run(customerId || null, ts || Date.now(), actor || null, app || null, String(summary || "").slice(0, 500));
+}
+
+// Kunde per normalisiertem Namen. Findet auch inaktive und gelöschte Kunden (die Adoption soll
+// einen im Papierkorb liegenden Kunden wiederfinden statt ihn ein zweites Mal anzulegen),
+// aber nie einen zusammengeführten — dessen Name gehört jetzt dem Ziel.
+function findByNormalizedName(db, name) {
+  const norm = normalizeName(name);
+  if (!norm) return null;
+  const rows = db.prepare("SELECT * FROM customers WHERE name_norm = ? AND merged_into IS NULL ORDER BY deleted_at IS NOT NULL ASC, created_at ASC").all(norm);
+  return rows[0] || null;
+}
+
+module.exports = {
+  getDb, openDb, migrate, dataDir,
+  getMeta, setMeta, currentVersion, nextVersion, newId, logChange, findByNormalizedName,
+};

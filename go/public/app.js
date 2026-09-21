@@ -13,7 +13,12 @@ function setActiveTab(nav) {
 function route() {
   window.go.clearTimers();
   const hash = window.location.hash.slice(1) || "/";
-  const parts = hash.split("/").filter(Boolean);
+  // Kunden-Cockpit-Deep-Link (docs/module/customers.md): "#/campaigns?customer=<centralId>" bzw.
+  // "#/links?customer=<centralId>" — vor dem Segment-Split abtrennen, sonst würde "campaigns?…"
+  // nie auf den Routen-Namen "campaigns" matchen.
+  const [hashPath, hashQuery] = hash.split("?");
+  const parts = hashPath.split("/").filter(Boolean);
+  const params = new URLSearchParams(hashQuery || "");
   const q = parts[0] || "";
   const carrierTypes = { links: "link", pixels: "pixel", images: "image", files: "file", sites: "site" };
   const detailTypes = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
@@ -32,7 +37,7 @@ function route() {
   }
   if (carrierTypes[q]) {
     setActiveTab(q);
-    return window.renderCarrierList(carrierTypes[q]);
+    return window.renderCarrierList(carrierTypes[q], params.get("customer") || null);
   }
   if (detailTypes[q] && parts[1]) {
     setActiveTab(q + "s");
@@ -52,7 +57,7 @@ function route() {
   }
   if (q === "campaigns") {
     setActiveTab("campaigns");
-    return window.renderCampaignList();
+    return window.renderCampaignList(params.get("customer") || null);
   }
   if (q === "campaign" && parts[1]) {
     setActiveTab("campaigns");

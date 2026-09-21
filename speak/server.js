@@ -15,12 +15,16 @@ const { PIPER_VOICES, isPiperVoice } = require("./voices");
 const elevenlabsMod = require("./elevenlabs-voices");
 const synth = require("./synth");
 const rateLimit = require("./lib/ratelimit");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
 // haben einen Default, damit die App auch ohne gesetzte Variablen startet.
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+// Für absolute Deep-Links aus dem zentralen Kundenstamm-Cockpit heraus (Kachel "Ansagen in der
+// Bibliothek" → zurück in diese App, gefiltert auf den Kunden).
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://speak.${DOMAIN}`;
 
 const app = express();
 
@@ -46,6 +50,95 @@ const app = express();
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
+// Persistent (named Docker volume) — die "Bibliothek" gespeicherter Telefonansagen, WAV-Dateien
+// plus die SQLite-Datenbank (Kunden-Ordner, Vorlagen, Metadaten/Versionen/Tags), beides im selben
+// Volume, damit sie bei Container-Neubau/-Neustart erhalten bleiben. Überschreibbar über
+// SPEAK_LIBRARY_DIR (dieselbe Variable, die seed-demo.js schon kennt) — so bekommen Tests eine
+// eigene, temporäre Bibliothek, ohne die echten Daten anzufassen. Muss hier stehen, vor der
+// Kundenstamm-Cockpit-Route direkt darunter, die selbst wiederum vor der allgemeinen
+// Internal-Auth-Sperre registriert wird.
+const LIBRARY_DIR = process.env.SPEAK_LIBRARY_DIR || "/data/library";
+if (!fs.existsSync(LIBRARY_DIR)) fs.mkdirSync(LIBRARY_DIR, { recursive: true });
+const DB_PATH = path.join(LIBRARY_DIR, "speak.db");
+const LEGACY_JSON_PATH = path.join(LIBRARY_DIR, "library.json");
+const db = createDb(DB_PATH);
+migrateJsonLibrary(db, LEGACY_JSON_PATH);
+
+// --- Zentraler Kundenstamm (customers) -------------------------------------------------------
+// Jede App behält ihre lokale Kundentabelle als Cache und synchronisiert sie ausschließlich über
+// den Kundenstamm-Dienst (docs/module/customers.md). Ohne CUSTOMERS_INTERNAL_SECRET bleibt der
+// Abgleich komplett aus, die Kundenrouten unten verhalten sich dann wie vor der Anbindung — die
+// bestehende Testsuite braucht also keinen erreichbaren Kundenstamm.
+//
+// Befund für die Abgabe: sqliteAdapter().insert() aus customers-sync.js geht von einer
+// INTEGER-PRIMARY-KEY-Tabelle aus (liest die neu eingefügte Zeile über `lastInsertRowid` zurück)
+// und schreibt nur die fünf Sync-Spalten. speaks customers-Tabelle hat aber `id TEXT PRIMARY KEY`
+// (kein Rowid-Alias) und das zusätzliche NOT-NULL-Feld `created_at`, das der Adapter nicht mit
+// einfügt — unverändert eingesetzt würde jeder insert() entweder an der NOT-NULL-Constraint
+// scheitern, oder (ohne das Feld) eine Zeile mit id = NULL anlegen, die anschließend niemand
+// wiederfindet (findByLocalId(lastInsertRowid) liefert dann undefined). Die kanonische Datei
+// bleibt unverändert (byte-identisch, siehe customers/test/client-copies.test.js); die ID wird
+// hier stattdessen selbst vergeben, genau wie createCustomer() in library.js es auch tut.
+const baseCustomerAdapter = sqliteAdapter(db, { table: "customers", refs: [["library", "customer_id"]] });
+const customerAdapter = {
+  ...baseCustomerAdapter,
+  insert(row) {
+    const id = crypto.randomUUID();
+    db.prepare(
+      "INSERT INTO customers (id, name, created_at, central_id, number, active, central_version) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).run(
+      id,
+      row.name,
+      new Date().toISOString(),
+      row.central_id || null,
+      row.number || null,
+      row.active == null ? 1 : row.active,
+      row.central_version || null
+    );
+    return baseCustomerAdapter.findByLocalId(id);
+  },
+};
+const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const sync = createCustomerSync({
+  app: "speak",
+  baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
+  secret: CUSTOMERS_INTERNAL_SECRET,
+  adapter: customerAdapter,
+});
+
+// Kunden-Cockpit: der Kundenstamm ruft diesen Endpunkt für die Kachel in der Kundenakte auf.
+// Auth NUR über CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET) — deshalb eine
+// eigene Middleware, registriert VOR der allgemeinen Internal-Auth-Sperre weiter unten. Käme sie
+// später, würde die dortige Prüfung (die ein anderes Geheimnis erwartet) jeden Cockpit-Aufruf
+// schon mit 403 abweisen, bevor er hier ankommt.
+const customersInternalRouter = express.Router();
+customersInternalRouter.use((req, res, next) => {
+  if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).end();
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
+  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+  next();
+});
+customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
+  const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
+  if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+  const active = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM library WHERE customer_id = ?
+         AND id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)`
+    )
+    .get(customer.id).n;
+  const total = db.prepare("SELECT COUNT(*) AS n FROM library WHERE customer_id = ?").get(customer.id).n;
+  const deepLink = `${PUBLIC_BASE_URL}/#/bibliothek?customer=${encodeURIComponent(customer.id)}`;
+  res.json({
+    items: [
+      { label: "Ansagen in der Bibliothek", value: active, url: deepLink },
+      { label: "Versionen insgesamt", value: total, url: deepLink },
+    ],
+  });
+});
+app.use("/api/internal", customersInternalRouter);
+
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
 // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
@@ -66,17 +159,6 @@ app.use(express.json());
 
 const TMP_DIR = "/tmp/speak-jobs";
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
-
-// Persistent (named Docker volume) — die "Bibliothek" gespeicherter Telefonansagen, WAV-Dateien
-// plus die SQLite-Datenbank (Kunden-Ordner, Vorlagen, Metadaten/Versionen/Tags), beides im selben
-// Volume, damit sie bei Container-Neubau/-Neustart erhalten bleiben.
-const LIBRARY_DIR = "/data/library";
-if (!fs.existsSync(LIBRARY_DIR)) fs.mkdirSync(LIBRARY_DIR, { recursive: true });
-const DB_PATH = path.join(LIBRARY_DIR, "speak.db");
-const LEGACY_JSON_PATH = path.join(LIBRARY_DIR, "library.json");
-const db = createDb(DB_PATH);
-migrateJsonLibrary(db, LEGACY_JSON_PATH);
-
 
 // Azure Neural TTS — the default engine. Purpose-built for telephony/IVR, very natural German
 // voices, generous free tier (500k characters/month on the F0 Speech resource tier as of this
@@ -222,13 +304,15 @@ app.get("/api/elevenlabs-quota", async (req, res) => {
 
 // Background sweep for any output file that, for whatever reason, didn't get cleaned up right
 // after its download (client disconnect mid-stream etc.) — same safety-net pattern as convert.
-setInterval(() => {
+// unref(): darf einen Testlauf, der server.js requirt, nicht am Beenden hindern.
+const tmpSweepTimer = setInterval(() => {
   const cutoff = Date.now() - 30 * 60 * 1000;
   for (const name of fs.readdirSync(TMP_DIR)) {
     const fp = path.join(TMP_DIR, name);
     if (fs.statSync(fp).mtimeMs < cutoff) fs.unlinkSync(fp);
   }
 }, 10 * 60 * 1000);
+if (typeof tmpSweepTimer.unref === "function") tmpSweepTimer.unref();
 
 function validateSpeakInput(body, preset) {
   const text = String(body.text || "").trim();
@@ -404,21 +488,65 @@ app.post("/api/holiday-sets", async (req, res) => {
 app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
 
 // --- Kunden-Ordner ---
-app.get("/api/customers", (req, res) => res.json({ items: libraryDb.listCustomers(db) }));
+// Anlegen/Umbenennen/Deaktivieren laufen immer zuerst über den Kundenstamm (sync.create/rename/
+// remove); ist CUSTOMERS_INTERNAL_SECRET nicht gesetzt, bleibt der Abgleich aus und die Routen
+// verhalten sich wie vor der Anbindung (lokale Anlage/Löschung, keine Netzabhängigkeit — so
+// braucht die bestehende Testsuite keinen erreichbaren Kundenstamm).
+app.get("/api/customers", async (req, res) => {
+  if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
+  res.json({ items: libraryDb.listCustomers(db) });
+});
 
-app.post("/api/customers", (req, res) => {
+app.post("/api/customers", async (req, res) => {
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    try {
+      const c = libraryDb.createCustomer(db, req.body.name);
+      return res.status(201).json({ item: c });
+    } catch (err) {
+      return res.status(err.code === "DUPLICATE" ? 409 : 400).json({ error: err.message });
+    }
+  }
   try {
-    const c = libraryDb.createCustomer(db, req.body.name);
-    res.status(201).json({ item: c });
+    const row = await sync.create({ name: req.body.name, actor: currentUser(req) });
+    res.status(201).json({ item: { id: row.id, name: row.name, centralId: row.central_id, number: row.number, active: !!row.active } });
   } catch (err) {
-    res.status(err.code === "DUPLICATE" ? 409 : 400).json({ error: err.message });
+    if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+    if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+    throw err;
   }
 });
 
-app.delete("/api/customers/:id", (req, res) => {
-  const ok = libraryDb.deleteCustomer(db, req.params.id);
-  if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
-  res.status(204).end();
+// Umbenennen gab es vor der Anbindung nicht als eigene Route (nur Anlegen/Löschen) — Namensänderung
+// ist jetzt immer eine Änderung des Kundenstamms, es gibt dafür keinen lokalen Fallback.
+app.put("/api/customers/:id", async (req, res) => {
+  if (!CUSTOMERS_INTERNAL_SECRET) return res.status(503).json({ error: "Kundenstamm nicht erreichbar" });
+  try {
+    const row = await sync.rename(req.params.id, req.body.name, currentUser(req));
+    res.json({ item: { id: row.id, name: row.name, centralId: row.central_id, number: row.number, active: !!row.active } });
+  } catch (err) {
+    if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+    if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+    if (err.message === "Kunde nicht gefunden") return res.status(404).json({ error: err.message });
+    throw err;
+  }
+});
+
+app.delete("/api/customers/:id", async (req, res) => {
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    const ok = libraryDb.deleteCustomer(db, req.params.id);
+    if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
+    return res.status(204).end();
+  }
+  try {
+    // Soft-Delete im Kundenstamm: die lokale Zeile wird nur inaktiv, nicht gelöscht — Ansagen
+    // bleiben dem Kunden zugeordnet (Papierkorb statt Löschen, siehe Design).
+    await sync.remove(req.params.id, currentUser(req));
+    res.status(204).end();
+  } catch (err) {
+    if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+    if (err.message === "Kunde nicht gefunden") return res.status(404).json({ error: err.message });
+    throw err;
+  }
 });
 
 app.get("/api/customers/:id/zip", (req, res) => {
@@ -621,5 +749,17 @@ process.on("unhandledRejection", (err) => {
   console.error("Unhandled rejection (outside any request, service kept running):", err);
 });
 
+// require.main === module: nur beim echten Start als Prozess läuft der Kundenstamm-Abgleich an
+// und lauscht der Server auf dem Port. Ein `require("./server")` aus einem Test bekommt `app` und
+// `sync` zurück und steuert beides selbst (eigener Port, eigener Zeitpunkt für sync.start()).
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`speak listening on ${PORT}`));
+if (require.main === module) {
+  if (CUSTOMERS_INTERNAL_SECRET) {
+    sync.start().catch((err) => console.error("customers-sync: Start fehlgeschlagen", err));
+  } else {
+    console.warn("customers-sync: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Abgleich mit dem Kundenstamm deaktiviert.");
+  }
+  app.listen(PORT, () => console.log(`speak listening on ${PORT}`));
+}
+
+module.exports = { app, db, sync, CustomersUnavailableError, CUSTOMERS_INTERNAL_SECRET };

@@ -22,6 +22,7 @@ const PDFDocument = require("pdfkit");
 const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
+const { createCustomersProxy } = require("./lib/customers-proxy");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -90,6 +91,20 @@ app.get("/api/me", (req, res) => {
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
   });
+});
+
+// --- Zentraler Kundenstamm (Variante B, docs/superpowers/specs/2026-09-21-kundenstamm-design.md) ---
+// Kein lokaler Cache, keine Kopie der customers-sync.js-Bibliothek: nur ein Server-Proxy für die
+// Kunden-Combobox der Watchlist. Ohne CUSTOMERS_INTERNAL_SECRET läuft lookup unverändert weiter
+// (Freitext im Kundenfeld), siehe lib/customers-proxy.js.
+const customersProxy = createCustomersProxy({
+  app: "lookup",
+  baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
+  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
+});
+
+app.get("/api/customers", async (req, res) => {
+  res.json(await customersProxy.list());
 });
 
 // Accepts a bare host, or forgives a pasted URL by stripping scheme/path — never touches a shell,
@@ -1320,6 +1335,10 @@ app.post("/api/watchlist", async (req, res) => {
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   const type = WATCHLIST_TYPES.includes(req.body.type) ? req.body.type : "ssl";
   const customer = String(req.body.customer || "").trim().slice(0, 100) || null;
+  // Additiv zum Freitext-Kundenfeld: gesetzt, wenn das Auswahlfeld einen Treffer aus dem
+  // Kundenstamm-Proxy (GET /api/customers) übernommen hat. Bleibt null bei Freitext oder wenn der
+  // Kundenstamm nicht erreichbar war — dann funktioniert die Watchlist wie zuvor.
+  const customerCentralId = String(req.body.customerCentralId || "").trim() || null;
   const list = readWatchlist();
   // Same host can appear once per type (SSL-Ablauf and Domain-Ablauf are independent things worth
   // watching separately), just not twice with the same type.
@@ -1339,6 +1358,7 @@ app.post("/api/watchlist", async (req, res) => {
     host,
     type,
     customer,
+    customerCentralId,
     addedBy: currentUser(req),
     addedAt: new Date().toISOString(),
     lastChecked: null,

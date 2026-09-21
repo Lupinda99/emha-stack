@@ -46,8 +46,12 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
   Zuständigkeit und Fälligkeit änderbar, Notizen, Abbrechen / Wieder aufnehmen, Drucken.
 - **Vorlagen**: Liste (Schritte, Pflichtschritte, geschätzte Dauer, Version, Anzahl Durchläufe),
   Editor mit Schritt-Tabelle, Versionshistorie, Duplizieren, Archivieren/Reaktivieren.
-- **Kunden**: anlegen, umbenennen, löschen (Durchläufe bleiben erhalten und verlieren nur die
-  Zuordnung), Sprung zur gefilterten Durchlaufliste.
+- **Kunden**: Stammdaten kommen aus dem zentralen Kundenstamm (`customers`); runbooks hält davon
+  nur einen Cache. Anlegen (nur Name — Adresse und Ansprechpartner gehören in den Kundenstamm),
+  umbenennen, löschen (Soft-Delete: der Kunde gilt im ganzen Stack als „inaktiv“, seine
+  Durchläufe bleiben zugeordnet und erhalten), Sprung zur gefilterten Durchlaufliste, Link „Im
+  Kundenstamm öffnen“. Inaktive Kunden sind in Auswahlfeldern ausgeblendet (eigener Filter „Auch
+  inaktive anzeigen“ blendet sie in der Liste wieder ein) und tragen das Wort „inaktiv“.
 
 ### Regeln
 
@@ -88,8 +92,24 @@ Container-Netz erreichbar.
 | `BRAND_NAME` | optional | Markenname, erscheint in der Fußzeile des gedruckten Nachweises. Vorgabe `DOMAIN`. |
 | `PUBLIC_BASE_URL` | optional | Absolute Basis-URL, Vorgabe `https://runbooks.<DOMAIN>`. |
 | `PORT` | optional | Nur für die lokale Prüfung neben anderen Apps; im Container immer 3000. |
+| `CUSTOMERS_URL` | optional | Basis-URL des zentralen Kundenstamms, Vorgabe `http://customers:3000`. |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm (`X-Internal-Auth` dort). Fehlt es, ist der Sync aus: Kunden anlegen/umbenennen/löschen antwortet `503`, die lokale Liste bleibt lesbar, Tests brauchen keinen Kundenstamm. |
 
 Kein E-Mail-Versand, keine weiteren Dienste.
+
+### Zentraler Kundenstamm
+
+Die Tabelle `customers` ist der Cache des Dienstes `customers` (`customers/client/customers-sync.js`,
+byteweise identische Kopie unter `lib/customers-sync.js`). Gelesen wird lokal (`ensureFresh()` holt
+bei Bedarf nach, spätestens alle 60 s im Hintergrund), geschrieben wird immer zuerst zentral. Beim
+Start ordnet die Adoption vorhandene Zeilen ohne `central_id` (z. B. aus `seed-demo.js`) dem
+Kundenstamm zu oder legt sie dort an. Fremdschlüssel: `runs.customer_id`.
+
+`GET /api/internal/customers/:centralId/summary` liefert dem Kunden-Cockpit im Kundenstamm die
+Zahlen „Offene“, „Überfällige“ und „Erledigte Durchläufe“ mit Deep-Link `#/runs?customerId=<id>`
+(`&overdue=true` bei den überfälligen). Eigene Middleware vor der normalen Internal-Auth-Sperre,
+geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET`; ohne dieses Secret, mit falschem Header
+oder bei unbekannter `central_id` antwortet die Route `404`.
 
 ## Datenhaltung und Backup
 
@@ -112,11 +132,17 @@ abgebrochen). Idempotent: erkennt Vorhandenes am Namen bzw. Titel. `--dry-run` z
 
 ## Tests
 
-`cd runbooks && npm install && node --test test/` — 39 Tests: Fortschritts-/Statuslogik
+`cd runbooks && npm install && node --test "test/*.test.js"` — 48 Tests: Fortschritts-/Statuslogik
 (`lib/progress.js`), Validierung (`lib/validate.js`, inkl. Fälligkeitsfenster 2000–2100),
-Migration, HTTP-API (403 ohne Geheimnis, Versionierung samt Normalisierung, Schrittlimits auch per
-PUT, Schrittkopie, Pflichtschritt-Regel, Statusübergänge und Schreibschutz, Filter, Dashboard,
-Report), Seed-Idempotenz auch bei Teilzustand. Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
+Migration (auch central_id/number/active/central_version sowie der Adapter-Insert mit `defaults`
+für das weiterhin NOT-NULL-ohne-DEFAULT gebliebene created_at),
+HTTP-API (403 ohne Geheimnis, Versionierung samt Normalisierung, Schrittlimits auch per PUT,
+Schrittkopie, Pflichtschritt-Regel, Statusübergänge und Schreibschutz, Filter, Dashboard, Report),
+Seed-Idempotenz auch bei Teilzustand, sowie das Zusammenspiel mit dem Kundenstamm
+(`test/customers-sync.test.js`, mit einem HTTP-Stub für `/api/internal/customers/*`): Adoption der
+Seed-Kunden, Anlegen mit central_id/number, 409-Dublette, Umbenennen, Soft-Delete, 503 bei nicht
+erreichbarem Dienst, Cockpit-Summary (404 ohne/mit falschem Secret, 404 bei unbekannter central_id,
+200 mit Zahlen). Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
 Node 20/22 ausführen (`node --test "test/*.test.js"`).
 
 ## Grenzen / nicht enthalten

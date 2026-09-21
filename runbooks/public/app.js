@@ -101,6 +101,11 @@ async function loadCustomers() {
   customersCache = (await api("/api/customers")).customers;
   return customersCache;
 }
+// Auswahlfelder (neuer Durchlauf, Filter) zeigen deaktivierte Kunden nicht an — an bestehenden
+// Durchläufen bleibt der Name über customerName trotzdem sichtbar.
+function activeCustomers() {
+  return customersCache.filter((c) => c.active !== false);
+}
 async function loadUsers() {
   usersCache = (await api("/api/users")).users;
   return usersCache;
@@ -170,11 +175,15 @@ function confirmDialog(message, { confirmLabel = "Löschen", danger = true } = {
 }
 
 // --- Routing: #/overview | #/runs | #/runs/:id | #/templates | #/templates/new|:id | #/customers
+// #/runs?customerId=<id>[&overdue=true] ist der Deep-Link, den das Kunden-Cockpit im zentralen
+// Kundenstamm anbietet (siehe /api/internal/customers/:centralId/summary in server.js).
 const TABS = ["overview", "runs", "templates", "customers"];
 function parseHash() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const raw = location.hash.replace(/^#\/?/, "");
+  const [pathPart, queryPart] = raw.split("?");
+  const parts = pathPart.split("/");
   const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
-  return { tab, id: parts[1] || "" };
+  return { tab, id: parts[1] || "", params: new URLSearchParams(queryPart || "") };
 }
 // Nur positive ganze Zahlen sind IDs; alles andere ("abc", "0", "1.5") führt zum Leerzustand.
 function parseId(raw) {
@@ -221,19 +230,42 @@ async function render() {
   syncTabAttrs(route.tab);
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
-    if (route.tab === "overview") await renderOverview();
-    else if (route.tab === "runs" && route.id) {
-      const id = parseId(route.id);
-      if (id) await renderRunDetail(id);
-      else view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
-    } else if (route.tab === "runs") await renderRuns();
-    else if (route.tab === "templates" && route.id === "new") await renderTemplateEditor(null);
-    else if (route.tab === "templates" && route.id) {
-      const id = parseId(route.id);
-      if (id) await renderTemplateEditor(id);
-      else view.innerHTML = notFoundHtml("Vorlage", "#/templates", "Zu den Vorlagen");
-    } else if (route.tab === "templates") await renderTemplates();
-    else if (route.tab === "customers") await renderCustomers();
+    switch (route.tab) {
+      case "runs": {
+        if (route.id) {
+          const id = parseId(route.id);
+          if (id) await renderRunDetail(id);
+          else view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+          break;
+        }
+        // Deep-Link aus dem Kunden-Cockpit: ersetzt den Filter vollständig, wie der "Durchläufe"-Link
+        // in der Kundenliste es auch tut.
+        const qCustomer = route.params.get("customerId");
+        if (qCustomer) runsFilter = { ...emptyRunsFilter(), overdue: route.params.get("overdue") === "true", customerId: qCustomer };
+        await renderRuns();
+        break;
+      }
+      case "templates": {
+        if (route.id === "new") {
+          await renderTemplateEditor(null);
+          break;
+        }
+        if (route.id) {
+          const id = parseId(route.id);
+          if (id) await renderTemplateEditor(id);
+          else view.innerHTML = notFoundHtml("Vorlage", "#/templates", "Zu den Vorlagen");
+          break;
+        }
+        await renderTemplates();
+        break;
+      }
+      case "customers":
+        await renderCustomers();
+        break;
+      case "overview":
+      default:
+        await renderOverview();
+    }
   } catch (err) {
     if (isStale(gen)) return;
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
@@ -319,7 +351,7 @@ async function renderOverview() {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       const f = a.dataset.filter;
-      runsFilter = { status: f === "overdue" ? "" : f, overdue: f === "overdue", customerId: "", assignee: "", templateId: "", q: "" };
+      runsFilter = { ...emptyRunsFilter(), status: f === "overdue" ? "" : f, overdue: f === "overdue" };
       navigate("#/runs");
     })
   );
@@ -328,7 +360,10 @@ async function renderOverview() {
 }
 
 // --- Durchläufe --------------------------------------------------------------------------------
-let runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+function emptyRunsFilter() {
+  return { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+}
+let runsFilter = emptyRunsFilter();
 
 async function renderRuns() {
   const gen = renderGen;
@@ -353,7 +388,7 @@ async function renderRuns() {
         { emptyLabel: "Alle Status" }
       )}</select>
       <label class="sr-only" for="f-customer">Kunde</label>
-      <select id="f-customer" style="max-width:200px;">${selectOptions(customersCache.map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
+      <select id="f-customer" style="max-width:200px;">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
       <label class="sr-only" for="f-assignee">Zuständig</label>
       <select id="f-assignee" style="max-width:200px;">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
       <label class="sr-only" for="f-template">Vorlage</label>
@@ -385,10 +420,11 @@ async function renderRuns() {
     runsFilter.overdue = !runsFilter.overdue;
     renderRuns();
   });
-  document.getElementById("f-reset")?.addEventListener("click", () => {
-    runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+  const resetFilter = () => {
+    runsFilter = emptyRunsFilter();
     renderRuns();
-  });
+  };
+  document.getElementById("f-reset")?.addEventListener("click", resetFilter);
   document.getElementById("add-run-btn").addEventListener("click", () => openNewRunDialog());
 
   const body = document.getElementById("runs-body");
@@ -396,10 +432,7 @@ async function renderRuns() {
     body.innerHTML = anyFilter
       ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Durchlauf passt zu den gewählten Filtern.</p><button class="btn btn-ghost" id="empty-reset">Filter zurücksetzen</button></div>`
       : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run">Ersten Durchlauf anlegen</button></div>`;
-    document.getElementById("empty-reset")?.addEventListener("click", () => {
-      runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
-      renderRuns();
-    });
+    document.getElementById("empty-reset")?.addEventListener("click", resetFilter);
     document.getElementById("empty-new-run")?.addEventListener("click", () => openNewRunDialog());
     return;
   }
@@ -419,7 +452,7 @@ async function openNewRunDialog(preset = {}) {
     <h2>Durchlauf anlegen</h2>
     <form id="run-form" novalidate>
       ${field(`<label for="rf-template">Vorlage *</label>`, `<select id="rf-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: `${t.name} (${t.stepCount} Schritte, v${t.version})` })), preset.templateId)}</select>`)}
-      ${field(`<label for="rf-customer">Kunde</label>`, `<select id="rf-customer">${selectOptions(customersCache.map((c) => ({ value: c.id, label: c.name })), preset.customerId, { emptyLabel: "— kein Kunde —" })}</select>`)}
+      ${field(`<label for="rf-customer">Kunde</label>`, `<select id="rf-customer">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), preset.customerId, { emptyLabel: "— kein Kunde —" })}</select>`)}
       ${field(`<label for="rf-subject">Betreff</label>`, `<input id="rf-subject" maxlength="200" placeholder="z. B. Name des Mitarbeiters, Monat der Wartung"><span class="hint">Wird an den Vorlagennamen angehängt und bildet den Titel.</span>`)}
       <div class="field-row">
         ${field(`<label for="rf-assignee">Zuständig</label>`, `<select id="rf-assignee">${assigneeOptions(preset.assignee ?? me.username)}</select>`)}
@@ -486,11 +519,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           </div>
           <div class="actions-right">
             <button class="btn btn-ghost" id="rd-print" title="Nachweis drucken">${ICON_PRINT} Drucken</button>
-            ${locked
-              ? `<button class="btn btn-primary" id="rd-resume">Wieder aufnehmen</button>`
-              : run.status === "erledigt"
-                ? ""
-                : `<button class="btn btn-danger" id="rd-cancel">Abbrechen</button>`}
+            ${runStatusButtonHtml(run.status)}
             ${me.isAdmin ? `<button class="btn btn-ghost" id="rd-delete" title="Durchlauf löschen">${ICON_TRASH} Löschen</button>` : ""}
           </div>
         </div>
@@ -527,14 +556,33 @@ async function renderRunDetail(id, { focusId } = {}) {
   if (focusId) document.getElementById(focusId)?.focus();
 }
 
+// Abgebrochen lässt sich wieder aufnehmen, Erledigtes weder abbrechen noch wieder aufnehmen.
+function runStatusButtonHtml(status) {
+  if (status === "abgebrochen") return `<button class="btn btn-primary" id="rd-resume">Wieder aufnehmen</button>`;
+  if (status === "erledigt") return "";
+  return `<button class="btn btn-danger" id="rd-cancel">Abbrechen</button>`;
+}
+
+function stepStateClass(s) {
+  if (s.done) return "is-done";
+  if (s.skipped) return "is-skipped";
+  return "";
+}
+
+function stepProofHtml(s) {
+  if (s.done) return `<div class="step-proof">✓ Erledigt von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}</div>`;
+  if (s.skipped) return `<div class="step-proof">→ Übersprungen von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}${s.skipReason ? ` — Grund: ${escapeHtml(s.skipReason)}` : ""}</div>`;
+  return "";
+}
+
+function stepToolButtonHtml(s, locked) {
+  if (locked) return "";
+  if (s.done || s.skipped) return `<button type="button" class="btn btn-ghost btn-sm step-reopen" data-step="${s.id}">Wieder öffnen</button>`;
+  return `<button type="button" class="btn btn-ghost btn-sm step-skip" data-step="${s.id}" data-required="${s.required ? 1 : 0}">Überspringen …</button>`;
+}
+
 function stepItemHtml(s, locked) {
-  const cls = s.done ? "is-done" : s.skipped ? "is-skipped" : "";
-  const proof = s.done
-    ? `<div class="step-proof">✓ Erledigt von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}</div>`
-    : s.skipped
-      ? `<div class="step-proof">→ Übersprungen von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}${s.skipReason ? ` — Grund: ${escapeHtml(s.skipReason)}` : ""}</div>`
-      : "";
-  return `<li class="step-item ${cls}" data-step="${s.id}">
+  return `<li class="step-item ${stepStateClass(s)}" data-step="${s.id}">
     <div class="step-check-wrap">
       <input type="checkbox" class="step-check" id="step-${s.id}" data-step="${s.id}" ${s.done ? "checked" : ""} ${locked ? "disabled" : ""} aria-label="Schritt ${s.position} erledigt: ${escapeHtml(s.title)}">
     </div>
@@ -550,20 +598,21 @@ function stepItemHtml(s, locked) {
         ${s.estimateMinutes ? `<span>ca. ${fmtMinutes(s.estimateMinutes)}</span>` : ""}
       </div>
       ${s.description ? `<details class="step-desc"><summary>Beschreibung</summary><p>${escapeHtml(s.description)}</p></details>` : ""}
-      ${proof}
+      ${stepProofHtml(s)}
       <div class="step-tools">
         <div class="step-note field">
           <label class="sr-only" for="note-${s.id}">Notiz zu Schritt ${s.position}</label>
           <textarea id="note-${s.id}" class="step-note-input" data-step="${s.id}" rows="1" maxlength="2000" placeholder="Notiz (z. B. Ticketnummer, Seriennummer)" ${locked ? "disabled" : ""}>${escapeHtml(s.note || "")}</textarea>
           <span class="step-note-status" id="note-status-${s.id}"></span>
         </div>
-        ${locked ? "" : s.done || s.skipped
-          ? `<button type="button" class="btn btn-ghost btn-sm step-reopen" data-step="${s.id}">Wieder öffnen</button>`
-          : `<button type="button" class="btn btn-ghost btn-sm step-skip" data-step="${s.id}" data-required="${s.required ? 1 : 0}">Überspringen …</button>`}
+        ${stepToolButtonHtml(s, locked)}
       </div>
     </div>
   </li>`;
 }
+
+// Schrittstatus im Nachweis (server: /api/runs/:id/report liefert erledigt|übersprungen|offen).
+const PRINT_STEP_STATUS = { erledigt: "✓ erledigt", übersprungen: "→ übersprungen", offen: "– offen" };
 
 function reportHtml(report) {
   const r = report.run;
@@ -584,7 +633,7 @@ function reportHtml(report) {
       <thead><tr><th>Nr.</th><th>Schritt</th><th>Status</th><th>Wer</th><th>Wann</th><th>Notiz</th></tr></thead>
       <tbody>${report.steps
         .map(
-          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${s.status === "erledigt" ? "✓ erledigt" : s.status === "übersprungen" ? "→ übersprungen" : "– offen"}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td></tr>`
+          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td></tr>`
         )
         .join("")}</tbody>
     </table>
@@ -785,6 +834,14 @@ function emptyStep() {
   return { title: "", description: "", role: "", required: true, estimate_minutes: "" };
 }
 
+// Serverfehler auf das Feld zurückführen, das ihn ausgelöst hat ("Schritt 3: …" bzw. "Name …").
+function fieldForError(message) {
+  const step = /Schritt (\d+):/.exec(message);
+  if (step) return document.querySelector(`#steps-body tr[data-index="${Number(step[1]) - 1}"] input[data-field="title"]`);
+  if (/^Name/.test(message)) return document.getElementById("tf-name");
+  return null;
+}
+
 // id: null = neue Vorlage; sonst eine ID aus dem Hash (kann unbekannt sein).
 async function renderTemplateEditor(id) {
   const gen = renderGen;
@@ -866,8 +923,7 @@ async function renderTemplateEditor(id) {
     } catch (err) {
       errEl.textContent = err.message;
       view.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute("aria-invalid"));
-      const m = /Schritt (\d+):/.exec(err.message);
-      const bad = m ? document.querySelector(`#steps-body tr[data-index="${Number(m[1]) - 1}"] input[data-field="title"]`) : /^Name/.test(err.message) ? document.getElementById("tf-name") : null;
+      const bad = fieldForError(err.message);
       if (bad) {
         bad.setAttribute("aria-invalid", "true");
         bad.focus();
@@ -997,20 +1053,32 @@ async function openVersionsDialog(tpl) {
 }
 
 // --- Kunden ------------------------------------------------------------------------------------
+// Stammdaten kommen ab jetzt aus dem zentralen Kundenstamm (customers.<domain>); diese Tabelle ist
+// nur noch der Cache. Anlegen/Umbenennen/Löschen laufen über sync.* im Server, Löschen ist dort ein
+// Soft-Delete (Kunde wird "inaktiv", nicht entfernt) — bestehende Datensätze zeigen ihn weiter an.
+let showInactiveCustomers = false;
+
 async function renderCustomers() {
   const gen = renderGen;
   await loadCustomers();
   if (isStale(gen)) return;
+  const active = customersCache.filter((c) => c.active);
+  const visible = showInactiveCustomers ? customersCache : active;
   view.innerHTML = `
     <section class="card">
-      <form id="customer-add-form" class="toolbar" novalidate style="margin-bottom:var(--space-4);">
+      <form id="customer-add-form" class="toolbar" novalidate style="margin-bottom:var(--space-2);">
         <label class="sr-only" for="customer-name">Neuer Kunde</label>
         <input id="customer-name" required maxlength="120" placeholder="Neuer Kunde, z. B. Kunde Beispiel GmbH" style="max-width:360px;">
         <button type="submit" class="btn btn-primary">Anlegen</button>
         <span class="spacer"></span>
-        <span class="muted">${customersCache.length} ${customersCache.length === 1 ? "Kunde" : "Kunden"}</span>
+        <span class="muted">${active.length} ${active.length === 1 ? "Kunde" : "Kunden"}</span>
       </form>
+      <p class="hint" style="margin-top:0;margin-bottom:var(--space-4);">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <p id="customer-error" class="field-error" aria-live="polite"></p>
+      <label class="toolbar" style="margin-bottom:var(--space-3);gap:var(--space-2);">
+        <input type="checkbox" id="customer-show-inactive" ${showInactiveCustomers ? "checked" : ""}>
+        Auch inaktive anzeigen
+      </label>
       <div id="customers-body"></div>
     </section>
   `;
@@ -1025,23 +1093,32 @@ async function renderCustomers() {
       errEl.textContent = err.message;
     }
   });
+  document.getElementById("customer-show-inactive").addEventListener("change", (ev) => {
+    showInactiveCustomers = ev.target.checked;
+    renderCustomers();
+  });
   const body = document.getElementById("customers-body");
-  if (customersCache.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Kunden ordnen Durchläufe zu — etwa „Onboarding bei Musterbau GmbH“. Der Name genügt; alles Weitere gehört in die Kundendokumentation.</p></div>`;
+  if (visible.length === 0) {
+    body.innerHTML = customersCache.length === 0
+      ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Kunden ordnen Durchläufe zu — etwa „Onboarding bei Musterbau GmbH“. Der Name genügt; alles Weitere pflegst du im Kundenstamm.</p></div>`
+      : `<div class="empty-state"><h2>Keine aktiven Kunden</h2><p>Alle vorhandenen Kunden sind inaktiv.</p></div>`;
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Name</th><th class="num">Durchläufe</th><th>Angelegt</th><th></th></tr></thead>
-    <tbody>${customersCache
+    <thead><tr><th>Nummer</th><th>Name</th><th>Status</th><th class="num">Durchläufe</th><th>Angelegt</th><th></th></tr></thead>
+    <tbody>${visible
       .map(
         (c) => `<tr>
+      <td>${escapeHtml(c.number || "—")}</td>
       <td>${escapeHtml(c.name)}</td>
+      <td>${c.active ? "" : `<span class="badge">✕ inaktiv</span>`}</td>
       <td class="num">${c.runCount}</td>
       <td>${fmtDay(c.createdAt)}</td>
       <td class="actions">
         <button type="button" class="btn btn-ghost btn-sm cust-runs" data-id="${c.id}">Durchläufe</button>
         <button type="button" class="btn btn-ghost btn-sm cust-rename" data-id="${c.id}">Umbenennen</button>
-        <button type="button" class="btn btn-danger btn-sm cust-delete" data-id="${c.id}">Löschen</button>
+        ${c.active ? `<button type="button" class="btn btn-danger btn-sm cust-delete" data-id="${c.id}">Löschen</button>` : ""}
+        ${c.centralId ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(window.stack.url("customers") + "#/kunden/" + c.centralId)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
       </td>
     </tr>`
       )
@@ -1049,7 +1126,7 @@ async function renderCustomers() {
   </table></div>`;
   body.querySelectorAll(".cust-runs").forEach((b) =>
     b.addEventListener("click", () => {
-      runsFilter = { status: "", overdue: false, customerId: b.dataset.id, assignee: "", templateId: "", q: "" };
+      runsFilter = { ...emptyRunsFilter(), customerId: b.dataset.id };
       navigate("#/runs");
     })
   );
@@ -1057,7 +1134,9 @@ async function renderCustomers() {
   body.querySelectorAll(".cust-delete").forEach((b) =>
     b.addEventListener("click", async () => {
       const c = customersCache.find((x) => String(x.id) === b.dataset.id);
-      const msg = c.runCount ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe verlieren die Kundenzuordnung, bleiben aber erhalten.` : `Kunde „${c.name}“ löschen?`;
+      const msg = c.runCount
+        ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe bleiben erhalten, der Kunde gilt danach im ganzen Stack als inaktiv.`
+        : `Kunde „${c.name}“ löschen? Er gilt danach im ganzen Stack als inaktiv.`;
       if (!(await confirmDialog(msg))) return;
       try {
         await api(`/api/customers/${c.id}`, { method: "DELETE" });

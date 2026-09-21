@@ -163,6 +163,87 @@ CREATE TABLE IF NOT EXISTS heartbeat_state (
 );
 `;
 
+// Nummerierte, idempotente Schritte für spätere ALTER TABLE. Schritt 1 ist das Grundschema oben;
+// jeder weitere Schritt hängt hier an und wird nur ausgeführt, wenn seine Nummer noch fehlt (siehe
+// migrate() unten — gleiches Muster wie emergency/lib/db.js).
+const MIGRATIONS = [
+  { version: 1, up: (db) => db.exec(SCHEMA) },
+  {
+    // Zentraler Kundenstamm (docs/superpowers/specs/2026-09-21-kundenstamm-design.md): die lokale
+    // customers-Tabelle wird zum Cache der Client-Bibliothek lib/customers-sync.js. SQLite kennt
+    // kein `ALTER TABLE … ADD COLUMN … UNIQUE`, deshalb central_id als einfache Spalte plus
+    // eigenem Unique-Index (der erlaubt beliebig viele NULLs, genau wie eine UNIQUE-Spalten­-
+    // definition es täte).
+    version: 2,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN central_id TEXT;
+        ALTER TABLE customers ADD COLUMN number TEXT;
+        ALTER TABLE customers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN central_version INTEGER;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
+      `);
+    },
+  },
+];
+
+// Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne
+// DEFAULT, und lib/customers-sync.js' sqliteAdapter.insert() (kanonisch in customers/client/,
+// byteidentische Kopie hier in lib/) schreibt beim zentralen Anlegen/Übernehmen nur
+// name/central_id/number/active/central_version — nie created_at. Jede so eingefügte Zeile brach
+// bisher mit einem NOT-NULL-Fehler ab (Befund an die Bibliothek, siehe Abgabe; hier nicht
+// geändert). SQLite kennt kein „ALTER TABLE … ALTER COLUMN", ein DEFAULT lässt sich nur per
+// Tabellen-Rebuild nachrüsten — und das MUSS außerhalb jeder Transaktion laufen: probiert auf einer
+// Wegwerf-Kopie zeigte sich, dass `PRAGMA foreign_keys`/`legacy_alter_table` innerhalb einer
+// laufenden Transaktion (wie migrate()'s eigene unten) stillschweigend NICHTS bewirken — dann
+// schreibt `ALTER TABLE … RENAME` die REFERENCES-Klauseln aller Fremdschlüssel-Tabellen
+// (monitors, maintenance_windows, manual_incidents, public_pages) automatisch auf den alten
+// Tabellennamen um, und das folgende DROP TABLE setzt jede betroffene Zeile per ON DELETE SET
+// NULL/CASCADE-Wirkung still auf NULL. Mit den Pragmas außerhalb der Transaktion bleiben Daten und
+// Fremdschlüssel unangetastet (mehrfach gegen alle vier referenzierenden Tabellen geprüft).
+function migrateCustomersCreatedAtDefault(db) {
+  db.pragma("foreign_keys = OFF");
+  db.pragma("legacy_alter_table = ON");
+  try {
+    db.exec(`
+      ALTER TABLE customers RENAME TO customers_pre_default;
+      CREATE TABLE customers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER) * 1000),
+        central_id TEXT,
+        number TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        central_version INTEGER
+      );
+      INSERT INTO customers (id, name, created_at, central_id, number, active, central_version)
+        SELECT id, name, created_at, central_id, number, active, central_version FROM customers_pre_default;
+      DROP TABLE customers_pre_default;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
+    `);
+  } finally {
+    db.pragma("legacy_alter_table = OFF");
+    db.pragma("foreign_keys = ON");
+  }
+}
+
+function migrate(db) {
+  db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)");
+  const applied = new Set(db.prepare("SELECT version FROM schema_version").all().map((r) => r.version));
+  const tx = db.transaction(() => {
+    for (const m of MIGRATIONS) {
+      if (applied.has(m.version)) continue;
+      m.up(db);
+      db.prepare("INSERT INTO schema_version (version) VALUES (?)").run(m.version);
+    }
+  });
+  tx();
+  if (!applied.has(3)) {
+    migrateCustomersCreatedAtDefault(db);
+    db.prepare("INSERT INTO schema_version (version) VALUES (3)").run();
+  }
+}
+
 const LEGACY_LABELS = {
   dashboard: "dashboard", authbrand: "auth (Login-UI)", shared: "shared (Design-Tokens)",
   know: "know", doku: "doku", convert: "convert", lookup: "lookup", speak: "speak",
@@ -249,7 +330,7 @@ function getDb() {
   const file = path.join(DATA_DIR, "status.db");
   const db = openDb(file);
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
-  db.exec(SCHEMA);
+  migrate(db);
   dedupeLockedMonitors(db);
   ensureLockedMonitorsUniqueIndex(db);
   ensureInternalMonitorsSeeded(db);
@@ -260,4 +341,4 @@ function getDb() {
   return db;
 }
 
-module.exports = { getDb, DATA_DIR };
+module.exports = { getDb, DATA_DIR, migrate };

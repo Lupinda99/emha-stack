@@ -1,0 +1,153 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { setup, caller, listen, AUTH } = require("./helper");
+
+setup("customers-internal-");
+const { createApp } = require("../server");
+
+let server;
+let base = "";
+const call = caller(() => base);
+const APP = { ...AUTH, "X-Origin-App": "tickets", "X-Actor": "a.schmidt" };
+
+before(async () => {
+  server = await listen(createApp());
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+test("403 ohne Internal-Auth, /healthz ohne Anmeldung", async () => {
+  assert.equal((await call("GET", "/api/internal/customers", { headers: {} })).status, 403);
+  assert.equal((await call("GET", "/api/internal/customers", { headers: { "X-Internal-Auth": "falsch" } })).status, 403);
+  const h = await fetch(base + "/healthz");
+  assert.equal(h.status, 200);
+  assert.equal(await h.text(), "ok");
+});
+
+let musterbau;
+let kanzlei;
+
+test("POST /api/internal/customers legt an und vergibt K-1001", async () => {
+  const bad = await call("POST", "/api/internal/customers", { body: {}, headers: APP });
+  assert.equal(bad.status, 400);
+  const r = await call("POST", "/api/internal/customers", { body: { name: "Musterbau GmbH", city: "Ulm" }, headers: APP });
+  assert.equal(r.status, 201);
+  musterbau = r.data.customer;
+  assert.equal(musterbau.number, "K-1001");
+  assert.equal(musterbau.originApp, "tickets");
+  assert.equal(musterbau.status, "aktiv");
+  assert.ok(musterbau.version > 0);
+});
+
+test("409 bei Namensdublette nennt den vorhandenen Kunden", async () => {
+  const r = await call("POST", "/api/internal/customers", { body: { name: "  musterbau   GMBH " }, headers: APP });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.existing.id, musterbau.id);
+  assert.equal(r.data.existing.name, "Musterbau GmbH");
+});
+
+test("match ist idempotent und unempfindlich gegen Schreibweise", async () => {
+  const first = await call("POST", "/api/internal/customers/match", { body: { name: "Kanzlei Muster & Partner", origin_app: "runbooks" }, headers: APP });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.created, true);
+  kanzlei = first.data.customer;
+  assert.equal(kanzlei.originApp, "runbooks");
+
+  const second = await call("POST", "/api/internal/customers/match", { body: { name: "  KANZLEI   Muster & Partner  ", origin_app: "emergency" }, headers: APP });
+  assert.equal(second.data.created, false);
+  assert.equal(second.data.customer.id, kanzlei.id);
+
+  const third = await call("POST", "/api/internal/customers/match", { body: { name: "Musterbau GmbH", origin_app: "doku" }, headers: APP });
+  assert.equal(third.data.created, false);
+  assert.equal(third.data.customer.id, musterbau.id);
+  assert.equal((await call("POST", "/api/internal/customers/match", { body: { name: "  " }, headers: APP })).status, 400);
+});
+
+test("since-Pull liefert nur Neues und die Versionen steigen monoton", async () => {
+  const all = await call("GET", "/api/internal/customers?since=0", { headers: APP });
+  assert.equal(all.status, 200);
+  assert.equal(all.data.customers.length, 2);
+  const versions = all.data.customers.map((c) => c.version);
+  assert.deepEqual(versions, [...versions].sort((a, b) => a - b));
+  assert.equal(all.data.version, Math.max(...versions));
+
+  const since = all.data.version;
+  const empty = await call("GET", `/api/internal/customers?since=${since}`, { headers: APP });
+  assert.equal(empty.data.customers.length, 0);
+  assert.equal(empty.data.contacts.length, 0);
+
+  await call("PUT", `/api/internal/customers/${musterbau.id}`, { body: { city: "Ulm", industry: "Handwerk" }, headers: APP });
+  const delta = await call("GET", `/api/internal/customers?since=${since}`, { headers: APP });
+  assert.equal(delta.data.customers.length, 1);
+  assert.equal(delta.data.customers[0].id, musterbau.id);
+  assert.equal(delta.data.customers[0].industry, "Handwerk");
+  assert.ok(delta.data.customers[0].version > since);
+});
+
+test("PUT lehnt eine Umbenennung auf einen vorhandenen Namen ab", async () => {
+  const r = await call("PUT", `/api/internal/customers/${musterbau.id}`, { body: { name: "Kanzlei Muster & Partner" }, headers: APP });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.existing.id, kanzlei.id);
+});
+
+let contactId;
+
+test("Kontakte: anlegen, ändern, lesen, entfernen", async () => {
+  const bad = await call("POST", `/api/internal/customers/${musterbau.id}/contacts`, { body: {}, headers: APP });
+  assert.equal(bad.status, 400);
+  const r = await call("POST", `/api/internal/customers/${musterbau.id}/contacts`, { body: { name: "Petra Musterfrau", email: "it@musterbau.example", isPrimary: true }, headers: APP });
+  assert.equal(r.status, 201);
+  contactId = r.data.contact.id;
+  assert.equal(r.data.contact.isPrimary, true);
+
+  const upd = await call("PUT", `/api/internal/contacts/${contactId}`, { body: { role: "Verwaltung" }, headers: APP });
+  assert.equal(upd.data.contact.role, "Verwaltung");
+
+  const list = await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: APP });
+  assert.equal(list.data.contacts.length, 1);
+  assert.equal((await call("GET", "/api/internal/customers/gibtsnicht/contacts", { headers: APP })).status, 404);
+});
+
+test("lookup findet über Kontakt- und Kundenadresse, unabhängig von Groß/Klein", async () => {
+  const viaContact = await call("GET", "/api/internal/lookup?email=IT@Musterbau.Example", { headers: APP });
+  assert.equal(viaContact.status, 200);
+  assert.equal(viaContact.data.customer.id, musterbau.id);
+  assert.equal(viaContact.data.contact.id, contactId);
+
+  await call("PUT", `/api/internal/customers/${kanzlei.id}`, { body: { email: "kanzlei@muster-partner.example" }, headers: APP });
+  const viaCustomer = await call("GET", "/api/internal/lookup?email=KANZLEI@MUSTER-PARTNER.EXAMPLE", { headers: APP });
+  assert.equal(viaCustomer.data.customer.id, kanzlei.id);
+  assert.equal(viaCustomer.data.contact, null);
+
+  assert.equal((await call("GET", "/api/internal/lookup?email=niemand@example.org", { headers: APP })).status, 404);
+  assert.equal((await call("GET", "/api/internal/lookup", { headers: APP })).status, 400);
+});
+
+test("Kontakt entfernen ist ein Tombstone im Pull", async () => {
+  const before = (await call("GET", "/api/internal/customers?since=0", { headers: APP })).data.version;
+  const del = await call("DELETE", `/api/internal/contacts/${contactId}`, { headers: APP, raw: true });
+  assert.equal(del.status, 204);
+  const delta = await call("GET", `/api/internal/customers?since=${before}`, { headers: APP });
+  const tomb = delta.data.contacts.find((c) => c.id === contactId);
+  assert.ok(tomb, "gelöschter Kontakt muss im Pull auftauchen");
+  assert.ok(tomb.deletedAt > 0);
+  assert.equal((await call("GET", `/api/internal/customers/${musterbau.id}/contacts`, { headers: APP })).data.contacts.length, 0);
+});
+
+test("DELETE ist ein Soft-Delete und erscheint als Tombstone", async () => {
+  const before = (await call("GET", "/api/internal/customers?since=0", { headers: APP })).data.version;
+  const del = await call("DELETE", `/api/internal/customers/${kanzlei.id}`, { headers: APP, raw: true });
+  assert.equal(del.status, 204);
+  const delta = await call("GET", `/api/internal/customers?since=${before}`, { headers: APP });
+  const tomb = delta.data.customers.find((c) => c.id === kanzlei.id);
+  assert.ok(tomb.deletedAt > 0);
+  assert.equal(tomb.mergedInto, null);
+  // Die Zeile bleibt lesbar — Daten gehen nie verloren.
+  assert.equal((await call("GET", `/api/internal/customers/${kanzlei.id}`, { headers: APP })).status, 200);
+});
+
+test("Unbekannte Kennung ergibt 404, unbekannter API-Pfad ebenfalls", async () => {
+  assert.equal((await call("GET", "/api/internal/customers/gibtsnicht", { headers: APP })).status, 404);
+  assert.equal((await call("PUT", "/api/internal/contacts/gibtsnicht", { body: { name: "X" }, headers: APP })).status, 404);
+  assert.equal((await call("GET", "/api/internal/quatsch", { headers: APP })).status, 404);
+});

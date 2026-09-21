@@ -81,7 +81,7 @@ const ICON_PHONE = icon('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1
 const ICON_BOOK = icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>', 40);
 
 // --- Konstanten vom Server ---------------------------------------------------------------------
-let kinds = { systemKinds: ["Server", "Dienst", "Netz", "Cloud", "Telefonie", "Sonstiges"], criticalities: ["hoch", "mittel", "niedrig"], scenarioKinds: [], scenarioKindLabels: {}, standardScenarioKinds: [], brandName: "" };
+let kinds = { systemKinds: ["Server", "Dienst", "Netz", "Cloud", "Telefonie", "Sonstiges"], criticalities: ["hoch", "mittel", "niedrig"], scenarioKinds: [], scenarioKindLabels: {}, standardScenarioKinds: [], brandName: "", customersSyncEnabled: false };
 async function loadKinds() {
   if (kinds.scenarioKinds.length > 0) return kinds;
   try {
@@ -228,27 +228,39 @@ async function route() {
 window.addEventListener("hashchange", route);
 
 // --- Kundenliste -------------------------------------------------------------------------------
+// Inaktive Kunden (im Kundenstamm deaktiviert) sind standardmäßig ausgeblendet — die Daten
+// bleiben, nur die Liste zeigt sie nicht ungefragt. Ein Filter blendet sie bei Bedarf wieder ein.
+let showInactive = false;
+
 async function renderList() {
   const { customers } = await api("/api/customers");
+  const hasInactive = customers.some((c) => !c.active);
+  const visible = showInactive ? customers : customers.filter((c) => c.active);
   view.innerHTML = `
     <div class="view-header">
       <h1>IT-Notfallhandbuch</h1>
       <div class="cluster">
+        ${hasInactive ? `<label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
         <button type="button" class="btn btn-primary" id="customer-new">Kunde anlegen</button>
       </div>
     </div>
     ${
-      customers.length === 0
+      visible.length === 0
         ? `<div class="empty-state" style="margin-top:var(--space-5)">
              <span class="icon">${ICON_BOOK}</span>
-             <h2>Noch kein Kunde</h2>
+             <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
-             <button type="button" class="btn btn-primary" id="customer-new-empty">Ersten Kunden anlegen</button>
+             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty">Ersten Kunden anlegen</button>` : ""}
            </div>`
-        : `<ul class="customer-grid" style="margin-top:var(--space-5)">${customers.map(customerCardHtml).join("")}</ul>`
+        : `<ul class="customer-grid" style="margin-top:var(--space-5)">${visible.map(customerCardHtml).join("")}</ul>`
     }
   `;
   view.querySelectorAll("#customer-new, #customer-new-empty").forEach((btn) => btn.addEventListener("click", () => openCustomerDialog(null)));
+  view.querySelector("#show-inactive")?.addEventListener("change", (e) => { showInactive = e.target.checked; renderList(); });
+}
+
+function customerNumberHtml(number) {
+  return number ? `<span class="badge badge-info mono">${escapeHtml(number)}</span> ` : "";
 }
 
 function customerCardHtml(c) {
@@ -256,8 +268,9 @@ function customerCardHtml(c) {
   const word = c.completeness.complete ? "vollständig" : "lückenhaft";
   return `<li>
     <a class="customer-card" href="#/kunden/${c.id}">
-      <h2>${escapeHtml(c.name)}</h2>
+      <h2>${customerNumberHtml(c.number)}${escapeHtml(c.name)}</h2>
       <span class="address">${escapeHtml(c.address || "Keine Adresse hinterlegt")}</span>
+      ${!c.active ? `<span class="status-warn">! inaktiv</span>` : ""}
       <span class="completeness-bar ${c.completeness.complete ? "is-complete" : ""}" aria-hidden="true"><span style="width:${pct}%"></span></span>
       <span><strong class="num">${pct} %</strong> <span class="${c.completeness.complete ? "status-ok" : "status-warn"}">${c.completeness.complete ? "✓" : "!"} ${word}</span></span>
       <span class="meta-row">
@@ -271,18 +284,24 @@ function customerCardHtml(c) {
   </li>`;
 }
 
+// Beim Anlegen (Kundenstamm angebunden) nur Name + App-eigene Felder (Notizen); die Adresse kommt
+// aus dem Kundenstamm. Das Adressfeld hier bleibt für die Notfallkarte trotzdem verfügbar — die
+// Bibliothek synchronisiert es nicht zentral —, nur eben erst beim Bearbeiten (Befund: siehe Abgabe).
 function openCustomerDialog(customer) {
+  const isEdit = !!customer;
+  const showAddress = isEdit || !kinds.customersSyncEnabled;
   formDialog({
-    title: customer ? "Kunde bearbeiten" : "Kunde anlegen",
+    title: isEdit ? "Kunde bearbeiten" : "Kunde anlegen",
     bodyHtml: `
       ${field(`<label for="cf-name">${required("Name")}</label>`, `<input id="cf-name" required maxlength="120" value="${escapeHtml(customer?.name || "")}">`)}
-      ${field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`)}
+      ${!showAddress ? `<p class="hint" style="margin:0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>` : field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`, "Erscheint auf der Notfallkarte.")}
       ${field(`<label for="cf-notes">Notizen</label>`, `<textarea id="cf-notes" rows="3" maxlength="2000">${escapeHtml(customer?.notes || "")}</textarea>`, "Interne Hinweise, erscheinen nicht im Druck.")}
     `,
-    submitLabel: customer ? "Speichern" : "Anlegen",
+    submitLabel: isEdit ? "Speichern" : "Anlegen",
     onSubmit: async (o) => {
-      const body = { name: val(o, "cf-name"), address: val(o, "cf-address"), notes: val(o, "cf-notes") };
-      if (customer) {
+      const body = { name: val(o, "cf-name"), notes: val(o, "cf-notes") };
+      if (showAddress) body.address = val(o, "cf-address");
+      if (isEdit) {
         await api(`/api/customers/${customer.id}`, { method: "PUT", body });
         await route();
       } else {
@@ -314,18 +333,21 @@ async function renderCustomer(id) {
   const [customer, me] = await Promise.all([api(`/api/customers/${id}`), loadMe()]);
   const revisions = activeTab === "handbuch" ? (await api(`/api/customers/${id}/revisions`)).revisions : [];
   const comp = customer.completeness;
+  const centralLink = customer.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(customer.centralId)}` : null;
+  const deleteLabel = kinds.customersSyncEnabled ? "Deaktivieren" : "Löschen";
   view.innerHTML = `
     <div class="view-header">
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
-        <h1>${escapeHtml(customer.name)}</h1>
-        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></p>
+        <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
+        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span>${!customer.active ? ` · <span class="status-warn">! inaktiv</span>` : ""}</p>
       </div>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
         <a class="btn btn-ghost" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
+        ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
         <button type="button" class="btn btn-ghost" id="customer-edit">Kunde bearbeiten</button>
-        ${me.isAdmin ? `<button type="button" class="btn btn-danger" id="customer-delete">Löschen</button>` : ""}
+        ${me.isAdmin ? `<button type="button" class="btn btn-danger" id="customer-delete">${deleteLabel}</button>` : ""}
       </div>
     </div>
     <div class="tabs" role="tablist" aria-label="Bereich">
@@ -335,7 +357,10 @@ async function renderCustomer(id) {
   `;
   view.querySelector("#customer-edit").addEventListener("click", () => openCustomerDialog(customer));
   view.querySelector("#customer-delete")?.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Kunde „${customer.name}“ mit allen Kontakten, Systemen, Szenarien und dem Änderungsprotokoll löschen?`))) return;
+    const message = kinds.customersSyncEnabled
+      ? `Kunde „${customer.name}“ deaktivieren? Die Notfalldaten bleiben erhalten, der Kunde erscheint als inaktiv.`
+      : `Kunde „${customer.name}“ mit allen Kontakten, Systemen, Szenarien und dem Änderungsprotokoll löschen?`;
+    if (!(await confirmDialog(message, { confirmLabel: deleteLabel }))) return;
     await api(`/api/customers/${id}`, { method: "DELETE" });
     location.hash = "#/";
   });
