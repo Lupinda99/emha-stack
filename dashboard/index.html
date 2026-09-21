@@ -106,10 +106,10 @@
             <div class="account-email" id="account-email"></div>
           </div>
           <hr>
-          <a class="account-item" href="https://profile.{{env "DOMAIN"}}">Profil bearbeiten</a>
-          <a class="account-item" href="https://auth.{{env "DOMAIN"}}/if/flow/default-password-change/">Passwort ändern</a>
-          <a class="account-item hidden" id="admin-link" href="https://auth.{{env "DOMAIN"}}/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
-          <a class="account-item" href="https://auth.{{env "DOMAIN"}}/logout">Abmelden</a>
+          <a class="account-item" href="https://profile.{{env "DOMAIN" | html}}">Profil bearbeiten</a>
+          <a class="account-item" href="https://auth.{{env "DOMAIN" | html}}/if/flow/default-password-change/">Passwort ändern</a>
+          <a class="account-item hidden" id="admin-link" href="https://auth.{{env "DOMAIN" | html}}/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
+          <a class="account-item" href="https://auth.{{env "DOMAIN" | html}}/logout">Abmelden</a>
         </div>
       </div>
     </nav>
@@ -133,86 +133,107 @@
     </section>
 
     <div class="module-grid">
-      <a class="module" href="https://know.{{env "DOMAIN"}}">
+      <a class="module" href="https://know.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
         <span class="port">01</span>
         <span class="name">know</span>
         <span class="desc">Probleme &amp; Lösungen erfassen, KI-strukturiert durchsuchbar</span>
       </a>
 
-      <a class="module" href="https://doku.{{env "DOMAIN"}}">
+      <a class="module" href="https://doku.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
         <span class="port">02</span>
         <span class="name">doku</span>
         <span class="desc">Kunden-Schränke, Hardware &amp; Patch-Verbindungen dokumentieren</span>
       </a>
 
-      <a class="module" href="https://convert.{{env "DOMAIN"}}">
+      <a class="module" href="https://convert.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
         <span class="port">03</span>
         <span class="name">convert</span>
         <span class="desc">Bilder &amp; Audio auf dem Server in andere Formate umwandeln</span>
       </a>
 
-      <a class="module" href="https://lookup.{{env "DOMAIN"}}">
+      <a class="module" href="https://lookup.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
         <span class="port">04</span>
         <span class="name">lookup</span>
         <span class="desc">DNS-Abfragen, Port-Checks &amp; SSL-Zertifikatsprüfung</span>
       </a>
 
-      <a class="module" href="https://speak.{{env "DOMAIN"}}">
+      <a class="module" href="https://speak.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
         <span class="port">05</span>
         <span class="name">speak</span>
         <span class="desc">Text-zu-Sprache-Ansagen, komplett lokal erzeugt</span>
       </a>
 
-      <a class="module" href="https://pass.{{env "DOMAIN"}}">
+      <a class="module" href="https://pass.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg>
         <span class="port">06</span>
         <span class="name">pass</span>
         <span class="desc">Passwörter &amp; Passphrasen erzeugen, direkt im Browser</span>
       </a>
 
-      <a class="module" href="https://share.{{env "DOMAIN"}}">
+      <a class="module" href="https://share.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
         <span class="port">07</span>
         <span class="name">share</span>
         <span class="desc">Dateien mit ablaufenden Links an Kunden freigeben</span>
       </a>
 
-      <a class="module" href="https://go.{{env "DOMAIN"}}">
+      <a class="module" href="https://go.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
         <span class="port">08</span>
         <span class="name">go</span>
         <span class="desc">Kurzlinks mit Klick-, UTM- &amp; Conversion-Tracking, QR-Codes</span>
       </a>
 
-      <a class="module" href="https://status.{{env "DOMAIN"}}">
+      <a class="module" href="https://status.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
         <span class="port">09</span>
         <span class="name">status</span>
         <span class="desc">Live-Status aller internen Dienste auf einen Blick</span>
       </a>
 
-      <a class="module" href="https://labels.{{env "DOMAIN"}}">
+      <a class="module" href="https://labels.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line></svg>
         <span class="port">10</span>
         <span class="name">labels</span>
         <span class="desc">Druckbare QR-/Asset-Labels erstellen, einzeln oder per CSV</span>
       </a>
 
-      <a class="module" href="https://sites.{{env "DOMAIN"}}">
+      <a class="module" href="https://sites.{{env "DOMAIN" | html}}">
         <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><circle cx="6.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle><circle cx="9" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle></svg>
         <span class="port">11</span>
         <span class="name">sites</span>
         <span class="desc">Kunden-Websites anlegen und Links verwalten</span>
       </a>
+
+      <a class="module" href="https://tickets.{{env "DOMAIN" | html}}">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>
+        <span class="port">12</span>
+        <span class="name">tickets</span>
+        <span class="desc">Service Desk mit SLA, Zeiterfassung, Verträgen und Leistungsnachweis</span>
+      </a>
+
+      <a class="module" href="https://runbooks.{{env "DOMAIN" | html}}">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+        <span class="port">13</span>
+        <span class="name">runbooks</span>
+        <span class="desc">Abläufe als Checkliste: Onboarding, Offboarding, Wartung – mit Nachweis</span>
+      </a>
+
+      <a class="module" href="https://emergency.{{env "DOMAIN" | html}}">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        <span class="port">14</span>
+        <span class="name">emergency</span>
+        <span class="desc">IT-Notfallhandbuch und Notfallkarte je Kunde, druckfertig</span>
+      </a>
     </div>
 
     <footer>
-      {{env "BRAND_NAME" | html}} · 11 Module aktiv
+      {{env "BRAND_NAME" | html}} · 14 Module aktiv
     </footer>
   </main>
 

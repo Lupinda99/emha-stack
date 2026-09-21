@@ -438,6 +438,105 @@ entries:
       slug: sites
       provider: !KeyOf sites-provider
 
+  - model: authentik_providers_proxy.proxyprovider
+    id: tickets-provider
+    identifiers:
+      name: tickets-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://tickets.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://tickets.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://tickets.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+
+  - model: authentik_core.application
+    id: tickets-app
+    identifiers:
+      slug: tickets
+    attrs:
+      name: Tickets
+      slug: tickets
+      provider: !KeyOf tickets-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: runbooks-provider
+    identifiers:
+      name: runbooks-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://runbooks.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://runbooks.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://runbooks.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+
+  - model: authentik_core.application
+    id: runbooks-app
+    identifiers:
+      slug: runbooks
+    attrs:
+      name: Runbooks
+      slug: runbooks
+      provider: !KeyOf runbooks-provider
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: emergency-provider
+    identifiers:
+      name: emergency-provider
+    attrs:
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      mode: forward_single
+      external_host: !Format ["https://emergency.%s", !Env DOMAIN]
+      cookie_domain: !Env DOMAIN
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-email]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-entitlements]]
+        - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/proxy/scope-proxy]]
+      redirect_uris:
+        - url: !Format ["https://emergency.%s/outpost.goauthentik.io/callback?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+        - url: !Format ["https://emergency.%s?X-authentik-auth-callback=true", !Env DOMAIN]
+          matching_mode: strict
+          redirect_uri_type: authorization
+
+  - model: authentik_core.application
+    id: emergency-app
+    identifiers:
+      slug: emergency
+    attrs:
+      name: Emergency
+      slug: emergency
+      provider: !KeyOf emergency-provider
+
   # ACHTUNG: `providers` ist eine VOLLSTAENDIGE Liste, kein Zusatz. Jede Anwendung des Blueprints
   # setzt die Outpost-Zuordnung exakt auf diese Eintraege — Provider, die nur von Hand angelegt
   # waren (go, status, labels, profile, sites), fielen am 2026-09-18 bei einer Neuanwendung heraus,
@@ -461,6 +560,9 @@ entries:
         - !KeyOf labels-provider
         - !KeyOf profile-provider
         - !KeyOf sites-provider
+        - !KeyOf tickets-provider
+        - !KeyOf runbooks-provider
+        - !KeyOf emergency-provider
       config:
         authentik_host: !Format ["https://auth.%s", !Env DOMAIN]
         authentik_host_insecure: false

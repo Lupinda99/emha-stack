@@ -1,0 +1,214 @@
+/* emergency — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Überschriften, .badge/.data-table/.dialog-card/.empty-state usw.
+   kommen aus shared/tokens.css (Katalog: /shared/design.html). */
+
+:root { --page-max: var(--w-page); }
+
+#view { margin-top: var(--space-5); }
+
+/* --- Kundenliste ---------------------------------------------------------------------------- */
+.customer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-4);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.customer-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  color: inherit;
+  text-decoration: none;
+}
+.customer-card:hover { border-color: var(--accent-solid); text-decoration: none; }
+.customer-card h2 { margin: 0; font-size: var(--fs-md); }
+.customer-card .address { color: var(--muted); font-size: var(--fs-sm); }
+.customer-card .meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+/* Vollständigkeit als Balken: Zahl und Wort stehen daneben, der Balken ist nur die Verstärkung. */
+.completeness-bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  overflow: hidden;
+}
+.completeness-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--warn);
+}
+.completeness-bar.is-complete > span { background: var(--ok); }
+
+/* --- Prüfliste ------------------------------------------------------------------------------ */
+.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.checklist li:last-child { border-bottom: 0; }
+.checklist .is-ok svg { color: var(--ok); }
+.checklist .is-missing svg { color: var(--danger); }
+.checklist .is-missing { color: var(--text); }
+.checklist .check-word { margin-left: auto; font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.checklist .is-ok .check-word { color: var(--ok); }
+.checklist .is-missing .check-word { color: var(--danger); }
+
+/* --- Szenario-Karten ------------------------------------------------------------------------ */
+.scenario-card ol, .scenario-card ul { margin: var(--space-2) 0 0; padding-left: 1.4em; }
+.scenario-card li { margin: 2px 0; font-size: var(--fs-sm); }
+.scenario-card .dont-do { color: var(--danger); }
+.scenario-card .dont-do li { color: var(--text); }
+
+/* Breitere Dialoge für die Detailformulare (System, Szenario) — ein Textbereich mit fünf
+   Wiederanlaufschritten braucht mehr als 460px. */
+.dialog-card.is-wide { max-width: 680px; }
+
+/* Reihenfolge-Schaltflächen bleiben nebeneinander, auch in schmalen Zellen. */
+.row-actions { display: inline-flex; gap: 2px; white-space: nowrap; }
+/* Eine Telefonnummer bricht nie um — sonst liest man am Telefon zwei halbe Nummern vor. */
+.phone-cell { white-space: nowrap; }
+
+/* --- Druckansichten (Notfallkarte, Handbuch) -------------------------------------------------- */
+/* Auf dem Bildschirm ist das Blatt eine Karte in Seitenbreite; im Druck fällt der Rahmen weg. */
+.print-sheet {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-6);
+  margin: var(--space-4) auto 0;
+  max-width: 210mm;
+  color: var(--text);
+}
+.print-sheet h1 { margin: 0; }
+.print-sheet h2 { margin: var(--space-5) 0 var(--space-2); }
+.print-sheet h3 { margin: var(--space-4) 0 var(--space-1); }
+.print-sheet .customer-line { font-size: var(--fs-md); margin: var(--space-1) 0 0; }
+.print-sheet .small { font-size: var(--fs-xs); color: var(--muted); }
+.print-sheet ol, .print-sheet ul { padding-left: 1.4em; margin: var(--space-2) 0; }
+
+/* Notfallkarte: Fließtext ≥ 14 pt, jede Telefonnummer ≥ 14 pt, die Hauptnummer deutlich größer.
+   Je Kontakt zwei Zeilen (Rolle + Name / Nummer + Alternative + Erreichbarkeit), damit acht
+   Kontakte mit den fünf Schritten auf EINE A4-Seite passen (bei 15 mm Rand ≈ 267 mm Höhe). */
+.emergency-card { font-size: 14pt; line-height: 1.25; }
+.emergency-card h1 { font-size: 24pt; letter-spacing: 0.02em; }
+.emergency-card h2 { margin-top: var(--space-4); }
+.emergency-card .card-steps { font-size: 14pt; margin-top: var(--space-1); }
+.emergency-card .card-steps li { margin: 2px 0; }
+.emergency-card .call-heading {
+  color: var(--danger);
+  font-size: 18pt;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+.emergency-card .call-list { list-style: none; padding: 0; margin: var(--space-1) 0 0; }
+.emergency-card .call-list li {
+  display: grid;
+  grid-template-columns: 2em 1fr;
+  gap: 0 var(--space-2);
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  align-items: start;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.emergency-card .call-list li:last-child { border-bottom: 1px solid var(--border); }
+.emergency-card .call-nr { font-size: 20pt; font-weight: var(--fw-semibold); line-height: 1.2; }
+.emergency-card .call-body { min-width: 0; }
+.emergency-card .call-head { display: block; }
+.emergency-card .call-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.emergency-card .call-role { font-size: 11pt; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.emergency-card .call-name { font-weight: var(--fw-semibold); }
+.emergency-card .call-phone { font-family: var(--font-mono); font-size: 20pt; font-weight: var(--fw-semibold); letter-spacing: 0.02em; line-height: 1.2; white-space: nowrap; }
+.emergency-card .call-alt { font-family: var(--font-mono); font-size: 14pt; white-space: nowrap; }
+.emergency-card .call-avail { font-size: 11pt; color: var(--muted); }
+.emergency-card .card-footer {
+  margin-top: var(--space-3);
+  font-size: 9pt;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* DIN lang (99 × 210 mm, ein Drittel A4): einspaltig, Schrift bleibt ≥ 14 pt. Bei mehr als drei
+   Kontakten läuft die Liste auf die Rückseite (doppelseitig drucken); ein Eintrag wird nie geteilt. */
+.emergency-card.is-dl { max-width: 99mm; padding: var(--space-4); page: card-dl; line-height: 1.25; }
+.emergency-card.is-dl h1 { font-size: 18pt; }
+.emergency-card.is-dl .call-heading { font-size: 15pt; }
+.emergency-card.is-dl .call-list li { grid-template-columns: 1.5em 1fr; padding: 3px 0; }
+.emergency-card.is-dl .call-nr { font-size: 16pt; }
+.emergency-card.is-dl .call-role { font-size: 10pt; }
+.emergency-card.is-dl .call-phone { font-size: 17pt; }
+.emergency-card.is-dl .call-alt { font-size: 14pt; }
+.emergency-card.is-dl .call-avail { font-size: 10pt; }
+.emergency-card.is-dl .card-footer { margin-top: var(--space-2); font-size: 8pt; }
+/* Auf 99 mm Breite passt nur eine Angabe je Zeile. */
+.emergency-card.is-dl .call-line { flex-direction: column; align-items: flex-start; }
+.emergency-card.is-dl .call-role { display: block; }
+/* Vorderseite: die fünf Schritte. Rückseite: Anrufliste mit Fußzeile. */
+.emergency-card.is-dl .call-heading { break-before: page; page-break-before: always; margin-top: 0; }
+.emergency-card.is-dl .dl-hide { display: none; }
+
+/* Handbuch: Deckblatt und jede Hauptsektion auf einer neuen Seite. */
+.handbook .cover { min-height: 60vh; display: flex; flex-direction: column; justify-content: center; }
+.handbook .cover h1 { font-size: var(--fs-2xl); }
+.handbook .cover .facts { margin-top: var(--space-6); }
+.handbook .toc ol { font-size: var(--fs-md); }
+.handbook section { break-before: page; page-break-before: always; }
+.handbook section.no-break, .handbook section:first-child { break-before: auto; page-break-before: auto; }
+.handbook .data-table td.num, .handbook .data-table td.mono { white-space: nowrap; }
+.handbook .system-block { break-inside: avoid; page-break-inside: avoid; margin-top: var(--space-4); }
+.handbook .scenario-block { break-inside: avoid; page-break-inside: avoid; margin-top: var(--space-4); }
+.handbook .scenario-block .dont-do { color: var(--danger); }
+.handbook .scenario-block .dont-do li { color: var(--text); }
+/* Einleitung und Hinweise sind Freitext mit Absätzen — Zeilenumbrüche bleiben im Druck erhalten. */
+.handbook .prewrap { white-space: pre-line; }
+
+@page { size: A4; margin: 15mm; }
+@page card-dl { size: 99mm 210mm; margin: 7mm; }
+
+@media print {
+  /* Schwarz auf Weiß unabhängig vom Thema; Rot bleibt allein für „Sofort anrufen“.
+     Die Token-Werte werden hier bewusst hart gesetzt — der Drucker kennt kein dunkles Thema. */
+  :root, :root[data-theme="dark"] {
+    --bg: #fff;
+    --card: #fff;
+    --text: #000;
+    --muted: #333;
+    --border: #000;
+    --danger: #c00000;
+    --ok: #000;
+    --warn: #000;
+    --accent: #000;
+    --accent-solid: #000;
+  }
+  html, body { background: #fff; color: #000; }
+  main { max-width: none; padding: 0; margin: 0; }
+  #view { margin: 0; }
+  .ops-assistant-fab, .ops-assistant-panel, .print-toolbar { display: none !important; }
+  .print-sheet { border: 0; border-radius: 0; padding: 0; margin: 0; max-width: none; box-shadow: none; }
+  .emergency-card.is-dl { max-width: none; }
+  .handbook .cover { min-height: 80vh; }
+  .data-table th, .data-table td { border-color: #000; }
+  a[href]::after { content: none; }
+}

@@ -1,0 +1,480 @@
+// emergency — IT-Notfallhandbuch und Notfallkarte je Kunde (angelehnt an das BSI-Muster
+// „IT-Notfallkarte“). Routen + Verdrahtung; die Logik liegt in lib/.
+//
+// PUBLIC PATHS: keine. Jeder Pfad außer /healthz liegt hinter der Internal-Auth-Sperre.
+const express = require("express");
+const crypto = require("crypto");
+const path = require("path");
+
+const { getDb } = require("./lib/db");
+const { computeCompleteness } = require("./lib/completeness");
+const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
+const {
+  validateCustomer,
+  validateContact,
+  validateSystem,
+  validateScenario,
+  validateMeta,
+  validateOrder,
+  SYSTEM_KINDS,
+  CRITICALITIES,
+} = require("./lib/validate");
+
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+function authUser(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  return {
+    username: headerUtf8(req, "X-Authentik-Username"),
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email: headerUtf8(req, "X-Authentik-Email"),
+    groups,
+    isAdmin: groups.includes("admins"),
+  };
+}
+function actorOf(req) {
+  const u = authUser(req);
+  return u.name || u.username || u.email || "unbekannt";
+}
+
+function createApp() {
+  const app = express();
+
+  // Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
+  // request just hangs forever with no response ever sent, and the process-wide unhandledRejection net
+  // below only keeps the *process* alive, it does nothing for the *request*. Wrapping the route
+  // methods here, once and before any route is registered, forwards every async rejection to the
+  // central error middleware at the bottom of this file instead (same pattern as doku).
+  ["get", "post", "put", "patch", "delete"].forEach((method) => {
+    const original = app[method].bind(app);
+    app[method] = (routePath, ...handlers) => {
+      const wrapped = handlers.map((h) =>
+        typeof h === "function" && h.length < 4
+          ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+          : h
+      );
+      return original(routePath, ...wrapped);
+    };
+  });
+  const db = getDb();
+
+  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+  app.use((req, res, next) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(INTERNAL_SECRET);
+    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    next();
+  });
+  app.set("trust proxy", true);
+  app.use(express.json({ limit: "256kb" }));
+  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+
+  function requireAdmin(req, res, next) {
+    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+    next();
+  }
+
+  app.get("/api/me", (req, res) => {
+    const u = authUser(req);
+    res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin });
+  });
+
+  // Konstanten für die Oberfläche, damit Auswahlfelder und Validierung nie auseinanderlaufen.
+  app.get("/api/kinds", (req, res) => {
+    res.json({
+      systemKinds: SYSTEM_KINDS,
+      criticalities: CRITICALITIES,
+      scenarioKinds: SCENARIO_KINDS,
+      scenarioKindLabels: SCENARIO_KIND_LABELS,
+      standardScenarioKinds: STANDARD_SCENARIOS.map((s) => s.kind),
+      brandName: BRAND_NAME,
+    });
+  });
+
+  // --- Hilfsfunktionen ------------------------------------------------------------------------
+  const q = {
+    customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
+    contacts: db.prepare("SELECT * FROM contacts WHERE customer_id = ? ORDER BY order_index ASC, id ASC"),
+    contact: db.prepare("SELECT * FROM contacts WHERE id = ? AND customer_id = ?"),
+    systems: db.prepare("SELECT * FROM systems WHERE customer_id = ? ORDER BY restart_order ASC, id ASC"),
+    system: db.prepare("SELECT * FROM systems WHERE id = ? AND customer_id = ?"),
+    scenarios: db.prepare("SELECT * FROM scenarios WHERE customer_id = ? ORDER BY order_index ASC, id ASC"),
+    scenario: db.prepare("SELECT * FROM scenarios WHERE id = ? AND customer_id = ?"),
+    meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?"),
+    revisions: db.prepare("SELECT id, actor, summary, created_at FROM revisions WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 200"),
+    insertRevision: db.prepare("INSERT INTO revisions (customer_id, actor, summary, created_at) VALUES (?, ?, ?, ?)"),
+  };
+
+  function contactRow(r) {
+    return { ...r, is_primary: !!r.is_primary };
+  }
+  function metaRow(customerId) {
+    const row = q.meta.get(customerId);
+    return row || { customer_id: customerId, version: "1.0", valid_until: null, approved_by: "", last_reviewed_at: null, storage_note: "", custom_intro: "" };
+  }
+  function loadAll(customerId) {
+    return {
+      contacts: q.contacts.all(customerId).map(contactRow),
+      systems: q.systems.all(customerId),
+      scenarios: q.scenarios.all(customerId),
+      meta: metaRow(customerId),
+    };
+  }
+  function logRevision(customerId, req, summary) {
+    q.insertRevision.run(customerId, actorOf(req), summary, Date.now());
+  }
+  // Jede Änderung besteht aus dem Schreibvorgang plus der Protokollzeile; beides in EINER Transaktion,
+  // damit nie eine Änderung ohne Protokoll (oder ein Protokoll ohne Änderung) stehen bleibt.
+  function write(fn) {
+    return db.transaction(fn)();
+  }
+  // Jede Route mit :id läuft hierdurch — 404 bei unbekanntem Kunden, sonst hängt der Kunde am Request.
+  function loadCustomer(req, res, next) {
+    const id = Number(req.params.id);
+    const row = Number.isInteger(id) ? q.customer.get(id) : null;
+    if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    req.customer = row;
+    next();
+  }
+  // Untereintrag (Kontakt/System/Szenario) immer zusammen mit dem Kunden aus der URL laden —
+  // ein Eintrag von Kunde A ist über die URL von Kunde B nicht erreichbar (404, nicht 403, damit
+  // die Antwort nicht verrät, ob die ID existiert).
+  function childOf(stmt, param, label) {
+    return (req, res, next) => {
+      const id = Number(req.params[param]);
+      const row = Number.isInteger(id) ? stmt.get(id, req.customer.id) : null;
+      if (!row) return res.status(404).json({ error: `${label} nicht gefunden` });
+      req.child = row;
+      next();
+    };
+  }
+  function quoted(name) {
+    return `„${name}“`;
+  }
+
+  // --- Kunden ---------------------------------------------------------------------------------
+  app.get("/api/customers", (req, res) => {
+    const rows = db.prepare("SELECT * FROM customers ORDER BY name ASC").all();
+    const now = Date.now();
+    res.json({
+      customers: rows.map((c) => {
+        const data = loadAll(c.id);
+        const completeness = computeCompleteness(data, now);
+        return {
+          id: c.id,
+          name: c.name,
+          address: c.address,
+          created_at: c.created_at,
+          completeness: { percent: completeness.percent, complete: completeness.complete },
+          valid_until: data.meta.valid_until,
+          last_reviewed_at: data.meta.last_reviewed_at,
+          counts: { contacts: data.contacts.length, systems: data.systems.length, scenarios: data.scenarios.length },
+        };
+      }),
+    });
+  });
+
+  app.post("/api/customers", (req, res) => {
+    const v = validateCustomer(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    let id;
+    try {
+      id = write(() => {
+        const info = db.prepare("INSERT INTO customers (name, address, notes, created_at) VALUES (?, ?, ?, ?)").run(v.value.name, v.value.address, v.value.notes, Date.now());
+        const newId = Number(info.lastInsertRowid);
+        db.prepare("INSERT INTO handbook_meta (customer_id) VALUES (?)").run(newId);
+        logRevision(newId, req, `Kunde ${quoted(v.value.name)} angelegt`);
+        return newId;
+      });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Ein Kunde mit diesem Namen existiert bereits" });
+      throw err;
+    }
+    res.status(201).json({ id });
+  });
+
+  app.get("/api/customers/:id", loadCustomer, (req, res) => {
+    const data = loadAll(req.customer.id);
+    res.json({ ...req.customer, ...data, completeness: computeCompleteness(data) });
+  });
+
+  app.put("/api/customers/:id", loadCustomer, (req, res) => {
+    const v = validateCustomer(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      write(() => {
+        db.prepare("UPDATE customers SET name = ?, address = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.address, v.value.notes, req.customer.id);
+        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`);
+      });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Ein Kunde mit diesem Namen existiert bereits" });
+      throw err;
+    }
+    res.json({ ok: true });
+  });
+
+  // Löschen entfernt per ON DELETE CASCADE Kontakte, Systeme, Szenarien, Meta und Protokoll —
+  // deshalb nur für Administratoren.
+  app.delete("/api/customers/:id", requireAdmin, loadCustomer, (req, res) => {
+    db.prepare("DELETE FROM customers WHERE id = ?").run(req.customer.id);
+    res.json({ ok: true });
+  });
+
+  // --- Kontakte -------------------------------------------------------------------------------
+  app.get("/api/customers/:id/contacts", loadCustomer, (req, res) => {
+    res.json({ contacts: q.contacts.all(req.customer.id).map(contactRow) });
+  });
+
+  app.post("/api/customers/:id/contacts", loadCustomer, (req, res) => {
+    const v = validateContact(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const c = v.value;
+    const id = write(() => {
+      const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM contacts WHERE customer_id = ?").get(req.customer.id).n;
+      const info = db
+        .prepare("INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(req.customer.id, c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, next, c.is_primary);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} angelegt`);
+      return Number(info.lastInsertRowid);
+    });
+    res.status(201).json({ id });
+  });
+
+  app.put("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
+    const v = validateContact(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const c = v.value;
+    write(() => {
+      db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ? WHERE id = ?")
+        .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, req.child.id);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`);
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
+    write(() => {
+      db.prepare("DELETE FROM contacts WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(req.child.name)} gelöscht`);
+    });
+    res.json({ ok: true });
+  });
+
+  // Reihenfolge: die Liste muss genau die vorhandenen Einträge des Kunden enthalten — sonst
+  // könnte ein veralteter Client einen inzwischen gelöschten oder fremden Eintrag einsortieren.
+  function reorder({ table, column, label }) {
+    return (req, res) => {
+      const v = validateOrder(req.body);
+      if (v.error) return res.status(400).json({ error: v.error });
+      const existing = db.prepare(`SELECT id FROM ${table} WHERE customer_id = ?`).all(req.customer.id).map((r) => r.id);
+      if (existing.length !== v.value.length || !v.value.every((id) => existing.includes(id))) {
+        return res.status(400).json({ error: "ids: Liste passt nicht zu den vorhandenen Einträgen" });
+      }
+      const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE id = ? AND customer_id = ?`);
+      write(() => {
+        v.value.forEach((id, i) => update.run(i, id, req.customer.id));
+        logRevision(req.customer.id, req, `Reihenfolge der ${label} geändert`);
+      });
+      res.json({ ok: true });
+    };
+  }
+  app.patch("/api/customers/:id/contacts/order", loadCustomer, reorder({ table: "contacts", column: "order_index", label: "Kontakte" }));
+
+  // --- Systeme --------------------------------------------------------------------------------
+  app.get("/api/customers/:id/systems", loadCustomer, (req, res) => {
+    res.json({ systems: q.systems.all(req.customer.id) });
+  });
+
+  app.post("/api/customers/:id/systems", loadCustomer, (req, res) => {
+    const v = validateSystem(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const s = v.value;
+    const id = write(() => {
+      if (req.body == null || req.body.restart_order == null || req.body.restart_order === "") {
+        s.restart_order = db.prepare("SELECT COALESCE(MAX(restart_order), -1) + 1 AS n FROM systems WHERE customer_id = ?").get(req.customer.id).n;
+      }
+      const info = db
+        .prepare(
+          `INSERT INTO systems (customer_id, name, kind, criticality, location, depends_on, restart_order, recovery_steps, rto_hours, rpo_hours, backup_location, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(req.customer.id, s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} angelegt`);
+      return Number(info.lastInsertRowid);
+    });
+    res.status(201).json({ id });
+  });
+
+  app.put("/api/customers/:id/systems/:sid", loadCustomer, childOf(q.system, "sid", "System"), (req, res) => {
+    const v = validateSystem(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const s = v.value;
+    if (req.body == null || req.body.restart_order == null || req.body.restart_order === "") s.restart_order = req.child.restart_order;
+    write(() => {
+      db.prepare(
+        `UPDATE systems SET name = ?, kind = ?, criticality = ?, location = ?, depends_on = ?, restart_order = ?, recovery_steps = ?, rto_hours = ?, rpo_hours = ?, backup_location = ?, notes = ? WHERE id = ?`
+      ).run(s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes, req.child.id);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} geändert`);
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/customers/:id/systems/:sid", loadCustomer, childOf(q.system, "sid", "System"), (req, res) => {
+    write(() => {
+      db.prepare("DELETE FROM systems WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `System ${quoted(req.child.name)} gelöscht`);
+    });
+    res.json({ ok: true });
+  });
+
+  app.patch("/api/customers/:id/systems/order", loadCustomer, reorder({ table: "systems", column: "restart_order", label: "Systeme (Wiederanlauf)" }));
+
+  // --- Szenarien ------------------------------------------------------------------------------
+  app.get("/api/customers/:id/scenarios", loadCustomer, (req, res) => {
+    res.json({ scenarios: q.scenarios.all(req.customer.id) });
+  });
+
+  app.post("/api/customers/:id/scenarios", loadCustomer, (req, res) => {
+    const v = validateScenario(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const s = v.value;
+    const id = write(() => {
+      const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM scenarios WHERE customer_id = ?").get(req.customer.id).n;
+      const info = db
+        .prepare("INSERT INTO scenarios (customer_id, kind, title, immediate_steps, dont_do, escalation, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(req.customer.id, s.kind, s.title, s.immediate_steps, s.dont_do, s.escalation, next);
+      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} angelegt`);
+      return Number(info.lastInsertRowid);
+    });
+    res.status(201).json({ id });
+  });
+
+  // Idempotent: legt nur die Standard-Szenarien an, deren Art beim Kunden noch fehlt. Ein zweiter
+  // Aufruf erzeugt keine Dubletten, sondern meldet created: 0.
+  app.post("/api/customers/:id/scenarios/from-template", loadCustomer, (req, res) => {
+    const insert = db.prepare("INSERT INTO scenarios (customer_id, kind, title, immediate_steps, dont_do, escalation, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    const created = write(() => {
+      const existingKinds = new Set(q.scenarios.all(req.customer.id).map((s) => s.kind));
+      let next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM scenarios WHERE customer_id = ?").get(req.customer.id).n;
+      const kinds = [];
+      for (const t of STANDARD_SCENARIOS) {
+        if (existingKinds.has(t.kind)) continue;
+        insert.run(req.customer.id, t.kind, t.title, t.immediate_steps, t.dont_do, t.escalation, next++);
+        kinds.push(t.kind);
+      }
+      if (kinds.length > 0) logRevision(req.customer.id, req, `Standard-Szenarien eingefügt (${kinds.length})`);
+      return kinds;
+    });
+    res.status(created.length > 0 ? 201 : 200).json({ created: created.length, kinds: created });
+  });
+
+  app.put("/api/customers/:id/scenarios/:scid", loadCustomer, childOf(q.scenario, "scid", "Szenario"), (req, res) => {
+    const v = validateScenario(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const s = v.value;
+    write(() => {
+      db.prepare("UPDATE scenarios SET kind = ?, title = ?, immediate_steps = ?, dont_do = ?, escalation = ? WHERE id = ?").run(s.kind, s.title, s.immediate_steps, s.dont_do, s.escalation, req.child.id);
+      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} geändert`);
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/customers/:id/scenarios/:scid", loadCustomer, childOf(q.scenario, "scid", "Szenario"), (req, res) => {
+    write(() => {
+      db.prepare("DELETE FROM scenarios WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `Szenario ${quoted(req.child.title)} gelöscht`);
+    });
+    res.json({ ok: true });
+  });
+
+  app.patch("/api/customers/:id/scenarios/order", loadCustomer, reorder({ table: "scenarios", column: "order_index", label: "Szenarien" }));
+
+  // --- Handbuch-Metadaten -----------------------------------------------------------------------
+  app.get("/api/customers/:id/handbook-meta", loadCustomer, (req, res) => {
+    res.json(metaRow(req.customer.id));
+  });
+
+  app.put("/api/customers/:id/handbook-meta", loadCustomer, (req, res) => {
+    const v = validateMeta(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const m = v.value;
+    write(() => {
+      db.prepare(
+        `INSERT INTO handbook_meta (customer_id, version, valid_until, approved_by, last_reviewed_at, storage_note, custom_intro)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(customer_id) DO UPDATE SET version = excluded.version, valid_until = excluded.valid_until, approved_by = excluded.approved_by,
+           last_reviewed_at = excluded.last_reviewed_at, storage_note = excluded.storage_note, custom_intro = excluded.custom_intro`
+      ).run(req.customer.id, m.version, m.valid_until, m.approved_by, m.last_reviewed_at, m.storage_note, m.custom_intro);
+      logRevision(req.customer.id, req, `Handbuch-Angaben geändert (Version ${m.version})`);
+    });
+    res.json({ ok: true });
+  });
+
+  // --- Gesamtansicht für den Druck ---------------------------------------------------------------
+  app.get("/api/customers/:id/handbook", loadCustomer, (req, res) => {
+    const data = loadAll(req.customer.id);
+    res.json({
+      customer: req.customer,
+      ...data,
+      revisions: q.revisions.all(req.customer.id),
+      completeness: computeCompleteness(data),
+      brandName: BRAND_NAME,
+      generatedAt: Date.now(),
+    });
+  });
+
+  app.get("/api/customers/:id/revisions", loadCustomer, (req, res) => {
+    res.json({ revisions: q.revisions.all(req.customer.id) });
+  });
+
+  app.get("/api/customers/:id/completeness", loadCustomer, (req, res) => {
+    res.json(computeCompleteness(loadAll(req.customer.id)));
+  });
+
+  // Unbekannte API-Pfade antworten als JSON-404 — sonst bekäme ein Client die index.html mit 200.
+  app.all("/api/*", (req, res) => res.status(404).json({ error: "Nicht gefunden" }));
+  app.get("*", (req, res) => {
+    res.sendFile(path.join(__dirname, "public", "index.html"));
+  });
+
+  // Central error handler (4-arg signature, registered last as Express requires). It never returns
+  // err.message: anything arriving here is by definition an error no route turned into its own clear
+  // message, so it carries internal detail that must not reach a client.
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
+    // Client-Fehler (kaputtes JSON, zu großer Body) sind kein Vorfall — eine Zeile reicht; nur echte
+    // Serverfehler bekommen den Stacktrace.
+    if (status === 500) console.error("Unhandled route error:", err);
+    else console.warn(`Client error ${status} on ${req.method} ${req.path}: ${err.type || err.message}`);
+    const message = status === 500 ? "Interner Fehler" : "Ungültige Anfrage";
+    if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {
+      return res.status(status).json({ error: message });
+    }
+    res.status(status).type("text/plain").send(message);
+  });
+
+  return app;
+}
+
+function start() {
+  process.on("unhandledRejection", (err) => {
+    console.error("Unhandled rejection (request failed, service kept running):", err);
+  });
+  // 3000 im Stack; PORT nur für die lokale Prüfung, wenn 3000 bereits belegt ist.
+  const PORT = Number(process.env.PORT) || 3000;
+  createApp().listen(PORT, () => console.log(`emergency listening on ${PORT}`));
+}
+
+if (require.main === module) start();
+
+module.exports = { createApp, start };

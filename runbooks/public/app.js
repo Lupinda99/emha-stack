@@ -1,0 +1,1106 @@
+const view = document.getElementById("view");
+let me = { username: "", name: "", email: "", isAdmin: false };
+let customersCache = [];
+let usersCache = [];
+let templatesCache = [];
+
+// textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
+// stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
+// ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function fmtDate(ts) {
+  return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "—";
+}
+function fmtDay(ts) {
+  return ts ? new Date(ts).toLocaleDateString("de-DE", { dateStyle: "medium" }) : "—";
+}
+function fmtMinutes(min) {
+  if (min == null || min === "") return "";
+  const n = Number(min);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 60) return `${n} Min.`;
+  const h = Math.floor(n / 60);
+  const rest = n % 60;
+  return rest ? `${h} Std. ${rest} Min.` : `${h} Std.`;
+}
+// <input type="date"> arbeitet mit dem Kalendertag; gespeichert wird das Ende dieses Tages (Ortszeit),
+// damit „fällig am 30.09." nicht schon um Mitternacht als überfällig gilt.
+function dayToDueAt(value) {
+  if (!value) return null;
+  const [y, m, d] = value.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d, 23, 59, 59, 0).getTime();
+}
+function dueAtToDay(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, {
+    method: opts?.method || "GET",
+    headers: opts?.body ? { "content-type": "application/json" } : undefined,
+    body: opts?.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  return data;
+}
+
+// --- Icons (24er viewBox, stroke currentColor) -------------------------------------------------
+function icon(paths, size = 16) {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+const ICON_UP = icon('<polyline points="18 15 12 9 6 15"></polyline>');
+const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
+const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
+const ICON_PLUS = icon('<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>');
+const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
+const ICON_CLIPBOARD = icon('<path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M9 14l2 2 4-4"></path>', 40);
+
+// --- Zustand / Anzeige ------------------------------------------------------------------------
+const STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };
+const STATUS_MARK = { offen: "–", in_arbeit: "›", erledigt: "✓", abgebrochen: "✕" };
+const STATUS_BADGE = { offen: "", in_arbeit: "badge-info", erledigt: "badge-ok", abgebrochen: "badge-danger" };
+function statusBadge(run) {
+  const s = run.status;
+  let html = `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
+  if (run.overdue) html += ` <span class="badge badge-warn">! Überfällig</span>`;
+  return html;
+}
+function progressHtml(p, { large = false } = {}) {
+  const done = p.total > 0 && p.finished === p.total;
+  return `<span class="progress-cell"><span class="progress ${large ? "progress-lg" : ""} ${done ? "is-done" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.percent}" aria-label="Fortschritt ${p.percent} Prozent, ${escapeHtml(p.label)}"><span class="progress-fill" data-percent="${p.percent}"></span></span><span class="progress-text">${p.percent} % (${escapeHtml(p.label)})</span></span>`;
+}
+// Breite erst nach dem Einfügen setzen — kein Inline-Style im Markup.
+function applyProgressWidths(scope) {
+  scope.querySelectorAll(".progress-fill[data-percent]").forEach((el) => {
+    el.style.width = `${Math.max(0, Math.min(100, Number(el.dataset.percent) || 0))}%`;
+  });
+}
+function field(labelHtml, controlHtml) {
+  return `<div class="field">${labelHtml}${controlHtml}</div>`;
+}
+function selectOptions(items, selected, { emptyLabel } = {}) {
+  let html = emptyLabel != null ? `<option value="">${escapeHtml(emptyLabel)}</option>` : "";
+  html += items.map((it) => `<option value="${escapeHtml(String(it.value))}" ${String(it.value) === String(selected ?? "") ? "selected" : ""}>${escapeHtml(it.label)}</option>`).join("");
+  return html;
+}
+function assigneeOptions(selected) {
+  const items = usersCache.map((u) => ({ value: u.username, label: u.name ? `${u.name} (${u.username})` : u.username }));
+  if (selected && !usersCache.some((u) => u.username === selected)) items.unshift({ value: selected, label: selected });
+  return selectOptions(items, selected, { emptyLabel: "— nicht zugewiesen —" });
+}
+
+async function loadCustomers() {
+  customersCache = (await api("/api/customers")).customers;
+  return customersCache;
+}
+async function loadUsers() {
+  usersCache = (await api("/api/users")).users;
+  return usersCache;
+}
+async function loadTemplates(includeArchived = false) {
+  templatesCache = (await api(`/api/templates${includeArchived ? "" : "?archived=false"}`)).templates;
+  return templatesCache;
+}
+
+// --- Dialoge -----------------------------------------------------------------------------------
+// Offene Dialoge; ein Routenwechsel (Zurück-Taste, Tab) schließt sie, sonst läge die Overlay-Schicht
+// über der neuen Ansicht und finge alle Klicks ab.
+const openOverlays = new Set();
+function closeAllDialogs() {
+  for (const o of [...openOverlays]) o.close();
+}
+let dialogSeq = 0;
+function openDialog(html, { wide = false } = {}) {
+  const overlay = document.createElement("div");
+  overlay.className = "overlay";
+  overlay.innerHTML = `<div class="dialog-card ${wide ? "is-wide" : ""}" role="dialog" aria-modal="true">${html}</div>`;
+  // Die Überschrift des Dialogs ist sein zugänglicher Name.
+  const heading = overlay.querySelector("h2");
+  if (heading) {
+    heading.id = heading.id || `dialog-title-${++dialogSeq}`;
+    overlay.firstElementChild.setAttribute("aria-labelledby", heading.id);
+  }
+  const opener = document.activeElement;
+  const close = () => {
+    openOverlays.delete(overlay);
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+    if (opener && typeof opener.focus === "function" && document.contains(opener)) opener.focus();
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+  };
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(overlay);
+  const first = overlay.querySelector("input, select, textarea, button");
+  if (first) first.focus();
+  overlay.close = close;
+  openOverlays.add(overlay);
+  return overlay;
+}
+
+// Never window.confirm()/alert() — those are native, block the whole tab and don't match the app.
+function confirmDialog(message, { confirmLabel = "Löschen", danger = true } = {}) {
+  return new Promise((resolve) => {
+    const overlay = openDialog(`
+      <h2>Bestätigen</h2>
+      <p>${escapeHtml(message)}</p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
+        <button type="button" class="btn ${danger ? "btn-danger" : "btn-primary"}" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
+      </div>
+    `);
+    const finish = (result) => { overlay.close(); resolve(result); };
+    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
+    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
+    overlay.querySelector("#confirm-yes").focus();
+  });
+}
+
+// --- Routing: #/overview | #/runs | #/runs/:id | #/templates | #/templates/new|:id | #/customers
+const TABS = ["overview", "runs", "templates", "customers"];
+function parseHash() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/");
+  const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
+  return { tab, id: parts[1] || "" };
+}
+// Nur positive ganze Zahlen sind IDs; alles andere ("abc", "0", "1.5") führt zum Leerzustand.
+function parseId(raw) {
+  return /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+}
+function notFoundHtml(what, backHash, backLabel) {
+  return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-primary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
+}
+function isNotFound(err) {
+  return err && err.message === "Nicht gefunden";
+}
+function navigate(hash) {
+  if (location.hash === hash) render();
+  else location.hash = hash;
+}
+
+function wireTabs() {
+  const tablist = document.querySelector('[role="tablist"]');
+  wireTablist(tablist, (tab) => {
+    navigate(`#/${tab.dataset.tab}`);
+    document.getElementById(tab.id)?.focus();
+  });
+}
+function syncTabAttrs(activeTab) {
+  document.querySelectorAll('[role="tablist"] [role="tab"]').forEach((btn) => {
+    const selected = btn.dataset.tab === activeTab;
+    btn.setAttribute("aria-selected", String(selected));
+    btn.classList.toggle("active", selected);
+    btn.tabIndex = selected ? 0 : -1;
+  });
+}
+
+// Jeder Routenwechsel zählt hoch; eine Ansicht, deren Daten erst nach einem weiteren Wechsel
+// eintreffen, schreibt nicht mehr (sonst gewänne bei schnellem Tab-Wechsel die langsamste Antwort).
+let renderGen = 0;
+function isStale(gen) {
+  return gen !== renderGen;
+}
+
+async function render() {
+  const gen = ++renderGen;
+  closeAllDialogs();
+  const route = parseHash();
+  syncTabAttrs(route.tab);
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  try {
+    if (route.tab === "overview") await renderOverview();
+    else if (route.tab === "runs" && route.id) {
+      const id = parseId(route.id);
+      if (id) await renderRunDetail(id);
+      else view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+    } else if (route.tab === "runs") await renderRuns();
+    else if (route.tab === "templates" && route.id === "new") await renderTemplateEditor(null);
+    else if (route.tab === "templates" && route.id) {
+      const id = parseId(route.id);
+      if (id) await renderTemplateEditor(id);
+      else view.innerHTML = notFoundHtml("Vorlage", "#/templates", "Zu den Vorlagen");
+    } else if (route.tab === "templates") await renderTemplates();
+    else if (route.tab === "customers") await renderCustomers();
+  } catch (err) {
+    if (isStale(gen)) return;
+    view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+  }
+  applyProgressWidths(view);
+}
+
+// --- Gemeinsame Tabelle der Durchläufe ---------------------------------------------------------
+function runsTableHtml(runs, { showAssignee = true } = {}) {
+  return `<div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Titel</th><th>Vorlage</th><th>Kunde</th>${showAssignee ? "<th>Zuständig</th>" : ""}<th>Fällig</th><th>Fortschritt</th><th>Status</th></tr></thead>
+    <tbody>${runs
+      .map(
+        (r) => `<tr class="row-link" data-id="${r.id}">
+      <td><a class="row-title" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}</td>
+      <td>${escapeHtml(r.templateName || "—")} <span class="muted">v${r.templateVersion}</span></td>
+      <td>${escapeHtml(r.customerName || "—")}</td>
+      ${showAssignee ? `<td>${escapeHtml(r.assigneeName || "—")}</td>` : ""}
+      <td class="${r.overdue ? "status-warn" : ""}">${r.dueAt ? fmtDay(r.dueAt) : "—"}</td>
+      <td>${progressHtml(r.progress)}</td>
+      <td>${statusBadge(r)}</td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+}
+function wireRowLinks(scope) {
+  scope.querySelectorAll("tr.row-link").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("a, button, input, select, textarea")) return;
+      navigate(`#/runs/${row.dataset.id}`);
+    });
+  });
+}
+
+// --- Übersicht ---------------------------------------------------------------------------------
+async function renderOverview() {
+  const gen = renderGen;
+  const [dash, templates] = await Promise.all([api("/api/dashboard"), loadTemplates(true), loadUsers()]);
+  if (isStale(gen)) return;
+  const total = dash.counts.offen + dash.counts.inArbeit + dash.counts.erledigt + dash.counts.abgebrochen;
+
+  if (total === 0 && templates.length === 0) {
+    view.innerHTML = `<div class="empty-state">
+      ${ICON_CLIPBOARD.replace('aria-hidden="true"', 'aria-hidden="true" class="icon"')}
+      <h2>Noch keine Vorlagen und Durchläufe</h2>
+      <p>runbooks führt wiederkehrende Abläufe — Mitarbeiter-Onboarding, Offboarding, Neukunden-Aufnahme, Wartungsroutinen — als Checkliste durch und hält fest, wer welchen Schritt wann erledigt hat. Zuerst eine Vorlage anlegen, dann daraus einen Durchlauf starten.</p>
+      <button class="btn btn-primary" id="ov-first-template">Erste Vorlage anlegen</button>
+    </div>`;
+    document.getElementById("ov-first-template").addEventListener("click", () => navigate("#/templates/new"));
+    return;
+  }
+
+  view.innerHTML = `
+    <ul class="kpi-grid" aria-label="Kennzahlen">
+      <li><a class="kpi is-neutral" href="#/runs" data-filter="offen"><span class="kpi-label">Offen</span><span class="kpi-value">${dash.counts.offen}</span></a></li>
+      <li><a class="kpi" href="#/runs" data-filter="in_arbeit"><span class="kpi-label">In Arbeit</span><span class="kpi-value">${dash.counts.inArbeit}</span></a></li>
+      <li><a class="kpi is-warn" href="#/runs" data-filter="overdue"><span class="kpi-label">Überfällig</span><span class="kpi-value">${dash.counts.ueberfaellig}</span></a></li>
+      <li><a class="kpi is-ok" href="#/runs" data-filter="erledigt"><span class="kpi-label">Erledigt</span><span class="kpi-value">${dash.counts.erledigt}</span></a></li>
+    </ul>
+
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h2>Überfällig</h2><span class="muted">${dash.overdue.length} ${dash.overdue.length === 1 ? "Durchlauf" : "Durchläufe"}</span></div>
+      ${dash.overdue.length ? runsTableHtml(dash.overdue) : `<p class="muted">Kein Durchlauf ist überfällig.</p>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run">+ Durchlauf</button></div>
+      ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "Ihnen")} zugewiesen.</p>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);">
+      <h2>Offene Durchläufe je Zuständigem</h2>
+      ${dash.byAssignee.length
+        ? `<div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Zuständig</th><th class="num">Offen</th><th class="num">In Arbeit</th><th class="num">Überfällig</th></tr></thead>
+        <tbody>${dash.byAssignee.map((a) => `<tr><td>${escapeHtml(a.assigneeName)}</td><td class="num">${a.offen}</td><td class="num">${a.inArbeit}</td><td class="num ${a.ueberfaellig ? "status-warn" : ""}">${a.ueberfaellig ? "! " : ""}${a.ueberfaellig}</td></tr>`).join("")}</tbody>
+      </table></div>`
+        : `<p class="muted">Keine offenen Durchläufe.</p>`}
+    </section>
+  `;
+  view.querySelectorAll(".kpi[data-filter]").forEach((a) =>
+    a.addEventListener("click", (e) => {
+      e.preventDefault();
+      const f = a.dataset.filter;
+      runsFilter = { status: f === "overdue" ? "" : f, overdue: f === "overdue", customerId: "", assignee: "", templateId: "", q: "" };
+      navigate("#/runs");
+    })
+  );
+  document.getElementById("ov-new-run").addEventListener("click", () => openNewRunDialog());
+  wireRowLinks(view);
+}
+
+// --- Durchläufe --------------------------------------------------------------------------------
+let runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+
+async function renderRuns() {
+  const gen = renderGen;
+  await Promise.all([loadCustomers(), loadUsers(), loadTemplates(true)]);
+  const params = new URLSearchParams();
+  if (runsFilter.status) params.set("status", runsFilter.status);
+  if (runsFilter.overdue) params.set("overdue", "true");
+  if (runsFilter.customerId) params.set("customerId", runsFilter.customerId);
+  if (runsFilter.assignee) params.set("assignee", runsFilter.assignee);
+  if (runsFilter.templateId) params.set("templateId", runsFilter.templateId);
+  if (runsFilter.q) params.set("q", runsFilter.q);
+  const data = await api(`/api/runs${params.toString() ? "?" + params : ""}`);
+  if (isStale(gen)) return;
+  const anyFilter = Object.values(runsFilter).some((v) => v);
+
+  view.innerHTML = `
+    <div class="toolbar no-print" style="margin-bottom:var(--space-4);">
+      <label class="sr-only" for="f-status">Status</label>
+      <select id="f-status" style="max-width:160px;">${selectOptions(
+        [{ value: "offen", label: "Offen" }, { value: "in_arbeit", label: "In Arbeit" }, { value: "erledigt", label: "Erledigt" }, { value: "abgebrochen", label: "Abgebrochen" }],
+        runsFilter.status,
+        { emptyLabel: "Alle Status" }
+      )}</select>
+      <label class="sr-only" for="f-customer">Kunde</label>
+      <select id="f-customer" style="max-width:200px;">${selectOptions(customersCache.map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
+      <label class="sr-only" for="f-assignee">Zuständig</label>
+      <select id="f-assignee" style="max-width:200px;">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
+      <label class="sr-only" for="f-template">Vorlage</label>
+      <select id="f-template" style="max-width:200px;">${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), runsFilter.templateId, { emptyLabel: "Alle Vorlagen" })}</select>
+      <label class="sr-only" for="f-q">Suche</label>
+      <input id="f-q" type="search" placeholder="Suche …" value="${escapeHtml(runsFilter.q)}" style="max-width:200px;">
+      <button type="button" class="chip" id="f-overdue" aria-pressed="${runsFilter.overdue}">! Überfällig</button>
+      <span class="spacer"></span>
+      ${anyFilter ? `<button class="btn btn-ghost btn-sm" id="f-reset">Filter zurücksetzen</button>` : ""}
+      <button class="btn btn-primary" id="add-run-btn">+ Durchlauf</button>
+    </div>
+    <div id="runs-body"></div>
+  `;
+  const onFilter = () => {
+    runsFilter.status = document.getElementById("f-status").value;
+    runsFilter.customerId = document.getElementById("f-customer").value;
+    runsFilter.assignee = document.getElementById("f-assignee").value;
+    runsFilter.templateId = document.getElementById("f-template").value;
+    runsFilter.q = document.getElementById("f-q").value.trim();
+    renderRuns();
+  };
+  ["f-status", "f-customer", "f-assignee", "f-template"].forEach((id) => document.getElementById(id).addEventListener("change", onFilter));
+  let qTimer = null;
+  document.getElementById("f-q").addEventListener("input", () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(onFilter, 300);
+  });
+  document.getElementById("f-overdue").addEventListener("click", () => {
+    runsFilter.overdue = !runsFilter.overdue;
+    renderRuns();
+  });
+  document.getElementById("f-reset")?.addEventListener("click", () => {
+    runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+    renderRuns();
+  });
+  document.getElementById("add-run-btn").addEventListener("click", () => openNewRunDialog());
+
+  const body = document.getElementById("runs-body");
+  if (data.runs.length === 0) {
+    body.innerHTML = anyFilter
+      ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Durchlauf passt zu den gewählten Filtern.</p><button class="btn btn-ghost" id="empty-reset">Filter zurücksetzen</button></div>`
+      : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run">Ersten Durchlauf anlegen</button></div>`;
+    document.getElementById("empty-reset")?.addEventListener("click", () => {
+      runsFilter = { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+      renderRuns();
+    });
+    document.getElementById("empty-new-run")?.addEventListener("click", () => openNewRunDialog());
+    return;
+  }
+  body.innerHTML = runsTableHtml(data.runs);
+  applyProgressWidths(body);
+  wireRowLinks(body);
+}
+
+async function openNewRunDialog(preset = {}) {
+  await Promise.all([loadCustomers(), loadUsers(), loadTemplates(false)]);
+  if (templatesCache.length === 0) {
+    const go = await confirmDialog("Es gibt noch keine aktive Vorlage. Zuerst eine Vorlage anlegen?", { confirmLabel: "Vorlage anlegen", danger: false });
+    if (go) navigate("#/templates/new");
+    return;
+  }
+  const overlay = openDialog(`
+    <h2>Durchlauf anlegen</h2>
+    <form id="run-form" novalidate>
+      ${field(`<label for="rf-template">Vorlage *</label>`, `<select id="rf-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: `${t.name} (${t.stepCount} Schritte, v${t.version})` })), preset.templateId)}</select>`)}
+      ${field(`<label for="rf-customer">Kunde</label>`, `<select id="rf-customer">${selectOptions(customersCache.map((c) => ({ value: c.id, label: c.name })), preset.customerId, { emptyLabel: "— kein Kunde —" })}</select>`)}
+      ${field(`<label for="rf-subject">Betreff</label>`, `<input id="rf-subject" maxlength="200" placeholder="z. B. Name des Mitarbeiters, Monat der Wartung"><span class="hint">Wird an den Vorlagennamen angehängt und bildet den Titel.</span>`)}
+      <div class="field-row">
+        ${field(`<label for="rf-assignee">Zuständig</label>`, `<select id="rf-assignee">${assigneeOptions(preset.assignee ?? me.username)}</select>`)}
+        ${field(`<label for="rf-due">Fällig am</label>`, `<input id="rf-due" type="date">`)}
+      </div>
+      <p id="rf-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rf-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Anlegen</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#rf-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#run-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = overlay.querySelector("#rf-error");
+    errEl.textContent = "";
+    try {
+      const run = await api("/api/runs", {
+        method: "POST",
+        body: {
+          templateId: Number(overlay.querySelector("#rf-template").value),
+          customerId: overlay.querySelector("#rf-customer").value || null,
+          subject: overlay.querySelector("#rf-subject").value,
+          assignee: overlay.querySelector("#rf-assignee").value,
+          dueAt: dayToDueAt(overlay.querySelector("#rf-due").value),
+        },
+      });
+      overlay.close();
+      navigate(`#/runs/${run.id}`);
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
+// --- Durchlauf-Detail --------------------------------------------------------------------------
+// Der Report enthält den Durchlauf samt Schritten bereits — ein Aufruf reicht für Ansicht und Druck.
+async function renderRunDetail(id, { focusId } = {}) {
+  const gen = renderGen;
+  let report = null;
+  try {
+    [report] = await Promise.all([api(`/api/runs/${id}/report`), loadUsers()]);
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+  }
+  if (isStale(gen)) return;
+  if (!report) {
+    view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+    return;
+  }
+  const run = report.run;
+  const locked = run.status === "abgebrochen";
+  const totalMinutes = run.steps.reduce((s, x) => s + (Number(x.estimateMinutes) || 0), 0);
+
+  view.innerHTML = `
+    <div class="no-print">
+      <p><a href="#/runs">← Alle Durchläufe</a></p>
+      <section class="card">
+        <div class="run-head">
+          <div>
+            <h2>${escapeHtml(run.title)}</h2>
+            <div class="badges" style="margin-top:var(--space-2);">${statusBadge(run)} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
+          </div>
+          <div class="actions-right">
+            <button class="btn btn-ghost" id="rd-print" title="Nachweis drucken">${ICON_PRINT} Drucken</button>
+            ${locked
+              ? `<button class="btn btn-primary" id="rd-resume">Wieder aufnehmen</button>`
+              : run.status === "erledigt"
+                ? ""
+                : `<button class="btn btn-danger" id="rd-cancel">Abbrechen</button>`}
+            ${me.isAdmin ? `<button class="btn btn-ghost" id="rd-delete" title="Durchlauf löschen">${ICON_TRASH} Löschen</button>` : ""}
+          </div>
+        </div>
+        <div class="run-progress">${progressHtml(run.progress, { large: true })}</div>
+        <dl class="facts" style="margin-top:var(--space-4);">
+          <div class="fact"><dt>Kunde</dt><dd>${escapeHtml(run.customerName || "—")}</dd></div>
+          <div class="fact"><dt>Betreff</dt><dd>${escapeHtml(run.subject || "—")}</dd></div>
+          <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee)}</select></dd></div>
+          <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
+          <div class="fact"><dt>Angelegt</dt><dd>${fmtDate(run.createdAt)} von ${escapeHtml(run.createdBy || "—")}</dd></div>
+          ${run.startedAt ? `<div class="fact"><dt>Begonnen</dt><dd>${fmtDate(run.startedAt)}</dd></div>` : ""}
+          ${run.completedAt ? `<div class="fact"><dt>Abgeschlossen</dt><dd>${fmtDate(run.completedAt)}</dd></div>` : ""}
+          ${totalMinutes ? `<div class="fact"><dt>Geschätzt</dt><dd>${fmtMinutes(totalMinutes)}</dd></div>` : ""}
+        </dl>
+        <div class="field" style="margin-top:var(--space-4);">
+          <label for="rd-notes">Notizen zum Durchlauf</label>
+          <textarea id="rd-notes" rows="2" maxlength="4000" ${locked ? "disabled" : ""}>${escapeHtml(run.notes)}</textarea>
+          <span class="hint" id="rd-notes-status">${locked ? "Abgebrochener Durchlauf — zum Bearbeiten wieder aufnehmen." : "Wird beim Verlassen des Feldes gespeichert."}</span>
+        </div>
+        <p id="rd-error" class="field-error" aria-live="polite"></p>
+      </section>
+
+      <section class="card" style="margin-top:var(--space-5);">
+        <div class="card-head"><h2>Schritte</h2><span class="muted">${escapeHtml(run.progress.label)} abgeschlossen</span></div>
+        <ol class="step-list" id="step-list">
+          ${run.steps.map((s) => stepItemHtml(s, locked)).join("")}
+        </ol>
+      </section>
+    </div>
+    ${reportHtml(report)}
+  `;
+  applyProgressWidths(view);
+  wireRunDetail(run);
+  if (focusId) document.getElementById(focusId)?.focus();
+}
+
+function stepItemHtml(s, locked) {
+  const cls = s.done ? "is-done" : s.skipped ? "is-skipped" : "";
+  const proof = s.done
+    ? `<div class="step-proof">✓ Erledigt von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}</div>`
+    : s.skipped
+      ? `<div class="step-proof">→ Übersprungen von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}${s.skipReason ? ` — Grund: ${escapeHtml(s.skipReason)}` : ""}</div>`
+      : "";
+  return `<li class="step-item ${cls}" data-step="${s.id}">
+    <div class="step-check-wrap">
+      <input type="checkbox" class="step-check" id="step-${s.id}" data-step="${s.id}" ${s.done ? "checked" : ""} ${locked ? "disabled" : ""} aria-label="Schritt ${s.position} erledigt: ${escapeHtml(s.title)}">
+    </div>
+    <div class="step-body">
+      <div class="step-title-row">
+        <span class="step-num">${s.position}.</span>
+        <label class="step-title" for="step-${s.id}">${escapeHtml(s.title)}</label>
+        ${s.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
+        ${s.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
+      </div>
+      <div class="step-meta">
+        ${s.role ? `<span>Rolle: ${escapeHtml(s.role)}</span>` : ""}
+        ${s.estimateMinutes ? `<span>ca. ${fmtMinutes(s.estimateMinutes)}</span>` : ""}
+      </div>
+      ${s.description ? `<details class="step-desc"><summary>Beschreibung</summary><p>${escapeHtml(s.description)}</p></details>` : ""}
+      ${proof}
+      <div class="step-tools">
+        <div class="step-note field">
+          <label class="sr-only" for="note-${s.id}">Notiz zu Schritt ${s.position}</label>
+          <textarea id="note-${s.id}" class="step-note-input" data-step="${s.id}" rows="1" maxlength="2000" placeholder="Notiz (z. B. Ticketnummer, Seriennummer)" ${locked ? "disabled" : ""}>${escapeHtml(s.note || "")}</textarea>
+          <span class="step-note-status" id="note-status-${s.id}"></span>
+        </div>
+        ${locked ? "" : s.done || s.skipped
+          ? `<button type="button" class="btn btn-ghost btn-sm step-reopen" data-step="${s.id}">Wieder öffnen</button>`
+          : `<button type="button" class="btn btn-ghost btn-sm step-skip" data-step="${s.id}" data-required="${s.required ? 1 : 0}">Überspringen …</button>`}
+      </div>
+    </div>
+  </li>`;
+}
+
+function reportHtml(report) {
+  const r = report.run;
+  return `<section class="print-only print-report" aria-hidden="true">
+    <h1>Nachweis: ${escapeHtml(r.title)}</h1>
+    <dl class="print-head">
+      <dt>Kunde</dt><dd>${escapeHtml(r.customerName || "—")}</dd>
+      <dt>Betreff</dt><dd>${escapeHtml(r.subject || "—")}</dd>
+      <dt>Vorlage</dt><dd>${escapeHtml(r.templateName || "—")} (Version ${r.templateVersion})</dd>
+      <dt>Zuständig</dt><dd>${escapeHtml(r.assigneeName || "—")}</dd>
+      <dt>Status</dt><dd>${escapeHtml(STATUS_LABELS[r.status] || r.status)} — ${escapeHtml(r.progress.label)} Schritte abgeschlossen (${r.progress.percent} %)</dd>
+      <dt>Fällig am</dt><dd>${fmtDay(r.dueAt)}</dd>
+      <dt>Angelegt</dt><dd>${fmtDate(r.createdAt)} von ${escapeHtml(r.createdBy || "—")}</dd>
+      <dt>Abgeschlossen</dt><dd>${r.completedAt ? fmtDate(r.completedAt) : "—"}</dd>
+      ${r.notes ? `<dt>Notizen</dt><dd>${escapeHtml(r.notes)}</dd>` : ""}
+    </dl>
+    <table>
+      <thead><tr><th>Nr.</th><th>Schritt</th><th>Status</th><th>Wer</th><th>Wann</th><th>Notiz</th></tr></thead>
+      <tbody>${report.steps
+        .map(
+          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${s.status === "erledigt" ? "✓ erledigt" : s.status === "übersprungen" ? "→ übersprungen" : "– offen"}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td></tr>`
+        )
+        .join("")}</tbody>
+    </table>
+    <p class="print-footer">* Pflichtschritt. Gedruckt am ${fmtDate(report.generatedAt)} von ${escapeHtml(report.generatedBy)} — ${escapeHtml(report.brandName)}</p>
+    <div class="signature-row">
+      <div>Datum, Unterschrift Bearbeiter</div>
+      <div>Datum, Unterschrift Kunde</div>
+    </div>
+  </section>`;
+}
+
+function wireRunDetail(run) {
+  const errEl = document.getElementById("rd-error");
+  const showErr = (msg) => { errEl.textContent = msg; };
+  const patchRun = async (body) => {
+    showErr("");
+    try {
+      await api(`/api/runs/${run.id}`, { method: "PATCH", body });
+      return true;
+    } catch (err) {
+      showErr(err.message);
+      return false;
+    }
+  };
+  // Notizen speichern beim Verlassen des Feldes — meist genau dann, wenn daneben ein Ankreuzfeld
+  // geklickt wird. Vor dem Neuzeichnen warten wir auf diese Speicherungen, sonst zeigt die neue
+  // Ansicht kurz den alten Notiztext.
+  const pendingNoteSaves = new Set();
+  const patchStep = async (stepId, body) => {
+    showErr("");
+    try {
+      await api(`/api/runs/${run.id}/steps/${stepId}`, { method: "PATCH", body });
+      await Promise.allSettled([...pendingNoteSaves]);
+      await renderRunDetail(run.id, { focusId: `step-${stepId}` });
+      return true;
+    } catch (err) {
+      showErr(err.message);
+      return false;
+    }
+  };
+
+  document.getElementById("rd-print").addEventListener("click", () => window.print());
+  document.getElementById("rd-cancel")?.addEventListener("click", async () => {
+    if (!(await confirmDialog("Durchlauf abbrechen? Die Schritte bleiben erhalten, können aber nicht mehr bearbeitet werden, bis der Durchlauf wieder aufgenommen wird.", { confirmLabel: "Abbrechen bestätigen" }))) return;
+    if (await patchRun({ status: "abgebrochen" })) renderRunDetail(run.id);
+  });
+  document.getElementById("rd-resume")?.addEventListener("click", async () => {
+    if (await patchRun({ status: "offen" })) renderRunDetail(run.id);
+  });
+  document.getElementById("rd-delete")?.addEventListener("click", async () => {
+    if (!(await confirmDialog("Durchlauf samt Nachweis endgültig löschen?"))) return;
+    try {
+      await api(`/api/runs/${run.id}`, { method: "DELETE" });
+      navigate("#/runs");
+    } catch (err) {
+      showErr(err.message);
+    }
+  });
+  document.getElementById("rd-assignee").addEventListener("change", async (e) => {
+    if (await patchRun({ assignee: e.target.value })) renderRunDetail(run.id);
+  });
+  document.getElementById("rd-due").addEventListener("change", async (e) => {
+    if (await patchRun({ dueAt: dayToDueAt(e.target.value) })) renderRunDetail(run.id);
+  });
+  const notes = document.getElementById("rd-notes");
+  notes.addEventListener("blur", async () => {
+    if (notes.value.trim() === (run.notes || "")) return;
+    const status = document.getElementById("rd-notes-status");
+    if (await patchRun({ notes: notes.value })) {
+      run.notes = notes.value.trim();
+      status.textContent = "Gespeichert.";
+      setTimeout(() => (status.textContent = "Wird beim Verlassen des Feldes gespeichert."), 1500);
+    }
+  });
+
+  view.querySelectorAll(".step-check").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const ok = await patchStep(Number(cb.dataset.step), { done: cb.checked });
+      if (!ok) cb.checked = !cb.checked;
+    });
+  });
+  view.querySelectorAll(".step-reopen").forEach((btn) => btn.addEventListener("click", () => patchStep(Number(btn.dataset.step), { done: false })));
+  view.querySelectorAll(".step-skip").forEach((btn) => btn.addEventListener("click", () => openSkipDialog(run, Number(btn.dataset.step), btn.dataset.required === "1", patchStep)));
+  view.querySelectorAll(".step-note-input").forEach((ta) => {
+    const status = document.getElementById(`note-status-${ta.dataset.step}`);
+    const original = ta.value;
+    ta.addEventListener("blur", async () => {
+      if (ta.value.trim() === original.trim()) return;
+      showErr("");
+      const save = api(`/api/runs/${run.id}/steps/${ta.dataset.step}`, { method: "PATCH", body: { note: ta.value } });
+      pendingNoteSaves.add(save);
+      try {
+        await save;
+        status.textContent = "Notiz gespeichert.";
+        setTimeout(() => (status.textContent = ""), 1500);
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        pendingNoteSaves.delete(save);
+      }
+    });
+  });
+}
+
+function openSkipDialog(run, stepId, required, patchStep) {
+  const step = run.steps.find((s) => s.id === stepId);
+  const overlay = openDialog(`
+    <h2>Schritt überspringen</h2>
+    <p>${escapeHtml(step ? step.title : "")}</p>
+    <form id="skip-form" novalidate>
+      ${field(
+        `<label for="skip-reason">Begründung${required ? " *" : ""}</label>`,
+        `<textarea id="skip-reason" rows="3" maxlength="500" ${required ? "required minlength=\"5\"" : ""} placeholder="Warum entfällt dieser Schritt?"></textarea><span class="hint">${required ? "Pflichtschritt: eine Begründung mit mindestens 5 Zeichen ist erforderlich und erscheint im Nachweis." : "Optional. Erscheint im Nachweis."}</span>`
+      )}
+      <p id="skip-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="skip-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Als übersprungen markieren</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#skip-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#skip-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const reason = overlay.querySelector("#skip-reason").value.trim();
+    const errEl = overlay.querySelector("#skip-error");
+    if (required && reason.length < 5) {
+      errEl.textContent = "Begründung mit mindestens 5 Zeichen erforderlich.";
+      overlay.querySelector("#skip-reason").setAttribute("aria-invalid", "true");
+      return;
+    }
+    try {
+      await api(`/api/runs/${run.id}/steps/${stepId}`, { method: "PATCH", body: { skipped: true, skipReason: reason } });
+      overlay.close();
+      renderRunDetail(run.id, { focusId: `step-${stepId}` });
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
+// --- Vorlagen ----------------------------------------------------------------------------------
+let showArchived = false;
+
+async function renderTemplates() {
+  const gen = renderGen;
+  const templates = await loadTemplates(true);
+  if (isStale(gen)) return;
+  const shown = showArchived ? templates : templates.filter((t) => !t.archived);
+  const archivedCount = templates.filter((t) => t.archived).length;
+
+  view.innerHTML = `
+    <div class="toolbar" style="margin-bottom:var(--space-4);">
+      ${archivedCount ? `<button type="button" class="chip" id="tpl-show-archived" aria-pressed="${showArchived}">Archivierte anzeigen <span class="chip-count">${archivedCount}</span></button>` : ""}
+      <span class="spacer"></span>
+      <button class="btn btn-primary" id="add-template-btn">+ Vorlage</button>
+    </div>
+    <div id="templates-body"></div>
+  `;
+  document.getElementById("tpl-show-archived")?.addEventListener("click", () => {
+    showArchived = !showArchived;
+    renderTemplates();
+  });
+  document.getElementById("add-template-btn").addEventListener("click", () => navigate("#/templates/new"));
+
+  const body = document.getElementById("templates-body");
+  if (shown.length === 0) {
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Eine Vorlage ist die Schrittliste eines wiederkehrenden Ablaufs — mit Rolle, Pflichtkennzeichen und geschätzter Dauer je Schritt. Aus ihr werden Durchläufe gestartet.</p><button class="btn btn-primary" id="empty-new-template">Erste Vorlage anlegen</button></div>`;
+    document.getElementById("empty-new-template").addEventListener("click", () => navigate("#/templates/new"));
+    return;
+  }
+  body.innerHTML = `<div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Name</th><th>Kategorie</th><th class="num">Schritte</th><th class="num">Pflicht</th><th class="num">Dauer</th><th class="num">Version</th><th class="num">Durchläufe</th><th>Status</th><th></th></tr></thead>
+    <tbody>${shown
+      .map(
+        (t) => `<tr>
+      <td><a class="row-title" href="#/templates/${t.id}">${escapeHtml(t.name)}</a>${t.description ? `<span class="row-sub">${escapeHtml(t.description.length > 90 ? t.description.slice(0, 90) + "…" : t.description)}</span>` : ""}</td>
+      <td>${escapeHtml(t.category || "—")}</td>
+      <td class="num">${t.stepCount}</td>
+      <td class="num">${t.requiredCount}</td>
+      <td class="num">${fmtMinutes(t.estimateMinutes) || "—"}</td>
+      <td class="num">v${t.version}</td>
+      <td class="num">${t.runCount}</td>
+      <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="badge badge-ok">✓ Aktiv</span>`}</td>
+      <td class="actions">${t.archived ? "" : `<button class="btn btn-ghost btn-sm tpl-start" data-id="${t.id}">Durchlauf starten</button>`}</td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+  body.querySelectorAll(".tpl-start").forEach((btn) => btn.addEventListener("click", () => openNewRunDialog({ templateId: Number(btn.dataset.id) })));
+}
+
+// Editor-Zustand: die Schrittliste lebt im Speicher; Eingaben aktualisieren sie direkt, nur
+// Hinzufügen/Entfernen/Verschieben zeichnet die Tabelle neu (und setzt den Fokus wieder).
+let editorSteps = [];
+
+function emptyStep() {
+  return { title: "", description: "", role: "", required: true, estimate_minutes: "" };
+}
+
+// id: null = neue Vorlage; sonst eine ID aus dem Hash (kann unbekannt sein).
+async function renderTemplateEditor(id) {
+  const gen = renderGen;
+  let tpl = null;
+  if (id !== null) {
+    try {
+      tpl = await api(`/api/templates/${id}`);
+    } catch (err) {
+      if (!isNotFound(err)) throw err;
+    }
+    if (!tpl) {
+      if (!isStale(gen)) view.innerHTML = notFoundHtml("Vorlage", "#/templates", "Zu den Vorlagen");
+      return;
+    }
+  }
+  await loadTemplates(true);
+  if (isStale(gen)) return;
+  editorSteps = tpl ? tpl.steps.map((s) => ({ title: s.title, description: s.description || "", role: s.role || "", required: !!s.required, estimate_minutes: s.estimate_minutes ?? "" })) : [emptyStep()];
+  const readOnly = !!(tpl && tpl.archived);
+
+  view.innerHTML = `
+    <p><a href="#/templates">← Alle Vorlagen</a></p>
+    <form id="tpl-form" class="card" novalidate>
+      <div class="card-head">
+        <h2>${tpl ? `Vorlage bearbeiten <span class="muted">v${tpl.version}</span>` : "Neue Vorlage"}</h2>
+        ${tpl ? `<div class="cluster">
+          ${tpl.archived ? `<span class="badge">– Archiviert</span>` : ""}
+          <button type="button" class="btn btn-ghost btn-sm" id="tpl-versions">Versionshistorie</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="tpl-duplicate">Duplizieren</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="tpl-archive">${tpl.archived ? "Reaktivieren" : "Archivieren"}</button>
+        </div>` : ""}
+      </div>
+      ${readOnly ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);">Archivierte Vorlage — nur lesbar. Zum Bearbeiten reaktivieren oder duplizieren.</div>` : ""}
+      <fieldset class="field-group" ${readOnly ? "disabled" : ""}>
+        <div class="field-row">
+          ${field(`<label for="tf-name">Name *</label>`, `<input id="tf-name" required maxlength="120" value="${escapeHtml(tpl ? tpl.name : "")}" placeholder="z. B. Mitarbeiter-Onboarding">`)}
+          ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" maxlength="60" list="tf-category-list" value="${escapeHtml(tpl ? tpl.category : "")}" placeholder="z. B. Personal, Wartung"><datalist id="tf-category-list">${[...new Set(templatesCache.map((t) => t.category).filter(Boolean))].map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
+        </div>
+        ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="2" maxlength="2000" placeholder="Wofür ist dieser Ablauf, wann wird er gestartet?">${escapeHtml(tpl ? tpl.description : "")}</textarea>`)}
+      </fieldset>
+
+      <h3>Schritte</h3>
+      <div class="table-wrap"><table class="data-table steps-editor" id="steps-table">
+        <thead><tr><th class="col-num">#</th><th class="col-title">Titel *</th><th class="col-desc">Beschreibung</th><th class="col-role">Rolle</th><th class="col-min">Minuten</th><th class="col-req">Pflicht</th><th class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody id="steps-body"></tbody>
+      </table></div>
+      ${readOnly ? "" : `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
+      <p id="tf-error" class="field-error" aria-live="polite" style="margin-top:var(--space-3);"></p>
+      ${readOnly ? "" : `<div class="actions" style="margin-top:var(--space-4); display:flex; gap:var(--space-2); justify-content:flex-end;">
+        <button type="button" class="btn btn-ghost" id="tf-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${tpl ? "Speichern" : "Vorlage anlegen"}</button>
+      </div>`}
+    </form>
+  `;
+  renderStepsTable(readOnly);
+
+  document.getElementById("step-add")?.addEventListener("click", () => {
+    editorSteps.push(emptyStep());
+    renderStepsTable(readOnly, { focus: { index: editorSteps.length - 1, field: "title" } });
+  });
+  document.getElementById("tf-cancel")?.addEventListener("click", () => navigate("#/templates"));
+  document.getElementById("tpl-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (readOnly) return;
+    const errEl = document.getElementById("tf-error");
+    errEl.textContent = "";
+    const body = {
+      name: document.getElementById("tf-name").value,
+      category: document.getElementById("tf-category").value,
+      description: document.getElementById("tf-description").value,
+      steps: editorSteps.map((s) => ({ ...s, estimate_minutes: s.estimate_minutes === "" ? null : Number(s.estimate_minutes) })),
+    };
+    const submitBtn = ev.target.querySelector('button[type="submit"]');
+    submitBtn.classList.add("is-busy");
+    try {
+      if (tpl) await api(`/api/templates/${tpl.id}`, { method: "PUT", body });
+      else await api("/api/templates", { method: "POST", body });
+      navigate("#/templates");
+    } catch (err) {
+      errEl.textContent = err.message;
+      view.querySelectorAll('[aria-invalid="true"]').forEach((el) => el.removeAttribute("aria-invalid"));
+      const m = /Schritt (\d+):/.exec(err.message);
+      const bad = m ? document.querySelector(`#steps-body tr[data-index="${Number(m[1]) - 1}"] input[data-field="title"]`) : /^Name/.test(err.message) ? document.getElementById("tf-name") : null;
+      if (bad) {
+        bad.setAttribute("aria-invalid", "true");
+        bad.focus();
+      }
+    } finally {
+      submitBtn.classList.remove("is-busy");
+    }
+  });
+
+  if (tpl) {
+    document.getElementById("tpl-versions").addEventListener("click", () => openVersionsDialog(tpl));
+    document.getElementById("tpl-duplicate").addEventListener("click", async () => {
+      try {
+        const copy = await api(`/api/templates/${tpl.id}/duplicate`, { method: "POST" });
+        navigate(`#/templates/${copy.id}`);
+      } catch (err) {
+        document.getElementById("tf-error").textContent = err.message;
+      }
+    });
+    document.getElementById("tpl-archive").addEventListener("click", async () => {
+      const archive = !tpl.archived;
+      if (archive && !(await confirmDialog("Vorlage archivieren? Laufende Durchläufe bleiben unverändert; neue Durchläufe können aus ihr nicht mehr gestartet werden.", { confirmLabel: "Archivieren" }))) return;
+      try {
+        await api(`/api/templates/${tpl.id}/archive`, { method: "PATCH", body: { archived: archive } });
+        // Beim Reaktivieren bleibt der Hash gleich; navigate() zeichnet dann selbst neu.
+        navigate(archive ? "#/templates" : `#/templates/${tpl.id}`);
+      } catch (err) {
+        document.getElementById("tf-error").textContent = err.message;
+      }
+    });
+  }
+}
+
+function renderStepsTable(readOnly, { focus } = {}) {
+  const body = document.getElementById("steps-body");
+  const dis = readOnly ? "disabled" : "";
+  body.innerHTML = editorSteps
+    .map(
+      (s, i) => `<tr data-index="${i}">
+      <td class="col-num">${i + 1}</td>
+      <td class="col-title"><label class="sr-only" for="st-title-${i}">Titel Schritt ${i + 1}</label><input id="st-title-${i}" data-field="title" maxlength="200" required value="${escapeHtml(s.title)}" ${dis}></td>
+      <td class="col-desc"><label class="sr-only" for="st-desc-${i}">Beschreibung Schritt ${i + 1}</label><textarea id="st-desc-${i}" data-field="description" rows="1" maxlength="2000" ${dis}>${escapeHtml(s.description)}</textarea></td>
+      <td class="col-role"><label class="sr-only" for="st-role-${i}">Rolle Schritt ${i + 1}</label><input id="st-role-${i}" data-field="role" maxlength="60" value="${escapeHtml(s.role)}" ${dis}></td>
+      <td class="col-min"><label class="sr-only" for="st-min-${i}">Minuten Schritt ${i + 1}</label><input id="st-min-${i}" data-field="estimate_minutes" type="number" min="0" max="100000" step="1" inputmode="numeric" value="${escapeHtml(String(s.estimate_minutes ?? ""))}" ${dis}></td>
+      <td class="col-req"><label class="sr-only" for="st-req-${i}">Pflicht Schritt ${i + 1}</label><input id="st-req-${i}" data-field="required" type="checkbox" ${s.required ? "checked" : ""} ${dis}></td>
+      <td class="col-tools">${readOnly ? "" : `
+        <button type="button" class="btn-icon step-up" data-index="${i}" title="Nach oben" aria-label="Schritt ${i + 1} nach oben" ${i === 0 ? "disabled" : ""}>${ICON_UP}</button>
+        <button type="button" class="btn-icon step-down" data-index="${i}" title="Nach unten" aria-label="Schritt ${i + 1} nach unten" ${i === editorSteps.length - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
+        <button type="button" class="btn-icon step-remove" data-index="${i}" title="Entfernen" aria-label="Schritt ${i + 1} entfernen">${ICON_TRASH}</button>`}</td>
+    </tr>`
+    )
+    .join("");
+  if (readOnly) return;
+
+  body.querySelectorAll("input, textarea").forEach((el) => {
+    const f = el.dataset.field;
+    el.addEventListener(f === "required" ? "change" : "input", () => {
+      const i = Number(el.closest("tr").dataset.index);
+      editorSteps[i][f] = f === "required" ? el.checked : el.value;
+    });
+    // Nur „reines“ Alt: AltGr meldet sich unter Windows als Ctrl+Alt und tippt Zeichen wie @ oder €;
+    // Alt+Buchstabe liefert auf macOS ein Sonderzeichen bzw. `key: "Dead"`, deshalb `code`.
+    el.addEventListener("keydown", (ev) => {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      const i = Number(el.closest("tr").dataset.index);
+      if (ev.key === "ArrowUp") { ev.preventDefault(); moveStep(i, -1, f); }
+      else if (ev.key === "ArrowDown") { ev.preventDefault(); moveStep(i, 1, f); }
+      else if (ev.key === "Delete") { ev.preventDefault(); removeStep(i, f); }
+      else if (ev.code === "KeyN") { ev.preventDefault(); insertStepAfter(i); }
+    });
+  });
+  body.querySelectorAll(".step-up").forEach((b) => b.addEventListener("click", () => moveStep(Number(b.dataset.index), -1, null, "up")));
+  body.querySelectorAll(".step-down").forEach((b) => b.addEventListener("click", () => moveStep(Number(b.dataset.index), 1, null, "down")));
+  body.querySelectorAll(".step-remove").forEach((b) => b.addEventListener("click", () => removeStep(Number(b.dataset.index), null, "remove")));
+
+  if (focus) {
+    const row = body.querySelector(`tr[data-index="${focus.index}"]`);
+    if (row) {
+      row.classList.add("is-moved");
+      const target = focus.field ? row.querySelector(`[data-field="${focus.field}"]`) : row.querySelector(`.step-${focus.button}:not(:disabled)`) || row.querySelector(`[data-field="title"]`);
+      target?.focus();
+    }
+  }
+}
+function moveStep(i, dir, fieldToFocus, button) {
+  const j = i + dir;
+  if (j < 0 || j >= editorSteps.length) return;
+  [editorSteps[i], editorSteps[j]] = [editorSteps[j], editorSteps[i]];
+  renderStepsTable(false, { focus: { index: j, field: fieldToFocus, button } });
+}
+function removeStep(i, fieldToFocus, button) {
+  if (editorSteps.length === 1) {
+    editorSteps[0] = emptyStep();
+    renderStepsTable(false, { focus: { index: 0, field: "title" } });
+    return;
+  }
+  editorSteps.splice(i, 1);
+  const idx = Math.min(i, editorSteps.length - 1);
+  renderStepsTable(false, { focus: { index: idx, field: fieldToFocus, button } });
+}
+function insertStepAfter(i) {
+  editorSteps.splice(i + 1, 0, emptyStep());
+  renderStepsTable(false, { focus: { index: i + 1, field: "title" } });
+}
+
+async function openVersionsDialog(tpl) {
+  const data = await api(`/api/templates/${tpl.id}/versions`);
+  const overlay = openDialog(
+    `
+    <h2>Versionshistorie: ${escapeHtml(tpl.name)}</h2>
+    <p class="muted">Jede Änderung an den Schritten erzeugt eine neue Version. Ein Durchlauf behält die Version, mit der er gestartet wurde.</p>
+    <div class="version-list">
+      ${data.versions
+        .map(
+          (v) => `<details ${v.version === data.currentVersion ? "open" : ""}>
+        <summary>Version ${v.version}${v.version === data.currentVersion ? " (aktuell)" : ""} — ${v.stepCount} Schritte, ${fmtDate(v.createdAt)}</summary>
+        <ol>${v.steps.map((s) => `<li>${escapeHtml(s.title)}${s.required ? " <span class=\"muted\">(Pflicht)</span>" : ""}${s.role ? ` <span class="muted">— ${escapeHtml(s.role)}</span>` : ""}</li>`).join("")}</ol>
+      </details>`
+        )
+        .join("")}
+    </div>
+    <div class="actions"><button type="button" class="btn btn-ghost" id="ver-close">Schließen</button></div>
+  `,
+    { wide: true }
+  );
+  overlay.querySelector("#ver-close").addEventListener("click", () => overlay.close());
+}
+
+// --- Kunden ------------------------------------------------------------------------------------
+async function renderCustomers() {
+  const gen = renderGen;
+  await loadCustomers();
+  if (isStale(gen)) return;
+  view.innerHTML = `
+    <section class="card">
+      <form id="customer-add-form" class="toolbar" novalidate style="margin-bottom:var(--space-4);">
+        <label class="sr-only" for="customer-name">Neuer Kunde</label>
+        <input id="customer-name" required maxlength="120" placeholder="Neuer Kunde, z. B. Kunde Beispiel GmbH" style="max-width:360px;">
+        <button type="submit" class="btn btn-primary">Anlegen</button>
+        <span class="spacer"></span>
+        <span class="muted">${customersCache.length} ${customersCache.length === 1 ? "Kunde" : "Kunden"}</span>
+      </form>
+      <p id="customer-error" class="field-error" aria-live="polite"></p>
+      <div id="customers-body"></div>
+    </section>
+  `;
+  const errEl = document.getElementById("customer-error");
+  document.getElementById("customer-add-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    errEl.textContent = "";
+    try {
+      await api("/api/customers", { method: "POST", body: { name: document.getElementById("customer-name").value } });
+      renderCustomers();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+  const body = document.getElementById("customers-body");
+  if (customersCache.length === 0) {
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Kunden ordnen Durchläufe zu — etwa „Onboarding bei Musterbau GmbH“. Der Name genügt; alles Weitere gehört in die Kundendokumentation.</p></div>`;
+    return;
+  }
+  body.innerHTML = `<div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Name</th><th class="num">Durchläufe</th><th>Angelegt</th><th></th></tr></thead>
+    <tbody>${customersCache
+      .map(
+        (c) => `<tr>
+      <td>${escapeHtml(c.name)}</td>
+      <td class="num">${c.runCount}</td>
+      <td>${fmtDay(c.createdAt)}</td>
+      <td class="actions">
+        <button type="button" class="btn btn-ghost btn-sm cust-runs" data-id="${c.id}">Durchläufe</button>
+        <button type="button" class="btn btn-ghost btn-sm cust-rename" data-id="${c.id}">Umbenennen</button>
+        <button type="button" class="btn btn-danger btn-sm cust-delete" data-id="${c.id}">Löschen</button>
+      </td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+  body.querySelectorAll(".cust-runs").forEach((b) =>
+    b.addEventListener("click", () => {
+      runsFilter = { status: "", overdue: false, customerId: b.dataset.id, assignee: "", templateId: "", q: "" };
+      navigate("#/runs");
+    })
+  );
+  body.querySelectorAll(".cust-rename").forEach((b) => b.addEventListener("click", () => openRenameCustomerDialog(customersCache.find((c) => String(c.id) === b.dataset.id))));
+  body.querySelectorAll(".cust-delete").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const c = customersCache.find((x) => String(x.id) === b.dataset.id);
+      const msg = c.runCount ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe verlieren die Kundenzuordnung, bleiben aber erhalten.` : `Kunde „${c.name}“ löschen?`;
+      if (!(await confirmDialog(msg))) return;
+      try {
+        await api(`/api/customers/${c.id}`, { method: "DELETE" });
+        renderCustomers();
+      } catch (err) {
+        errEl.textContent = err.message;
+      }
+    })
+  );
+}
+
+function openRenameCustomerDialog(c) {
+  const overlay = openDialog(`
+    <h2>Kunde umbenennen</h2>
+    <form id="rename-form" novalidate>
+      ${field(`<label for="rn-name">Name *</label>`, `<input id="rn-name" required maxlength="120" value="${escapeHtml(c.name)}">`)}
+      <p id="rn-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rn-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#rn-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#rename-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/customers/${c.id}`, { method: "PUT", body: { name: overlay.querySelector("#rn-name").value } });
+      overlay.close();
+      renderCustomers();
+    } catch (err) {
+      overlay.querySelector("#rn-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Boot ----------------------------------------------------------------------------------------
+(async function init() {
+  wireTabs();
+  window.addEventListener("hashchange", render);
+  try {
+    me = await api("/api/me");
+    if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
+  } catch {}
+  render();
+})();

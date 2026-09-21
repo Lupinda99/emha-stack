@@ -1,0 +1,157 @@
+/* runbooks — nur was es ausschließlich hier gibt.
+   Seitenrahmen, Überschriften, .badge/.data-table/.dialog-card/.chip/.empty-state usw.
+   kommen aus shared/tokens.css. Siehe /shared/design.html */
+
+:root { --page-max: var(--w-page); }
+
+#view { margin-top: var(--space-5); }
+
+/* --- Übersicht: Kacheln mit Wort + Zahl ------------------------------------------------------ */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--kpi-color, var(--accent-solid));
+  border-radius: var(--radius-md);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  color: inherit;
+  text-decoration: none;
+}
+.kpi:hover { box-shadow: var(--shadow-md); text-decoration: none; }
+.kpi-label { font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-semibold); text-transform: uppercase; letter-spacing: 0.04em; }
+.kpi-value { font-size: var(--fs-2xl); font-weight: var(--fw-semibold); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kpi.is-ok { --kpi-color: var(--ok); }
+.kpi.is-warn { --kpi-color: var(--warn); }
+.kpi.is-neutral { --kpi-color: var(--muted); }
+
+/* --- Fortschritt: Balken MIT Prozenttext ------------------------------------------------------ */
+.progress-cell { display: flex; align-items: center; gap: var(--space-2); min-width: 150px; }
+.progress {
+  flex: 1;
+  height: 8px;
+  min-width: 60px;
+  background: var(--border);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+.progress-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent-solid);
+  border-radius: var(--radius-pill);
+  transition: width var(--dur-2) var(--ease-out);
+}
+.progress.is-done .progress-fill { background: var(--ok); }
+.progress-text { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.progress-lg { height: 12px; }
+.progress-lg + .progress-text { font-size: var(--fs-sm); color: var(--text); }
+
+/* --- Tabellenzeilen, die eine Detailansicht öffnen ------------------------------------------- */
+.data-table tr.row-link { cursor: pointer; }
+.data-table tr.row-link:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.data-table td .row-title { font-weight: var(--fw-semibold); }
+.data-table td .row-sub { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.data-table td.actions { white-space: nowrap; text-align: right; }
+
+/* --- Durchlauf-Kopf --------------------------------------------------------------------------- */
+.run-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
+.run-head h2 { margin: 0; }
+.run-head .badges { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.run-head .actions-right { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.run-progress { margin-top: var(--space-4); }
+
+/* --- Schrittliste ----------------------------------------------------------------------------- */
+.step-list { list-style: none; margin: 0; padding: 0; }
+.step-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.step-item:last-child { border-bottom: 0; }
+.step-check-wrap { display: flex; align-items: flex-start; padding-top: 2px; }
+/* Große Trefferfläche: das Ankreuzfeld selbst ist 24 px, die Beschriftung daneben ist mit klickbar. */
+/* tokens.css setzt input[type="checkbox"] auf 16 px (0,1,1) — die Klasse allein (0,1,0) verlöre. */
+input[type="checkbox"].step-check { width: 24px; height: 24px; margin: 0; cursor: pointer; flex: none; }
+input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
+.step-body { min-width: 0; }
+.step-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.step-title { font-weight: var(--fw-semibold); cursor: pointer; }
+.step-num { color: var(--muted); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); }
+.step-item.is-done .step-title { text-decoration: line-through; color: var(--muted); }
+.step-item.is-skipped .step-title { color: var(--muted); font-style: italic; }
+.step-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
+.step-desc { margin-top: var(--space-2); font-size: var(--fs-sm); }
+.step-desc summary { cursor: pointer; color: var(--accent); font-size: var(--fs-xs); }
+.step-desc p { margin: var(--space-1) 0 0; white-space: pre-wrap; }
+.step-proof { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
+.step-proof strong { color: var(--text); font-weight: var(--fw-semibold); }
+.step-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-start; margin-top: var(--space-2); }
+.step-note { flex: 1; min-width: 200px; }
+.step-note textarea { min-height: 2.4rem; font-size: var(--fs-sm); }
+.step-note-status { font-size: var(--fs-xs); color: var(--muted); min-height: 1em; }
+
+/* --- Vorlagen-Editor: Schritt-Tabelle ------------------------------------------------------- */
+.steps-editor th, .steps-editor td { vertical-align: middle; }
+.steps-editor td { padding: 0.3rem 0.35rem; }
+.steps-editor input, .steps-editor textarea { font-size: var(--fs-sm); padding: 0.35rem 0.5rem; }
+.steps-editor textarea { min-height: 2.2rem; resize: vertical; }
+.steps-editor .col-num { width: 2.5rem; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.steps-editor .col-title { min-width: 200px; }
+.steps-editor .col-desc { min-width: 220px; }
+.steps-editor .col-role { width: 150px; }
+.steps-editor .col-min { width: 80px; }
+.steps-editor .col-req { width: 70px; text-align: center; }
+.steps-editor .col-req input { width: 24px; height: 24px; }
+.steps-editor .col-tools { white-space: nowrap; width: 1%; }
+.steps-editor .col-tools .btn-icon { min-width: 32px; min-height: 32px; }
+.steps-editor tr.is-moved td { animation: fade-in var(--dur-2) var(--ease-out); }
+.editor-hint { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-2); }
+.editor-hint kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+/* --- Versionshistorie ------------------------------------------------------------------------ */
+.version-list details { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
+.version-list summary { cursor: pointer; font-weight: var(--fw-semibold); font-size: var(--fs-sm); }
+.version-list ol { margin: var(--space-2) 0 0; padding-left: 1.4rem; font-size: var(--fs-sm); }
+
+/* Dialoge mit Auswahl-Liste dürfen etwas breiter sein als das Standard-Formular. */
+.dialog-card.is-wide { max-width: 640px; }
+
+/* --- Druckansicht (Nachweis) ----------------------------------------------------------------- */
+.print-only { display: none; }
+@media print {
+  .print-only { display: block; }
+  .no-print, .ops-assistant-fab, .ops-assistant-panel { display: none !important; }
+  .print-report { font-size: 11pt; color: #000; }
+  .print-report h1 { font-size: 16pt; margin: 0 0 6pt; }
+  .print-report .print-head { display: grid; grid-template-columns: max-content 1fr; gap: 2pt 12pt; margin: 0 0 12pt; font-size: 10pt; }
+  .print-report .print-head dt { font-weight: var(--fw-semibold); }
+  .print-report .print-head dd { margin: 0; }
+  .print-report table { width: 100%; border-collapse: collapse; font-size: 9.5pt; }
+  .print-report th, .print-report td { border: 1px solid #000; padding: 3pt 5pt; text-align: left; vertical-align: top; color: #000; }
+  .print-report th { background: #eee; }
+  .print-report tr { page-break-inside: avoid; }
+  .signature-row { display: flex; gap: 24pt; margin-top: 36pt; page-break-inside: avoid; }
+  .signature-row > div { flex: 1; border-top: 1px solid #000; padding-top: 4pt; font-size: 9pt; }
+  .print-footer { margin-top: 12pt; font-size: 8pt; color: #333; }
+}

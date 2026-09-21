@@ -1,0 +1,896 @@
+const view = document.getElementById("view");
+
+// textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
+// stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
+// ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
+function escapeHtml(str) {
+  const d = document.createElement("div");
+  d.textContent = str ?? "";
+  return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function fmtDateTime(ts) {
+  return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "—";
+}
+function fmtDay(ts) {
+  return ts ? new Date(ts).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
+}
+// valid_until ist ein reines Datum (JJJJ-MM-TT) ohne Uhrzeit — nicht über Date() drehen, sonst
+// rutscht es je nach Zeitzone einen Tag.
+function fmtIsoDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : "—";
+}
+function tsToInputDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function inputDateToTs(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0).getTime() : null;
+}
+function todayInputDate() {
+  return tsToInputDate(Date.now());
+}
+function fmtHours(v) {
+  if (v == null) return "—";
+  return `${String(v).replace(".", ",")} h`;
+}
+// Mehrzeilige Felder: eine Zeile je Schritt. Eine vorhandene Nummerierung („1.“, „2)“) wird
+// entfernt, weil die Liste sie selbst erzeugt — sonst stünde sie doppelt.
+function lines(text) {
+  return String(text || "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim())
+    .filter(Boolean);
+}
+function listHtml(text, tag = "ol") {
+  const items = lines(text);
+  if (items.length === 0) return `<p class="muted">—</p>`;
+  return `<${tag}>${items.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</${tag}>`;
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, {
+    method: opts?.method || "GET",
+    headers: opts?.body ? { "content-type": "application/json" } : undefined,
+    body: opts?.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Fehler (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// --- Icons (24er viewBox, stroke currentColor, wie in status) ---------------------------------
+function icon(paths, size = 16) {
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+const ICON_UP = icon('<polyline points="18 15 12 9 6 15"></polyline>');
+const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
+const ICON_EDIT = icon('<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path>');
+const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
+const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
+const ICON_CHECK = icon('<polyline points="20 6 9 17 4 12"></polyline>', 18);
+const ICON_CROSS = icon('<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>', 18);
+const ICON_PHONE = icon('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"></path>', 24);
+const ICON_BOOK = icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>', 40);
+
+// --- Konstanten vom Server ---------------------------------------------------------------------
+let kinds = { systemKinds: ["Server", "Dienst", "Netz", "Cloud", "Telefonie", "Sonstiges"], criticalities: ["hoch", "mittel", "niedrig"], scenarioKinds: [], scenarioKindLabels: {}, standardScenarioKinds: [], brandName: "" };
+async function loadKinds() {
+  if (kinds.scenarioKinds.length > 0) return kinds;
+  try {
+    kinds = await api("/api/kinds");
+  } catch {
+    // Fallback oben bleibt — das Formular ist dann trotzdem benutzbar.
+  }
+  return kinds;
+}
+const CRITICALITY_BADGE = { hoch: "badge-danger", mittel: "badge-warn", niedrig: "" };
+function criticalityBadge(c) {
+  return `<span class="badge ${CRITICALITY_BADGE[c] || ""}">${escapeHtml(c)}</span>`;
+}
+function scenarioKindLabel(kind) {
+  return kinds.scenarioKindLabels[kind] || kind;
+}
+
+// --- Dialoge -----------------------------------------------------------------------------------
+// Schließen geht immer über overlay.close(): Escape, Klick auf den Hintergrund, Abbrechen und
+// erfolgreiches Speichern laufen durch dieselbe Stelle, damit der Fokus zuverlässig zum auslösenden
+// Element zurückkehrt und ein wartendes confirmDialog() nie unaufgelöst hängen bleibt.
+function openDialog(html, { wide = false, onClose } = {}) {
+  const opener = document.activeElement;
+  const overlay = document.createElement("div");
+  overlay.className = "overlay";
+  overlay.innerHTML = `<div class="dialog-card${wide ? " is-wide" : ""}" role="dialog" aria-modal="true">${html}</div>`;
+  overlay.close = () => {
+    if (!overlay.isConnected) return;
+    overlay.remove();
+    if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    if (onClose) onClose();
+  };
+  overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.close(); });
+  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); overlay.close(); } });
+  document.body.appendChild(overlay);
+  const first = overlay.querySelector("input:not([type=hidden]), select, textarea, button");
+  if (first) first.focus();
+  return overlay;
+}
+
+// Never window.confirm()/alert() — those block the whole tab and don't match the app's look.
+// Der Fokus liegt auf „Abbrechen“: Enter aus Versehen darf nichts löschen.
+function confirmDialog(message, { confirmLabel = "Löschen" } = {}) {
+  return new Promise((resolve) => {
+    let result = false;
+    const overlay = openDialog(
+      `<h2>Bestätigen</h2>
+      <p>${escapeHtml(message)}</p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
+        <button type="button" class="btn btn-danger" id="confirm-yes">${escapeHtml(confirmLabel)}</button>
+      </div>`,
+      { onClose: () => resolve(result) }
+    );
+    overlay.querySelector("#confirm-no").addEventListener("click", () => overlay.close());
+    overlay.querySelector("#confirm-yes").addEventListener("click", () => { result = true; overlay.close(); });
+    overlay.querySelector("#confirm-no").focus();
+  });
+}
+
+function field(labelHtml, controlHtml, hint) {
+  return `<div class="field">${labelHtml}${controlHtml}${hint ? `<span class="hint">${hint}</span>` : ""}</div>`;
+}
+function required(label) {
+  return `${label} <span aria-hidden="true">*</span><span class="sr-only"> (Pflichtfeld)</span>`;
+}
+
+// Formular-Dialog: Enter speichert (submit), Escape bricht ab, Fehler als Text unter dem Formular.
+function formDialog({ title, bodyHtml, wide = false, submitLabel = "Speichern", onSubmit }) {
+  const overlay = openDialog(
+    `<h2>${escapeHtml(title)}</h2>
+     <form id="dlg-form" class="field-group" novalidate>
+       ${bodyHtml}
+       <p id="dlg-error" class="field-error" role="alert"></p>
+       <div class="actions">
+         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
+         <button type="submit" class="btn btn-primary">${escapeHtml(submitLabel)}</button>
+       </div>
+     </form>`,
+    { wide }
+  );
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#dlg-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = overlay.querySelector('button[type="submit"]');
+    btn.classList.add("is-busy");
+    try {
+      await onSubmit(overlay);
+      overlay.close();
+    } catch (err) {
+      overlay.querySelector("#dlg-error").textContent = err.message;
+      btn.classList.remove("is-busy");
+    }
+  });
+  return overlay;
+}
+function val(overlay, id) {
+  const el = overlay.querySelector("#" + id);
+  return el ? el.value : "";
+}
+
+// --- Router ------------------------------------------------------------------------------------
+// #/                          Kundenliste
+// #/kunden/:id                Kundenansicht mit Reitern
+// #/kunden/:id/karte[/dl]     Notfallkarte (A4, mit /dl DIN lang)
+// #/kunden/:id/handbuch       Handbuch (Druck)
+let activeTab = "kontakte";
+let activeCustomerId = null;
+
+function parseRoute() {
+  const hash = location.hash.replace(/^#/, "") || "/";
+  const m = /^\/kunden\/(\d+)(?:\/(karte|handbuch))?(?:\/(dl))?\/?$/.exec(hash);
+  if (m) return { page: m[2] || "customer", id: Number(m[1]), format: m[3] || "a4" };
+  return { page: "list" };
+}
+
+// Schnelles Vor/Zurück im Verlauf startet mehrere route()-Aufrufe parallel; nur der jüngste darf
+// am Ende noch in #view schreiben, sonst überholt eine ältere, langsamere Antwort die aktuelle.
+let routeSeq = 0;
+async function route() {
+  const seq = ++routeSeq;
+  const r = parseRoute();
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  try {
+    await loadKinds();
+    if (seq !== routeSeq) return;
+    if (r.page === "list") await renderList();
+    else if (r.page === "customer") await renderCustomer(r.id);
+    else if (r.page === "karte") await renderCard(r.id, r.format);
+    else if (r.page === "handbuch") await renderHandbook(r.id);
+  } catch (err) {
+    if (seq !== routeSeq) return;
+    if (err.status === 404) {
+      view.innerHTML = `<div class="empty-state">
+        <h2>Kunde nicht gefunden</h2>
+        <p>Der Eintrag existiert nicht mehr oder der Link ist veraltet.</p>
+        <a class="btn btn-primary" href="#/">Zur Kundenliste</a>
+      </div>`;
+      return;
+    }
+    view.innerHTML = `<p class="field-error" role="alert">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+  }
+}
+window.addEventListener("hashchange", route);
+
+// --- Kundenliste -------------------------------------------------------------------------------
+async function renderList() {
+  const { customers } = await api("/api/customers");
+  view.innerHTML = `
+    <div class="view-header">
+      <h1>IT-Notfallhandbuch</h1>
+      <div class="cluster">
+        <button type="button" class="btn btn-primary" id="customer-new">Kunde anlegen</button>
+      </div>
+    </div>
+    ${
+      customers.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-5)">
+             <span class="icon">${ICON_BOOK}</span>
+             <h2>Noch kein Kunde</h2>
+             <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
+             <button type="button" class="btn btn-primary" id="customer-new-empty">Ersten Kunden anlegen</button>
+           </div>`
+        : `<ul class="customer-grid" style="margin-top:var(--space-5)">${customers.map(customerCardHtml).join("")}</ul>`
+    }
+  `;
+  view.querySelectorAll("#customer-new, #customer-new-empty").forEach((btn) => btn.addEventListener("click", () => openCustomerDialog(null)));
+}
+
+function customerCardHtml(c) {
+  const pct = c.completeness.percent;
+  const word = c.completeness.complete ? "vollständig" : "lückenhaft";
+  return `<li>
+    <a class="customer-card" href="#/kunden/${c.id}">
+      <h2>${escapeHtml(c.name)}</h2>
+      <span class="address">${escapeHtml(c.address || "Keine Adresse hinterlegt")}</span>
+      <span class="completeness-bar ${c.completeness.complete ? "is-complete" : ""}" aria-hidden="true"><span style="width:${pct}%"></span></span>
+      <span><strong class="num">${pct} %</strong> <span class="${c.completeness.complete ? "status-ok" : "status-warn"}">${c.completeness.complete ? "✓" : "!"} ${word}</span></span>
+      <span class="meta-row">
+        <span>Letzte Prüfung: ${fmtDay(c.last_reviewed_at)}</span>
+        <span>Gültig bis: ${fmtIsoDay(c.valid_until)}</span>
+      </span>
+      <span class="meta-row">
+        <span>${c.counts.contacts} Kontakte · ${c.counts.systems} Systeme · ${c.counts.scenarios} Szenarien</span>
+      </span>
+    </a>
+  </li>`;
+}
+
+function openCustomerDialog(customer) {
+  formDialog({
+    title: customer ? "Kunde bearbeiten" : "Kunde anlegen",
+    bodyHtml: `
+      ${field(`<label for="cf-name">${required("Name")}</label>`, `<input id="cf-name" required maxlength="120" value="${escapeHtml(customer?.name || "")}">`)}
+      ${field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`)}
+      ${field(`<label for="cf-notes">Notizen</label>`, `<textarea id="cf-notes" rows="3" maxlength="2000">${escapeHtml(customer?.notes || "")}</textarea>`, "Interne Hinweise, erscheinen nicht im Druck.")}
+    `,
+    submitLabel: customer ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = { name: val(o, "cf-name"), address: val(o, "cf-address"), notes: val(o, "cf-notes") };
+      if (customer) {
+        await api(`/api/customers/${customer.id}`, { method: "PUT", body });
+        await route();
+      } else {
+        const { id } = await api("/api/customers", { method: "POST", body });
+        location.hash = `#/kunden/${id}`;
+      }
+    },
+  });
+}
+
+// --- Kundenansicht -----------------------------------------------------------------------------
+const TABS = [
+  { key: "kontakte", label: "Kontakte" },
+  { key: "systeme", label: "Systeme" },
+  { key: "szenarien", label: "Szenarien" },
+  { key: "handbuch", label: "Handbuch" },
+];
+
+// Wer ich bin, ändert sich innerhalb einer Sitzung nicht — einmal laden reicht.
+let mePromise = null;
+function loadMe() {
+  if (!mePromise) mePromise = api("/api/me").catch(() => ({ isAdmin: false }));
+  return mePromise;
+}
+
+async function renderCustomer(id) {
+  if (activeCustomerId !== id) activeTab = "kontakte";
+  activeCustomerId = id;
+  const [customer, me] = await Promise.all([api(`/api/customers/${id}`), loadMe()]);
+  const revisions = activeTab === "handbuch" ? (await api(`/api/customers/${id}/revisions`)).revisions : [];
+  const comp = customer.completeness;
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
+        <h1>${escapeHtml(customer.name)}</h1>
+        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></p>
+      </div>
+      <div class="cluster">
+        <a class="btn btn-ghost" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
+        <a class="btn btn-ghost" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
+        <button type="button" class="btn btn-ghost" id="customer-edit">Kunde bearbeiten</button>
+        ${me.isAdmin ? `<button type="button" class="btn btn-danger" id="customer-delete">Löschen</button>` : ""}
+      </div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Bereich">
+      ${TABS.map((t) => `<button type="button" role="tab" id="tab-${t.key}" aria-selected="${t.key === activeTab}" aria-controls="panel" class="tab-btn ${t.key === activeTab ? "active" : ""}" data-tab="${t.key}">${t.label}</button>`).join("")}
+    </div>
+    <div id="panel" role="tabpanel" aria-labelledby="tab-${activeTab}" style="margin-top:var(--space-5)"></div>
+  `;
+  view.querySelector("#customer-edit").addEventListener("click", () => openCustomerDialog(customer));
+  view.querySelector("#customer-delete")?.addEventListener("click", async () => {
+    if (!(await confirmDialog(`Kunde „${customer.name}“ mit allen Kontakten, Systemen, Szenarien und dem Änderungsprotokoll löschen?`))) return;
+    await api(`/api/customers/${id}`, { method: "DELETE" });
+    location.hash = "#/";
+  });
+  wireTablist(view.querySelector('[role="tablist"]'), async (tab) => {
+    activeTab = tab.dataset.tab;
+    await renderCustomer(id);
+    document.getElementById(tab.id)?.focus();
+  });
+
+  const panel = view.querySelector("#panel");
+  if (activeTab === "kontakte") renderContacts(panel, customer);
+  else if (activeTab === "systeme") renderSystems(panel, customer);
+  else if (activeTab === "szenarien") renderScenarios(panel, customer);
+  else renderHandbookTab(panel, customer, revisions);
+}
+
+// Hoch/Runter: Liste lokal umsortieren und komplett als PATCH schicken — der Server prüft, dass
+// die Liste genau die vorhandenen Einträge enthält.
+async function moveItem(customerId, kind, items, index, delta) {
+  const ids = items.map((i) => i.id);
+  const target = index + delta;
+  if (target < 0 || target >= ids.length) return;
+  [ids[index], ids[target]] = [ids[target], ids[index]];
+  await api(`/api/customers/${customerId}/${kind}/order`, { method: "PATCH", body: { ids } });
+  await renderCustomer(customerId);
+}
+function orderButtons(kindLabel, index, total) {
+  return `<span class="row-actions">
+    <button type="button" class="btn-icon move-up" data-index="${index}" aria-label="${kindLabel} nach oben" ${index === 0 ? "disabled" : ""}>${ICON_UP}</button>
+    <button type="button" class="btn-icon move-down" data-index="${index}" aria-label="${kindLabel} nach unten" ${index === total - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
+  </span>`;
+}
+function wireOrder(panel, customerId, kind, items) {
+  panel.querySelectorAll(".move-up").forEach((b) => b.addEventListener("click", () => moveItem(customerId, kind, items, Number(b.dataset.index), -1)));
+  panel.querySelectorAll(".move-down").forEach((b) => b.addEventListener("click", () => moveItem(customerId, kind, items, Number(b.dataset.index), 1)));
+}
+
+// --- Kontakte ----------------------------------------------------------------------------------
+function renderContacts(panel, customer) {
+  const contacts = customer.contacts;
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted" style="margin:0">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" id="contact-new">Kontakt anlegen</button>
+    </div>
+    ${
+      contacts.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty">Ersten Kontakt anlegen</button></div>`
+        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+            <thead><tr><th class="num">#</th><th>Rolle</th><th>Name</th><th>Telefon</th><th>E-Mail</th><th>Erreichbarkeit</th><th></th><th></th></tr></thead>
+            <tbody>${contacts
+              .map(
+                (c, i) => `<tr>
+                  <td class="num">${i + 1}</td>
+                  <td>${escapeHtml(c.role)}</td>
+                  <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}</td>
+                  <td class="mono phone-cell">${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}</td>
+                  <td>${escapeHtml(c.email || "—")}</td>
+                  <td>${escapeHtml(c.availability || "—")}</td>
+                  <td>${orderButtons("Kontakt", i, contacts.length)}</td>
+                  <td><span class="row-actions">
+                    <button type="button" class="btn-icon edit-btn" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} bearbeiten">${ICON_EDIT}</button>
+                    <button type="button" class="btn-icon is-danger delete-btn" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} löschen">${ICON_TRASH}</button>
+                  </span></td>
+                </tr>`
+              )
+              .join("")}</tbody>
+          </table></div>`
+    }
+  `;
+  panel.querySelectorAll("#contact-new, #contact-new-empty").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, null)));
+  panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, contacts.find((c) => c.id === Number(b.dataset.id)))));
+  panel.querySelectorAll(".delete-btn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const c = contacts.find((x) => x.id === Number(b.dataset.id));
+      if (!(await confirmDialog(`Kontakt „${c.name}“ löschen?`))) return;
+      await api(`/api/customers/${customer.id}/contacts/${c.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  wireOrder(panel, customer.id, "contacts", contacts);
+}
+
+const ROLE_SUGGESTIONS = ["Systemhaus Bereitschaft", "IT-Verantwortlicher Kunde", "Geschäftsführung", "Internetanbieter (Störung)", "Versicherung (Cyber)", "Stromversorger (Störung)", "Datenschutzbeauftragte(r)"];
+
+function openContactDialog(customer, contact) {
+  formDialog({
+    title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
+    bodyHtml: `
+      ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
+      ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
+      <div class="field-row">
+        ${field(`<label for="kf-phone">${required("Telefon")}</label>`, `<input id="kf-phone" type="tel" required maxlength="40" class="mono" value="${escapeHtml(contact?.phone || "")}">`)}
+        ${field(`<label for="kf-phone-alt">Telefon (alternativ)</label>`, `<input id="kf-phone-alt" type="tel" maxlength="40" class="mono" value="${escapeHtml(contact?.phone_alt || "")}">`)}
+      </div>
+      ${field(`<label for="kf-email">E-Mail</label>`, `<input id="kf-email" type="email" maxlength="200" value="${escapeHtml(contact?.email || "")}">`)}
+      ${field(`<label for="kf-avail">Erreichbarkeit</label>`, `<input id="kf-avail" maxlength="200" placeholder="z. B. rund um die Uhr, Mo–Fr 8–17 Uhr" value="${escapeHtml(contact?.availability || "")}">`)}
+      <label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="kf-primary" ${contact?.is_primary ? "checked" : ""}> Hauptkontakt (wird auf der Notfallkarte hervorgehoben)</label>
+    `,
+    submitLabel: contact ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = {
+        role: val(o, "kf-role"),
+        name: val(o, "kf-name"),
+        phone: val(o, "kf-phone"),
+        phone_alt: val(o, "kf-phone-alt"),
+        email: val(o, "kf-email"),
+        availability: val(o, "kf-avail"),
+        is_primary: o.querySelector("#kf-primary").checked,
+      };
+      if (contact) await api(`/api/customers/${customer.id}/contacts/${contact.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/contacts`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// --- Systeme -----------------------------------------------------------------------------------
+function renderSystems(panel, customer) {
+  const systems = customer.systems;
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted" style="margin:0">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" id="system-new">System anlegen</button>
+    </div>
+    ${
+      systems.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty">Erstes System anlegen</button></div>`
+        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+            <thead><tr><th class="num">Reihenfolge</th><th>System</th><th>Art</th><th>Kritikalität</th><th>Standort</th><th class="num">RTO</th><th class="num">RPO</th><th>Wiederanlauf</th><th></th><th></th></tr></thead>
+            <tbody>${systems
+              .map(
+                (s, i) => `<tr>
+                  <td class="num">${i + 1}</td>
+                  <td><strong>${escapeHtml(s.name)}</strong>${s.depends_on ? `<br><span class="muted" style="font-size:var(--fs-xs)">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
+                  <td>${escapeHtml(s.kind)}</td>
+                  <td>${criticalityBadge(s.criticality)}</td>
+                  <td>${escapeHtml(s.location || "—")}</td>
+                  <td class="num">${fmtHours(s.rto_hours)}</td>
+                  <td class="num">${fmtHours(s.rpo_hours)}</td>
+                  <td>${lines(s.recovery_steps).length > 0 ? `<span class="status-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="status-warn">! fehlt</span>`}</td>
+                  <td>${orderButtons("System", i, systems.length)}</td>
+                  <td><span class="row-actions">
+                    <button type="button" class="btn-icon edit-btn" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} bearbeiten">${ICON_EDIT}</button>
+                    <button type="button" class="btn-icon is-danger delete-btn" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} löschen">${ICON_TRASH}</button>
+                  </span></td>
+                </tr>`
+              )
+              .join("")}</tbody>
+          </table></div>`
+    }
+  `;
+  panel.querySelectorAll("#system-new, #system-new-empty").forEach((b) => b.addEventListener("click", () => openSystemDialog(customer, null)));
+  panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openSystemDialog(customer, systems.find((s) => s.id === Number(b.dataset.id)))));
+  panel.querySelectorAll(".delete-btn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const s = systems.find((x) => x.id === Number(b.dataset.id));
+      if (!(await confirmDialog(`System „${s.name}“ löschen?`))) return;
+      await api(`/api/customers/${customer.id}/systems/${s.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  wireOrder(panel, customer.id, "systems", systems);
+}
+
+function optionsHtml(list, selected) {
+  return list.map((v) => `<option value="${escapeHtml(v)}" ${v === selected ? "selected" : ""}>${escapeHtml(v)}</option>`).join("");
+}
+
+function openSystemDialog(customer, system) {
+  formDialog({
+    title: system ? "System bearbeiten" : "System anlegen",
+    wide: true,
+    bodyHtml: `
+      ${field(`<label for="sf-name">${required("Name")}</label>`, `<input id="sf-name" required maxlength="120" value="${escapeHtml(system?.name || "")}">`)}
+      <div class="field-row">
+        ${field(`<label for="sf-kind">Art</label>`, `<select id="sf-kind">${optionsHtml(kinds.systemKinds, system?.kind || "Server")}</select>`)}
+        ${field(`<label for="sf-crit">Kritikalität</label>`, `<select id="sf-crit">${optionsHtml(kinds.criticalities, system?.criticality || "mittel")}</select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="sf-location">Standort</label>`, `<input id="sf-location" maxlength="200" placeholder="z. B. Serverraum EG, Rack 1" value="${escapeHtml(system?.location || "")}">`)}
+        ${field(`<label for="sf-depends">Abhängig von</label>`, `<input id="sf-depends" maxlength="500" placeholder="z. B. Core-Switch, USV" value="${escapeHtml(system?.depends_on || "")}">`)}
+      </div>
+      ${field(`<label for="sf-steps">Wiederanlaufschritte</label>`, `<textarea id="sf-steps" rows="6" maxlength="5000" placeholder="Ein Schritt je Zeile">${escapeHtml(system?.recovery_steps || "")}</textarea>`, "Ein Schritt je Zeile; die Nummerierung entsteht im Druck von selbst.")}
+      <div class="field-row">
+        ${field(`<label for="sf-rto">RTO (Stunden)</label>`, `<input id="sf-rto" type="number" min="0" step="0.5" value="${system?.rto_hours ?? ""}">`, "Wie lange darf es maximal ausfallen?")}
+        ${field(`<label for="sf-rpo">RPO (Stunden)</label>`, `<input id="sf-rpo" type="number" min="0" step="0.5" value="${system?.rpo_hours ?? ""}">`, "Wie viel Datenverlust ist maximal hinnehmbar?")}
+      </div>
+      ${field(`<label for="sf-backup">Sicherungsort</label>`, `<input id="sf-backup" maxlength="300" placeholder="z. B. täglich auf NAS + Offsite-Kopie" value="${escapeHtml(system?.backup_location || "")}">`)}
+      ${field(`<label for="sf-notes">Notizen</label>`, `<textarea id="sf-notes" rows="2" maxlength="2000">${escapeHtml(system?.notes || "")}</textarea>`)}
+    `,
+    submitLabel: system ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = {
+        name: val(o, "sf-name"),
+        kind: val(o, "sf-kind"),
+        criticality: val(o, "sf-crit"),
+        location: val(o, "sf-location"),
+        depends_on: val(o, "sf-depends"),
+        recovery_steps: val(o, "sf-steps"),
+        rto_hours: val(o, "sf-rto"),
+        rpo_hours: val(o, "sf-rpo"),
+        backup_location: val(o, "sf-backup"),
+        notes: val(o, "sf-notes"),
+      };
+      if (system) await api(`/api/customers/${customer.id}/systems/${system.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/systems`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// --- Szenarien ---------------------------------------------------------------------------------
+function renderScenarios(panel, customer) {
+  const scenarios = customer.scenarios;
+  const missingStandard = kinds.standardScenarioKinds.filter((k) => !scenarios.some((s) => s.kind === k));
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted" style="margin:0">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
+      <span class="spacer"></span>
+      ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
+      <button type="button" class="btn btn-primary" id="scenario-new">Szenario anlegen</button>
+    </div>
+    ${
+      scenarios.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="cluster" style="justify-content:center"><button type="button" class="btn btn-primary" id="scenario-template-empty">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty">Eigenes Szenario anlegen</button></div></div>`
+        : `<div class="stack" style="margin-top:var(--space-4)">${scenarios.map((s, i) => scenarioCardHtml(s, i, scenarios.length)).join("")}</div>`
+    }
+  `;
+  panel.querySelectorAll("#scenario-new, #scenario-new-empty").forEach((b) => b.addEventListener("click", () => openScenarioDialog(customer, null)));
+  panel.querySelectorAll("#scenario-template, #scenario-template-empty").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.classList.add("is-busy");
+      try {
+        await api(`/api/customers/${customer.id}/scenarios/from-template`, { method: "POST", body: {} });
+        await renderCustomer(customer.id);
+      } catch (err) {
+        b.classList.remove("is-busy");
+        b.insertAdjacentHTML("afterend", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+      }
+    })
+  );
+  panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openScenarioDialog(customer, scenarios.find((s) => s.id === Number(b.dataset.id)))));
+  panel.querySelectorAll(".delete-btn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const s = scenarios.find((x) => x.id === Number(b.dataset.id));
+      if (!(await confirmDialog(`Szenario „${s.title}“ löschen?`))) return;
+      await api(`/api/customers/${customer.id}/scenarios/${s.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  wireOrder(panel, customer.id, "scenarios", scenarios);
+}
+
+function scenarioCardHtml(s, i, total) {
+  return `<section class="card scenario-card">
+    <div class="card-head">
+      <h3><span class="badge">${escapeHtml(scenarioKindLabel(s.kind))}</span> ${escapeHtml(s.title)}</h3>
+      <span class="cluster">
+        ${orderButtons("Szenario", i, total)}
+        <span class="row-actions">
+          <button type="button" class="btn-icon edit-btn" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} bearbeiten">${ICON_EDIT}</button>
+          <button type="button" class="btn-icon is-danger delete-btn" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} löschen">${ICON_TRASH}</button>
+        </span>
+      </span>
+    </div>
+    <p class="section-label" style="margin:var(--space-3) 0 0">Sofortmaßnahmen</p>
+    ${listHtml(s.immediate_steps, "ol")}
+    ${s.dont_do ? `<p class="section-label dont-do" style="margin:var(--space-3) 0 0">Auf keinen Fall</p>${listHtml(s.dont_do, "ul")}` : ""}
+    ${s.escalation ? `<p class="section-label" style="margin:var(--space-3) 0 0">Eskalation</p><p style="margin:var(--space-1) 0 0;font-size:var(--fs-sm)">${escapeHtml(s.escalation)}</p>` : ""}
+  </section>`;
+}
+
+function openScenarioDialog(customer, scenario) {
+  const kindOptions = kinds.scenarioKinds.map((k) => `<option value="${k}" ${(scenario?.kind || "sonstiges") === k ? "selected" : ""}>${escapeHtml(scenarioKindLabel(k))}</option>`).join("");
+  formDialog({
+    title: scenario ? "Szenario bearbeiten" : "Szenario anlegen",
+    wide: true,
+    bodyHtml: `
+      <div class="field-row">
+        ${field(`<label for="zf-kind">Art</label>`, `<select id="zf-kind">${kindOptions}</select>`)}
+        ${field(`<label for="zf-title">${required("Titel")}</label>`, `<input id="zf-title" required maxlength="120" value="${escapeHtml(scenario?.title || "")}">`)}
+      </div>
+      ${field(`<label for="zf-steps">${required("Sofortmaßnahmen")}</label>`, `<textarea id="zf-steps" rows="7" required maxlength="5000" placeholder="Ein Schritt je Zeile">${escapeHtml(scenario?.immediate_steps || "")}</textarea>`, "Ein Schritt je Zeile, in der Reihenfolge, in der er ausgeführt wird.")}
+      ${field(`<label for="zf-dont">Auf keinen Fall</label>`, `<textarea id="zf-dont" rows="3" maxlength="5000" placeholder="Ein Punkt je Zeile">${escapeHtml(scenario?.dont_do || "")}</textarea>`)}
+      ${field(`<label for="zf-esc">Eskalation</label>`, `<input id="zf-esc" maxlength="1000" placeholder="z. B. Bereitschaft → Geschäftsführung → Versicherung" value="${escapeHtml(scenario?.escalation || "")}">`)}
+    `,
+    submitLabel: scenario ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = { kind: val(o, "zf-kind"), title: val(o, "zf-title"), immediate_steps: val(o, "zf-steps"), dont_do: val(o, "zf-dont"), escalation: val(o, "zf-esc") };
+      if (scenario) await api(`/api/customers/${customer.id}/scenarios/${scenario.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/scenarios`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// --- Handbuch (Meta, Prüfliste, Protokoll) ----------------------------------------------------
+function checklistHtml(comp) {
+  return `<ul class="checklist">${comp.items
+    .map(
+      (i) => `<li class="${i.ok ? "is-ok" : "is-missing"}">${i.ok ? ICON_CHECK : ICON_CROSS}<span>${escapeHtml(i.label)}</span><span class="check-word">${i.ok ? "erfüllt" : "fehlt"}</span></li>`
+    )
+    .join("")}</ul>`;
+}
+
+function renderHandbookTab(panel, customer, revisions) {
+  const m = customer.meta;
+  const comp = customer.completeness;
+  panel.innerHTML = `
+    <div class="grid-auto" style="--col-min: 320px">
+      <section class="card">
+        <div class="card-head"><h2>Handbuch-Angaben</h2></div>
+        <form id="meta-form" class="field-group" novalidate style="margin:var(--space-3) 0 0">
+          <div class="field-row">
+            ${field(`<label for="mf-version">Version</label>`, `<input id="mf-version" maxlength="40" value="${escapeHtml(m.version || "")}">`)}
+            ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`)}
+          </div>
+          ${field(`<label for="mf-approved">Freigegeben durch</label>`, `<input id="mf-approved" maxlength="120" placeholder="Name, Funktion" value="${escapeHtml(m.approved_by || "")}">`)}
+          <div class="field-row">
+            ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
+            <div class="field" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" id="mf-today">Heute geprüft</button></div>
+          </div>
+          ${field(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
+          ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
+          <p id="meta-error" class="field-error" role="alert"></p>
+          <div class="cluster" style="margin-top:var(--space-3)">
+            <button type="submit" class="btn btn-primary">Speichern</button>
+            <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
+          </div>
+        </form>
+      </section>
+      <div class="stack">
+        <section class="card">
+          <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
+          ${checklistHtml(comp)}
+        </section>
+        <section class="card">
+          <div class="card-head"><h2>Drucken</h2></div>
+          <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
+          <div class="cluster">
+            <a class="btn btn-primary" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
+            <a class="btn btn-ghost" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
+          </div>
+        </section>
+      </div>
+    </div>
+    <section class="card" style="margin-top:var(--space-5)">
+      <div class="card-head"><h2>Änderungsprotokoll</h2></div>
+      ${
+        revisions.length === 0
+          ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch keine Einträge.</p>`
+          : `<div class="table-wrap" style="margin-top:var(--space-3)"><table class="data-table"><thead><tr><th>Zeitpunkt</th><th>Wer</th><th>Was</th></tr></thead><tbody>${revisions
+              .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}</td></tr>`)
+              .join("")}</tbody></table></div>`
+      }
+    </section>
+  `;
+  panel.querySelector("#mf-today").addEventListener("click", () => { panel.querySelector("#mf-reviewed").value = todayInputDate(); });
+  panel.querySelector("#meta-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = panel.querySelector("#meta-error");
+    errEl.textContent = "";
+    const body = {
+      version: panel.querySelector("#mf-version").value,
+      valid_until: panel.querySelector("#mf-valid").value,
+      approved_by: panel.querySelector("#mf-approved").value,
+      last_reviewed_at: inputDateToTs(panel.querySelector("#mf-reviewed").value),
+      storage_note: panel.querySelector("#mf-storage").value,
+      custom_intro: panel.querySelector("#mf-intro").value,
+    };
+    try {
+      await api(`/api/customers/${customer.id}/handbook-meta`, { method: "PUT", body });
+      await renderCustomer(customer.id);
+      const saved = document.getElementById("meta-saved");
+      if (saved) { saved.hidden = false; setTimeout(() => (saved.hidden = true), 2000); }
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
+// --- Druck: Notfallkarte -----------------------------------------------------------------------
+const CARD_STEPS = [
+  "Ruhe bewahren – nichts überstürzen, nichts „schnell noch“ ausprobieren.",
+  "Betroffene Geräte vom Netz trennen: Netzwerkkabel ziehen, WLAN aus. Geräte NICHT ausschalten.",
+  "Sofort anrufen – in der Reihenfolge unten. Nicht erreichbar? Nächste Nummer.",
+  "Festhalten: Was ist passiert? Seit wann? Welche Geräte? Foto vom Bildschirm machen.",
+  "Keine Lösegeldforderung beantworten, keine Passwörter eingeben, nichts löschen.",
+];
+
+function printToolbar(customerId, extraHtml = "") {
+  return `<div class="toolbar print-toolbar no-print">
+    <a class="btn btn-ghost" href="#/kunden/${customerId}">← Zurück zum Kunden</a>
+    ${extraHtml}
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-primary" id="print-btn">${ICON_PRINT} Drucken</button>
+  </div>`;
+}
+function wirePrint() {
+  view.querySelector("#print-btn").addEventListener("click", () => window.print());
+}
+
+async function renderCard(id, format) {
+  const hb = await api(`/api/customers/${id}/handbook`);
+  const c = hb.customer;
+  const isDl = format === "dl";
+  view.innerHTML = `
+    ${printToolbar(id, `<nav class="tabs is-pills" aria-label="Format" style="margin:0">
+      <a class="tab-btn ${!isDl ? "active" : ""}" ${!isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte">A4</a>
+      <a class="tab-btn ${isDl ? "active" : ""}" ${isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte/dl">DIN lang</a>
+    </nav>`)}
+    <article class="print-sheet emergency-card ${isDl ? "is-dl" : ""}" lang="de">
+      <h1>IT-Notfallkarte</h1>
+      <p class="customer-line"><strong>${escapeHtml(c.name)}</strong>${c.address ? ` · ${escapeHtml(c.address)}` : ""}</p>
+      <h2>Im Notfall</h2>
+      <ol class="card-steps">${CARD_STEPS.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ol>
+      <h2 class="call-heading">${ICON_PHONE} Sofort anrufen – in dieser Reihenfolge</h2>
+      ${
+        hb.contacts.length === 0
+          ? `<p>Noch keine Kontakte hinterlegt.</p>`
+          : `<ol class="call-list">${hb.contacts
+              .map(
+                (k, i) => `<li>
+                  <span class="call-nr num">${i + 1}.</span>
+                  <span class="call-body">
+                    <span class="call-head"><span class="call-role">${escapeHtml(k.role)}${k.is_primary ? " · Hauptkontakt" : ""}</span> <span class="call-name">${escapeHtml(k.name)}</span></span>
+                    <span class="call-line"><span class="call-phone">${escapeHtml(k.phone)}</span>${k.phone_alt ? ` <span class="call-alt">alt. ${escapeHtml(k.phone_alt)}</span>` : ""}${k.availability ? ` <span class="call-avail">${escapeHtml(k.availability)}</span>` : ""}</span>
+                  </span>
+                </li>`
+              )
+              .join("")}</ol>`
+      }
+      <p class="card-footer">
+        <span>Version ${escapeHtml(hb.meta.version || "—")}</span>
+        <span>Stand ${fmtDay(hb.meta.last_reviewed_at || hb.generatedAt)}</span>
+        <span>Gültig bis ${fmtIsoDay(hb.meta.valid_until)}</span>
+        ${hb.meta.storage_note ? `<span class="dl-hide">Handbuch: ${escapeHtml(hb.meta.storage_note)}</span>` : ""}
+        ${hb.brandName ? `<span class="dl-hide">Erstellt von ${escapeHtml(hb.brandName)}</span>` : ""}
+      </p>
+    </article>
+  `;
+  wirePrint();
+}
+
+// --- Druck: Handbuch ---------------------------------------------------------------------------
+async function renderHandbook(id) {
+  const hb = await api(`/api/customers/${id}/handbook`);
+  const c = hb.customer;
+  const m = hb.meta;
+  view.innerHTML = `
+    ${printToolbar(id)}
+    <article class="print-sheet handbook" lang="de">
+      <section class="cover no-break">
+        <p class="section-label">IT-Notfallhandbuch</p>
+        <h1>${escapeHtml(c.name)}</h1>
+        <p class="customer-line">${escapeHtml(c.address || "")}</p>
+        <dl class="facts">
+          <div><dt>Version</dt><dd>${escapeHtml(m.version || "—")}</dd></div>
+          <div><dt>Stand</dt><dd>${fmtDay(m.last_reviewed_at || hb.generatedAt)}</dd></div>
+          <div><dt>Gültig bis</dt><dd>${fmtIsoDay(m.valid_until)}</dd></div>
+          <div><dt>Freigegeben durch</dt><dd class="${m.approved_by ? "" : "is-empty"}">${escapeHtml(m.approved_by || "nicht hinterlegt")}</dd></div>
+          <div><dt>Aufbewahrung</dt><dd class="${m.storage_note ? "" : "is-empty"}">${escapeHtml(m.storage_note || "nicht hinterlegt")}</dd></div>
+          ${hb.brandName ? `<div><dt>Erstellt von</dt><dd>${escapeHtml(hb.brandName)}</dd></div>` : ""}
+        </dl>
+        ${m.custom_intro ? `<p class="prewrap" style="margin-top:var(--space-5)">${escapeHtml(m.custom_intro)}</p>` : ""}
+        <p class="small" style="margin-top:var(--space-5)">Erstellt am ${fmtDateTime(hb.generatedAt)}. Vollständigkeit der Angaben: ${hb.completeness.percent} % (${hb.completeness.complete ? "vollständig" : "lückenhaft"}).</p>
+      </section>
+
+      <section class="toc">
+        <h2>Inhalt</h2>
+        <ol>
+          <li>Notfallkontakte und Anrufreihenfolge</li>
+          <li>Kritische Systeme und Wiederanlaufplan</li>
+          <li>Notfallszenarien und Sofortmaßnahmen</li>
+          <li>Anhang: Änderungsprotokoll</li>
+        </ol>
+      </section>
+
+      <section>
+        <h2>1. Notfallkontakte und Anrufreihenfolge</h2>
+        <p>Im Notfall in dieser Reihenfolge anrufen. Ist ein Kontakt nicht erreichbar, den nächsten wählen.</p>
+        ${
+          hb.contacts.length === 0
+            ? `<p class="muted">Keine Kontakte hinterlegt.</p>`
+            : `<table class="data-table"><thead><tr><th class="num">#</th><th>Rolle</th><th>Name</th><th>Telefon</th><th>E-Mail</th><th>Erreichbarkeit</th></tr></thead><tbody>${hb.contacts
+                .map(
+                  (k, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(k.role)}${k.is_primary ? "<br><small>Hauptkontakt</small>" : ""}</td><td>${escapeHtml(k.name)}</td><td class="mono">${escapeHtml(k.phone)}${k.phone_alt ? `<br>${escapeHtml(k.phone_alt)}` : ""}</td><td>${escapeHtml(k.email || "—")}</td><td>${escapeHtml(k.availability || "—")}</td></tr>`
+                )
+                .join("")}</tbody></table>`
+        }
+      </section>
+
+      <section>
+        <h2>2. Kritische Systeme und Wiederanlaufplan</h2>
+        <p>Wiederanlauf in der angegebenen Reihenfolge — erst wenn ein System läuft, das nächste starten. RTO = maximal tolerierbare Ausfallzeit, RPO = maximal tolerierbarer Datenverlust.</p>
+        ${
+          hb.systems.length === 0
+            ? `<p class="muted">Keine Systeme hinterlegt.</p>`
+            : `<table class="data-table"><thead><tr><th class="num">Reihenfolge</th><th>System</th><th>Art</th><th>Kritikalität</th><th>Standort</th><th class="num">RTO</th><th class="num">RPO</th></tr></thead><tbody>${hb.systems
+                .map((s, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.kind)}</td><td>${escapeHtml(s.criticality)}</td><td>${escapeHtml(s.location || "—")}</td><td class="num">${fmtHours(s.rto_hours)}</td><td class="num">${fmtHours(s.rpo_hours)}</td></tr>`)
+                .join("")}</tbody></table>
+              ${hb.systems
+                .map(
+                  (s, i) => `<div class="system-block">
+                    <h3>2.${i + 1} ${escapeHtml(s.name)} <span class="small">(${escapeHtml(s.kind)}, Kritikalität ${escapeHtml(s.criticality)})</span></h3>
+                    <dl class="facts">
+                      ${s.location ? `<div><dt>Standort</dt><dd>${escapeHtml(s.location)}</dd></div>` : ""}
+                      ${s.depends_on ? `<div><dt>Abhängig von</dt><dd>${escapeHtml(s.depends_on)}</dd></div>` : ""}
+                      ${s.backup_location ? `<div><dt>Sicherung</dt><dd>${escapeHtml(s.backup_location)}</dd></div>` : ""}
+                      ${s.notes ? `<div><dt>Hinweise</dt><dd class="prewrap">${escapeHtml(s.notes)}</dd></div>` : ""}
+                    </dl>
+                    <p class="section-label" style="margin-top:var(--space-2)">Wiederanlaufschritte</p>
+                    ${listHtml(s.recovery_steps, "ol")}
+                  </div>`
+                )
+                .join("")}`
+        }
+      </section>
+
+      <section>
+        <h2>3. Notfallszenarien und Sofortmaßnahmen</h2>
+        ${
+          hb.scenarios.length === 0
+            ? `<p class="muted">Keine Szenarien hinterlegt.</p>`
+            : hb.scenarios
+                .map(
+                  (s, i) => `<div class="scenario-block">
+                    <h3>3.${i + 1} ${escapeHtml(s.title)}${scenarioKindLabel(s.kind) !== s.title ? ` <span class="small">(${escapeHtml(scenarioKindLabel(s.kind))})</span>` : ""}</h3>
+                    <p class="section-label">Sofortmaßnahmen</p>
+                    ${listHtml(s.immediate_steps, "ol")}
+                    ${s.dont_do ? `<p class="section-label dont-do">Auf keinen Fall</p>${listHtml(s.dont_do, "ul")}` : ""}
+                    ${s.escalation ? `<p class="section-label">Eskalation</p><p>${escapeHtml(s.escalation)}</p>` : ""}
+                  </div>`
+                )
+                .join("")
+        }
+      </section>
+
+      <section>
+        <h2>4. Anhang: Änderungsprotokoll</h2>
+        ${
+          hb.revisions.length === 0
+            ? `<p class="muted">Keine Einträge.</p>`
+            : `<table class="data-table"><thead><tr><th>Zeitpunkt</th><th>Wer</th><th>Was</th></tr></thead><tbody>${hb.revisions
+                .slice(0, 50)
+                .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}</td></tr>`)
+                .join("")}</tbody></table>`
+        }
+      </section>
+    </article>
+  `;
+  wirePrint();
+}
+
+route();

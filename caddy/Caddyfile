@@ -512,13 +512,25 @@ go.{$DOMAIN} {
 	}
 }
 
+# Kundensites sind OEFFENTLICHE Websites: kein X-Robots-Tag noindex (das `hardening`-Snippet
+# ist fuer die internen Werkzeuge gedacht und haette seit dem 17.09. jede Kundensite aus dem
+# Google-Index gehalten — Audit 2026-09-21, I1). Deshalb hier die Variante ohne Robots-Header.
+(hardening_public) {
+	header {
+		-Server
+		-Via
+		-X-Powered-By
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+}
+
 *.sites.{$DOMAIN} {
 	tls {
 		on_demand
 	}
 	import accesslog
 	import security_headers
-	import hardening
+	import hardening_public
 	import perf
 	reverse_proxy sites-gateway:3000
 }
@@ -532,6 +544,65 @@ sites.{$DOMAIN} {
 
 	import shared_assets
 	import sso_app sites-admin:3000 {env.SITES_ADMIN_INTERNAL_SECRET}
+}
+
+# --- Neue Module 2026-09-21 (docs/module/<app>.md) -------------------------------------------
+
+# tickets: alles hinter SSO, ausser dem Kunden-Meldeformular (/f/<token>, seine JSON-API und die
+# zwei statischen Dateien der Formularseite). Gleiches Split-Muster wie status/share: jeder Zweig
+# in einem handle-Block, strip_client_identity auf Site-Ebene.
+tickets.{$DOMAIN} {
+	import accesslog
+	import security_headers
+	import hardening
+	import strip_client_identity
+	import app_csp
+	import perf
+
+	import shared_assets
+
+	@public path /f/* /api/public/* /form.css /form.js
+	handle @public {
+		reverse_proxy tickets:3000 {
+			header_up X-Internal-Auth {env.TICKETS_INTERNAL_SECRET}
+		}
+	}
+
+	handle {
+		reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+		forward_auth authentik-server:9000 {
+			uri /outpost.goauthentik.io/auth/caddy
+			copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+			trusted_proxies private_ranges
+		}
+
+		reverse_proxy tickets:3000 {
+			header_up X-Internal-Auth {env.TICKETS_INTERNAL_SECRET}
+		}
+	}
+}
+
+runbooks.{$DOMAIN} {
+	import accesslog
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	import shared_assets
+	import sso_app runbooks:3000 {env.RUNBOOKS_INTERNAL_SECRET}
+}
+
+emergency.{$DOMAIN} {
+	import accesslog
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	import shared_assets
+	import sso_app emergency:3000 {env.EMERGENCY_INTERNAL_SECRET}
 }
 
 # Installationsspezifische Zusatzbloecke (bei emha: die Kante fuer den Staging-Stack). Ein leerer

@@ -1,0 +1,19 @@
+{
+  "name": "emergency",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/",
+    "seed:demo": "node seed-demo.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "express": "^4.21.1"
+  },
+  "overrides": {
+    "qs": "^6.14.0"
+  }
+}

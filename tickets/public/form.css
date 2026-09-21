@@ -1,0 +1,21 @@
+/* Öffentliches Meldeformular (/f/:token) — kein Kontomenü, kein Assistent, kein Weg zurück in den
+   Stack: der Besucher hat kein Konto. Alles Übrige kommt aus shared/tokens.css. */
+:root { --page-max: var(--w-form); }
+
+/* Honeypot: für Menschen unsichtbar und nicht per Tab erreichbar, für Formular-Bots ein ganz
+   normales Feld. Nicht display:none — manche Bots überspringen versteckte Felder gezielt. */
+.hp-field {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.form-success .ticket-number {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  margin: var(--space-3) 0;
+}

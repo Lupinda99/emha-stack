@@ -1,0 +1,127 @@
+// SQLite-Speicher für runbooks: Vorlagen (mit Versionshistorie), Kunden, Durchläufe und deren
+// kopierte Schritte. Schema per CREATE TABLE IF NOT EXISTS, spätere Änderungen als nummerierte
+// Migrationsschritte in MIGRATIONS (idempotent über schema_version).
+const path = require("path");
+const fs = require("fs");
+const Database = require("better-sqlite3");
+
+const DATA_DIR = process.env.RUNBOOKS_DATA_DIR || "/data";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS schema_version (
+  version INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  steps_json TEXT NOT NULL DEFAULT '[]',
+  version INTEGER NOT NULL DEFAULT 1,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS template_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  steps_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (template_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+  template_version INTEGER NOT NULL,
+  customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  assignee TEXT NOT NULL DEFAULT '',
+  due_at INTEGER,
+  status TEXT NOT NULL DEFAULT 'offen',
+  notes TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  completed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+CREATE INDEX IF NOT EXISTS idx_runs_assignee ON runs(assignee);
+
+CREATE TABLE IF NOT EXISTS run_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '',
+  required INTEGER NOT NULL DEFAULT 0,
+  estimate_minutes INTEGER,
+  done INTEGER NOT NULL DEFAULT 0,
+  done_by TEXT,
+  done_at INTEGER,
+  skipped INTEGER NOT NULL DEFAULT 0,
+  skip_reason TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_run_steps_run ON run_steps(run_id, position);
+
+CREATE TABLE IF NOT EXISTS users_seen (
+  username TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  last_seen_at INTEGER NOT NULL
+);
+`;
+
+// Nummerierte, idempotente Schritte. Schritt 1 ist das Grundschema; spätere ALTER-Schritte werden
+// hier angehängt und laufen genau einmal (schema_version merkt sich den Stand).
+const MIGRATIONS = [
+  { version: 1, up: (db) => db.exec(SCHEMA) },
+];
+
+function migrate(db) {
+  db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
+  const row = db.prepare("SELECT version FROM schema_version LIMIT 1").get();
+  let current = row ? row.version : 0;
+  const apply = db.transaction((step) => {
+    step.up(db);
+    if (row || current > 0) db.prepare("UPDATE schema_version SET version = ?").run(step.version);
+    else db.prepare("INSERT INTO schema_version (version) VALUES (?)").run(step.version);
+    current = step.version;
+  });
+  for (const step of MIGRATIONS) {
+    if (step.version > current) apply(step);
+  }
+  return current;
+}
+
+function openDb(file) {
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  return db;
+}
+
+let dbInstance = null;
+function getDb() {
+  if (dbInstance) return dbInstance;
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  const db = openDb(path.join(DATA_DIR, "runbooks.sqlite"));
+  migrate(db);
+  dbInstance = db;
+  return db;
+}
+
+module.exports = { getDb, migrate, openDb, DATA_DIR, MIGRATIONS };

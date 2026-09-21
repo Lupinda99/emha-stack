@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// Demo-Seed für tickets: die drei fiktiven Demo-Kunden mit je einem Vertrag (Stundenpaket,
+// Flatrate, Einzelabrechnung), zehn Tickets in verschiedenen Zuständen mit Kommentaren, Zeit-
+// einträgen und Verlauf, darunter ein SLA-verletztes Ticket; ein Kunde hat das Meldeformular
+// aktiv. Idempotent über den Kundennamen bzw. den Tickettitel je Kunde: ein zweiter Lauf legt
+// nichts doppelt an. Läuft im Container per `node seed-demo.js`.
+"use strict";
+
+const crypto = require("crypto");
+const { getDb, nextTicketNumber } = require("./lib/db");
+const { computeDueDates } = require("./lib/sla");
+const { todayIso, addDays } = require("./lib/contracts");
+
+const HELP = `Demo-Seed für tickets
+
+Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
+Partner) mit je einem Wartungsvertrag, zehn Tickets mit Kommentaren, Zeiteinträgen und Verlauf
+sowie einem aktiven Meldeformular an. Erkennt vorhandene Demo-Daten am Kundennamen und Tickettitel
+und legt nichts doppelt an.
+
+Aufruf:
+  node seed-demo.js [--dry-run] [--help]
+
+  --dry-run   zeigt an, was angelegt würde, ohne zu schreiben
+  --help, -h  diese Hilfe anzeigen
+`;
+
+const HOUR = 3600 * 1000;
+const DAY = 24 * HOUR;
+
+const DEMO_USERS = [
+  { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example" },
+  { username: "b.keller", name: "Ben Keller", email: "b.keller@example" },
+];
+
+// period_start: erster Tag des laufenden Monats, damit der Kontingentbalken sofort etwas zeigt.
+function monthStart(today) {
+  return today.slice(0, 8) + "01";
+}
+
+function demoCustomers(today) {
+  return [
+    {
+      name: "Musterbau GmbH",
+      contactName: "Petra Musterfrau",
+      contactEmail: "it@musterbau.example",
+      notes: "Bauunternehmen in Ulm, 25 Arbeitsplätze, ein Server, Baustellen-Tablets.",
+      formEnabled: true,
+      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
+    },
+    {
+      name: "Zahnarztpraxis Dr. Beispiel",
+      contactName: "Dr. Beispiel",
+      contactEmail: "praxis@dr-beispiel.example",
+      notes: "Praxis in Augsburg, Praxissoftware auf Terminalserver, Röntgen-PC.",
+      formEnabled: false,
+      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
+    },
+    {
+      name: "Kanzlei Muster & Partner",
+      contactName: "RA Max Muster",
+      contactEmail: "kanzlei@muster-partner.example",
+      notes: "Anwaltskanzlei in Stuttgart, beA-Anbindung, DMS.",
+      formEnabled: false,
+      contract: { name: "Einzelabrechnung nach Aufwand", kind: "einzelabrechnung", hoursIncluded: null, period: "einmalig", periodStart: addDays(today, -400), renewsAt: null, hourlyRate: 110, sla: null },
+    },
+  ];
+}
+
+// ageHours: Alter des Tickets in Stunden. Bei "SLA verletzt" ist es alt und ohne Reaktion.
+function demoTickets() {
+  return [
+    { customer: "Musterbau GmbH", title: "Drucker im Bauleiterbüro druckt nicht", priority: "normal", category: "Störung", status: "offen", assignee: "a.schmidt", ageHours: 5, responseAfterHours: 1,
+      reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "formular",
+      comments: [{ author: "a.schmidt", internal: 0, body: "Vielen Dank für die Meldung, wir schauen uns den Drucker heute noch an.", afterHours: 1 }, { author: "a.schmidt", internal: 1, body: "Vermutlich Treiber nach Windows-Update, Remote-Sitzung 14 Uhr.", afterHours: 1.5 }],
+      time: [{ author: "a.schmidt", minutes: 30, billable: 1, description: "Fehleranalyse per Fernwartung" }] },
+    { customer: "Musterbau GmbH", title: "VPN-Zugang für neuen Polier einrichten", priority: "niedrig", category: "Anfrage", status: "neu", assignee: null, ageHours: 3,
+      reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "formular", comments: [], time: [] },
+    // Bald fällig: hoch = 4 h Reaktion, 3,2 h alt, noch keine Antwort (unter 25 % Rest).
+    { customer: "Musterbau GmbH", title: "Server: Backup-Job seit 3 Tagen fehlgeschlagen", priority: "hoch", category: "Störung", status: "offen", assignee: null, ageHours: 3.2, responseAfterHours: null,
+      reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "intern", comments: [{ author: "b.keller", internal: 1, body: "Meldung aus dem Monitoring übernommen.", afterHours: 0.2 }], time: [] },
+    { customer: "Musterbau GmbH", title: "Office-Lizenzen verlängern", priority: "normal", category: "Änderung", status: "geloest", assignee: "b.keller", ageHours: 80, responseAfterHours: 2, resolvedAfterHours: 20,
+      reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "intern",
+      comments: [{ author: "b.keller", internal: 0, body: "Lizenzen sind verlängert und zugewiesen.", afterHours: 20 }],
+      time: [{ author: "b.keller", minutes: 45, billable: 1, description: "Lizenzverwaltung, Zuweisung" }, { author: "b.keller", minutes: 15, billable: 0, description: "Rückfrage Hersteller (Kulanz)" }] },
+    { customer: "Zahnarztpraxis Dr. Beispiel", title: "Praxissoftware startet auf Behandlungsplatz 2 nicht", priority: "kritisch", category: "Störung", status: "offen", assignee: "a.schmidt", ageHours: 2, responseAfterHours: 0.3,
+      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
+      comments: [{ author: "a.schmidt", internal: 0, body: "Wir sind dran, Fernwartung läuft.", afterHours: 0.3 }],
+      time: [{ author: "a.schmidt", minutes: 60, billable: 1, description: "Fernwartung, Profilreparatur" }] },
+    { customer: "Zahnarztpraxis Dr. Beispiel", title: "Röntgen-PC: Windows-Update-Fenster verschieben", priority: "niedrig", category: "Anfrage", status: "wartet_kunde", assignee: "b.keller", ageHours: 50, responseAfterHours: 3,
+      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
+      comments: [{ author: "b.keller", internal: 0, body: "Welches Zeitfenster passt Ihnen? Vorschlag: Mittwoch 19 Uhr.", afterHours: 3 }], time: [{ author: "b.keller", minutes: 10, billable: 1, description: "Abstimmung" }] },
+    { customer: "Zahnarztpraxis Dr. Beispiel", title: "Neuer Mitarbeiter-Account Empfang", priority: "normal", category: "Änderung", status: "geschlossen", assignee: "a.schmidt", ageHours: 200, responseAfterHours: 1, resolvedAfterHours: 6, closedAfterHours: 30,
+      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
+      comments: [{ author: "a.schmidt", internal: 0, body: "Account ist angelegt, Zugangsdaten per Telefon übermittelt.", afterHours: 6 }],
+      time: [{ author: "a.schmidt", minutes: 40, billable: 1, description: "Benutzer angelegt, Gruppen, Postfach" }] },
+    // SLA verletzt: Vertrag ohne eigene SLA-Tabelle → Standard-Reaktion 4 h bei "hoch"; 12 h alt,
+    // noch keine Reaktion.
+    { customer: "Kanzlei Muster & Partner", title: "beA-Anbindung: Signaturkarte wird nicht erkannt", priority: "hoch", category: "Störung", status: "neu", assignee: null, ageHours: 12, responseAfterHours: null,
+      reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern", comments: [], time: [] },
+    { customer: "Kanzlei Muster & Partner", title: "DMS-Migration auf neuen Server planen", priority: "niedrig", category: "Projekt", status: "offen", assignee: "b.keller", ageHours: 120, responseAfterHours: 4,
+      reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern",
+      comments: [{ author: "b.keller", internal: 0, body: "Angebot für die Migration folgt bis Freitag.", afterHours: 4 }, { author: "b.keller", internal: 1, body: "Aufwand grob 16 h, Wochenende einplanen.", afterHours: 5 }],
+      time: [{ author: "b.keller", minutes: 90, billable: 1, description: "Bestandsaufnahme DMS, Serverkapazität" }, { author: "a.schmidt", minutes: 30, billable: 1, description: "Angebotsvorbereitung" }] },
+    { customer: "Kanzlei Muster & Partner", title: "Outlook-Regel für Fristenpostfach", priority: "niedrig", category: "Anfrage", status: "geloest", assignee: "a.schmidt", ageHours: 60, responseAfterHours: 5, resolvedAfterHours: 8,
+      reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern",
+      comments: [{ author: "a.schmidt", internal: 0, body: "Regel ist eingerichtet und getestet.", afterHours: 8 }],
+      time: [{ author: "a.schmidt", minutes: 20, billable: 1, description: "Regel angelegt, Test" }] },
+  ];
+}
+
+function findCustomer(db, name) {
+  return db.prepare("SELECT * FROM customers WHERE name = ?").get(name);
+}
+function findContract(db, customerId, name) {
+  return db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND name = ?").get(customerId, name);
+}
+function findTicket(db, customerId, title) {
+  return db.prepare("SELECT * FROM tickets WHERE customer_id = ? AND title = ?").get(customerId, title);
+}
+
+function run({ dryRun = false } = {}) {
+  const db = getDb();
+  const now = Date.now();
+  const today = todayIso(now);
+  const summary = { customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, ticketsCreated: 0, ticketsExisting: 0 };
+
+  const seedUsers = db.prepare("INSERT OR IGNORE INTO users_seen (username, name, email, last_seen_at) VALUES (?, ?, ?, ?)");
+  if (!dryRun) for (const u of DEMO_USERS) seedUsers.run(u.username, u.name, u.email, now);
+
+  const contractsByCustomer = new Map();
+  for (const def of demoCustomers(today)) {
+    let customer = findCustomer(db, def.name);
+    if (customer) {
+      summary.customersExisting++;
+    } else {
+      summary.customersCreated++;
+      if (!dryRun) {
+        const token = def.formEnabled ? crypto.randomBytes(24).toString("base64url") : null;
+        const info = db
+          .prepare("INSERT INTO customers (name, contact_name, contact_email, notes, form_token, form_enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .run(def.name, def.contactName, def.contactEmail, def.notes, token, def.formEnabled ? 1 : 0, now);
+        customer = { id: info.lastInsertRowid, name: def.name };
+      }
+    }
+    const customerId = customer ? customer.id : null;
+    let contract = customerId ? findContract(db, customerId, def.contract.name) : null;
+    if (contract) {
+      summary.contractsExisting++;
+    } else {
+      summary.contractsCreated++;
+      if (!dryRun && customerId) {
+        const c = def.contract;
+        const info = db
+          .prepare(
+            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)`
+          )
+          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, now);
+        contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(info.lastInsertRowid);
+      }
+    }
+    if (customerId) contractsByCustomer.set(def.name, { customerId, contract });
+  }
+
+  const insertTicket = db.prepare(
+    `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
+       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insertComment = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)");
+  const insertTime = db.prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const insertEvent = db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)");
+
+  const tx = db.transaction((defs) => {
+    for (const t of defs) {
+      const link = contractsByCustomer.get(t.customer);
+      const existing = link ? findTicket(db, link.customerId, t.title) : null;
+      if (existing) { summary.ticketsExisting++; continue; }
+      summary.ticketsCreated++;
+      if (dryRun || !link) continue;
+      const createdAt = now - t.ageHours * HOUR;
+      const due = computeDueDates({ createdAt, priority: t.priority, contract: link.contract });
+      const firstResponseAt = t.responseAfterHours != null ? createdAt + t.responseAfterHours * HOUR : null;
+      const resolvedAt = t.resolvedAfterHours != null ? createdAt + t.resolvedAfterHours * HOUR : null;
+      const closedAt = t.closedAfterHours != null ? createdAt + t.closedAfterHours * HOUR : null;
+      const updatedAt = Math.max(createdAt, firstResponseAt || 0, resolvedAt || 0, closedAt || 0);
+      const actor = t.source === "formular" ? null : "a.schmidt";
+      const description = `${t.title}.\n\nDemo-Ticket: Beschreibung des gemeldeten Problems, Schritte zur Reproduktion und betroffene Geräte stünden hier.`;
+      const info = insertTicket.run(
+        nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, description, t.status, t.priority, t.category, t.assignee,
+        t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, createdAt, updatedAt
+      );
+      const ticketId = info.lastInsertRowid;
+      insertEvent.run(ticketId, actor, "created", JSON.stringify({ source: t.source, priority: t.priority }), createdAt);
+      if (t.assignee) {
+        insertEvent.run(ticketId, "a.schmidt", "assignee", JSON.stringify({ from: null, to: t.assignee }), createdAt + 10 * 60 * 1000);
+        insertEvent.run(ticketId, "a.schmidt", "status", JSON.stringify({ from: "neu", to: "offen", auto: true }), createdAt + 10 * 60 * 1000);
+      }
+      if (t.status === "wartet_kunde") insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "offen", to: "wartet_kunde" }), firstResponseAt || createdAt);
+      if (resolvedAt) insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "offen", to: "geloest" }), resolvedAt);
+      if (closedAt) insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "geloest", to: "geschlossen" }), closedAt);
+      for (const c of t.comments) insertComment.run(ticketId, c.author, c.body, c.internal, createdAt + c.afterHours * HOUR);
+      for (const e of t.time) {
+        const workedAt = resolvedAt || firstResponseAt || createdAt;
+        insertTime.run(ticketId, link.customerId, link.contract ? link.contract.id : null, e.author, e.minutes, e.billable, e.description, todayIso(workedAt), workedAt);
+      }
+    }
+  });
+  tx(demoTickets());
+  return summary;
+}
+
+function printSummary(summary, dryRun) {
+  const verb = dryRun ? "würden angelegt" : "angelegt";
+  console.log(`tickets Demo-Seed${dryRun ? " (--dry-run)" : ""}`);
+  console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
+  console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting})`);
+  console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {
+    console.log("  Bereits vorhanden — nichts zu tun.");
+  }
+}
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(HELP);
+    process.exit(0);
+  }
+  const dryRun = args.includes("--dry-run");
+  try {
+    printSummary(run({ dryRun }), dryRun);
+  } catch (err) {
+    console.error("Demo-Seed fehlgeschlagen:", err.message);
+    process.exit(1);
+  }
+}
+
+module.exports = { run, demoCustomers, demoTickets, DEMO_USERS };

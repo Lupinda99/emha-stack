@@ -11,6 +11,13 @@ x-logging: &default-logging
 # Whitelabel (docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md): Domain und
 # Marke kommen aus .env und gehen als Block in JEDEN Dienst (<<: *branding-env). DOMAIN ist Pflicht
 # — ohne sie wuerden Caddy-Hosts, Authentik-Provider und alle absoluten URLs ins Leere zeigen.
+# Kein Rechte-Zuwachs im Container (Audit 2026-09-21, N12): kein setuid/Capability-Gewinn nach dem
+# Start. Fuer alle Node-Apps gesetzt; NICHT fuer status (nutzt das setuid-ping von Alpine fuer den
+# Ping-Monitor), nicht fuer Caddy/Postgres/authentik (Fremd-Images mit eigenem Entrypoint-Verhalten).
+x-service-hardening: &service-hardening
+  security_opt:
+    - no-new-privileges:true
+
 x-branding-env: &branding-env
   DOMAIN: ${DOMAIN:?DOMAIN fehlt in .env (Basisdomain, z. B. emha.app)}
   BRAND_NAME: ${BRAND_NAME:-emha.app}
@@ -46,6 +53,11 @@ volumes:
   go_uploads:
   pass_data:
   labels_data:
+  # Neue Module 2026-09-21 (Service Desk, Abläufe, Notfallhandbuch) — je eine
+  # SQLite-Datei unter /data, alle im Backup-Umfang (scripts/backup-scope.sh).
+  tickets_data:
+  runbooks_data:
+  emergency_data:
 
 services:
   caddy:
@@ -80,6 +92,9 @@ services:
       LABELS_INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
       PASS_INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
       SITES_ADMIN_INTERNAL_SECRET: ${SITES_ADMIN_INTERNAL_SECRET}
+      TICKETS_INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
+      RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
+      EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
     ports:
       - "80:80"
       - "443:443"
@@ -132,8 +147,11 @@ services:
       <<: *branding-env
       AUTHENTIK_HOST: https://auth.${DOMAIN}
       AUTHENTIK_HOST_BROWSER: https://auth.${DOMAIN}
-      # 2026.8+ only honours X-Forwarded-* from these networks (web + internal)
-      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.18.0.0/16,172.19.0.0/16
+      # 2026.8+ only honours X-Forwarded-* from these networks. Ganzer Docker-Bereich statt zweier
+      # fester /16 (Audit 2026-09-21, M3): bei einer Kundeninstallation bekommen die Netze web/internal
+      # beliebige 172.x-Subnetze — mit falscher Angabe zaehlt die Reputation-Policy jeden Fehlversuch
+      # auf die Caddy-IP und sperrt nach fuenf Versuchen alle Benutzer zugleich.
+      AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 172.16.0.0/12
       AUTHENTIK_POSTGRESQL__HOST: postgresql
       AUTHENTIK_POSTGRESQL__USER: authentik
       AUTHENTIK_POSTGRESQL__NAME: authentik
@@ -200,6 +218,7 @@ services:
       - web
 
   pass:
+    <<: *service-hardening
     build: ./pass
     restart: unless-stopped
     logging: *default-logging
@@ -259,6 +278,7 @@ services:
       - web
 
   know:
+    <<: *service-hardening
     build: ./know
     restart: unless-stopped
     logging: *default-logging
@@ -285,6 +305,7 @@ services:
       - postgresql
 
   doku:
+    <<: *service-hardening
     build: ./doku
     restart: unless-stopped
     logging: *default-logging
@@ -317,6 +338,7 @@ services:
       - postgresql
 
   convert:
+    <<: *service-hardening
     build: ./convert
     restart: unless-stopped
     logging: *default-logging
@@ -333,6 +355,7 @@ services:
       - web
 
   lookup:
+    <<: *service-hardening
     build: ./lookup
     restart: unless-stopped
     logging: *default-logging
@@ -351,6 +374,7 @@ services:
       - web
 
   speak:
+    <<: *service-hardening
     build: ./speak
     restart: unless-stopped
     logging: *default-logging
@@ -373,6 +397,7 @@ services:
       - web
 
   share:
+    <<: *service-hardening
     build: ./share
     restart: unless-stopped
     logging: *default-logging
@@ -386,12 +411,21 @@ services:
       <<: *branding-env
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
       PUBLIC_BASE_URL: https://share.${DOMAIN}
+      # Optional: E-Mail bei Download/Upload einer Freigabe (share/lib/notify.js). Fehlten bis
+      # 2026-09-21 in Compose komplett — die Funktion war im Stack nie erreichbar.
+      SHARE_SMTP_HOST: ${SHARE_SMTP_HOST:-}
+      SHARE_SMTP_PORT: ${SHARE_SMTP_PORT:-}
+      SHARE_SMTP_SECURE: ${SHARE_SMTP_SECURE:-}
+      SHARE_SMTP_USER: ${SHARE_SMTP_USER:-}
+      SHARE_SMTP_PASS: ${SHARE_SMTP_PASS:-}
+      SHARE_SMTP_FROM: ${SHARE_SMTP_FROM:-}
     volumes:
       - share_files:/data/shares
     networks:
       - web
 
   go:
+    <<: *service-hardening
     build: ./go
     restart: unless-stopped
     logging: *default-logging
@@ -420,6 +454,7 @@ services:
       - postgresql
 
   profile:
+    <<: *service-hardening
     build: ./profile
     restart: unless-stopped
     logging: *default-logging
@@ -465,6 +500,7 @@ services:
       STATUS_SMTP_USER: ${STATUS_SMTP_USER:-}
       STATUS_SMTP_PASS: ${STATUS_SMTP_PASS:-}
       STATUS_SMTP_FROM: ${STATUS_SMTP_FROM:-}
+      STATUS_SMTP_ALLOW_PLAIN: ${STATUS_SMTP_ALLOW_PLAIN:-}
     volumes:
       - status_data:/data
       # Disk-usage reporting (Punkt 7) without a Docker socket or a full host-root mount: statfs()
@@ -478,6 +514,7 @@ services:
       - web
 
   labels:
+    <<: *service-hardening
     build: ./labels
     restart: unless-stopped
     logging: *default-logging
@@ -501,6 +538,7 @@ services:
   # liegen ausserhalb von Git; der zweite (Staging-)Mount dient nur dem /ask-Endpunkt fuer
   # On-Demand-TLS der *.sites.staging.emha.app-Domains (Prod-Caddy haengt nicht am Staging-Netz).
   sites-gateway:
+    <<: *service-hardening
     build: ./sites
     restart: unless-stopped
     logging: *default-logging
@@ -527,6 +565,7 @@ services:
   # "komplett offen" und "SSO-geschuetzt" sollen nie im selben Prozess gemischt sein. Schreibender
   # Zugriff auf dasselbe /opt/client-sites, das sites-gateway nur lesend mountet.
   sites-admin:
+    <<: *service-hardening
     build: ./sites-admin
     restart: unless-stopped
     logging: *default-logging
@@ -542,5 +581,79 @@ services:
       SITE_DOMAIN_SUFFIX: .sites.${DOMAIN}
     volumes:
       - /opt/client-sites:/data/sites:rw
+    networks:
+      - web
+
+  # --- Neue Module 2026-09-21 (docs/superpowers/plans/2026-09-21-neue-module-agent-rahmen.md) ---
+  # Alle drei: Node/Express + SQLite in einem eigenen Volume, kein Postgres, SSO ueber Caddy.
+  # Details je Modul in docs/module/<app>.md.
+
+  # tickets: Service Desk mit SLA, Zeiterfassung, Vertraegen und Leistungsnachweis. Oeffentlich
+  # (ohne Login) nur das Meldeformular /f/<token> je Kunde, siehe Caddyfile.
+  tickets:
+    <<: *service-hardening
+    build: ./tickets
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      <<: *branding-env
+      INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
+      PUBLIC_BASE_URL: https://tickets.${DOMAIN}
+      # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
+      TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
+      TICKETS_SMTP_PORT: ${TICKETS_SMTP_PORT:-}
+      TICKETS_SMTP_USER: ${TICKETS_SMTP_USER:-}
+      TICKETS_SMTP_PASS: ${TICKETS_SMTP_PASS:-}
+      TICKETS_SMTP_FROM: ${TICKETS_SMTP_FROM:-}
+    volumes:
+      - tickets_data:/data
+    networks:
+      - web
+
+  # runbooks: Prozessvorlagen (On-/Offboarding, Wartung) und Durchlaeufe mit Nachweis.
+  runbooks:
+    <<: *service-hardening
+    build: ./runbooks
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      <<: *branding-env
+      INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
+      PUBLIC_BASE_URL: https://runbooks.${DOMAIN}
+    volumes:
+      - runbooks_data:/data
+    networks:
+      - web
+
+  # emergency: IT-Notfallhandbuch und Notfallkarte je Kunde (BSI-Muster), reine Druckstuecke.
+  emergency:
+    <<: *service-hardening
+    build: ./emergency
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      <<: *branding-env
+      INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      PUBLIC_BASE_URL: https://emergency.${DOMAIN}
+    volumes:
+      - emergency_data:/data
     networks:
       - web
