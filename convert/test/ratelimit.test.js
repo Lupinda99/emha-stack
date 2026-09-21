@@ -51,6 +51,10 @@ test("server.js: Upload-, OCR- und Dokument-Routen sind vor multer gedrosselt", 
   assert.match(src, /rateLimit\.perUser\(10, "ocr", rateLimitKey\)/);
   assert.match(src, /rateLimit\.perUser\(10, "documents", rateLimitKey\)/);
   assert.match(src, /headerUtf8\(req, "X-Authentik-Username"\) \|\| currentUser\(req\)/, "Schlüssel ist der Authentik-Nutzername");
-  const dockerfile = fs.readFileSync(path.join(__dirname, "..", "Dockerfile"), "utf8");
-  assert.match(dockerfile, /^COPY lib \.\/lib$/m, "lib/ muss ins Image kopiert werden");
+  // Das Dockerfile liegt nur im Arbeitsbaum, nicht im Image — in CI (Tests laufen im Container)
+  // gibt es die Datei nicht, dann entfaellt nur diese eine Zusatzpruefung.
+  const dockerfilePath = path.join(__dirname, "..", "Dockerfile");
+  if (fs.existsSync(dockerfilePath)) {
+    assert.match(fs.readFileSync(dockerfilePath, "utf8"), /^COPY lib \.\/lib$/m, "lib/ muss ins Image kopiert werden");
+  }
 });
