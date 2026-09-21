@@ -21,6 +21,10 @@ const metrics = require("./metrics");
 const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
 const agentApi = require("./agent-api");
+const documentsRoutes = require("./documents-routes");
+const assetsRoutes = require("./assets-routes");
+const centralCustomers = require("./central-customers");
+const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const requestContext = require("./request-context");
 const { idParam } = require("./id-param");
 const { parseModelJson } = require("./llm-json");
@@ -99,6 +103,31 @@ app.get("/readyz", async (req, res) => {
 // jeden legitimen Request mit einem gemeinsamen Geheimnis; ohne das kommt hier nichts durch.
 // Fehlt das Secret in der Umgebung, lehnt der Dienst alles ab (fail-closed) statt ungeschuetzt
 // zu laufen.
+// --- Kundenstamm: Cockpit-Endpunkt für customers ------------------------------------------------
+// Eigene, frühe Middleware/Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich
+// CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft VOR
+// der normalen Internal-Auth-Sperre — sonst käme der Kundenstamm nie durch, er kennt das
+// App-eigene Secret nicht (gleiches Muster wie tickets/server.js, siehe docs/module/customers.md).
+//
+// `getPool: () => pool` statt `pool` direkt: `pool` wird erst weiter unten als `const` angelegt
+// (nach den Migrationen, wo die Datei sie schon immer hatte) — an dieser frühen Stelle referenziert
+// zu werden träfe die zeitliche Initialisierungszone (TDZ). Die Pfeilfunktion wird erst beim
+// tatsächlichen Request ausgewertet, zu dem Zeitpunkt ist `pool` längst zugewiesen (dasselbe
+// Hoisting, auf das sich /metrics weiter unten schon verlässt).
+const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+app.use(
+  "/api/internal/customers",
+  centralCustomers.internalCustomersRouter({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    domain: DOMAIN,
+    expiringAssets: assetsRoutes.expiringAssets,
+    expiringLicenses: expiringLicenseRows,
+    expiringCredentials: expiringCredentialRows,
+  })
+);
+
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
   const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -339,6 +368,55 @@ const pool = new Pool({
   database: process.env.PGDATABASE || "doku",
 });
 
+// --- Kundenstamm-Abgleich (customers-sync.js) ----------------------------------------------------
+// doku bleibt Cache: gelesen wird immer lokal, geschrieben (anlegen/umbenennen/deaktivieren) geht
+// über sync.* IMMER zuerst zentral — aber nur, wenn CUSTOMERS_INTERNAL_SECRET gesetzt ist. Fehlt
+// es, ist der Abgleich komplett aus und die Kundenrouten bleiben rein lokal wie vor der Anbindung
+// (Auftrag: "App läuft wie bisher"), damit doku ohne den Kundenstamm-Dienst voll benutzbar bleibt.
+//
+// refs: [] (Design 2026-09-21, Abschnitt "Client-Bibliothek"): general_devices/assets/… hängen an
+// customers.id und bleiben so, wenn der Kundenstamm zwei Kunden zusammenführt. Automatisches
+// Umbiegen wäre bei echten Kundendaten das größere Risiko — stattdessen markiert pull() die
+// Quellzeile inaktiv, und der eigene Poll unten warnt im Log, dass von Hand nachgezogen werden muss.
+const sync = createCustomerSync({
+  app: "doku",
+  baseUrl: CUSTOMERS_URL,
+  secret: CUSTOMERS_INTERNAL_SECRET,
+  adapter: pgAdapter(pool, { table: "customers", refs: [], activeType: "bool" }),
+  log: console,
+});
+
+// Die Bibliothek bietet keinen Haken für "es wurde gerade etwas zusammengeführt" — ihr eigener
+// Hintergrund-Timer (sync.start()) schluckt das Ergebnis jedes Pulls stillschweigend. sync.stop()
+// direkt nach dem ersten Pull (in initDb(), unten) kappt diesen Timer wieder; von da an treibt
+// dieser eigene, ebenfalls unref'te Poll den Abgleich, und zwar mit sync.pull() statt safePull(),
+// damit merges sichtbar werden.
+let customersSyncTimer = null;
+async function pollCentralCustomers(reason) {
+  try {
+    const result = await sync.pull();
+    if (result && result.merges > 0) {
+      console.warn(
+        `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
+          `Fremdschlüssel in doku bleiben unverändert (refs: []), die Quellzeile ist jetzt inaktiv. ` +
+          `Von Hand nachziehen: Datensätze des inaktiven Kunden im Ziel-Kunden zusammenführen.`
+      );
+    }
+  } catch (err) {
+    console.warn(`customers-sync (doku): Abgleich fehlgeschlagen (${reason}): ${err.message}`);
+  }
+}
+async function startCentralCustomerSync() {
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    console.warn("doku: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
+    return;
+  }
+  await sync.start(); // Übernahme (adopt) + erster Pull
+  sync.stop(); // Timer kappen — ab hier treibt pollCentralCustomers, siehe Kommentar oben
+  customersSyncTimer = setInterval(() => pollCentralCustomers("timer"), 60000);
+  if (typeof customersSyncTimer.unref === "function") customersSyncTimer.unref();
+}
+
 // Schema-Migrationen (Masterplan Kap. 150).
 //
 // Vorher lag das ganze Schema in einer einzigen idempotenten schema.sql, die bei jedem
@@ -483,6 +561,11 @@ async function initDb() {
   await runMigrations();
   await encryptionSelfTest();
   migrationsReady = true;
+  // Nach den Migrationen (Auftrag Punkt 1): erst ab hier existieren central_id/number/active.
+  // Läuft absichtlich fire-and-forget-artig weiter, aber awaited: startCentralCustomerSync() wirft
+  // nie (Fehler werden intern geloggt), ein Scheitern des Kundenstamm-Abgleichs darf den Start von
+  // doku selbst nicht verhindern (siehe "App läuft wie bisher").
+  await startCentralCustomerSync().catch((err) => console.warn("doku: Kundenstamm-Abgleich konnte nicht starten:", err.message));
 }
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
@@ -624,9 +707,17 @@ app.get("/api/device-types", (req, res) => {
 
 // --- Customers ---
 
+// Spalten des Kundenstamm-Caches (Auftrag Punkt 1): central_id/number/active reisen ab hier mit
+// jeder Kundenzeile mit, damit die Oberfläche die Nummer zeigen, "Im Kundenstamm öffnen" verlinken
+// und zentral inaktive Kunden mit dem Wort "inaktiv" kennzeichnen kann (nie nur per Farbe).
+const CUSTOMER_COLUMNS = "id, name, notes, created_at, central_id, number, active";
+
 app.get("/api/customers", async (req, res) => {
+  // Vor jeder Kundenliste (Design 2026-09-21): holt nach, wenn der letzte Abgleich älter als 30 s
+  // ist. Ein Fehler dabei wird von der Bibliothek selbst geschluckt — der Cache bleibt stehen.
+  if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
   const { rows } = await pool.query(
-    `SELECT c.id, c.name, c.notes, c.created_at, count(r.id)::int AS rack_count
+    `SELECT c.id, c.name, c.notes, c.created_at, c.central_id, c.number, c.active, count(r.id)::int AS rack_count
      FROM customers c LEFT JOIN racks r ON r.customer_id = c.id
      WHERE c.deleted_at IS NULL
      GROUP BY c.id ORDER BY c.name`
@@ -637,24 +728,38 @@ app.get("/api/customers", async (req, res) => {
 app.post("/api/customers", async (req, res) => {
   const name = (req.body.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name fehlt" });
-  const { rows } = await pool.query(
-    `INSERT INTO customers (name, notes) VALUES ($1, $2) RETURNING id, name, notes, created_at`,
-    [name, req.body.notes || ""]
-  );
+  const notes = String(req.body.notes || "").trim();
+  // Ohne CUSTOMERS_INTERNAL_SECRET ist der Abgleich komplett aus — rein lokal wie vor der
+  // Anbindung, damit doku ohne den Kundenstamm-Dienst voll benutzbar bleibt (auch alle Tests).
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    const { rows } = await pool.query(
+      `INSERT INTO customers (name, notes) VALUES ($1, $2) RETURNING ${CUSTOMER_COLUMNS}`,
+      [name, notes]
+    );
+    const customer = rows[0];
+    await logAudit(pool, { customerId: customer.id, customerName: customer.name, entityType: "customer", entityName: customer.name, action: "created", actor: currentUser(req) });
+    return res.status(201).json({ customer });
+  }
+  let local;
+  try {
+    // Anlegen geht IMMER zuerst zentral; erst wenn das gelingt, entsteht die lokale Zeile.
+    local = await sync.create({ name, actor: currentUser(req) });
+  } catch (err) {
+    if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+    if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+    throw err;
+  }
+  // notes ist ein rein lokales Feld (der Kundenstamm kennt es nicht) — nach dem zentralen Anlegen
+  // separat gesetzt, nie zusammen mit dem zentral gelieferten Namen überschrieben.
+  if (notes) await pool.query(`UPDATE customers SET notes = $1 WHERE id = $2`, [notes, local.id]);
+  const { rows } = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [local.id]);
   const customer = rows[0];
-  await logAudit(pool, {
-    customerId: customer.id,
-    customerName: customer.name,
-    entityType: "customer",
-    entityName: customer.name,
-    action: "created",
-    actor: currentUser(req),
-  });
+  await logAudit(pool, { customerId: customer.id, customerName: customer.name, entityType: "customer", entityName: customer.name, action: "created", actor: currentUser(req) });
   res.status(201).json({ customer });
 });
 
 app.get("/api/customers/:id", async (req, res) => {
-  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1 AND deleted_at IS NULL`, [
+  const customerRes = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1 AND deleted_at IS NULL`, [
     req.params.id,
   ]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -676,12 +781,25 @@ app.get("/api/customers/:id", async (req, res) => {
 app.patch("/api/customers/:id", async (req, res) => {
   const name = (req.body.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name fehlt" });
+  const notes = String(req.body.notes || "").trim();
   const before = await pool.query(`SELECT name FROM customers WHERE id = $1`, [req.params.id]);
-  const { rows } = await pool.query(
-    `UPDATE customers SET name = $1, notes = $2 WHERE id = $3 RETURNING id, name, notes, created_at`,
-    [name, req.body.notes || "", req.params.id]
-  );
-  if (rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  if (before.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const renamed = before.rows[0].name !== name;
+  if (CUSTOMERS_INTERNAL_SECRET) {
+    try {
+      // Nur bei einer echten Namensänderung geht ein Aufruf zum Kundenstamm raus (gleiches Muster
+      // wie tickets/server.js) — reines Notizen-Bearbeiten bleibt so unabhängig vom Dienst.
+      if (renamed) await sync.rename(req.params.id, name, currentUser(req));
+    } catch (err) {
+      if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+      if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
+      throw err;
+    }
+    await pool.query(`UPDATE customers SET notes = $1 WHERE id = $2`, [notes, req.params.id]);
+  } else {
+    await pool.query(`UPDATE customers SET name = $1, notes = $2 WHERE id = $3`, [name, notes, req.params.id]);
+  }
+  const { rows } = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [req.params.id]);
   const customer = rows[0];
   await logAudit(pool, {
     customerId: customer.id,
@@ -689,7 +807,7 @@ app.patch("/api/customers/:id", async (req, res) => {
     entityType: "customer",
     entityName: customer.name,
     action: "updated",
-    detail: before.rows[0] && before.rows[0].name !== name ? `Umbenannt von "${before.rows[0].name}"` : "",
+    detail: renamed ? `Umbenannt von "${before.rows[0].name}"` : "",
     actor: currentUser(req),
   });
   res.json({ customer });
@@ -705,18 +823,40 @@ app.patch("/api/customers/:id", async (req, res) => {
 const CUSTOMER_PURGE_DAYS = 30;
 app.delete("/api/customers/:id", async (req, res) => {
   if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden löschen." });
+  if (CUSTOMERS_INTERNAL_SECRET) {
+    try {
+      // Deaktiviert zentral (Soft-Delete im Kundenstamm) und setzt die lokale Zeile auf inaktiv —
+      // dokus EIGENER Papierkorb (deleted_at, unten) bleibt zusätzlich bestehen, siehe Auftrag.
+      await sync.remove(req.params.id, currentUser(req));
+    } catch (err) {
+      if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+      throw err;
+    }
+  }
   const { rows } = await pool.query(
     `UPDATE customers SET deleted_at = now(), deleted_by = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id, name`,
     [req.params.id, currentUser(req)]
   );
   if (rows.length === 0) return res.status(204).end();
+  // Offene Alarme dieses Kunden schließen (Zusatzauftrag 2026-09-21, "Bopp taucht im RMM weiterhin
+  // auf"): loadSnapshots() (rmm-monitor.js) meldet Geräte gelöschter Kunden nicht mehr, also
+  // entstehen ab jetzt keine neuen Alarme — bestehende offene/bestätigte/unterdrückte bleiben ohne
+  // diesen Schritt aber stehen, weil runChecks() sie nur schließt, wenn es das Gerät noch
+  // auswertet. Ein einziger Verlaufseintrag für alle geschlossenen Alarme, nicht je Alarm einer.
+  const closedAlerts = await pool.query(
+    `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'system-customer-deleted'
+      WHERE customer_id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
+    [rows[0].id]
+  );
   await logAudit(pool, {
     customerId: rows[0].id,
     customerName: rows[0].name,
     entityType: "customer",
     entityName: rows[0].name,
     action: "deleted",
-    detail: `In den Papierkorb — ${CUSTOMER_PURGE_DAYS} Tage wiederherstellbar`,
+    detail:
+      `In den Papierkorb — ${CUSTOMER_PURGE_DAYS} Tage wiederherstellbar` +
+      (closedAlerts.rows.length > 0 ? `; ${closedAlerts.rows.length} offene(r) RMM-Alarm(e) geschlossen` : ""),
     actor: currentUser(req),
   });
   res.status(204).end();
@@ -737,13 +877,28 @@ app.get("/api/customers-deleted", async (req, res) => {
 app.post("/api/customers/:id/restore", async (req, res) => {
   if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins können einen Kunden wiederherstellen." });
   const { rows } = await pool.query(
-    `UPDATE customers SET deleted_at = NULL, deleted_by = '' WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, name`,
+    `UPDATE customers SET deleted_at = NULL, deleted_by = '' WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, name, central_id`,
     [req.params.id]
   );
   if (rows.length === 0) return res.status(404).json({ error: "Nicht im Papierkorb." });
-  await logAudit(pool, { customerId: rows[0].id, customerName: rows[0].name, entityType: "customer", entityName: rows[0].name,
+  const restored = rows[0];
+  if (CUSTOMERS_INTERNAL_SECRET && restored.central_id) {
+    try {
+      // Die Client-Bibliothek kennt kein "reaktivieren" (nur create/rename/remove) — direkter
+      // Aufruf über central-customers.js. Best-effort: dokus eigener Papierkorb bleibt die
+      // verlässliche Quelle für diese Aktion, ein nicht erreichbarer Kundenstamm darf das lokale
+      // Wiederherstellen nicht verhindern (siehe central-customers.js für die bekannte Grenze:
+      // ein zentral bereits gelöschter Kunde bleibt dort trotzdem gelöscht).
+      await centralCustomers.reactivateCentral({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: restored.central_id, actor: currentUser(req) });
+      await pool.query(`UPDATE customers SET active = true WHERE id = $1`, [restored.id]);
+    } catch (err) {
+      console.warn(`doku: Reaktivierung im Kundenstamm fehlgeschlagen (Kunde ${restored.id}):`, err.message);
+    }
+  }
+  await logAudit(pool, { customerId: restored.id, customerName: restored.name, entityType: "customer", entityName: restored.name,
     action: "restored", detail: "Aus dem Papierkorb zurückgeholt", actor: currentUser(req) });
-  res.json({ customer: rows[0] });
+  const { rows: full } = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [restored.id]);
+  res.json({ customer: full[0] });
 });
 
 // Endgültig: erst die Anhänge (kein FK, sonst Leichen auf der Platte — der alte Löschpfad hatte
@@ -2070,7 +2225,7 @@ app.patch("/api/note-steps/:id", async (req, res) => {
 // every record just to produce a handful of numbers. Nothing here returns a credential field at all.
 app.get("/api/customers/:id/dashboard", async (req, res) => {
   const customerId = req.params.id;
-  const customerRes = await pool.query(`SELECT id, name, notes, created_at FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
+  const customerRes = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
 
   const [locationsRes, countsRes, unassignedRes, typesRes, expiringRes, recentRes, tagsRes] = await Promise.all([
@@ -2133,12 +2288,25 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
     ),
   ]);
 
+  // Ablauf-Kachel (2026-09-21): dieselben 90 Tage, aber über BEIDE Quellen — die Lizenzen oben sind
+  // auf acht Zeilen begrenzt (Anzeige), die Kachel braucht die echte Gesamtzahl. Die vollständige
+  // Liste steht unter #/ablauf; hier stehen nur die Zahl und die nächsten paar Asset-Termine.
+  const [licenseExpiries, assetExpiries] = await Promise.all([
+    expiringLicenseRows(90, customerId),
+    assetsRoutes.expiringAssets(pool, { days: 90, customerId }),
+  ]);
+
   res.json({
     customer: customerRes.rows[0],
     locations: locationsRes.rows,
     counts: { ...countsRes.rows[0], devices_without_location: unassignedRes.rows[0].n },
     deviceTypes: typesRes.rows,
     expiringLicenses: expiringRes.rows,
+    expiring: {
+      days: 90,
+      total: licenseExpiries.length + assetExpiries.length,
+      assets: assetExpiries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8),
+    },
     recent: recentRes.rows,
     topTags: tagsRes.rows,
   });
@@ -2179,6 +2347,17 @@ async function fkFieldValue(field, raw, customerId) {
   return Number(value);
 }
 
+// Reine, optionale Ganzzahlfelder außerhalb des FK-Mechanismus (fkFieldValue/FK_FIELD_SPECS ist
+// für echte Fremdschlüssel mit Besitzprüfung gedacht) — bisher nur access_credentials'
+// rotation_interval_days ("Erneuerung alle n Tage"). Leer/ungültig wird zu NULL, nie zu einem
+// SQL-Fehler auf der INTEGER-Spalte (ein leerer String ließe sich dort gar nicht erst einfügen).
+function parseNullableInt(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  const n = parseInt(s, 10);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 // Shared by the normal single-row POST route below and the Excel bulk-importer's commit step —
 // same INSERT + audit-log shape either way, only the audit `detail` text differs.
 async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail) {
@@ -2189,6 +2368,7 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
     if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
     if (f === rt.urlField) return safeUrl(body[f]);
     if (f in fkValues) return fkValues[f];
+    if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
     return String(body[f] || "").trim();
   });
   const { rows } = await pool.query(
@@ -2225,8 +2405,15 @@ function sendFieldError(res, err) {
   return false;
 }
 
-function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable }) {
-  const rt = { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField, intFields: intFields || [], taggable: taggable || null };
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, rotationTracking }) {
+  const rt = {
+    table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
+    intFields: intFields || [], taggable: taggable || null,
+    // numberFields: reine optionale Ganzzahlfelder (siehe parseNullableInt). rotationTracking:
+    // access_credentials only — stempelt last_rotated_at, wenn ein neues Passwort ankommt (Auftrag
+    // Punkt 2), ohne dass jeder andere Record-Typ diese Spalte hätte.
+    numberFields: numberFields || [], rotationTracking: !!rotationTracking,
+  };
   RECORD_TYPE_REGISTRY.push(rt);
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
     const { rows } = await pool.query(`SELECT * FROM ${table} WHERE customer_id = $1 ORDER BY id`, [req.params.id]);
@@ -2280,15 +2467,24 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       if (sendFieldError(res, err)) return;
       throw err;
     }
+    // Erneuerungs-Erinnerung (Auftrag Punkt 2): ein neues Passwort stempelt last_rotated_at, nie
+    // ein bloß mitgeschicktes leeres Feld — das wäre bei einem "doku-no-secrets"-Nutzer (siehe
+    // secretHidden oben) sonst jedes Mal ein falscher Rotationszeitpunkt, ohne dass sich am
+    // Passwort tatsächlich etwas geändert hätte.
+    const newPasswordValue = String(body[encryptedField] || "").trim();
+    const rotates = rt.rotationTracking && !!newPasswordValue;
     const values = fields.map((f) => {
       if (f === rt.urlField) return safeUrl(body[f]);
       if (f in fkValues) return fkValues[f];
+      if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
       if (f !== encryptedField) return String(body[f] || "").trim();
-      if (secretHidden && !String(body[f] || "").trim()) return existing[encryptedField];
+      if (secretHidden && !newPasswordValue) return existing[encryptedField];
       return encryptField(body[f], aad);
     });
+    const setClauses = fields.map((f, i) => `${f} = $${i + 1}`);
+    if (rotates) setClauses.push("last_rotated_at = now()");
     const { rows } = await pool.query(
-      `UPDATE ${table} SET ${fields.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${fields.length + 1} RETURNING *`,
+      `UPDATE ${table} SET ${setClauses.join(", ")} WHERE id = $${fields.length + 1} RETURNING *`,
       [...values, req.params.id]
     );
     const item = {
@@ -2520,6 +2716,9 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
       WHERE general_device_id = $1 AND status IN ('open','acknowledged','suppressed') ORDER BY opened_at DESC`,
     [device.id]
   );
+  // Verknüpfte Kundendokumente (2026-09-21) gleich mit: es sind ein bis drei Zeilen, und eine
+  // zweite Anfrage aus dem Browser wäre eine zusätzliche Wartezeit für genau diese drei Zeilen.
+  const documents = await documentsRoutes.documentsFor(pool, "general_device", device.id);
   res.json({
     device,
     relations: relations.rows,
@@ -2530,6 +2729,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     liveInventory: liveInventory.rows[0] || null,
     agent: agentRes.rows[0] || null,
     alerts: alertsRes.rows,
+    documents,
     canViewSecrets: perms.canViewSecrets,
   });
 });
@@ -4968,12 +5168,14 @@ registerRecordType(app, {
 registerRecordType(app, {
   table: "access_credentials",
   urlSegment: "access-credentials",
-  fields: ["anwendung", "portal", "benutzer", "passwort", "bemerkung"],
+  fields: ["anwendung", "portal", "benutzer", "passwort", "bemerkung", "rotation_interval_days"],
   encryptedField: "passwort",
   entityType: "access_credential",
   entityLabel: "Zugangsdaten",
   nameField: "anwendung",
   secret: true,
+  numberFields: ["rotation_interval_days"],
+  rotationTracking: true,
 });
 
 registerRecordType(app, {
@@ -5039,8 +5241,18 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
 // give a technician real lead time) OR already expired, oldest/most-urgent first. Deliberately
 // view-only: no email/Slack alerting infra exists yet (see the security audit's D4 note), this is
 // a dashboard you check, same posture as lookup's SSL-Watchlist.
-app.get("/api/licenses/expiring", async (req, res) => {
-  const days = Math.min(Math.max(parseInt(req.query.days, 10) || 60, 1), 365);
+//
+// Als eigene Funktion, weil das Ablauf-Dashboard (GET /api/ablauf in assets-routes.js) dieselben
+// Zeilen braucht und diese Abfrage nicht ein zweites Mal abgeschrieben werden soll — mitsamt ihrem
+// Schutz gegen krumme Freitext-Datumsangaben, der genau einmal richtig sein muss.
+// `customerId` ist optional: ohne ihn über alle Kunden, mit ihm über einen.
+async function expiringLicenseRows(days, customerId) {
+  const params = [days];
+  let filter = "";
+  if (customerId) {
+    params.push(customerId);
+    filter = ` AND l.customer_id = $${params.length}`;
+  }
   // ablaufdatum is free-text (it rides the same generic string CRUD path as every other field —
   // see registerRecordType's header comment), so a stray non-date value must be excluded here
   // rather than cast: an unfiltered ::date cast previously meant one bad row anywhere would 500
@@ -5048,12 +5260,47 @@ app.get("/api/licenses/expiring", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT l.id, l.produkt, l.lizenz, l.ablaufdatum, l.installiert_auf, c.id AS customer_id, c.name AS customer_name
      FROM licenses l JOIN customers c ON c.id = l.customer_id
-     WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$' AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
+     WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
+       AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
+       AND c.deleted_at IS NULL${filter}
      ORDER BY l.ablaufdatum ASC`,
-    [days]
+    params
   );
-  res.json({ items: rows });
+  return rows;
+}
+
+app.get("/api/licenses/expiring", async (req, res) => {
+  const days = Math.min(Math.max(parseInt(req.query.days, 10) || 60, 1), 365);
+  res.json({ items: await expiringLicenseRows(days, null) });
 });
+
+// Erneuerungs-Erinnerung für Zugangsdaten (Auftrag Punkt 2): dieselbe Idee wie
+// expiringLicenseRows oben, aber ohne Freitext-Datum — die Fälligkeit wird aus last_rotated_at
+// (oder ersatzweise created_at, wenn noch nie rotiert wurde) plus rotation_interval_days
+// errechnet. Nur Datensätze mit gesetztem Intervall liefern überhaupt eine Zeile: ein Zugangsdaten-
+// Eintrag ohne Intervall soll nicht als "läuft nie ab" erscheinen, sondern einfach gar nicht in
+// dieser Liste. to_char statt eines rohen DATE-Werts, damit das Ergebnis genau wie ablaufdatum ein
+// ISO-String ist (assets.daysUntil erwartet das, siehe assets-routes.js).
+async function expiringCredentialRows(days, customerId) {
+  const params = [days];
+  let filter = "";
+  if (customerId) {
+    params.push(customerId);
+    filter = ` AND a.customer_id = $${params.length}`;
+  }
+  const { rows } = await pool.query(
+    `SELECT a.id, a.anwendung, a.rotation_interval_days, c.id AS customer_id, c.name AS customer_name,
+            to_char(COALESCE(a.last_rotated_at, a.created_at)::date + (a.rotation_interval_days || ' days')::interval, 'YYYY-MM-DD') AS rotate_date
+     FROM access_credentials a JOIN customers c ON c.id = a.customer_id
+     WHERE a.rotation_interval_days IS NOT NULL
+       AND (COALESCE(a.last_rotated_at, a.created_at)::date + (a.rotation_interval_days || ' days')::interval)::date
+             <= (now() + ($1 || ' days')::interval)::date
+       AND c.deleted_at IS NULL${filter}
+     ORDER BY rotate_date ASC`,
+    params
+  );
+  return rows;
+}
 
 // --- Globale Suche (über alle Kunden) ---
 // Searches every record type's own non-encrypted columns (never the encrypted one — it's
@@ -5078,7 +5325,7 @@ app.get("/api/search", async (req, res) => {
 
   const deviceRows = await pool.query(
     `SELECT d.id, d.name, r.id AS rack_id, r.customer_id, c.name AS customer_name
-     FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+     FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL
      WHERE d.name ILIKE $1 LIMIT 10`,
     [like]
   );
@@ -5096,7 +5343,7 @@ app.get("/api/search", async (req, res) => {
     // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against
     // one is a Postgres type error that would take the whole search down — they carry no
     // searchable text anyway (the Standort's *name* is found via the Kunde/Standort itself).
-    const searchableFields = rt.fields.filter((f) => f !== rt.encryptedField && !rt.intFields.includes(f));
+    const searchableFields = rt.fields.filter((f) => f !== rt.encryptedField && !rt.intFields.includes(f) && !rt.numberFields.includes(f));
     if (searchableFields.length === 0) continue;
     // Every field must stay qualified with "t." here — several of these tables have their own
     // "name"-ish column that collides with customers.name once joined (crashed the whole process
@@ -5106,7 +5353,7 @@ app.get("/api/search", async (req, res) => {
     const whereClause = searchableFields.map((f) => `t.${f} ILIKE $1`).join(" OR ");
     const { rows } = await pool.query(
       `SELECT t.id, t.customer_id, t.${rt.nameField} AS name, c.name AS customer_name
-       FROM ${rt.table} t JOIN customers c ON c.id = t.customer_id
+       FROM ${rt.table} t JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
        WHERE ${whereClause} LIMIT 10`,
       [like]
     );
@@ -5123,6 +5370,25 @@ app.get("/api/search", async (req, res) => {
         link: `/kunden/${r.customer_id}/it-doku?tab=${rt.urlSegment}`,
       })
     );
+  }
+
+  // Kundendokumente (2026-09-21): echte Volltextsuche über Titel UND Text, nicht ILIKE wie oben —
+  // ein Dokument ist Fließtext, und "Backup" soll auch "Backups" und "Backup-Konzept" finden. Der
+  // GIN-Index aus Migration 014 trägt das; siehe documents-routes.js, searchDocuments.
+  try {
+    for (const hit of await documentsRoutes.searchDocuments(pool, q, 10)) results.push(hit);
+  } catch (err) {
+    // Die Suche darf an einem Teilbereich nicht ganz scheitern: die übrigen Treffer stehen schon.
+    console.error("Dokumentsuche fehlgeschlagen:", err.message);
+  }
+
+  // Flexible Assets (2026-09-21): ebenfalls echte Volltextsuche, über Name UND alle Feldwerte —
+  // ein Asset hat keine festen Spalten, die man wie oben einzeln mit ILIKE abfragen könnte. Der
+  // GIN-Index aus Migration 015 trägt das; siehe assets-routes.js, searchAssets.
+  try {
+    for (const hit of await assetsRoutes.searchAssets(pool, q, 10)) results.push(hit);
+  } catch (err) {
+    console.error("Asset-Suche fehlgeschlagen:", err.message);
   }
 
   res.json({ results: results.slice(0, 60) });
@@ -5531,8 +5797,11 @@ const PDF_MARGIN = 40;
 // WinAnsiEncoding with no ToUnicode CMap, so a German umlaut renders as a real glyph but extracts
 // as "�" via pdftotext or copy-paste in some viewers; an embedded TTF has neither problem.
 const PDF_FONT_DIR = "/usr/share/fonts/dejavu";
-function pdfNewDoc() {
-  const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: PDF_MARGIN, bufferPages: true });
+// `layout` ist neu (Kundendokumente, 2026-09-21): breite Datensatztabellen brauchen Querformat,
+// ein Fließtext-Dokument dagegen Hochformat — 800 pt breite Textzeilen liest niemand gern.
+// Ohne Argument bleibt es beim bisherigen Querformat, alle bestehenden Aufrufe sind unverändert.
+function pdfNewDoc(layout) {
+  const doc = new PDFDocument({ size: "A4", layout: layout || "landscape", margin: PDF_MARGIN, bufferPages: true });
   doc.registerFont("Body", `${PDF_FONT_DIR}/DejaVuSans.ttf`);
   doc.registerFont("Body-Bold", `${PDF_FONT_DIR}/DejaVuSans-Bold.ttf`);
   return doc;
@@ -6042,6 +6311,42 @@ app.get("/api/customers/:id/export-all", rateLimit.perUser(3, "export", currentU
     console.error("export-all error", err);
     if (!res.headersSent) res.status(500).json({ error: "Export fehlgeschlagen" });
   }
+});
+
+// --- Kundendokumente (2026-09-21) -------------------------------------------------------------
+// Erst hier registriert, nicht oben bei agentApi/rmmRoutes: die PDF-Hilfen und ihre Farbkonstanten
+// stehen weiter oben in diesem Abschnitt und sind `const` — ein Zugriff vor ihrer Definition wäre
+// ein ReferenceError beim Start (TDZ), nicht erst beim ersten Export.
+documentsRoutes.register(app, {
+  pool,
+  logAudit,
+  currentUser,
+  isAdminReq,
+  customerNameOf,
+  viaAssistant,
+  pdf: {
+    newDoc: pdfNewDoc,
+    headerBand: pdfHeaderBand,
+    footer: pdfFooter,
+    toBuffer: pdfToBuffer,
+    margin: PDF_MARGIN,
+    colors: { accent: PDF_ACCENT, accentLight: PDF_ACCENT_LIGHT, text: PDF_TEXT, muted: PDF_MUTED, border: PDF_BORDER },
+  },
+});
+
+// --- Flexible Assets, Verknüpfungen, Ablauf (2026-09-21) ---------------------------------------
+// expiringLicenses/expiringCredentials reichen die vorhandene Ablauflogik herein, statt sie im
+// neuen Modul ein zweites Mal hinzuschreiben (siehe expiringLicenseRows/expiringCredentialRows
+// weiter oben).
+assetsRoutes.register(app, {
+  pool,
+  logAudit,
+  currentUser,
+  isAdminReq,
+  customerNameOf,
+  viaAssistant,
+  expiringLicenses: expiringLicenseRows,
+  expiringCredentials: expiringCredentialRows,
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));

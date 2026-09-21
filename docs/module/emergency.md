@@ -20,8 +20,8 @@ eigenständig mit rein lokaler Kundenliste weiter.
 
 Zugang: Authentik-Gruppe `tool-emergency` (Administratoren immer). Jeder mit Zugang darf Kunden
 anlegen und bearbeiten; **Kunden löschen** dürfen nur Administratoren (Gruppe `admins`) — mit
-angebundenem Kundenstamm ein Deaktivieren (Daten bleiben, siehe „Kundenliste“), ohne Kundenstamm
-wie bisher inklusive aller Daten darunter.
+angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, siehe
+„Papierkorb“), ohne Kundenstamm wie bisher inklusive aller Daten darunter.
 
 ## Erste Schritte
 
@@ -48,10 +48,18 @@ wie bisher inklusive aller Daten darunter.
 ## Funktionen
 
 - **Kundenliste** mit Nummer aus dem Kundenstamm vor dem Namen, Vollständigkeit in Prozent und
-  Wort („vollständig“/„lückenhaft“), letzter Prüfung und „Gültig bis“. Im Kundenstamm deaktivierte
-  Kunden erscheinen mit dem Wort „inaktiv“, sind standardmäßig ausgeblendet (Filter „Inaktive
-  anzeigen“) und bleiben mit allen Notfalldaten abrufbar. In der Kundenakte verlinkt „Im
-  Kundenstamm öffnen“ auf die zugehörige Kundenakte in `customers`.
+  Wort („vollständig“/„lückenhaft“), letzter Prüfung und „Gültig bis“. In der Kundenakte verlinkt
+  „Im Kundenstamm öffnen“ auf die zugehörige Kundenakte in `customers`.
+- **Papierkorb**: ein im Kundenstamm gelöschter Kunde (`active = 0`) verschwindet aus emergency —
+  Kundenliste, Vollständigkeits-Kennzahlen, Notfallkarte/Handbuch behandeln ihn wie nicht
+  vorhanden. Direktaufrufe seiner Daten (Kundenakte, Kontakte, Systeme, Szenarien, Handbuch,
+  Cockpit-Kachel) antworten mit 404 „Kunde im Papierkorb“. Unter „Inaktive anzeigen“ (Standard aus)
+  erscheint er trotzdem als Minimal-Eintrag mit dem Wort „im Papierkorb“ und einem Link „Im
+  Kundenstamm öffnen“ — Wiederherstellen passiert ausschließlich dort; der nächste Pull macht die
+  Notfalldaten hier automatisch wieder sichtbar, sie waren die ganze Zeit in der Datenbank
+  erhalten. Räumt der Kundenstamm den Papierkorb nach 30 Tagen endgültig aus, entfernt der nächste
+  Pull über `adapter.purge()` (customers-sync.js) den Kunden und alle seine Kontakte, Systeme,
+  Szenarien, Handbuch-Angaben und Protokollzeilen unwiderruflich.
 - **Vollständigkeits-Prüfliste** (acht Punkte): mindestens zwei Kontakte; ein Bereitschaftskontakt;
   mindestens ein System mit Kritikalität „hoch“ und Wiederanlaufschritten; Szenarien Ransomware,
   Stromausfall und Internetausfall vorhanden; „Gültig bis“ in der Zukunft; „Freigegeben durch“
@@ -72,8 +80,8 @@ wie bisher inklusive aller Daten darunter.
 
 | Pfad | Zweck |
 | --- | --- |
-| `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id` | Kunden (DELETE nur Admin; mit Kundenstamm ein Soft-Delete — `active` wird 0, Daten bleiben); Antworten tragen zusätzlich `centralId`, `number`, `active` |
-| `GET /api/internal/customers/:centralId/summary` | Cockpit-Kachel für `customers`; eigene Auth NUR über `X-Internal-Auth == CUSTOMERS_INTERNAL_SECRET`, davor registriert; ohne konfiguriertes Secret oder unbekannte `centralId` → 404 |
+| `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id` | Kunden (DELETE nur Admin; mit Kundenstamm ein Soft-Delete — `active` wird 0, Daten bleiben, siehe „Papierkorb“); Antworten tragen zusätzlich `centralId`, `number`, `active`; ein Kunde im Papierkorb liefert bei `:id`-Pfaden 404 `{ error: "Kunde im Papierkorb" }` (auch für `…/:id/contacts`, `…/systems`, `…/scenarios`, `…/handbook*`, `…/revisions`, `…/completeness` — alle laufen durch denselben `loadCustomer`-Helfer) |
+| `GET /api/internal/customers/:centralId/summary` | Cockpit-Kachel für `customers`; eigene Auth NUR über `X-Internal-Auth == CUSTOMERS_INTERNAL_SECRET`, davor registriert; ohne konfiguriertes Secret, unbekannte `centralId` oder Kunde im Papierkorb → 404 |
 | `…/:id/contacts`, `…/:id/systems`, `…/:id/scenarios` (GET/POST, PUT/DELETE mit `/:cid`) | Kontakte, Systeme, Szenarien |
 | `PATCH …/:id/{contacts,systems,scenarios}/order` `{ ids: [...] }` | Reihenfolge; die Liste muss genau die vorhandenen Einträge enthalten |
 | `POST …/:id/scenarios/from-template` | fehlende Standard-Szenarien anlegen (idempotent) |
@@ -150,3 +158,5 @@ Alle Telefonnummern sind erfunden (0800-/0731-/0821-/0711-Muster), Domains `.exa
 - Die Adresse für die Notfallkarte wird vom Kundenstamm nicht mitsynchronisiert (die Bibliothek
   gleicht nur Name/Nummer/Status ab) und bleibt ein app-eigenes Feld, das nach dem Anlegen über
   „Kunde bearbeiten“ gepflegt wird — siehe Befund in der Abgabe der Kundenstamm-Integration.
+- Keine Hintergrundjobs (emergency prüft nichts periodisch) und keine öffentlichen Seiten — die
+  entsprechenden Punkte aus dem Papierkorb-Auftrag entfallen deshalb hier ersatzlos.

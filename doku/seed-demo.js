@@ -20,8 +20,24 @@
 // Alle Domains liegen unter `.example` (RFC 2606), alle Personen und Passwörter sind erfunden.
 
 const { encryptField, fieldAad } = require("./crypto-fields");
+// Nur für slugify() der Kundendokumente. documents.js hängt an keinem npm-Paket (nur an
+// public/markdown.js), --dry-run und --help bleiben damit ohne node_modules lauffähig.
+const documents = require("./documents");
+// Prüfung der Asset-Werte und Normalisierung der Verknüpfungspaare — dieselben Funktionen, die
+// auch die Routen benutzen. Damit fällt ein Tippfehler in den Demo-Daten beim Seed auf und nicht
+// erst in der Oberfläche. assets.js hängt ebenfalls an keinem npm-Paket.
+const assetsLib = require("./assets");
 
 const ACTOR = "seed-demo";
+
+// Ablaufdaten der Demo-Assets liegen RELATIV zum Lauf, nicht als feste Zeichenkette wie die
+// Lizenz-Ablaufdaten weiter unten. Grund: die Ablauf-Ansicht ist das, was ein Demo-Bestand
+// vorführen soll — mit fest eingetragenen Daten wäre sie ein halbes Jahr nach dem Schreiben
+// dieser Datei leer bzw. komplett rot. Ein Lauf ist damit nicht bitgleich zum nächsten; das ist
+// hier gewollt und betrifft nur Demo-Kunden.
+function datumInTagen(n) {
+  return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+}
 
 // --- Die drei Demo-Kunden ---------------------------------------------------------------------
 //
@@ -194,6 +210,125 @@ const MUSTERBAU = {
     { name: "Ablauf prüfen", general_devices: [], licenses: ["ESET PROTECT Entry (Virenschutz)", "Veeam Backup Essentials"] },
     { name: "Bauhof", general_devices: ["ROUTER-BAUHOF", "SW-BAUHOF-01", "AP-BAUHOF-01", "DRU-BAUHOF-01", "PC-BAUHOF-01", "NB-POLIER"], licenses: [] },
   ],
+  // Kundendokumente (Fließtext mit Historie, siehe Migration 014). Inhaltlich an den
+  // mitgelieferten Vorlagen entlang, aber ausgefüllt — eine leere Vorlage zeigt einem
+  // Kaufinteressenten nichts. Verknüpfungen zeigen auf Geräte dieses Kunden (über den Namen).
+  documents: [
+    {
+      titel: "Netzwerkübersicht Zentrale Ulm",
+      ordner: "Netzwerk",
+      tags: ["Netzwerk", "Ulm"],
+      pinned: true,
+      links: [{ art: "general_device", name: "SW-CORE-01" }, { art: "general_device", name: "FW-01" }],
+      text: [
+        "# Netzwerkübersicht Zentrale Ulm",
+        "",
+        "> Die Adressbereiche stehen in der Netzwerk-Übersicht des Standorts. Hier steht, **warum**",
+        "> das Netz so aufgebaut ist.",
+        "",
+        "## Aufbau",
+        "",
+        "Der Anschluss kommt als Glasfaser in den Technikraum im Untergeschoss und endet auf der",
+        "Firewall `FW-01`. Dahinter hängt der Core-Switch `SW-CORE-01`, von dem aus jede Etage über",
+        "eine eigene Steigleitung versorgt wird. Die Bauleitung arbeitet mit großen Plandateien —",
+        "deshalb sind Etage 1 und 2 mit 10 Gbit/s angebunden, die Verwaltung mit 1 Gbit/s.",
+        "",
+        "## Segmente",
+        "",
+        "| VLAN | Zweck | Bereich | Bemerkung |",
+        "|---|---|---|---|",
+        "| 1 | Verwaltung | 10.10.0.0/24 | nur Technik und Server |",
+        "| 10 | Clients | 10.10.10.0/24 | Büro, Kalkulation, Bauleitung |",
+        "| 20 | Drucker | 10.10.20.0/24 | feste Adressen, keine DHCP-Reservierung |",
+        "| 30 | Gäste-WLAN | 10.10.30.0/24 | nur Internet, kein Zugriff nach innen |",
+        "",
+        "## Anbindung Bauhof",
+        "",
+        "Der Bauhof in Neu-Ulm hängt über eine VPN-Verbindung der FRITZ!Box am Standort Ulm. Nach",
+        "einem Stromausfall braucht der Tunnel bis zu fünf Minuten, bis er von selbst wieder steht —",
+        "das ist normal und kein Störungsfall.",
+        "",
+        "## Offene Punkte",
+        "",
+        "- Ersatzleitung für die Zentrale ist angefragt, noch kein Termin.",
+        "- Die Steigleitung in Etage 3 ist noch Cat5e und begrenzt dort auf 1 Gbit/s.",
+      ].join("\n"),
+    },
+    {
+      titel: "Backup-Konzept",
+      ordner: "Betrieb",
+      tags: ["Backup", "SLA"],
+      links: [{ art: "general_device", name: "NAS-01" }, { art: "general_device", name: "SRV-FILE01" }],
+      text: [
+        "# Backup-Konzept",
+        "",
+        "## Was wird gesichert",
+        "",
+        "| System | Inhalt | Verfahren | Zeitplan |",
+        "|---|---|---|---|",
+        "| SRV-DC01 | Systemstatus, AD | Veeam Agent | täglich 21:30 |",
+        "| SRV-FILE01 | Dateiserver K:, B: | Veeam B&R | täglich 22:00 |",
+        "| HV-01 | virtuelle Maschinen | Veeam B&R | täglich 23:00 |",
+        "| Microsoft 365 | Postfächer, SharePoint | Veeam für M365 | alle 4 Stunden |",
+        "",
+        "## Wohin",
+        "",
+        "1. Erste Stufe: `NAS-01` im Technikraum, getrennter Benutzer, kein Domänenkonto.",
+        "2. Zweite Stufe: Wechselplatte, wöchentlich getauscht, Aufbewahrung im Tresor der Verwaltung.",
+        "3. Die Wechselplatte hängt **nie** dauerhaft am Server — sie ist die Kopie, die ein",
+        "   Verschlüsselungstrojaner nicht erreicht.",
+        "",
+        "## Aufbewahrung",
+        "",
+        "- Täglich: 14 Stände",
+        "- Wöchentlich: 8 Stände",
+        "- Monatlich: 12 Stände",
+        "",
+        "## Rückspieltest",
+        "",
+        "| Datum | Getestet von | Ergebnis |",
+        "|---|---|---|",
+        "| 04.08.2026 | Technik | Datei aus K: in 6 Minuten zurückgespielt, in Ordnung |",
+        "| 01.09.2026 | Technik | VM-Wiederherstellung auf HV-01, 38 Minuten, in Ordnung |",
+        "",
+        "**Ein Backup, das nie zurückgespielt wurde, ist kein Backup.**",
+      ].join("\n"),
+    },
+    {
+      titel: "Notfall-Kontakte",
+      ordner: "Notfall",
+      tags: ["Notfall"],
+      links: [{ art: "location", name: "Zentrale Ulm" }],
+      text: [
+        "# Notfall-Kontakte",
+        "",
+        "> Der geführte Ablauf für den Ernstfall steht im Modul **emergency** — dort gehört er hin,",
+        "> weil er auch dann erreichbar sein muss, wenn diese Dokumentation es nicht ist. Diese Seite",
+        "> ist die Kontaktliste dazu.",
+        "",
+        "## Beim Kunden",
+        "",
+        "| Rolle | Name | Telefon |",
+        "|---|---|---|",
+        "| Geschäftsführung | Anna Weber | 0731 555-0100 |",
+        "| Bauleitung | Jonas Krieger | 0731 555-0140 |",
+        "| Vertretung Bauhof | Petra Lindner | 0731 555-0180 |",
+        "",
+        "## Dienstleister",
+        "",
+        "| Gewerk | Firma | Telefon |",
+        "|---|---|---|",
+        "| Internet | Demo Telekom Süd | 0800 555-0199 |",
+        "| Telefonanlage | Demo Voice GmbH | 0821 555-0123 |",
+        "| Elektro | Elektro Beispiel e.K. | 0731 555-0155 |",
+        "",
+        "## Zugang außerhalb der Bürozeiten",
+        "",
+        "Der Technikraum ist über den Seiteneingang erreichbar. Wer einen Schlüssel hat, steht in",
+        "den Zugangsdaten — *nicht* in diesem Dokument.",
+      ].join("\n"),
+    },
+  ],
   runbooks: [
     {
       titel: "Runbook: Neuer Mitarbeiter einrichten",
@@ -232,6 +367,72 @@ const MUSTERBAU = {
         "Wenn das nicht hilft: öffentliche IP des Bauhofs prüfen (dynamisch, DynDNS-Eintrag)",
       ],
     },
+  ],
+  // Flexible Assets (Migration 015). `werte` sind die Feldwerte des Typs, `refs` die Felder, die
+  // auf ein anderes Ding dieses Kunden zeigen — aufgelöst über den Namen, damit die Demo-Daten
+  // ohne IDs auskommen.
+  assets: [
+    {
+      typ: "Firewall",
+      name: "FW-01 — Zentrale Ulm",
+      tags: ["Kritisch", "Ulm"],
+      werte: {
+        hersteller: "Sophos", modell: "XGS 2100", firmware: "20.0 MR1",
+        oeffentliche_ip: "203.0.113.10",
+        vpn: "SSL-VPN für die Bauleitung, IPsec-Tunnel zum Bauhof Neu-Ulm",
+        verwaltung_url: "https://fw-01.musterbau.example",
+        support_bis: datumInTagen(180),
+      },
+      refs: { geraet: { art: "general_device", name: "FW-01" } },
+      bemerkung: "Nach einem Stromausfall braucht der Tunnel zum Bauhof bis zu fünf Minuten.",
+    },
+    {
+      typ: "Microsoft-365-Tenant",
+      name: "Microsoft 365 — musterbau.example",
+      tags: ["Cloud"],
+      werte: {
+        tenant_domain: "musterbau.example", lizenzmodell: "Business Premium", plaetze: 32,
+        mfa_pflicht: true, admin_portal: "https://admin.microsoft.com",
+        ansprechpartner: "it@musterbau.example",
+        abrechnung_bis: datumInTagen(120),
+      },
+    },
+    {
+      typ: "Domain",
+      name: "musterbau.example",
+      tags: ["Ablauf prüfen"],
+      werte: {
+        domain: "musterbau.example", registrar: "Beispiel-Registrar GmbH",
+        inhaber: "Musterbau GmbH, Ulm",
+        nameserver: "ns1.beispiel-registrar.example\nns2.beispiel-registrar.example",
+        auto_verlaengerung: true,
+        ablauf: datumInTagen(40),
+      },
+      bemerkung: "Automatische Verlängerung ist aktiv — der Termin steht hier nur zur Kontrolle.",
+    },
+    {
+      typ: "Backup-Job",
+      name: "Tägliche Sicherung Zentrale",
+      tags: ["Backup", "Kritisch"],
+      werte: {
+        quelle: "SRV-FILE01, HV-01 (alle VMs)", ziel: "NAS-01",
+        verfahren: "Inkrementell", zeitplan: "täglich 22:00",
+        aufbewahrung: "14 täglich, 8 wöchentlich, 12 monatlich",
+        verschluesselt: true,
+        letzter_rueckspieltest: datumInTagen(-70),
+        naechster_rueckspieltest: datumInTagen(25),
+      },
+      refs: {
+        geraet: { art: "general_device", name: "NAS-01" },
+        konzept: { art: "document", name: "Backup-Konzept" },
+      },
+    },
+  ],
+  // Beidseitige Verknüpfungen. Zwei genügen, um das Prinzip zu zeigen: eine zwischen Asset und
+  // Lizenz, eine zwischen Asset und Gerät.
+  relations: [
+    { a: { art: "asset", name: "Tägliche Sicherung Zentrale" }, b: { art: "license", name: "Veeam Backup Essentials" }, label: "gesichert mit" },
+    { a: { art: "asset", name: "FW-01 — Zentrale Ulm" }, b: { art: "general_device", name: "SW-CORE-01" }, label: "hängt am Core-Switch" },
   ],
 };
 
@@ -313,6 +514,74 @@ const PRAXIS = {
     { name: "Ablauf prüfen", general_devices: [], licenses: ["G DATA Antivirus Business"] },
     { name: "Behandlung", general_devices: ["PC-BEHANDLUNG-1", "PC-BEHANDLUNG-2", "PC-ROENTGEN"], licenses: [] },
   ],
+  documents: [
+    {
+      titel: "Backup-Konzept Praxis",
+      ordner: "Betrieb",
+      tags: ["Backup", "Datenschutz"],
+      pinned: true,
+      links: [{ art: "general_device", name: "NAS-PRAXIS" }, { art: "general_device", name: "SRV-PRAXIS01" }],
+      text: [
+        "# Backup-Konzept Praxis",
+        "",
+        "> Patientendaten. Jede Wiederherstellung wird dokumentiert, jede Auslagerung ist",
+        "> verschlüsselt. Wer hier abkürzt, hat ein Datenschutzproblem, kein IT-Problem.",
+        "",
+        "## Was wird gesichert",
+        "",
+        "| System | Inhalt | Verfahren | Zeitplan |",
+        "|---|---|---|---|",
+        "| SRV-PRAXIS01 | Praxissoftware, Datenbank | Anwendungssicherung + Veeam Agent | täglich 20:00 |",
+        "| PC-ROENTGEN | Bilddaten | Freigabe auf SRV-PRAXIS01, mitgesichert | laufend |",
+        "| NAS-PRAXIS | Ziel der Sicherung | — | — |",
+        "",
+        "## Ablauf am Abend",
+        "",
+        "1. Die Praxissoftware beendet ihre Datenbank um 19:50 selbst.",
+        "2. Um 20:00 läuft die Sicherung auf `NAS-PRAXIS`.",
+        "3. Freitags wird zusätzlich auf die verschlüsselte Wechselplatte ausgelagert.",
+        "",
+        "## Grenzen",
+        "",
+        "- Die Wechselplatte nimmt eine Mitarbeiterin mit nach Hause. Verliert sie sie, ist die",
+        "  Verschlüsselung die einzige Absicherung — das Kennwort steht in den Zugangsdaten.",
+        "- Eine vollständige Wiederherstellung der Praxissoftware dauert erfahrungsgemäß 3 Stunden.",
+      ].join("\n"),
+    },
+    {
+      titel: "Standort-Beschreibung Praxis Augsburg",
+      ordner: "Standorte",
+      tags: ["Augsburg"],
+      links: [{ art: "location", name: "Praxis Augsburg" }],
+      text: [
+        "# Standort-Beschreibung Praxis Augsburg",
+        "",
+        "## Anfahrt und Zutritt",
+        "",
+        "- Die Praxis liegt im ersten Obergeschoss, Aufzug vorhanden.",
+        "- Anmeldung immer am Empfang. **Nicht** während der Sprechzeiten in die Behandlungsräume.",
+        "- Ruhige Zeitfenster für Arbeiten: Mittwochnachmittag und Freitag ab 14 Uhr.",
+        "",
+        "## Technik",
+        "",
+        "Der Server steht im abschließbaren Archivraum hinter dem Empfang. Kein eigener Schrank,",
+        "kein Klimagerät — im Hochsommer wird es dort deutlich über 30 Grad. Ein Umbau ist",
+        "besprochen, aber nicht beauftragt.",
+        "",
+        "| Gerät | Ort |",
+        "|---|---|",
+        "| SRV-PRAXIS01 | Archivraum |",
+        "| NAS-PRAXIS | Archivraum, oberes Regalfach |",
+        "| FW-PRAXIS | Archivraum, an der Wand |",
+        "| TEL-DECT-BASIS | Flur, über der Tür zu Behandlung 2 |",
+        "",
+        "## Besonderheiten",
+        "",
+        "- Das Röntgengerät hängt an einer eigenen Sicherung. Bei Arbeiten an der Elektrik vorher",
+        "  Bescheid geben, sonst ist die Kalibrierung hin.",
+      ].join("\n"),
+    },
+  ],
   runbooks: [
     {
       titel: "Runbook: Praxis-Backup prüfen",
@@ -335,6 +604,65 @@ const PRAXIS = {
         "Hilft das dauerhaft nicht: Dienst auf \"Automatisch (verzögerter Start)\" umstellen",
       ],
     },
+  ],
+  assets: [
+    {
+      typ: "Firewall",
+      name: "FW-PRAXIS",
+      tags: ["Kritisch"],
+      werte: {
+        hersteller: "Securepoint", modell: "UTM RC200 G5", firmware: "12.6.1",
+        oeffentliche_ip: "198.51.100.24",
+        vpn: "IPsec für die Fernwartung der Praxisverwaltung",
+        verwaltung_url: "https://fw.praxis-beispiel.example",
+        support_bis: datumInTagen(220),
+      },
+      refs: { geraet: { art: "general_device", name: "FW-PRAXIS" } },
+    },
+    {
+      typ: "Microsoft-365-Tenant",
+      name: "Microsoft 365 — praxis-beispiel.example",
+      tags: ["Cloud"],
+      werte: {
+        tenant_domain: "praxis-beispiel.example", lizenzmodell: "Business Standard", plaetze: 9,
+        mfa_pflicht: true, admin_portal: "https://admin.microsoft.com",
+        abrechnung_bis: datumInTagen(150),
+      },
+    },
+    {
+      typ: "Domain",
+      name: "praxis-beispiel.example",
+      tags: ["Ablauf prüfen"],
+      werte: {
+        domain: "praxis-beispiel.example", registrar: "Beispiel-Registrar GmbH",
+        inhaber: "Zahnarztpraxis Dr. Beispiel, Augsburg",
+        nameserver: "ns1.beispiel-registrar.example\nns2.beispiel-registrar.example",
+        auto_verlaengerung: false,
+        ablauf: datumInTagen(40),
+      },
+      bemerkung: "Ohne automatische Verlängerung — der Termin muss wirklich beachtet werden.",
+    },
+    {
+      typ: "Backup-Job",
+      name: "Praxisdaten täglich",
+      tags: ["Backup", "Kritisch"],
+      werte: {
+        quelle: "SRV-PRAXIS01 (Praxisverwaltung, Röntgenbilder)", ziel: "NAS-PRAXIS und Wechselplatte",
+        verfahren: "Vollsicherung", zeitplan: "täglich 20:30, Wechselplatte freitags",
+        aufbewahrung: "30 Tage auf dem NAS, Wechselplatte rollierend über vier Wochen",
+        verschluesselt: true,
+        letzter_rueckspieltest: datumInTagen(-40),
+        naechster_rueckspieltest: datumInTagen(35),
+      },
+      refs: {
+        geraet: { art: "general_device", name: "NAS-PRAXIS" },
+        konzept: { art: "document", name: "Backup-Konzept Praxis" },
+      },
+    },
+  ],
+  relations: [
+    { a: { art: "asset", name: "Praxisdaten täglich" }, b: { art: "general_device", name: "SRV-PRAXIS01" }, label: "sichert" },
+    { a: { art: "asset", name: "Microsoft 365 — praxis-beispiel.example" }, b: { art: "license", name: "Microsoft 365 Business Standard" }, label: "abgerechnet über" },
   ],
 };
 
@@ -470,6 +798,79 @@ const KANZLEI = {
     { name: "Homeoffice", general_devices: ["SRV-TS01", "NB-MUSTER", "NB-EMPFANG"], licenses: ["RDS-Zugriffslizenzen (Terminalserver)"] },
     { name: "Ablauf prüfen", general_devices: [], licenses: ["Kanzleisoftware SmartCard-Verlängerung"] },
   ],
+  documents: [
+    {
+      titel: "Wartungsvertrag & SLA",
+      ordner: "Vertrag",
+      tags: ["SLA", "Vertrag"],
+      pinned: true,
+      text: [
+        "# Wartungsvertrag & SLA",
+        "",
+        "## Vertragsdaten",
+        "",
+        "- Vertragsnummer: WV-2026-0042",
+        "- Laufzeit: 01.01.2026 bis 31.12.2026, Verlängerung um je ein Jahr",
+        "- Kündigungsfrist: drei Monate zum Laufzeitende",
+        "- Ansprechpartner Kanzlei: Frau Muster (Partnerin)",
+        "",
+        "## Servicezeiten",
+        "",
+        "| Priorität | Reaktionszeit | Servicezeit |",
+        "|---|---|---|",
+        "| Kritisch (Kanzlei steht) | 2 Stunden | Mo–Fr 8–18 Uhr |",
+        "| Hoch | 4 Stunden | Mo–Fr 8–18 Uhr |",
+        "| Normal | nächster Werktag | Mo–Fr 8–18 Uhr |",
+        "",
+        "In der Abgabephase (Februar bis Mai) gilt zusätzlich eine Rufbereitschaft samstags 9–13 Uhr.",
+        "",
+        "## Enthalten",
+        "",
+        "- Überwachung von Servern, Firewall und Backup",
+        "- Wartung, Updates und Störungsbeseitigung im genannten Zeitfenster",
+        "- Zwei Vor-Ort-Termine je Quartal",
+        "",
+        "## Nicht enthalten",
+        "",
+        "- Betreuung der Kanzleisoftware selbst (Hersteller-Hotline)",
+        "- Neue Arbeitsplätze und Umzüge — nach Aufwand",
+        "- Schulungen",
+      ].join("\n"),
+    },
+    {
+      titel: "Homeoffice über den Terminalserver",
+      ordner: "Abläufe",
+      tags: ["Homeoffice", "Onboarding"],
+      links: [{ art: "general_device", name: "SRV-TS01" }],
+      text: [
+        "# Homeoffice über den Terminalserver",
+        "",
+        "> Zum Abhaken je Person gibt es diesen Ablauf im Modul **runbooks**. Hier steht, was bei",
+        "> dieser Kanzlei daran besonders ist.",
+        "",
+        "## Grundsatz",
+        "",
+        "Es werden **keine** Mandantendaten auf private Geräte kopiert. Gearbeitet wird",
+        "ausschließlich in der Sitzung auf `SRV-TS01`; Zwischenablage und Laufwerksumleitung sind",
+        "in der Richtlinie abgeschaltet.",
+        "",
+        "## Einrichtung",
+        "",
+        "1. Benutzer in die Gruppe `RDS-Benutzer` aufnehmen.",
+        "2. Zugriffslizenz prüfen — es sind 12 vorhanden, mehr gehen nicht gleichzeitig.",
+        "3. Zwei-Faktor-Anmeldung über die App einrichten, gemeinsam mit der Person.",
+        "4. Kanzleisoftware-Profil auf dem Terminalserver anlegen.",
+        "",
+        "## Häufige Rückfragen",
+        "",
+        "| Frage | Antwort |",
+        "|---|---|",
+        "| Drucken zu Hause? | Ja, über die Umleitung des Standarddruckers. |",
+        "| Scannen? | Nein — Belege kommen über das Mandantenportal. |",
+        "| Zweiter Bildschirm? | Ja, in den Sitzungseinstellungen aktivieren. |",
+      ].join("\n"),
+    },
+  ],
   runbooks: [
     {
       titel: "Runbook: Homeoffice-Zugang einrichten",
@@ -493,6 +894,77 @@ const KANZLEI = {
         "SmartCards und Zertifikate auf Gültigkeit prüfen",
       ],
     },
+  ],
+  assets: [
+    {
+      typ: "Firewall",
+      name: "FW-KANZLEI",
+      tags: ["Kritisch"],
+      werte: {
+        hersteller: "LANCOM", modell: "R&S UF-360", firmware: "10.13",
+        oeffentliche_ip: "198.51.100.77",
+        vpn: "SSL-VPN für Homeoffice auf den Terminalserver",
+        verwaltung_url: "https://fw.kanzlei-muster.example",
+        support_bis: datumInTagen(95),
+      },
+      refs: { geraet: { art: "general_device", name: "FW-KANZLEI" } },
+    },
+    {
+      typ: "Microsoft-365-Tenant",
+      name: "Microsoft 365 — kanzlei-muster.example",
+      tags: ["Cloud"],
+      werte: {
+        tenant_domain: "kanzlei-muster.example", lizenzmodell: "Business Premium", plaetze: 14,
+        mfa_pflicht: true, admin_portal: "https://admin.microsoft.com",
+        ansprechpartner: "it@kanzlei-muster.example",
+        abrechnung_bis: datumInTagen(200),
+      },
+    },
+    {
+      typ: "Domain",
+      name: "kanzlei-muster.example",
+      tags: ["Ablauf prüfen"],
+      werte: {
+        domain: "kanzlei-muster.example", registrar: "Beispiel-Registrar GmbH",
+        inhaber: "Kanzlei Muster & Partner, Stuttgart",
+        nameserver: "ns1.beispiel-registrar.example\nns2.beispiel-registrar.example",
+        auto_verlaengerung: true,
+        ablauf: datumInTagen(40),
+      },
+    },
+    {
+      typ: "Backup-Job",
+      name: "Kanzleidaten täglich",
+      tags: ["Backup", "Kritisch"],
+      werte: {
+        quelle: "SRV-KANZLEI01 (Kanzleisoftware, Dokumente), SRV-TS01 (Profile)",
+        ziel: "NAS-KANZLEI, wöchentlich zusätzlich außer Haus",
+        verfahren: "Inkrementell", zeitplan: "täglich 21:00",
+        aufbewahrung: "gesetzliche Aufbewahrungsfrist: zehn Jahre für die Jahresarchive",
+        verschluesselt: true,
+        letzter_rueckspieltest: datumInTagen(-25),
+        naechster_rueckspieltest: datumInTagen(65),
+      },
+      refs: { geraet: { art: "general_device", name: "NAS-KANZLEI" } },
+    },
+    {
+      typ: "Wartungsvertrag",
+      name: "Wartungsvertrag Kanzlei Muster & Partner",
+      tags: ["Vertrag"],
+      werte: {
+        anbieter: "Beispiel IT-Service GmbH", vertragsnummer: "WV-2024-0318",
+        leistung: "Fernwartung, Vor-Ort-Einsätze nach Vereinbarung, Überwachung der Server und Sicherungen",
+        reaktionszeit: "4 Stunden (kritisch), nächster Werktag (normal)",
+        kuendigungsfrist: "drei Monate zum Laufzeitende",
+        ansprechpartner: "service@it-beispiel.example",
+        laufzeit_bis: datumInTagen(60),
+      },
+      refs: { vertragsdokument: { art: "document", name: "Wartungsvertrag & SLA" } },
+    },
+  ],
+  relations: [
+    { a: { art: "asset", name: "Kanzleidaten täglich" }, b: { art: "general_device", name: "NAS-KANZLEI" }, label: "sichert auf" },
+    { a: { art: "asset", name: "Wartungsvertrag Kanzlei Muster & Partner" }, b: { art: "asset", name: "FW-KANZLEI" }, label: "deckt ab" },
   ],
 };
 
@@ -525,6 +997,13 @@ function countCustomer(c) {
     tag_assignments: c.tags.reduce((n, t) => n + t.general_devices.length + t.licenses.length, 0),
     notes: c.runbooks.length,
     note_steps: c.runbooks.reduce((n, t) => n + t.steps.length, 0),
+    documents: (c.documents || []).length,
+    // Jedes Dokument bekommt beim Anlegen seine Fassung 1 in der Historie — genau wie über die
+    // Oberfläche angelegt, damit ein Demo-Dokument von einem echten nicht zu unterscheiden ist.
+    document_versions: (c.documents || []).length,
+    document_links: (c.documents || []).reduce((n, d) => n + (d.links || []).length, 0),
+    assets: (c.assets || []).length,
+    relations: (c.relations || []).length,
   };
 }
 
@@ -554,6 +1033,11 @@ const COUNT_LABELS = {
   tag_assignments: "Tag-Zuordnungen",
   notes: "Notizen",
   note_steps: "Notiz-Schritte",
+  documents: "Dokumente",
+  document_versions: "Dokument-Fassungen",
+  document_links: "Dokument-Verknüpfungen",
+  assets: "Assets",
+  relations: "Verknüpfungen",
 };
 
 function formatCounts(counts, indent) {
@@ -586,8 +1070,10 @@ function dryRunReport(customers) {
 const HELP = `doku Demo-Seed
 
 Legt drei frei erfundene Demo-Kunden mit Standorten, Netzwerk-Übersicht, WLANs, Geräten,
-Benutzern, Providern, Zugangsdaten, Lizenzen, Tags, Notizen und (bei zwei Kunden) einem
-Serverschrank samt Ports und Verbindungen an.
+Benutzern, Providern, Zugangsdaten, Lizenzen, Tags, Notizen, Kundendokumenten (mit Fassung 1
+in der Historie und Verknüpfungen auf Geräte und Standorte), flexiblen Assets (Firewall,
+Microsoft-365-Tenant, Domain, Backup-Job) samt beidseitigen Verknüpfungen und (bei zwei Kunden)
+einem Serverschrank samt Ports und Verbindungen an.
 
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
@@ -599,6 +1085,8 @@ Verhalten:
   * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten.
   * Passwortfelder werden wie in der App über crypto-fields.js verschlüsselt (AES-256-GCM
     mit AAD-Bindung an Tabelle, Spalte und Kunde). Dafür muss DOKU_ENCRYPTION_KEY gesetzt sein.
+  * Die Ablaufdaten der Assets liegen relativ zum Lauf (z. B. Domain in 40 Tagen), damit die
+    Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat.
 
 Umgebung (wie bei server.js): PGHOST, PGUSER, PGPASSWORD, PGDATABASE, DOKU_ENCRYPTION_KEY.
 `;
@@ -784,6 +1272,99 @@ async function insertCustomer(client, c) {
         [noteId, i, n.steps[i]]
       );
     }
+  }
+
+  // Kundendokumente (2026-09-21). Derselbe Schreibweg wie die App: Slug aus dem Titel, Fassung 1
+  // in document_versions, Verknüpfungen über die oben gemerkten Ids. Ein Ziel, das es nicht gibt,
+  // ist ein Tippfehler in den Demo-Daten und soll auffallen — deshalb ein Fehler, kein stilles
+  // Überspringen (dasselbe Vorgehen wie bei den Verbindungen weiter unten).
+  const documentIds = new Map(); // Titel -> documents.id, für die Verweisfelder der Assets
+  for (const d of c.documents || []) {
+    const res = await client.query(
+      `INSERT INTO documents (customer_id, title, slug, body_md, folder, tags_json, pinned, version, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 1, $8, $8) RETURNING id`,
+      [customerId, d.titel, documents.slugify(d.titel), d.text, d.ordner || "", JSON.stringify(d.tags || []), !!d.pinned, ACTOR]
+    );
+    const documentId = res.rows[0].id;
+    documentIds.set(d.titel, documentId);
+    await client.query(
+      `INSERT INTO document_versions (document_id, version, title, body_md, saved_by, summary)
+       VALUES ($1, 1, $2, $3, $4, 'Angelegt')`,
+      [documentId, d.titel, d.text, ACTOR]
+    );
+    for (const link of d.links || []) {
+      const entityId =
+        link.art === "general_device" ? generalDeviceIds.get(link.name) : link.art === "location" ? locationIds.get(link.name) : null;
+      if (!entityId) throw new Error(`Demo-Dokument „${d.titel}" verweist auf ein unbekanntes Ziel: ${link.art} ${link.name}`);
+      await client.query(
+        `INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, $2, $3)`,
+        [documentId, link.art, entityId]
+      );
+    }
+  }
+
+  // Flexible Assets (2026-09-21). Die Typen kommen aus Migration 015 und existieren global; fehlt
+  // einer, ist die Migration nicht gelaufen — dann soll der Seed abbrechen und nicht drei Kunden
+  // ohne Assets hinterlassen. Die Werte laufen durch dieselbe Prüfung wie die Route, damit ein
+  // Tippfehler in den Demo-Daten hier auffällt und nicht erst in der Oberfläche.
+  const assetIds = new Map(); // Name -> assets.id
+  if ((c.assets || []).length > 0) {
+    const typeRows = await client.query(`SELECT id, name, fields_json FROM asset_types`);
+    const typesByName = new Map(typeRows.rows.map((t) => [t.name, t]));
+
+    for (const a of c.assets) {
+      const type = typesByName.get(a.typ);
+      if (!type) throw new Error(`Demo-Asset „${a.name}" verlangt den Asset-Typ „${a.typ}", den es nicht gibt.`);
+
+      // Verweisfelder erst jetzt auflösen: vorher gibt es die Ziel-IDs noch nicht.
+      const werte = { ...a.werte };
+      for (const [feld, ziel] of Object.entries(a.refs || {})) {
+        if (ziel.art === "general_device") {
+          const id = generalDeviceIds.get(ziel.name);
+          if (!id) throw new Error(`Demo-Asset „${a.name}" verweist auf ein unbekanntes Gerät: ${ziel.name}`);
+          werte[feld] = `general_device:${id}`;
+        } else if (ziel.art === "document") {
+          const id = documentIds.get(ziel.name);
+          if (!id) throw new Error(`Demo-Asset „${a.name}" verweist auf ein unbekanntes Dokument: ${ziel.name}`);
+          werte[feld] = id;
+        } else {
+          throw new Error(`Demo-Asset „${a.name}": unbekannte Verweisart ${ziel.art}`);
+        }
+      }
+
+      const checked = assetsLib.validateValues(type.fields_json, werte);
+      if (!checked.ok) throw new Error(`Demo-Asset „${a.name}" ist ungültig: ${checked.error}`);
+
+      const res = await client.query(
+        `INSERT INTO assets (customer_id, type_id, name, values_json, tags_json, notes, created_by, updated_by)
+         VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $7) RETURNING id`,
+        [customerId, type.id, a.name, JSON.stringify(checked.values), JSON.stringify(a.tags || []), a.bemerkung || "", ACTOR]
+      );
+      assetIds.set(a.name, res.rows[0].id);
+    }
+  }
+
+  // Beidseitige Verknüpfungen. Normalisiert über dieselbe Funktion wie die Route — sonst könnte der
+  // Seed ein Paar in der „falschen" Reihenfolge anlegen und ein späteres Hinzufügen über die
+  // Oberfläche liefe in den Unique-Index statt in die vorhandene Kante.
+  for (const r of c.relations || []) {
+    const resolve = (end) => {
+      if (end.art === "asset") return assetIds.get(end.name);
+      if (end.art === "general_device") return generalDeviceIds.get(end.name);
+      if (end.art === "license") return licenseIds.get(end.name);
+      if (end.art === "location") return locationIds.get(end.name);
+      if (end.art === "document") return documentIds.get(end.name);
+      return null;
+    };
+    const aId = resolve(r.a);
+    const bId = resolve(r.b);
+    if (!aId || !bId) throw new Error(`Demo-Verknüpfung zeigt auf ein unbekanntes Ziel: ${r.a.name} ↔ ${r.b.name}`);
+    const pair = assetsLib.normalizePair(r.a.art, aId, r.b.art, bId);
+    await client.query(
+      `INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [customerId, pair.a_type, pair.a_id, pair.b_type, pair.b_id, r.label || "", ACTOR]
+    );
   }
 
   for (const rack of c.racks) {

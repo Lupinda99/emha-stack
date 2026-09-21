@@ -1,0 +1,281 @@
+// Tests für den eigenen Markdown-Renderer und den Zeilenvergleich der Kundendokumente.
+//
+// Läuft ohne node_modules und ohne Datenbank — genau so startet die CI `node --test` im
+// doku-Verzeichnis gegen ein nacktes node:20-alpine.
+//
+// Der wichtigste Teil sind die Escaping-Fälle: dieser Renderer erzeugt HTML, das ungeprüft in
+// innerHTML landet. Käme auch nur an einer Stelle unbehandelter Eingabetext durch, wäre jedes
+// Kundendokument ein Einfallstor — und Dokumente schreibt jeder Techniker, ein Importlauf auch.
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const md = require("./public/markdown");
+const diff = require("./public/diff");
+const docs = require("./documents");
+
+// --- Escaping -----------------------------------------------------------------------------
+
+test("ein <script>-Block wird Text, niemals Markup", () => {
+  const html = md.render('Hallo <script>alert("x")</script> Welt');
+  assert.ok(!html.includes("<script"), "rohes <script> im Ergebnis");
+  assert.ok(html.includes("&lt;script&gt;"));
+  assert.ok(html.includes("&quot;x&quot;"));
+});
+
+test("Escaping greift auch in Überschriften, Listen, Zitaten, Tabellen und Code", () => {
+  const html = md.render(
+    [
+      "# <img src=x onerror=alert(1)>",
+      "",
+      "- <b>fett?</b>",
+      "",
+      "> <iframe></iframe>",
+      "",
+      "| <u>A</u> |",
+      "| --- |",
+      "| <s>B</s> |",
+      "",
+      "```",
+      "<script>x</script>",
+      "```",
+    ].join("\n")
+  );
+  for (const tag of ["<img", "<b>", "<iframe", "<u>", "<s>", "<script"]) {
+    assert.ok(!html.includes(tag), `durchgereichtes Markup: ${tag}`);
+  }
+  assert.ok(html.includes("&lt;img"));
+  assert.ok(html.includes("&lt;script&gt;x&lt;/script&gt;"));
+});
+
+test("Anführungszeichen und Apostrophe werden escapt, auch in Attributwerten", () => {
+  const html = md.render('Text mit " und \'');
+  assert.ok(html.includes("&quot;"));
+  assert.ok(html.includes("&#39;"));
+});
+
+// --- Links --------------------------------------------------------------------------------
+
+test("nur http und https werden zu Links", () => {
+  const ok = md.render("[Portal](https://example.invalid/pfad)");
+  assert.match(ok, /<a href="https:\/\/example\.invalid\/pfad" target="_blank" rel="noopener noreferrer">Portal<\/a>/);
+  assert.match(md.render("[x](http://example.invalid)"), /<a href="http:\/\/example\.invalid"/);
+});
+
+test("javascript:, data: und relative Ziele werden nie zum Link", () => {
+  for (const evil of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<script>", "/intern/pfad", "mailto:a@b.example", "//example.invalid"]) {
+    const html = md.render(`[klick](${evil})`);
+    assert.ok(!html.includes("<a "), `unerwarteter Link für ${evil}`);
+    assert.ok(html.includes("klick"), "der Text muss sichtbar bleiben");
+  }
+});
+
+test("jeder erzeugte Link trägt rel=noopener", () => {
+  const html = md.render("Siehe https://example.invalid/x und [y](https://example.invalid/y)");
+  const links = html.match(/<a [^>]*>/g) || [];
+  assert.equal(links.length, 2);
+  for (const a of links) assert.match(a, /rel="noopener noreferrer"/);
+});
+
+test("eine nackte http-Adresse wird verlinkt, ohne den Satzpunkt mitzunehmen", () => {
+  const html = md.render("Handbuch unter https://example.invalid/doku.");
+  assert.ok(html.includes('href="https://example.invalid/doku"'));
+  assert.ok(html.endsWith(".</p>"));
+});
+
+// --- Blockelemente ------------------------------------------------------------------------
+
+test("Überschriften aller sechs Ebenen bekommen eine Ankerkennung", () => {
+  const html = md.render("# Eins\n\n## Zwei\n\n###### Sechs");
+  assert.ok(html.includes('<h1 id="md-eins"'));
+  assert.ok(html.includes('<h2 id="md-zwei"'));
+  assert.ok(html.includes('<h6 id="md-sechs"'));
+});
+
+test("Umlaute in Überschriften ergeben brauchbare Anker, doppelte bleiben eindeutig", () => {
+  const h = md.headings("# Netzwerkübersicht\n\n## Größe\n\n## Größe");
+  assert.deepEqual(h.map((x) => x.id), ["netzwerkuebersicht", "groesse", "groesse-2"]);
+  assert.deepEqual(h.map((x) => x.level), [1, 2, 2]);
+  assert.equal(h[0].text, "Netzwerkübersicht");
+});
+
+test("Absätze behalten ihre Zeilenumbrüche, Leerzeilen trennen sie", () => {
+  const html = md.render("Zeile eins\nZeile zwei\n\nNeuer Absatz");
+  assert.equal((html.match(/<p>/g) || []).length, 2);
+  assert.ok(html.includes("Zeile eins<br>Zeile zwei"));
+});
+
+test("Aufzählung und Nummerierung ergeben ul bzw. ol", () => {
+  const ul = md.render("- eins\n- zwei\n- drei");
+  assert.equal((ul.match(/<li>/g) || []).length, 3);
+  assert.ok(ul.startsWith('<ul class="md-list">'));
+  const ol = md.render("1. eins\n2. zwei");
+  assert.ok(ol.startsWith('<ol class="md-list">'));
+  assert.equal((ol.match(/<li>/g) || []).length, 2);
+});
+
+test("eingerückte Listenpunkte werden verschachtelt", () => {
+  const html = md.render("- oben\n  - unten\n- oben zwei");
+  assert.ok(html.includes("<ul"), "äußere Liste fehlt");
+  assert.equal((html.match(/<ul/g) || []).length, 2, "innere Liste fehlt");
+  assert.ok(html.includes("unten"));
+});
+
+test("ein Codeblock bleibt unverändert und wird nicht ausgezeichnet", () => {
+  const html = md.render("```\n**nicht fett**\n<b>x</b>\n```");
+  assert.ok(html.includes("<pre class=\"md-pre\"><code>"));
+  assert.ok(html.includes("**nicht fett**"), "im Codeblock darf nichts ausgezeichnet werden");
+  assert.ok(!html.includes("<strong>"));
+});
+
+test("Code in Backticks wird nicht weiter interpretiert", () => {
+  const html = md.render("Setze `**wert**` ein");
+  assert.ok(html.includes('<code class="md-code-inline">**wert**</code>'));
+  assert.ok(!html.includes("<strong>"));
+});
+
+test("Zitate werden zu blockquote und dürfen Listen enthalten", () => {
+  const html = md.render("> Hinweis:\n> - eins\n> - zwei");
+  assert.ok(html.startsWith('<blockquote class="md-quote">'));
+  assert.equal((html.match(/<li>/g) || []).length, 2);
+});
+
+test("eine Tabelle mit Ausrichtungen wird zur table mit thead und tbody", () => {
+  const html = md.render("| A | B |\n|:--|--:|\n| 1 | 2 |\n| 3 | 4 |");
+  assert.ok(html.includes("<table class=\"md-table\">"));
+  assert.equal((html.match(/<th[\s>]/g) || []).length, 2);
+  assert.equal((html.match(/<tr>/g) || []).length, 3);
+  assert.ok(html.includes('class="md-al-right"'));
+});
+
+test("fehlende Zellen einer Tabellenzeile werden aufgefüllt statt zu verschieben", () => {
+  const html = md.render("| A | B | C |\n|---|---|---|\n| 1 |\n");
+  assert.equal((html.match(/<td/g) || []).length, 3);
+});
+
+test("--- ergibt eine Trennlinie, nicht eine Liste", () => {
+  assert.ok(md.render("oben\n\n---\n\nunten").includes('<hr class="md-hr">'));
+});
+
+test("fett, kursiv, durchgestrichen — und snake_case bleibt heil", () => {
+  assert.ok(md.render("**fett**").includes("<strong>fett</strong>"));
+  assert.ok(md.render("__auch fett__").includes("<strong>auch fett</strong>"));
+  assert.ok(md.render("*kursiv*").includes("<em>kursiv</em>"));
+  assert.ok(md.render("_auch kursiv_").includes("<em>auch kursiv</em>"));
+  assert.ok(md.render("~~weg~~").includes("<del>weg</del>"));
+  const snake = md.render("die Spalte general_device_id bleibt");
+  assert.ok(!snake.includes("<em>"), "snake_case wurde zerlegt");
+});
+
+test("leerer und nicht vorhandener Text ergeben leeres Ergebnis statt eines Fehlers", () => {
+  assert.equal(md.render(""), "");
+  assert.equal(md.render(null), "");
+  assert.equal(md.render(undefined), "");
+  assert.deepEqual(md.headings(""), []);
+});
+
+test("blocks() liefert die Struktur, aus der auch das PDF gebaut wird", () => {
+  const blocks = md.blocks("# T\n\nAbsatz\n\n- a\n\n```\nx\n```\n", 0);
+  assert.deepEqual(blocks.map((b) => b.type), ["heading", "paragraph", "list", "code"]);
+  assert.equal(blocks[3].text, "x");
+});
+
+// --- Zeilenvergleich ----------------------------------------------------------------------
+
+test("Diff: gleicher Text ergibt nur unveränderte Zeilen", () => {
+  const r = diff.diffLines("a\nb\nc", "a\nb\nc");
+  assert.equal(r.stats.added, 0);
+  assert.equal(r.stats.removed, 0);
+  assert.equal(r.stats.unchanged, 3);
+  assert.ok(r.rows.every((x) => x.type === "gleich"));
+});
+
+test("Diff: eine eingefügte Zeile erscheint als neu, der Rest bleibt gleich", () => {
+  const r = diff.diffLines("a\nc", "a\nb\nc");
+  assert.deepEqual(r.rows.map((x) => x.type), ["gleich", "neu", "gleich"]);
+  assert.equal(r.rows[1].text, "b");
+  assert.equal(r.rows[1].oldLine, null);
+  assert.equal(r.rows[1].newLine, 2);
+});
+
+test("Diff: eine entfernte Zeile erscheint als weg", () => {
+  const r = diff.diffLines("a\nb\nc", "a\nc");
+  assert.deepEqual(r.rows.map((x) => x.type), ["gleich", "weg", "gleich"]);
+  assert.equal(r.rows[1].text, "b");
+  assert.equal(r.stats.removed, 1);
+});
+
+test("Diff: eine geänderte Zeile ist ein Paar aus weg und neu", () => {
+  const r = diff.diffLines("a\nalt\nc", "a\nneu\nc");
+  const types = r.rows.map((x) => x.type);
+  assert.ok(types.includes("weg") && types.includes("neu"));
+  assert.equal(r.stats.added, 1);
+  assert.equal(r.stats.removed, 1);
+  assert.equal(r.stats.unchanged, 2);
+});
+
+test("Diff: leerer Ausgangstext heißt, alles ist neu", () => {
+  const r = diff.diffLines("", "a\nb");
+  assert.deepEqual(r.rows.map((x) => x.type), ["neu", "neu"]);
+  assert.equal(r.stats.removed, 0);
+});
+
+test("Diff: sehr große Texte werden nicht gerechnet, sondern gemeldet", () => {
+  const big = Array.from({ length: diff.MAX_LINES + 5 }, (_, i) => `Zeile ${i}`).join("\n");
+  const r = diff.diffLines(big, `${big}\nnoch eine`);
+  assert.equal(r.tooLarge, true);
+  assert.deepEqual(r.rows, []);
+});
+
+test("Diff: collapse() zeigt nur die Umgebung der Änderungen", () => {
+  const a = Array.from({ length: 30 }, (_, i) => `z${i}`).join("\n");
+  const b = a.replace("z15", "z15 geändert");
+  const rows = diff.collapse(diff.diffLines(a, b).rows, 2);
+  assert.ok(rows.length < 30, "es wurde nichts zusammengefasst");
+  assert.ok(rows.some((r) => r.type === "luecke"));
+  assert.ok(rows.some((r) => r.type === "neu" && r.text === "z15 geändert"));
+});
+
+test("Diff: summarize() formuliert die Zusammenfassung auf Deutsch", () => {
+  assert.equal(diff.summarize({ added: 1, removed: 0, unchanged: 5 }), "1 Zeile ergänzt");
+  assert.equal(diff.summarize({ added: 3, removed: 2, unchanged: 5 }), "3 Zeilen ergänzt, 2 Zeilen entfernt");
+  assert.equal(diff.summarize({ added: 0, removed: 0, unchanged: 5 }), "keine Textänderung");
+});
+
+// --- Normalisierung der Dokumentfelder ------------------------------------------------------
+
+test("Ordnerpfade werden normalisiert und auf drei Ebenen begrenzt", () => {
+  assert.equal(docs.normalizeFolder(" /Netzwerk // Standort Ulm/ "), "Netzwerk/Standort Ulm");
+  assert.equal(docs.normalizeFolder("a/b/c/d/e"), "a/b/c");
+  assert.equal(docs.normalizeFolder(""), "");
+  assert.equal(docs.normalizeFolder(null), "");
+});
+
+test("Schlagworte werden entdoppelt, getrimmt und begrenzt", () => {
+  assert.deepEqual(docs.normalizeTags([" Backup ", "backup", "SLA", ""]), ["Backup", "SLA"]);
+  assert.deepEqual(docs.normalizeTags("a, b , a"), ["a", "b"]);
+  assert.equal(docs.normalizeTags(Array.from({ length: 50 }, (_, i) => `t${i}`)).length, docs.MAX_TAGS);
+  assert.deepEqual(docs.normalizeTags(null), []);
+});
+
+test("der Dateiname eines Exports bleibt harmlos und nie leer", () => {
+  assert.equal(docs.exportFilename("Backup-Konzept", "pdf"), "Backup-Konzept.pdf");
+  assert.equal(docs.exportFilename('../../etc/passwd"', "md"), "etcpasswd.md");
+  assert.equal(docs.exportFilename("", "md"), "Dokument.md");
+});
+
+test("der Ordnerbaum enthält auch Zwischenebenen ohne eigenes Dokument", () => {
+  const tree = docs.folderTree([{ folder: "Netzwerk/Ulm", tags_json: [] }, { folder: "Netzwerk/Ulm", tags_json: [] }, { folder: "Vertrag", tags_json: [] }]);
+  assert.deepEqual(tree.map((t) => t.path), ["Netzwerk", "Netzwerk/Ulm", "Vertrag"]);
+  assert.equal(tree[0].direct, 0);
+  assert.equal(tree[0].total, 2);
+  assert.equal(tree[1].direct, 2);
+});
+
+test("der Listenauszug ist Klartext ohne Markdown-Zeichen", () => {
+  const text = docs.excerpt("# Überschrift\n\nDas **Backup** läuft *täglich*.\n\n- Punkt");
+  assert.ok(!text.includes("*"));
+  assert.ok(!text.includes("#"));
+  assert.ok(text.startsWith("Das Backup läuft täglich."));
+});

@@ -151,3 +151,34 @@ test("Unbekannte Kennung ergibt 404, unbekannter API-Pfad ebenfalls", async () =
   assert.equal((await call("PUT", "/api/internal/contacts/gibtsnicht", { body: { name: "X" }, headers: APP })).status, 404);
   assert.equal((await call("GET", "/api/internal/quatsch", { headers: APP })).status, 404);
 });
+
+// --- Endgültiges Löschen: was die interne API (Apps) davon mitbekommt --------------------------------
+// kanzlei liegt seit dem "DELETE ist ein Soft-Delete"-Test oben bereits im Papierkorb. Die
+// manuelle Purge-Aktion läuft über dieselbe Oberflächenroute wie im Admin-UI — APP trägt (über
+// AUTH aus helper.js) die Gruppe "admins" und denselben X-Internal-Auth-Header wie die interne API.
+let purgedId;
+
+test("Endgültig löschen setzt purgedAt, das der since-Pull mitliefert", async () => {
+  const before = (await call("GET", "/api/internal/customers?since=0", { headers: APP })).data.version;
+  const purge = await call("POST", `/api/customers/${kanzlei.id}/purge`, { headers: APP });
+  assert.equal(purge.status, 200);
+  assert.ok(purge.data.customer.purgedAt > 0);
+  purgedId = kanzlei.id;
+
+  const delta = await call("GET", `/api/internal/customers?since=${before}`, { headers: APP });
+  const tomb = delta.data.customers.find((c) => c.id === purgedId);
+  assert.ok(tomb, "gepurgter Kunde muss im Pull auftauchen");
+  assert.ok(tomb.purgedAt > 0);
+  assert.equal(tomb.name, "Kanzlei Muster & Partner", "Name bleibt als Tombstone stehen");
+});
+
+test("match ignoriert gepurgte Kunden — der Name ist wieder frei", async () => {
+  const r = await call("POST", "/api/internal/customers/match", { body: { name: "Kanzlei Muster & Partner", origin_app: "tickets" }, headers: APP });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.created, true, "ein gepurgter Kunde darf den Namen nicht mehr blockieren");
+  assert.notEqual(r.data.customer.id, purgedId);
+});
+
+test("GET /api/internal/customers/:id ergibt für gepurgte Kunden 410", async () => {
+  assert.equal((await call("GET", `/api/internal/customers/${purgedId}`, { headers: APP })).status, 410);
+});

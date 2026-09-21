@@ -193,7 +193,7 @@ function notFoundHtml(what, backHash, backLabel) {
   return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-primary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
 }
 function isNotFound(err) {
-  return err && err.message === "Nicht gefunden";
+  return err && (err.message === "Nicht gefunden" || err.message === "Kunde im Papierkorb");
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -494,14 +494,20 @@ async function openNewRunDialog(preset = {}) {
 async function renderRunDetail(id, { focusId } = {}) {
   const gen = renderGen;
   let report = null;
+  let notFoundReason = "";
   try {
     [report] = await Promise.all([api(`/api/runs/${id}/report`), loadUsers()]);
   } catch (err) {
     if (!isNotFound(err)) throw err;
+    notFoundReason = err.message;
   }
   if (isStale(gen)) return;
   if (!report) {
-    view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+    // Kunde im Papierkorb: eigener Hinweis statt "nicht gefunden" — mit Link zum Kundenstamm, wo
+    // das Wiederherstellen passiert (wie im Kunden-Reiter).
+    view.innerHTML = notFoundReason === "Kunde im Papierkorb"
+      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms. Wiederherstellen geschieht dort — danach ist der Durchlauf wieder sichtbar.</p><a class="btn btn-primary" href="#/runs">Zu den Durchläufen</a> <a class="btn btn-ghost" href="${escapeHtml(window.stack.url("customers"))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a></div>`
+      : notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
     return;
   }
   const run = report.run;
@@ -1111,7 +1117,7 @@ async function renderCustomers() {
         (c) => `<tr>
       <td>${escapeHtml(c.number || "—")}</td>
       <td>${escapeHtml(c.name)}</td>
-      <td>${c.active ? "" : `<span class="badge">✕ inaktiv</span>`}</td>
+      <td>${c.active ? "" : `<span class="badge">✕ im Papierkorb</span>`}</td>
       <td class="num">${c.runCount}</td>
       <td>${fmtDay(c.createdAt)}</td>
       <td class="actions">
@@ -1135,8 +1141,8 @@ async function renderCustomers() {
     b.addEventListener("click", async () => {
       const c = customersCache.find((x) => String(x.id) === b.dataset.id);
       const msg = c.runCount
-        ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe bleiben erhalten, der Kunde gilt danach im ganzen Stack als inaktiv.`
-        : `Kunde „${c.name}“ löschen? Er gilt danach im ganzen Stack als inaktiv.`;
+        ? `Kunde „${c.name}“ löschen? ${c.runCount} Durchläufe bleiben erhalten, aber verschwinden aus Listen und Kennzahlen — der Kunde landet danach im ganzen Stack im Papierkorb (30 Tage, dann endgültig).`
+        : `Kunde „${c.name}“ löschen? Er landet danach im ganzen Stack im Papierkorb (30 Tage, dann endgültig).`;
       if (!(await confirmDialog(msg))) return;
       try {
         await api(`/api/customers/${c.id}`, { method: "DELETE" });

@@ -69,6 +69,12 @@
 .check { display: flex; gap: var(--space-2); align-items: center; font-size: var(--fs-sm); }
 .data-table td .cluster { flex-wrap: nowrap; }
 
+/* Endgültig gelöscht: nie nur über die Farbe erkennbar (die Wörter "endgültig gelöscht" stehen
+   immer daneben) — die Abblendung ist nur ein zusätzlicher Hinweis. */
+tr.is-purged { opacity: 0.6; }
+.detail-head.is-purged { opacity: 0.75; }
+.callout.is-purged { border-color: var(--border); color: var(--muted); }
+
 @media print {
   .tabs, .view-header, .filter-bar, .toolbar, .no-print { display: none !important; }
   #view { margin-top: 0; }

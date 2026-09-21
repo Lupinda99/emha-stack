@@ -18,6 +18,7 @@ const { renderSlaPdf } = require("./lib/sla");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -176,8 +177,27 @@ function createApp() {
     return hasAny ? null : `Keine DNS-Einträge für ${target} gefunden — Ziel prüfen`;
   }
 
+  // Zentraler Helfer statt verstreuter Bedingungen (siehe docs/superpowers/plans/
+  // 2026-09-21-kundenstamm-papierkorb-app-auftrag.md): jede Route, die einen Monitor per :id lädt,
+  // geht hier durch — 404 "Nicht gefunden" bei unbekannter ID, 404 "Kunde im Papierkorb" bei einem
+  // Monitor, dessen Kunde inzwischen inaktiv ist (ununterscheidbar von "existiert nicht" nach
+  // außen wäre zwar denkbar, aber die eigene Meldung hilft der Oberfläche, es richtig zu erklären).
+  function findVisibleMonitor(req, res) {
+    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
+    if (!row) {
+      res.status(404).json({ error: "Nicht gefunden" });
+      return null;
+    }
+    if (!isCustomerVisible(db, row.customer_id)) {
+      res.status(404).json({ error: "Kunde im Papierkorb" });
+      return null;
+    }
+    return row;
+  }
+
   app.get("/api/monitors", (req, res) => {
     let rows = db.prepare("SELECT * FROM monitors ORDER BY locked DESC, sort_order ASC, id ASC").all();
+    rows = filterVisibleRows(rows, inactiveCustomerIds(db));
     if (req.query.kind) rows = rows.filter((r) => r.kind === req.query.kind);
     if (req.query.locked != null) rows = rows.filter((r) => String(!!r.locked) === req.query.locked);
     if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
@@ -193,8 +213,8 @@ function createApp() {
   });
 
   app.get("/api/monitors/:id", (req, res) => {
-    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
     const m = monitorRow(row);
     if (!authUser(req).isAdmin) m.config = redactConfig(m.kind, m.config);
     m.state = stateRow(db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?").get(row.id));
@@ -270,8 +290,8 @@ function createApp() {
   });
 
   app.put("/api/monitors/:id", requireAdmin, async (req, res) => {
-    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
     if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht bearbeitet werden" });
     const err = validateMonitorInput(req.body, row.kind);
     if (err) return res.status(400).json({ error: err });
@@ -320,16 +340,16 @@ function createApp() {
   });
 
   app.delete("/api/monitors/:id", requireAdmin, (req, res) => {
-    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
     if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht gelöscht werden" });
     db.prepare("DELETE FROM monitors WHERE id = ?").run(row.id);
     res.json({ ok: true });
   });
 
   app.post("/api/monitors/:id/test", requireAdmin, async (req, res) => {
-    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
     if (row.kind === "internal") return res.json(await runInternalCheck(row.target));
     if (row.kind === "heartbeat") return res.status(400).json({ error: "Heartbeat-Monitore lassen sich nicht aktiv testen" });
     const config = JSON.parse(row.config || "{}");
@@ -356,8 +376,8 @@ function createApp() {
   // damit Tabelle und Zustand nicht bis zum nächsten Scheduler-Tick eine Änderung anzeigen, die
   // gerade eben abgenickt wurde.
   app.post("/api/monitors/:id/rebaseline", requireAdmin, async (req, res) => {
-    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
     if (row.kind !== "dnsdrift") return res.status(400).json({ error: "Nur für DNS-Änderungs-Monitore" });
     const config = JSON.parse(row.config || "{}");
     const types = sanitizeDriftTypes(config.types);
@@ -417,6 +437,7 @@ function createApp() {
   app.get("/api/monitors/:id/heartbeat-url", requireAdmin, (req, res) => {
     const row = db.prepare("SELECT * FROM monitors WHERE id = ? AND kind = 'heartbeat'").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!isCustomerVisible(db, row.customer_id)) return res.status(404).json({ error: "Kunde im Papierkorb" });
     const config = JSON.parse(row.config || "{}");
     const base = `${PUBLIC_BASE_URL}/h/${config.heartbeatToken}`;
     res.json({
@@ -544,7 +565,19 @@ function createApp() {
 
   // --- Maintenance windows ----------------------------------------------------------------------
   app.get("/api/maintenance", (req, res) => {
-    const rows = db.prepare("SELECT * FROM maintenance_windows ORDER BY created_at DESC").all();
+    let rows = db.prepare("SELECT * FROM maintenance_windows ORDER BY created_at DESC").all();
+    // Ein Fenster hängt entweder direkt an einem Kunden ODER an einem Monitor, der selbst zu einem
+    // Kunden gehört — in beiden Fällen verschwindet es, sobald der Kunde im Papierkorb ist.
+    const inactiveIds = inactiveCustomerIds(db);
+    const getMonitorCustomer = db.prepare("SELECT customer_id FROM monitors WHERE id = ?");
+    rows = rows.filter((w) => {
+      if (w.customer_id != null && inactiveIds.has(w.customer_id)) return false;
+      if (w.monitor_id != null) {
+        const m = getMonitorCustomer.get(w.monitor_id);
+        if (m && m.customer_id != null && inactiveIds.has(m.customer_id)) return false;
+      }
+      return true;
+    });
     res.json({
       windows: rows.map((w) => ({
         id: w.id, monitorId: w.monitor_id, customerId: w.customer_id, title: w.title, kind: w.kind,
@@ -574,6 +607,7 @@ function createApp() {
   // --- Manual incidents -------------------------------------------------------------------------
   app.get("/api/incidents/manual", (req, res) => {
     let rows = db.prepare("SELECT * FROM manual_incidents ORDER BY created_at DESC LIMIT 100").all();
+    rows = filterVisibleRows(rows, inactiveCustomerIds(db));
     if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
     const getUpdates = db.prepare("SELECT status, message, ts FROM manual_incident_updates WHERE incident_id = ? ORDER BY ts ASC");
     res.json({
@@ -695,7 +729,8 @@ function createApp() {
 
   // --- Public customer status pages ---------------------------------------------------------------
   app.get("/api/public-pages", requireAdmin, (req, res) => {
-    const rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
+    let rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
+    rows = filterVisibleRows(rows, inactiveCustomerIds(db));
     const getMonitors = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?");
     res.json({ pages: rows.map((r) => ({ id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at, url: `${PUBLIC_BASE_URL}/p/${r.token}`, monitors: getMonitors.all(r.id) })) });
   });
@@ -729,13 +764,18 @@ function createApp() {
   app.get("/api/public/:token", publicPageLimiter, (req, res) => {
     const page = db.prepare("SELECT * FROM public_pages WHERE token = ?").get(req.params.token);
     if (!page || page.revoked_at) return res.status(404).json({ error: "Nicht gefunden" });
+    // Kunde inzwischen im Papierkorb: die Seite existiert zwar noch als Zeile, ist von außen aber
+    // nicht mehr erreichbar — dieselbe Meldung wie „gibt es nicht (mehr)", damit sie nichts verrät.
+    if (!isCustomerVisible(db, page.customer_id)) return res.status(404).json({ error: "Nicht gefunden" });
     const monitorLinks = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?").all(page.id);
     const getMonitor = db.prepare("SELECT * FROM monitors WHERE id = ?");
     const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
     const monitors = monitorLinks
       .map((l) => {
         const m = getMonitor.get(l.monitorId);
-        if (!m) return null;
+        // Ein einzeln verlinkter Monitor kann an einem anderen (inzwischen inaktiven) Kunden hängen
+        // als die Seite selbst — auch der verschwindet, statt Daten eines Papierkorb-Kunden zu zeigen.
+        if (!m || !isCustomerVisible(db, m.customer_id)) return null;
         const s = getState.get(m.id);
         return { name: l.displayName || m.name, state: s ? s.state : "unknown", availability: summarizeMonitor(db, m.id), dailyBars: dailySeries(db, m.id, 90) };
       })
@@ -773,10 +813,13 @@ function createApp() {
     let monitorIds = [];
     let customerName = null;
     if (req.query.customerId) {
-      const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(req.query.customerId);
+      const c = db.prepare("SELECT name, active FROM customers WHERE id = ?").get(req.query.customerId);
+      if (c && !c.active) return res.status(404).json({ error: "Kunde im Papierkorb" });
       customerName = c ? c.name : null;
       monitorIds = db.prepare("SELECT id FROM monitors WHERE customer_id = ?").all(req.query.customerId).map((r) => r.id);
     } else if (req.query.monitorId) {
+      const m = db.prepare("SELECT customer_id FROM monitors WHERE id = ?").get(req.query.monitorId);
+      if (m && !isCustomerVisible(db, m.customer_id)) return res.status(404).json({ error: "Kunde im Papierkorb" });
       monitorIds = [Number(req.query.monitorId)];
     } else {
       return res.status(400).json({ error: "customerId oder monitorId erforderlich" });

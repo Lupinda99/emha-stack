@@ -1,0 +1,969 @@
+// Kundendokumente — Oberfläche (Liste, Dokumentseite, Editor, Versionshistorie).
+//
+// Eigene Datei statt weiterer 900 Zeilen in app.js. Geladen NACH app.js; beide sind klassische
+// Skripte ohne Modulgrenze, die Funktionen hier stehen deshalb im selben globalen Namensraum und
+// benutzen die vorhandenen Bausteine (escapeHtml, api, openDialog, meState, formatDateDe, …)
+// direkt — genau wie jede andere Ansicht dieser App. Aufgerufen wird nichts davon beim Laden,
+// sondern erst aus route(), also lange nachdem beide Dateien geparst sind.
+//
+// Gerendert wird Markdown ausschließlich über DokuMarkdown (public/markdown.js): dieser Renderer
+// escapet jeden Textknoten selbst. Nirgends in dieser Datei landet Text einer Eingabe unescapt in
+// innerHTML.
+"use strict";
+
+// In Dokumenten stehen keine Geheimnisse — das ist eine Produktentscheidung (siehe Migration 014)
+// und muss dort stehen, wo jemand gerade tippt, nicht in einer Anleitung.
+const DOC_SECRET_HINT = "Keine Passwörter in Dokumente — dafür Zugangsdaten verwenden.";
+
+const DOC_ICON_PIN =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"></path><path d="M9 10.76V5h6v5.76l2.5 3.24H6.5z"></path></svg>';
+const DOC_ICON_FOLDER =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
+
+// Filterzustand der Liste. Bewusst außerhalb der Render-Funktion: wer aus einem Dokument
+// zurückkommt, soll seinen Ordner und seine Suche wiederfinden.
+const docListState = { customerId: null, folder: "", tag: "", q: "", showDeleted: false };
+
+function docListStateFor(customerId) {
+  if (String(docListState.customerId) !== String(customerId)) {
+    docListState.customerId = String(customerId);
+    docListState.folder = "";
+    docListState.tag = "";
+    docListState.q = "";
+    docListState.showDeleted = false;
+  }
+  return docListState;
+}
+
+function docDateTime(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? "—"
+    : `${d.toLocaleDateString("de-DE")} ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function docQuery(state) {
+  const p = new URLSearchParams();
+  if (state.folder) p.set("folder", state.folder);
+  if (state.tag) p.set("tag", state.tag);
+  if (state.q.length >= 2) p.set("q", state.q);
+  if (state.showDeleted) p.set("deleted", "1");
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
+// ============================================================================
+// Liste
+// ============================================================================
+
+// Eigenständige Seite (#/kunden/:id/dokumente) — dieselbe Liste steckt auch im Reiter
+// "Dokumente" der IT-Dokumentation, deshalb ist der eigentliche Inhalt eine Section-Funktion.
+async function renderDocumentsView(customerId) {
+  view.innerHTML = loadingHtml("Lädt Dokumente...");
+  const { customer } = await api(`/api/customers/${customerId}`);
+  setHeaderPath([customer.name, `#/kunden/${customerId}`], ["Dokumente", `#/kunden/${customerId}/dokumente`]);
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <h1>Dokumente</h1>
+      </div>
+      <div class="cluster">
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
+      </div>
+    </div>
+    <div id="doc-section"></div>`;
+  await renderDocumentsSection(document.getElementById("doc-section"), customerId);
+}
+
+async function renderDocumentsSection(container, customerId) {
+  const state = docListStateFor(customerId);
+  container.innerHTML = loadingTextHtml("Lädt Dokumente...");
+  const data = await api(`/api/customers/${customerId}/documents${docQuery(state)}`);
+
+  container.innerHTML = `
+    <div class="doc-layout">
+      <aside class="doc-side" aria-label="Ordner und Schlagworte">
+        <label class="sr-only" for="doc-search">Dokumente durchsuchen</label>
+        <input id="doc-search" class="page-search-input" type="search" placeholder="Dokumente durchsuchen..."
+               autocomplete="off" value="${escapeHtml(state.q)}">
+        ${docFolderTreeHtml(data.folders, state)}
+        ${docTagsHtml(data.tags, state)}
+        ${
+          data.deletedCount > 0 || state.showDeleted
+            ? `<button type="button" class="btn btn-ghost btn-sm doc-trash-btn" id="doc-trash-btn" aria-pressed="${state.showDeleted}">
+                 ${state.showDeleted ? "← Zurück zu den Dokumenten" : `Papierkorb (${data.deletedCount})`}
+               </button>`
+            : ""
+        }
+      </aside>
+      <div class="doc-main">
+        <div class="toolbar doc-toolbar">
+          <span class="muted">${docCountLabel(data, state)}</span>
+          <span class="cluster">
+            ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-ghost btn-sm" id="doc-templates-btn">Vorlagen</button>` : ""}
+            ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="doc-new-btn">+ Neues Dokument</button>` : ""}
+          </span>
+        </div>
+        <p class="hint doc-hint">${escapeHtml(DOC_SECRET_HINT)}</p>
+        ${docListHtml(data.items, customerId, state)}
+      </div>
+    </div>`;
+
+  const reload = () => renderDocumentsSection(container, customerId);
+
+  const search = container.querySelector("#doc-search");
+  let searchTimer = null;
+  search.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    const value = search.value.trim();
+    searchTimer = setTimeout(() => {
+      if (value === state.q) return;
+      state.q = value;
+      reload();
+    }, 300);
+  });
+
+  container.querySelectorAll(".doc-folder-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.folder = btn.dataset.folder === state.folder ? "" : btn.dataset.folder;
+      reload();
+    });
+  });
+  container.querySelectorAll(".doc-tag-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.tag = btn.dataset.tag === state.tag ? "" : btn.dataset.tag;
+      reload();
+    });
+  });
+  container.querySelector("#doc-trash-btn")?.addEventListener("click", () => {
+    state.showDeleted = !state.showDeleted;
+    reload();
+  });
+  container.querySelector("#doc-new-btn")?.addEventListener("click", () => openNewDocumentDialog(customerId, state.folder));
+  container.querySelector("#doc-templates-btn")?.addEventListener("click", () => openDocumentTemplatesDialog());
+  container.querySelectorAll(".doc-restore-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await api(`/api/documents/${btn.dataset.id}/restore`, { method: "POST" });
+      reload();
+    });
+  });
+}
+
+function docCountLabel(data, state) {
+  if (state.showDeleted) return `${data.items.length} im Papierkorb`;
+  const n = data.items.length;
+  const filtered = state.folder || state.tag || state.q.length >= 2;
+  return `${n} ${n === 1 ? "Dokument" : "Dokumente"}${filtered ? " (gefiltert)" : ""}`;
+}
+
+function docFolderTreeHtml(folders, state) {
+  const rows = folders
+    .map(
+      (f) => `
+      <button type="button" class="doc-folder-btn${f.path === state.folder ? " is-active" : ""}"
+              style="padding-left:${0.4 + f.depth * 0.8}rem" data-folder="${escapeHtml(f.path)}"
+              aria-pressed="${f.path === state.folder}">
+        ${DOC_ICON_FOLDER}<span class="doc-folder-name">${escapeHtml(f.name)}</span>
+        <span class="doc-folder-count">${f.total}</span>
+      </button>`
+    )
+    .join("");
+  return `
+    <nav class="doc-folders">
+      <button type="button" class="doc-folder-btn${state.folder ? "" : " is-active"}" data-folder="" aria-pressed="${!state.folder}">
+        <span class="doc-folder-name">Alle Ordner</span>
+      </button>
+      ${rows || `<p class="muted doc-side-empty">Noch keine Ordner.</p>`}
+    </nav>`;
+}
+
+function docTagsHtml(tags, state) {
+  if (tags.length === 0) return "";
+  return `
+    <div class="doc-tags">
+      <p class="section-label">Schlagworte</p>
+      <div class="chips">
+        ${tags
+          .map(
+            (t) => `<button type="button" class="chip doc-tag-btn${t.name === state.tag ? " is-active" : ""}"
+                      data-tag="${escapeHtml(t.name)}" aria-pressed="${t.name === state.tag}">
+                      ${escapeHtml(t.name)} <span class="chip-count">${t.count}</span></button>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+}
+
+function docListHtml(items, customerId, state) {
+  if (items.length === 0) {
+    if (state.showDeleted) {
+      return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Dokumente erscheinen hier und lassen sich wiederherstellen.</p></div>`;
+    }
+    if (state.q.length >= 2 || state.folder || state.tag) {
+      return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Dokument passt zu diesem Filter. Suchbegriff oder Ordner ändern.</p></div>`;
+    }
+    return `<div class="empty-state">
+        <h2>Noch keine Dokumente</h2>
+        <p>Hier stehen die Texte zu diesem Kunden: Netzwerkübersicht, Backup-Konzept, Wartungsvertrag, Notfall-Kontakte.
+           Am schnellsten geht es aus einer Vorlage.</p>
+        ${meState.canWrite ? `<p class="muted">„+ Neues Dokument" oben rechts.</p>` : ""}
+      </div>`;
+  }
+  return `<div class="list doc-items">
+    ${items
+      .map(
+        (d) => `
+      <div class="list-row doc-item">
+        <div class="doc-item-main">
+          ${
+            state.showDeleted
+              ? `<span class="doc-item-title">${escapeHtml(d.title)}</span>`
+              : `<a class="doc-item-title" href="#/kunden/${customerId}/dokumente/${d.id}">${escapeHtml(d.title)}</a>`
+          }
+          ${d.pinned ? `<span class="badge doc-pin" title="Angepinnt">${DOC_ICON_PIN} angepinnt</span>` : ""}
+          ${d.folder ? `<span class="badge">${escapeHtml(d.folder)}</span>` : ""}
+          ${(d.tags_json || []).map((t) => `<span class="tag-badge">${escapeHtml(t)}</span>`).join("")}
+        </div>
+        ${d.excerpt ? `<p class="doc-item-excerpt muted">${escapeHtml(d.excerpt)}</p>` : ""}
+        <p class="doc-item-meta muted">
+          Fassung ${d.version} · zuletzt geändert ${docDateTime(d.updated_at)}${d.updated_by ? ` von ${escapeHtml(d.updated_by)}` : ""}
+          ${state.showDeleted ? ` · gelöscht ${docDateTime(d.deleted_at)}${d.deleted_by ? ` von ${escapeHtml(d.deleted_by)}` : ""}` : ""}
+        </p>
+        ${
+          state.showDeleted && meState.canWrite
+            ? `<div class="doc-item-actions"><button type="button" class="btn btn-ghost btn-sm doc-restore-btn" data-id="${d.id}">Wiederherstellen</button></div>`
+            : ""
+        }
+      </div>`
+      )
+      .join("")}
+  </div>`;
+}
+
+// ============================================================================
+// Neues Dokument (leer oder aus einer Vorlage)
+// ============================================================================
+
+async function openNewDocumentDialog(customerId, presetFolder) {
+  const { items: templates } = await api("/api/document-templates");
+  openDialog(`
+    <h2>Neues Dokument</h2>
+    <form id="doc-new-form">
+      <label for="doc-new-template">Vorlage</label>
+      <select id="doc-new-template">
+        <option value="">Leeres Dokument</option>
+        ${templates
+          .map((t) => `<option value="${t.id}" data-name="${escapeHtml(t.name)}" data-folder="${escapeHtml(t.folder)}">${escapeHtml(t.name)}</option>`)
+          .join("")}
+      </select>
+      <p class="hint" id="doc-new-template-hint"></p>
+      <label for="doc-new-title">Titel</label>
+      <input id="doc-new-title" type="text" required maxlength="200" autofocus placeholder="z.B. Backup-Konzept">
+      <label for="doc-new-folder">Ordner (optional)</label>
+      <input id="doc-new-folder" type="text" maxlength="120" placeholder="z.B. Betrieb oder Standorte/Ulm"
+             value="${escapeHtml(presetFolder || "")}">
+      <p class="hint">${escapeHtml(DOC_SECRET_HINT)}</p>
+      <div class="field-error" id="doc-new-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="doc-new-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Anlegen</button>
+      </div>
+    </form>`);
+
+  const select = document.getElementById("doc-new-template");
+  const titleInput = document.getElementById("doc-new-title");
+  const folderInput = document.getElementById("doc-new-folder");
+  const hint = document.getElementById("doc-new-template-hint");
+
+  select.addEventListener("change", () => {
+    const opt = select.selectedOptions[0];
+    const tpl = templates.find((t) => String(t.id) === select.value);
+    hint.textContent = tpl ? tpl.description : "";
+    if (!opt.value) return;
+    if (!titleInput.value.trim()) titleInput.value = opt.dataset.name || "";
+    if (!folderInput.value.trim()) folderInput.value = opt.dataset.folder || "";
+  });
+
+  document.getElementById("doc-new-cancel").addEventListener("click", closeDialog);
+  document.getElementById("doc-new-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const body = {
+      title: titleInput.value,
+      folder: folderInput.value,
+      template_id: select.value ? Number(select.value) : undefined,
+    };
+    try {
+      const { document: created } = await api(`/api/customers/${customerId}/documents`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      closeDialog();
+      window.location.hash = `/kunden/${customerId}/dokumente/${created.id}?bearbeiten=1`;
+    } catch (err) {
+      document.getElementById("doc-new-error").textContent = err.message;
+    }
+  });
+}
+
+// ============================================================================
+// Vorlagen verwalten (Bearbeiten nur für Administratoren)
+// ============================================================================
+
+async function openDocumentTemplatesDialog() {
+  const { items, canEdit } = await api("/api/document-templates");
+  openDialog(`
+    <h2>Vorlagen</h2>
+    <p class="muted">Vorlagen gelten für alle Kunden.${canEdit ? "" : " Bearbeiten dürfen sie nur Administratoren."}</p>
+    <div class="list doc-template-list">
+      ${
+        items.length === 0
+          ? `<p class="muted">Keine Vorlagen vorhanden.</p>`
+          : items
+              .map(
+                (t) => `
+        <div class="list-row">
+          <div>
+            <strong>${escapeHtml(t.name)}</strong>
+            ${t.folder ? ` <span class="badge">${escapeHtml(t.folder)}</span>` : ""}
+            ${t.description ? `<p class="muted" style="margin:0.15rem 0 0;">${escapeHtml(t.description)}</p>` : ""}
+          </div>
+          ${canEdit ? `<button type="button" class="btn btn-ghost btn-sm doc-tpl-edit" data-id="${t.id}">Bearbeiten</button>` : ""}
+        </div>`
+              )
+              .join("")
+      }
+    </div>
+    <div class="actions">
+      ${canEdit ? `<button type="button" class="btn btn-ghost" id="doc-tpl-new">+ Neue Vorlage</button>` : ""}
+      <button type="button" class="btn btn-primary" id="doc-tpl-close">Schließen</button>
+    </div>`);
+  document.getElementById("doc-tpl-close").addEventListener("click", closeDialog);
+  document.getElementById("doc-tpl-new")?.addEventListener("click", () => openTemplateEditDialog(null));
+  document.querySelectorAll(".doc-tpl-edit").forEach((btn) => {
+    btn.addEventListener("click", () => openTemplateEditDialog(items.find((t) => String(t.id) === btn.dataset.id)));
+  });
+}
+
+function openTemplateEditDialog(template) {
+  const isEdit = !!template;
+  openDialog(`
+    <h2>${isEdit ? "Vorlage bearbeiten" : "Neue Vorlage"}</h2>
+    <form id="doc-tpl-form">
+      <label for="tpl-name">Name</label>
+      <input id="tpl-name" type="text" required maxlength="200" autofocus>
+      <label for="tpl-desc">Kurzbeschreibung</label>
+      <input id="tpl-desc" type="text" maxlength="200">
+      <label for="tpl-folder">Vorgeschlagener Ordner</label>
+      <input id="tpl-folder" type="text" maxlength="120">
+      <label for="tpl-body">Text (Markdown)</label>
+      <textarea id="tpl-body" rows="14" class="mono"></textarea>
+      <div class="field-error" id="doc-tpl-error"></div>
+      <div class="actions">
+        ${isEdit ? `<button type="button" class="btn btn-danger" id="tpl-delete">Löschen</button>` : ""}
+        <button type="button" class="btn btn-ghost" id="tpl-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>`);
+  // Werte über .value setzen, nie ins Markup interpoliert — der Text einer Vorlage ist freier
+  // Eingabetext und enthält regelmäßig spitze Klammern und Anführungszeichen.
+  document.getElementById("tpl-name").value = template ? template.name : "";
+  document.getElementById("tpl-desc").value = template ? template.description : "";
+  document.getElementById("tpl-folder").value = template ? template.folder : "";
+  document.getElementById("tpl-body").value = template ? template.body_md : "";
+
+  document.getElementById("tpl-cancel").addEventListener("click", () => openDocumentTemplatesDialog());
+  document.getElementById("tpl-delete")?.addEventListener("click", async () => {
+    if (!confirm(`Vorlage „${template.name}" wirklich löschen? Bestehende Dokumente bleiben unverändert.`)) return;
+    await api(`/api/document-templates/${template.id}`, { method: "DELETE" });
+    openDocumentTemplatesDialog();
+  });
+  document.getElementById("doc-tpl-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const body = JSON.stringify({
+      name: document.getElementById("tpl-name").value,
+      description: document.getElementById("tpl-desc").value,
+      folder: document.getElementById("tpl-folder").value,
+      body_md: document.getElementById("tpl-body").value,
+    });
+    try {
+      if (isEdit) await api(`/api/document-templates/${template.id}`, { method: "PATCH", body });
+      else await api("/api/document-templates", { method: "POST", body });
+      openDocumentTemplatesDialog();
+    } catch (err) {
+      document.getElementById("doc-tpl-error").textContent = err.message;
+    }
+  });
+}
+
+// ============================================================================
+// Dokumentseite
+// ============================================================================
+
+// "ansicht" | "bearbeiten" | "verlauf" — kein eigener Hash-Abschnitt, weil der Editor denselben
+// Datensatz zeigt; nur der Bearbeitungsmodus steht als ?bearbeiten=1 im Hash, damit ein frisch
+// angelegtes Dokument direkt im Editor landet.
+let docPageMode = "ansicht";
+
+async function renderDocumentPage(customerId, documentId, opts) {
+  docPageMode = opts && opts.edit ? "bearbeiten" : "ansicht";
+  view.innerHTML = loadingHtml("Lädt Dokument...");
+  const data = await api(`/api/documents/${documentId}`);
+  const doc = data.document;
+  if (String(doc.customer_id) !== String(customerId)) {
+    // Ein Link mit der falschen Kundennummer (umgezogenes Lesezeichen) landet trotzdem richtig.
+    window.location.hash = `/kunden/${doc.customer_id}/dokumente/${doc.id}`;
+    return;
+  }
+  setHeaderPath(
+    [doc.customer_name, `#/kunden/${doc.customer_id}`],
+    ["Dokumente", `#/kunden/${doc.customer_id}/dokumente`],
+    doc.title
+  );
+  drawDocumentPage(doc, data.versionCount);
+}
+
+function drawDocumentPage(doc, versionCount) {
+  const backHref = `#/kunden/${doc.customer_id}/dokumente`;
+  view.innerHTML = `
+    <div class="view-header no-print">
+      <div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${doc.customer_id}">${escapeHtml(doc.customer_name)}</a> / <a href="${backHref}">Dokumente</a></div>
+        <h1 id="doc-heading">${escapeHtml(doc.title)}</h1>
+        <p class="muted" style="margin:0.2rem 0 0;">
+          ${doc.folder ? `${escapeHtml(doc.folder)} · ` : ""}Fassung ${doc.version} · zuletzt geändert ${docDateTime(doc.updated_at)}${doc.updated_by ? ` von ${escapeHtml(doc.updated_by)}` : ""}
+        </p>
+      </div>
+      <div class="cluster" id="doc-page-actions"></div>
+    </div>
+    ${doc.deleted_at ? `<div class="callout callout-warn no-print" role="status"><strong>Gelöscht</strong> — dieses Dokument liegt im Papierkorb (seit ${docDateTime(doc.deleted_at)}).</div>` : ""}
+    <div class="doc-page">
+      <aside class="doc-aside no-print" id="doc-aside"></aside>
+      <div class="doc-content" id="doc-content"></div>
+    </div>`;
+
+  drawDocumentActions(doc, versionCount);
+  drawDocumentAside(doc);
+
+  const content = document.getElementById("doc-content");
+  if (docPageMode === "bearbeiten") {
+    drawDocumentEditor(content, doc);
+  } else if (docPageMode === "verlauf") {
+    // Eigener Nachladeschritt und deshalb eigene Fehlerbehandlung: dispatchRoute hat die Seite
+    // längst als geladen abgehakt, eine abgewiesene Zusage hinge sonst still in der Konsole.
+    drawDocumentHistory(content, doc).catch((err) => {
+      content.innerHTML = `<div class="empty-state"><h2>Die Versionen konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+    });
+  } else {
+    drawDocumentBody(content, doc);
+  }
+}
+
+function drawDocumentActions(doc, versionCount) {
+  const actions = document.getElementById("doc-page-actions");
+  const canEdit = meState.canWrite && !doc.deleted_at;
+  actions.innerHTML = `
+    ${docPageMode === "ansicht" ? `<button type="button" class="btn btn-ghost" id="doc-print-btn">Drucken</button>` : ""}
+    <button type="button" class="btn btn-ghost" id="doc-history-btn" aria-pressed="${docPageMode === "verlauf"}">
+      ${docPageMode === "verlauf" ? "Zurück zum Dokument" : `Versionen (${versionCount})`}
+    </button>
+    ${toolsMenuHtml([
+      { label: "Als PDF herunterladen", href: `/api/documents/${doc.id}/export.pdf` },
+      { label: "Als Markdown herunterladen", href: `/api/documents/${doc.id}/export.md` },
+      ...(canEdit ? [{ label: doc.pinned ? "Nicht mehr anpinnen" : "Anpinnen", id: "doc-pin-btn" }] : []),
+      ...(canEdit ? [{ label: "Ablage ändern (Ordner, Schlagworte)", id: "doc-meta-btn" }] : []),
+      ...(canEdit ? [{ label: "Löschen", id: "doc-delete-btn", danger: true }] : []),
+      ...(meState.canWrite && doc.deleted_at ? [{ label: "Wiederherstellen", id: "doc-restore-btn" }] : []),
+    ])}
+    ${canEdit && docPageMode !== "bearbeiten" ? `<button type="button" class="btn btn-primary" id="doc-edit-btn">Bearbeiten</button>` : ""}`;
+  wireToolsMenu();
+
+  document.getElementById("doc-print-btn")?.addEventListener("click", () => window.print());
+  document.getElementById("doc-edit-btn")?.addEventListener("click", () => {
+    docPageMode = "bearbeiten";
+    reloadDocumentPage(doc.id, doc.customer_id);
+  });
+  document.getElementById("doc-history-btn").addEventListener("click", () => {
+    docPageMode = docPageMode === "verlauf" ? "ansicht" : "verlauf";
+    reloadDocumentPage(doc.id, doc.customer_id);
+  });
+  document.getElementById("doc-pin-btn")?.addEventListener("click", async () => {
+    await api(`/api/documents/${doc.id}`, { method: "PATCH", body: JSON.stringify({ pinned: !doc.pinned }) });
+    reloadDocumentPage(doc.id, doc.customer_id);
+  });
+  document.getElementById("doc-meta-btn")?.addEventListener("click", () => openDocumentMetaDialog(doc));
+  document.getElementById("doc-delete-btn")?.addEventListener("click", async () => {
+    if (!confirm(`Dokument „${doc.title}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
+    await api(`/api/documents/${doc.id}`, { method: "DELETE" });
+    window.location.hash = `/kunden/${doc.customer_id}/dokumente`;
+  });
+  document.getElementById("doc-restore-btn")?.addEventListener("click", async () => {
+    await api(`/api/documents/${doc.id}/restore`, { method: "POST" });
+    reloadDocumentPage(doc.id, doc.customer_id);
+  });
+}
+
+function reloadDocumentPage(documentId, customerId) {
+  dispatchRoute(renderDocumentPage(customerId, documentId, { edit: docPageMode === "bearbeiten" }));
+}
+
+// --- Inhaltsverzeichnis und Verknüpfungen -----------------------------------------------------
+
+function drawDocumentAside(doc) {
+  const aside = document.getElementById("doc-aside");
+  const toc = window.DokuMarkdown.headings(doc.body_md).filter((h) => h.level >= 1 && h.level <= 4);
+  aside.innerHTML = `
+    <section class="doc-toc">
+      <p class="section-label">Inhalt</p>
+      ${
+        toc.length === 0
+          ? `<p class="muted doc-side-empty">Keine Überschriften. Mit <code>## Abschnitt</code> entsteht hier ein Verzeichnis.</p>`
+          : `<ul class="doc-toc-list">${toc
+              .map((h) => `<li class="doc-toc-l${h.level}"><a href="#md-${escapeHtml(h.id)}" data-anchor="md-${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`)
+              .join("")}</ul>`
+      }
+    </section>
+    <section class="doc-links" id="doc-relations"></section>`;
+
+  // Der Hash gehört dem Router — ein normaler Ankerlink würde die Seite neu routen. Deshalb
+  // selbst scrollen.
+  aside.querySelectorAll("[data-anchor]").forEach((a) => {
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const target = document.getElementById(a.dataset.anchor);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+  // Verknüpfungen (seit 2026-09-21) über den gemeinsamen Baustein aus assets-ui.js: er zeigt die
+  // bestehenden document_links UND die neuen, allgemeinen Kanten aus der relations-Tabelle in
+  // einer Liste (GET /api/related). Die alten Zeilen bleiben, wo sie sind — kein Datenumzug, und
+  // ihr „entfernen" geht weiterhin an /api/document-links/:id. Neu hinzugefügt wird als Kante,
+  // dafür stehen jetzt auch Assets und Benutzer als Ziel zur Auswahl.
+  mountRelations(document.getElementById("doc-relations"), {
+    customerId: doc.customer_id,
+    type: "document",
+    id: doc.id,
+    canEdit: meState.canWrite && !doc.deleted_at,
+  });
+}
+
+function openDocumentMetaDialog(doc) {
+  openDialog(`
+    <h2>Ablage ändern</h2>
+    <form id="doc-meta-form">
+      <label for="doc-meta-title">Titel</label>
+      <input id="doc-meta-title" type="text" required maxlength="200">
+      <label for="doc-meta-folder">Ordner</label>
+      <input id="doc-meta-folder" type="text" maxlength="120" placeholder="z.B. Betrieb oder Standorte/Ulm">
+      <label for="doc-meta-tags">Schlagworte (mit Komma getrennt)</label>
+      <input id="doc-meta-tags" type="text" maxlength="400" placeholder="z.B. Backup, SLA">
+      <div class="field-error" id="doc-meta-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="doc-meta-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>`);
+  document.getElementById("doc-meta-title").value = doc.title;
+  document.getElementById("doc-meta-folder").value = doc.folder || "";
+  document.getElementById("doc-meta-tags").value = (doc.tags_json || []).join(", ");
+  document.getElementById("doc-meta-cancel").addEventListener("click", closeDialog);
+  document.getElementById("doc-meta-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/documents/${doc.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: document.getElementById("doc-meta-title").value,
+          folder: document.getElementById("doc-meta-folder").value,
+          tags: document.getElementById("doc-meta-tags").value.split(","),
+        }),
+      });
+      closeDialog();
+      reloadDocumentPage(doc.id, doc.customer_id);
+    } catch (err) {
+      document.getElementById("doc-meta-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Lesen ------------------------------------------------------------------------------------
+
+function drawDocumentBody(container, doc) {
+  if (!doc.body_md.trim()) {
+    container.innerHTML = `<div class="empty-state">
+      <h2>Dieses Dokument ist noch leer</h2>
+      <p>${meState.canWrite ? "Über „Bearbeiten“ oben rechts öffnet sich der Editor." : "Es wurde noch nichts hineingeschrieben."}</p>
+    </div>`;
+    return;
+  }
+  // Einzige Stelle, an der gerenderter Dokumenttext ins DOM geht. window.DokuMarkdown.render
+  // erzeugt ausschließlich selbst geschriebenes Markup und escapet jeden Textknoten.
+  container.innerHTML = `<article class="md-body">${window.DokuMarkdown.render(doc.body_md)}</article>`;
+}
+
+// --- Editor -----------------------------------------------------------------------------------
+
+const DOC_TOOLBAR = [
+  { cmd: "bold", label: "Fett", key: "Strg+B", text: "<strong>F</strong>" },
+  { cmd: "italic", label: "Kursiv", key: "Strg+I", text: "<em>K</em>" },
+  { cmd: "heading", label: "Überschrift", key: "", text: "H2" },
+  { cmd: "ul", label: "Aufzählung", key: "", text: "•—" },
+  { cmd: "ol", label: "Nummerierung", key: "", text: "1." },
+  { cmd: "link", label: "Link", key: "", text: "🔗" },
+  { cmd: "code", label: "Codeblock", key: "", text: "&lt;/&gt;" },
+];
+
+function docDraftKey(documentId) {
+  return `doku:doc-draft:${documentId}`;
+}
+
+function drawDocumentEditor(container, doc, links, versionCount) {
+  container.innerHTML = `
+    <div class="doc-editor" id="doc-editor-wrap">
+      <div class="doc-editor-bar no-print">
+        <div class="doc-md-tools" role="group" aria-label="Textauszeichnung">
+          ${DOC_TOOLBAR.map(
+            (t) =>
+              `<button type="button" class="btn btn-ghost btn-sm doc-md-btn" data-cmd="${t.cmd}"
+                 title="${escapeHtml(t.label)}${t.key ? ` (${t.key})` : ""}" aria-label="${escapeHtml(t.label)}">${t.text}</button>`
+          ).join("")}
+        </div>
+        <div class="cluster">
+          <button type="button" class="btn btn-ghost btn-sm" id="doc-preview-btn" aria-pressed="false">Vorschau</button>
+          <span class="muted doc-save-state" id="doc-save-state" role="status"></span>
+        </div>
+      </div>
+      <p class="hint doc-hint no-print">${escapeHtml(DOC_SECRET_HINT)} Formatierung: Markdown (<code>## Überschrift</code>, <code>- Liste</code>, <code>**fett**</code>).</p>
+      <div class="doc-draft-bar hidden" id="doc-draft-bar" role="status"></div>
+      <label class="sr-only" for="doc-editor">Text des Dokuments</label>
+      <textarea id="doc-editor" class="doc-textarea mono" rows="26" spellcheck="true"></textarea>
+      <article class="md-body doc-preview hidden" id="doc-preview" aria-live="polite"></article>
+      <div class="doc-editor-foot no-print">
+        <label class="sr-only" for="doc-summary">Was hat sich geändert?</label>
+        <input id="doc-summary" type="text" maxlength="200" placeholder="Was hat sich geändert? (optional)">
+        <div class="cluster">
+          <button type="button" class="btn btn-ghost" id="doc-cancel-btn">Abbrechen</button>
+          <button type="button" class="btn btn-primary" id="doc-save-btn">Speichern (Strg+S)</button>
+        </div>
+      </div>
+      <div class="field-error" id="doc-editor-error"></div>
+    </div>`;
+
+  const textarea = document.getElementById("doc-editor");
+  const preview = document.getElementById("doc-preview");
+  const saveState = document.getElementById("doc-save-state");
+  const errorEl = document.getElementById("doc-editor-error");
+  textarea.value = doc.body_md;
+
+  // Entwurf: NUR im sessionStorage, nie am Server. Er überlebt ein versehentliches Wegklicken
+  // innerhalb derselben Sitzung und verschwindet mit dem Schließen des Tabs — ein Entwurf ist
+  // kein Stand der Dokumentation, und zwei Leute mit verschiedenen "Entwürfen" desselben
+  // Dokuments wären genau das Durcheinander, das eine Versionshistorie verhindern soll.
+  const draftKey = docDraftKey(doc.id);
+  let draft = null;
+  try {
+    draft = sessionStorage.getItem(draftKey);
+  } catch {
+    draft = null; // privater Modus o.ä. — der Editor funktioniert ohne Entwurf genauso
+  }
+  if (draft !== null && draft !== doc.body_md) {
+    const bar = document.getElementById("doc-draft-bar");
+    bar.classList.remove("hidden");
+    bar.innerHTML = `<span>Ein nicht gespeicherter Entwurf aus dieser Sitzung liegt vor.</span>
+      <button type="button" class="btn btn-ghost btn-sm" id="doc-draft-use">Entwurf übernehmen</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="doc-draft-drop">Verwerfen</button>`;
+    document.getElementById("doc-draft-use").addEventListener("click", () => {
+      textarea.value = draft;
+      bar.classList.add("hidden");
+      updatePreview();
+    });
+    document.getElementById("doc-draft-drop").addEventListener("click", () => {
+      try { sessionStorage.removeItem(draftKey); } catch { /* egal */ }
+      bar.classList.add("hidden");
+    });
+  }
+
+  let draftTimer = null;
+  textarea.addEventListener("input", () => {
+    clearTimeout(draftTimer);
+    saveState.textContent = "nicht gespeichert";
+    draftTimer = setTimeout(() => {
+      try {
+        sessionStorage.setItem(draftKey, textarea.value);
+        saveState.textContent = "Entwurf gesichert";
+      } catch {
+        saveState.textContent = "nicht gespeichert";
+      }
+    }, 800);
+    if (!preview.classList.contains("hidden")) updatePreview();
+  });
+
+  function updatePreview() {
+    preview.innerHTML = window.DokuMarkdown.render(textarea.value);
+  }
+
+  document.getElementById("doc-preview-btn").addEventListener("click", (ev) => {
+    const btn = ev.currentTarget;
+    // classList.toggle gibt zurück, ob die Klasse JETZT gesetzt ist — true heißt also: Vorschau
+    // wieder zu. Textfeld und Vorschau tauschen die Plätze, nebeneinander wäre auf einem
+    // 13-Zoll-Bildschirm beides zu schmal.
+    const previewHidden = preview.classList.toggle("hidden");
+    textarea.classList.toggle("hidden", !previewHidden);
+    btn.setAttribute("aria-pressed", String(!previewHidden));
+    btn.textContent = previewHidden ? "Vorschau" : "Text bearbeiten";
+    if (!previewHidden) updatePreview();
+  });
+
+  container.querySelectorAll(".doc-md-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyMarkdownCommand(textarea, btn.dataset.cmd);
+      textarea.dispatchEvent(new Event("input"));
+    });
+  });
+
+  async function save() {
+    errorEl.textContent = "";
+    saveState.textContent = "Speichert...";
+    try {
+      await api(`/api/documents/${doc.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ body_md: textarea.value, summary: document.getElementById("doc-summary").value }),
+      });
+      try { sessionStorage.removeItem(draftKey); } catch { /* egal */ }
+      docPageMode = "ansicht";
+      reloadDocumentPage(doc.id, doc.customer_id);
+    } catch (err) {
+      saveState.textContent = "";
+      errorEl.textContent = err.message;
+    }
+  }
+
+  document.getElementById("doc-save-btn").addEventListener("click", save);
+  document.getElementById("doc-cancel-btn").addEventListener("click", () => {
+    if (textarea.value !== doc.body_md && !confirm("Änderungen verwerfen? Der Entwurf bleibt in dieser Sitzung erhalten.")) return;
+    docPageMode = "ansicht";
+    reloadDocumentPage(doc.id, doc.customer_id);
+  });
+
+  textarea.addEventListener("keydown", (ev) => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    const key = ev.key.toLowerCase();
+    if (key === "s") {
+      ev.preventDefault();
+      save();
+    } else if (key === "b") {
+      ev.preventDefault();
+      applyMarkdownCommand(textarea, "bold");
+      textarea.dispatchEvent(new Event("input"));
+    } else if (key === "i") {
+      ev.preventDefault();
+      applyMarkdownCommand(textarea, "italic");
+      textarea.dispatchEvent(new Event("input"));
+    }
+  });
+
+  textarea.focus();
+}
+
+// Setzt die Auszeichnung um die Auswahl herum — und wieder ab, wenn sie schon dasteht (ein
+// zweiter Klick auf "Fett" soll entfetten, nicht **\*\*doppelt\*\***).
+function applyMarkdownCommand(textarea, cmd) {
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const value = textarea.value;
+  const selected = value.slice(start, end);
+
+  function wrap(marker, placeholder) {
+    const already =
+      selected.startsWith(marker) && selected.endsWith(marker) && selected.length >= marker.length * 2;
+    const inner = already ? selected.slice(marker.length, -marker.length) : selected || placeholder;
+    const next = already ? inner : `${marker}${inner}${marker}`;
+    textarea.value = value.slice(0, start) + next + value.slice(end);
+    const offset = already ? 0 : marker.length;
+    textarea.setSelectionRange(start + offset, start + offset + inner.length);
+  }
+
+  function prefixLines(makePrefix) {
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const lineEnd = end === start ? (value.indexOf("\n", end) === -1 ? value.length : value.indexOf("\n", end)) : end;
+    const block = value.slice(lineStart, lineEnd);
+    const next = block
+      .split("\n")
+      .map((line, i) => {
+        const bare = line.replace(/^(\s*)([-*+]\s+|\d{1,9}[.)]\s+|#{1,6}\s+)/, "$1");
+        return makePrefix(bare, i);
+      })
+      .join("\n");
+    textarea.value = value.slice(0, lineStart) + next + value.slice(lineEnd);
+    textarea.setSelectionRange(lineStart, lineStart + next.length);
+  }
+
+  switch (cmd) {
+    case "bold":
+      wrap("**", "fett");
+      break;
+    case "italic":
+      wrap("*", "kursiv");
+      break;
+    case "heading":
+      prefixLines((line) => `## ${line}`);
+      break;
+    case "ul":
+      prefixLines((line) => `- ${line}`);
+      break;
+    case "ol":
+      prefixLines((line, i) => `${i + 1}. ${line}`);
+      break;
+    case "link": {
+      const label = selected || "Beschriftung";
+      const inserted = `[${label}](https://)`;
+      textarea.value = value.slice(0, start) + inserted + value.slice(end);
+      // Auswahl auf das "https://", damit direkt die Adresse getippt werden kann.
+      textarea.setSelectionRange(start + label.length + 3, start + inserted.length - 1);
+      break;
+    }
+    case "code": {
+      const inner = selected || "Befehl";
+      const inserted = `\n\`\`\`\n${inner}\n\`\`\`\n`;
+      textarea.value = value.slice(0, start) + inserted + value.slice(end);
+      textarea.setSelectionRange(start + 5, start + 5 + inner.length);
+      break;
+    }
+    default:
+      break;
+  }
+  textarea.focus();
+}
+
+// --- Versionshistorie mit Vergleich ------------------------------------------------------------
+
+async function drawDocumentHistory(container, doc) {
+  container.innerHTML = loadingTextHtml("Lädt Versionen...");
+  const { items, current } = await api(`/api/documents/${doc.id}/versions`);
+  if (items.length === 0) {
+    container.innerHTML = `<div class="empty-state"><h2>Keine Fassungen</h2><p>Sobald das Dokument gespeichert wird, entsteht hier die Historie.</p></div>`;
+    return;
+  }
+  const options = items.map((v) => `<option value="${v.version}">Fassung ${v.version} · ${docDateTime(v.saved_at)}</option>`).join("");
+  const vorige = items.length > 1 ? items[1].version : items[0].version;
+  container.innerHTML = `
+    <div class="doc-history">
+      <div class="toolbar doc-history-bar no-print">
+        <span class="cluster">
+          <label for="doc-diff-a">Von</label>
+          <select id="doc-diff-a">${options}</select>
+          <label for="doc-diff-b">Bis</label>
+          <select id="doc-diff-b">${options}</select>
+        </span>
+        <span class="muted" id="doc-diff-stats"></span>
+      </div>
+      <div id="doc-diff-out"></div>
+      <h2 class="doc-history-head">Alle Fassungen</h2>
+      <div class="list doc-version-list">
+        ${items
+          .map(
+            (v) => `
+          <div class="list-row doc-version-row">
+            <div>
+              <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge badge-ok">aktuell</span>` : ""}
+              <p class="muted" style="margin:0.15rem 0 0;">
+                ${docDateTime(v.saved_at)}${v.saved_by ? ` · ${escapeHtml(v.saved_by)}` : ""}${v.summary ? ` · ${escapeHtml(v.summary)}` : ""}
+              </p>
+            </div>
+            ${
+              meState.canWrite && v.version !== current && !doc.deleted_at
+                ? `<button type="button" class="btn btn-ghost btn-sm doc-version-restore" data-version="${v.version}">Wiederherstellen</button>`
+                : ""
+            }
+          </div>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+
+  const selA = document.getElementById("doc-diff-a");
+  const selB = document.getElementById("doc-diff-b");
+  selA.value = String(vorige);
+  selB.value = String(current);
+
+  const bodyCache = new Map();
+  async function bodyOf(version) {
+    if (bodyCache.has(version)) return bodyCache.get(version);
+    const row = items.find((v) => String(v.version) === String(version));
+    const { version: full } = await api(`/api/document-versions/${row.id}`);
+    bodyCache.set(version, full.body_md);
+    return full.body_md;
+  }
+
+  async function renderDiff() {
+    const out = document.getElementById("doc-diff-out");
+    out.innerHTML = loadingTextHtml("Vergleicht...");
+    const [a, b] = await Promise.all([bodyOf(selA.value), bodyOf(selB.value)]);
+    const result = window.DokuDiff.diffLines(a, b);
+    const stats = document.getElementById("doc-diff-stats");
+    if (result.tooLarge) {
+      stats.textContent = "";
+      out.innerHTML = `<p class="muted">Dieses Dokument ist für einen zeilenweisen Vergleich zu groß.</p>`;
+      return;
+    }
+    stats.textContent = window.DokuDiff.summarize(result.stats);
+    const rows = window.DokuDiff.collapse(result.rows, 2);
+    out.innerHTML = `<div class="doc-diff" role="table" aria-label="Unterschiede zwischen zwei Fassungen">
+      ${rows.map(docDiffRowHtml).join("")}
+    </div>`;
+  }
+  selA.addEventListener("change", renderDiff);
+  selB.addEventListener("change", renderDiff);
+  await renderDiff();
+
+  container.querySelectorAll(".doc-version-restore").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm(`Fassung ${btn.dataset.version} wiederherstellen? Sie wird als neue Fassung obenauf gesetzt, nichts geht verloren.`)) return;
+      await api(`/api/documents/${doc.id}/restore-version`, { method: "POST", body: JSON.stringify({ version: Number(btn.dataset.version) }) });
+      docPageMode = "verlauf";
+      reloadDocumentPage(doc.id, doc.customer_id);
+    });
+  });
+}
+
+// Zustand nie nur über Farbe: jede Zeile trägt zusätzlich ein Zeichen (+ − ·) und ein
+// vorgelesenes Wort.
+function docDiffRowHtml(row) {
+  if (row.type === "luecke") {
+    return `<div class="doc-diff-row is-gap"><span class="doc-diff-mark" aria-hidden="true">⋯</span>
+      <span class="doc-diff-text muted">${row.count} unveränderte ${row.count === 1 ? "Zeile" : "Zeilen"}</span></div>`;
+  }
+  const mark = row.type === "neu" ? "+" : row.type === "weg" ? "−" : "·";
+  const word = row.type === "neu" ? "neu" : row.type === "weg" ? "entfernt" : "unverändert";
+  return `<div class="doc-diff-row is-${row.type}">
+    <span class="doc-diff-line muted" aria-hidden="true">${row.newLine || row.oldLine || ""}</span>
+    <span class="doc-diff-mark" aria-hidden="true">${mark}</span>
+    <span class="sr-only">${word}:</span>
+    <span class="doc-diff-text">${escapeHtml(row.text) || "&nbsp;"}</span>
+  </div>`;
+}
+
+// ============================================================================
+// Verknüpfte Dokumente in der Geräte-Detailansicht
+// ============================================================================
+// Wird aus deviceUeberblickHtml in app.js aufgerufen; die Daten kommen bereits mit
+// /api/general-devices/:id/detail mit (siehe server.js).
+function deviceDocumentsHtml(documents, customerId) {
+  if (!Array.isArray(documents) || documents.length === 0) return "";
+  // Als Unterabschnitt der vorhandenen Karte, nicht als eigene Karte: eine Karte in einer Karte
+  // liest sich auf dieser Seite wie ein Fehler im Layout.
+  return `<div class="dash-subsection">
+    <h3>Dokumente</h3>
+    <ul class="doc-link-list">
+      ${documents
+        .map(
+          (d) => `<li class="doc-link-row">
+            <a href="#/kunden/${customerId}/dokumente/${d.id}">${escapeHtml(d.title)}</a>
+            ${d.folder ? `<span class="badge">${escapeHtml(d.folder)}</span>` : ""}
+          </li>`
+        )
+        .join("")}
+    </ul>
+  </div>`;
+}

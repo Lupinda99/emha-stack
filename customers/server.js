@@ -20,6 +20,7 @@ const { COCKPIT_APPS } = require("./lib/apps");
 const { cockpit } = require("./lib/cockpit");
 const { mergeCustomers, mergePreview, parseTags } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
+const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const V = require("./lib/validate");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -143,6 +144,7 @@ function createApp(options = {}) {
       updatedAt: row.updated_at,
       deletedAt: row.deleted_at,
       mergedInto: row.merged_into,
+      purgedAt: row.purged_at,
       version: row.version,
     };
   }
@@ -396,6 +398,9 @@ function createApp(options = {}) {
   app.get("/api/internal/customers/:id", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Endgültig gelöscht: die Apps sollen ihre Zeile so behandeln, als gäbe es den Kunden nicht
+    // mehr — 410 statt 200, damit ein Aufrufer, der nur auf 404 prüft, es nicht überliest.
+    if (row.purged_at) return res.status(410).json({ error: "Endgültig gelöscht" });
     res.json({ customer: customerOut(row), contacts: q.contactsOf.all(row.id).map(contactOut) });
   });
 
@@ -425,6 +430,17 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!row.deleted_at) softDeleteCustomer(row, { actor: ctx.actor, app: ctx.app });
     res.status(204).end();
+  });
+
+  // Wiederherstellen aus einer App heraus (doku hat einen eigenen Papierkorb; sein Restore soll den
+  // Kunden auch zentral zurückholen, sonst bleibt er in allen anderen Apps ausgeblendet).
+  app.post("/api/internal/customers/:id/restore", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at) return res.status(409).json({ error: "Kunde wurde bereits endgültig gelöscht und kann nicht wiederhergestellt werden" });
+    if (!row.deleted_at) return res.json({ customer: customerOut(row) });
+    res.json({ customer: customerOut(restoreCustomer(row, { actor: ctx.actor, app: ctx.app })) });
   });
 
   app.get("/api/internal/customers/:id/contacts", (req, res) => {
@@ -473,6 +489,7 @@ function createApp(options = {}) {
       industries: V.INDUSTRY_SUGGESTIONS,
       apps: cockpitApps.map((a) => ({ slug: a.slug, label: a.label })),
       numberPrefix: numberPrefix(db),
+      trashDays: trashDays(db),
       limits: V.LIMITS,
       baseUrl: PUBLIC_BASE_URL,
     });
@@ -555,8 +572,24 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     const row = liveCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Ein endgültig gelöschter Kunde ist kein "nicht im Papierkorb" (404 wäre irreführend, der
+    // Datensatz existiert ja) — er ist bereits weg, dauerhaft: 409 wie beim doppelten Löschen.
+    if (row.purged_at) return res.status(409).json({ error: "Kunde wurde bereits endgültig gelöscht und kann nicht wiederhergestellt werden" });
     if (!row.deleted_at) return res.status(409).json({ error: "Kunde liegt nicht im Papierkorb" });
     res.json({ customer: customerOut(restoreCustomer(row, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  // Manuelles Gegenstück zum täglichen Job (lib/trash.js purgeExpired): ein Admin will einen
+  // einzelnen Kunden nicht erst die Frist absitzen lassen. Gleiche Wirkung, gleicher Kern
+  // (purgeCustomerRow), nur für genau eine Zeile und sofort statt beim nächsten Lauf.
+  app.post("/api/customers/:id/purge", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const row = liveCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!row.deleted_at) return res.status(409).json({ error: "Kunde liegt nicht im Papierkorb" });
+    if (row.purged_at) return res.status(409).json({ error: "Kunde wurde bereits endgültig gelöscht" });
+    const updated = db.transaction(() => purgeCustomerRow(db, row, { actor: ctx.actor, app: "customers" }))();
+    res.json({ customer: customerOut(updated) });
   });
 
   // --- Oberfläche: Ansprechpartner ------------------------------------------------------------------
@@ -665,15 +698,38 @@ function createApp(options = {}) {
   }
 
   app.get("/api/settings", (req, res) => {
-    res.json({ numberPrefix: numberPrefix(db), nextNumberExample: `${numberPrefix(db)}${Number(getMeta(db, "number_seq") || 1000) + 1}` });
+    res.json({
+      numberPrefix: numberPrefix(db),
+      nextNumberExample: `${numberPrefix(db)}${Number(getMeta(db, "number_seq") || 1000) + 1}`,
+      trashDays: trashDays(db),
+      trashDaysMin: TRASH_DAYS_MIN,
+      trashDaysMax: TRASH_DAYS_MAX,
+    });
   });
 
+  // Beide Felder sind unabhängig optional (partial), damit ein Aufrufer, der nur das eine ändert,
+  // das andere nicht versehentlich zurücksetzt.
   app.put("/api/settings", (req, res) => {
-    const v = validatePrefix(req.body?.numberPrefix);
-    if (v.error) return res.status(400).json({ error: v.error });
-    setNumberPrefix(db, v.value);
-    logChange(db, null, { actor: ctxOf(req).actor, app: "customers", summary: `Nummernkreis-Präfix auf „${v.value}“ gesetzt` });
-    res.json({ numberPrefix: numberPrefix(db) });
+    const b = req.body || {};
+    const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+    const ctx = ctxOf(req);
+    if (has("numberPrefix")) {
+      const v = validatePrefix(b.numberPrefix);
+      if (v.error) return res.status(400).json({ error: v.error });
+      if (v.value !== numberPrefix(db)) {
+        setNumberPrefix(db, v.value);
+        logChange(db, null, { actor: ctx.actor, app: "customers", summary: `Nummernkreis-Präfix auf „${v.value}“ gesetzt` });
+      }
+    }
+    if (has("trashDays")) {
+      const v = validateTrashDays(b.trashDays);
+      if (v.error) return res.status(400).json({ error: v.error });
+      if (v.value !== trashDays(db)) {
+        setTrashDays(db, v.value);
+        logChange(db, null, { actor: ctx.actor, app: "customers", summary: `Papierkorb-Frist auf ${v.value} Tage gesetzt` });
+      }
+    }
+    res.json({ numberPrefix: numberPrefix(db), trashDays: trashDays(db) });
   });
 
   app.get("/api/changes", (req, res) => {
@@ -798,9 +854,13 @@ function start() {
   process.on("unhandledRejection", (err) => {
     console.error("Unhandled rejection (request failed, service kept running):", err);
   });
+  const app = createApp();
+  // Papierkorb-Aufräumung: einmal sofort, danach alle 24 h (unref, siehe lib/trash.js). getDb()
+  // liefert dieselbe Instanz, die createApp() gerade schon geöffnet hat (Singleton in lib/db.js).
+  schedulePurge(getDb());
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
-  return createApp().listen(PORT, () => console.log(`customers listening on ${PORT}`));
+  return app.listen(PORT, () => console.log(`customers listening on ${PORT}`));
 }
 
 if (require.main === module) start();

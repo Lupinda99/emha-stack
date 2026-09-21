@@ -10,6 +10,7 @@ const { advance } = require("./state");
 const { isInMaintenance, loadActiveWindows } = require("./maintenance");
 const { compact } = require("./availability");
 const { sendToChannel } = require("./alerts");
+const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
 
 const TICK_MS = 20000;
 const MAX_CONCURRENT = 8;
@@ -110,7 +111,11 @@ async function dispatchAlerts(db, monitor, kind, detail, now) {
 // Escalation/repeat reminders for incidents that are still open. Runs once per tick over all
 // currently-down/flapping monitors that have an escalate_after_minutes or repeat_minutes rule.
 async function runEscalations(db, now) {
-  const downMonitors = db.prepare("SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1").all();
+  // Ein Kunde im Papierkorb bekommt keine Eskalationen mehr — offene Vorgänge bleiben stehen
+  // (nichts wird gelöscht), aber es wird nichts Neues für sie gemeldet.
+  const downMonitors = db
+    .prepare(`SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id")}`)
+    .all();
   for (const monitor of downMonitors) {
     const rules = db.prepare("SELECT * FROM alert_rules WHERE (monitor_id = ? OR monitor_id IS NULL) AND (escalate_after_minutes IS NOT NULL OR repeat_minutes IS NOT NULL)").all(monitor.id);
     if (rules.length === 0) continue;
@@ -157,6 +162,7 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   // gegen die alte Basis geprüft und die gerade abgenickte Änderung als Störung gemeldet.
   const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(fromCaller.id);
   if (!monitor || !monitor.active) return; // zwischenzeitlich gelöscht oder pausiert
+  if (!isCustomerVisible(db, monitor.customer_id)) return; // Kunde ist inzwischen im Papierkorb
 
   let result;
   if (monitor.kind === "internal") {
@@ -216,7 +222,9 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
 
 async function tick(db) {
   const now = Date.now();
-  const monitors = db.prepare("SELECT * FROM monitors WHERE active = 1").all();
+  // Ein Monitor eines Kunden im Papierkorb wird gar nicht erst als fällig betrachtet — kein Check,
+  // kein Vorfall, kein Alarm, solange der Kunde inaktiv ist.
+  const monitors = db.prepare(`SELECT * FROM monitors WHERE active = 1 AND ${visibleCustomerSql("customer_id")}`).all();
   const maintenanceWindows = loadActiveWindows(db);
   const due = monitors.filter((m) => {
     if (inFlight.has(m.id)) return false; // läuft noch aus einem früheren Tick oder aus einer Route

@@ -27,7 +27,7 @@ function createCentralStub() {
   let nextNumber = 1001;
 
   function wire(c) {
-    return { id: c.id, name: c.name, number: c.number, version: c.version, deletedAt: c.deletedAt || null, mergedInto: null };
+    return { id: c.id, name: c.name, number: c.number, version: c.version, deletedAt: c.deletedAt || null, mergedInto: null, purgedAt: c.purgedAt || null };
   }
   function byName(name) {
     const norm = String(name).trim().toLowerCase();
@@ -38,6 +38,15 @@ function createCentralStub() {
     const c = { id: `central-${customers.size + 1}`, name: String(name).trim(), number: `K-${nextNumber++}`, version };
     customers.set(c.id, c);
     return c;
+  }
+  // Endgültiges Löschen (30 Tage Papierkorb abgelaufen): der nächste Pull sieht purgedAt und räumt
+  // lokal auf (adapter.purge — siehe customers-sync.js).
+  function purge(id) {
+    const c = customers.get(id);
+    if (!c) return;
+    version++;
+    c.version = version;
+    c.purgedAt = Date.now();
   }
 
   const app = express();
@@ -88,7 +97,7 @@ function createCentralStub() {
     res.status(204).end();
   });
 
-  return { app, customers, preload: create };
+  return { app, customers, preload: create, purge };
 }
 
 async function listen(app) {
@@ -243,4 +252,34 @@ test("Cockpit-Summary: mit CUSTOMERS_INTERNAL_SECRET und bekannter central_id �
   const offen = data.items.find((i) => i.label === "Offene Durchläufe");
   assert.ok(offen.value >= 1);
   assert.ok(offen.url.includes(`customerId=${demo.id}`));
+});
+
+// --- Endgültiges Löschen (Papierkorb-Frist abgelaufen) --------------------------------------------
+test("Endgültiges Löschen über den Pull (purgedAt) entfernt Kunde und alle Durchläufe samt Schritten", async () => {
+  // createdLocalId/createdCentralId (oben bereits per Soft-Delete inaktiv) braucht für diesen Test
+  // noch mindestens einen Durchlauf mit Schritten, wie ein Kunde ihn vor dem Löschen hätte — kurz
+  // wieder aktivieren, über die normale API anlegen, dann wieder auf inaktiv (wie nach Soft-Delete).
+  db.prepare("UPDATE customers SET active = 1 WHERE id = ?").run(createdLocalId);
+  const tpl = await call(appHandle.base, "POST", "/api/templates", { name: "Papierkorb-Test", steps: [{ title: "Schritt A" }, { title: "Schritt B" }] });
+  const run = await call(appHandle.base, "POST", "/api/runs", { templateId: tpl.data.id, customerId: createdLocalId, subject: "Vor dem endgültigen Löschen" });
+  assert.equal(run.status, 201);
+  db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(createdLocalId);
+
+  const customersBefore = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE id = ?").get(createdLocalId).n;
+  const runsBefore = db.prepare("SELECT COUNT(*) AS n FROM runs WHERE customer_id = ?").get(createdLocalId).n;
+  const stepsBefore = db.prepare("SELECT COUNT(*) AS n FROM run_steps WHERE run_id = ?").get(run.data.id).n;
+  assert.equal(customersBefore, 1);
+  assert.equal(runsBefore, 1);
+  assert.equal(stepsBefore, 2);
+
+  stub.purge(createdCentralId);
+  const result = await appInstance.locals.sync.pull();
+  assert.equal(result.purges, 1);
+
+  const customersAfter = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE id = ?").get(createdLocalId).n;
+  const runsAfter = db.prepare("SELECT COUNT(*) AS n FROM runs WHERE customer_id = ?").get(createdLocalId).n;
+  const stepsAfter = db.prepare("SELECT COUNT(*) AS n FROM run_steps WHERE run_id = ?").get(run.data.id).n;
+  assert.equal(customersAfter, 0, "Kunde ist endgültig entfernt");
+  assert.equal(runsAfter, 0, "Durchläufe des Kunden sind mit entfernt");
+  assert.equal(stepsAfter, 0, "Schritte hängen per ON DELETE CASCADE an runs und sind mit entfernt, ohne in refs zu stehen");
 });

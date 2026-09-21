@@ -216,15 +216,22 @@ test("503: nicht erreichbarer Kundenstamm liefert 'Kundenstamm nicht erreichbar'
   }
 });
 
-test("Kunde löschen (mit Kundenstamm) ist ein Soft-Delete: Daten bleiben, active wird 0", async () => {
+// Papierkorb-Verhalten (Auftrag 2026-09-21, Nachfolger): active = 0 lässt die Zeilen in der
+// Datenbank stehen (Restore aus dem Kundenstamm muss sie wiederfinden), aber die API behandelt sie
+// wie nicht vorhanden — Details dazu in test/customers-trash.test.js.
+test("Kunde löschen (mit Kundenstamm) ist ein Soft-Delete: Zeilen bleiben in der DB, API zeigt sie nicht mehr", async () => {
   const created = await call("POST", "/api/customers", { name: "Löschbar GmbH" });
   await call("POST", `/api/customers/${created.data.id}/contacts`, { role: "Bereitschaft", name: "Hotline", phone: "0731 1" });
   const del = await call("DELETE", `/api/customers/${created.data.id}`);
   assert.equal(del.status, 200);
+
   const after = await call("GET", `/api/customers/${created.data.id}`);
-  assert.equal(after.status, 200, "Kunde bleibt abrufbar (weiter angezeigt)");
-  assert.equal(after.data.active, false);
-  assert.equal(after.data.contacts.length, 1, "Notfalldaten bleiben erhalten");
+  assert.equal(after.status, 404);
+  assert.equal(after.data.error, "Kunde im Papierkorb");
+
+  const row = preDb.prepare("SELECT * FROM customers WHERE id = ?").get(created.data.id);
+  assert.equal(row.active, 0);
+  assert.equal(preDb.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ?").get(created.data.id).n, 1, "Notfalldaten bleiben in der DB erhalten");
 });
 
 // --- /api/internal/customers/:centralId/summary -------------------------------------------------

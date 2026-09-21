@@ -146,10 +146,19 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     return profile;
   }
 
-  // Alles nach der Registrierung: das geräteeigene Credential.
+  // Alles nach der Registrierung: das geräteeigene Credential. customer_deleted_at reist mit
+  // (statt eines eigenen JOIN customers ... deleted_at IS NULL in der WHERE), damit requireAgent
+  // unten zwischen "Credential ungültig" (401) und "Kunde gelöscht" (410) unterscheiden kann —
+  // ein Agent, dessen Kunde im Papierkorb liegt, soll eine andere Meldung bekommen als einer mit
+  // falschem Token, sonst weiß der Collector im Log nie, was wirklich los ist.
   async function agentFromToken(token) {
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
-    const { rows } = await pool.query(`SELECT * FROM rmm_agents WHERE credential_hash = $1`, [sha256(token)]);
+    const { rows } = await pool.query(
+      `SELECT a.*, c.deleted_at AS customer_deleted_at
+         FROM rmm_agents a JOIN customers c ON c.id = a.customer_id
+        WHERE a.credential_hash = $1`,
+      [sha256(token)]
+    );
     const agent = rows[0];
     if (!agent) return null;
     // quarantined darf weiterhin melden (Kap. 116) — alles andere nicht. Bewusst eine
@@ -163,6 +172,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const token = bearerOf(req);
       const agent = await agentFromToken(token);
       if (!agent) return res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
+      // Kunde im Papierkorb (Auftrag 2026-09-21, Zusatz "Bopp taucht im RMM weiterhin auf"): der
+      // Agent soll aufhören, Daten zu liefern, bis ein Mensch den Kunden wiederherstellt — 410
+      // statt 401/403, damit ein Collector das von einem echten Zugangsproblem unterscheiden kann.
+      if (agent.customer_deleted_at) return res.status(410).json({ error: "Kunde gelöscht" });
       if (rateLimited(`a${agent.id}`)) return res.status(429).json({ error: "Zu viele Anfragen." });
       return handler(req, res, agent);
     };

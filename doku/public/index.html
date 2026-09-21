@@ -59,6 +59,18 @@
        schon benutzen — eine vierte eigene Reiter-Implementierung waere Unsinn. -->
   <script src="/shared/tablist.js"></script>
   <script src="/shared/assistant-widget.js"></script>
+  <!-- Eigener Markdown-Renderer und Zeilenvergleich fuer die Kundendokumente. Kein fremdes
+       Paket: die CSP ist script-src 'self', und beide Dateien erzeugen ausschliesslich
+       selbst geschriebenes, durchgaengig escaptes Markup. -->
+  <script src="/markdown.js"></script>
+  <script src="/diff.js"></script>
   <script src="/app.js"></script>
+  <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
+       Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
+  <script src="/documents-ui.js"></script>
+  <!-- Flexible Assets, Verknuepfungen und Ablauf-Dashboard. Nach documents-ui.js, weil dessen
+       Dokumentseite den Verknuepfungs-Baustein von hier benutzt (aufgerufen wird er erst zur
+       Laufzeit, die Reihenfolge ist also nur Ordnung, keine Bedingung). -->
+  <script src="/assets-ui.js"></script>
 </body>
 </html>

@@ -1,0 +1,100 @@
+// Papierkorb: Kunden werden weich gelöscht (customers.deleted_at, siehe server.js) und nach einer
+// Frist ENDGÜLTIG gelöscht — systemweit, in allen Apps. purgeExpired() ist die tägliche Aufräumung
+// (server.js ruft sie beim Start und danach alle 24 h auf), purgeCustomerRow() ist der gemeinsame
+// Kern, den auch die manuelle Aktion „Jetzt endgültig löschen" (POST /api/customers/:id/purge in
+// server.js) verwendet.
+//
+// Was beim Purge passiert:
+//   - Kontakte des Kunden werden HART gelöscht (keine Tombstones nötig: die Client-Bibliothek
+//     erfährt vom Kunden-Tombstone selbst und räumt referenzierende Zeilen dann in den Apps ab).
+//   - Notizen, custom_json, Adresse (Straße/PLZ/Ort/Land), E-Mail und Telefon werden geleert.
+//   - Name und Nummer bleiben stehen — sie sind der Tombstone fürs Änderungsprotokoll und für die
+//     Kundennummer, die z. B. auf alten Rechnungen steht.
+//   - Zusammengeführte Kunden (merged_into) werden NIE gepurgt: ihr Tombstone ist bereits die
+//     Weiche, an der die Client-Bibliothek Fremdschlüssel auf das Ziel umbiegt: ein Purge der
+//     Quelle würde daran nichts ändern, aber das Ziel verlöre seine Herkunftsangabe.
+"use strict";
+const { nextVersion, logChange, getMeta, setMeta } = require("./db");
+
+const TRASH_DAYS_DEFAULT = 30;
+const TRASH_DAYS_MIN = 7;
+const TRASH_DAYS_MAX = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function trashDays(db) {
+  const v = Number(getMeta(db, "trash_days"));
+  return Number.isInteger(v) && v >= TRASH_DAYS_MIN && v <= TRASH_DAYS_MAX ? v : TRASH_DAYS_DEFAULT;
+}
+
+function validateTrashDays(raw) {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < TRASH_DAYS_MIN || n > TRASH_DAYS_MAX) {
+    return { error: `Papierkorb-Frist muss zwischen ${TRASH_DAYS_MIN} und ${TRASH_DAYS_MAX} Tagen liegen` };
+  }
+  return { value: n };
+}
+
+function setTrashDays(db, raw) {
+  const v = validateTrashDays(raw);
+  if (v.error) return v;
+  setMeta(db, "trash_days", v.value);
+  return v;
+}
+
+// Ein Kunde, dessen Papierkorb-Frist abgelaufen ist (oder den ein Admin manuell purgt): Kontakte
+// hart löschen, PII-Felder leeren, Name/Nummer als Tombstone behalten, Version erhöhen, protokollieren.
+// Läuft NICHT selbst in einer Transaktion — der Aufrufer (purgeExpired oder die Route in server.js)
+// entscheidet, ob mehrere Zeilen zusammen committet werden.
+function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() } = {}) {
+  db.prepare("DELETE FROM contacts WHERE customer_id = ?").run(row.id);
+  db.prepare(
+    `UPDATE customers SET purged_at = ?, updated_at = ?, version = ?,
+       notes = NULL, custom_json = '{}', street = NULL, zip = NULL, city = NULL, country = NULL,
+       email = NULL, phone = NULL
+     WHERE id = ?`
+  ).run(now, now, nextVersion(db), row.id);
+  logChange(db, row.id, { actor, app, ts: now, summary: "Endgültig gelöscht" });
+  return db.prepare("SELECT * FROM customers WHERE id = ?").get(row.id);
+}
+
+// Täglicher Job: alle Kunden, deren Frist abgelaufen ist. `now` ist injizierbar, damit Tests ohne
+// echtes Warten die Grenze prüfen können (deleted_at < now - trashDays*Tag, streng kleiner — auf
+// der Grenze selbst ist die Frist noch NICHT abgelaufen).
+function purgeExpired(db, now = Date.now()) {
+  const cutoff = now - trashDays(db) * DAY_MS;
+  const due = db
+    .prepare("SELECT * FROM customers WHERE deleted_at IS NOT NULL AND deleted_at < ? AND purged_at IS NULL AND merged_into IS NULL")
+    .all(cutoff);
+  const purged = db.transaction(() => {
+    let n = 0;
+    for (const row of due) {
+      purgeCustomerRow(db, row, { actor: null, app: "customers", now });
+      n++;
+    }
+    return n;
+  })();
+  return { purged };
+}
+
+// Beim Start einmal laufen lassen und danach alle 24 h — `unref()`, damit der Timer den Prozess
+// nicht am Beenden hindert (Tests rufen diese Funktion nie auf, sie nutzen purgeExpired direkt).
+function schedulePurge(db, { intervalMs = DAY_MS, log = console } = {}) {
+  function run() {
+    try {
+      const result = purgeExpired(db);
+      if (result.purged) log.log(`customers: ${result.purged} Kunde(n) endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
+    } catch (err) {
+      log.error("customers: purgeExpired fehlgeschlagen:", err);
+    }
+  }
+  run();
+  const timer = setInterval(run, intervalMs);
+  timer.unref();
+  return timer;
+}
+
+module.exports = {
+  TRASH_DAYS_DEFAULT, TRASH_DAYS_MIN, TRASH_DAYS_MAX,
+  trashDays, validateTrashDays, setTrashDays,
+  purgeCustomerRow, purgeExpired, schedulePurge,
+};

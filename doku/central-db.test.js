@@ -1,0 +1,156 @@
+// central-db.test.js — DB-Tests für die Kundenstamm-Anbindung (Auftrag 2026-09-21) gegen eine
+// Wegwerf-Datenbank (Muster: assets-db.test.js). Prüft, was central-customers.test.js mit einem
+// gemockten Pool nicht prüfen kann: dass Migration 016 wirklich angewendet ist und central-
+// customers.js' Abfragen gegen ein echtes Postgres-Schema laufen.
+//
+// Läuft nur mit TEST_DB=1 und erreichbarem Postgres (siehe test-db.js); sonst übersprungen, damit
+// `node --test` auch im nackten node:20-alpine ohne Datenbank durchläuft.
+//
+// WICHTIG für die CI: scripts/ci.sh mountet für den TEST_DB-Lauf bisher nur einzelne Testdateien.
+// Diese Datei braucht dort eine eigene Zeile (siehe Abgabe-Hinweis) — ohne sie läuft sie nie.
+"use strict";
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { enabled, freshDb } = require("./test-db");
+
+if (!enabled) {
+  test("Kundenstamm-Anbindung (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
+} else {
+  const { buildSummary, buildDevices } = require("./central-customers");
+
+  let db;
+  before(async () => {
+    db = await freshDb();
+  });
+  after(async () => {
+    await db.drop();
+  });
+
+  test("Migration 016: customers hat die fünf Sync-Spalten, mit den richtigen Vorgaben", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT column_name, data_type, is_nullable, column_default
+         FROM information_schema.columns WHERE table_name = 'customers' AND table_schema = 'public'`
+    );
+    const byName = new Map(rows.map((r) => [r.column_name, r]));
+    assert.ok(byName.has("central_id"));
+    assert.ok(byName.has("number"));
+    assert.ok(byName.has("central_version"));
+    const active = byName.get("active");
+    assert.ok(active, "customers.active fehlt");
+    assert.equal(active.is_nullable, "NO");
+    assert.match(active.column_default || "", /true/i);
+
+    // UNIQUE auf central_id — zwei Zeilen mit derselben central_id dürfen nicht nebeneinander
+    // bestehen (der Adapter verlässt sich darauf, siehe lib/customers-sync.js' adopt()).
+    const cust1 = await db.pool.query(`INSERT INTO customers (name, central_id) VALUES ('A', 'dupe-test') RETURNING id`);
+    await assert.rejects(() => db.pool.query(`INSERT INTO customers (name, central_id) VALUES ('B', 'dupe-test')`));
+    await db.pool.query(`DELETE FROM customers WHERE id = $1`, [cust1.rows[0].id]);
+  });
+
+  test("Migration 016: access_credentials hat rotation_interval_days und last_rotated_at", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT column_name, data_type FROM information_schema.columns
+        WHERE table_name = 'access_credentials' AND table_schema = 'public'
+          AND column_name IN ('rotation_interval_days', 'last_rotated_at')`
+    );
+    const byName = new Map(rows.map((r) => [r.column_name, r.data_type]));
+    assert.equal(byName.get("rotation_interval_days"), "integer");
+    assert.match(byName.get("last_rotated_at") || "", /timestamp/);
+  });
+
+  test("buildSummary/buildDevices: gegen echte Zeilen, unbekannte central_id -> null", async () => {
+    const cust = await db.pool.query(
+      `INSERT INTO customers (name, central_id, number, active) VALUES ('Musterbau GmbH', 'central-summary-1', 'K-1001', true) RETURNING id`
+    );
+    const customerId = cust.rows[0].id;
+    const loc = await db.pool.query(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Hauptsitz') RETURNING id`, [customerId]);
+    await db.pool.query(
+      `INSERT INTO general_devices (customer_id, name, geraetetyp, location_id) VALUES ($1, 'PC-01', 'Client', $2), ($1, 'PC-02', 'Client', $2)`,
+      [customerId, loc.rows[0].id]
+    );
+
+    const summary = await buildSummary(db.pool, "central-summary-1", { domain: "example.test" });
+    assert.ok(summary);
+    assert.equal(summary.items.find((i) => i.label === "Geräte").value, 2);
+    assert.equal(summary.items.find((i) => i.label === "Standorte").value, 1);
+    assert.equal(summary.items.find((i) => i.label === "Dokumente").value, 0);
+
+    assert.equal(await buildSummary(db.pool, "central-unbekannt", { domain: "example.test" }), null);
+
+    const devices = await buildDevices(db.pool, "central-summary-1");
+    assert.equal(devices.devices.length, 2);
+    assert.ok(!("passwort" in devices.devices[0]));
+    assert.equal(await buildDevices(db.pool, "central-unbekannt"), null);
+  });
+
+  // PATCH access-credentials/:id setzt last_rotated_at, wenn ein neues Passwort ankommt
+  // (server.js' registerRecordType, Auftrag Punkt 2). server.js selbst lässt sich hier nicht laden
+  // (verbindet beim Import zur echten Datenbank, siehe assets-db.test.js) — dieser Test führt
+  // deshalb genau das UPDATE-Muster aus, das dort steht (rt.rotationTracking-Zweig in der
+  // generischen PATCH-Route): SET passwort = ..., ..., last_rotated_at = now() WHEN a new
+  // (non-empty) password is submitted, sonst ohne die last_rotated_at-Klausel. Bei einer Änderung
+  // an jenem Zweig muss dieser Test mitgepflegt werden.
+  test("PATCH-Muster: last_rotated_at wird nur bei neuem Passwort gesetzt", async () => {
+    const cust = await db.pool.query(`INSERT INTO customers (name) VALUES ('Zahnarztpraxis Dr. Beispiel') RETURNING id`);
+    const customerId = cust.rows[0].id;
+    const row = await db.pool.query(
+      `INSERT INTO access_credentials (customer_id, anwendung, passwort, rotation_interval_days)
+       VALUES ($1, 'Portal', 'alt', 90) RETURNING id, last_rotated_at`,
+      [customerId]
+    );
+    const id = row.rows[0].id;
+    assert.equal(row.rows[0].last_rotated_at, null);
+
+    async function patch({ passwort, rotates }) {
+      const sets = ["passwort = $1"];
+      if (rotates) sets.push("last_rotated_at = now()");
+      await db.pool.query(`UPDATE access_credentials SET ${sets.join(", ")} WHERE id = $2`, [passwort, id]);
+    }
+
+    // Leeres Feld (z. B. "doku-no-secrets"-Nutzer lässt das Passwort unverändert) -> keine Rotation.
+    await patch({ passwort: "alt", rotates: false });
+    let cur = await db.pool.query(`SELECT last_rotated_at FROM access_credentials WHERE id = $1`, [id]);
+    assert.equal(cur.rows[0].last_rotated_at, null);
+
+    // Neues Passwort -> last_rotated_at wird gesetzt.
+    await patch({ passwort: "neu", rotates: true });
+    cur = await db.pool.query(`SELECT last_rotated_at, passwort FROM access_credentials WHERE id = $1`, [id]);
+    assert.ok(cur.rows[0].last_rotated_at instanceof Date);
+    assert.equal(cur.rows[0].passwort, "neu");
+  });
+
+  test("expiringCredentialRows-Muster: fällige Rotation erscheint, ferne nicht", async () => {
+    const cust = await db.pool.query(`INSERT INTO customers (name) VALUES ('Kanzlei Muster & Partner') RETURNING id`);
+    const customerId = cust.rows[0].id;
+    // Vor 100 Tagen rotiert, Intervall 90 Tage -> seit 10 Tagen fällig.
+    await db.pool.query(
+      `INSERT INTO access_credentials (customer_id, anwendung, passwort, rotation_interval_days, last_rotated_at)
+       VALUES ($1, 'Fällig', 'x', 90, now() - interval '100 days')`,
+      [customerId]
+    );
+    // Erst vor 5 Tagen rotiert -> noch 85 Tage Zeit, fällt bei 90 Tagen Fenster nicht rein... aber
+    // bei einem 365-Tage-Fenster schon; hier mit demselben 90-Tage-Fenster geprüft, also NICHT drin.
+    await db.pool.query(
+      `INSERT INTO access_credentials (customer_id, anwendung, passwort, rotation_interval_days, last_rotated_at)
+       VALUES ($1, 'Frisch', 'x', 90, now() - interval '5 days')`,
+      [customerId]
+    );
+    // Kein Intervall gesetzt -> erscheint nie.
+    await db.pool.query(`INSERT INTO access_credentials (customer_id, anwendung, passwort) VALUES ($1, 'Ohne Intervall', 'x')`, [customerId]);
+
+    const { rows } = await db.pool.query(
+      `SELECT a.id, a.anwendung,
+              to_char(COALESCE(a.last_rotated_at, a.created_at)::date + (a.rotation_interval_days || ' days')::interval, 'YYYY-MM-DD') AS rotate_date
+         FROM access_credentials a
+        WHERE a.rotation_interval_days IS NOT NULL
+          AND (COALESCE(a.last_rotated_at, a.created_at)::date + (a.rotation_interval_days || ' days')::interval)::date
+                <= (now() + ('90' || ' days')::interval)::date
+          AND a.customer_id = $1
+        ORDER BY rotate_date ASC`,
+      [customerId]
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].anwendung, "Fällig");
+  });
+}

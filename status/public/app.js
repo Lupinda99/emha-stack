@@ -145,7 +145,7 @@ function customerLabel(c) {
 function customerName(id) {
   const c = customersCache.find((c) => c.id === id);
   if (!c) return null;
-  return customerLabel(c) + (c.active ? "" : " (inaktiv)");
+  return customerLabel(c) + (c.active ? "" : " (im Papierkorb)");
 }
 // Inaktive Kunden bleiben an bestehenden Datensätzen sichtbar (customerName oben), aber in jedem
 // Auswahlfeld ausgeblendet — ein neuer Monitor/Wartungsfenster/etc. soll keinem deaktivierten
@@ -550,8 +550,12 @@ function confirmDialog(message) {
 async function openCustomersDialog() {
   await loadCustomers();
   let editingId = null;
+  let showInactive = false;
   const overlay = openDialog(`
     <h2>Kunden verwalten</h2>
+    <label class="chip" style="margin-bottom:var(--space-2);">
+      <input type="checkbox" id="customers-show-inactive" style="margin-right:5px;">Inaktive anzeigen
+    </label>
     <div id="customers-list"></div>
     <form id="customer-add-form" class="field-group" style="margin-top:var(--space-4);">
       ${field(`<label for="customer-name">Neuer Kunde</label>`, `<input id="customer-name" required placeholder="Kunde Beispiel GmbH">`)}
@@ -565,17 +569,28 @@ async function openCustomersDialog() {
   `);
   const nameInput = overlay.querySelector("#customer-name");
   const submitBtn = overlay.querySelector("#customer-submit-btn");
+  // Wiederherstellen passiert im Kundenstamm, nicht hier — ein im Papierkorb liegender Kunde
+  // bekommt deshalb nur noch Name, Wort "im Papierkorb" und den Link dorthin, kein Umbenennen/
+  // Löschen mehr (beides würde hier ins Leere laufen bzw. ist am zentralen Datensatz ohnehin nicht
+  // mehr sinnvoll).
   function renderList() {
     const listEl = overlay.querySelector("#customers-list");
+    const visible = customersCache.filter((c) => c.active || showInactive);
     listEl.innerHTML =
-      customersCache.length === 0
-        ? `<p class="muted">Noch keine Kunden.</p>`
-        : `<ul class="list">${customersCache
+      visible.length === 0
+        ? `<p class="muted">${showInactive ? "Keine Kunden." : "Noch keine Kunden."}</p>`
+        : `<ul class="list">${visible
             .map((c) => {
               const openLink = customersAppLink(c.centralId);
+              const linkHtml = openLink ? ` <a href="${escapeHtml(openLink)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : "";
+              if (!c.active) {
+                return `<li class="list-row">
+                  ${escapeHtml(customerLabel(c))} <span class="badge">im Papierkorb</span>${linkHtml}
+                </li>`;
+              }
               return `<li class="list-row">
-                ${escapeHtml(customerLabel(c))}${c.active ? "" : ` <span class="badge">inaktiv</span>`}
-                ${openLink ? ` <a href="${escapeHtml(openLink)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
+                ${escapeHtml(customerLabel(c))}
+                ${linkHtml}
                 <span style="float:right;">
                   <button type="button" class="btn btn-sm customer-edit-btn" data-id="${c.id}">Umbenennen</button>
                   <button type="button" class="btn btn-sm btn-danger customer-delete-btn" data-id="${c.id}">Löschen</button>
@@ -608,6 +623,10 @@ async function openCustomersDialog() {
     );
   }
   renderList();
+  overlay.querySelector("#customers-show-inactive").addEventListener("change", (e) => {
+    showInactive = e.target.checked;
+    renderList();
+  });
   overlay.querySelector("#customers-close").addEventListener("click", () => { overlay.remove(); render(); });
   overlay.querySelector("#customer-add-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();

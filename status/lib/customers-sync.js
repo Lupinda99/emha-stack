@@ -102,6 +102,16 @@ function sqliteAdapter(db, { table = "customers", refs = [], defaults = null } =
         db.prepare(`UPDATE ${quoteIdent(refTable)} SET ${quoteIdent(refColumn)} = ? WHERE ${quoteIdent(refColumn)} = ?`).run(toLocalId, fromLocalId);
       }
     },
+    // Endgültiges Löschen (Kundenstamm hat den Kunden nach 30 Tagen Papierkorb ausgeräumt):
+    // erst die referenzierenden Zeilen aus `refs`, dann der Kunde — eine Transaktion.
+    purge(localId) {
+      db.transaction(() => {
+        for (const [refTable, refColumn] of refs) {
+          db.prepare(`DELETE FROM ${quoteIdent(refTable)} WHERE ${quoteIdent(refColumn)} = ?`).run(localId);
+        }
+        db.prepare(`DELETE FROM ${t} WHERE id = ?`).run(localId);
+      })();
+    },
   };
 }
 
@@ -147,6 +157,22 @@ function pgAdapter(pool, { table = "customers", refs = [], activeType = "int", d
     async remapRefs(fromLocalId, toLocalId) {
       for (const [refTable, refColumn] of refs) {
         await pool.query(`UPDATE ${quoteIdent(refTable)} SET ${quoteIdent(refColumn)} = $1 WHERE ${quoteIdent(refColumn)} = $2`, [toLocalId, fromLocalId]);
+      }
+    },
+    async purge(localId) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        for (const [refTable, refColumn] of refs) {
+          await client.query(`DELETE FROM ${quoteIdent(refTable)} WHERE ${quoteIdent(refColumn)} = $1`, [localId]);
+        }
+        await client.query(`DELETE FROM ${t} WHERE id = $1`, [localId]);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
       }
     },
   };
@@ -257,9 +283,23 @@ function createCustomerSync({
 
     // Erster Durchgang: anlegen und aktualisieren. Zusammenführungen erst danach, weil das Ziel
     // in derselben Antwort stecken kann und dann noch nicht lokal existierte.
+    let purges = 0;
     for (const c of customers) {
       if (!c || !c.id) continue;
       const local = await adapter.findByCentralId(c.id);
+      // Endgültig gelöscht (30 Tage Papierkorb im Kundenstamm abgelaufen): lokal samt
+      // referenzierender Zeilen entfernen — das ist die "systemweite" Löschung.
+      if (c.purgedAt) {
+        if (local) {
+          try {
+            await adapter.purge(local.id);
+            purges += 1;
+          } catch (err) {
+            log.error(`[customers-sync ${app}] endgültiges Löschen von ${c.id} fehlgeschlagen:`, err && err.message);
+          }
+        }
+        continue;
+      }
       const active = c.deletedAt || c.mergedInto ? 0 : 1;
       if (!local) {
         // Für einen Kunden, den diese App nie hatte und der schon weg ist, legen wir nichts an.
@@ -299,7 +339,7 @@ function createCustomerSync({
 
     state.version = Number(data.version) || state.version;
     state.lastPullAt = Date.now();
-    return { customers: customers.length, merges, version: state.version };
+    return { customers: customers.length, merges, purges, version: state.version };
   }
 
   // Übernahme: lokale Zeilen ohne central_id dem Kundenstamm zuordnen (oder dort anlegen).

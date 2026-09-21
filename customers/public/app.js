@@ -3,7 +3,7 @@
 // Import/Export, Einstellungen, Papierkorb.
 const view = document.getElementById("view");
 let me = { username: "", name: "", email: "", isAdmin: false, brandName: "" };
-let meta = { statuses: ["aktiv", "inaktiv", "interessent"], statusLabels: {}, tagColors: ["grau"], industries: [], apps: [], numberPrefix: "K-" };
+let meta = { statuses: ["aktiv", "inaktiv", "interessent"], statusLabels: {}, tagColors: ["grau"], industries: [], apps: [], numberPrefix: "K-", trashDays: 30 };
 let tagsCache = [];
 
 // textContent/innerHTML escaped nur & < > — Anführungszeichen bleiben stehen. Die Formularfelder
@@ -18,6 +18,11 @@ function fmtDate(ts) {
 }
 function fmtDay(ts) {
   return ts ? new Date(ts).toLocaleDateString("de-DE", { dateStyle: "medium" }) : "—";
+}
+// Fälligkeitsdatum des endgültigen Löschens: deletedAt + Papierkorb-Frist. Der Kunde selbst kennt
+// diesen Termin nicht (er steht nirgends gespeichert) — er ergibt sich aus der Einstellung.
+function purgeDueDate(deletedAt) {
+  return deletedAt ? deletedAt + meta.trashDays * 24 * 60 * 60 * 1000 : null;
 }
 
 async function api(path, opts) {
@@ -264,17 +269,22 @@ async function renderCustomerDetail(id) {
     <div class="view-header no-print">
       <p class="crumb"><a href="#/kunden">${BACK_ICON} Kunden</a> / ${escapeHtml(c.name)}</p>
     </div>
-    ${c.deletedAt ? `<div class="callout callout-warn"><strong>Im Papierkorb.</strong> Dieser Kunde ist für die Apps inaktiv. Im Reiter „Papierkorb“ lässt er sich wiederherstellen.</div>` : ""}
+    ${c.purgedAt
+      ? `<div class="callout is-purged"><strong>Endgültig gelöscht</strong> am ${fmtDay(c.purgedAt)}. Notizen, Anschrift, E-Mail und Telefon wurden entfernt; Name und Nummer bleiben als Verweis fürs Änderungsprotokoll stehen. Das lässt sich nicht rückgängig machen.</div>`
+      : c.deletedAt
+      ? `<div class="callout callout-warn"><strong>Im Papierkorb.</strong> Dieser Kunde ist für die Apps inaktiv und wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}. Im Reiter „Papierkorb“ lässt er sich wiederherstellen.</div>`
+      : ""}
     ${c.mergedInto ? `<div class="callout"><strong>Zusammengeführt.</strong> Dieser Kunde wurde in einen anderen überführt.</div>` : ""}
-    <div class="detail-head">
+    <div class="detail-head${c.purgedAt ? " is-purged" : ""}">
       <span class="mono customer-number">${escapeHtml(c.number || "—")}</span>
       <h2>${escapeHtml(c.name)}</h2>
       ${statusBadge(c.status)}
       <span class="spacer"></span>
       <div class="cluster no-print">
-        <button type="button" class="btn btn-ghost btn-sm" id="edit-btn">Bearbeiten</button>
+        ${!c.purgedAt ? `<button type="button" class="btn btn-ghost btn-sm" id="edit-btn">Bearbeiten</button>` : ""}
         ${me.isAdmin && !c.deletedAt ? `<button type="button" class="btn btn-ghost btn-sm" id="merge-btn">${MERGE_ICON} Zusammenführen</button>` : ""}
         ${me.isAdmin && !c.deletedAt ? `<button type="button" class="btn btn-danger btn-sm" id="delete-btn">Deaktivieren</button>` : ""}
+        ${me.isAdmin && c.deletedAt && !c.purgedAt ? `<button type="button" class="btn btn-danger btn-sm" id="purge-btn">Jetzt endgültig löschen</button>` : ""}
       </div>
     </div>
     <div class="detail-layout">
@@ -293,7 +303,7 @@ async function renderCustomerDetail(id) {
         </section>
 
         <section class="card">
-          <div class="card-head"><h3>Ansprechpartner</h3><button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button></div>
+          <div class="card-head"><h3>Ansprechpartner</h3>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
             ? `<p class="muted">Noch keine Ansprechpartner. Der Hauptkontakt erscheint in der Kundenliste und in den Apps.</p>`
             : `<ul class="list contact-list">${data.contacts.map((k) => `<li class="list-row">
@@ -309,8 +319,10 @@ async function renderCustomerDetail(id) {
         </section>
 
         <section class="card">
-          <div class="card-head"><h3>In den Werkzeugen</h3><span class="muted" id="cockpit-note">wird geladen …</span></div>
-          <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
+          <div class="card-head"><h3>In den Werkzeugen</h3><span class="muted" id="cockpit-note">${c.deletedAt ? "" : "wird geladen …"}</span></div>
+          <div id="cockpit-body">${c.deletedAt
+            ? `<p class="muted">Im Papierkorb — Cockpit ausgesetzt.</p>`
+            : `<div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
         </section>
       </div>
       <aside class="stack">
@@ -323,15 +335,24 @@ async function renderCustomerDetail(id) {
     </div>
   `;
 
-  document.getElementById("edit-btn").addEventListener("click", () => openCustomerDialog(c));
-  document.getElementById("tags-btn").addEventListener("click", () => openTagsDialog(c));
-  document.getElementById("new-contact-btn").addEventListener("click", () => openContactDialog(c.id, null));
+  document.getElementById("edit-btn")?.addEventListener("click", () => openCustomerDialog(c));
+  document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
+  document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   document.getElementById("merge-btn")?.addEventListener("click", () => openMergeDialog(c));
   document.getElementById("delete-btn")?.addEventListener("click", async () => {
     if (!(await confirmDialog(`„${c.name}“ deaktivieren? Der Kunde wandert in den Papierkorb, die Apps setzen ihre Zeile auf inaktiv. Es gehen keine Daten verloren.`, "Deaktivieren"))) return;
     try {
       await api(`/api/customers/${encodeURIComponent(c.id)}`, { method: "DELETE" });
       navigate("#/kunden");
+    } catch (err) {
+      view.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
+  });
+  document.getElementById("purge-btn")?.addEventListener("click", async () => {
+    if (!(await confirmDialog(`„${c.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+    try {
+      await api(`/api/customers/${encodeURIComponent(c.id)}/purge`, { method: "POST" });
+      render();
     } catch (err) {
       view.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
     }
@@ -343,7 +364,7 @@ async function renderCustomerDetail(id) {
     render();
   }));
 
-  loadCockpit(c.id);
+  if (!c.deletedAt) loadCockpit(c.id);
 }
 
 async function loadCockpit(id) {
@@ -631,10 +652,11 @@ async function renderSettings() {
   view.innerHTML = `
     <div class="grid-two">
       <section class="card">
-        <div class="card-head"><h2>Nummernkreis</h2></div>
+        <div class="card-head"><h2>Nummernkreis und Papierkorb</h2></div>
         <p class="muted">Jeder neue Kunde bekommt eine fortlaufende Nummer. Das Präfix steht davor; vergebene Nummern bleiben unverändert und werden nie erneut vergeben.</p>
         <form id="settings-form" class="stack">
           ${field(`<label for="st-prefix">Präfix</label>`, `<input id="st-prefix" maxlength="8" value="${escapeHtml(settings.numberPrefix)}" placeholder="K-">`, `<span class="hint">Nächste Nummer: <span class="mono" id="st-preview">${escapeHtml(settings.nextNumberExample)}</span></span>`)}
+          ${field(`<label for="st-trash">Papierkorb-Frist (Tage)</label>`, `<input id="st-trash" type="number" min="${settings.trashDaysMin}" max="${settings.trashDaysMax}" step="1" value="${escapeHtml(String(settings.trashDays))}">`, `<span class="hint">Gelöschte Kunden werden nach so vielen Tagen endgültig gelöscht — systemweit, in allen Werkzeugen (${settings.trashDaysMin}–${settings.trashDaysMax}).</span>`)}
           <p class="field-error form-error" hidden></p>
           <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
         </form>
@@ -650,8 +672,12 @@ async function renderSettings() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
-      const r = await api("/api/settings", { method: "PUT", body: { numberPrefix: document.getElementById("st-prefix").value } });
+      const r = await api("/api/settings", {
+        method: "PUT",
+        body: { numberPrefix: document.getElementById("st-prefix").value, trashDays: Number(document.getElementById("st-trash").value) },
+      });
       meta.numberPrefix = r.numberPrefix;
+      meta.trashDays = r.trashDays;
       showFormError(form, "");
       renderSettings();
     } catch (err) {
@@ -726,21 +752,37 @@ async function renderTrash() {
     <div class="toolbar" style="margin-bottom:var(--space-3);">
       <h2 style="margin:0;">Papierkorb <span class="muted">(${data.customers.length})</span></h2>
     </div>
-    <p class="muted">Diese Kunden sind für alle Werkzeuge inaktiv. Wiederherstellen macht sie überall wieder sichtbar.</p>
+    <p class="muted">Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Nummer</th><th>Name</th><th>Ort</th><th>Deaktiviert am</th><th></th></tr></thead>
-      <tbody>${data.customers.map((c) => `<tr>
+      <thead><tr><th>Nummer</th><th>Name</th><th>Ort</th><th>Deaktiviert am</th><th>Papierkorb-Frist</th><th></th></tr></thead>
+      <tbody>${data.customers.map((c) => `<tr class="${c.purgedAt ? "is-purged" : ""}">
         <td class="mono">${escapeHtml(c.number || "—")}</td>
         <td><a href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
         <td>${escapeHtml(c.city || "—")}</td>
         <td>${fmtDay(c.deletedAt)}</td>
-        <td>${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button>` : '<span class="muted">nur Administratoren</span>'}</td>
+        <td>${c.purgedAt
+          ? `<span class="badge">✕ endgültig gelöscht am ${fmtDay(c.purgedAt)}</span>`
+          : `<span class="muted">wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}</span>`}</td>
+        <td>${c.purgedAt
+          ? '<span class="muted">—</span>'
+          : me.isAdmin
+          ? `<div class="cluster"><button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button><button type="button" class="btn btn-ghost btn-sm purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Jetzt endgültig löschen</button></div>`
+          : '<span class="muted">nur Administratoren</span>'}</td>
       </tr>`).join("")}</tbody>
     </table></div>
   `;
   view.querySelectorAll(".restore-btn").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/customers/${encodeURIComponent(b.dataset.id)}/restore`, { method: "POST" });
     render();
+  }));
+  view.querySelectorAll(".purge-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmDialog(`„${b.dataset.name}“ jetzt endgültig löschen? In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.`, "Endgültig löschen"))) return;
+    try {
+      await api(`/api/customers/${encodeURIComponent(b.dataset.id)}/purge`, { method: "POST" });
+      render();
+    } catch (err) {
+      view.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
   }));
 }
 

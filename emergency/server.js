@@ -110,6 +110,7 @@ function createApp() {
     }
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!isActiveCustomer(row)) return res.status(404).json({ error: "Kunde im Papierkorb" });
     const data = loadAll(row.id);
     const comp = computeCompleteness(data);
     const url = `https://emergency.${DOMAIN}/#/kunden/${row.id}`;
@@ -195,11 +196,20 @@ function createApp() {
   function write(fn) {
     return db.transaction(fn)();
   }
-  // Jede Route mit :id läuft hierdurch — 404 bei unbekanntem Kunden, sonst hängt der Kunde am Request.
+  // Zentraler Helfer statt verstreuter `active`-Bedingungen (Papierkorb-Auftrag 2026-09-21): ein
+  // Kunde mit active = 0 (im Kundenstamm gelöscht) gilt für Direktzugriffe als nicht vorhanden —
+  // seine Notfalldaten "verschwinden" aus Listen, Kennzahlen und Direktaufrufen. Wiederhergestellt
+  // wird er ausschließlich im Kundenstamm; der nächste Pull setzt active hier automatisch zurück.
+  function isActiveCustomer(row) {
+    return !!(row && row.active);
+  }
+  // Jede Route mit :id läuft hierdurch — 404 bei unbekanntem Kunden, 404 "im Papierkorb" bei
+  // deaktiviertem Kunden (unterschiedliche Meldung, damit die Oberfläche den Fall erkennen kann).
   function loadCustomer(req, res, next) {
     const id = Number(req.params.id);
     const row = Number.isInteger(id) ? q.customer.get(id) : null;
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!isActiveCustomer(row)) return res.status(404).json({ error: "Kunde im Papierkorb" });
     req.customer = row;
     next();
   }
@@ -233,6 +243,9 @@ function createApp() {
     const now = Date.now();
     res.json({
       customers: rows.map((c) => {
+        // Papierkorb: nur das Nötigste zum Wiedererkennen + Link zum Kundenstamm. Keine
+        // Kennzahlen/Notfalldaten aus einem Datensatz, der "verschwunden" sein soll.
+        if (!isActiveCustomer(c)) return { id: c.id, name: c.name, centralId: c.central_id, number: c.number, active: false };
         const data = loadAll(c.id);
         const completeness = computeCompleteness(data, now);
         return {

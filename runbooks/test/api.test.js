@@ -304,3 +304,84 @@ test("Durchlauf löschen nur für Administratoren", async () => {
   assert.equal(ok.status, 200);
   assert.equal((await call("GET", `/api/runs/${runId}`)).status, 404);
 });
+
+// --- Kunde im Papierkorb (active = 0): seine Durchläufe gelten überall als nicht vorhanden -------
+// Eigener Kunde und eigene Vorlage, damit die Kennzahl-Deltas (Dashboard, Vorlagen-Durchlaufzahl)
+// nicht von anderen Tests in dieser Datei verfälscht werden. Der Soft-Delete selbst läuft hier
+// direkt über die DB (wie es der Kundenstamm-Abgleich täte) — das eigentliche Zusammenspiel mit dem
+// Kundenstamm inkl. endgültigem Löschen über den Pull prüft test/customers-sync.test.js.
+let trashCustomerId, trashTemplateId, trashRunId, trashStepId;
+
+test("Kunde im Papierkorb: Durchlauf verschwindet aus Liste, Dashboard-Kennzahlen und Vorlagen-Kennzahl", async () => {
+  trashCustomerId = db.prepare("INSERT INTO customers (name, created_at) VALUES (?, ?)").run("Papierkorb-Test GmbH", Date.now()).lastInsertRowid;
+  const tpl = await call("POST", "/api/templates", { name: "Papierkorb-Vorlage", steps: [{ title: "Schritt 1" }] });
+  trashTemplateId = tpl.data.id;
+  const run = await call("POST", "/api/runs", { templateId: trashTemplateId, customerId: trashCustomerId, subject: "Vor dem Löschen" });
+  assert.equal(run.status, 201);
+  trashRunId = run.data.id;
+  trashStepId = run.data.steps[0].id;
+
+  const before = await call("GET", "/api/runs");
+  assert.ok(before.data.runs.some((r) => r.id === trashRunId), "Durchlauf ist zunächst sichtbar");
+  const dashBefore = (await call("GET", "/api/dashboard")).data;
+  const tplListBefore = (await call("GET", "/api/templates")).data.templates.find((t) => t.id === trashTemplateId);
+  assert.equal(tplListBefore.runCount, 1);
+
+  db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(trashCustomerId);
+
+  const after = await call("GET", "/api/runs");
+  assert.ok(!after.data.runs.some((r) => r.id === trashRunId), "Durchlauf verschwindet aus der Liste");
+  const dashAfter = (await call("GET", "/api/dashboard")).data;
+  assert.equal(dashAfter.counts.offen, dashBefore.counts.offen - 1, "Dashboard-Kennzahl sinkt um den ausgeblendeten Durchlauf");
+  const tplListAfter = (await call("GET", "/api/templates")).data.templates.find((t) => t.id === trashTemplateId);
+  assert.equal(tplListAfter.runCount, 0, "Vorlagen-Kennzahl zählt den Durchlauf nicht mehr");
+});
+
+test("Kunde im Papierkorb: neuer Durchlauf für ihn lässt sich nicht mehr anlegen", async () => {
+  const r = await call("POST", "/api/runs", { templateId: trashTemplateId, customerId: trashCustomerId, subject: "Sollte scheitern" });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /Kunde nicht gefunden/);
+});
+
+test("Kunde im Papierkorb: Filter ?customerId= liefert keine Treffer, solange der Kunde im Papierkorb ist", async () => {
+  const filtered = await call("GET", `/api/runs?customerId=${trashCustomerId}`);
+  assert.equal(filtered.data.runs.length, 0);
+});
+
+test("Kunde im Papierkorb: Direktaufruf eines Durchlaufs per ID → 404 'Kunde im Papierkorb'", async () => {
+  const get = await call("GET", `/api/runs/${trashRunId}`);
+  assert.equal(get.status, 404);
+  assert.equal(get.data.error, "Kunde im Papierkorb");
+
+  const patch = await call("PATCH", `/api/runs/${trashRunId}`, { notes: "sollte nicht ankommen" });
+  assert.equal(patch.status, 404);
+  assert.equal(patch.data.error, "Kunde im Papierkorb");
+
+  const step = await call("PATCH", `/api/runs/${trashRunId}/steps/${trashStepId}`, { done: true });
+  assert.equal(step.status, 404);
+  assert.equal(step.data.error, "Kunde im Papierkorb");
+
+  const report = await call("GET", `/api/runs/${trashRunId}/report`);
+  assert.equal(report.status, 404);
+  assert.equal(report.data.error, "Kunde im Papierkorb");
+
+  // Admin-Löschen läuft ebenfalls über den Sichtbarkeits-Helfer — der Durchlauf bleibt erhalten.
+  const del = await call("DELETE", `/api/runs/${trashRunId}`);
+  assert.equal(del.status, 404);
+  assert.equal(del.data.error, "Kunde im Papierkorb");
+  assert.ok(db.prepare("SELECT 1 AS x FROM runs WHERE id = ?").get(trashRunId), "Durchlauf wurde nicht gelöscht");
+});
+
+test("Restore (active = 1) macht Durchlauf in Liste, Dashboard und Vorlagen-Kennzahl wieder sichtbar", async () => {
+  db.prepare("UPDATE customers SET active = 1 WHERE id = ?").run(trashCustomerId);
+
+  const get = await call("GET", `/api/runs/${trashRunId}`);
+  assert.equal(get.status, 200);
+  assert.equal(get.data.id, trashRunId);
+
+  const list = await call("GET", "/api/runs");
+  assert.ok(list.data.runs.some((r) => r.id === trashRunId));
+
+  const tplList = (await call("GET", "/api/templates")).data.templates.find((t) => t.id === trashTemplateId);
+  assert.equal(tplList.runCount, 1);
+});

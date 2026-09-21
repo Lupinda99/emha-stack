@@ -126,3 +126,31 @@ test("mindestens eine Lizenz läuft demnächst ab, damit die Ablaufwarnung sicht
   const bald = alle.filter((l) => new Date(`${l.ablaufdatum}T00:00:00Z`).getTime() <= in90Tagen);
   assert.ok(bald.length >= 1, "keine Lizenz läuft innerhalb von 90 Tagen ab");
 });
+
+test("jeder Demo-Kunde bringt Kundendokumente mit, die auf eigene Geräte und Standorte zeigen", () => {
+  for (const c of seed.DEMO_CUSTOMERS) {
+    const docs = c.documents || [];
+    assert.ok(docs.length >= 2, `${c.name}: zu wenige Dokumente`);
+    const geraete = new Set(c.devices.map((d) => d.name));
+    const orte = new Set(c.locations.map((l) => l.name));
+    for (const d of docs) {
+      assert.ok(d.titel && d.titel.length > 3, `${c.name}: Dokument ohne Titel`);
+      assert.ok(d.text.length > 300, `${c.name}/${d.titel}: Text zu dünn für eine Vorführung`);
+      assert.match(d.text, /^# /, `${c.name}/${d.titel}: kein H1 am Anfang`);
+      assert.ok(d.ordner, `${c.name}/${d.titel}: kein Ordner`);
+      for (const link of d.links || []) {
+        const bekannt = link.art === "general_device" ? geraete.has(link.name) : orte.has(link.name);
+        assert.ok(bekannt, `${c.name}/${d.titel}: Verknüpfung auf unbekanntes Ziel ${link.art} ${link.name}`);
+      }
+    }
+    assert.ok(docs.some((d) => d.pinned), `${c.name}: kein angepinntes Dokument`);
+  }
+});
+
+test("in keinem Demo-Dokument steht ein Passwort — dafür gibt es die Zugangsdaten", () => {
+  for (const c of seed.DEMO_CUSTOMERS) {
+    for (const d of c.documents || []) {
+      assert.ok(!/Demo-2026!/.test(d.text), `${c.name}/${d.titel}: Demo-Passwort im Dokumenttext`);
+    }
+  }
+});

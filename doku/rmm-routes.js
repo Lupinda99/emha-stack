@@ -4,6 +4,7 @@
 const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
+const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -28,7 +29,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.get("/api/customers/:id/alerts", async (req, res) => {
     const { offset, limit } = page(req);
     const { rows } = await pool.query(
-      `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))}
+      `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id")}
         ORDER BY al.status = 'resolved', al.opened_at DESC LIMIT $2 OFFSET $3`,
       [req.params.id, limit, offset]
     );
@@ -39,7 +40,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { offset, limit } = page(req);
     const customerId = intId(req.query.customer_id);
     const { rows } = await pool.query(
-      `${ALERT_SELECT} WHERE ${liveOrAll(String(req.query.status || ""))} ${customerId ? "AND al.customer_id = $3" : ""}
+      `${ALERT_SELECT} WHERE ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id")} ${customerId ? "AND al.customer_id = $3" : ""}
         ORDER BY CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END, al.opened_at DESC
         LIMIT $1 OFFSET $2`,
       customerId ? [limit, offset, customerId] : [limit, offset]
@@ -75,7 +76,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { rows } = await pool.query(
       `SELECT ck.*, COALESCE(c.name, '') AS customer_name,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts
-         FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id ORDER BY ck.customer_id NULLS FIRST, ck.name`
+         FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id
+        WHERE ${aliveOrGlobal("ck.customer_id")}
+        ORDER BY ck.customer_id NULLS FIRST, ck.name`
     );
     res.json({ items: rows, types: checks.CHECK_TYPES, severities: checks.SEVERITIES });
   });
@@ -133,13 +136,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.get("/api/rmm/groups", async (req, res) => {
     const { rows } = await pool.query(
       `SELECT g.*, COALESCE(c.name, '') AS customer_name FROM rmm_device_groups g LEFT JOIN customers c ON c.id = g.customer_id
+        WHERE ${aliveOrGlobal("g.customer_id")}
         ORDER BY g.customer_id NULLS FIRST, g.name`
     );
     res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS });
   });
 
   app.get("/api/rmm/groups/:id/devices", async (req, res) => {
-    const group = (await pool.query(`SELECT * FROM rmm_device_groups WHERE id = $1`, [req.params.id])).rows[0];
+    const group = (await pool.query(
+      `SELECT g.* FROM rmm_device_groups g WHERE g.id = $1 AND ${aliveOrGlobal("g.customer_id")}`,
+      [req.params.id]
+    )).rows[0];
     if (!group) return res.status(404).json({ error: "Gruppe nicht gefunden." });
     const { offset, limit } = page(req, 500);
     const items = await monitor.groupMembers(pool, group, intId(req.query.customer_id));
@@ -208,13 +215,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
                 count(*) FILTER (WHERE service_mode)::int AS service_mode,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
-           FROM rmm_agents WHERE status <> 'revoked'`
+           FROM rmm_agents WHERE status <> 'revoked' AND ${alive("customer_id")}`
       ),
       pool.query(
-        `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') GROUP BY severity`
+        `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') AND ${alive("customer_id")} GROUP BY severity`
       ),
-      pool.query(`SELECT * FROM rmm_device_groups ORDER BY name`),
-      pool.query(`SELECT count(*)::int AS n FROM rmm_checks WHERE enabled`),
+      pool.query(`SELECT * FROM rmm_device_groups WHERE ${aliveOrGlobal("customer_id")} ORDER BY name`),
+      pool.query(`SELECT count(*)::int AS n FROM rmm_checks WHERE enabled AND ${aliveOrGlobal("customer_id")}`),
       pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`),
     ]);
     const perCustomer = await pool.query(
@@ -223,7 +230,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged')) AS open_alerts,
               (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked'
                  AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline
-         FROM customers c WHERE EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
+         FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );
     // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens
     // einmal pro Minute geladen.

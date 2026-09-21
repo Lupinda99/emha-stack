@@ -48,10 +48,31 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
   Editor mit Schritt-Tabelle, Versionshistorie, Duplizieren, Archivieren/Reaktivieren.
 - **Kunden**: Stammdaten kommen aus dem zentralen Kundenstamm (`customers`); runbooks hält davon
   nur einen Cache. Anlegen (nur Name — Adresse und Ansprechpartner gehören in den Kundenstamm),
-  umbenennen, löschen (Soft-Delete: der Kunde gilt im ganzen Stack als „inaktiv“, seine
-  Durchläufe bleiben zugeordnet und erhalten), Sprung zur gefilterten Durchlaufliste, Link „Im
-  Kundenstamm öffnen“. Inaktive Kunden sind in Auswahlfeldern ausgeblendet (eigener Filter „Auch
-  inaktive anzeigen“ blendet sie in der Liste wieder ein) und tragen das Wort „inaktiv“.
+  umbenennen, löschen (Soft-Delete: der Kunde landet im ganzen Stack im Papierkorb — 30 Tage,
+  dann entfernt der Kundenstamm ihn endgültig), Sprung zur gefilterten Durchlaufliste, Link „Im
+  Kundenstamm öffnen“ (Wiederherstellen passiert dort). Kunden im Papierkorb sind in
+  Auswahlfeldern ausgeblendet (eigener Filter „Auch inaktive anzeigen“ blendet sie im Kunden-Reiter
+  wieder ein) und tragen das Wort „im Papierkorb“.
+
+### Kunde im Papierkorb
+
+Ein Kunde mit `active = 0` (Soft-Delete im Kundenstamm) gilt für runbooks überall als nicht
+vorhanden — nur der Kunden-Reiter selbst zeigt ihn unter „Auch inaktive anzeigen“ weiter an, mit
+Link zum Kundenstamm (dort passiert das Wiederherstellen). Ein zentrales SQL-Fragment
+(`VISIBLE_CUSTOMER_SQL` in `server.js`, `(r.customer_id IS NULL OR c.active = 1)`) filtert
+Durchlaufliste, Dashboard-Kennzahlen und die Kennzahl „Durchläufe“ je Vorlage; ein neuer Durchlauf
+lässt sich einem Kunden im Papierkorb nicht mehr zuordnen. Direktaufruf eines Durchlaufs per ID
+(GET/PATCH/DELETE, Schritt-PATCH, Report), dessen Kunde im Papierkorb liegt, antwortet `404` mit
+„Kunde im Papierkorb“ statt der generischen „Nicht gefunden“ (`loadVisibleRun()` in `server.js`).
+Wird der Kunde im Kundenstamm wiederhergestellt (`active = 1`), sind Durchlauf und Kennzahlen beim
+nächsten Abgleich wieder da — nichts wurde entfernt.
+
+Nach 30 Tagen löscht der Kundenstamm den Kunden endgültig (`purgedAt` im Pull). Der Adapter
+(`lib/customers-sync.js`, `refs: [["runs", "customer_id"]]`) entfernt dann in einer Transaktion
+erst alle `runs`-Zeilen des Kunden, dann den Kunden selbst; `run_steps` hat keine eigene
+`customer_id` und hängt per `ON DELETE CASCADE` an `runs.id` — die Schritte verschwinden mit den
+Durchläufen, ohne in `refs` zu stehen. Da `runs` die einzige Tabelle mit `customer_id` ist
+(`grep -n customer_id lib/db.js`), ist `refs` vollständig.
 
 ### Regeln
 
@@ -132,18 +153,22 @@ abgebrochen). Idempotent: erkennt Vorhandenes am Namen bzw. Titel. `--dry-run` z
 
 ## Tests
 
-`cd runbooks && npm install && node --test "test/*.test.js"` — 48 Tests: Fortschritts-/Statuslogik
+`cd runbooks && npm install && node --test "test/*.test.js"` — 55 Tests: Fortschritts-/Statuslogik
 (`lib/progress.js`), Validierung (`lib/validate.js`, inkl. Fälligkeitsfenster 2000–2100),
 Migration (auch central_id/number/active/central_version sowie der Adapter-Insert mit `defaults`
 für das weiterhin NOT-NULL-ohne-DEFAULT gebliebene created_at),
 HTTP-API (403 ohne Geheimnis, Versionierung samt Normalisierung, Schrittlimits auch per PUT,
 Schrittkopie, Pflichtschritt-Regel, Statusübergänge und Schreibschutz, Filter, Dashboard, Report),
-Seed-Idempotenz auch bei Teilzustand, sowie das Zusammenspiel mit dem Kundenstamm
-(`test/customers-sync.test.js`, mit einem HTTP-Stub für `/api/internal/customers/*`): Adoption der
-Seed-Kunden, Anlegen mit central_id/number, 409-Dublette, Umbenennen, Soft-Delete, 503 bei nicht
-erreichbarem Dienst, Cockpit-Summary (404 ohne/mit falschem Secret, 404 bei unbekannter central_id,
-200 mit Zahlen). Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
-Node 20/22 ausführen (`node --test "test/*.test.js"`).
+Kunde im Papierkorb (verschwindet aus Liste/Dashboard-Kennzahlen/Vorlagen-Kennzahl, lässt sich
+nicht mehr als Ziel eines neuen Durchlaufs wählen, 404 „Kunde im Papierkorb“ bei Direktaufruf per
+ID über GET/PATCH/Schritt-PATCH/Report, Restore macht alles wieder sichtbar), Seed-Idempotenz auch
+bei Teilzustand, sowie das Zusammenspiel mit dem Kundenstamm (`test/customers-sync.test.js`, mit
+einem HTTP-Stub für `/api/internal/customers/*`): Adoption der Seed-Kunden, Anlegen mit
+central_id/number, 409-Dublette, Umbenennen, Soft-Delete, 503 bei nicht erreichbarem Dienst,
+Cockpit-Summary (404 ohne/mit falschem Secret, 404 bei unbekannter central_id, 200 mit Zahlen),
+endgültiges Löschen über den Pull (`purgedAt`): entfernt Kunde, seine `runs` und deren `run_steps`
+in einer Transaktion (Zähler vorher/nachher je Tabelle). Lokal unter Windows mit Node 24 fehlt ein
+Prebuild für `better-sqlite3`; dann mit Node 20/22 ausführen (`node --test "test/*.test.js"`).
 
 ## Grenzen / nicht enthalten
 

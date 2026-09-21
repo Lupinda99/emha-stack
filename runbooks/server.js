@@ -139,6 +139,12 @@ function createApp() {
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
+  // --- Sichtbarkeit: Datensätze eines Kunden mit active = 0 gelten als „im Papierkorb“ und damit ---
+  // in jeder Liste, Kennzahl und jedem Bericht als nicht vorhanden. Ein zentrales SQL-Fragment statt
+  // verstreuter Bedingungen; run_steps braucht keine eigene Prüfung (kein customer_id, hängt per
+  // ON DELETE CASCADE an runs). Direktaufruf per ID läuft über loadVisibleRun() weiter unten.
+  const VISIBLE_CUSTOMER_SQL = "(r.customer_id IS NULL OR c.active = 1)";
+
   // --- Statements ---------------------------------------------------------------------------------
   const q = {
     upsertUser: db.prepare(
@@ -160,22 +166,34 @@ function createApp() {
     setArchived: db.prepare("UPDATE templates SET archived = ?, updated_at = ? WHERE id = ?"),
     insertVersion: db.prepare("INSERT INTO template_versions (template_id, version, steps_json, created_at) VALUES (?, ?, ?, ?)"),
     versions: db.prepare("SELECT id, version, steps_json, created_at FROM template_versions WHERE template_id = ? ORDER BY version DESC"),
-    templateRunCounts: db.prepare("SELECT template_id, COUNT(*) AS n FROM runs GROUP BY template_id"),
+    // Kennzahl "Durchläufe" je Vorlage: zählt Durchläufe von Kunden im Papierkorb nicht mit.
+    templateRunCounts: db.prepare(
+      `SELECT r.template_id AS template_id, COUNT(*) AS n FROM runs r
+       LEFT JOIN customers c ON c.id = r.customer_id
+       WHERE ${VISIBLE_CUSTOMER_SQL}
+       GROUP BY r.template_id`
+    ),
 
+    // runById liefert zusätzlich customer_active mit (NULL ohne Kunden) — die Grundlage für den
+    // 404-Sonderfall "Kunde im Papierkorb" bei Direktaufruf (siehe loadVisibleRun unten).
     runById: db.prepare(
-      `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
+      `SELECT r.*, c.name AS customer_name, c.active AS customer_active, t.name AS template_name, u.name AS assignee_name
        FROM runs r
        LEFT JOIN customers c ON c.id = r.customer_id
        LEFT JOIN templates t ON t.id = r.template_id
        LEFT JOIN users_seen u ON u.username = r.assignee
        WHERE r.id = ?`
     ),
+    // Zentraler Sichtbarkeits-Filter (VISIBLE_CUSTOMER_SQL): Durchläufe eines Kunden mit active = 0
+    // gelten überall als nicht vorhanden — Liste, Dashboard-Kennzahlen und Report hängen alle an
+    // dieser einen Abfrage statt an verstreuten Bedingungen.
     runsAll: db.prepare(
       `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
        FROM runs r
        LEFT JOIN customers c ON c.id = r.customer_id
        LEFT JOIN templates t ON t.id = r.template_id
        LEFT JOIN users_seen u ON u.username = r.assignee
+       WHERE ${VISIBLE_CUSTOMER_SQL}
        ORDER BY CASE r.status WHEN 'in_arbeit' THEN 0 WHEN 'offen' THEN 1 WHEN 'erledigt' THEN 2 ELSE 3 END,
                 COALESCE(r.due_at, 9223372036854775807) ASC, r.created_at DESC`
     ),
@@ -502,7 +520,11 @@ function createApp() {
     const template = q.templateById.get(v.value.templateId);
     if (!template) return res.status(400).json({ error: "Vorlage nicht gefunden" });
     if (template.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht gestartet werden" });
-    if (v.value.customerId != null && !q.customerById.get(v.value.customerId)) return res.status(400).json({ error: "Kunde nicht gefunden" });
+    if (v.value.customerId != null) {
+      const c = q.customerById.get(v.value.customerId);
+      // Ein Kunde im Papierkorb gilt als nicht vorhanden — auch als Ziel eines neuen Durchlaufs.
+      if (!c || !c.active) return res.status(400).json({ error: "Kunde nicht gefunden" });
+    }
     const by = rememberUser(req).name;
     const id = createRun(v.value, template, by);
     res.status(201).json(runDetail(id));
@@ -517,10 +539,26 @@ function createApp() {
     return out;
   }
 
+  // Direktaufruf per ID: ein Durchlauf, dessen Kunde im Papierkorb ist, antwortet 404 mit einer
+  // eigenen Meldung statt der generischen "Nicht gefunden" — das unterscheidet eine bewusste Sperre
+  // von einem falschen Link. Jede Route, die einen Durchlauf per ID lädt, geht über diesen Helfer.
+  function loadVisibleRun(req, res) {
+    const row = q.runById.get(req.params.id);
+    if (!row) {
+      res.status(404).json({ error: "Nicht gefunden" });
+      return null;
+    }
+    if (row.customer_id != null && !row.customer_active) {
+      res.status(404).json({ error: "Kunde im Papierkorb" });
+      return null;
+    }
+    return row;
+  }
+
   app.get("/api/runs/:id", (req, res) => {
-    const out = runDetail(req.params.id);
-    if (!out) return res.status(404).json({ error: "Nicht gefunden" });
-    res.json(out);
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    res.json(runDetail(run.id));
   });
 
   // Schreibt den abgeleiteten Status samt started_at/completed_at zurück.
@@ -534,8 +572,8 @@ function createApp() {
   }
 
   app.patch("/api/runs/:id", (req, res) => {
-    const run = q.runById.get(req.params.id);
-    if (!run) return res.status(404).json({ error: "Nicht gefunden" });
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
     const v = validateRunPatch(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
@@ -571,15 +609,15 @@ function createApp() {
 
   app.delete("/api/runs/:id", (req, res) => {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
-    const run = q.runById.get(req.params.id);
-    if (!run) return res.status(404).json({ error: "Nicht gefunden" });
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
     q.deleteRun.run(run.id);
     res.json({ ok: true });
   });
 
   app.patch("/api/runs/:id/steps/:stepId", (req, res) => {
-    const run = q.runById.get(req.params.id);
-    if (!run) return res.status(404).json({ error: "Nicht gefunden" });
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
     const step = q.stepById.get(req.params.stepId, run.id);
     if (!step) return res.status(404).json({ error: "Schritt nicht gefunden" });
     if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
@@ -598,8 +636,9 @@ function createApp() {
 
   // Druckdaten für den Nachweis: alles, was auf dem Papier stehen muss, in einem Aufruf.
   app.get("/api/runs/:id/report", (req, res) => {
-    const out = runDetail(req.params.id);
-    if (!out) return res.status(404).json({ error: "Nicht gefunden" });
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    const out = runDetail(run.id);
     const me = rememberUser(req);
     res.json({
       run: out,

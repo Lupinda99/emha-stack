@@ -215,9 +215,10 @@ async function route() {
   } catch (err) {
     if (seq !== routeSeq) return;
     if (err.status === 404) {
+      const inTrash = err.message === "Kunde im Papierkorb";
       view.innerHTML = `<div class="empty-state">
-        <h2>Kunde nicht gefunden</h2>
-        <p>Der Eintrag existiert nicht mehr oder der Link ist veraltet.</p>
+        <h2>${inTrash ? "Kunde im Papierkorb" : "Kunde nicht gefunden"}</h2>
+        <p>${inTrash ? "Der Kunde wurde im Kundenstamm gelöscht — seine Notfalldaten sind bis zur Wiederherstellung dort nicht mehr erreichbar." : "Der Eintrag existiert nicht mehr oder der Link ist veraltet."}</p>
         <a class="btn btn-primary" href="#/">Zur Kundenliste</a>
       </div>`;
       return;
@@ -263,14 +264,28 @@ function customerNumberHtml(number) {
   return number ? `<span class="badge badge-info mono">${escapeHtml(number)}</span> ` : "";
 }
 
+// Ein Kunde im Papierkorb (active = false) ist über die Kundenliste nicht mehr in die App hinein
+// verlinkt — GET /api/customers/:id würde 404 "Kunde im Papierkorb" liefern. Die Karte zeigt nur
+// das Nötigste zum Wiedererkennen; Wiederherstellen geht ausschließlich im Kundenstamm.
+function trashedCustomerCardHtml(c) {
+  const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
+  return `<li>
+    <div class="customer-card is-trashed">
+      <h2>${customerNumberHtml(c.number)}${escapeHtml(c.name)}</h2>
+      <span class="status-warn">! im Papierkorb</span>
+      ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
+    </div>
+  </li>`;
+}
+
 function customerCardHtml(c) {
+  if (!c.active) return trashedCustomerCardHtml(c);
   const pct = c.completeness.percent;
   const word = c.completeness.complete ? "vollständig" : "lückenhaft";
   return `<li>
     <a class="customer-card" href="#/kunden/${c.id}">
       <h2>${customerNumberHtml(c.number)}${escapeHtml(c.name)}</h2>
       <span class="address">${escapeHtml(c.address || "Keine Adresse hinterlegt")}</span>
-      ${!c.active ? `<span class="status-warn">! inaktiv</span>` : ""}
       <span class="completeness-bar ${c.completeness.complete ? "is-complete" : ""}" aria-hidden="true"><span style="width:${pct}%"></span></span>
       <span><strong class="num">${pct} %</strong> <span class="${c.completeness.complete ? "status-ok" : "status-warn"}">${c.completeness.complete ? "✓" : "!"} ${word}</span></span>
       <span class="meta-row">
@@ -340,7 +355,7 @@ async function renderCustomer(id) {
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
         <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
-        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span>${!customer.active ? ` · <span class="status-warn">! inaktiv</span>` : ""}</p>
+        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></p>
       </div>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>

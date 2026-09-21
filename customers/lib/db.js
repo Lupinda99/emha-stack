@@ -109,6 +109,9 @@ CREATE TABLE IF NOT EXISTS meta (
 // oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
 const MIGRATIONS = [
   { version: 1, up: () => {} },
+  // Papierkorb mit Frist: wann ein Kunde endgültig gelöscht wurde (lib/trash.js). NULL = noch nicht
+  // gepurgt, auch wenn er schon länger im Papierkorb (deleted_at) liegt.
+  { version: 2, up: (db) => { db.exec("ALTER TABLE customers ADD COLUMN purged_at INTEGER"); } },
 ];
 
 function migrate(db) {
@@ -168,12 +171,13 @@ function logChange(db, customerId, { actor, app, summary, ts } = {}) {
 }
 
 // Kunde per normalisiertem Namen. Findet auch inaktive und gelöschte Kunden (die Adoption soll
-// einen im Papierkorb liegenden Kunden wiederfinden statt ihn ein zweites Mal anzulegen),
-// aber nie einen zusammengeführten — dessen Name gehört jetzt dem Ziel.
+// einen im Papierkorb liegenden Kunden wiederfinden statt ihn ein zweites Mal anzulegen), aber nie
+// einen zusammengeführten (dessen Name gehört jetzt dem Ziel) oder endgültig gelöschten (dessen
+// Name ist wieder frei — sein Tombstone bleibt nur fürs Protokoll stehen, siehe lib/trash.js).
 function findByNormalizedName(db, name) {
   const norm = normalizeName(name);
   if (!norm) return null;
-  const rows = db.prepare("SELECT * FROM customers WHERE name_norm = ? AND merged_into IS NULL ORDER BY deleted_at IS NOT NULL ASC, created_at ASC").all(norm);
+  const rows = db.prepare("SELECT * FROM customers WHERE name_norm = ? AND merged_into IS NULL AND purged_at IS NULL ORDER BY deleted_at IS NOT NULL ASC, created_at ASC").all(norm);
   return rows[0] || null;
 }
 

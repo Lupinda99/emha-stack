@@ -28,7 +28,7 @@ der Wahrheit ist `doku/permissions.js`.
 
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
-| Kundenliste | `#/kunden` | alle Kunden, globale Suche, Papierkorb gelöschter Kunden |
+| Kundenliste | `#/kunden` | alle Kunden, globale Suche, Papierkorb gelöschter Kunden, im Kundenstamm inaktive Kunden ein-/ausblendbar |
 | Kunden-Dashboard | `#/kunden/:id` | Kennzahlen, offene Alerts, ablaufende Lizenzen, letzte Änderungen |
 | **Dokumente** | `#/kunden/:id/dokumente` | Fließtext-Dokumente mit Ordnern, Schlagworten, Versionshistorie |
 | **Assets** | `#/kunden/:id/assets` | frei definierbare Datensatz-Arten (Drucker, Firewall, Domain, …) |
@@ -40,6 +40,43 @@ der Wahrheit ist `doku/permissions.js`.
 | Agenten | `#/kunden/:id/agenten` | Enrollment-Token, gemeldete Agenten, Eingangskorb, Wiederanmeldungen |
 | RMM | `#/rmm`, `#/rmm/checks`, `#/rmm/gruppen` | Checks, Alerts, dynamische Gruppen, Agent-Versionen, Feature Flags |
 | Änderungsverlauf | `#/verlauf`, `#/verlauf/:kunde` | wer hat was wann geändert, inklusive abgelehnter Anfragen |
+
+## Zentraler Kundenstamm (seit 21.09.2026)
+
+doku führt seine Kundenzeile ab jetzt nur noch als **Cache** des zentralen Kundenstamms
+(`customers.<domain>`, siehe [docs/module/customers.md](customers.md)): Anlegen, Umbenennen und
+Deaktivieren laufen über die dortige interne API, `doku/lib/customers-sync.js` (byte-identische
+Kopie von `customers/client/customers-sync.js`) hält Nummer, Status und die zentrale Kennung lokal
+nach. Ist `CUSTOMERS_INTERNAL_SECRET` nicht gesetzt, ist der Abgleich komplett aus und doku
+funktioniert wie vor der Anbindung — ohne den Dienst laufen alle bestehenden Tests unverändert.
+
+- **Kundenliste**: zeigt die Kundennummer; ein im Kundenstamm deaktivierter Kunde erscheint mit dem
+  Wort „inaktiv" (nie nur per Farbe) und ist über ein Kontrollkästchen ein-/ausblendbar.
+- **Kunde anlegen/bearbeiten**: nur noch der Name (plus eine rein lokale Notiz) — Anschrift und
+  Ansprechpartner gehören in den Kundenstamm, ein Hinweis samt Link im Dialog sagt das.
+- **Kundenakte öffnen**: Verknüpfung „Im Kundenstamm öffnen" auf dem Kunden-Dashboard führt zu
+  `customers.<domain>#/kunden/<zentrale Kennung>`.
+- **Papierkorb**: Löschen deaktiviert zusätzlich zentral (Soft-Delete im Kundenstamm); dokus eigener
+  Papierkorb bleibt bestehen und ist weiterhin die verlässliche Quelle für 30-Tage-Wiederherstellung.
+  Führt der Kundenstamm zwei Kunden zusammen, hängen dokus Fremdschlüssel weiterhin an der
+  ursprünglichen Zeile (kein automatisches Umbiegen bei echten Kundendaten) — die Quellzeile wird
+  inaktiv gesetzt, und ein zusammengeführter Kunde wird im Log von doku als Warnung vermerkt: von
+  Hand im Ziel-Kunden nachziehen.
+- **Cockpit des Kundenstamms**: `GET /api/internal/customers/:centralId/summary` (Geräte,
+  Standorte, offene Alarme, Dokumente, Abläufe in 90 Tagen) und `.../devices` (Bestand ohne
+  Zugangsdaten) — geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET`, nie gegen doku's
+  eigenes `INTERNAL_SECRET` (eigene, früh eingehängte Middleware in `doku/server.js`,
+  Logik in `doku/central-customers.js`).
+
+**Ein gelöschter Kunde ist auch im RMM-Bereich wirklich weg** (nachgezogen 21.09.2026, Befund: ein
+am 18.09.2026 gelöschter Kunde tauchte im RMM weiter auf): Agentenliste, Alerts, Checks, dynamische
+Gruppen, Sync-Vorschläge und das RMM-Dashboard (`#/rmm`) schließen einen Kunden mit gesetztem
+`deleted_at` aus — zentral über `doku/rmm-monitor.js`' `loadSnapshots()` (die eine Quelle für
+Geräteliste, Gruppen-Mitgliedschaft und Check-Auswertung) sowie über `doku/lib/alive-customer.js`
+in `doku/rmm-routes.js`. Ein Agent, dessen Kunde gelöscht ist, bekommt auf Heartbeat/Metrics/
+Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehmen; offene Alarme
+werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
+Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
 ## Kundendokumente (seit 21.09.2026)
 
@@ -185,10 +222,18 @@ Die alten **`document_links`** aus Migration 014 bleiben, wo sie sind — kein D
 
 ## Ablauf-Dashboard (`#/ablauf`, seit 21.09.2026)
 
-Eine Liste über alle Kunden aus **zwei** Quellen: den Ablauffeldern der Assets und den
-Ablaufdaten der Lizenzen (dieselbe Abfrage wie `/api/licenses/expiring`, als Funktion
-wiederverwendet statt abgeschrieben). Filter: Zeitraum (30/60/90/180/365 Tage), Kunde, Art.
+Eine Liste über alle Kunden aus **drei** Quellen: den Ablauffeldern der Assets, den Ablaufdaten der
+Lizenzen (dieselbe Abfrage wie `/api/licenses/expiring`, als Funktion wiederverwendet statt
+abgeschrieben) und seit dem 21.09.2026 den fälligen Erneuerungen von Zugangsdaten. Filter: Zeitraum
+(30/60/90/180/365 Tage), Kunde, Art (`asset`/`license`/`credential`).
 Das Kunden-Dashboard trägt dazu die Kachel „Abläufe in 90 Tagen".
+
+**Erneuerungs-Erinnerung für Zugangsdaten**: der Reiter „Zugangsdaten" trägt jetzt ein Feld
+„Erneuerung alle n Tage". Wird beim Speichern ein neues Passwort mitgeschickt, setzt `doku/server.js`
+automatisch `last_rotated_at = now()` — ein leer gelassenes Feld (etwa bei `doku-no-secrets`, wo das
+Passwort unsichtbar bleibt) ändert daran nichts. Fällig ist eine Erneuerung, wenn
+`last_rotated_at` (oder ersatzweise `created_at`, wenn noch nie rotiert wurde) plus das Intervall in
+den Filterzeitraum fällt; die Zeile erscheint im Ablauf-Dashboard mit der Art „Zugangsdaten".
 
 Die frühere Seite `#/lizenzen-ablauf` ist hier aufgegangen; der alte Hash leitet auf
 `#/ablauf?tage=60&art=license` weiter.
@@ -205,7 +250,7 @@ Die frühere Seite `#/lizenzen-ablauf` ist hier aufgegangen; der alte Hash leite
 | `PATCH /api/assets/:id` | ändern (nur mitgeschickte Felder) |
 | `DELETE /api/assets/:id` · `POST /api/assets/:id/restore` | Papierkorb |
 | `GET /api/customers/:id/assets/export.csv?type=` | CSV je Art und Kunde |
-| `GET /api/ablauf?days=&customerId=&art=` | Ablauftermine aus Assets und Lizenzen |
+| `GET /api/ablauf?days=&customerId=&art=` | Ablauftermine aus Assets, Lizenzen und fälligen Zugangsdaten-Erneuerungen (`art=asset\|license\|credential`) |
 | `GET /api/related?type=&id=` | Verknüpfungen beider Richtungen, inklusive `document_links` |
 | `POST /api/relations` · `DELETE /api/relations/:id` | Verknüpfung anlegen/entfernen |
 
@@ -231,6 +276,8 @@ hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
 | `DOMAIN`, `BRAND_NAME` | Whitelabel — nie im Code verdrahtet |
 | `PUBLIC_BASE_URL` | feste Basisadresse für erzeugte Artefakte (QR-Codes, Installationsskripte) |
 | `INTERNAL_SECRET` | Internal-Auth-Middleware |
+| `CUSTOMERS_URL` | Basisadresse des zentralen Kundenstamms, Vorgabe `http://customers:3000` |
+| `CUSTOMERS_INTERNAL_SECRET` | Geheimnis für den Kundenstamm-Abgleich; fehlt es, ist der Abgleich komplett aus |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |

@@ -21,7 +21,11 @@ async function loadSnapshots(pool, customerId) {
             m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at
        FROM rmm_agents a
        JOIN general_devices gd ON gd.id = a.general_device_id
-       JOIN customers c ON c.id = gd.customer_id
+       -- 2026-09-21: ein soft-gelöschter Kunde (customers.deleted_at) darf hier nicht mehr
+       -- auftauchen — loadSnapshots() ist die EINE Quelle für Geräteliste, Gruppen-Mitgliedschaft
+       -- (rmm-routes.js' /groups/:id/devices, /groups/preview) UND die Check-Auswertung
+       -- (runChecks() unten: ein Gerät, das hier fehlt, bekommt keine neuen Alerts mehr).
+       JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL
        LEFT JOIN LATERAL (
          SELECT * FROM rmm_device_metrics WHERE general_device_id = gd.id ORDER BY collected_at DESC LIMIT 1
        ) m ON true

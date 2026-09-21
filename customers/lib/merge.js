@@ -47,6 +47,11 @@ function loadPair(db, sourceId, targetId) {
   if (!target) return { error: "Ziel nicht gefunden" };
   if (source.merged_into) return { error: "Die Quelle wurde bereits zusammengeführt" };
   if (target.merged_into) return { error: "Das Ziel wurde bereits zusammengeführt" };
+  // Endgültig gelöscht ist endgültig: eine Quelle würde sonst nie mehr gepurgt (sie wäre ja
+  // "merged_into" und davon nimmt purgeExpired die Finger), ein Ziel bekäme frisch gelöschte
+  // Felder zurück, die der Purge extra geleert hat.
+  if (source.purged_at) return { error: "Die Quelle wurde bereits endgültig gelöscht" };
+  if (target.purged_at) return { error: "Das Ziel wurde bereits endgültig gelöscht" };
   if (target.deleted_at) return { error: "Das Ziel liegt im Papierkorb" };
   return { source, target };
 }

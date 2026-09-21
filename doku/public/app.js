@@ -437,7 +437,15 @@ function route() {
   if (parts.length === 0) return dispatchRoute(renderCustomerList());
   if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
   if (parts[0] === "verlauf") return dispatchRoute(renderAuditLog(parts[1], query.get("request") || ""));
-  if (parts[0] === "lizenzen-ablauf") return dispatchRoute(renderExpiringLicenses());
+  // Abläufe (2026-09-21): eine Ansicht für beides — die Ablauffelder der Assets und die
+  // Ablaufdaten der Lizenzen. #/lizenzen-ablauf war bis dahin die Lizenz-only-Seite; ein altes
+  // Lesezeichen landet deshalb hier, vorgefiltert auf Lizenzen, statt auf einem 404.
+  if (parts[0] === "ablauf") return dispatchRoute(renderAblaufView(query));
+  if (parts[0] === "lizenzen-ablauf") {
+    window.location.hash = "/ablauf?tage=60&art=license";
+    return;
+  }
+  if (parts[0] === "verwaltung" && parts[1] === "asset-typen") return dispatchRoute(renderAssetTypesView());
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
@@ -473,6 +481,21 @@ function route() {
     return dispatchRoute(renderDevicesView(parts[1], null));
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete")
     return dispatchRoute(renderDevicesView(parts[1], parts[3]));
+  // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
+  // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
+  // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt
+  // dieselbe Liste (renderDocumentsSection).
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "dokumente")
+    return dispatchRoute(renderDocumentsView(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "dokumente")
+    return dispatchRoute(renderDocumentPage(parts[1], parts[3], { edit: query.get("bearbeiten") === "1" }));
+  // Flexible Assets (2026-09-21). Eigener Pfad aus demselben Grund wie bei Geräten und Dokumenten:
+  // ein Asset muss verlinkbar sein — die globale Suche und jede Verknüpfung zeigen hierher. Der
+  // Reiter „Assets" in der IT-Dokumentation zeigt dieselbe Liste (renderAssetsSection).
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "assets")
+    return dispatchRoute(renderAssetsView(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
+    return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
     return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location")));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") return dispatchRoute(renderCustomerDetail(parts[1]));
@@ -619,10 +642,15 @@ document.addEventListener("keydown", (ev) => {
 }
 
 // --- Kundenliste ---
+// showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
+// die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
+let kundenShowInactive = false;
 async function renderCustomerList() {
   setHeaderPath();
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
-  const { customers } = await api("/api/customers");
+  const { customers: allCustomers } = await api("/api/customers");
+  const inactiveCount = allCustomers.filter((c) => c.active === false).length;
+  const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
   view.innerHTML = `
     <div class="view-header">
       <h1>Kunden</h1>
@@ -630,7 +658,8 @@ async function renderCustomerList() {
         ${toolsMenuHtml([
           { label: "Geräte-Vorlagen", href: "#/vorlagen" },
           { label: "Änderungsverlauf", href: "#/verlauf" },
-          { label: "Ablaufende Lizenzen", href: "#/lizenzen-ablauf" },
+          { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
+          ...(meState.isAdmin ? [{ label: "Asset-Typen", href: "#/verwaltung/asset-typen" }] : []),
         ])}
         <a class="btn btn-ghost" href="#/rmm">RMM</a>
         ${meState.canWrite ? `<button class="btn btn-primary" id="new-customer-btn">+ Neuer Kunde</button>` : ""}
@@ -641,6 +670,14 @@ async function renderCustomerList() {
       <input id="kunden-search" class="kunden-search-input" type="text" placeholder="Kunden, Geräte, IPs, Benutzer, Zugangsdaten durchsuchen...">
     </div>
     <div id="kunden-search-results" class="hidden"></div>
+    ${
+      inactiveCount > 0
+        ? `<label class="muted" style="display:flex; align-items:center; gap:6px; margin:0 0 var(--space-3);">
+             <input type="checkbox" id="kunden-show-inactive" ${kundenShowInactive ? "checked" : ""}>
+             ${inactiveCount} im Kundenstamm inaktive ${inactiveCount === 1 ? "Kunde" : "Kunden"} anzeigen
+           </label>`
+        : ""
+    }
     <div class="list" id="customer-list">
       ${
         customers.length === 0
@@ -655,7 +692,7 @@ async function renderCustomerList() {
                 (c) => `
         <div class="list-row">
           <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
-            <div class="name">${escapeHtml(c.name)}</div>
+            <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail">inaktiv</span>` : ""}</div>
             <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}</div>
           </a>
           <div class="actions">
@@ -670,6 +707,10 @@ async function renderCustomerList() {
     </div>
   `;
   document.getElementById("new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
+  document.getElementById("kunden-show-inactive")?.addEventListener("change", (ev) => {
+    kundenShowInactive = ev.target.checked;
+    renderCustomerList();
+  });
 
   // Papierkorb (A5, Kap. 34): gelöschte Kunden 30 Tage lang zurückholen — nur Admins sehen ihn.
   if (meState.isAdmin) {
@@ -753,7 +794,14 @@ function openCustomerDialog(customer, onSaved) {
     <form id="customer-form">
       <label for="c-name">Name</label>
       <input id="c-name" name="name" type="text" required autofocus value="${escapeHtml(customer ? customer.name : "")}">
-      <label for="c-notes">Notizen <span class="muted">(optional)</span></label>
+      <p class="muted" style="margin:0.2rem 0 0.6rem; font-size:var(--fs-xs);">
+        Anschrift und Ansprechpartner werden im Kundenstamm gepflegt${
+          customer && customer.central_id
+            ? ` — <a href="${escapeHtml(window.stack && window.stack.url ? window.stack.url("customers") : "")}#/kunden/${encodeURIComponent(customer.central_id)}" target="_blank" rel="noopener">dort öffnen</a>`
+            : ""
+        }.
+      </p>
+      <label for="c-notes">Notizen (nur in doku) <span class="muted">(optional)</span></label>
       <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer ? customer.notes : "")}</textarea>
       <div id="c-error" class="field-error"></div>
       <div class="actions">
@@ -945,7 +993,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
   // Die Agent-Info kommt parallel mit und darf scheitern, ohne die Seite mitzunehmen: sie beschreibt
   // nur, welche Installationsdateien bereitliegen.
-  const [{ customer, locations, counts, deviceTypes, expiringLicenses, recent, topTags }, agentInfo, tokenRes] =
+  const [{ customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags }, agentInfo, tokenRes] =
     await Promise.all([
       api(`/api/customers/${customerId}/dashboard`),
       api(`/api/agent/info`).catch(() => null),
@@ -965,15 +1013,25 @@ async function renderCustomerDashboard(customerId, opts = {}) {
     <div class="view-header">
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>${escapeHtml(customer.name)}</h1>
+        <h1>${escapeHtml(customer.name)}${customer.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail">inaktiv</span>` : ""}</h1>
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/dokumente">Dokumente</a>
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/assets">Assets</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
+        ${
+          // Eigener <a target="_blank">, nicht Teil von toolsMenuHtml (das kennt kein target) —
+          // gleiches Muster wie tickets/lookup/status/emergency/runbooks' "Im Kundenstamm öffnen".
+          customer.central_id
+            ? `<a class="btn btn-ghost" href="${escapeHtml((window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`
+            : ""
+        }
         ${toolsMenuHtml([
           { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
+          { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
           { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
           { label: "Daten importieren", id: "dash-import-btn" },
           { label: "Alles exportieren", id: "dash-export-all-btn" },
@@ -1028,6 +1086,19 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         href: `#/kunden/${customerId}/schraenke`,
         sub: `${counts.rack_devices} eingebaute Geräte`,
       })}
+      ${(() => {
+        // Abläufe (2026-09-21): Assets UND Lizenzen zusammen. Die Zahl ist die ganze Aussage der
+        // Kachel; der Zusatz sagt in Worten, ob etwas schon überfällig ist — nie nur über die Farbe.
+        const e = expiring || { days: 90, total: 0, assets: [] };
+        const overdue = (e.assets || []).filter((a) => a.daysLeft < 0).length;
+        return kpiTileHtml({
+          label: `Abläufe in ${e.days} Tagen`,
+          value: e.total,
+          href: `#/ablauf?tage=${e.days}&kunde=${customerId}`,
+          sub: overdue > 0 ? `${overdue} davon abgelaufen` : e.total > 0 ? "nichts überfällig" : "nichts in Sicht",
+          subClass: overdue > 0 ? "status-fail" : e.total > 0 ? "status-warn" : "",
+        });
+      })()}
     </div>
 
     <div class="dash-grid">
@@ -2670,6 +2741,10 @@ const RECORD_TYPES = [
       { name: "portal", label: "Portal / URL" },
       { name: "benutzer", label: "Benutzer" },
       { name: "passwort", label: "Passwort", sensitive: true },
+      // Erneuerungs-Erinnerung (2026-09-21): server.js setzt last_rotated_at automatisch, sobald
+      // dieses Speichern ein neues Passwort enthält — GET /api/ablauf sammelt die Fälligkeit
+      // (letzte Rotation bzw. Anlage + dieses Intervall) für #/ablauf ein.
+      { name: "rotation_interval_days", label: "Erneuerung alle n Tage", type: "number", compact: true },
       { name: "bemerkung", label: "Bemerkung", clamp: true },
     ],
   },
@@ -2733,7 +2808,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId) {
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
   // for — e.g. a search result landing straight on "Zugangsdaten" instead of Netzwerk-Übersicht.
-  if (initialTab && (initialTab === "network-overview" || initialTab === "notes" || RECORD_TYPES.some((rt) => rt.key === initialTab))) {
+  if (initialTab && (initialTab === "network-overview" || initialTab === "notes" || initialTab === "documents" || initialTab === "assets" || RECORD_TYPES.some((rt) => rt.key === initialTab))) {
     itDokuActiveTab = initialTab;
   }
   const wantedLocationId = initialLocationId ? Number(initialLocationId) : null;
@@ -2866,6 +2941,12 @@ function drawItDoku(customerId, locations) {
     { key: "network-overview", label: "Netzwerk-Übersicht" },
     ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.tabLabel })),
     { key: "notes", label: "Notizen" },
+    // Dokumente (2026-09-21): Fließtext mit Historie — der Unterschied zu "Notizen" steht in
+    // Migration 014. Eigene Seite unter #/kunden/:id/dokumente, hier derselbe Inhalt als Reiter.
+    { key: "documents", label: "Dokumente" },
+    // Assets (2026-09-21): alles, was keine eigene feste Tabelle hat — Drucker, Firewalls,
+    // Domänen, Wartungsverträge. Felder je Art, siehe Migration 015.
+    { key: "assets", label: "Assets" },
   ];
   tabsEl.innerHTML = tabs
     .map(
@@ -2907,6 +2988,14 @@ function drawItDoku(customerId, locations) {
     renderNetworkOverviewSection(contentEl, itDokuActiveLocationId);
   } else if (itDokuActiveTab === "notes") {
     renderNotesSection(contentEl, customerId);
+  } else if (itDokuActiveTab === "documents") {
+    renderDocumentsSection(contentEl, customerId).catch((err) => {
+      contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+    });
+  } else if (itDokuActiveTab === "assets") {
+    renderAssetsSection(contentEl, customerId).catch((err) => {
+      contentEl.innerHTML = `<div class="empty-state"><h2>Assets konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+    });
   } else {
     const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
     renderRecordListSection(contentEl, customerId, rt);
@@ -4050,6 +4139,18 @@ async function renderRecordListSection(container, customerId, rt) {
                </fieldset>`
             : ""
         }
+        ${
+          // Verknüpfungen (2026-09-21) auf der Lizenz-Ansicht: eine Lizenz hat keine eigene
+          // Detailseite, ihre Ansicht IST dieser Dialog — deshalb sitzt der Baustein hier, genau
+          // wie die Geräte-Beziehungen darüber. Auch hier erst beim Bearbeiten: eine Kante braucht
+          // an beiden Enden eine ID.
+          rt.key === "licenses" && isEdit
+            ? `<fieldset class="field-group">
+                 <legend>Verknüpfungen</legend>
+                 <div id="rt-xrelations"></div>
+               </fieldset>`
+            : ""
+        }
         <div class="field-error" id="rt-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
@@ -4060,6 +4161,14 @@ async function renderRecordListSection(container, customerId, rt) {
     wirePasswordInputs(dialogContent);
     const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
     if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
+    if (rt.key === "licenses" && isEdit) {
+      mountRelations(document.getElementById("rt-xrelations"), {
+        customerId,
+        type: "license",
+        id: item.id,
+        canEdit: meState.canWrite,
+      });
+    }
     // Users only: picking a device in "Server/Gerät" also fills the plain-text "Gerät" field with
     // its name, so the two stay in sync instead of reading as two unrelated fields (the free-text
     // one stays editable/independent — e.g. for a device not documented in general_devices yet —
@@ -5386,42 +5495,10 @@ async function renderDuplicatesScreen(container, customerId, rt) {
   });
 }
 
-// --- Ablaufende Lizenzen (global, alle Kunden) ---
-async function renderExpiringLicenses() {
-  setHeaderPath("Ablaufende Lizenzen");
-  view.innerHTML = loadingHtml("Lädt ablaufende Lizenzen...");
-  const { items } = await api("/api/licenses/expiring?days=60");
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>Ablaufende Lizenzen</h1>
-      </div>
-    </div>
-    <p class="muted">Zeigt Lizenzen aller Kunden, die in den nächsten 60 Tagen ablaufen oder bereits abgelaufen sind.</p>
-    ${
-      items.length === 0
-        ? `<p class="muted">Keine ablaufenden Lizenzen gefunden.</p>`
-        : `<div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Kunde</th><th>Produkt</th><th>Lizenz</th><th>Läuft ab am</th><th>Installiert auf</th></tr></thead>
-      <tbody>
-        ${items
-          .map(
-            (l) => `
-          <tr>
-            <td><a href="#/kunden/${l.customer_id}/it-doku?tab=licenses">${escapeHtml(l.customer_name)}</a></td>
-            <td>${escapeHtml(l.produkt)}</td>
-            <td>${escapeHtml(l.lizenz)}</td>
-            <td class="${expiryClass(l.ablaufdatum)}">${escapeHtml(formatDateDe(l.ablaufdatum))}</td>
-            <td>${escapeHtml(l.installiert_auf)}</td>
-          </tr>`
-          )
-          .join("")}
-      </tbody>
-    </table></div>`
-    }
-  `;
-}
+// Die eigene Seite „Ablaufende Lizenzen" gibt es seit dem 21.09.2026 nicht mehr: sie ist in der
+// Ansicht #/ablauf aufgegangen, die dasselbe für Lizenzen UND für die Ablauffelder der Assets
+// zeigt (assets-ui.js, renderAblaufView). /api/licenses/expiring bleibt als Endpunkt bestehen —
+// das Ablauf-Dashboard benutzt dieselbe Abfrage serverseitig weiter.
 
 // --- Änderungsverlauf (audit log) ---
 const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert",
@@ -5820,6 +5897,15 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   wireAlertActions(target, () => renderDeviceDetail(deviceId, true));
 
+  // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
+  // mountRelations steigt dann von selbst aus.
+  mountRelations(document.getElementById("dev-relations"), {
+    customerId,
+    type: "general_device",
+    id: device.id,
+    canEdit: meState.canWrite,
+  });
+
   target.querySelectorAll(".sugg-row [data-decide]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const row = btn.closest(".sugg-row");
@@ -5927,7 +6013,7 @@ function liveInventoryHtml(inv) {
   </div>`;
 }
 
-function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory, alerts }, customerId) {
+function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory, alerts, documents }, customerId) {
   return `
     ${alerts && alerts.length ? `<section class="dash-card alert-panel"><header class="dash-card-head"><h2>${alerts.length} ${alerts.length === 1 ? "offener Alert" : "offene Alerts"}</h2></header>
       <ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: device.customer_id, general_device_id: device.id, device_name: device.name }, { showCustomer: false, showDevice: false })).join("")}</ul></section>` : ""}
@@ -5968,6 +6054,11 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
       <section class="dash-card ov-activity">
         <header class="dash-card-head"><h2>Aktivität</h2></header>
         ${activityHtml(audit, 8)}
+        ${deviceDocumentsHtml(documents, customerId)}
+        <!-- Verknüpfungen (2026-09-21): derselbe Baustein wie auf Lizenz-, Dokument- und
+             Asset-Ansicht. Nachgeladen statt mitgeliefert, damit die Geräte-Detailabfrage nicht um
+             eine weitere Auflösung über acht Tabellen wächst. -->
+        <div class="dash-subsection" id="dev-relations"></div>
       </section>
     </div>`;
 }

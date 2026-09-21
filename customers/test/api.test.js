@@ -151,6 +151,42 @@ test("Änderungsprotokoll: global und je Kunde", async () => {
   assert.ok(perCustomer.data.changes.every((c) => c.customerId === musterbau.id));
 });
 
+let purgeTarget;
+
+test("Endgültig löschen: Kunde anlegen und deaktivieren als Ausgangslage", async () => {
+  purgeTarget = (await call("POST", "/api/customers", { body: { name: "Alte Firma GmbH", city: "Ulm", email: "kontakt@alte-firma.example" } })).data.customer;
+  const del = await call("DELETE", `/api/customers/${purgeTarget.id}`);
+  assert.equal(del.status, 200);
+});
+
+test("Endgültig löschen ist nur für Administratoren", async () => {
+  assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/purge`, { headers: USER })).status, 403);
+});
+
+test("Endgültig löschen leert PII-Felder, behält Name/Nummer, erhöht die Version, und Restore danach ist 409", async () => {
+  const r = await call("POST", `/api/customers/${purgeTarget.id}/purge`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.customer.name, "Alte Firma GmbH");
+  assert.equal(r.data.customer.number, purgeTarget.number);
+  assert.equal(r.data.customer.email, null);
+  assert.ok(r.data.customer.purgedAt > 0);
+  assert.ok(r.data.customer.version > purgeTarget.version);
+
+  assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/restore`)).status, 409);
+  assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/purge`)).status, 409);
+});
+
+test("Einstellungen: Papierkorb-Frist liegt zwischen 7 und 365 Tagen, Vorgabe 30", async () => {
+  assert.equal((await call("GET", "/api/settings")).data.trashDays, 30);
+  assert.equal((await call("PUT", "/api/settings", { body: { trashDays: 6 } })).status, 400);
+  assert.equal((await call("PUT", "/api/settings", { body: { trashDays: 366 } })).status, 400);
+  const r = await call("PUT", "/api/settings", { body: { trashDays: 60 } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.trashDays, 60);
+  assert.equal((await call("GET", "/api/settings")).data.trashDays, 60);
+  await call("PUT", "/api/settings", { body: { trashDays: 30 } });
+});
+
 test("Die Oberfläche wird ausgeliefert, unbekannte API-Pfade ergeben 404 JSON", async () => {
   const page = await call("GET", "/", { raw: true });
   assert.equal(page.status, 200);

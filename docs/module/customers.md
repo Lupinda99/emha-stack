@@ -11,9 +11,9 @@ einer Stelle und nicht mehr in sieben.
 ## Für wen
 
 Für alle, die im Stack mit Kunden arbeiten. Kunden ansehen, anlegen, ändern und Ansprechpartner
-pflegen darf jeder angemeldete Benutzer. **Löschen (Papierkorb), Wiederherstellen, Zusammenführen
-und der CSV-Import sind der Gruppe `admins` vorbehalten** — sie wirken auf alle Werkzeuge
-gleichzeitig.
+pflegen darf jeder angemeldete Benutzer. **Löschen (Papierkorb), Wiederherstellen, endgültiges
+Löschen, Zusammenführen und der CSV-Import sind der Gruppe `admins` vorbehalten** — sie wirken auf
+alle Werkzeuge gleichzeitig.
 
 ## Erste Schritte
 
@@ -48,8 +48,37 @@ Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner; Filter nach
 ### Papierkorb statt Löschen
 „Deaktivieren“ ist ein Soft-Delete: der Kunde verschwindet aus den Listen, die angebundenen Apps
 setzen ihre Zeile auf inaktiv — Tickets, Dokumente und Messwerte bleiben vollständig erhalten.
-Administratoren stellen ihn im Reiter **Papierkorb** wieder her. Ein endgültiges Löschen gibt es
-bewusst nicht (siehe „Nicht enthalten“).
+Administratoren stellen ihn im Reiter **Papierkorb** wieder her — solange er dort noch nicht
+endgültig gelöscht wurde (siehe nächster Abschnitt).
+
+### Papierkorb und endgültiges Löschen
+Ein Kunde im Papierkorb wird nach einer Frist (Vorgabe **30 Tage**, in **Einstellungen** unter
+„Papierkorb-Frist (Tage)“ zwischen 7 und 365 Tagen änderbar) **automatisch endgültig gelöscht** —
+ein täglicher Job (beim Start des Dienstes und danach alle 24 h) prüft, wessen Frist abgelaufen
+ist. Administratoren können das im Papierkorb je Kunde auch sofort auslösen: **„Jetzt endgültig
+löschen“** (Bestätigungsdialog: „In allen Modulen werden Tickets, Dokumente, Geräte und Verläufe
+dieses Kunden entfernt. Das lässt sich nicht rückgängig machen.“). Ein zusammengeführter Kunde
+(`merged_into`) wird nie gepurgt — sein Tombstone bleibt die Weiche, an der die Apps ihre
+Fremdschlüssel auf den Zielkunden umbiegen.
+
+Was in den Apps passiert — zwei Stufen:
+1. **Deaktivieren (Papierkorb)**: die App-Caches setzen ihre Zeile auf inaktiv (`active = 0`).
+   Der Kunde ist ausgeblendet, aber alles bleibt da: Tickets, Dokumente, Verträge, Verlauf.
+2. **Endgültig gelöscht (Purge)**: der `since`-Pull liefert für diesen Kunden `purgedAt`. Die
+   Client-Bibliothek (`customers-sync.js`) ruft dafür `adapter.purge()` auf — die lokale Zeile
+   **und alle referenzierenden Zeilen** (worauf `refs` beim Einrichten des Adapters zeigt, z. B.
+   Tickets, Verträge, Zeiterfassung) werden **gelöscht, nicht nur ausgeblendet**. Das passiert in
+   jeder angebundenen App unabhängig, sobald ihr nächster Pull das `purgedAt` sieht — der
+   Kundenstamm selbst wartet dabei auf niemanden.
+
+Im Kundenstamm selbst bleiben beim Purge nur Name und Kundennummer als Tombstone stehen (fürs
+Änderungsprotokoll und weil die Nummer z. B. auf alten Rechnungen steht); Notizen, `custom_json`,
+Anschrift, E-Mail und Telefon werden geleert, die Ansprechpartner des Kunden hart gelöscht. Ein
+gepurgter Name ist damit **wieder frei** — ein neuer Kunde mit demselben Namen wird nicht mehr als
+Dublette erkannt. Die interne API antwortet für einen gepurgten Kunden auf
+`GET /api/internal/customers/:id` mit **410** (statt 200); der `since`-Pull liefert ihn weiterhin
+mit `purgedAt` mit, sonst erführe eine offline gewesene App nie, dass sie ihre Zeile jetzt entfernen
+muss. Wiederherstellen ist nach dem Purge nicht mehr möglich (**409**).
 
 ### Zusammenführen
 Beim Zusammenführen behält das **Ziel** seine Kundennummer. Ansprechpartner, Tags, Notizen,
@@ -68,8 +97,9 @@ Die Vorschau nennt vor dem Klick genau das, was passieren wird.
   Filter der Kundenliste wirken mit.
 
 ### Einstellungen
-Nummernkreis-Präfix (Vorgabe `K-`, höchstens 8 Zeichen) und die Tag-Vorschlagsliste mit Farbe.
-Vergebene Nummern bleiben unverändert und werden nie erneut vergeben.
+Nummernkreis-Präfix (Vorgabe `K-`, höchstens 8 Zeichen), Papierkorb-Frist (Vorgabe 30 Tage, 7–365
+Tage) und die Tag-Vorschlagsliste mit Farbe. Vergebene Nummern bleiben unverändert und werden nie
+erneut vergeben.
 
 ## Für App-Entwickler: Integration in sechs Schritten
 
@@ -87,7 +117,10 @@ immer erst zentral.
    `CUSTOMERS_INTERNAL_SECRET` ins Compose-Environment der App.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
    Timer (60 s, `unref()`). Vor jeder Kundenliste `await sync.ensureFresh()` (Pull, wenn der
-   letzte älter als 30 s ist; Fehler werden dabei geschluckt).
+   letzte älter als 30 s ist; Fehler werden dabei geschluckt). Ein Kunde mit `purgedAt` im Pull
+   ist **endgültig gelöscht**: der Adapter ruft dafür `adapter.purge()` auf — die lokale Zeile und
+   alle referenzierenden Zeilen (`refs`) werden gelöscht, nicht nur ausgeblendet. Das läuft
+   automatisch mit, ohne dass die App-Route etwas dafür tun muss.
 5. **Schreibrouten umstellen**: Anlegen/Umbenennen/Deaktivieren laufen über `sync.create()`,
    `sync.rename()`, `sync.remove()`. Ein `CustomersUnavailableError` wird zu
    `503 { error: "Kundenstamm nicht erreichbar" }`, ein Fehler mit `status === 409` zu einem 409
@@ -169,9 +202,9 @@ alle Personen sind erfunden.
 
 ## Grenzen / nicht enthalten
 
-- **Kein endgültiges Löschen.** Ein Kunde kann in den Papierkorb, aber nicht aus der Datenbank
-  entfernt werden: eine App, die länger offline war, erführe sonst nie, dass es ihn nicht mehr
-  gibt, und behielte ihn für immer als aktiv.
+- **Kein Rückgängig beim endgültigen Löschen.** Weder im Kundenstamm noch in den Apps — der
+  Bestätigungsdialog sagt das ausdrücklich. Bis die Frist abläuft (oder ein Admin sofort purgt),
+  bleibt „Wiederherstellen“ im Papierkorb der Weg zurück.
 - **Kein Rückgängig beim Zusammenführen.** Die Vorschau zeigt vorher genau, was passiert.
 - **Keine Verträge, Geräte, Rechnungen, Dateien.** Der Kundenstamm hält Stammdaten; alles andere
   bleibt in dem Werkzeug, das dafür zuständig ist (tickets, doku, …).
