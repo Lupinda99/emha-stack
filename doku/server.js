@@ -382,7 +382,14 @@ const sync = createCustomerSync({
   app: "doku",
   baseUrl: CUSTOMERS_URL,
   secret: CUSTOMERS_INTERNAL_SECRET,
-  adapter: pgAdapter(pool, { table: "customers", refs: [], activeType: "bool" }),
+  // listLocal ohne Papierkorb-Zeilen: sonst wuerde die Adoption beim ersten Start jeden soft-
+  // geloeschten doku-Kunden (z. B. "Bopp") als AKTIVEN Kunden im Kundenstamm anlegen, und alle
+  // anderen Apps bekaemen ihn per Pull zurueck. Ein spaeteres Restore holt die Zeile ueber
+  // sync.adopt() nach (siehe Restore-Route).
+  adapter: (() => {
+    const base = pgAdapter(pool, { table: "customers", refs: [], activeType: "bool" });
+    return { ...base, listLocal: async () => (await base.listLocal()).filter((r) => !r.deleted_at) };
+  })(),
   log: console,
 });
 
@@ -889,6 +896,17 @@ app.post("/api/customers/:id/restore", async (req, res) => {
   // Gegenstück zum Löschen: ohne das blieben die Geräte des Kunden bis zu 60 s aus den
   // Gruppen-Mitgliedern verschwunden, obwohl er wieder da ist.
   rmmMonitor.invalidateGroupCache();
+  // Ein Kunde, der schon vor der Kundenstamm-Anbindung im Papierkorb lag, hat noch keine
+  // central_id (die Adoption laesst geloeschte Zeilen aus) — jetzt nachholen, dann reaktivieren.
+  if (CUSTOMERS_INTERNAL_SECRET && !restored.central_id) {
+    try {
+      await sync.adopt();
+      const { rows: again } = await pool.query(`SELECT central_id FROM customers WHERE id = $1`, [restored.id]);
+      restored.central_id = again[0] && again[0].central_id;
+    } catch (err) {
+      console.warn(`doku: Uebernahme in den Kundenstamm beim Wiederherstellen fehlgeschlagen (Kunde ${restored.id}):`, err.message);
+    }
+  }
   if (CUSTOMERS_INTERNAL_SECRET && restored.central_id) {
     try {
       // Die Client-Bibliothek kennt kein "reaktivieren" (nur create/rename/remove) — direkter
