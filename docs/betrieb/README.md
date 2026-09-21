@@ -40,14 +40,17 @@ cd agent && ./build.sh                # EmhaCollector.exe + .msi nach agent/dist
 - `audit_log` ist für die App-Rolle append-only. Aufräumen nur bewusst als Superuser.
 - Backup: täglich 03:15 (`scripts/backup.sh`, 14 Tage lokal), monatlicher Restore-Test am 1. um 04:00. Umfang steht in `scripts/backup-scope.sh`, Einzelheiten in [betrieb/backup.md](betrieb/backup.md). **Off-Site fehlt noch.**
 
-## Hintergrundjobs (im doku-Prozess)
+## Hintergrundjobs
 
-| Job | Takt | Was |
-|---|---|---|
-| Checks | 60 s | alle aktiven Checks gegen alle Geräte mit Agent; Alerts öffnen/auflösen |
-| Aufräumen | 60 min | Stundenwerte verdichten, Rohwerte 30 d, Befehle 90 d, Eingänge 90 d, Vorschläge 180 d, Alerts 365 d, Papierkorb 30 d |
+| Dienst | Job | Takt | Was |
+|---|---|---|---|
+| doku | Checks | 60 s | alle aktiven Checks gegen alle Geräte mit Agent; Alerts öffnen/auflösen |
+| doku | Aufräumen | 60 min | Stundenwerte verdichten, Rohwerte 30 d, Befehle 90 d, Eingänge 90 d, Vorschläge 180 d, Alerts 365 d, Papierkorb 30 d |
+| jede an den Kundenstamm angebundene App | Kundenstamm-Pull | 60 s | `customers-sync.js` holt Änderungen seit der letzten Version, aktualisiert den lokalen Kunden-Cache und entfernt beim Kundenstamm endgültig gelöschte Kunden samt ihrer Daten (`adapter.purge()`) |
+| tickets | E-Mail-Eingang (IMAP) | 60 s | ungelesene Nachrichten abrufen, zu Tickets oder Kommentaren verarbeiten, als gelesen markieren (gelöscht wird nie) |
+| tickets | Minutenjob | 60 s | fällige Wartungspläne als Tickets anlegen; Automatisierungsregel „Bei Inaktivität" auf offenen Tickets auswerten |
 
-Beide mit Advisory-Lock — bei mehreren Instanzen arbeitet nur eine.
+Die beiden doku-Jobs laufen mit Advisory-Lock — bei mehreren Instanzen arbeitet nur eine.
 
 ## Wenn etwas klemmt
 

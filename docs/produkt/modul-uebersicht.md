@@ -18,6 +18,43 @@ markierten Teile über einen Link).
 
 ---
 
+## customers — Zentraler Kundenstamm
+
+**Einzeiler:** Eine Kundenakte für den ganzen Stack: Stammdaten, Ansprechpartner, Tags und Notizen
+stehen einmal und werden von allen anderen Modulen mitbenutzt, samt Cockpit-Kacheln, die live
+zeigen, was jedes Modul zu einem Kunden weiß.
+
+**Für wen:** jeder angemeldete Nutzer (ansehen, anlegen, ändern, Ansprechpartner pflegen); Löschen
+(Papierkorb), Wiederherstellen, endgültiges Löschen, Zusammenführen und CSV-Import sind
+Administratoren vorbehalten.
+
+**Kernfunktionen**
+- Kundenliste mit Suche und Filter nach Status/Tag; Kundenakte mit Stammdaten, Ansprechpartnern
+  (genau ein Hauptkontakt), Tags, Notizen und Änderungsprotokoll
+- Cockpit je Kundenakte: eine Kachel pro angebundenem Modul mit Zahlen und Link (z. B. „Offene
+  Tickets 3"); antwortet ein Modul nicht innerhalb von 3 Sekunden, steht dort „nicht erreichbar"
+  statt die Seite zu blockieren
+- Papierkorb (Deaktivieren) mit automatischer endgültiger Löschung nach einer Frist (Vorgabe
+  30 Tage, 7–365 Tage einstellbar) oder sofort von Hand durch einen Administrator; jedes
+  angebundene Modul entfernt beim nächsten Abgleich seine Daten zu diesem Kunden unwiderruflich mit
+- Zusammenführen von Dubletten mit Vorschau, was passiert; CSV-Import (Dublettenprüfung,
+  überschreibt nie Bestehendes) und -Export
+- Jedes andere Modul hält nur einen lokalen Zwischenspeicher (Cache) und gleicht alle 60 Sekunden
+  ab; ohne den Kundenstamm läuft jedes Modul unverändert mit einer rein lokalen Kundenliste weiter
+
+**Öffentliche/kundenseitige Teile:** keine.
+
+**Benötigte Fremddienste:** keine.
+
+**Vergleichbare Produkte:** die Kundenstammdaten-Bausteine von Autotask, HaloPSA oder ConnectWise
+PSA, hier als eigener, von allen Modulen gemeinsam genutzter Dienst statt als Modulfunktion.
+
+**Nicht enthalten:** keine Verträge, Geräte, Rechnungen oder Dateien (die bleiben im zuständigen
+Modul), keine Berechtigungen je Kunde, kein E-Mail-Versand, kein Rückgängig beim endgültigen
+Löschen oder beim Zusammenführen.
+
+---
+
 ## doku — IT-Dokumentation und Windows-Agent
 
 **Einzeiler:** Kundendokumentation je Mandant (Standorte, Schränke, Geräte, Netze, verschlüsselte
@@ -34,6 +71,12 @@ Checks und Alarme.
   Systeme je Kunde als strukturierte Felder
 - Lizenzen mit Ablaufliste, Geräte-Vorlagen, Import mit Konfliktregeln, „Alles exportieren“ je Kunde
   (ZIP) und PDF
+- Kundendokumente (Markdown, Ordner, Schlagworte, Versionshistorie, Vorlagen) für Fließtext wie
+  Netzwerkübersicht oder Backup-Konzept — bewusst ohne Passwortfelder
+- Flexible Assets: frei definierbare Datensatz-Arten (acht mitgeliefert, u. a. Firewall,
+  Microsoft-365-Tenant, Wartungsvertrag) mit eigenem Feld-Editor, Pflicht-/Listen-/Ablauffeldern
+- Verknüpfungen zwischen Geräten, Assets, Zugangsdaten, Lizenzen, Dokumenten, Standorten und
+  Benutzern; Ablauf-Dashboard über alle Kunden (Assets, Lizenzen, fällige Zugangsdaten-Erneuerung)
 - Unveränderlicher Änderungsverlauf mit Anfrage-Kennung; Papierkorb (30 Tage) statt Sofortlöschung
 - RMM: Windows-Agent (EXE/MSI, Download im Kundenbereich) liefert Inventar, Metriken und
   Check-Ergebnisse; Alerts je Kunde und Gerät; Dienste neu starten, Gerät neu starten, sperren,
@@ -76,18 +119,40 @@ Leistungsnachweis), Endkunde (Meldeformular ohne Login).
   „SLA verletzt“ / „Mir zugewiesen“
 - Meldeformular je Kunde mit geheimem Link (aktivieren, deaktivieren, erneuern), Honeypot,
   Rate-Limit; optionale Eingangs- und Lösungs-E-Mail an den Melder
+- Board (Kanban) mit Verschieben per Maus, Tastatur oder Menü; Massenaktionen (Status, Zuständiger,
+  Priorität, Tags, Kunde) für bis zu 200 Tickets in einer Transaktion; Verknüpfen und
+  Zusammenführen von Tickets
+- Tags, Kategorien, Ticket-Vorlagen und Checkliste am Ticket; Anhänge (bis 10 MB je Datei, bis 5 je
+  Vorgang); Beobachter mit Benachrichtigungen
+- Wartungspläne erzeugen wiederkehrende Tickets (wöchentlich/monatlich/vierteljährlich/jährlich);
+  Automatisierungsregeln setzen beim Anlegen oder bei Inaktivität Zuständigen, Priorität, Tags oder
+  eine interne Notiz
+- Timer (Stoppuhr) je Techniker; Berichte (Tickets je Kunde/Monat, Durchlaufzeit, SLA-Quote,
+  Auslastung, häufigste Kategorien) mit CSV-Export je Tabelle
+- E-Mail-Eingang (IMAP, 60-Sekunden-Poll) erzeugt und ergänzt Tickets automatisch; Antworten aus
+  dem Ticket gehen per SMTP an den Melder
+- Statusseite für den Melder ohne Login mit eigener Antwortmöglichkeit; Leistungsnachweis
+  zusätzlich als PDF und Rechnungsexport (CSV); KI-Assistent schlägt Aktionen vor, die erst nach
+  Bestätigung ausgeführt werden
+- Kunden kommen aus dem zentralen Kundenstamm; ein dort gelöschter Kunde verschwindet mit all
+  seinen Tickets, Verträgen und Zeiteinträgen aus tickets (Papierkorb, nach 30 Tagen endgültig)
 
 **Öffentliche/kundenseitige Teile:** Meldeformular `https://tickets.<domain>/f/<token>` (gibt nur
-Kundenname und Markenname preis; Melder erhält die Ticketnummer).
+Kundenname und Markenname preis; Melder erhält die Ticketnummer), Statusseite
+`https://tickets.<domain>/t/<token>` (Ticketstatus als Wort, eigene Meldung, öffentliche
+Kommentare, eigene Antwort — ohne Login und ohne interne Details).
 
-**Benötigte Fremddienste:** keine. `TICKETS_SMTP_*` optional für Bestätigungs-/Lösungsmails.
+**Benötigte Fremddienste:** keine. `TICKETS_SMTP_*` optional für Bestätigungs-/Lösungs-/
+Antwortmails, `TICKETS_IMAP_*` optional für den E-Mail-Eingang, `ANTHROPIC_API_KEY` optional für
+den Assistenten.
 
 **Vergleichbare Produkte:** Ticketing-Kern von Autotask, HaloPSA, Atera, Syncro, ConnectWise PSA,
 NinjaOne Ticketing; eigenständige Systeme wie Zammad oder Freshservice.
 
-**Nicht enthalten:** kein E-Mail-Eingang (IMAP), keine SLA-Pause bei „Wartet auf Kunde“, keine
-Geschäftszeiten-Kalender (Kalenderstunden), keine Anhänge, keine Kundenansicht des Ticketstatus,
-keine Rechnungserstellung.
+**Nicht enthalten:** keine SLA-Pause bei „Wartet auf Kunde“, keine Geschäftszeiten-Kalender
+(Kalenderstunden), kein E-Mail-Postfach mit IDLE/Push (ein Abruf alle 60 Sekunden), keine
+Verschlüsselung/Signatur der E-Mails, keine Rechnungserstellung (der PDF-Leistungsnachweis und der
+Rechnungsexport sind nur die Vorlage dafür).
 
 ---
 
@@ -484,8 +549,9 @@ Datenhaltung: PG = eigene Postgres-Datenbank, SQ = SQLite im Docker-Volume, F = 
 
 | Modul | Fremddienst (optional) | Was dorthin geht | Datenhaltung | Öffentlich erreichbar |
 |---|---|---|---|---|
+| customers | keine | – | SQ | nein |
 | doku | Anthropic | Chatnachricht + sichtbarer Kontext (nur Assistent) | PG + F (Uploads) | nein (Agent-API für eigene Agenten) |
-| tickets | SMTP | Ticketnummer/Betreff an Melder | SQ | Meldeformular `/f/<token>` |
+| tickets | SMTP | Ticketnummer/Betreff an Melder | SQ | Meldeformular `/f/<token>`, Statusseite `/t/<token>` |
 | runbooks | keine | – | SQ | nein |
 | emergency | keine | – | SQ | nein |
 | status | SMTP | Alarmtext (Dienstname, Zeitpunkt) | SQ | Statusseite `/p/<token>`, Heartbeat `/h/<token>` |

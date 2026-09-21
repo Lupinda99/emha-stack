@@ -5,6 +5,44 @@ gegliedert. Versions-Tags (`vJJJJ.MM`) sind vorgesehen, aber noch nicht vergeben
 die Abschnitte nach Datum sortiert. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## [Unreleased] — 2026-09-21 (Runde 2)
+
+### Hinzugefügt
+- Neuer Dienst **customers**: zentraler Kundenstamm (Stammdaten, Ansprechpartner, Tags, Notizen,
+  Cockpit mit Zahlen aus allen Modulen, Papierkorb mit automatischer endgültiger Löschung,
+  Zusammenführen, CSV-Import/Export). Kundenstamm-Anbindung aller Apps (customers selbst, doku,
+  tickets, runbooks, emergency, status, speak, know, go, lookup, labels): jede App hält ihre
+  Kundenzeile nur noch als lokalen Cache und synchronisiert über die gemeinsame Bibliothek
+  `customers-sync.js`.
+- **tickets**: Tags, Kategorien, Ticket-Vorlagen, Checklisten, Anhänge, E-Mail-Eingang (IMAP),
+  Antworten per E-Mail, Beobachter/Benachrichtigungen und ein Verwaltungsbereich, dazu die Stufe-2-
+  Funktionen laut [docs/module/tickets.md](docs/module/tickets.md): Board (Kanban), Massenaktionen,
+  Verknüpfen/Zusammenführen von Tickets, Wartungspläne (wiederkehrende Tickets), Timer/Stoppuhr,
+  Berichte, PDF-Leistungsnachweis, Rechnungsexport, Statuslink für den Melder,
+  Automatisierungsregeln und KI-Assistent.
+- **doku**: Kundendokumente (Markdown, Ordner, Schlagworte, Versionshistorie, Vorlagen), Flexible
+  Assets (frei definierbare Asset-Typen, acht mitgeliefert), Verknüpfungen (Related Items) zwischen
+  Geräten/Assets/Zugangsdaten/Lizenzen/Dokumenten/Standorten/Benutzern, Ablauf-Dashboard (`#/ablauf`
+  über Assets, Lizenzen und fällige Zugangsdaten-Erneuerungen) und die Erneuerungs-Erinnerung für
+  Zugangsdaten.
+
+### Geändert
+- **go** liest Kunden künftig aus dem zentralen Kundenstamm statt aus doku.
+- **doku**: die frühere Seite `#/lizenzen-ablauf` leitet auf `#/ablauf?tage=60&art=license` weiter.
+- **tickets**: der Sammelkunde „Unzugeordnet" bleibt lokal normal nutzbar (Ziel für nicht
+  zuordenbare E-Mails), wird im Kundenstamm nach der Übernahme aber als „inaktiv" geführt, damit er
+  in den Auswahlfeldern anderer Apps nicht auftaucht.
+
+### Migrationen
+- doku `014_documents.sql` (Kundendokumente), `015_assets_relations.sql` (Flexible Assets,
+  Verknüpfungen), `016_central_customers.sql` (Kundenstamm-Anbindung, additive Spalten).
+
+### Umgebungsvariablen
+- Neu: `CUSTOMERS_URL`, `CUSTOMERS_INTERNAL_SECRET`, `CUSTOMERS_PUBLIC_URL`/`CUSTOMERS_DATA_DIR`
+  (je nach App) in allen angebundenen Apps; `TICKETS_IMAP_HOST`/`_PORT`/`_USER`/`_PASS`/`_SECURE`/
+  `_FOLDER` für den E-Mail-Eingang von tickets; `ANTHROPIC_API_KEY` zusätzlich für tickets
+  (KI-Assistent).
+
 ## [Unreleased] — 2026-09-21
 
 ### Hinzugefügt

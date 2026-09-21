@@ -8,8 +8,9 @@ bleiben auf dem eigenen Server; Anmeldung für alle Module über ein Single-Sign
 
 | Modul | Was es tut |
 |---|---|
-| **doku** | IT-Dokumentation je Kunde: Standorte, Geräte, Netze, verschlüsselte Zugangsdaten, Lizenzen, Racks; Windows-Agent für Inventar, Metriken, Checks und Alarme |
-| **tickets** | Service Desk: Tickets mit SLA, Zeiterfassung, Wartungsverträge mit Stundenkontingent, Leistungsnachweis als CSV/Druck; Meldeformular für Kunden ohne Login |
+| **customers** | Zentraler Kundenstamm: Stammdaten, Ansprechpartner, Tags, Cockpit mit Zahlen aus allen Modulen, Papierkorb, Zusammenführen, CSV-Import/Export — alle anderen Module beziehen ihre Kunden von hier |
+| **doku** | IT-Dokumentation je Kunde: Standorte, Geräte, Netze, verschlüsselte Zugangsdaten, Lizenzen, Racks, Kundendokumente, frei definierbare Assets, Verknüpfungen und ein Ablauf-Dashboard; Windows-Agent für Inventar, Metriken, Checks und Alarme |
+| **tickets** | Service Desk: Tickets mit SLA, Zeiterfassung, Wartungsverträge mit Stundenkontingent, Leistungsnachweis als CSV/PDF/Rechnungsexport; Board, Massenaktionen, Wartungspläne, Automatisierungsregeln, Tags/Kategorien/Vorlagen/Checklisten/Anhänge, E-Mail-Eingang (IMAP) und -Antworten, Statuslink für den Melder; Meldeformular für Kunden ohne Login |
 | **runbooks** | Abläufe als Checkliste (Mitarbeiter-Onboarding/-Offboarding, Neukunden-Aufnahme, Wartung) mit versionierten Vorlagen, Durchläufen und druckbarem Nachweis |
 | **emergency** | IT-Notfallhandbuch und einseitige Notfallkarte je Kunde nach BSI-Muster, mit Vollständigkeitsprüfung |
 | **status** | Monitoring: HTTP, Ping, Zertifikate, Heartbeats, Blacklists, Domain-Ablauf, SPF/DKIM/DMARC, DNS-Änderungen, SMTP; Alarme, Wartungsfenster, öffentliche Kunden-Statusseiten, Berichte |
@@ -60,7 +61,9 @@ Jedes Modul ist ein eigener Node/Express-Dienst (Verzeichnis `<modul>/`, eigenes
 unter `test/`, Demo-Daten in `seed-demo.js`) hinter Caddy (`caddy/Caddyfile`), das die Anmeldung per
 Authentik-forward_auth prüft. Gemeinsames Designsystem und Branding liegen in `shared/`. Postgres nur
 für doku, know, go und profile; die übrigen Module halten ihre Daten in SQLite-Dateien in eigenen
-Volumes. Was gesichert wird, steht an genau einer Stelle: `scripts/backup-scope.sh`.
+Volumes. Kunden stehen einmal im zentralen Kundenstamm (`customers`); jedes andere Modul hält davon
+nur einen lokalen Cache, den es alle 60 Sekunden abgleicht. Was gesichert wird, steht an genau einer
+Stelle: `scripts/backup-scope.sh`.
 
 `scripts/ci.sh` führt alle Tests, Builds und Konfigurationsprüfungen aus und läuft als Pre-Push-Hook.
 

@@ -36,6 +36,10 @@ Gruppen sind frei kombinierbar; `doku-readonly` gewinnt gegen alles außer `admi
 | `rmm.checks.edit` | – | – | ✔ | Checks und Gruppen (F) |
 | `rmm.alerts.ack` | – | – | ✔ | Alerts bestätigen/auflösen (F) |
 
+Zusätzlich außerhalb dieser Tabelle: Dokumentvorlagen (`document_templates`) und Asset-Typen
+(`asset_types`, `#/verwaltung/asset-typen`) anlegen, ändern und löschen dürfen ausschließlich
+`admins` — ansehen und benutzen darf jeder mit `doku.write`.
+
 ## Wie eine Route prüft
 
 ```js

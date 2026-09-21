@@ -9,6 +9,7 @@ die Produktsicht aller Module steht in
 
 | Modul | Host | Handbuch | Stand |
 |---|---|---|---|
+| customers | `customers.<domain>` | [customers.md](customers.md) | 2026-09-21 |
 | tickets | `tickets.<domain>` | [tickets.md](tickets.md) | 2026-09-21 |
 | runbooks | `runbooks.<domain>` | [runbooks.md](runbooks.md) | 2026-09-21 |
 | emergency | `emergency.<domain>` | [emergency.md](emergency.md) | 2026-09-21 |
