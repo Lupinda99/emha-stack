@@ -129,11 +129,12 @@ if (!enabled) {
        VALUES ($1, 'Fällig', 'x', 90, now() - interval '100 days')`,
       [customerId]
     );
-    // Erst vor 5 Tagen rotiert -> noch 85 Tage Zeit, fällt bei 90 Tagen Fenster nicht rein... aber
-    // bei einem 365-Tage-Fenster schon; hier mit demselben 90-Tage-Fenster geprüft, also NICHT drin.
+    // Vor 5 Tagen rotiert, Intervall 365 Tage -> erst in 360 Tagen fällig, liegt also weit hinter
+    // dem 90-Tage-Fenster. (Achtung: 90 Tage Intervall wären hier KEIN Gegenbeispiel — 85 Tage
+    // Restlaufzeit liegen innerhalb des 90-Tage-Fensters und erscheinen zu Recht.)
     await db.pool.query(
       `INSERT INTO access_credentials (customer_id, anwendung, passwort, rotation_interval_days, last_rotated_at)
-       VALUES ($1, 'Frisch', 'x', 90, now() - interval '5 days')`,
+       VALUES ($1, 'Frisch', 'x', 365, now() - interval '5 days')`,
       [customerId]
     );
     // Kein Intervall gesetzt -> erscheint nie.

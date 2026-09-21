@@ -353,8 +353,13 @@ if (!enabled) {
     assert.equal(treffer[0].customerName, "Doku-Test Suche");
     assert.match(treffer[0].link, /^\/kunden\/\d+\/dokumente\/\d+$/);
 
-    // Die deutsche Wortstammbildung greift: "getauscht" findet man auch über "tauschen".
-    assert.ok((await documentsRoutes.searchDocuments(db.pool, "tauschen", 10)).length >= 1);
+    // Die deutsche Wortstammbildung greift: "freitags" findet man auch über "Freitag", und der
+    // Plural "Wechselplatten" findet den Singular im Text.
+    // (Kein Beispiel mit Partizip: der deutsche Snowball-Stemmer entfernt die Vorsilbe "ge-" NICHT
+    // — "getauscht" bleibt "getauscht", während "tauschen" zu "tausch" wird; die beiden finden
+    // sich also nicht gegenseitig.)
+    assert.ok((await documentsRoutes.searchDocuments(db.pool, "Freitag", 10)).length >= 1);
+    assert.ok((await documentsRoutes.searchDocuments(db.pool, "Wechselplatten", 10)).length >= 1);
     // Gelöschte Dokumente tauchen nicht auf.
     const doc = (await json("GET", `/api/customers/${cid}/documents`)).body.items[0];
     await req("DELETE", `/api/documents/${doc.id}`);

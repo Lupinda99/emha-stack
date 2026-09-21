@@ -230,7 +230,12 @@ async function relatedFor(pool, type, id, customerId) {
     }
   }
 
-  const names = await resolveNames(pool, rows);
+  // resolveNames will {type, id} DES ZIELS — `row.id` ist hier aber die Kennung der KANTE
+  // (relations.id bzw. document_links.id). Ohne diese Umformung schlägt die Auflösung unter
+  // "typ:kanten-id" nach und der Treffer fehlt unter "typ:ziel-id": die Gegenseite einer
+  // Verknüpfung blieb dann unsichtbar (fiel nur nicht auf, solange beide Kennungen zufällig
+  // gleich waren).
+  const names = await resolveNames(pool, rows.map((r) => ({ type: r.type, id: r.entityId })));
   const seen = new Set();
   const items = [];
   for (const row of rows) {

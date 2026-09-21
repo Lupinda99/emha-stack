@@ -496,8 +496,12 @@ if (!enabled) {
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type"), /text\/csv/);
     assert.match(res.headers.get("content-disposition"), /filename="Kunde A - Firewall\.csv"/);
-    const text = await res.text();
-    assert.ok(text.startsWith("﻿"));
+    // Die Byte-Reihenfolge-Marke muss über die rohen Bytes geprüft werden: res.text() dekodiert
+    // nach UTF-8 und entfernt dabei laut Fetch-Norm eine führende BOM — sie fehlt dort also
+    // immer, auch wenn der Server sie mitschickt (Excel braucht sie für die Umlaute).
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual([bytes[0], bytes[1], bytes[2]], [0xef, 0xbb, 0xbf], "der CSV-Datei fehlt die BOM für Excel");
+    const text = new TextDecoder("utf-8").decode(bytes);
     assert.match(text, /"FW-A"/);
     assert.match(text, /"SRV-A01"/, "der Geräteverweis steht als Kennung statt als Name in der Datei");
     assert.ok(audit.some((a) => a.action === "exported" && a.entityName === "Firewall"));

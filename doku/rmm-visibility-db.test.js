@@ -23,6 +23,7 @@ if (!enabled) {
 } else {
   const express = require("express");
   const rmmRoutes = require("./rmm-routes");
+  const rmmMonitor = require("./rmm-monitor");
 
   let db, server, base;
   let customerId, deviceId, agentId, checkId, groupId, alertId;
@@ -66,8 +67,12 @@ if (!enabled) {
       [customerId]
     );
     checkId = check.rows[0].id;
+    // Echte Regel statt '{"all":[]}': eine Gruppe ohne Regel trifft absichtlich NICHTS
+    // (device-groups.js' matchesGroup — "alle Geräte" wäre bei 3000 Geräten ein gefährlicher
+    // Standard), dann hätte dieser Test nie ein Mitglied zu sehen bekommen.
     const group = await db.pool.query(
-      `INSERT INTO rmm_device_groups (customer_id, name, rules) VALUES ($1, 'Bopp-Server', '{"all":[]}'::jsonb) RETURNING id`,
+      `INSERT INTO rmm_device_groups (customer_id, name, rules)
+       VALUES ($1, 'Bopp-Server', '{"all":[{"field":"name","operator":"contains","value":"BOPP"}]}'::jsonb) RETURNING id`,
       [customerId]
     );
     groupId = group.rows[0].id;
@@ -109,6 +114,9 @@ if (!enabled) {
 
   test("Kunde löschen (soft-delete): verschwindet überall im RMM-Bereich", async () => {
     await db.pool.query(`UPDATE customers SET deleted_at = now(), deleted_by = 'tester' WHERE id = $1`, [customerId]);
+    // Wie server.js' DELETE /api/customers/:id: der 60-s-Cache der Gruppen-Mitglieder muss weg,
+    // sonst zeigte eine globale Gruppe die Geräte des gelöschten Kunden noch eine Minute lang.
+    rmmMonitor.invalidateGroupCache();
 
     const alerts = await getJson("/api/rmm/alerts");
     assert.ok(!alerts.json.items.some((a) => a.id === alertId), "gelöschter Alarm darf nicht mehr in /api/rmm/alerts stehen");
@@ -146,6 +154,9 @@ if (!enabled) {
 
   test("nach Restore: taucht wieder überall auf", async () => {
     await db.pool.query(`UPDATE customers SET deleted_at = NULL, deleted_by = '' WHERE id = $1`, [customerId]);
+    // Wie server.js' POST /api/customers/:id/restore — ohne das käme die Geräteliste unten aus
+    // dem Cache von vor dem Löschen und der Test würde aus dem falschen Grund grün.
+    rmmMonitor.invalidateGroupCache();
 
     const checksRes = await getJson("/api/rmm/checks");
     assert.ok(checksRes.json.items.some((c) => c.id === checkId));

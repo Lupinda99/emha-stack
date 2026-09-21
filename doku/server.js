@@ -848,6 +848,10 @@ app.delete("/api/customers/:id", async (req, res) => {
       WHERE customer_id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
     [rows[0].id]
   );
+  // Gruppen-Mitglieder liegen 60 s im Speicher (rmm-monitor.js). Eine kundenübergreifende Gruppe
+  // ist nach dem Löschen weiter abrufbar (sie gehört keinem Kunden) und hätte die Geräte dieses
+  // Kunden sonst noch eine Minute lang mitgeführt — genau das, was hier nicht mehr passieren soll.
+  rmmMonitor.invalidateGroupCache();
   await logAudit(pool, {
     customerId: rows[0].id,
     customerName: rows[0].name,
@@ -882,6 +886,9 @@ app.post("/api/customers/:id/restore", async (req, res) => {
   );
   if (rows.length === 0) return res.status(404).json({ error: "Nicht im Papierkorb." });
   const restored = rows[0];
+  // Gegenstück zum Löschen: ohne das blieben die Geräte des Kunden bis zu 60 s aus den
+  // Gruppen-Mitgliedern verschwunden, obwohl er wieder da ist.
+  rmmMonitor.invalidateGroupCache();
   if (CUSTOMERS_INTERNAL_SECRET && restored.central_id) {
     try {
       // Die Client-Bibliothek kennt kein "reaktivieren" (nur create/rename/remove) — direkter
