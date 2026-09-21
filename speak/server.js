@@ -436,7 +436,9 @@ app.post("/api/holiday-sets", async (req, res) => {
   }
   const template = db.prepare("SELECT * FROM templates WHERE id = ?").get(templateId);
   if (!template) return res.status(400).json({ error: "Vorlage nicht gefunden" });
-  if (customerId && !db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) {
+  // Auswahlfelder blenden Kunden im Papierkorb aus (siehe /api/customers) — ein trotzdem
+  // mitgeschickter customerId wird hier genauso abgelehnt wie ein unbekannter.
+  if (customerId && !libraryDb.isCustomerActive(db, customerId)) {
     return res.status(400).json({ error: "Kunde nicht gefunden" });
   }
   const preset = presetsMod.resolvePreset(req.body.preset);
@@ -494,7 +496,10 @@ app.get("/api/pricing", (req, res) => res.json(pricingMod.PRICING));
 // braucht die bestehende Testsuite keinen erreichbaren Kundenstamm).
 app.get("/api/customers", async (req, res) => {
   if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
-  res.json({ items: libraryDb.listCustomers(db) });
+  // Standard: nur aktive Kunden (Papierkorb ausgeblendet). Der "Inaktive anzeigen"-Bereich der
+  // Bibliothek ruft mit ?includeInactive=1 nach, um sie mit dem Wort "im Papierkorb" zu zeigen.
+  const includeInactive = req.query.includeInactive === "1" || req.query.includeInactive === "true";
+  res.json({ items: libraryDb.listCustomers(db, { includeInactive }) });
 });
 
 app.post("/api/customers", async (req, res) => {
@@ -550,8 +555,9 @@ app.delete("/api/customers/:id", async (req, res) => {
 });
 
 app.get("/api/customers/:id/zip", (req, res) => {
-  const customer = db.prepare("SELECT name FROM customers WHERE id = ?").get(req.params.id);
+  const customer = db.prepare("SELECT name, active FROM customers WHERE id = ?").get(req.params.id);
   if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+  if (!customer.active) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   const items = libraryDb.listLibrary(db, { customerId: req.params.id });
   if (items.length === 0) return res.status(404).json({ error: "Keine Ansagen für diesen Kunden" });
 
@@ -588,7 +594,8 @@ app.get("/api/library", (req, res) => {
 app.get("/api/library/tags", (req, res) => res.json({ items: libraryDb.distinctTags(db) }));
 
 app.get("/api/library/:id/versions", (req, res) => {
-  const head = libraryDb.getLibraryItem(db, req.params.id);
+  const { item: head, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!head) return res.status(404).json({ error: "Nicht gefunden" });
   res.json({ items: libraryDb.listVersions(db, req.params.id) });
 });
@@ -599,7 +606,9 @@ app.post("/api/library", async (req, res) => {
   if (error) return res.status(400).json({ error });
   const name = String(req.body.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name fehlt" });
-  if (req.body.customerId && !db.prepare("SELECT 1 FROM customers WHERE id = ?").get(req.body.customerId)) {
+  // Auswahlfelder blenden Kunden im Papierkorb aus (siehe /api/customers) — ein trotzdem
+  // mitgeschickter customerId wird hier genauso abgelehnt wie ein unbekannter.
+  if (req.body.customerId && !libraryDb.isCustomerActive(db, req.body.customerId)) {
     return res.status(400).json({ error: "Kunde nicht gefunden" });
   }
   const engine = synth.resolveEngine(req.body);
@@ -657,7 +666,8 @@ app.post("/api/library", async (req, res) => {
 // Text geändert -> neue Version anlegen: die alte Zeile bleibt unverändert erhalten, die neue
 // referenziert sie per parent_id und wird zur neuen "Head"-Version in der Liste.
 app.post("/api/library/:id/new-version", async (req, res) => {
-  const parent = libraryDb.getLibraryItem(db, req.params.id);
+  const { item: parent, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!parent) return res.status(404).json({ error: "Nicht gefunden" });
   const preset = presetsMod.resolvePreset(req.body.preset || parent.preset);
   const error = validateSpeakInput(req.body, preset);
@@ -705,7 +715,8 @@ app.post("/api/library/:id/new-version", async (req, res) => {
 });
 
 app.get("/api/library/:id/download", (req, res) => {
-  const entry = libraryDb.getLibraryItem(db, req.params.id);
+  const { item: entry, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Datei fehlt" });
@@ -714,7 +725,8 @@ app.get("/api/library/:id/download", (req, res) => {
 });
 
 app.delete("/api/library/:id", (req, res) => {
-  const entry = libraryDb.getLibraryItem(db, req.params.id);
+  const { item: entry, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
   libraryDb.deleteLibraryItem(db, entry.id);

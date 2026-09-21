@@ -20,13 +20,16 @@ function createCustomer(db, name) {
   return { id, name: trimmed };
 }
 
-function listCustomers(db) {
+// includeInactive = false (Standard): Kunden im Papierkorb (active = 0) fehlen in der Liste, wie
+// von überall sonst in der App auch (siehe VISIBLE_CUSTOMER_SQL unten). Der Kunden-Bereich der
+// Bibliothek ruft mit includeInactive = true auf, um sie unter "Inaktive anzeigen" nachzuladen.
+function listCustomers(db, { includeInactive = false } = {}) {
   return db
     .prepare(
       `SELECT c.id, c.name, c.created_at, c.central_id AS centralId, c.number, c.active,
               (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id
                  AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)) AS itemCount
-       FROM customers c ORDER BY c.name COLLATE NOCASE`
+       FROM customers c ${includeInactive ? "" : "WHERE c.active = 1"} ORDER BY c.name COLLATE NOCASE`
     )
     .all();
 }
@@ -37,6 +40,32 @@ function deleteCustomer(db, id) {
     return db.prepare("DELETE FROM customers WHERE id = ?").run(id);
   })();
   return info.changes > 0;
+}
+
+// --- Papierkorb: Datensätze eines Kunden im Papierkorb (active = 0) gelten überall in der App als
+// nicht vorhanden — Listen, Kennzahlen, Auswahlfelder, Hintergrundjobs (Auftrag 2026-09-21).
+// Zentraler Filter statt verstreuter Bedingungen: setzt einen Alias `c` für customers voraus
+// (LEFT JOIN customers c ON c.id = <tabelle>.customer_id). Datensätze ganz ohne Kunden
+// (customer_id IS NULL, also kein Join-Treffer) sind davon nie betroffen.
+const VISIBLE_CUSTOMER_SQL = "(c.id IS NULL OR c.active = 1)";
+// Direktaufruf eines Datensatzes per ID (Download, Versionen, neue Version, Löschen), dessen Kunde
+// im Papierkorb ist: eigene 404-Meldung statt der generischen "Nicht gefunden", weil der
+// Datensatz existiert, nur ausgeblendet ist — Wiederherstellen passiert im Kundenstamm.
+const CUSTOMER_TRASHED_MESSAGE = "Kunde im Papierkorb";
+
+function isCustomerActive(db, customerId) {
+  if (!customerId) return true; // kein Kunde zugeordnet -> nie betroffen
+  const row = db.prepare("SELECT active FROM customers WHERE id = ?").get(customerId);
+  return !!row && !!row.active;
+}
+
+// Liefert { item, trashed }: item ist null, wenn der Datensatz gar nicht existiert ODER sein
+// Kunde im Papierkorb ist (trashed unterscheidet die beiden Fälle für die passende Fehlermeldung).
+function visibleLibraryItem(db, id) {
+  const item = getLibraryItem(db, id);
+  if (!item) return { item: null, trashed: false };
+  if (!isCustomerActive(db, item.customer_id)) return { item: null, trashed: true };
+  return { item, trashed: false };
 }
 
 // --- Bibliothek ---
@@ -50,6 +79,7 @@ function listLibrary(db, filters = {}) {
       `SELECT l.*, c.name AS customerName, c.active AS customerActive, c.central_id AS customerCentralId
        FROM library l LEFT JOIN customers c ON c.id = l.customer_id
        WHERE l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)
+         AND ${VISIBLE_CUSTOMER_SQL}
        ORDER BY l.created_at DESC`
     )
     .all()
@@ -130,7 +160,9 @@ function deleteLibraryItem(db, id) {
 }
 
 function distinctTags(db) {
-  const rows = db.prepare("SELECT tags FROM library").all();
+  const rows = db
+    .prepare(`SELECT l.tags FROM library l LEFT JOIN customers c ON c.id = l.customer_id WHERE ${VISIBLE_CUSTOMER_SQL}`)
+    .all();
   const set = new Set();
   for (const r of rows) {
     try {
@@ -152,4 +184,7 @@ module.exports = {
   insertLibraryItem,
   deleteLibraryItem,
   distinctTags,
+  isCustomerActive,
+  visibleLibraryItem,
+  CUSTOMER_TRASHED_MESSAGE,
 };

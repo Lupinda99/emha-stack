@@ -25,8 +25,9 @@ function fillTemplateClient(body, values) {
 function customerOptionLabel(c) {
   return (c.number ? `${c.number} · ` : "") + c.name;
 }
-// Auswahlfelder/Filter blenden inaktive (deaktivierte) Kunden aus; nur bestehende Datensätze
-// zeigen sie weiterhin (siehe renderLibraryList).
+// Auswahlfelder/Filter blenden Kunden im Papierkorb aus — der Server liefert /api/customers ohne
+// ?includeInactive=1 ohnehin schon gefiltert; dieser Client-Filter ist nur ein zweites Netz (z. B.
+// falls `customers` mal aus einer includeInactive-Antwort befüllt wird).
 function activeCustomers() {
   return customers.filter((c) => c.active !== 0);
 }
@@ -783,15 +784,57 @@ function customerFilterOptionsHtml() {
   return html;
 }
 
-// "Im Kundenstamm öffnen": nur wenn ein einzelner Kunde gefiltert ist und dieser bereits eine
-// centralId hat (im Kundenstamm übernommen — bei brandneuen, noch nicht abgeglichenen lokalen
+// Deep-Link zurück in den zentralen Kundenstamm (nur, wenn window.stack die Basis-URLs kennt und
+// der Kunde dort bereits eine centralId hat — bei brandneuen, noch nicht abgeglichenen lokalen
 // Kunden ist das nicht der Fall).
+function customerCockpitUrl(centralId) {
+  if (!centralId || !window.stack) return "";
+  return `${window.stack.url("customers")}#/kunden/${encodeURIComponent(centralId)}`;
+}
+
+// "Im Kundenstamm öffnen": nur wenn ein einzelner Kunde gefiltert ist und dieser bereits eine
+// centralId hat.
 function selectedCustomerCockpitLinkHtml() {
   if (!libFilters.customerId || libFilters.customerId === "none") return "";
   const c = customers.find((x) => x.id === libFilters.customerId);
-  if (!c || !c.centralId || !window.stack) return "";
-  const url = `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}`;
+  const url = c && customerCockpitUrl(c.centralId);
+  if (!url) return "";
   return `<a class="btn btn-ghost" href="${escapeHtml(url)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`;
+}
+
+// "Inaktive anzeigen": Kunden im Papierkorb (active = 0) tauchen nirgends sonst mehr auf (siehe
+// activeCustomers/VISIBLE_CUSTOMER_SQL) — dieser Bereich lädt sie gezielt nach, beschriftet sie
+// klar als "im Papierkorb" und verlinkt zum Kundenstamm, wo das Wiederherstellen passiert.
+async function toggleTrashedCustomers() {
+  const el = document.getElementById("lib-trashed-list");
+  if (!el) return;
+  if (el.dataset.open === "1") {
+    el.dataset.open = "0";
+    el.innerHTML = "";
+    return;
+  }
+  el.dataset.open = "1";
+  el.innerHTML = `<p class="muted">Lade...</p>`;
+  let items = [];
+  try {
+    const res = await fetch("/api/customers?includeInactive=1");
+    const data = await res.json();
+    items = (data.items || []).filter((c) => c.active === 0);
+  } catch {
+    el.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden.</p>`;
+    return;
+  }
+  if (items.length === 0) {
+    el.innerHTML = `<p class="muted">Papierkorb ist leer.</p>`;
+    return;
+  }
+  el.innerHTML = items
+    .map((c) => {
+      const url = customerCockpitUrl(c.centralId);
+      const link = url ? ` · <a href="${escapeHtml(url)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : "";
+      return `<p class="muted">${escapeHtml(customerOptionLabel(c))} — im Papierkorb${link}</p>`;
+    })
+    .join("");
 }
 
 function renderBibliothekSection(panel) {
@@ -816,10 +859,12 @@ function renderBibliothekSection(panel) {
 
     <div class="lib-actions">
       <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">+ Neuer Kunde</button>
+      <button type="button" class="btn btn-ghost" id="lib-trashed-toggle">Inaktive anzeigen</button>
       ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="btn btn-ghost" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
       ${selectedCustomerCockpitLinkHtml()}
     </div>
     <div id="lib-new-customer-form"></div>
+    <div id="lib-trashed-list" data-open="0"></div>
 
     <div id="library-list"><p class="muted">Lade...</p></div>
   `;
@@ -837,6 +882,7 @@ function renderBibliothekSection(panel) {
     clearTimeout(bibSearchDebounce);
     bibSearchDebounce = setTimeout(reloadLibrary, 300);
   });
+  document.getElementById("lib-trashed-toggle").addEventListener("click", toggleTrashedCustomers);
   document.getElementById("lib-new-customer-btn").addEventListener("click", () => {
     const el = document.getElementById("lib-new-customer-form");
     el.innerHTML = `
@@ -878,7 +924,7 @@ function renderLibraryList() {
       (item) => `
     <div class="library-item" data-id="${item.id}">
       <div class="library-item-info">
-        <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}${item.customerActive === 0 ? " (inaktiv)" : ""}</span>` : ""}</div>
+        <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
         <div class="muted">${escapeHtml(item.text.slice(0, 80))}${item.text.length > 80 ? "…" : ""}</div>
         <div class="muted lib-meta">${escapeHtml(engineLabel(item.engine))} · ${escapeHtml((presetsById[item.preset] || {}).label || item.preset)}${item.versionCount > 1 ? ` · Version ${item.version} von ${item.versionCount}` : ""}</div>
         ${item.tags.length ? `<div class="lib-tags">${item.tags.map((t) => `<span class="tag-chip">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
