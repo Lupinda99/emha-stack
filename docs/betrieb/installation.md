@@ -32,6 +32,9 @@ Jede App liegt unter `<app>.<domain>`, das Dashboard selbst unter `<domain>`, SS
 | labels | `labels.<domain>` | Druckbare QR-/Asset-Labels erstellen, einzeln oder per CSV |
 | profile | `profile.<domain>` | Kontaktdaten pflegen, die Authentik selbst nicht speichert (Adresse, Telefon) |
 | sites | `sites.<domain>` | Kunden-Websites anlegen und verwalten; die Websites selbst laufen unter `*.sites.<domain>` |
+| tickets | `tickets.<domain>` | Service Desk: Tickets mit SLA, Zeiterfassung, Wartungsverträge, Leistungsnachweis; Kunden-Meldeformular ohne Login unter `/f/<token>` ([docs/module/tickets.md](../module/tickets.md)) |
+| runbooks | `runbooks.<domain>` | Abläufe als Checkliste (Onboarding, Offboarding, Wartung) mit Vorlagen, Durchläufen und Nachweis ([docs/module/runbooks.md](../module/runbooks.md)) |
+| emergency | `emergency.<domain>` | IT-Notfallhandbuch und Notfallkarte je Kunde, druckfertig ([docs/module/emergency.md](../module/emergency.md)) |
 
 Jede App steht hinter Authentik-SSO (Forward-Auth über Caddy); Anmeldung und Benutzerverwaltung
 laufen ausschließlich über `auth.<domain>`.
@@ -126,10 +129,14 @@ Zugriff:
   Gruppenschritt. Sparsam vergeben.
 - **`tool-<app>`** — Zugang zu genau einer App. Aktuell mit eigener Gruppe ausgestattet:
   `tool-know`, `tool-doku`, `tool-convert`, `tool-lookup`, `tool-speak`, `tool-pass`, `tool-share`,
-  `tool-sites`. Die übrigen Apps (`go`, `status`, `labels`, `profile`) haben keine eigene
-  Zugriffsgruppe — jeder angemeldete Benutzer kommt hinein, ohne dass eine Gruppe vergeben werden
-  muss (öffentliche Teile wie ein einzelner Freigabe-Link in `share` oder die öffentliche
-  Statusseite bleiben davon ohnehin unberührt, die brauchen gar keinen Login).
+  `tool-sites`, `tool-go`. Die übrigen Apps (`status`, `labels`, `profile`, `tickets`, `runbooks`,
+  `emergency`) stehen jedem angemeldeten Benutzer offen, ohne dass eine Gruppe vergeben werden
+  muss (Policy `return True` im Blueprint `access-control.yaml`). Die Gruppen `tool-status`,
+  `tool-labels`, `tool-tickets`, `tool-runbooks`, `tool-emergency` sind trotzdem angelegt: wer eine
+  dieser Apps einschränken will, ersetzt im Blueprint die Expression der jeweiligen Policy durch die
+  Gruppenprüfung (das Muster steht dort als Kommentar) und wendet ihn erneut an. Öffentliche Teile
+  wie ein einzelner Freigabe-Link in `share`, die Kunden-Statusseite oder das Ticket-Meldeformular
+  bleiben davon ohnehin unberührt, die brauchen gar keinen Login.
 
 Innerhalb von `doku` gibt es zusätzlich feinere Rechte, die über eigene Gruppen laufen (Details in
 [rechte.md](rechte.md)):
@@ -170,7 +177,9 @@ gehen bei Nutzung der jeweiligen Funktion Daten an den externen Anbieter:
 | `ANTHROPIC_API_KEY` | doku | nur bei aktiver Nutzung des KI-Assistenten: die Chat-Nachricht und der gerade sichtbare Dokumentationskontext (z. B. Kunde/Rack, Geräte), zur Übersetzung der Anfrage in eine Aktion |
 | `ELEVENLABS_API_KEY` | speak | der Text der Ansage, zur Sprachsynthese über die ElevenLabs-Cloud |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | speak | der Text der Ansage, zur Sprachsynthese über Azure Cognitive Services (alternative Engine zu ElevenLabs) |
-| `STATUS_SMTP_*` | status | Alarm-E-Mails bei Dienstausfällen (Betreff/Text mit Dienstname und Zeitpunkt, keine Kundendaten) über den angegebenen SMTP-Server |
+| `STATUS_SMTP_*` | status | Alarm-E-Mails bei Dienstausfällen (Betreff/Text mit Dienstname und Zeitpunkt, keine Kundendaten) über den angegebenen SMTP-Server; auf Port 587 wird STARTTLS erzwungen, `STATUS_SMTP_ALLOW_PLAIN=true` schaltet das nur für interne Relays ohne TLS ab |
+| `TICKETS_SMTP_*` | tickets | Bestätigung an den Melder eines Tickets (Ticketnummer, Betreff) und Hinweis bei Lösung; ohne diese Variablen versendet tickets nichts |
+| `SHARE_SMTP_*` | share | Benachrichtigung an den Freigebenden, wenn eine Datei heruntergeladen oder in einen Upload-Link hochgeladen wurde (Dateiname, Zeitpunkt) |
 
 Ohne `ELEVENLABS_API_KEY`/`AZURE_SPEECH_KEY` fällt `speak` auf Piper zurück — läuft vollständig
 lokal auf dem Server, ohne Netzwerkzugriff pro Anfrage, mit zwei mitgelieferten deutschen Stimmen.

@@ -1,0 +1,113 @@
+# Changelog
+
+Alle nennenswerten Änderungen am Stack, nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/)
+gegliedert. Versions-Tags (`vJJJJ.MM`) sind vorgesehen, aber noch nicht vergeben; bis dahin sind
+die Abschnitte nach Datum sortiert. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
+Git-Historie zusammengestellt (`git log --since=2026-09-16`).
+
+## [Unreleased] — 2026-09-21
+
+### Hinzugefügt
+- Modul **tickets**: Service Desk mit SLA, Zeiterfassung, Wartungsverträgen mit Stundenkontingent,
+  Leistungsnachweis (CSV/Druck) und öffentlichem Kunden-Meldeformular `/f/<token>`.
+- Modul **runbooks**: versionierte Prozessvorlagen, Durchläufe mit Pflichtschritten, Notizen und
+  druckbarem Nachweis.
+- Modul **emergency**: IT-Notfallhandbuch und Notfallkarte (A4 / DIN lang) je Kunde mit
+  Vollständigkeits-Prüfliste und Änderungsprotokoll.
+- Root-`README.md` mit Modulliste, Installation, Dokumentations-Wegweiser und Aufbau.
+- Modul-Handbücher unter `docs/module/` (tickets, runbooks, emergency) mit Index; Produktübersicht
+  `docs/produkt/modul-uebersicht.md`; dieser Changelog.
+- `SHARE_SMTP_*` wird von `.env.example` über `docker-compose.yml` bis in den Installer
+  durchgereicht und ist in `installation.md` dokumentiert (vorher nur im Code vorhanden).
+- `no-new-privileges:true` als `security_opt` für die App-Container in `docker-compose.yml`.
+
+### Geändert
+- Access-Control-Blueprint deckt jetzt alle Apps ab (zusätzlich go, status, labels, tickets,
+  runbooks, emergency); Policies für status, labels, tickets, runbooks, emergency stehen auf
+  `return True` und lassen sich per Kommentar-Muster auf Gruppenprüfung umstellen.
+- Kundensites (`*.sites.<domain>`) bekommen kein `X-Robots-Tag: noindex` mehr — eigenes
+  Caddy-Snippet `hardening_public` für öffentliche Websites.
+- Authentik erhält `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` (Docker-Netz) und Caddy
+  `trusted_proxies private_ranges`, damit Client-IPs im Brute-Force-Schutz stimmen.
+- Installer legt `/opt/client-sites` (und `-staging`) mit Besitzer uid 1000 an, damit
+  `sites-admin` dort schreiben kann; `scripts/backup-scope.sh` sichert das Verzeichnis mit.
+- `installation.md`: Dienste-Tabelle um tickets, runbooks, emergency ergänzt; Gruppenabschnitt
+  beschreibt die offenen Apps und die vorbereiteten `tool-*`-Gruppen.
+
+### Sicherheit
+- **sites**: Fehlversuchs-Drossel für Site-Passwörter, Passwortprüfung mit asynchronem scrypt
+  (kein blockierender Event-Loop), Mindestlänge 12 Zeichen in `sites-admin`, Slug-Prüfung vor dem
+  Registry-Zugriff gegen Prototyp-Schlüssel (`__proto__`), `Cache-Control: private, no-store`
+  für passwortgeschützte Inhalte.
+- **status**: Webhook-Ziele laufen durch denselben SSRF-Schutz wie Monitor-Ziele (keine privaten,
+  Loopback- oder Link-Local-Adressen, DNS-Pinning beim Versand, Timeout); auf SMTP-Port 587 wird
+  STARTTLS erzwungen (`STATUS_SMTP_ALLOW_PLAIN=true` nur für interne Relays); Fehlermeldungen an
+  Clients werden gefiltert (`lib/errors.js`, interne Details nur ins Log).
+- **Installer/Backup/Staging**: Datenbank-Passwörter stehen nicht mehr in `argv` von
+  `docker exec`/`docker run` (kein `-e PGPASSWORD=<wert>`), psql läuft im Container über den
+  Unix-Socket, `lib.sh` schaltet Statement-Logging bei Rollenanlage aus; Installer-Tests prüfen das.
+
+## 2026-09-19
+
+### Hinzugefügt
+- **status**: Domain-Monitoring mit den Monitor-Typen Blacklist, Domain-Ablauf, E-Mail-Sicherheit
+  (SPF/DKIM/DMARC), DNS-Änderung und SMTP; Warn-Alarm als zweite Stufe neben dem Fehleralarm.
+
+### Geändert
+- **lookup** verweist für dauerhafte Überwachung auf status statt eigene Watchlist-Funktionen
+  auszubauen.
+
+## 2026-09-18
+
+### Hinzugefügt
+- Whitelabel: Domain, Markenname, Wortmarke und Slogan kommen aus `.env`; Designsystem und
+  Shared-Assets relativ unter `/shared/`; Branding-Overlay (`shared/branding/`) für Logo, Favicon
+  und Akzentfarbe; keine App kennt mehr einen festen Hostnamen.
+- Demo-Seeds (`seed-demo.js`, `--dry-run`/`--help`) für doku, know, go, status, share, speak,
+  lookup, labels mit drei fiktiven Kunden; `scripts/demo/seed-all.sh`.
+- Installer `install.sh` (`--check`, interaktiv oder per Flags, `--demo`) und `update.sh`;
+  Kundendoku `docs/betrieb/installation.md`; Installer-Funktionstests.
+- Authentik-Blueprints vollständig: Provider mit Property-Mappings, Anwendungen, Outpost-Liste
+  für alle 13 Apps, `redirect_uris`, Auth-Hardening (Brute-Force-Sperre), Branding ohne
+  `data:`-URIs.
+
+### Behoben
+- Outpost-Blueprint enthält alle Proxy-Provider (Neuanwendung warf go/status/labels/profile/sites
+  aus dem Outpost); Auth-Hardening-Bindung über policy+order statt Flow-pk; doku-Seed überschrieb
+  Kundennotizen; go-Seed fehlte im Image.
+
+## 2026-09-17
+
+### Hinzugefügt
+- **sites**: Hosting statischer Kundenwebsites unter `*.sites.<domain>` (Wildcard und On-Demand-TLS)
+  und **sites-admin** als SSO-geschützte Verwaltungsoberfläche.
+- Website-Produktionsschema mit festen `site-*`-Agenten und Starter-Vorlage unter `sites/`.
+
+### Behoben
+- **share**: Chunk-Upload lief in den öffentlichen Schreib-Rate-Limiter.
+- **pass**: Einmal-Link auch ohne SSO-Sitzung abrufbar.
+- **speak**: ElevenLabs im Free-Tarif nutzbar (vorgefertigte Stimmen per API).
+- Caddy fehlte `SITES_ADMIN_INTERNAL_SECRET`.
+
+## 2026-09-16
+
+### Hinzugefügt
+- Produktivstand unter Versionskontrolle (Git, privates Remote); Lockfiles für profile, status
+  und labels — jeder Build reproduzierbar.
+- CI (`scripts/ci.sh`): Tests aller Apps, Builds, Caddyfile-Prüfung, Migrationsprüfsummen und
+  Backup-Umfang laufen als Pre-Push-Hook.
+- Staging-Umgebung auf demselben Host (Overlay, `deploy.sh` → prüfen → `promote.sh`), Doku dazu.
+- Große Ausbaustufen: status (Neubau als Monitoring mit Heartbeats, Alarmen, Wartung, öffentlichen
+  Seiten, SLA-Berichten), know (Volltextsuche, Versionen, Review-Zyklus, Mandanten, Freigabelink),
+  lookup (TLS-Tiefenprüfung, E-Mail-Sicherheit, HTTP-Score, Propagation, Batch, PDF), labels
+  (Formate, Barcodes, PNG/ZPL, Vorlagen), convert (Dokumente, PDF, OCR, Zertifikate, .msg), share
+  (Dateiaustausch mit Upload-Anfragen), pass (Einmal-Link als Node-Dienst, Übergabe-Zettel),
+  speak (Ansagen-Studio); doku: RMM-Übersicht, Agent 2.0.2, Papierkorb, OpenAPI-Vertrag.
+
+### Sicherheit
+- Sicherheitsaudit (`docs/sicherheit-audit-2026-09-16.md`): Zugriffsprotokoll für alle Hosts,
+  Identitätsfilter auch an der Staging-Kante, Backups nur für root lesbar, Dateifilter/Bremsen/
+  Fehlerbehandlung an den öffentlichen Rändern, doku: Enrollment-Token und Agenten-Identität nur
+  mit Recht abrufbar, falscher Schlüssel löscht keine Passwörter mehr.
+- Backup sichert vier bisher vergessene Volumes und die Datenbank-Rollen mit; monatlicher
+  automatischer Restore-Test.
