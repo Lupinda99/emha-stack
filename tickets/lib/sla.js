@@ -27,19 +27,22 @@ function pickHours(table, fallback, priority) {
 }
 
 // Liefert { responseHours, resolveHours } für eine Priorität; der Vertrag darf einzelne
-// Prioritäten weglassen, dann gilt dafür der Standard.
-function slaHoursFor(contract, priority) {
+// Prioritäten weglassen, dann gilt dafür der Standard. `defaults` ist der in der Verwaltung
+// gepflegte Standard (lib/settings.js); ohne Angabe gilt DEFAULT_SLA.
+function slaHoursFor(contract, priority, defaults) {
   const prio = PRIORITIES.includes(priority) ? priority : "normal";
+  const fallbackResponse = (defaults && defaults.response) || DEFAULT_SLA.response;
+  const fallbackResolve = (defaults && defaults.resolve) || DEFAULT_SLA.resolve;
   const response = contract ? parseHours(contract.sla_response_hours) : null;
   const resolve = contract ? parseHours(contract.sla_resolve_hours) : null;
   return {
-    responseHours: pickHours(response, DEFAULT_SLA.response, prio),
-    resolveHours: pickHours(resolve, DEFAULT_SLA.resolve, prio),
+    responseHours: pickHours(response, fallbackResponse, prio),
+    resolveHours: pickHours(resolve, fallbackResolve, prio),
   };
 }
 
-function computeDueDates({ createdAt, priority, contract }) {
-  const { responseHours, resolveHours } = slaHoursFor(contract, priority);
+function computeDueDates({ createdAt, priority, contract, defaults }) {
+  const { responseHours, resolveHours } = slaHoursFor(contract, priority, defaults);
   return {
     slaResponseDueAt: createdAt + responseHours * HOUR,
     slaResolveDueAt: createdAt + resolveHours * HOUR,

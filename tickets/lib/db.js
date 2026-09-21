@@ -4,6 +4,7 @@
 // Text, ohne Zeitzonenfragen.
 const path = require("path");
 const fs = require("fs");
+const crypto = require("crypto");
 const Database = require("better-sqlite3");
 
 function dataDir() {
@@ -122,13 +123,262 @@ CREATE TABLE IF NOT EXISTS users_seen (
   email TEXT,
   last_seen_at INTEGER NOT NULL
 );
+
+-- Ab hier: Erweiterung vom 2026-09-21 (Tags, Kategorien, Vorlagen, Checklisten, Anhänge,
+-- E-Mail-Eingang, Beobachter, Benachrichtigungen). Rein additiv; die Tabellen oben bleiben
+-- unverändert, damit die bestehende Datenbank ohne Umbau weiterläuft.
+
+-- Schlüssel/Wert-Einstellungen der Verwaltung (Signatur, SLA-Standardwerte). Werte sind Text;
+-- strukturierte Werte liegen als JSON darin und werden beim Lesen geparst.
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  color TEXT NOT NULL DEFAULT 'grau',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ticket_tags (
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (ticket_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_tags_tag ON ticket_tags(tag_id);
+
+CREATE TABLE IF NOT EXISTS categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ticket_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  category TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ticket_checklist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  done_by TEXT,
+  done_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_checklist_ticket ON ticket_checklist(ticket_id);
+
+-- path ist relativ zu <TICKETS_DATA_DIR>/attachments (also "<ticketId>/<uuid>"), damit ein
+-- verschobenes Datenverzeichnis die Zeilen nicht entwertet.
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  comment_id INTEGER REFERENCES ticket_comments(id) ON DELETE SET NULL,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  uploaded_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_ticket ON attachments(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_comment ON attachments(comment_id);
+
+-- Idempotenz und Threading des E-Mail-Verkehrs. direction: "in" (empfangen) oder "out" (gesendet).
+-- Eine eingegangene Mail ohne Ticket (Auto-Antwort, Bounce) steht mit ticket_id NULL drin, damit
+-- sie beim nächsten Durchlauf nicht erneut geprüft wird.
+CREATE TABLE IF NOT EXISTS mail_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id TEXT NOT NULL UNIQUE,
+  ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+  comment_id INTEGER REFERENCES ticket_comments(id) ON DELETE SET NULL,
+  direction TEXT NOT NULL DEFAULT 'in',
+  from_email TEXT,
+  subject TEXT,
+  outcome TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_ticket ON mail_messages(ticket_id, created_at);
+
+CREATE TABLE IF NOT EXISTS ticket_watchers (
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  username TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (ticket_id, username)
+);
+CREATE INDEX IF NOT EXISTS idx_watchers_user ON ticket_watchers(username);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  ticket_id INTEGER REFERENCES tickets(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(username, read, created_at);
+
+-- Bremse für die E-Mail an Techniker: höchstens eine Mail je Nutzer, Ticket und Zeitfenster.
+CREATE TABLE IF NOT EXISTS notify_throttle (
+  username TEXT NOT NULL,
+  ticket_id INTEGER NOT NULL,
+  last_mail_at INTEGER NOT NULL,
+  PRIMARY KEY (username, ticket_id)
+);
+
+-- Ab hier: Ausbaustufe 2 vom 2026-09-21 (Board, Massenaktionen, Verknüpfen/Zusammenführen,
+-- Wartungspläne, Timer, Berichte, Statuslink, Automatisierungsregeln). Wieder rein additiv.
+
+-- Verknüpfung zweier Tickets. Gerichtet gespeichert (a → b), aber in beide Richtungen angezeigt:
+-- "blockiert" liest sich von der Gegenseite als "wird blockiert von", deshalb braucht die Zeile
+-- eine Richtung. Der UNIQUE-Index verhindert, dass dieselbe Verknüpfung doppelt entsteht.
+CREATE TABLE IF NOT EXISTS ticket_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  a_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  b_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_links_pair ON ticket_links(a_id, b_id, kind);
+CREATE INDEX IF NOT EXISTS idx_ticket_links_b ON ticket_links(b_id);
+
+-- Wartungsplan: erzeugt in festem Takt ein Ticket. next_run_at ist der nächste Fälligkeits-
+-- zeitpunkt in Millisekunden; der Minutenjob liest ausschließlich diese Spalte, damit ein
+-- Neustart keine Fälligkeit verschluckt und ein nachgeholter Lauf keine Dubletten erzeugt.
+-- "interval" steht in Anführungszeichen (Klarheit gegenüber SQL-Schlüsselwörtern).
+CREATE TABLE IF NOT EXISTS recurring_tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  contract_id INTEGER REFERENCES contracts(id) ON DELETE SET NULL,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  category TEXT,
+  assignee TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  "interval" TEXT NOT NULL,
+  weekday INTEGER,
+  day_of_month INTEGER,
+  next_run_at INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  last_ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recurring_due ON recurring_tickets(active, next_run_at);
+
+-- Laufende Stoppuhr. Ein Nutzer hat höchstens eine — deshalb ist der Benutzername der
+-- Primärschlüssel und ein Start auf einem anderen Ticket löst den vorigen Timer ab.
+CREATE TABLE IF NOT EXISTS time_timers (
+  username TEXT PRIMARY KEY,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  started_at INTEGER NOT NULL
+);
+
+-- Automatisierungsregel. "trigger" ist ein SQL-Schlüsselwort und steht deshalb überall in
+-- Anführungszeichen.
+CREATE TABLE IF NOT EXISTS automations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  "trigger" TEXT NOT NULL,
+  conditions_json TEXT NOT NULL DEFAULT '{}',
+  actions_json TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+-- Gedächtnis des "inaktiv"-Auslösers: eine Regel greift je Ticket genau einmal. Ohne diese
+-- Zeile liefe sie in jedem Minutendurchlauf erneut, bis sich am Ticket etwas ändert.
+CREATE TABLE IF NOT EXISTS automation_runs (
+  automation_id INTEGER NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+  run_at INTEGER NOT NULL,
+  PRIMARY KEY (automation_id, ticket_id)
+);
 `;
+
+// Feste Kundenzeile für Mails, deren Absender zu keinem Kunden passt. Der Name ist die Kennung:
+// der spätere Umbau auf den zentralen Kundenstamm findet die Zeile darüber wieder.
+const UNASSIGNED_CUSTOMER = "Unzugeordnet";
+
+const DEFAULT_CATEGORIES = ["Störung", "Anfrage", "Änderung", "Projekt"];
 
 // Nummerierte, idempotente Schritte für spätere ALTER-Änderungen. Version 1 ist das Grundschema
 // oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
 const MIGRATIONS = [
   { version: 1, up: () => {} },
+  // 2026-09-21: Grunddaten der Erweiterung. Nur INSERTs, keine Änderung bestehender Zeilen —
+  // die Live-Datenbank behält Kunden, Verträge und Tickets unangetastet.
+  {
+    version: 2,
+    up: (db) => {
+      const now = Date.now();
+      const insertCategory = db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES (?, ?, 1, ?)");
+      DEFAULT_CATEGORIES.forEach((name, i) => insertCategory.run(name, (i + 1) * 10, now));
+      db.prepare("INSERT OR IGNORE INTO customers (name, contact_name, contact_email, notes, form_enabled, created_at) VALUES (?, NULL, NULL, ?, 0, ?)").run(
+        UNASSIGNED_CUSTOMER,
+        "Sammelkunde für E-Mails, deren Absender zu keinem Kunden passt. Ticket nach der Prüfung auf den richtigen Kunden umhängen.",
+        now
+      );
+    },
+  },
+  // 2026-09-21: Anbindung an den zentralen Kundenstamm (customers-sync.js). Rein additiv (nur
+  // ADD COLUMN, siehe docs/module/customers.md "Integration in sechs Schritten"); central_id ist
+  // NICHT inline UNIQUE, weil SQLite das bei ADD COLUMN verbietet — deshalb der separate
+  // UNIQUE-Index (der erlaubt trotzdem beliebig viele central_id = NULL, also unadoptierte Zeilen).
+  {
+    version: 3,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN central_id TEXT;
+        ALTER TABLE customers ADD COLUMN number TEXT;
+        ALTER TABLE customers ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE customers ADD COLUMN central_version INTEGER;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
+      `);
+    },
+  },
+  // 2026-09-21 (Ausbaustufe 2): Statuslink für den Melder und die Gerätereferenz am Ticket.
+  // Nur ADD COLUMN plus ein Nachtrag der Token für bestehende Tickets — ohne den hätte jedes
+  // Altticket keinen Statuslink und die Bestätigungsmail stünde ohne Adresse da.
+  {
+    version: 4,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE tickets ADD COLUMN public_token TEXT;
+        ALTER TABLE tickets ADD COLUMN device_ref_json TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_public_token ON tickets(public_token);
+      `);
+      const rows = db.prepare("SELECT id FROM tickets WHERE public_token IS NULL").all();
+      const update = db.prepare("UPDATE tickets SET public_token = ? WHERE id = ?");
+      for (const row of rows) update.run(newPublicToken(), row.id);
+    },
+  },
 ];
+
+// Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
+// und ohne Zeichen, die in einer URL oder in einer E-Mail-Zeile Ärger machen.
+function newPublicToken() {
+  return crypto.randomBytes(24).toString("base64url");
+}
 
 function migrate(db) {
   db.exec(SCHEMA);
@@ -161,4 +411,71 @@ function nextTicketNumber(db) {
   return row.n;
 }
 
-module.exports = { getDb, migrate, openDb, nextTicketNumber, dataDir };
+// Ablage der Anhänge: <TICKETS_DATA_DIR>/attachments/<ticketId>/<uuid>. Getrennt vom SQLite-File,
+// aber im selben Volume — ein Backup des Volumes hat beides.
+function attachmentsDir() {
+  return path.join(dataDir(), "attachments");
+}
+
+function unassignedCustomerId(db) {
+  const row = db.prepare("SELECT id FROM customers WHERE name = ?").get(UNASSIGNED_CUSTOMER);
+  if (row) return row.id;
+  // Kann nur fehlen, wenn jemand die Zeile von Hand gelöscht hat — dann wieder anlegen, sonst
+  // stünde der E-Mail-Eingang ohne Ziel da.
+  const info = db
+    .prepare("INSERT INTO customers (name, contact_name, contact_email, notes, form_enabled, created_at) VALUES (?, NULL, NULL, NULL, 0, ?)")
+    .run(UNASSIGNED_CUSTOMER, Date.now());
+  return info.lastInsertRowid;
+}
+
+// Der Sammelkunde „Unzugeordnet" bleibt in tickets ein normaler, benutzbarer Kunde (der
+// E-Mail-Eingang braucht ihn) — im Kundenstamm soll er aber als Kunde mit Status "inaktiv" stehen,
+// damit er in den Auswahlfeldern anderer Apps nicht auftaucht (siehe Auftrag „Kundenstamm-
+// Integration", Besonderheiten tickets). Wirkt erst, sobald die Zeile per Übernahme eine
+// central_id hat; ist der Kundenstamm gerade nicht erreichbar oder kein Secret gesetzt, wird das
+// geschluckt und beim nächsten Start erneut versucht — der Dienst darf dafür nie hängen bleiben.
+async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, timeoutMs = 5000, log = console } = {}) {
+  if (!secret) return;
+  const row = db.prepare("SELECT central_id FROM customers WHERE name = ?").get(UNASSIGNED_CUSTOMER);
+  if (!row || !row.central_id) return;
+  const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+  const root = String(baseUrl || "http://customers:3000").replace(/\/+$/, "");
+  const headers = { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" };
+  const warn = (msg) => { if (log && typeof log.warn === "function") log.warn(msg); };
+  try {
+    const getController = new AbortController();
+    const getTimer = setTimeout(() => getController.abort(), timeoutMs);
+    let current = null;
+    try {
+      const getRes = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(row.central_id)}`, { headers, signal: getController.signal });
+      if (getRes.ok) {
+        const data = await getRes.json().catch(() => null);
+        current = data && data.customer ? data.customer : null;
+      }
+    } finally {
+      clearTimeout(getTimer);
+    }
+    if (current && current.status === "inaktiv") return; // schon erledigt, nichts zu tun
+
+    const putController = new AbortController();
+    const putTimer = setTimeout(() => putController.abort(), timeoutMs);
+    try {
+      const putRes = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(row.central_id)}`, {
+        method: "PUT",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ status: "inaktiv" }),
+        signal: putController.signal,
+      });
+      if (!putRes.ok) warn(`tickets: Sammelkunde "Unzugeordnet" konnte im Kundenstamm nicht auf inaktiv gesetzt werden (HTTP ${putRes.status})`);
+    } finally {
+      clearTimeout(putTimer);
+    }
+  } catch (err) {
+    warn(`tickets: Sammelkunde "Unzugeordnet" konnte im Kundenstamm nicht auf inaktiv gesetzt werden: ${(err && err.message) || err}`);
+  }
+}
+
+module.exports = {
+  getDb, migrate, openDb, nextTicketNumber, dataDir, attachmentsDir, unassignedCustomerId,
+  deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER, DEFAULT_CATEGORIES,
+};

@@ -13,7 +13,10 @@ COPY package.json package-lock.json ./
 COPY server.js seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
-RUN mkdir -p /data && chown -R node:node /data
+# /data hält die SQLite-Datei; /data/attachments die hochgeladenen und per E-Mail eingegangenen
+# Dateien (dasselbe Volume, damit ein Backup beides erfasst). Beides gehört `node`, sonst kann der
+# Dienst als USER node nichts schreiben.
+RUN mkdir -p /data/attachments && chown -R node:node /data
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

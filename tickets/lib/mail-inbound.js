@@ -1,0 +1,329 @@
+// E-Mail-Eingang: holt ungelesene Nachrichten aus einem IMAP-Postfach und macht daraus Tickets
+// bzw. Kommentare. Die Konfiguration kommt ausschließlich aus der Umgebung
+// (TICKETS_IMAP_HOST/PORT/USER/PASS/SECURE/FOLDER); ohne Host ist die Funktion still aus. Das
+// Passwort verlässt diese Datei nie — die Verwaltung zeigt nur „eingerichtet / nicht eingerichtet".
+//
+// Aufteilung mit Absicht: `handleMail()` ist reine Verarbeitung einer bereits geparsten Nachricht
+// und wird in den Tests direkt gefüttert; `startPolling()` ist nur die Schleife drumherum
+// (imapflow + mailparser). So ist der ganze Regelteil ohne Postfach prüfbar.
+const crypto = require("crypto");
+
+const POLL_INTERVAL_MS = 60 * 1000;
+// Mails darüber werden übersprungen (Datenbank und Platte sollen nicht an einem Versehen hängen).
+const MAX_MAIL_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENTS_PER_MAIL = 5;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_BODY_CHARS = 20000;
+const MAX_SUBJECT_CHARS = 200;
+
+function imapConfig() {
+  const { TICKETS_IMAP_HOST, TICKETS_IMAP_PORT, TICKETS_IMAP_USER, TICKETS_IMAP_PASS, TICKETS_IMAP_SECURE, TICKETS_IMAP_FOLDER } = process.env;
+  if (!TICKETS_IMAP_HOST) return null;
+  const port = Number(TICKETS_IMAP_PORT) || 993;
+  return {
+    host: TICKETS_IMAP_HOST,
+    port,
+    // Ohne ausdrückliche Angabe gilt: 993 ist TLS, alles andere STARTTLS.
+    secure: TICKETS_IMAP_SECURE == null || TICKETS_IMAP_SECURE === "" ? port === 993 : /^(1|true|yes|on)$/i.test(String(TICKETS_IMAP_SECURE)),
+    auth: { user: TICKETS_IMAP_USER || "", pass: TICKETS_IMAP_PASS || "" },
+    folder: TICKETS_IMAP_FOLDER || "INBOX",
+  };
+}
+
+function imapConfigured() {
+  const cfg = imapConfig();
+  return !!(cfg && cfg.host && cfg.auth.user && cfg.auth.pass);
+}
+
+// Was die Verwaltung anzeigen darf: kein Passwort, nie.
+function imapStatus() {
+  const cfg = imapConfig();
+  if (!cfg) return { configured: false };
+  return {
+    configured: imapConfigured(),
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    user: cfg.auth.user || null,
+    folder: cfg.folder,
+    passwordSet: !!cfg.auth.pass,
+  };
+}
+
+// Eigene Adressen, an die nie geantwortet und deren Mails nie verarbeitet werden (Schleifenschutz).
+function ownAddresses() {
+  const out = new Set();
+  for (const raw of [process.env.TICKETS_SMTP_FROM, process.env.TICKETS_IMAP_USER]) {
+    const addr = extractAddress(raw);
+    if (addr) out.add(addr);
+  }
+  return out;
+}
+
+function extractAddress(raw) {
+  if (!raw) return "";
+  const s = String(raw);
+  const angle = s.match(/<([^>]+)>/);
+  const candidate = (angle ? angle[1] : s).trim().toLowerCase();
+  return candidate.includes("@") ? candidate : "";
+}
+
+// Fallback, wenn mailparser keinen Text liefert: Tags strippen. Kein zusätzliches Paket — für die
+// Ticketbeschreibung reicht ein lesbarer Fließtext, Formatierung ist hier nicht die Aufgabe.
+function htmlToText(html) {
+  if (!html) return "";
+  return String(html)
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Header lesen, egal ob mailparser eine Map, ein Objekt oder nur headerLines geliefert hat.
+function headerValue(mail, name) {
+  const key = name.toLowerCase();
+  const h = mail && mail.headers;
+  if (h && typeof h.get === "function") {
+    const v = h.get(key);
+    if (v != null) return typeof v === "string" ? v : String(v.value || v.text || JSON.stringify(v));
+  }
+  if (h && typeof h === "object" && h[key] != null) return String(h[key]);
+  if (Array.isArray(mail && mail.headerLines)) {
+    const line = mail.headerLines.find((l) => String(l.key).toLowerCase() === key);
+    if (line) return String(line.line).slice(String(line.line).indexOf(":") + 1).trim();
+  }
+  return "";
+}
+
+const AUTO_SUBJECT_RE = /^\s*(automatische antwort|automatic reply|auto(matische)?[- ]?reply|abwesenheits?notiz|out of office|undeliverable|unzustellbar|delivery status notification|mail delivery failed)/i;
+
+// Auto-Antworten, Verteilerpost und Bounces werden nicht zu Tickets. Liefert den Grund als Text
+// (für das Protokoll) oder null.
+function autoReplyReason(mail) {
+  const autoSubmitted = headerValue(mail, "auto-submitted").trim().toLowerCase();
+  if (autoSubmitted && autoSubmitted !== "no") return `Auto-Submitted: ${autoSubmitted}`;
+  const precedence = headerValue(mail, "precedence").trim().toLowerCase();
+  if (["bulk", "list", "junk", "auto_reply"].includes(precedence)) return `Precedence: ${precedence}`;
+  if (headerValue(mail, "x-auto-response-suppress")) return "X-Auto-Response-Suppress";
+  if (headerValue(mail, "x-autoreply") || headerValue(mail, "x-autorespond") || headerValue(mail, "x-autoreply-from")) return "X-Autoreply";
+  if (headerValue(mail, "list-id") || headerValue(mail, "list-unsubscribe")) return "Verteilerliste";
+  const returnPath = headerValue(mail, "return-path").trim();
+  if (returnPath === "<>") return "Bounce (leerer Return-Path)";
+  const from = senderAddress(mail);
+  const local = from.split("@")[0];
+  if (["mailer-daemon", "postmaster", "bounce", "bounces"].includes(local)) return `Absender ${local}`;
+  if (AUTO_SUBJECT_RE.test(String(mail.subject || ""))) return "Betreff einer Auto-Antwort";
+  return null;
+}
+
+function senderAddress(mail) {
+  if (!mail) return "";
+  if (mail.from && typeof mail.from === "object") {
+    if (Array.isArray(mail.from.value) && mail.from.value[0]) return String(mail.from.value[0].address || "").toLowerCase();
+    if (mail.from.address) return String(mail.from.address).toLowerCase();
+    if (mail.from.text) return extractAddress(mail.from.text);
+  }
+  return extractAddress(mail && mail.from);
+}
+
+function senderName(mail) {
+  if (!mail || !mail.from || typeof mail.from !== "object") return "";
+  if (Array.isArray(mail.from.value) && mail.from.value[0] && mail.from.value[0].name) return String(mail.from.value[0].name).slice(0, 200);
+  if (mail.from.name) return String(mail.from.name).slice(0, 200);
+  return "";
+}
+
+// "[T-1234] Re: Drucker" → 1234. Nur die erste Fundstelle zählt; eine Nummer irgendwo im Text
+// reicht ausdrücklich nicht, sonst hängt sich jedes zitierte Ticket an.
+function parseTicketNumber(subject) {
+  const m = String(subject || "").match(/\[\s*T-(\d{1,9})\s*\]/i);
+  return m ? Number(m[1]) : null;
+}
+
+// Ohne Message-ID (kommt vor) wird eine stabile Ersatz-ID aus Absender, Betreff und Datum
+// gebildet: dieselbe Mail zweimal gelesen ergibt denselben Wert und damit keine Dublette.
+function messageIdOf(mail) {
+  const raw = String((mail && mail.messageId) || "").trim();
+  if (raw) return raw.slice(0, 500);
+  const basis = `${senderAddress(mail)}|${mail && mail.subject}|${(mail && mail.date && new Date(mail.date).getTime()) || ""}|${(mail && mail.text ? String(mail.text).slice(0, 500) : "")}`;
+  return `<sha256-${crypto.createHash("sha256").update(basis).digest("hex").slice(0, 32)}@tickets.local>`;
+}
+
+function bodyText(mail) {
+  const text = mail && mail.text ? String(mail.text).trim() : "";
+  const fromHtml = text ? "" : htmlToText(mail && mail.html);
+  return (text || fromHtml || "(kein Text)").slice(0, MAX_BODY_CHARS);
+}
+
+function mailSize(mail) {
+  if (mail && Number.isFinite(mail.size)) return mail.size;
+  const attachments = (mail && mail.attachments) || [];
+  const attachmentBytes = attachments.reduce((sum, a) => sum + (Number(a.size) || (a.content ? a.content.length : 0)), 0);
+  return String((mail && mail.text) || "").length + String((mail && mail.html) || "").length + attachmentBytes;
+}
+
+// Anhänge einer Mail, gefiltert auf dieselben Grenzen wie beim Upload über die Oberfläche.
+function usableAttachments(mail, check) {
+  const out = [];
+  for (const a of (mail && mail.attachments) || []) {
+    if (out.length >= MAX_ATTACHMENTS_PER_MAIL) break;
+    if (a.contentDisposition === "inline" && a.related) continue;
+    const content = a.content && Buffer.isBuffer(a.content) ? a.content : a.content ? Buffer.from(a.content) : null;
+    if (!content || content.length === 0 || content.length > MAX_ATTACHMENT_BYTES) continue;
+    const verdict = check({ filename: a.filename, mime: a.contentType, size: content.length });
+    if (verdict.error) continue;
+    out.push({ filename: verdict.filename, mime: verdict.mime, size: content.length, content });
+  }
+  return out;
+}
+
+// Verarbeitet eine geparste Nachricht. `hooks` kapselt alles, was Datenbank oder Dateisystem
+// anfasst — damit ist diese Funktion ohne Postfach und ohne Server testbar:
+//   recordMessage({ messageId, ticketId, commentId, from, subject, outcome })
+//   findMessage(messageId) -> row | null
+//   findTicketByNumber(number) -> ticket | null
+//   createTicketFromMail({ customerId, title, description, reporterName, reporterEmail, lookupSource })
+//   addComment({ ticketId, body, author }) -> { id }
+//   saveAttachment({ ticketId, commentId, filename, mime, size, content })
+//   lookupCustomer(email) -> Promise<{ customerId, source }> | { customerId, source } | null
+//   unassignedCustomerId() -> number
+//   confirm(ticket) -> Promise
+async function handleMail(mail, hooks) {
+  const messageId = messageIdOf(mail);
+  const from = senderAddress(mail);
+  const subject = String((mail && mail.subject) || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, MAX_SUBJECT_CHARS);
+
+  if (hooks.findMessage(messageId)) return { action: "dublette", messageId };
+
+  const record = (outcome, extra = {}) => {
+    hooks.recordMessage({ messageId, ticketId: extra.ticketId || null, commentId: extra.commentId || null, from, subject, outcome });
+    return { action: outcome, messageId, ...extra };
+  };
+
+  if (ownAddresses().has(from)) return record("schleife");
+  const size = mailSize(mail);
+  if (size > MAX_MAIL_BYTES) return record("zu_gross");
+  const auto = autoReplyReason(mail);
+  if (auto) return record("auto_antwort", { reason: auto });
+  if (!from) return record("ohne_absender");
+
+  const body = bodyText(mail);
+  const attachments = usableAttachments(mail, hooks.checkFile);
+
+  // Fall 1: Betreff trägt eine Ticketnummer → öffentlicher Kommentar am bestehenden Ticket.
+  const number = parseTicketNumber(subject);
+  if (number != null) {
+    const ticket = hooks.findTicketByNumber(number);
+    if (ticket) {
+      const comment = hooks.addComment({ ticketId: ticket.id, body, author: from });
+      for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: comment.id, ...a });
+      return record("kommentar", { ticketId: ticket.id, commentId: comment.id, attachments: attachments.length });
+    }
+    // Nummer unbekannt (gelöscht oder erfunden): als neues Ticket aufnehmen, nichts verwerfen.
+  }
+
+  // Fall 2: neues Ticket. Kunde über die gekapselte Zuordnung, sonst der Sammelkunde. `await`,
+  // weil die Zuordnung seit dem Kundenstamm-Anschluss erst zentral, dann lokal sucht (Netzaufruf).
+  const match = await hooks.lookupCustomer(from);
+  const customerId = match ? match.customerId : hooks.unassignedCustomerId();
+  const ticket = hooks.createTicketFromMail({
+    customerId,
+    title: subject || "(kein Betreff)",
+    description: body,
+    reporterName: senderName(mail) || from,
+    reporterEmail: from,
+    lookupSource: match ? match.source : "unzugeordnet",
+  });
+  if (!ticket) return record("fehler");
+  for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: null, ...a });
+  const result = record("ticket", { ticketId: ticket.id, attachments: attachments.length, assigned: !!match });
+  if (hooks.confirm) await hooks.confirm(ticket);
+  return result;
+}
+
+// Ein Durchlauf über das Postfach: nur UNSEEN, danach \Seen setzen (nie löschen). Fehler landen
+// im Log und beenden nur diesen Durchlauf — der nächste versucht es in 60 s wieder.
+async function pollOnce(hooks, deps = {}) {
+  const cfg = imapConfig();
+  if (!imapConfigured()) return { skipped: "nicht eingerichtet" };
+  const { ImapFlow } = deps.imapflow || require("imapflow");
+  const { simpleParser } = deps.mailparser || require("mailparser");
+  const client = new ImapFlow({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: cfg.auth,
+    logger: false,
+    // Der Dienst läuft weiter, wenn das Postfach klemmt — kein Warten über den Takt hinaus.
+    socketTimeout: 45000,
+  });
+  const summary = { processed: 0, results: [] };
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock(cfg.folder);
+    try {
+      for await (const message of client.fetch({ seen: false }, { source: true, uid: true, size: true })) {
+        if (!message.source) continue;
+        if (Number(message.size) > MAX_MAIL_BYTES) {
+          await client.messageFlagsAdd({ uid: String(message.uid) }, ["\\Seen"], { uid: true });
+          continue;
+        }
+        try {
+          const parsed = await simpleParser(message.source);
+          parsed.size = Number(message.size) || message.source.length;
+          summary.results.push(await handleMail(parsed, hooks));
+          summary.processed += 1;
+        } catch (err) {
+          console.error("tickets: E-Mail konnte nicht verarbeitet werden:", err.message);
+        }
+        // Auch eine nicht verwertbare Mail wird gelesen markiert, sonst läuft sie in jeder Runde
+        // erneut auf. Gelöscht wird nie — das Postfach bleibt die Quelle der Wahrheit.
+        await client.messageFlagsAdd({ uid: String(message.uid) }, ["\\Seen"], { uid: true });
+      }
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout().catch(() => {});
+  }
+  return summary;
+}
+
+// Takt alle 60 s, unref() — ein laufender Timer darf den Prozess nicht am Beenden hindern
+// (Tests, `docker stop`). Läuft nie zwei Durchläufe parallel.
+function startPolling(hooks, { intervalMs = POLL_INTERVAL_MS, deps } = {}) {
+  if (!imapConfigured()) return null;
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await pollOnce(hooks, deps);
+    } catch (err) {
+      console.error("tickets: E-Mail-Abruf fehlgeschlagen:", err.message);
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(tick, intervalMs);
+  if (typeof timer.unref === "function") timer.unref();
+  setTimeout(tick, 2000).unref();
+  return timer;
+}
+
+module.exports = {
+  POLL_INTERVAL_MS, MAX_MAIL_BYTES, MAX_ATTACHMENTS_PER_MAIL,
+  imapConfig, imapConfigured, imapStatus, htmlToText, headerValue, autoReplyReason,
+  senderAddress, senderName, parseTicketNumber, messageIdOf, bodyText, usableAttachments,
+  handleMail, pollOnce, startPolling, extractAddress, ownAddresses,
+};

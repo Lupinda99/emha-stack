@@ -1,0 +1,69 @@
+// Einstellungen der Verwaltung: SLA-Standardwerte je Priorität und die Signatur unter
+// Antwortmails. Alles liegt als Text in der Tabelle `settings`; strukturierte Werte als JSON,
+// das hier — und nur hier — geparst wird. Fehlt oder bricht ein Wert, gilt der eingebaute
+// Standard: eine kaputte Zeile darf den Service Desk nicht lahmlegen.
+const { DEFAULT_SLA } = require("./sla");
+
+const KEYS = {
+  slaResponse: "sla_default_response",
+  slaResolve: "sla_default_resolve",
+  signature: "mail_signature",
+};
+
+const SIGNATURE_MAX = 1000;
+
+function readRaw(db, key) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+  return row ? row.value : null;
+}
+
+function writeRaw(db, key, value, actor) {
+  db.prepare(
+    `INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+  ).run(key, value, Date.now(), actor || null);
+}
+
+// JSON aus der Datenbank kann alt, halb oder von Hand verbogen sein — deshalb eigener try/catch
+// mit Rückfall auf den Standard statt einer Ausnahme mitten in einer Ticketanlage.
+function readTable(db, key, fallback) {
+  const raw = readRaw(db, key);
+  if (!raw) return { ...fallback };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ...fallback };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ...fallback };
+  const out = { ...fallback };
+  for (const prio of Object.keys(fallback)) {
+    const n = Number(parsed[prio]);
+    if (Number.isFinite(n) && n > 0 && n <= 8760) out[prio] = n;
+  }
+  return out;
+}
+
+// Standard-SLA, wie ihn die Verwaltung gesetzt hat (Vertragswerte gehen weiterhin vor).
+function slaDefaults(db) {
+  return {
+    response: readTable(db, KEYS.slaResponse, DEFAULT_SLA.response),
+    resolve: readTable(db, KEYS.slaResolve, DEFAULT_SLA.resolve),
+  };
+}
+
+function setSlaDefaults(db, { response, resolve }, actor) {
+  if (response) writeRaw(db, KEYS.slaResponse, JSON.stringify(response), actor);
+  if (resolve) writeRaw(db, KEYS.slaResolve, JSON.stringify(resolve), actor);
+}
+
+function signature(db) {
+  const raw = readRaw(db, KEYS.signature);
+  return raw == null ? "" : String(raw).slice(0, SIGNATURE_MAX);
+}
+
+function setSignature(db, text, actor) {
+  writeRaw(db, KEYS.signature, String(text == null ? "" : text).slice(0, SIGNATURE_MAX), actor);
+}
+
+module.exports = { KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, readRaw, writeRaw };

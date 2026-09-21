@@ -51,10 +51,11 @@ test("usageFromMinutes: Prozent, Rest, Überschreitung, ohne Kontingent null", (
 test("minutesInWindow zählt nur abrechenbare Einträge im Fenster", () => {
   const db = openDb(":memory:");
   migrate(db);
-  db.prepare("INSERT INTO customers (id, name, created_at) VALUES (1, 'K', 0)").run();
-  db.prepare("INSERT INTO contracts (id, customer_id, name, kind, period, period_start, created_at) VALUES (7, 1, 'V', 'stundenpaket', 'monat', '2026-09-01', 0)").run();
-  db.prepare("INSERT INTO tickets (id, number, customer_id, title, created_at, updated_at) VALUES (1, 1001, 1, 'T', 0, 0)").run();
-  const ins = db.prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, worked_on, created_at) VALUES (1, 1, 7, 'a', ?, ?, ?, 0)");
+  // Feste Kunden-ID 90: id 1 gehört seit Migration 2 dem Sammelkunden „Unzugeordnet".
+  db.prepare("INSERT INTO customers (id, name, created_at) VALUES (90, 'K', 0)").run();
+  db.prepare("INSERT INTO contracts (id, customer_id, name, kind, period, period_start, created_at) VALUES (7, 90, 'V', 'stundenpaket', 'monat', '2026-09-01', 0)").run();
+  db.prepare("INSERT INTO tickets (id, number, customer_id, title, created_at, updated_at) VALUES (1, 1001, 90, 'T', 0, 0)").run();
+  const ins = db.prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, worked_on, created_at) VALUES (1, 90, 7, 'a', ?, ?, ?, 0)");
   ins.run(30, 1, "2026-09-05");
   ins.run(45, 1, "2026-09-30");
   ins.run(60, 0, "2026-09-10"); // nicht abrechenbar

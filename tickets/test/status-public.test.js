@@ -1,0 +1,122 @@
+// Öffentlicher Statuslink für den Melder: Token, 404, Antwortformular, Honeypot, Rate-Limit.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-status-"));
+process.env.INTERNAL_SECRET = "test";
+process.env.BRAND_NAME = "Beispiel IT";
+process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
+delete process.env.TICKETS_SMTP_HOST;
+
+const { createApp } = require("../server");
+const { buildMessage } = require("../lib/mail");
+
+const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
+const PUBLIC = { "X-Internal-Auth": "test" };
+let server;
+let base;
+let ticketId;
+let token;
+
+async function call(method, url, { body, headers = AUTH, raw = false } = {}) {
+  const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (raw) return res;
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data, text };
+}
+
+before(async () => {
+  server = createApp().listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  await call("GET", "/api/me");
+  const customerId = (await call("POST", "/api/customers", { body: { name: "Musterbau GmbH" } })).data.id;
+  ticketId = (await call("POST", "/api/tickets", { body: { customerId, title: "Drucker druckt nicht", description: "Seit heute früh", reporterName: "Klara Melder", reporterEmail: "klara@musterbau.example" } })).data.id;
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  token = t.statusUrl.split("/").pop();
+});
+after(() => server.close());
+
+test("Jedes neue Ticket bekommt einen Statuslink mit mindestens 128 Bit Entropie", async () => {
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  assert.equal(t.statusUrl, `https://tickets.example.test/t/${token}`);
+  // 24 Byte base64url = 32 Zeichen
+  assert.equal(token.length, 32);
+  assert.match(token, /^[A-Za-z0-9_-]+$/);
+});
+
+test("Der Statuslink steht in der Eingangsbestätigung und in der Lösungsmeldung", () => {
+  const ticket = { number: 1001, title: "Drucker", reporter_name: "Klara" };
+  const url = "https://tickets.example.test/t/abc";
+  assert.ok(buildMessage("created", ticket, { statusUrl: url }).text.includes(url));
+  assert.ok(buildMessage("resolved", ticket, { statusUrl: url }).text.includes(url));
+  // Ohne Link bleibt die Mail unverändert und enthält keine leere Zeile mit Platzhalter.
+  assert.ok(!buildMessage("created", ticket, {}).text.includes("Stand jederzeit"));
+});
+
+test("Statusseite: unbekanntes Token ist 404 und verrät nichts", async () => {
+  const r = await call("GET", "/api/public/ticket/gibtsnicht", { headers: PUBLIC });
+  assert.equal(r.status, 404);
+  assert.equal(r.data.error, "Diesen Vorgang gibt es nicht (mehr).");
+});
+
+test("Statusseite: zeigt Nummer, Titel und Status als WORT, aber nichts Internes", async () => {
+  await call("POST", `/api/tickets/${ticketId}/comments`, { body: { body: "Interne Notiz, geht niemanden an", internal: true } });
+  await call("POST", `/api/tickets/${ticketId}/comments`, { body: { body: "Wir schauen uns das an." } });
+  await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 45, description: "Analyse" } });
+  const r = await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.label, "T-1001");
+  assert.equal(r.data.statusWord, "Neu");
+  assert.equal(r.data.brandName, "Beispiel IT");
+  assert.equal(r.data.comments.length, 1);
+  assert.equal(r.data.comments[0].body, "Wir schauen uns das an.");
+  const body = JSON.stringify(r.data);
+  assert.ok(!body.includes("Interne Notiz"), "interne Notiz darf nicht durchkommen");
+  assert.ok(!body.includes("Analyse"), "Zeiteinträge dürfen nicht durchkommen");
+  assert.ok(!body.includes("a.schmidt"), "Benutzernamen dürfen nicht durchkommen");
+});
+
+test("Statusseite: Antwort wird öffentlicher Kommentar und öffnet ein gelöstes Ticket wieder", async () => {
+  await call("PATCH", `/api/tickets/${ticketId}`, { body: { status: "geloest" } });
+  const r = await call("POST", `/api/public/ticket/${token}`, { headers: PUBLIC, body: { body: "Das Problem besteht weiter." } });
+  assert.equal(r.status, 201);
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  assert.equal(t.status, "offen");
+  const last = t.comments[t.comments.length - 1];
+  assert.equal(last.body, "Das Problem besteht weiter.");
+  assert.equal(last.internal, false);
+  assert.equal(last.author, "melder");
+  assert.ok(t.events.some((e) => e.kind === "public_reply" && e.payload.quelle === "formular"));
+});
+
+test("Statusseite: leere Antwort ist 400, Honeypot bekommt 200 ohne Kommentar", async () => {
+  assert.equal((await call("POST", `/api/public/ticket/${token}`, { headers: PUBLIC, body: { body: "   " } })).status, 400);
+  const before = (await call("GET", `/api/tickets/${ticketId}`)).data.comments.length;
+  const trap = await call("POST", `/api/public/ticket/${token}`, { headers: PUBLIC, body: { body: "Ich bin ein Bot", website: "https://spam.example" } });
+  assert.equal(trap.status, 200);
+  assert.equal(trap.data.ok, true);
+  assert.equal((await call("GET", `/api/tickets/${ticketId}`)).data.comments.length, before);
+});
+
+test("Statusseite: Antworten sind auf 10 je Minute gebremst", async () => {
+  let limited = 0;
+  for (let i = 0; i < 14; i += 1) {
+    const r = await call("POST", `/api/public/ticket/${token}`, { headers: PUBLIC, body: { body: `Nachfrage ${i}` } });
+    if (r.status === 429) limited += 1;
+  }
+  assert.ok(limited > 0, "nach zehn Antworten je Minute muss 429 kommen");
+});
+
+test("Statusseite: /t/<token> liefert die Seite, ohne das Token preiszugeben", async () => {
+  const res = await call("GET", `/t/${token}`, { headers: PUBLIC, raw: true });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes("<title>"));
+  assert.ok(!html.includes(token), "die Seite darf das Token nicht im Markup wiederholen");
+});

@@ -5,20 +5,23 @@
 tickets nimmt Störungen und Anfragen der Kunden eines Systemhauses als Tickets auf und
 bearbeitet sie mit Reaktions- und Lösungsfristen (SLA). Zu jedem Ticket wird Arbeitszeit erfasst,
 die gegen Wartungsverträge mit Stundenkontingent läuft. Daraus entsteht je Kunde und Zeitraum ein
-Leistungsnachweis als Tabelle, CSV oder Druckansicht — die Grundfunktionen von Autotask oder
-HaloPSA, zugeschnitten auf kleine Systemhäuser.
+Leistungsnachweis als Tabelle, CSV, PDF, Rechnungsexport oder Druckansicht — die Grundfunktionen
+von Autotask oder HaloPSA, zugeschnitten auf kleine Systemhäuser. Dazu ein Board, Massenaktionen,
+Wartungspläne, eine Stoppuhr, Berichte und ein Statuslink für den Melder.
 
 ## Für wen
 
 - **Techniker und Disponenten** legen Tickets an, weisen sie zu, kommentieren, erfassen Zeit.
 - **Geschäftsführung / Abrechnung** liest Kontingentstände und zieht den Leistungsnachweis.
-- **Kunden** melden Störungen ohne Konto über ein Meldeformular mit geheimem Link.
+- **Kunden** melden Störungen ohne Konto über ein Meldeformular mit geheimem Link und verfolgen
+  den Stand über einen Statuslink, den sie mit der Eingangsbestätigung bekommen.
 
 Alle angemeldeten Nutzer der Gruppe `tool-tickets` (und Superuser) dürfen Tickets, Kunden und
 Verträge anlegen und bearbeiten, Tags vergeben, Checklisten führen und Dateien anhängen. Nur
 Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und den Reiter „Verwaltung“
-öffnen (Kategorien, Tags, Vorlagen, SLA-Standard, E-Mail-Konto, Signatur); Zeiteinträge und
-Anhänge löscht oder ändert nur der Ersteller oder ein Admin.
+öffnen (Kategorien, Tags, Vorlagen, Wartungspläne, Automatisierungsregeln, SLA-Standard,
+E-Mail-Konto, Signatur); Zeiteinträge und Anhänge löscht oder ändert nur der Ersteller oder ein
+Admin.
 
 Kunden kommen aus dem zentralen Kundenstamm (App `customers`) — tickets hält davon einen lokalen
 Zwischenspeicher (Cache), damit Tickets, Verträge und Zeiteinträge auch dann funktionieren, wenn
@@ -33,20 +36,26 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    eigene SLA-Stunden je Priorität. Leere SLA-Felder übernehmen den Standard.
 3. **Tickets** → „Ticket anlegen“. Der erste aktive Vertrag des Kunden wird automatisch zugeordnet
    (oder im Dialog gewählt) und bestimmt die Fristen.
-4. Im Ticket: Status-Knöpfe, Zuständigkeit, Priorität, Tags, Checkliste, Anhänge, Kommentar
-   (öffentlich = zählt als erste Reaktion, intern = Notiz, wahlweise „An Melder senden“),
-   „Zeit erfassen“ (Minuten, abrechenbar, Beschreibung, Datum) und „Beobachten“.
-5. **Kunden** → „Meldeformular“ → „Aktivieren“ und den Link (maskiert, Auge, Kopieren) an den
-   Kunden geben.
-6. **Leistungsnachweis** → Kunde und Zeitraum wählen → Anzeigen, CSV, Drucken.
-7. Als Administrator: **Verwaltung** → Kategorien und Tags anlegen, eine Ticket-Vorlage bauen,
-   SLA-Standardwerte und Signatur setzen, E-Mail-Konto prüfen.
+4. Im Ticket: Status-Knöpfe, Zuständigkeit, Priorität, Tags, Checkliste, Anhänge, Verknüpfungen,
+   Kommentar (öffentlich = zählt als erste Reaktion, intern = Notiz, wahlweise „An Melder
+   senden“), „Zeit erfassen“ (Minuten, abrechenbar, Beschreibung, Datum), „Zeit messen“
+   (Stoppuhr) und „Beobachten“.
+5. **Board** → dieselben Tickets nach Status sortiert; verschieben mit Maus, Tastatur oder Menü.
+6. **Kunden** → „Meldeformular“ → „Aktivieren“ und den Link (maskiert, Auge, Kopieren) an den
+   Kunden geben. Den Statuslink je Ticket bekommt der Melder automatisch mit der Bestätigungsmail.
+7. **Leistungsnachweis** → Kunde und Zeitraum wählen → Anzeigen, CSV, PDF, Rechnungsexport,
+   Drucken.
+8. **Berichte** → Zeitraum wählen → Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote,
+   Auslastung, Top-Kategorien, jede Tabelle einzeln als CSV.
+9. Als Administrator: **Verwaltung** → Kategorien und Tags anlegen, eine Ticket-Vorlage bauen,
+   Wartungspläne und Automatisierungsregeln einrichten, SLA-Standardwerte und Signatur setzen,
+   E-Mail-Konto prüfen.
 
 Die Übersicht zeigt Kennzahlen (offen je Status, SLA verletzt, bald fällig, nicht zugewiesen,
 gelöst in 7 Tagen) sowie die Listen „SLA verletzt“ und „Mir zugewiesen“ (Listen auf 50 Zeilen
 gekappt, die Zähler nicht). Alle Ansichten sind über die Adresse erreichbar (`#/tickets`,
-`#/tickets/12`, `#/customers`, `#/contracts`, `#/report`, `#/admin`). Die Glocke in der Kopfzeile
-sammelt Benachrichtigungen zu beobachteten Tickets.
+`#/tickets/12`, `#/board`, `#/customers`, `#/contracts`, `#/report`, `#/stats`, `#/admin`). Die
+Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets.
 
 ## Funktionen
 
@@ -95,6 +104,42 @@ sammelt Benachrichtigungen zu beobachteten Tickets.
 - Link „Im Kundenstamm öffnen“ im Bearbeiten-Dialog eines Kunden (sobald er eine `central_id`
   hat) führt zur Kundenakte in `customers`.
 
+### Papierkorb: gelöschte Kunden verschwinden überall
+Was im Kundenstamm gelöscht wird, ist hier sofort weg — auch während der 30 Tage, die es dort im
+Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
+
+- **Ausgeblendet** sind alle Datensätze eines Kunden mit `active = 0`: Tickets (Liste, Board,
+  Übersicht, Kennzahlen), Verträge, Zeiteinträge, Wartungspläne, Berichte, die Glocke und die
+  Auswahlfelder. Der Kunde selbst zählt in jeder Kachel als 0.
+- **Ein zentraler Helfer** statt verstreuter Bedingungen: `lib/visibility.js` liefert das
+  SQL-Fragment `activeCustomerSql(<Spalte>)` und die Prüffunktion `guardCustomer()`. Jede
+  gefilterte Abfrage baut dasselbe Fragment ein.
+- **Direktaufruf per Kennung** (`GET /api/tickets/:id`, `GET /api/contracts/:id`, der
+  Leistungsnachweis) antwortet mit **404 „Kunde im Papierkorb“** — nicht 403: für den Aufrufer ist
+  der Datensatz schlicht nicht mehr da, und die Meldung sagt, warum. Neue Tickets, Verträge oder
+  Wartungspläne lassen sich für so einen Kunden nicht mehr anlegen.
+- **Hintergrundjobs**: Wartungspläne eines Kunden im Papierkorb laufen nicht mehr, und
+  Automatisierungsregeln greifen auf seinen Tickets nicht. Eine E-Mail, deren Absender zu einem
+  Kunden im Papierkorb gehört (oder die auf eines seiner Tickets antwortet), landet beim
+  Sammelkunden „Unzugeordnet“ statt den gelöschten Kunden stillschweigend weiterzuführen.
+- **Öffentliche Seiten** (`/f/<token>`, `/t/<token>` und ihre API-Pfade) antworten mit 404.
+- **Der Kunden-Reiter** zeigt ihn weiterhin unter „Inaktive einblenden (n im Papierkorb)“ mit dem
+  Wort **„im Papierkorb“** und dem Hinweis „Daten ausgeblendet · im Kundenstamm wiederherstellen“
+  samt Link dorthin. **Wiederhergestellt wird ausschließlich im Kundenstamm**; sobald `active`
+  dort wieder 1 ist, ist hier alles unverändert zurück — es wird nichts gelöscht und nichts
+  umgeschrieben.
+- **Endgültiges Löschen** macht der Pull: liefert der Kundenstamm einen Kunden mit `purgedAt`,
+  löscht `adapter.purge()` in einer Transaktion alle Zeilen der `refs`-Tabellen und danach den
+  Kunden. `refs` ist vollständig — jede Tabelle mit einer `customer_id` steht drin:
+  **`tickets`, `contracts`, `time_entries`, `recurring_tickets`** (ein Test liest die
+  Spaltenlisten aus `sqlite_master` und vergleicht sie damit). Alle Kindtabellen ohne eigene
+  `customer_id` (`ticket_comments`, `ticket_events`, `ticket_tags`, `ticket_checklist`,
+  `attachments`, `ticket_watchers`, `notifications`, `ticket_links`, `time_timers`,
+  `automation_runs`) hängen mit `ON DELETE CASCADE` an `tickets` und gehen dabei mit;
+  `mail_messages` hängt mit `ON DELETE SET NULL` daran und behält nur noch die Message-ID zur
+  Dublettenerkennung. Die **Anhangdateien** auf der Platte räumt eine Hülle um den Adapter in
+  `server.js` mit weg (`lib/customers-sync.js` bleibt byteidentisch unangetastet).
+
 ### Tickets
 - Fortlaufende Nummer ab **T-1001**. Status `neu` → `offen` → `wartet_kunde` → `geloest` →
   `geschlossen`; jeder Wechsel, jede Zuweisung und jede Prioritätsänderung landet im Verlauf.
@@ -103,13 +148,96 @@ sammelt Benachrichtigungen zu beobachteten Tickets.
 - Liste mit Filtern (Status, Kunde, Zuständig, Priorität, **Tag**, Volltext oder Nummer),
   Sortierung und Seiten zu 50 Einträgen.
 - Quelle je Ticket: `intern`, `formular` oder `email`.
-- Am Ticket hängen außerdem: **Tags** (Etiketten mit Farbe), eine **Checkliste**, **Anhänge**
-  und **Beobachter**.
+- Am Ticket hängen außerdem: **Tags** (Etiketten mit Farbe), eine **Checkliste**, **Anhänge**,
+  **Beobachter**, **Verknüpfungen** zu anderen Tickets und optional ein **Gerät** aus der
+  IT-Dokumentation.
+- Quelle `wartungsplan` kommt dazu, sobald Wartungspläne benutzt werden (siehe unten).
 - „Bearbeiten“ kann Kunde und Vertrag wechseln; SLA-Fristen werden aus dem neuen Vertrag ab der
   ursprünglichen Anlagezeit neu berechnet, und die Zeiteinträge des Tickets wandern mit (sonst
   zählten sie beim alten Kunden im Leistungsnachweis und Kontingent weiter).
 - Einzeilige Felder (Titel, Betreff, Namen, Kategorie) werden beim Speichern von Zeilenumbrüchen
   und Steuerzeichen bereinigt; die Beschreibung bleibt mehrzeilig.
+
+### Board (Kanban)
+- Eigener Reiter „Board“: eine Spalte je Status mit Zähler, Karten mit Nummer, Titel, Kunde,
+  Priorität **als Wort**, Zuständigem, SLA-Rest und Tags. Dieselben Filter wie die Liste (Kunde,
+  Zuständig, Priorität, Tag, Volltext).
+- Verschieben auf drei Wegen, alle mit demselben Ergebnis (Statuswechsel mit Verlaufseintrag):
+  1. **Maus**: Karte in eine andere Spalte ziehen.
+  2. **Tastatur**: Karte mit Tab ansteuern, mit **Pfeil links/rechts** die Zielspalte wählen
+     (die Karte sagt dann als Text, wohin Enter verschiebt), mit **Enter** verschieben, mit
+     **Escape** abbrechen. Enter ohne vorherige Pfeiltaste öffnet das Ticket.
+  3. **Menü** „Verschieben nach …“ auf jeder Karte — ein Dialog mit Auswahlliste.
+- Je Spalte werden höchstens 50 Karten gezeigt; der Zähler nennt trotzdem die volle Zahl, und
+  unter der Spalte steht „erste 50 von N angezeigt“.
+
+### Massenaktionen
+- In der Ticketliste hat jede Zeile ein Auswahlkästchen (24 px), im Kopf eines für „alle auf
+  dieser Seite“. Sobald etwas ausgewählt ist, erscheint die Aktionsleiste mit der Zahl im
+  Klartext.
+- Änderbar in einem Zug: **Status**, **Zuständiger** (auch „niemand“), **Priorität**, **Tag
+  hinzufügen**, **Tag entfernen**, **Kunde**. Leere Felder bedeuten „nicht ändern“.
+- Ein Aufruf (`POST /api/tickets/bulk`), **eine Transaktion**, höchstens **200 Tickets**. Ist auch
+  nur ein Ticket nicht auffindbar (oder gehört es zu einem Kunden im Papierkorb), scheitert die
+  ganze Aktion — es gibt kein halb geändertes Ergebnis.
+- Je Ticket entsteht derselbe Verlaufseintrag wie bei der Einzeländerung, zusätzlich mit dem
+  Vermerk, dass es eine Massenaktion war. Benachrichtigungen und Lösungsmails gehen erst nach der
+  Transaktion raus.
+- Ein Kundenwechsel per Massenaktion entfernt die Vertragszuordnung (der Vertrag gehört dem alten
+  Kunden), rechnet die SLA-Fristen aus dem Standard neu und zieht die Zeiteinträge mit.
+
+### Verknüpfen und Zusammenführen
+- **Verknüpfung** zwischen zwei Tickets mit einer Art: `bezug`, `duplikat` oder `blockiert`. Die
+  Richtung steckt in der Zeile; die Gegenseite liest sie umgekehrt („blockiert“ ↔ „wird blockiert
+  von“). Angelegt wird sie im Ticketdetail über die Ticketnummer, gelöst über das Papierkorbsymbol.
+- **Zusammenführen** (Knopf „Zusammenführen“ im Ticketkopf): die **Quelle** geht im **Ziel** auf.
+  Kommentare, Zeiteinträge und Anhänge wandern in das Ziel (Zeiteinträge übernehmen dabei Kunde
+  und Vertrag des Ziels), die Tags des Quelltickets ergänzen das Ziel, die Beobachter der Quelle
+  beobachten künftig das Ziel, und der Melder der Quelle kommt als Beobachter dazu, sofern es zu
+  seiner Adresse einen bekannten Benutzer gibt.
+- Die Quelle wird auf `geschlossen` gesetzt und bleibt als Verknüpfung „duplikat“ sichtbar —
+  gelöscht wird nichts, eine Zusammenführung bleibt nachvollziehbar. Ein zweiter Versuch auf
+  derselben Quelle ist 409.
+
+### Wartungspläne (wiederkehrende Tickets)
+- In der Verwaltung: Titel, Beschreibung, Kunde, Vertrag, Priorität, Kategorie, Zuständiger, Tags
+  und Checkliste, dazu ein Takt — **wöchentlich** (Wochentag) oder **monatlich / alle drei Monate
+  / jährlich** (Tag im Monat).
+- Fälligkeit liegt immer auf **07:00 UTC**; ein Tag über der Monatslänge rutscht auf den letzten
+  Tag des Monats (31. Januar → 28./29. Februar) und kehrt danach zurück.
+- Ein Minutenjob im Dienst legt fällige Tickets an (Quelle `wartungsplan`, Verlaufseintrag „Aus
+  Wartungsplan …“). Ein Plan, dessen Termin mehrfach überfällig ist (Dienst war länger aus),
+  erzeugt trotzdem **genau ein** Ticket; der nächste Termin wird bis in die Zukunft weitergeschoben.
+- „Ausführen“ legt sofort ein Ticket an — für den Probelauf nach dem Anlegen. Pausierte Pläne
+  (`aktiv` aus) laufen nicht mit, lassen sich aber weiterhin von Hand ausführen.
+- Eine Änderung am Takt setzt den nächsten Termin neu; eine Änderung nur am Titel lässt ihn stehen.
+
+### Timer (Stoppuhr)
+- Im Ticketkopf „Zeit messen“. Je Nutzer läuft höchstens **eine** Uhr; ein Start auf einem anderen
+  Ticket löst die vorige ab und sagt das in der Antwort, statt sie stillschweigend zu verwerfen.
+- Solange eine Uhr läuft, steht am unteren Rand eine Leiste mit Ticket und mm:ss. Die Ziffern
+  laufen jede Sekunde, die Ansage für Screenreader (`aria-live="polite"`) nennt nur die volle
+  Minute — eine Sekundenansage wäre unbenutzbar.
+- „Stoppen und erfassen“ erfasst **noch keine** Zeit: es öffnet den Zeiteintrag-Dialog mit den
+  gelaufenen Minuten (aufgerundet, mindestens 1). Erst das Absenden dort schreibt den Eintrag.
+  So wird aus einer vergessenen Uhr keine abgerechnete Nachtpause.
+
+### Berichte
+- Eigener Reiter „Berichte“ mit frei wählbarem Zeitraum (Schnellwahl laufender Monat / laufendes
+  Jahr) und fünf Auswertungen; jede Zahl steht mit ihrem Wort, jede Tabelle hat einen eigenen
+  CSV-Export (`?format=csv&table=…`), die Seite hat eine Druckansicht.
+  1. **Tickets je Kunde und Monat** — Kreuztabelle, Monatsspalten, Summe.
+  2. **Durchlaufzeit (Median)** von der Anlage bis zur Lösung, gesamt und je Priorität; gezählt
+     werden die im Zeitraum **gelösten** Tickets. Ohne Daten steht „keine Daten“, nicht 0.
+  3. **SLA-Quote** für Reaktion und Lösung in Prozent; gezählt werden nur **entschiedene**
+     Fristen (erfüllt oder verletzt), noch laufende bleiben außen vor.
+  4. **Auslastung je Techniker**: Einträge, Minuten gesamt / abrechenbar / nicht abrechenbar und
+     der abrechenbare Anteil.
+  5. **Häufigste Kategorien** mit Anteil in Prozent; Tickets ohne Kategorie stehen als „ohne
+     Kategorie“.
+- Die Berechnung liegt als reine Funktion in `lib/reports.js`. Tickets werden gegen das Fenster
+  [von 00:00 UTC, bis 24:00 UTC) gestellt, Zeiteinträge über ihren ISO-Tag — damit dieselbe
+  Auswertung auf jedem Rechner dieselbe Zahl ergibt.
 
 ### SLA
 - Fristen aus dem Vertrag (Stunden je Priorität, Reaktion und Lösung) oder aus dem Standard, der
@@ -141,6 +269,18 @@ sammelt Benachrichtigungen zu beobachteten Tickets.
   `Ticket;Titel;Datum;Mitarbeiter;Beschreibung;Minuten;Abrechenbar`, Summenzeilen am Ende; Werte
   mit `;`, `"` oder Zeilenumbruch stehen in Anführungszeichen. Dateiname
   `leistungsnachweis_<Kunde>_<von>_<bis>.csv` (ASCII-Fallback plus `filename*` in UTF-8).
+- **PDF** (`?format=pdf`): A4 hoch, Kopf mit `BRAND_NAME`, Kunde, Ansprechpartner und Zeitraum,
+  Tabelle je Ticket mit Einzelnachweisen, Summen in Minuten **und** Stunden, Verträge mit
+  Stundensatz und Betrag, Seitenzahlen „Seite x von y“. Erzeugt mit `pdfkit` und dessen
+  eingebauten Kernschriften Helvetica/Helvetica-Bold (WinAnsi — deckt Umlaute, ß und € ab); eine
+  eigene Schriftdatei liegt bewusst nicht im Image, genau wie in `labels`, `know` und `doku`.
+  Typografiezeichen außerhalb von Latin-1 („ – …) werden vorher durch ihre ASCII-Entsprechung
+  ersetzt.
+- **Rechnungsexport** (`?format=invoice-csv`): eine Zeile je Zeiteintrag, gruppiert nach Vertrag,
+  Spalten `Vertrag;Ticket;Datum;Beschreibung;Minuten;Stunden;Stundensatz;Betrag`, je Vertrag eine
+  **Sammelzeile** und am Ende eine Gesamtzeile. Nicht abrechenbare Positionen stehen mit Betrag
+  0 und dem Zusatz „(nicht abrechenbar)“ drin, statt zu fehlen — sonst müsste man raten, warum
+  Minuten fehlen.
 - Druckansicht über den Knopf „Drucken“ (`@media print` blendet Kopfzeile, Reiter und Formular aus).
 
 ### Meldeformular (öffentlich)
@@ -149,6 +289,21 @@ sammelt Benachrichtigungen zu beobachteten Tickets.
 - Felder: Name, E-Mail, Betreff, Beschreibung, Dringlichkeit (normal / hoch), Honeypot.
 - Ergebnis: Ticket mit Quelle `formular`, Kategorie „Störung“, erster aktiver Vertrag des Kunden;
   der Melder sieht die Ticketnummer.
+
+### Statusseite für den Melder (öffentlich)
+- Jedes Ticket bekommt beim Anlegen ein eigenes Token (24 Byte = 192 Bit, base64url). Der daraus
+  gebaute Link `PUBLIC_BASE_URL/t/<token>` steht in der **Eingangsbestätigung** und in der
+  **Lösungsmeldung** und im Ticketdetail (maskiert, mit Aufdecken und Kopieren).
+- Die Seite zeigt: Nummer, Titel, **Status als Wort**, Eingang, letzte Bearbeitung, die eigene
+  Meldung und die **öffentlichen** Kommentare. Sie zeigt **nicht**: interne Notizen, Zeiteinträge,
+  Anhänge, Zuständige, Benutzernamen oder irgendetwas eines anderen Kunden.
+- „Antwort schreiben“ legt einen öffentlichen Kommentar mit Autor `melder` und Verlaufseintrag
+  `public_reply` an. Auf einem gelösten oder geschlossenen Ticket setzt das den Status wieder auf
+  `offen` — genau wie eine Antwort per E-Mail. Beobachter werden benachrichtigt.
+- Honeypot wie beim Meldeformular (gefüllt → 200, aber ohne Kommentar), Rate-Limit 60/min für die
+  Seite und 10/min für Antworten.
+- Ältere Tickets (aus der Zeit vor dieser Erweiterung) bekommen ihr Token einmalig durch die
+  Migration nachgetragen.
 
 ### Tags, Kategorien, Vorlagen und Checklisten
 - **Tags** sind frei vergebbare Etiketten (Name + Farbe aus einer festen Palette: grau, blau,
@@ -229,17 +384,61 @@ sammelt Benachrichtigungen zu beobachteten Tickets.
   (also nachdem er die App einmal geöffnet hat) **und** SMTP eingerichtet ist, und höchstens
   **eine Mail je Nutzer, Ticket und 10 Minuten**. Der Eintrag in der Glocke kommt immer.
 
+### Gerät und Wissenseinträge (optional, aus anderen Apps)
+- **Betroffenes Gerät**: im Ticketdetail lässt sich ein Gerät aus der IT-Dokumentation (`doku`)
+  zuordnen. Am Ticket bleibt nur ein Verweis (`{app, customerCentralId, deviceId, name}`),
+  Gerätedaten werden nicht kopiert. Die Auswahlliste kommt über
+  `GET http://doku:3000/api/internal/customers/<centralId>/devices` mit dem Header
+  `X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET`. Der Baustein erscheint nur, wenn der Kunde eine
+  zentrale Kennung hat; ist doku nicht erreichbar oder kennt es den Kunden nicht, sagt der Dialog
+  das in einem Satz, und das Ticket bleibt unverändert.
+- **Passende Wissenseinträge**: ein Kasten in der Seitenspalte holt zum Tickettitel bis zu fünf
+  Treffer über `GET http://know:3000/api/internal/search?q=<Titel>` (gleicher Header). Solange
+  know diesen Endpunkt nicht hat (404) oder nichts passt, **bleibt der Kasten ganz aus** — ein
+  Kasten, der immer „nicht verfügbar“ sagt, hilft niemandem.
+
+### Automatisierungsregeln
+- Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.
+- Auslöser **„Beim Anlegen“** (`anlage`) läuft synchron bei jeder Ticketanlage — intern, über das
+  Meldeformular, per E-Mail und aus einem Wartungsplan. Das Ticket trägt seinen Zuständigen also
+  schon, wenn es zum ersten Mal geöffnet wird.
+- Auslöser **„Bei Inaktivität“** (`inaktiv`) läuft im Minutenjob über offene Tickets, an denen
+  seit *n* Tagen nichts passiert ist, und benachrichtigt den Zuständigen. Je Regel und Ticket
+  greift er **genau einmal**; eine Änderung an der Regel setzt dieses Gedächtnis zurück.
+- Bedingungen (alle optional, leer = gilt für jedes Ticket): Kunde, Kategorie, Priorität, Quelle,
+  bei „Bei Inaktivität“ zusätzlich **Tage** (Pflicht).
+- Aktionen (mindestens eine): Zuständigen setzen, Priorität setzen, Tags vergeben, interne Notiz
+  schreiben. Angewandt wird nur, was sich wirklich ändert — eine Regel, die einen Zuständigen
+  setzt, der schon dran steht, erzeugt keinen Verlaufseintrag und keine Mail.
+- Jede Wirkung steht mit Regelnamen im Verlauf (`automation`, `auto: true`).
+
+### Assistent
+- Das gemeinsame Assistenten-Widget (`/shared/assistant-widget.js`) ist eingebunden.
+  `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen
+  Vorschlag, den ein Mensch bestätigt; ausgeführt wird danach über die normale Schnittstelle mit
+  den Rechten des angemeldeten Nutzers.
+- Aktionen: **Ticket anlegen** (Kunde, Titel, Priorität), **Status setzen**, **Zeit erfassen** und
+  **Ticket suchen**. Die Suche ist lesend und kommt als Text zurück, ohne Bestätigungskarte.
+- Pfad und Rumpf des Aufrufs entstehen ausschließlich aus einer festen Aktionstabelle im Server;
+  Kennungen, die nicht im übergebenen Kontext stehen, werden abgelehnt. Die Seite führt zusätzlich
+  eine eigene Freigabeliste (`window.opsAssistantAllowedActions`).
+- Ohne `ANTHROPIC_API_KEY` antwortet der Endpunkt mit **503** und der Meldung „Funktion nicht
+  konfiguriert (ANTHROPIC_API_KEY fehlt)“ — nicht mit einem allgemeinen Fehler.
+- Rate-Limit 15 Anfragen je Minute und IP.
+
 ### Verwaltung (nur Administratoren)
 Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
 1. **Kategorien** pflegen (anlegen, umbenennen, Reihenfolge, aktiv/inaktiv, löschen).
 2. **Tags** pflegen (Name, Farbe aus der Palette, löschen).
 3. **Ticket-Vorlagen** pflegen (inkl. Tags und Checkliste, ein Punkt je Zeile).
-4. **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
+4. **Wartungspläne** pflegen (Takt, Inhalt, aktiv/pausiert, „Ausführen“ für den Probelauf).
+5. **Automatisierungsregeln** pflegen (Auslöser, Bedingungen, Aktionen, aktiv/pausiert).
+6. **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
    für Prioritäten, die ein Vertrag nicht regelt.
-5. **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
+7. **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
    Ordner. Zugangsdaten stehen ausschließlich in der Umgebung und werden **nie** angezeigt oder
    über die Oberfläche geändert.
-6. **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
+8. **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -251,10 +450,16 @@ Alle ohne Anmeldung erreichbar, alle rate-limitiert (in-memory, je IP):
 | `GET /form.css`, `GET /form.js` | – | Assets der Formularseite |
 | `GET /api/public/form/<token>` | 60/min | Nur bei gültigem, aktivem Token: **Kundenname** und `BRAND_NAME`; sonst 404 ohne Unterscheidung |
 | `POST /api/public/form/<token>` | 10/min | Legt ein Ticket an, antwortet mit der Ticketnummer. Honeypot gefüllt → 200 ohne Ticket und ohne Nummer |
+| `GET /t/<token>` | 60/min | Statische Statusseite, ohne Daten (das Token steht nur in der Adresszeile, nie im Markup) |
+| `GET /status.css`, `GET /status.js` | – | Assets der Statusseite |
+| `GET /api/public/ticket/<token>` | 60/min | Nur dieses eine Ticket: Nummer, Titel, Status **als Wort**, Zeiten, eigene Meldung, **öffentliche** Kommentare, `BRAND_NAME`. Keine internen Notizen, keine Zeiteinträge, keine Anhänge, keine Benutzernamen |
+| `POST /api/public/ticket/<token>` | 10/min | Antwort des Melders als öffentlicher Kommentar; öffnet ein gelöstes Ticket wieder. Honeypot gefüllt → 200 ohne Kommentar |
 
-Token-Vergleich per Datenbank-Lookup (`form_token = ? AND form_enabled = 1`), keine Enumeration,
-keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@public`-Matcher auf
-`/f/* /form.css /form.js /api/public/*`.
+Token-Vergleich per Datenbank-Lookup (`form_token = ? AND form_enabled = 1` bzw.
+`public_token = ?`), keine Enumeration, keine Nutzerdaten in Fehlermeldungen. Gehört der Kunde in
+den Papierkorb des Kundenstamms, antworten **alle** öffentlichen Pfade mit 404. Der Caddy-Block
+braucht dafür einen `@public`-Matcher auf
+`/f/* /form.css /form.js /t/* /status.css /status.js /api/public/*`.
 
 ## Umgebungsvariablen
 
@@ -262,7 +467,11 @@ keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@pub
 |---|---|---|
 | `INTERNAL_SECRET` | ja | Geheimnis, das Caddy als `X-Internal-Auth` mitschickt; leer = alles 403 |
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
-| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich; leer = Abgleich komplett aus, Kunden bleiben lokal (siehe Abschnitt „Kundenstamm“) |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte) und `know` (Wissenseinträge); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte- und Wissensbaustein ausgeblendet |
+| `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
+| `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
+| `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |
+| `ANTHROPIC_API_KEY` | optional | Schlüssel für den Assistenten; fehlt er, antwortet `/api/assistant/interpret` mit 503 und einer Meldung, sonst ändert sich nichts |
 | `PUBLIC_BASE_URL` | ja (Compose setzt `https://tickets.${DOMAIN}`) | Basis für Meldeformular-Links und die Deep-Links im Kundenstamm-Cockpit |
 | `DOMAIN` | optional | Fallback für `PUBLIC_BASE_URL` und `BRAND_NAME` |
 | `BRAND_NAME` | optional | Absender-/Betreffname in E-Mails, Name auf der Formularseite |
@@ -306,8 +515,12 @@ keine Nutzerdaten in Fehlermeldungen. Der Caddy-Block braucht dafür einen `@pub
 - Tabellen: `customers`, `contracts`, `tickets`, `ticket_comments`, `time_entries`,
   `ticket_events`, `users_seen`, `schema_version` sowie `settings`, `tags`, `ticket_tags`,
   `categories`, `ticket_templates`, `ticket_checklist`, `attachments`, `mail_messages`,
-  `ticket_watchers`, `notifications`, `notify_throttle`. Zeitstempel in Unix-Millisekunden,
+  `ticket_watchers`, `notifications`, `notify_throttle`, `ticket_links`, `recurring_tickets`,
+  `time_timers`, `automations`, `automation_runs`. Zeitstempel in Unix-Millisekunden,
   Datumsfelder als `JJJJ-MM-TT`.
+- Migration Version 4 ergänzt `tickets.public_token` (eindeutig, Statuslink) und
+  `tickets.device_ref_json` (Verweis auf ein Gerät in `doku`) und trägt den bestehenden Tickets
+  einmalig ein Token nach. Rein additiv, kein Tabellenumbau.
 - `mail_messages` hält je `Message-ID` fest, was mit einer Mail passiert ist (Ticket, Kommentar,
   Auto-Antwort, Dublette) und trägt die References-Kette für Antworten. Zeilen dieser Tabelle
   nicht löschen — sonst kann dieselbe Mail erneut zu einem Ticket werden.
@@ -334,8 +547,11 @@ Dr. Beispiel (Flatrate, läuft bald ab) und Kanzlei Muster & Partner (Einzelabre
 Tickets in allen Status und Prioritäten mit Kommentaren, Zeiteinträgen, Verlauf, einem
 SLA-verletzten und einem bald fälligen Ticket, dazu zwei Demo-Mitarbeiter in `users_seen`, vier
 Tags (Hardware, Netzwerk, Rückruf, Vor Ort) an einigen Tickets und eine Ticket-Vorlage „Neuer
-Mitarbeiter“ mit fünf Checklistenpunkten. Idempotent über Kundenname, Tickettitel, Tag- und
-Vorlagenname.
+Mitarbeiter“ mit fünf Checklistenpunkten. Dazu zwei **Wartungspläne** (monatliche Serverprüfung
+bei Musterbau, wöchentlicher Blick auf die Datensicherung bei der Zahnarztpraxis) und zwei
+**Automatisierungsregeln** (Formularmeldungen zuweisen, liegengebliebene Tickets melden). Jedes
+Demo-Ticket bekommt seinen eigenen Statuslink. Idempotent über Kundenname, Tickettitel, Tag-,
+Vorlagen-, Wartungsplan- und Regelname.
 
 ## Grenzen / nicht enthalten
 
@@ -350,8 +566,24 @@ Vorlagenname.
   entsprechend auch keine automatische Aufräumroutine für Dateien.
 - Benachrichtigungen erreichen nur Nutzer, die die App schon einmal geöffnet haben (nur dann
   kennt `users_seen` ihre Adresse). Kein Push, kein Chat, keine Eskalationsketten.
-- Keine Kundenansicht des Ticketstatus (der Melder bekommt nur Nummer und E-Mails).
-- Keine Rechnungserstellung — der Leistungsnachweis ist die Vorlage dafür.
+- Keine Rechnungserstellung — der Leistungsnachweis (PDF) und der Rechnungsexport (CSV) sind die
+  Vorlage dafür; Rechnungsnummern, Steuersätze und Mahnwesen gibt es hier nicht.
+- Board: kein freies Sortieren innerhalb einer Spalte (die Reihenfolge ist Priorität, dann
+  Kennung), keine Swimlanes, kein Limit je Spalte, höchstens 50 Karten je Spalte sichtbar.
+- Wartungspläne: der Takt kennt nur Wochentag bzw. Tag im Monat, keine Uhrzeit (immer 07:00 UTC),
+  keine Feiertagsregeln und kein „am letzten Werktag“.
+- Automatisierungsregeln: eine Bedingungsebene ohne UND/ODER-Verschachtelung, keine Aktion
+  „E-Mail an den Kunden“, kein Verschieben auf einen anderen Kunden.
+- Timer: keine Zeitmessung über mehrere Geräte hinweg (die Uhr läuft serverseitig je Benutzername,
+  aber es gibt keine Warnung, wenn sie über Nacht weiterläuft — der Vorschlag im Dialog ist
+  deshalb änderbar).
+- Statusseite: kein Dateianhang durch den Melder, keine Anmeldung, kein Ablaufdatum des Links —
+  wer ihn hat, sieht dieses eine Ticket, bis es gelöscht wird oder der Kunde in den Papierkorb
+  wandert.
+- Geräte und Wissenseinträge kommen ausschließlich lesend aus `doku` bzw. `know`; tickets legt
+  dort nichts an und speichert nur einen Verweis.
+- Assistent: genau ein Vorschlag je Anfrage, kein Ausführen mehrerer Schritte, kein Gedächtnis
+  über den Chat hinaus.
 - Rate-Limits sind prozesslokal (ein Container), nach Neustart zurückgesetzt.
 - Stammdaten wie Adresse, weitere Ansprechpartner und Tags gehören seit der Kundenstamm-Anbindung
   in die App `customers` — tickets zeigt sie nicht mehr im Kunden-Dialog. `lib/customers-sync.js`

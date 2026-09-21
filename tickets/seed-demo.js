@@ -7,16 +7,18 @@
 "use strict";
 
 const crypto = require("crypto");
-const { getDb, nextTicketNumber } = require("./lib/db");
+const { getDb, nextTicketNumber, newPublicToken } = require("./lib/db");
 const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
+const recurring = require("./lib/recurring");
 
 const HELP = `Demo-Seed für tickets
 
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zehn Tickets mit Kommentaren, Zeiteinträgen und Verlauf
-sowie einem aktiven Meldeformular an. Erkennt vorhandene Demo-Daten am Kundennamen und Tickettitel
-und legt nichts doppelt an.
+sowie einem aktiven Meldeformular an. Dazu vier Tags an einigen Tickets und eine Ticket-Vorlage
+mit Checkliste. Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am
+Tickettitel und legt nichts doppelt an.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -31,6 +33,76 @@ const DAY = 24 * HOUR;
 const DEMO_USERS = [
   { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example" },
   { username: "b.keller", name: "Ben Keller", email: "b.keller@example" },
+];
+
+// Tags und eine Vorlage, damit Filter, Etiketten und „Neu aus Vorlage" sofort etwas zeigen.
+// Farben nur aus der festen Palette (grau, blau, gruen, gelb, rot).
+const DEMO_TAGS = [
+  { name: "Hardware", color: "blau" },
+  { name: "Netzwerk", color: "gruen" },
+  { name: "Rückruf", color: "gelb" },
+  { name: "Vor Ort", color: "grau" },
+];
+
+// Welcher Tag an welchem Demo-Ticket hängt (über den Tickettitel zugeordnet).
+const DEMO_TICKET_TAGS = {
+  "Drucker im Bauleiterbüro druckt nicht": ["Hardware"],
+  "VPN-Zugang für neuen Polier einrichten": ["Netzwerk"],
+  "Server: Backup-Job seit 3 Tagen fehlgeschlagen": ["Hardware", "Vor Ort"],
+  "Praxissoftware startet auf Behandlungsplatz 2 nicht": ["Rückruf"],
+  "beA-Anbindung: Signaturkarte wird nicht erkannt": ["Hardware", "Rückruf"],
+};
+
+const DEMO_TEMPLATE = {
+  name: "Neuer Mitarbeiter",
+  title: "Arbeitsplatz für neue Kollegin/neuen Kollegen einrichten",
+  description: "Bitte Name, Abteilung, Starttermin und benötigte Software ergänzen.",
+  priority: "normal",
+  category: "Änderung",
+  tags: ["Hardware"],
+  checklist: ["Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen", "Einweisung terminieren"],
+};
+
+// Wartungspläne und Automatisierungsregeln, damit Board, Verwaltung und der Minutenjob in einer
+// frischen Installation nicht leer dastehen. Idempotent über Titel bzw. Namen.
+const DEMO_RECURRING = [
+  {
+    customer: "Musterbau GmbH",
+    title: "Monatliche Serverprüfung",
+    description: "Sichtprüfung der Server, Backups kontrollieren, Updates einspielen.",
+    priority: "normal",
+    category: "Projekt",
+    assignee: "a.schmidt",
+    interval: "monatlich",
+    dayOfMonth: 1,
+    checklist: ["Backup-Protokoll prüfen", "Freien Speicher prüfen", "Sicherheitsupdates einspielen", "Ergebnis im Ticket festhalten"],
+  },
+  {
+    customer: "Zahnarztpraxis Dr. Beispiel",
+    title: "Wöchentlicher Blick auf die Datensicherung",
+    description: "Kurzkontrolle der nächtlichen Sicherung der Praxissoftware.",
+    priority: "hoch",
+    category: "Projekt",
+    assignee: "b.keller",
+    interval: "woechentlich",
+    weekday: 1,
+    checklist: ["Sicherungsprotokoll lesen", "Bei Fehlern Rücksprache mit der Praxis"],
+  },
+];
+
+const DEMO_AUTOMATIONS = [
+  {
+    name: "Meldungen aus dem Formular übernehmen",
+    trigger: "anlage",
+    conditions: { source: "formular" },
+    actions: { assignee: "a.schmidt", comment: "Automatisch zugewiesen: Meldung kam über das Kundenformular." },
+  },
+  {
+    name: "Liegengebliebene Tickets melden",
+    trigger: "inaktiv",
+    conditions: { days: 14 },
+    actions: { priority: "hoch", comment: "Seit 14 Tagen keine Änderung — bitte beim Kunden nachfassen." },
+  },
 ];
 
 // period_start: erster Tag des laufenden Monats, damit der Kontingentbalken sofort etwas zeigt.
@@ -123,10 +195,34 @@ function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
   const today = todayIso(now);
-  const summary = { customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, ticketsCreated: 0, ticketsExisting: 0 };
+  const summary = {
+    customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, ticketsCreated: 0, ticketsExisting: 0,
+    tagsCreated: 0, templatesCreated: 0, recurringCreated: 0, recurringExisting: 0, automationsCreated: 0, automationsExisting: 0,
+  };
 
   const seedUsers = db.prepare("INSERT OR IGNORE INTO users_seen (username, name, email, last_seen_at) VALUES (?, ?, ?, ?)");
   if (!dryRun) for (const u of DEMO_USERS) seedUsers.run(u.username, u.name, u.email, now);
+
+  // Tags: über den Namen erkannt (UNIQUE COLLATE NOCASE), ein zweiter Lauf legt keine doppelten an.
+  const tagIds = new Map();
+  for (const tag of DEMO_TAGS) {
+    const existing = db.prepare("SELECT id FROM tags WHERE name = ?").get(tag.name);
+    if (existing) {
+      tagIds.set(tag.name, existing.id);
+      continue;
+    }
+    summary.tagsCreated++;
+    if (!dryRun) tagIds.set(tag.name, db.prepare("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)").run(tag.name, tag.color, now).lastInsertRowid);
+  }
+
+  if (!db.prepare("SELECT id FROM ticket_templates WHERE name = ?").get(DEMO_TEMPLATE.name)) {
+    summary.templatesCreated++;
+    if (!dryRun) {
+      const ids = DEMO_TEMPLATE.tags.map((n) => tagIds.get(n)).filter(Boolean);
+      db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(DEMO_TEMPLATE.name, DEMO_TEMPLATE.title, DEMO_TEMPLATE.description, DEMO_TEMPLATE.priority, DEMO_TEMPLATE.category, JSON.stringify(ids), JSON.stringify(DEMO_TEMPLATE.checklist), now);
+    }
+  }
 
   const contractsByCustomer = new Map();
   for (const def of demoCustomers(today)) {
@@ -165,8 +261,8 @@ function run({ dryRun = false } = {}) {
 
   const insertTicket = db.prepare(
     `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
-       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertComment = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)");
   const insertTime = db.prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -189,7 +285,7 @@ function run({ dryRun = false } = {}) {
       const description = `${t.title}.\n\nDemo-Ticket: Beschreibung des gemeldeten Problems, Schritte zur Reproduktion und betroffene Geräte stünden hier.`;
       const info = insertTicket.run(
         nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, description, t.status, t.priority, t.category, t.assignee,
-        t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, createdAt, updatedAt
+        t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(), createdAt, updatedAt
       );
       const ticketId = info.lastInsertRowid;
       insertEvent.run(ticketId, actor, "created", JSON.stringify({ source: t.source, priority: t.priority }), createdAt);
@@ -200,6 +296,10 @@ function run({ dryRun = false } = {}) {
       if (t.status === "wartet_kunde") insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "offen", to: "wartet_kunde" }), firstResponseAt || createdAt);
       if (resolvedAt) insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "offen", to: "geloest" }), resolvedAt);
       if (closedAt) insertEvent.run(ticketId, t.assignee, "status", JSON.stringify({ from: "geloest", to: "geschlossen" }), closedAt);
+      for (const name of DEMO_TICKET_TAGS[t.title] || []) {
+        const tagId = tagIds.get(name);
+        if (tagId) db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)").run(ticketId, tagId, createdAt);
+      }
       for (const c of t.comments) insertComment.run(ticketId, c.author, c.body, c.internal, createdAt + c.afterHours * HOUR);
       for (const e of t.time) {
         const workedAt = resolvedAt || firstResponseAt || createdAt;
@@ -208,6 +308,38 @@ function run({ dryRun = false } = {}) {
     }
   });
   tx(demoTickets());
+
+  // Wartungspläne: über Kunde + Titel erkannt.
+  for (const plan of DEMO_RECURRING) {
+    const link = contractsByCustomer.get(plan.customer);
+    if (!link) continue;
+    if (db.prepare("SELECT id FROM recurring_tickets WHERE customer_id = ? AND title = ?").get(link.customerId, plan.title)) {
+      summary.recurringExisting++;
+      continue;
+    }
+    summary.recurringCreated++;
+    if (dryRun) continue;
+    const next = recurring.firstRunAt(plan, now);
+    db.prepare(
+      `INSERT INTO recurring_tickets (title, description, customer_id, contract_id, priority, category, assignee,
+         tags_json, checklist_json, "interval", weekday, day_of_month, next_run_at, active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, 1, ?)`
+    ).run(plan.title, plan.description, link.customerId, link.contract ? link.contract.id : null, plan.priority, plan.category, plan.assignee,
+      JSON.stringify(plan.checklist), plan.interval, plan.weekday || null, plan.dayOfMonth || null, next, now);
+  }
+
+  // Automatisierungsregeln: über den Namen erkannt.
+  for (const rule of DEMO_AUTOMATIONS) {
+    if (db.prepare("SELECT id FROM automations WHERE name = ?").get(rule.name)) {
+      summary.automationsExisting++;
+      continue;
+    }
+    summary.automationsCreated++;
+    if (dryRun) continue;
+    db.prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, 1, ?)')
+      .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), now);
+  }
+
   return summary;
 }
 
@@ -217,6 +349,9 @@ function printSummary(summary, dryRun) {
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
   console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
+  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated}`);
+  console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
+  console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
@@ -237,4 +372,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, demoCustomers, demoTickets, DEMO_USERS };
+module.exports = { run, demoCustomers, demoTickets, DEMO_USERS, DEMO_TAGS, DEMO_TEMPLATE, DEMO_RECURRING, DEMO_AUTOMATIONS };

@@ -10,9 +10,14 @@
     "seed:demo": "node seed-demo.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.32.1",
     "better-sqlite3": "^11.10.0",
     "express": "^4.21.1",
-    "nodemailer": "^10.0.10"
+    "imapflow": "^1.7.8",
+    "mailparser": "^3.9.28",
+    "multer": "^2.4.0",
+    "nodemailer": "^10.0.10",
+    "pdfkit": "^0.15.2"
   },
   "overrides": {
     "qs": "^6.16.0"

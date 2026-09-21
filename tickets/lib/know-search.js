@@ -1,0 +1,52 @@
+// Passende Wissenseinträge aus know zum Titel eines Tickets. know beantwortet das über
+// GET /api/internal/search?q=… mit demselben Header wie der Kundenstamm-Endpunkt.
+//
+// Solange know den Endpunkt noch nicht hat, kommt ein 404 zurück — dann ist { available: false }
+// die Antwort und die Oberfläche blendet den Kasten aus. Ein Wissensvorschlag ist Beiwerk; er
+// darf ein Ticketdetail niemals aufhalten oder mit einer Fehlermeldung zumüllen.
+const DEFAULT_BASE_URL = "http://know:3000";
+const DEFAULT_TIMEOUT_MS = 4000;
+const MAX_HITS = 5;
+const MAX_QUERY = 200;
+
+// Eine Trefferzeile auf das beschränken, was die Oberfläche zeigt. Ohne Titel ist ein Treffer
+// nicht darstellbar und fällt weg.
+function cleanHit(raw) {
+  if (!raw || !raw.title) return null;
+  return {
+    id: raw.id != null ? String(raw.id) : null,
+    title: String(raw.title).slice(0, 300),
+    url: typeof raw.url === "string" ? raw.url.slice(0, 500) : null,
+  };
+}
+
+async function search(query, { baseUrl = DEFAULT_BASE_URL, secret, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS, limit = MAX_HITS } = {}) {
+  const q = String(query || "").trim().slice(0, MAX_QUERY);
+  if (!secret) return { available: false, reason: "kein-secret", items: [] };
+  if (!q) return { available: true, items: [] };
+  const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+  const root = String(baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await doFetch(`${root}/api/internal/search?q=${encodeURIComponent(q)}`, {
+      headers: { "X-Internal-Auth": secret, "X-Origin-App": "tickets", accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { available: false, reason: "nicht-gefunden", items: [] };
+    if (!res.ok) return { available: false, reason: `http-${res.status}`, items: [] };
+    const data = await res.json().catch(() => null);
+    const list = data && Array.isArray(data.items) ? data.items : [];
+    const items = list
+      .slice(0, Math.min(Number(limit) || MAX_HITS, MAX_HITS))
+      .map(cleanHit)
+      .filter(Boolean);
+    return { available: true, items };
+  } catch (err) {
+    return { available: false, reason: err && err.name === "AbortError" ? "zeitueberschreitung" : "nicht-erreichbar", items: [] };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+module.exports = { search, DEFAULT_BASE_URL, MAX_HITS };

@@ -2,26 +2,77 @@
 // Verdrahtung; die Logik (SLA, Periodenfenster, Validierung, Bericht) liegt in lib/.
 //
 // PUBLIC PATHS: (ohne Anmeldung erreichbar, Caddy-@public-Matcher; alle rate-limitiert)
-//   GET  /f/*                     Meldeformular-Seite (public/form.html)
-//   GET  /form.css /form.js       Assets der Formularseite
-//   GET  /api/public/form/:token  Kundenname zum Formular-Token
-//   POST /api/public/form/:token  Ticket per Formular anlegen
+//   GET  /f/*                          Meldeformular-Seite (public/form.html)
+//   GET  /form.css /form.js            Assets der Formularseite
+//   GET  /api/public/form/:token       Kundenname zum Formular-Token
+//   POST /api/public/form/:token       Ticket per Formular anlegen
+//   GET  /t/*                          Statusseite für den Melder (public/status.html)
+//   GET  /status.css /status.js        Assets der Statusseite
+//   GET  /api/public/ticket/:token     Status, öffentliche Kommentare
+//   POST /api/public/ticket/:token     Antwort des Melders als öffentlicher Kommentar
+//
+// GET /api/internal/customers/:centralId/summary läuft VOR der normalen Internal-Auth-Sperre und
+// prüft ausschließlich CUSTOMERS_INTERNAL_SECRET (Cockpit-Kachel für den zentralen Kundenstamm,
+// siehe docs/module/customers.md); alle anderen /api/*-Pfade bleiben hinter INTERNAL_SECRET.
 const express = require("express");
 const crypto = require("crypto");
+const fs = require("fs");
 const path = require("path");
+const multer = require("multer");
 
-const { getDb, nextTicketNumber } = require("./lib/db");
+const PDFDocument = require("pdfkit");
+
+const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
+const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
-const { emailAvailable, notify, ticketLabel } = require("./lib/mail");
+const { emailAvailable, notify, ticketLabel, sendReply, replySubject } = require("./lib/mail");
 const { leistungsnachweis, toCsv, validateRange } = require("./lib/report");
+const settings = require("./lib/settings");
+const A = require("./lib/attachments");
+const { lookupCustomerByEmail } = require("./lib/customer-lookup");
+const inbound = require("./lib/mail-inbound");
+const N = require("./lib/notify");
+const R = require("./lib/reports");
+const recurring = require("./lib/recurring");
+const AU = require("./lib/automations");
+const dokuDevices = require("./lib/doku-devices");
+const knowSearch = require("./lib/know-search");
+const nachweisPdf = require("./lib/nachweis-pdf");
+const assistant = require("./lib/assistant");
+const anthropicGuard = require("./lib/anthropic-guard");
+const VIS = require("./lib/visibility");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://tickets.${DOMAIN}`;
+// Öffentliche Adresse des Kundenstamms — nur für den Link „im Kundenstamm ansehen" bei einem
+// Kunden im Papierkorb. Wiederhergestellt wird dort, nicht hier.
+const CUSTOMERS_PUBLIC_URL = process.env.CUSTOMERS_PUBLIC_URL || `https://customers.${DOMAIN}`;
 const PAGE_SIZE = 50;
+
+// Statuswörter für Benachrichtigungstexte und Mails. Die Oberfläche hat ihre eigene Tabelle;
+// diese hier geht in E-Mails und muss deshalb serverseitig existieren.
+const STATUS_WORDS = { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde", geloest: "Gelöst", geschlossen: "Geschlossen" };
+
+function ticketUrl(ticket) {
+  return `${PUBLIC_BASE_URL}/#/tickets/${ticket.id}`;
+}
+// Öffentlicher Statuslink für den Melder. Steht in der Bestätigungsmail; wer ihn hat, sieht
+// Nummer, Titel, Status und die öffentlichen Kommentare dieses EINEN Tickets — sonst nichts.
+function statusUrl(ticket) {
+  return ticket && ticket.public_token ? `${PUBLIC_BASE_URL}/t/${ticket.public_token}` : null;
+}
+
+// Download-Kopfzeilen für eine erzeugte Datei (CSV, PDF, Anhang). Header-Werte müssen Latin-1
+// sein (Node wirft sonst ERR_INVALID_CHAR): ASCII-Fallback im `filename`, der echte Name
+// UTF-8-kodiert im `filename*` (RFC 5987), das Browser bevorzugen.
+function sendAsAttachment(res, filename, contentType) {
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^A-Za-z0-9._-]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+}
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -40,9 +91,20 @@ function authUser(req) {
   };
 }
 
+// Der vom Browser gelieferte Dateiname kommt als Latin-1-Bytefolge an (busboy dekodiert Header
+// so); moderne Browser schicken darin UTF-8. Nur umdeuten, wenn überhaupt Bytes > 0x7F drin sind
+// und dabei etwas Gültiges herauskommt — sonst bliebe aus "Prüfprotokoll.pdf" Unsinn.
+function decodeFilename(name) {
+  const s = String(name || "");
+  if (!/[-ÿ]/.test(s)) return s;
+  const decoded = Buffer.from(s, "latin1").toString("utf8");
+  return decoded.includes("�") ? s : decoded;
+}
+
 function createApp() {
   const app = express();
   const db = getDb();
+  const ATTACHMENTS_DIR = attachmentsDir();
 
   // Express 4's router does not catch a promise rejected inside an async handler — left alone,
   // such a request just hangs forever with no response ever sent. Wrapping the route methods here,
@@ -61,6 +123,34 @@ function createApp() {
   });
 
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  // --- Kundenstamm: Cockpit-Endpunkt für customers -----------------------------------------------
+  // Eigene, frühe Middleware/Route NUR für /api/internal/*: geprüft wird ausschließlich
+  // CUSTOMERS_INTERNAL_SECRET (nicht das App-eigene INTERNAL_SECRET weiter unten), und sie läuft
+  // VOR der normalen Internal-Auth-Sperre — sonst käme der Kundenstamm nie durch, er kennt das
+  // App-eigene Secret nicht. Antwortet immer 404, nie 403: ohne Secret in der Umgebung, bei
+  // falschem/fehlendem Header oder bei unbekannter central_id — ein falscher Aufrufer kann so
+  // nicht unterscheiden, was genau nicht passte.
+  const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+  const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+    if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
+    if (!row) return res.status(404).end();
+    const openTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(row.id).n;
+    const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
+    const activeContracts = db.prepare("SELECT COUNT(*) AS n FROM contracts WHERE customer_id = ? AND active = 1").get(row.id).n;
+    res.json({
+      items: [
+        { label: "Offene Tickets", value: openTickets, url: `${PUBLIC_BASE_URL}/#/tickets?customer=${row.id}` },
+        { label: "Tickets gesamt", value: totalTickets, url: `${PUBLIC_BASE_URL}/#/tickets?customer=${row.id}` },
+        { label: "Aktive Verträge", value: activeContracts, url: `${PUBLIC_BASE_URL}/#/contracts?customer=${row.id}` },
+      ],
+    });
+  });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
@@ -85,12 +175,76 @@ function createApp() {
     customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
     contract: db.prepare("SELECT * FROM contracts WHERE id = ?"),
     ticket: db.prepare("SELECT * FROM tickets WHERE id = ?"),
+    recurring: db.prepare("SELECT * FROM recurring_tickets WHERE id = ?"),
+    automation: db.prepare("SELECT * FROM automations WHERE id = ?"),
     touchUser: db.prepare(
       `INSERT INTO users_seen (username, name, email, last_seen_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(username) DO UPDATE SET name = excluded.name, email = excluded.email, last_seen_at = excluded.last_seen_at`
     ),
     insertEvent: db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)"),
   };
+
+  // Die Anhänge liegen als Dateien neben der Datenbank; ein DELETE auf `attachments` räumt sie
+  // nicht mit weg. Deshalb bekommt der Adapter hier eine Hülle: sie merkt sich vor dem endgültigen
+  // Löschen die Pfade des Kunden und entfernt die Dateien danach. lib/customers-sync.js bleibt
+  // unangetastet (byteidentische Kopie im ganzen Stack).
+  function purgeWithAttachments(adapter) {
+    return {
+      ...adapter,
+      purge(localId) {
+        const paths = db
+          .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
+          .all(localId)
+          .map((r) => r.path);
+        const result = adapter.purge(localId);
+        for (const p of paths) {
+          try {
+            A.removeFile(ATTACHMENTS_DIR, p);
+          } catch (err) {
+            console.error("tickets: Anhangdatei konnte nach dem endgültigen Löschen nicht entfernt werden:", err.message);
+          }
+        }
+        return result;
+      },
+    };
+  }
+
+  // --- Kundenstamm-Abgleich (customers-sync.js) ----------------------------------------------------
+  // tickets' customers.created_at ist NOT NULL ohne Vorgabewert (Alt-Schema von vor dem
+  // Kundenstamm) — `defaults` sagt dem Adapter, diese Spalte bei insert() zusätzlich zu den fünf
+  // Sync-Spalten zu setzen (Bibliothek seit 2026-09-21 dafür erweitert).
+  const customerAdapter = purgeWithAttachments(
+    sqliteAdapter(db, {
+      table: "customers",
+      // Vollständig: JEDE Tabelle mit einer customer_id steht hier (siehe lib/visibility.js).
+      // Fehlte eine, blieben nach dem endgültigen Löschen Waisen zurück.
+      refs: VIS.CUSTOMER_REFS,
+      defaults: () => ({ created_at: Date.now() }),
+    })
+  );
+  const sync = createCustomerSync({
+    app: "tickets",
+    baseUrl: CUSTOMERS_URL,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    adapter: customerAdapter,
+    log: console,
+  });
+  app.customerSync = sync;
+  // Der Adapter ist der Weg, auf dem der Pull endgültig löscht — für Tests (und eine spätere
+  // Aufräumroutine) direkt erreichbar, ohne customers-sync.js dafür anzufassen.
+  app.customerAdapter = customerAdapter;
+  if (CUSTOMERS_INTERNAL_SECRET) {
+    // Fire-and-forget: createApp() ist synchron (server.js ruft .listen() direkt im Anschluss
+    // auf). start() wirft nie (Fehler werden intern geloggt), das .catch() ist nur zur Sicherheit.
+    // Tests, die eine abgeschlossene Übernahme brauchen, rufen sync.start()/sync.adopt() erneut
+    // selbst und awaiten es (idempotent).
+    sync
+      .start()
+      .then(() => deactivateUnassignedCentrally(db, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET, log: console }))
+      .catch((err) => console.warn("tickets: customers-sync konnte nicht starten:", err.message));
+  } else {
+    console.warn("tickets: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
+  }
 
   function customerName(id) {
     const c = id ? q.customer.get(id) : null;
@@ -113,6 +267,16 @@ function createApp() {
       // Token nur, wenn aktiv — ein deaktiviertes Formular hat keinen nutzbaren Link.
       formToken: row.form_enabled ? row.form_token : null,
       formUrl: row.form_enabled && row.form_token ? `${PUBLIC_BASE_URL}/f/${row.form_token}` : null,
+      // Kundenstamm: centralId ist gesetzt, sobald die Zeile übernommen wurde; ohne Kundenstamm
+      // (kein Secret) bleiben alle Zeilen lokal und centralId null.
+      centralId: row.central_id || null,
+      number: row.number || null,
+      active: row.active == null ? true : !!row.active,
+      // Papierkorb: ein im Kundenstamm gelöschter Kunde bleibt hier sichtbar (unter „Inaktive
+      // einblenden"), aber alle seine Datensätze sind ausgeblendet. Wiederhergestellt wird
+      // ausschließlich im Kundenstamm — deshalb der Link dorthin statt eines Knopfes hier.
+      inTrash: row.active != null && !row.active,
+      trashUrl: row.active != null && !row.active && row.central_id ? `${CUSTOMERS_PUBLIC_URL}/#/kunden/${row.central_id}` : null,
       createdAt: row.created_at,
     };
   }
@@ -165,6 +329,7 @@ function createApp() {
       slaResponseDueAt: row.sla_response_due_at,
       slaResolveDueAt: row.sla_resolve_due_at,
       sla: ticketSla(row, now),
+      deviceRef: parseJsonObject(row.device_ref_json),
       createdBy: row.created_by,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -173,6 +338,30 @@ function createApp() {
 
   function addEvent(ticketId, actor, kind, payload, now) {
     q.insertEvent.run(ticketId, actor || null, kind, JSON.stringify(payload || {}), now);
+  }
+
+  // Statuswechsel an einer Stelle: „gelöst" hält resolved_at fest, „geschlossen" zusätzlich
+  // closed_at, jeder andere Wechsel räumt beide wieder ab (Wiedereröffnung). Einzeländerung und
+  // Massenaktion gehen denselben Weg — sonst driften die beiden Pfade auseinander.
+  function setStatus(row, status, actor, now) {
+    if (status === row.status) return { changed: false, resolvedNow: false };
+    const sets = ["status = ?"];
+    const params = [status];
+    let resolvedNow = false;
+    if (status === "geloest") {
+      if (!row.resolved_at) { sets.push("resolved_at = ?"); params.push(now); }
+      sets.push("closed_at = NULL");
+      resolvedNow = true;
+    } else if (status === "geschlossen") {
+      if (!row.resolved_at) { sets.push("resolved_at = ?"); params.push(now); }
+      sets.push("closed_at = ?"); params.push(now);
+    } else {
+      sets.push("resolved_at = NULL", "closed_at = NULL");
+    }
+    sets.push("updated_at = ?"); params.push(now, row.id);
+    db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+    addEvent(row.id, actor, "status", { from: row.status, to: status }, now);
+    return { changed: true, resolvedNow };
   }
 
   // Vertrag für ein neues Ticket: explizit gewählt (muss zum Kunden gehören) oder der erste
@@ -187,29 +376,367 @@ function createApp() {
     return { contract: c || null };
   }
 
+  // Standard-SLA aus der Verwaltung. Bewusst bei jedem Aufruf gelesen: eine Änderung im Reiter
+  // „Verwaltung" gilt sofort für das nächste Ticket, ohne Neustart und ohne Cache-Falle.
+  function slaDefaults() {
+    return settings.slaDefaults(db);
+  }
+
   function createTicket({ value, source, actor, now }) {
     const customer = q.customer.get(value.customerId);
     if (!customer) return { error: "Kunde nicht gefunden", status: 404 };
+    // Für einen Kunden im Papierkorb entsteht kein neues Ticket mehr — auch nicht über Formular,
+    // E-Mail oder Wartungsplan.
+    if (customer.active != null && !customer.active) return { error: VIS.TRASH_MESSAGE, status: 404 };
     const resolved = resolveContract(customer.id, value.contractId);
     if (resolved.error) return { error: resolved.error, status: 400 };
     const contract = resolved.contract;
-    const due = computeDueDates({ createdAt: now, priority: value.priority, contract });
+    const due = computeDueDates({ createdAt: now, priority: value.priority, contract, defaults: slaDefaults() });
+    const template = value.templateId ? db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(value.templateId) : null;
+    if (value.templateId && !template) return { error: "Vorlage nicht gefunden", status: 404 };
     const insert = db.prepare(
       `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee,
-         reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const id = db.transaction(() => {
       const number = nextTicketNumber(db);
       const info = insert.run(
         number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee,
-        value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, now, now
+        value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(), now, now
       );
-      addEvent(info.lastInsertRowid, actor, "created", { source, priority: value.priority }, now);
-      if (value.assignee) addEvent(info.lastInsertRowid, actor, "assignee", { from: null, to: value.assignee }, now);
-      return info.lastInsertRowid;
+      const ticketId = info.lastInsertRowid;
+      addEvent(ticketId, actor, "created", { source, priority: value.priority }, now);
+      if (value.assignee) addEvent(ticketId, actor, "assignee", { from: null, to: value.assignee }, now);
+      // Tags des Tickets = ausdrücklich gewählte plus die der Vorlage.
+      const tagIds = new Set(value.tagIds || []);
+      if (template) {
+        for (const tid of parseJsonArray(template.tags_json)) tagIds.add(Number(tid));
+        insertChecklistItems(ticketId, parseJsonArray(template.checklist_json), now);
+        addEvent(ticketId, actor, "template", { name: template.name }, now);
+      }
+      if (value.checklist && value.checklist.length) insertChecklistItems(ticketId, value.checklist, now);
+      attachTags(ticketId, [...tagIds], now);
+      if (actor) N.addWatcher(db, ticketId, actor, now);
+      if (value.assignee) N.addWatcher(db, ticketId, value.assignee, now);
+      return ticketId;
     })();
-    return { ticket: q.ticket.get(id) };
+    // Automatisierungsregeln mit Auslöser „anlage" laufen synchron und noch VOR der Antwort: das
+    // fertige Ticket soll seinen Zuständigen schon tragen, wenn der Anleger es öffnet. Der Aufruf
+    // ist in sich gekapselt und wirft nie — eine kaputte Regel darf keine Anlage verhindern.
+    runAnlageAutomations(id, now);
+    return { ticket: q.ticket.get(id), template };
+  }
+
+  // --- Tags, Kategorien, Checkliste, Anhänge ------------------------------------------------------
+  function parseJsonArray(raw) {
+    // Ein von Hand verbogener oder halb geschriebener Wert darf keine Ticketanlage sprengen.
+    try {
+      const parsed = JSON.parse(raw || "[]");
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // Wie parseJsonArray, nur für ein einzelnes Objekt (Gerätereferenz am Ticket).
+  function parseJsonObject(raw) {
+    try {
+      const parsed = JSON.parse(raw || "null");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function attachTags(ticketId, tagIds, now) {
+    if (!tagIds || tagIds.length === 0) return;
+    const exists = db.prepare("SELECT id FROM tags WHERE id = ?");
+    const link = db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)");
+    for (const tagId of tagIds.slice(0, V.LIMITS.tagsPerTicket)) if (exists.get(tagId)) link.run(ticketId, tagId, now);
+  }
+
+  function insertChecklistItems(ticketId, items, now) {
+    if (!items || items.length === 0) return;
+    const start = db.prepare("SELECT COALESCE(MAX(position), 0) AS p FROM ticket_checklist WHERE ticket_id = ?").get(ticketId).p;
+    const insert = db.prepare("INSERT INTO ticket_checklist (ticket_id, position, text, done, created_at) VALUES (?, ?, ?, 0, ?)");
+    items.slice(0, V.LIMITS.checklistItems).forEach((text, i) => {
+      const clean = String(text || "").trim().slice(0, V.LIMITS.checklistItem);
+      if (clean) insert.run(ticketId, start + (i + 1) * 10, clean, now);
+    });
+  }
+
+  function tagsForTickets(ticketIds) {
+    const map = new Map();
+    if (ticketIds.length === 0) return map;
+    const rows = db
+      .prepare(
+        `SELECT tt.ticket_id AS ticketId, t.id, t.name, t.color FROM ticket_tags tt JOIN tags t ON t.id = tt.tag_id
+          WHERE tt.ticket_id IN (${ticketIds.map(() => "?").join(",")}) ORDER BY t.name COLLATE NOCASE ASC`
+      )
+      .all(...ticketIds);
+    for (const r of rows) {
+      if (!map.has(r.ticketId)) map.set(r.ticketId, []);
+      map.get(r.ticketId).push({ id: r.id, name: r.name, color: r.color });
+    }
+    return map;
+  }
+
+  function checklistFor(ticketId, names) {
+    return db
+      .prepare("SELECT id, position, text, done, done_by AS doneBy, done_at AS doneAt FROM ticket_checklist WHERE ticket_id = ? ORDER BY position ASC, id ASC")
+      .all(ticketId)
+      .map((r) => ({ ...r, done: !!r.done, doneByName: r.doneBy ? (names && names.get(r.doneBy)) || r.doneBy : null }));
+  }
+
+  function attachmentRow(row, names) {
+    return {
+      id: row.id,
+      ticketId: row.ticket_id,
+      commentId: row.comment_id,
+      filename: row.filename,
+      mime: row.mime,
+      size: row.size,
+      uploadedBy: row.uploaded_by,
+      uploadedByName: row.uploaded_by ? (names && names.get(row.uploaded_by)) || row.uploaded_by : null,
+      createdAt: row.created_at,
+      url: `/api/attachments/${row.id}/download`,
+    };
+  }
+
+  function attachmentsFor(ticketId, names) {
+    return db.prepare("SELECT * FROM attachments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(ticketId).map((r) => attachmentRow(r, names));
+  }
+
+  // Speichert einen Puffer (Mail-Anhang) als Anhang des Tickets. Der Aufrufer hat die Datei
+  // bereits gegen die Whitelist geprüft.
+  function storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy, now = Date.now() }) {
+    const relative = A.writeBuffer(ATTACHMENTS_DIR, ticketId, content);
+    if (!relative) return null;
+    const info = db
+      .prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(ticketId, commentId || null, filename, mime, size, relative, uploadedBy || null, now);
+    return { id: info.lastInsertRowid };
+  }
+
+  function tagRow(row) {
+    return { id: row.id, name: row.name, color: row.color, ticketCount: row.ticket_count != null ? row.ticket_count : undefined };
+  }
+
+  function templateRow(row) {
+    const tagIds = parseJsonArray(row.tags_json).map(Number).filter((n) => Number.isInteger(n));
+    const known = tagIds.length
+      ? db.prepare(`SELECT id, name, color FROM tags WHERE id IN (${tagIds.map(() => "?").join(",")})`).all(...tagIds)
+      : [];
+    return {
+      id: row.id, name: row.name, title: row.title, description: row.description, priority: row.priority,
+      category: row.category, tagIds, tags: known, checklist: parseJsonArray(row.checklist_json), createdAt: row.created_at,
+    };
+  }
+
+  // --- Automatisierungsregeln (lib/automations.js) ------------------------------------------------
+  function ticketTagIds(ticketId) {
+    return db.prepare("SELECT tag_id AS tagId FROM ticket_tags WHERE ticket_id = ?").all(ticketId).map((r) => r.tagId);
+  }
+
+  function activeRules(trigger) {
+    return db
+      .prepare('SELECT * FROM automations WHERE active = 1 AND "trigger" = ? ORDER BY id ASC')
+      .all(trigger)
+      .map(AU.fromRow);
+  }
+
+  // Wendet die Vorschläge EINER Regel an. Jede Änderung schreibt ihren eigenen Verlaufseintrag mit
+  // `auto: true` und dem Regelnamen — später muss nachvollziehbar sein, warum ein Ticket plötzlich
+  // jemandem gehört. Liefert die Kurztexte für die Benachrichtigung.
+  function applyAutomation(ticketId, result, now) {
+    const notices = [];
+    db.transaction(() => {
+      const ticket = q.ticket.get(ticketId);
+      if (!ticket) return;
+      const c = result.changes;
+      if (c.assignee && c.assignee !== ticket.assignee) {
+        db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(c.assignee, now, ticketId);
+        addEvent(ticketId, null, "assignee", { from: ticket.assignee, to: c.assignee, auto: true, regel: result.name }, now);
+        N.addWatcher(db, ticketId, c.assignee, now);
+        notices.push({ kind: "assignee", text: `Regel „${result.name}“: Ticket wurde zugewiesen` });
+      }
+      if (c.priority && c.priority !== ticket.priority) {
+        const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
+        const due = computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults() });
+        db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
+          .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, ticketId);
+        addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
+        notices.push({ kind: "priority", text: `Regel „${result.name}“: Priorität geändert auf „${c.priority}“` });
+      }
+      if (c.addTags && c.addTags.length) {
+        attachTags(ticketId, c.addTags, now);
+      }
+      if (c.comment) {
+        db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)")
+          .run(ticketId, "automatik", c.comment, now);
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+        notices.push({ kind: "comment", text: `Regel „${result.name}“: interne Notiz hinzugefügt` });
+      }
+      addEvent(ticketId, null, "automation", { name: result.name, trigger: result.trigger || null }, now);
+    })();
+    return notices;
+  }
+
+  // Alles, was eine Regel auslöst, hängt an einem Ticket, das gerade erst entstanden ist oder
+  // seit Tagen liegt — eine Ausnahme darf den Aufrufer (Anlage, Minutenjob) nie mitreißen.
+  function runRules(trigger, ticket, now) {
+    const applied = [];
+    try {
+      const rules = activeRules(trigger);
+      if (rules.length === 0) return applied;
+      const plans = AU.planAll(rules, ticket, { existingTagIds: ticketTagIds(ticket.id), now });
+      for (const result of plans) {
+        const notices = applyAutomation(ticket.id, { ...result, trigger }, now);
+        if (notices.length) applied.push({ automationId: result.automationId, name: result.name, notices });
+        db.prepare("INSERT OR REPLACE INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(result.automationId, ticket.id, now);
+      }
+    } catch (err) {
+      console.error("tickets: Automatisierungsregel fehlgeschlagen:", err.message);
+    }
+    return applied;
+  }
+
+  function runAnlageAutomations(ticketId, now) {
+    const ticket = q.ticket.get(ticketId);
+    if (!ticket) return [];
+    return runRules("anlage", ticket, now);
+  }
+
+  // „inaktiv": Tickets, an denen seit n Tagen nichts passiert ist. Die Kandidatenmenge steht in
+  // der Regel selbst (days); je Regel und Ticket greift sie genau einmal (automation_runs).
+  async function runInaktivAutomations(now = Date.now()) {
+    const rules = activeRules("inaktiv");
+    if (rules.length === 0) return [];
+    // Tickets eines Kunden im Papierkorb bleiben außen vor: an einem gelöschten Kunden soll keine
+    // Regel mehr etwas ändern und kein Techniker eine Benachrichtigung bekommen.
+    const open = db.prepare(`SELECT t.* FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")}`).all();
+    const already = db.prepare("SELECT 1 FROM automation_runs WHERE automation_id = ? AND ticket_id = ?");
+    const done = [];
+    for (const rule of rules) {
+      for (const ticket of open) {
+        if (already.get(rule.id, ticket.id)) continue;
+        const fresh = q.ticket.get(ticket.id);
+        if (!fresh) continue;
+        const result = AU.plan(rule, fresh, { existingTagIds: ticketTagIds(fresh.id), now });
+        if (!result) continue;
+        const notices = applyAutomation(fresh.id, { ...result, trigger: "inaktiv" }, now);
+        db.prepare("INSERT OR REPLACE INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(rule.id, fresh.id, now);
+        const updated = q.ticket.get(fresh.id);
+        for (const n of notices) {
+          await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: null, url: ticketUrl(updated), now });
+        }
+        // Auch ohne sichtbare Änderung soll der Zuständige wissen, dass die Regel gegriffen hat.
+        if (notices.length === 0) {
+          await N.notifyTicket(db, { ticket: updated, kind: "automation", text: `Regel „${rule.name}“ hat angeschlagen (seit ${rule.conditions.days} Tag(en) unverändert)`, actor: null, url: ticketUrl(updated), now });
+        }
+        done.push({ automationId: rule.id, ticketId: fresh.id });
+      }
+    }
+    return done;
+  }
+
+  // --- Wartungspläne (lib/recurring.js) -----------------------------------------------------------
+  function recurringRow(row) {
+    return {
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      customerId: row.customer_id,
+      customerName: customerName(row.customer_id),
+      contractId: row.contract_id,
+      priority: row.priority,
+      category: row.category,
+      assignee: row.assignee,
+      assigneeName: row.assignee || null,
+      tagIds: parseJsonArray(row.tags_json).map(Number).filter(Number.isInteger),
+      checklist: parseJsonArray(row.checklist_json),
+      interval: row.interval,
+      weekday: row.weekday,
+      dayOfMonth: row.day_of_month,
+      nextRunAt: row.next_run_at,
+      active: !!row.active,
+      lastTicketId: row.last_ticket_id,
+      rhythm: recurring.describe({ interval: row.interval, weekday: row.weekday, dayOfMonth: row.day_of_month }),
+      createdAt: row.created_at,
+    };
+  }
+
+  // Erzeugt für jeden fälligen Plan GENAU EIN Ticket und schiebt den nächsten Termin nach vorn,
+  // bis er wieder in der Zukunft liegt. Ein Dienst, der eine Woche aus war, holt also nicht sieben
+  // Tickets nach — das wäre nur Aufräumarbeit, kein Nutzen.
+  async function runDueRecurring(now = Date.now(), plans = null) {
+    const created = [];
+    for (const plan of plans || recurring.due(db, now)) {
+      const value = {
+        customerId: plan.customer_id, contractId: plan.contract_id, title: plan.title, description: plan.description,
+        priority: plan.priority, category: plan.category, assignee: plan.assignee, reporterName: null, reporterEmail: null,
+        dueAt: null, tagIds: parseJsonArray(plan.tags_json).map(Number).filter(Number.isInteger),
+        templateId: null, checklist: parseJsonArray(plan.checklist_json),
+      };
+      const result = createTicket({ value, source: "wartungsplan", actor: null, now });
+      // Lässt sich kein Termin errechnen (verkorkster Takt), wird morgen erneut nachgesehen.
+      const next = recurring.catchUp(plan.next_run_at, { interval: plan.interval, dayOfMonth: plan.day_of_month }, now) || now + recurring.DAY_MS;
+      if (result.error) {
+        console.error(`tickets: Wartungsplan ${plan.id} konnte kein Ticket anlegen:`, result.error);
+        // Trotzdem weiterschalten: sonst versucht es der Minutenjob im Sekundentakt erneut.
+        db.prepare("UPDATE recurring_tickets SET next_run_at = ? WHERE id = ?").run(next, plan.id);
+        continue;
+      }
+      const takt = recurring.describe({ interval: plan.interval, weekday: plan.weekday, dayOfMonth: plan.day_of_month });
+      addEvent(result.ticket.id, null, "wartungsplan", { name: plan.title, takt }, now);
+      db.prepare("UPDATE recurring_tickets SET next_run_at = ?, last_ticket_id = ? WHERE id = ?").run(next, result.ticket.id, plan.id);
+      created.push({ recurringId: plan.id, ticketId: result.ticket.id, number: result.ticket.number });
+    }
+    return created;
+  }
+
+  // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
+  // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
+  app.runMinuteJob = async (now = Date.now()) => {
+    const out = { recurring: [], automations: [] };
+    try {
+      out.recurring = await runDueRecurring(now);
+    } catch (err) {
+      console.error("tickets: Wartungspläne konnten nicht laufen:", err.message);
+    }
+    try {
+      out.automations = await runInaktivAutomations(now);
+    } catch (err) {
+      console.error("tickets: Automatisierungsregeln konnten nicht laufen:", err.message);
+    }
+    return out;
+  };
+
+  // --- Verknüpfungen ------------------------------------------------------------------------------
+  const LINK_WORDS = { bezug: "Bezug zu", duplikat: "Duplikat von", blockiert: "blockiert" };
+  const LINK_WORDS_REVERSE = { bezug: "Bezug zu", duplikat: "hat als Duplikat", blockiert: "wird blockiert von" };
+
+  function linksFor(ticketId) {
+    const rows = db
+      .prepare(
+        `SELECT l.id, l.kind, l.a_id AS aId, l.b_id AS bId, l.created_at AS createdAt,
+                t.id AS otherId, t.number, t.title, t.status
+           FROM ticket_links l
+           JOIN tickets t ON t.id = CASE WHEN l.a_id = ? THEN l.b_id ELSE l.a_id END
+          WHERE l.a_id = ? OR l.b_id = ?
+          ORDER BY l.created_at ASC, l.id ASC`
+      )
+      .all(ticketId, ticketId, ticketId);
+    return rows.map((r) => {
+      const outgoing = r.aId === Number(ticketId);
+      return {
+        id: r.id, kind: r.kind, direction: outgoing ? "aus" : "ein",
+        word: outgoing ? LINK_WORDS[r.kind] : LINK_WORDS_REVERSE[r.kind],
+        otherId: r.otherId, number: r.number, label: ticketLabel(r.number), title: r.title, status: r.status,
+        createdAt: r.createdAt,
+      };
+    });
   }
 
   // --- Me / Users -----------------------------------------------------------------------------------
@@ -225,14 +752,224 @@ function createApp() {
   });
 
   app.get("/api/meta", (req, res) => {
-    res.json({ statuses: V.STATUSES, priorities: V.PRIORITIES, categories: V.CATEGORY_SUGGESTIONS, defaultSla: DEFAULT_SLA, pageSize: PAGE_SIZE });
+    // Kategorien kommen aus der Verwaltung; ist dort nichts gepflegt, bleiben die Vorschläge aus
+    // dem Code übrig, damit das Kategoriefeld nie leer dasteht.
+    const categories = db.prepare("SELECT name FROM categories WHERE active = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all().map((r) => r.name);
+    res.json({
+      statuses: V.STATUSES,
+      priorities: V.PRIORITIES,
+      categories: categories.length ? categories : V.CATEGORY_SUGGESTIONS,
+      defaultSla: slaDefaults(),
+      builtinSla: DEFAULT_SLA,
+      tagColors: V.TAG_COLORS,
+      pageSize: PAGE_SIZE,
+      linkKinds: V.LINK_KINDS,
+      sources: V.SOURCES,
+      intervals: recurring.INTERVALS,
+      weekdays: recurring.WEEKDAY_NAMES,
+      triggers: AU.TRIGGERS,
+      csvTables: R.CSV_TABLES,
+      limits: {
+        attachmentBytes: A.MAX_FILE_BYTES,
+        attachmentsPerRequest: A.MAX_FILES_PER_REQUEST,
+        attachmentExtensions: A.ALLOWED_EXTENSIONS,
+        checklistItems: V.LIMITS.checklistItems,
+        bulkTickets: V.LIMITS.bulkTickets,
+      },
+      mail: { outbound: emailAvailable(), inbound: inbound.imapConfigured() },
+      // Die Oberfläche blendet Geräte- und Wissensbaustein aus, wenn der jeweilige Dienst gar
+      // nicht verdrahtet ist — ein Kasten, der immer „nicht verfügbar" sagt, hilft niemandem.
+      integrations: { devices: !!CUSTOMERS_INTERNAL_SECRET, knowledge: !!CUSTOMERS_INTERNAL_SECRET, assistant: anthropicGuard.isConfigured() },
+    });
+  });
+
+  // --- Verwaltung: Kategorien ---------------------------------------------------------------------
+  app.get("/api/categories", (req, res) => {
+    const rows = db.prepare("SELECT id, name, sort_order AS sortOrder, active FROM categories ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
+    const used = db.prepare("SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL GROUP BY category").all();
+    const counts = new Map(used.map((r) => [r.category, r.n]));
+    res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, ticketCount: counts.get(r.name) || 0 })) });
+  });
+
+  app.post("/api/categories", requireAdmin, (req, res) => {
+    const v = V.validateCategory(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      const info = db.prepare("INSERT INTO categories (name, sort_order, active, created_at) VALUES (?, ?, ?, ?)").run(v.value.name, v.value.sortOrder, v.value.active, Date.now());
+      res.status(201).json({ id: info.lastInsertRowid });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Kategorie gibt es bereits" });
+      throw err;
+    }
+  });
+
+  app.put("/api/categories/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateCategory(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      db.transaction(() => {
+        db.prepare("UPDATE categories SET name = ?, sort_order = ?, active = ? WHERE id = ?").run(v.value.name, v.value.sortOrder, v.value.active, row.id);
+        // Die Kategorie steht in den Tickets als Text — beim Umbenennen wandern sie mit, sonst
+        // zeigten sie auf einen Namen, den es nicht mehr gibt.
+        if (v.value.name !== row.name) db.prepare("UPDATE tickets SET category = ? WHERE category = ?").run(v.value.name, row.name);
+      })();
+      res.json({ ok: true });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Kategorie gibt es bereits" });
+      throw err;
+    }
+  });
+
+  app.delete("/api/categories/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE category = ?").get(row.name).n;
+    // Tickets behalten ihren Kategorietext; gelöscht wird nur der Eintrag in der Auswahlliste.
+    // Bei benutzten Kategorien ist „deaktivieren" der ehrlichere Weg, deshalb der Hinweis.
+    if (used > 0 && req.query.force !== "1") {
+      return res.status(409).json({ error: `${used} Ticket(s) tragen diese Kategorie. Besser deaktivieren; Löschen mit force=1.`, ticketCount: used });
+    }
+    db.prepare("DELETE FROM categories WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
+  // --- Verwaltung: Tags ---------------------------------------------------------------------------
+  app.get("/api/tags", (req, res) => {
+    const rows = db
+      .prepare("SELECT t.*, (SELECT COUNT(*) FROM ticket_tags tt WHERE tt.tag_id = t.id) AS ticket_count FROM tags t ORDER BY t.name COLLATE NOCASE ASC")
+      .all();
+    res.json({ tags: rows.map(tagRow), colors: V.TAG_COLORS });
+  });
+
+  app.post("/api/tags", requireAdmin, (req, res) => {
+    const v = V.validateTag(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      const info = db.prepare("INSERT INTO tags (name, color, created_at) VALUES (?, ?, ?)").run(v.value.name, v.value.color, Date.now());
+      res.status(201).json({ id: info.lastInsertRowid, ...v.value });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
+      throw err;
+    }
+  });
+
+  app.put("/api/tags/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM tags WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateTag(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      db.prepare("UPDATE tags SET name = ?, color = ? WHERE id = ?").run(v.value.name, v.value.color, row.id);
+      res.json({ ok: true });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
+      throw err;
+    }
+  });
+
+  app.delete("/api/tags/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM tags WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM tags WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
+  // --- Verwaltung: Vorlagen -----------------------------------------------------------------------
+  app.get("/api/templates", (req, res) => {
+    const rows = db.prepare("SELECT * FROM ticket_templates ORDER BY name COLLATE NOCASE ASC").all();
+    res.json({ templates: rows.map(templateRow) });
+  });
+
+  app.get("/api/templates/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json(templateRow(row));
+  });
+
+  app.post("/api/templates", requireAdmin, (req, res) => {
+    const v = V.validateTemplate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const t = v.value;
+    try {
+      const info = db
+        .prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), Date.now());
+      res.status(201).json({ id: info.lastInsertRowid });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
+      throw err;
+    }
+  });
+
+  app.put("/api/templates/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateTemplate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const t = v.value;
+    try {
+      db.prepare("UPDATE ticket_templates SET name = ?, title = ?, description = ?, priority = ?, category = ?, tags_json = ?, checklist_json = ? WHERE id = ?")
+        .run(t.name, t.title, t.description, t.priority, t.category, JSON.stringify(t.tagIds), JSON.stringify(t.checklist), row.id);
+      res.json({ ok: true });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Eine Vorlage mit diesem Namen existiert bereits" });
+      throw err;
+    }
+  });
+
+  app.delete("/api/templates/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM ticket_templates WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
+  // --- Verwaltung: Einstellungen ------------------------------------------------------------------
+  // Das E-Mail-Konto wird NICHT hier gepflegt, sondern in der Umgebung. Die Antwort sagt nur, ob
+  // es eingerichtet ist — Zugangsdaten verlassen den Server nie.
+  app.get("/api/settings", requireAdmin, (req, res) => {
+    const imap = inbound.imapStatus();
+    res.json({
+      slaDefaults: slaDefaults(),
+      builtinSla: DEFAULT_SLA,
+      signature: settings.signature(db),
+      mail: {
+        outbound: { configured: emailAvailable(), from: emailAvailable() ? process.env.TICKETS_SMTP_FROM : null },
+        inbound: imap.configured
+          ? { configured: true, host: imap.host, port: imap.port, secure: imap.secure, user: imap.user, folder: imap.folder }
+          : { configured: false, host: imap.host || null, folder: imap.folder || null },
+      },
+    });
+  });
+
+  app.put("/api/settings/sla", requireAdmin, (req, res) => {
+    const v = V.validateSlaDefaults(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    settings.setSlaDefaults(db, v.value, authUser(req).username);
+    res.json({ ok: true, slaDefaults: slaDefaults() });
+  });
+
+  app.put("/api/settings/signature", requireAdmin, (req, res) => {
+    const v = V.validateSignature(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    settings.setSignature(db, v.value.signature, authUser(req).username);
+    res.json({ ok: true, signature: settings.signature(db) });
   });
 
   // --- Customers ------------------------------------------------------------------------------------
-  app.get("/api/customers", (req, res) => {
+  // Schreiben (anlegen/umbenennen/deaktivieren) läuft über sync.* NUR, wenn CUSTOMERS_INTERNAL_SECRET
+  // gesetzt ist — sonst ist der Abgleich komplett aus ("App läuft wie bisher", siehe Auftrag
+  // Kundenstamm-Integration Variante A Punkt 3) und diese Routen bleiben rein lokal wie vor der
+  // Anbindung. So bleibt tickets ohne den Kundenstamm-Dienst voll benutzbar (auch alle Tests).
+  app.get("/api/customers", async (req, res) => {
+    if (CUSTOMERS_INTERNAL_SECRET) await sync.ensureFresh();
     const rows = db.prepare("SELECT * FROM customers ORDER BY name COLLATE NOCASE ASC").all();
-    const openCount = db.prepare("SELECT customer_id, COUNT(*) AS n FROM tickets WHERE status NOT IN ('geloest','geschlossen') GROUP BY customer_id").all();
-    const contractCount = db.prepare("SELECT customer_id, COUNT(*) AS n FROM contracts WHERE active = 1 GROUP BY customer_id").all();
+    // Die Zähler zählen nur Datensätze sichtbarer Kunden — ein Kunde im Papierkorb steht damit
+    // überall auf 0, auch wenn seine Zeilen bis zum endgültigen Löschen noch in der Datei liegen.
+    const openCount = db.prepare(`SELECT t.customer_id, COUNT(*) AS n FROM tickets t WHERE t.status NOT IN ('geloest','geschlossen') AND ${VIS.activeCustomerSql("t.customer_id")} GROUP BY t.customer_id`).all();
+    const contractCount = db.prepare(`SELECT customer_id, COUNT(*) AS n FROM contracts WHERE active = 1 AND ${VIS.activeCustomerSql("customer_id")} GROUP BY customer_id`).all();
     const open = new Map(openCount.map((r) => [r.customer_id, r.n]));
     const contracts = new Map(contractCount.map((r) => [r.customer_id, r.n]));
     res.json({ customers: rows.map((r) => ({ ...customerRow(r), openTickets: open.get(r.id) || 0, activeContracts: contracts.get(r.id) || 0 })) });
@@ -241,46 +978,90 @@ function createApp() {
   app.get("/api/customers/:id", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Der Kunde selbst bleibt lesbar (der Kunden-Reiter zeigt ihn als „im Papierkorb"), seine
+    // Verträge nicht — die gehören zu den ausgeblendeten Datensätzen.
     const today = todayIso();
-    const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(row.id).map((c) => contractRow(c, today));
+    const contracts = row.active != null && !row.active
+      ? []
+      : db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(row.id).map((c) => contractRow(c, today));
     res.json({ ...customerRow(row), contracts });
   });
 
-  app.post("/api/customers", (req, res) => {
+  app.post("/api/customers", async (req, res) => {
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    if (!CUSTOMERS_INTERNAL_SECRET) {
+      try {
+        const info = db
+          .prepare("INSERT INTO customers (name, contact_name, contact_email, notes, form_enabled, created_at) VALUES (?, ?, ?, ?, 0, ?)")
+          .run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, Date.now());
+        return res.status(201).json({ id: info.lastInsertRowid });
+      } catch (err) {
+        if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
+        throw err;
+      }
+    }
     try {
-      const info = db
-        .prepare("INSERT INTO customers (name, contact_name, contact_email, notes, form_enabled, created_at) VALUES (?, ?, ?, ?, 0, ?)")
-        .run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, Date.now());
-      res.status(201).json({ id: info.lastInsertRowid });
+      // Der Name geht zuerst zentral an; Ansprechpartner-E-Mail und Notizen sind App-eigene
+      // Felder und bleiben lokal (siehe Auftrag, Variante A Punkt 4).
+      const row = await sync.create({ name: v.value.name, actor: authUser(req).username });
+      if (v.value.contactName || v.value.contactEmail || v.value.notes) {
+        db.prepare("UPDATE customers SET contact_name = ?, contact_email = ?, notes = ? WHERE id = ?")
+          .run(v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+      }
+      res.status(201).json({ id: row.id, centralId: row.central_id, number: row.number });
     } catch (err) {
-      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
+      if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+      if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
       throw err;
     }
   });
 
-  app.put("/api/customers/:id", (req, res) => {
+  app.put("/api/customers/:id", async (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    if (!CUSTOMERS_INTERNAL_SECRET) {
+      try {
+        db.prepare("UPDATE customers SET name = ?, contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+        return res.json({ ok: true });
+      } catch (err) {
+        if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
+        throw err;
+      }
+    }
     try {
-      db.prepare("UPDATE customers SET name = ?, contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
+      // Namensänderung geht über sync.rename() (zuerst zentral); die App-eigenen Felder direkt
+      // danach lokal — nie den central-gelieferten Namen mit einer zweiten Anweisung überschreiben.
+      if (v.value.name !== row.name) await sync.rename(row.id, v.value.name, authUser(req).username);
+      db.prepare("UPDATE customers SET contact_name = ?, contact_email = ?, notes = ? WHERE id = ?").run(v.value.contactName, v.value.contactEmail, v.value.notes, row.id);
       res.json({ ok: true });
     } catch (err) {
-      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Kunde mit diesem Namen existiert bereits" });
+      if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+      if (err.status === 409) return res.status(409).json({ error: err.message, existing: err.existing });
       throw err;
     }
   });
 
-  app.delete("/api/customers/:id", requireAdmin, (req, res) => {
+  app.delete("/api/customers/:id", requireAdmin, async (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
     if (tickets > 0) return res.status(409).json({ error: `Kunde hat ${tickets} Ticket(s) und kann nicht gelöscht werden` });
-    db.prepare("DELETE FROM customers WHERE id = ?").run(row.id);
-    res.json({ ok: true });
+    if (!CUSTOMERS_INTERNAL_SECRET) {
+      db.prepare("DELETE FROM customers WHERE id = ?").run(row.id);
+      return res.json({ ok: true });
+    }
+    try {
+      // Deaktivieren statt Löschen (Soft-Delete im Kundenstamm): die Zeile bleibt mit ihren
+      // Verträgen erhalten, nur active = 0 — Auswahlfelder blenden sie aus.
+      await sync.remove(row.id, authUser(req).username);
+      res.json({ ok: true });
+    } catch (err) {
+      if (err instanceof CustomersUnavailableError) return res.status(503).json({ error: err.message });
+      throw err;
+    }
   });
 
   // Formular-Token: enable (erzeugt, falls keins da), disable, rotate (neues Token, alter Link tot).
@@ -301,7 +1082,7 @@ function createApp() {
   // --- Contracts ------------------------------------------------------------------------------------
   app.get("/api/contracts", (req, res) => {
     const today = todayIso();
-    let rows = db.prepare("SELECT * FROM contracts ORDER BY customer_id ASC, active DESC, id ASC").all();
+    let rows = db.prepare(`SELECT * FROM contracts WHERE ${VIS.activeCustomerSql("customer_id")} ORDER BY customer_id ASC, active DESC, id ASC`).all();
     if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === String(req.query.customerId));
     res.json({ contracts: rows.map((c) => contractRow(c, today)) });
   });
@@ -309,6 +1090,7 @@ function createApp() {
   app.get("/api/contracts/:id", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     res.json(contractRow(row, todayIso()));
   });
 
@@ -316,6 +1098,7 @@ function createApp() {
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, v.value.customerId, res)) return undefined;
     const c = v.value;
     const info = db
       .prepare(
@@ -364,12 +1147,16 @@ function createApp() {
     if (f.customerId) { where.push("t.customer_id = ?"); params.push(Number(f.customerId) || 0); }
     if (f.assignee) { where.push("t.assignee = ?"); params.push(String(f.assignee)); }
     if (f.priority && V.PRIORITIES.includes(f.priority)) { where.push("t.priority = ?"); params.push(f.priority); }
+    if (f.category) { where.push("t.category = ?"); params.push(String(f.category).slice(0, V.LIMITS.category)); }
+    if (f.tagId) { where.push("EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_id = ?)"); params.push(Number(f.tagId) || 0); }
     if (f.q) {
       const like = `%${String(f.q).slice(0, 100)}%`;
       const numeric = String(f.q).replace(/^t-?/i, "");
       where.push("(t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)");
       params.push(like, like, like, numeric);
     }
+    // Papierkorb: Tickets eines gelöschten Kunden sind aus jeder Liste raus (lib/visibility.js).
+    where.push(VIS.activeCustomerSql("t.customer_id"));
     const sortCol = SORTABLE[f.sort] || SORTABLE.updated;
     const dir = f.dir === "asc" ? "ASC" : "DESC";
     const page = Math.max(1, Number(f.page) || 1);
@@ -385,7 +1172,12 @@ function createApp() {
       .all(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE);
     const now = Date.now();
     const names = userDisplayNames();
-    res.json({ tickets: rows.map((r) => ticketRow(r, now, names)), total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)) });
+    // Tags in EINER Abfrage für alle Zeilen der Seite statt einer je Ticket.
+    const tagMap = tagsForTickets(rows.map((r) => r.id));
+    res.json({
+      tickets: rows.map((r) => ({ ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [] })),
+      total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    });
   });
 
   app.post("/api/tickets", (req, res) => {
@@ -400,14 +1192,36 @@ function createApp() {
   app.get("/api/tickets/:id", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const now = Date.now();
     const names = userDisplayNames();
     const t = ticketRow(row, now, names);
     const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
+    const u = authUser(req);
     t.contract = contract ? contractRow(contract, todayIso()) : null;
-    t.slaHours = slaHoursFor(contract, row.priority);
+    t.slaHours = slaHoursFor(contract, row.priority, slaDefaults());
+    const attachments = attachmentsFor(row.id, names);
+    const byComment = new Map();
+    for (const a of attachments) {
+      if (!a.commentId) continue;
+      if (!byComment.has(a.commentId)) byComment.set(a.commentId, []);
+      byComment.get(a.commentId).push(a);
+    }
     t.comments = db.prepare("SELECT id, author, body, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
-      .map((c) => ({ ...c, internal: !!c.internal, authorName: names.get(c.author) || c.author }));
+      .map((c) => ({ ...c, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
+    t.tags = tagsForTickets([row.id]).get(row.id) || [];
+    t.checklist = checklistFor(row.id, names);
+    t.checklistDone = t.checklist.filter((i) => i.done).length;
+    t.attachments = attachments.filter((a) => !a.commentId);
+    t.watching = N.isWatching(db, row.id, u.username);
+    t.watcherCount = N.watchers(db, row.id).length;
+    t.mailThread = db.prepare("SELECT COUNT(*) AS n FROM mail_messages WHERE ticket_id = ?").get(row.id).n;
+    t.links = linksFor(row.id);
+    t.statusUrl = statusUrl(row);
+    // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
+    t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
+    t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
     t.timeEntries = db.prepare("SELECT id, author, minutes, billable, description, worked_on AS workedOn, contract_id AS contractId, created_at AS createdAt FROM time_entries WHERE ticket_id = ? ORDER BY worked_on ASC, id ASC").all(row.id)
       .map((e) => ({ ...e, billable: !!e.billable, authorName: names.get(e.author) || e.author }));
     t.totalMinutes = t.timeEntries.reduce((s, e) => s + e.minutes, 0);
@@ -428,13 +1242,15 @@ function createApp() {
     if (v.error) return res.status(400).json({ error: v.error });
     const val = v.value;
     if (!q.customer.get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, val.customerId, res)) return undefined;
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const resolved = resolveContract(val.customerId, val.contractId);
     if (resolved.error) return res.status(400).json({ error: resolved.error });
     const contract = resolved.contract;
     const now = Date.now();
     const contractId = contract ? contract.id : null;
     // Kunde/Vertrag geändert → SLA neu aus dem (neuen) Vertrag, Anlagezeit bleibt der Bezug.
-    const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract });
+    const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() });
     db.transaction(() => {
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
@@ -458,28 +1274,19 @@ function createApp() {
     const u = authUser(req);
     const now = Date.now();
     let resolvedNow = false;
+    const notices = [];
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
-        const sets = ["status = ?"];
-        const params = [p.status];
-        if (p.status === "geloest") {
-          if (!row.resolved_at) { sets.push("resolved_at = ?"); params.push(now); }
-          sets.push("closed_at = NULL");
-          resolvedNow = true;
-        } else if (p.status === "geschlossen") {
-          if (!row.resolved_at) { sets.push("resolved_at = ?"); params.push(now); }
-          sets.push("closed_at = ?"); params.push(now);
-        } else {
-          // Wiedereröffnung oder normaler Wechsel: Erledigungszeiten zurücksetzen.
-          sets.push("resolved_at = NULL", "closed_at = NULL");
-        }
-        sets.push("updated_at = ?"); params.push(now, row.id);
-        db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-        addEvent(row.id, u.username, "status", { from: row.status, to: p.status }, now);
+        resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
+        notices.push({ kind: "status", text: `Status geändert auf „${STATUS_WORDS[p.status] || p.status}“` });
       }
       if (p.assignee !== undefined && p.assignee !== row.assignee) {
         db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(p.assignee, now, row.id);
         addEvent(row.id, u.username, "assignee", { from: row.assignee, to: p.assignee }, now);
+        // Wer zuständig ist, beobachtet automatisch mit — sonst muss man an das Beobachten denken,
+        // genau dann, wenn man mit dem Ticket beschäftigt ist.
+        if (p.assignee) N.addWatcher(db, row.id, p.assignee, now);
+        notices.push({ kind: "assignee", text: p.assignee ? "Ticket wurde zugewiesen" : "Zuständigkeit wurde entfernt" });
         if (row.status === "neu" && p.status === undefined) {
           db.prepare("UPDATE tickets SET status = 'offen' WHERE id = ?").run(row.id);
           addEvent(row.id, u.username, "status", { from: "neu", to: "offen", auto: true }, now);
@@ -487,25 +1294,48 @@ function createApp() {
       }
       if (p.priority !== undefined && p.priority !== row.priority) {
         const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-        const due = computeDueDates({ createdAt: row.created_at, priority: p.priority, contract });
+        const due = computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults() });
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
+        notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
       }
     })();
     const updated = q.ticket.get(row.id);
-    if (resolvedNow) await notify("resolved", updated);
+    if (resolvedNow) await notify("resolved", updated, { signature: settings.signature(db), statusUrl: statusUrl(updated) });
+    for (const n of notices) {
+      await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: u.username, url: ticketUrl(updated), now });
+    }
     res.json(ticketRow(updated, now, userDisplayNames()));
   });
 
-  app.post("/api/tickets/:id/comments", (req, res) => {
+  app.post("/api/tickets/:id/comments", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateComment(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const u = authUser(req);
     const now = Date.now();
+    // Der Versand wird VOR dem Speichern geprüft und abgelehnt, nicht hinterher stillschweigend
+    // übergangen: „an Melder senden" ohne Melder-Adresse ist ein Eingabefehler.
+    if (v.value.sendMail && !row.reporter_email) return res.status(400).json({ error: "Dieses Ticket hat keine Melder-E-Mail — Antwort kann nicht gesendet werden" });
+    if (v.value.sendMail && !emailAvailable()) return res.status(400).json({ error: "Kein E-Mail-Versand eingerichtet" });
+
+    // Anhänge, die zu diesem Ticket gehören und noch an keinem Kommentar hängen.
+    let pending = [];
+    if (v.value.attachmentIds.length) {
+      pending = db
+        .prepare(`SELECT * FROM attachments WHERE id IN (${v.value.attachmentIds.map(() => "?").join(",")}) AND ticket_id = ?`)
+        .all(...v.value.attachmentIds, row.id);
+      if (pending.length !== v.value.attachmentIds.length) return res.status(400).json({ error: "Mindestens ein Anhang gehört nicht zu diesem Ticket" });
+    }
+
     const id = db.transaction(() => {
       const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)").run(row.id, u.username || "unbekannt", v.value.body, v.value.internal, now);
+      const commentId = info.lastInsertRowid;
+      if (pending.length) {
+        const link = db.prepare("UPDATE attachments SET comment_id = ? WHERE id = ? AND ticket_id = ?");
+        for (const a of pending) link.run(commentId, a.id, row.id);
+      }
       // Erste öffentliche Antwort eines Mitarbeiters = Reaktion im SLA-Sinn. Interne Notizen zählen
       // nicht, der Melder sieht sie nie.
       if (!v.value.internal && !row.first_response_at) {
@@ -513,9 +1343,465 @@ function createApp() {
       } else {
         db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
       }
-      return info.lastInsertRowid;
+      if (u.username) N.addWatcher(db, row.id, u.username, now);
+      return commentId;
     })();
-    res.status(201).json({ id, firstResponseAt: q.ticket.get(row.id).first_response_at });
+
+    let mail = null;
+    if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now });
+
+    const label = v.value.internal ? "Neue interne Notiz" : v.value.sendMail ? "Antwort an den Melder gesendet" : "Neuer öffentlicher Kommentar";
+    await N.notifyTicket(db, { ticket: row, kind: "comment", text: `${label} von ${u.name || u.username || "unbekannt"}`, actor: u.username, url: ticketUrl(row), now });
+
+    res.status(201).json({ id, firstResponseAt: q.ticket.get(row.id).first_response_at, mail });
+  });
+
+  // Antwortmail zu einem Kommentar. Threading: In-Reply-To/References kommen aus der letzten Mail
+  // dieses Tickets, damit die Antwort im Postfach des Kunden im selben Strang landet. Anhänge
+  // gehen mit, solange die Summe 10 MB nicht überschreitet — der Rest bleibt am Ticket und wird
+  // im Ergebnis benannt, statt die Mail unzustellbar groß zu machen.
+  async function sendCommentMail({ ticket, commentId, body, attachments, now }) {
+    const thread = db
+      .prepare("SELECT message_id FROM mail_messages WHERE ticket_id = ? AND direction = 'in' ORDER BY created_at DESC, id DESC LIMIT 1")
+      .get(ticket.id);
+    const references = db
+      .prepare("SELECT message_id FROM mail_messages WHERE ticket_id = ? ORDER BY created_at ASC, id ASC LIMIT 20")
+      .all(ticket.id)
+      .map((r) => r.message_id);
+    const files = [];
+    const skipped = [];
+    let budget = A.MAX_MAIL_ATTACHMENT_BYTES;
+    for (const a of attachments) {
+      const full = A.absolutePath(ATTACHMENTS_DIR, a.path);
+      if (!full || a.size > budget) { skipped.push(a.filename); continue; }
+      budget -= a.size;
+      files.push({ filename: a.filename, path: full });
+    }
+    const result = await sendReply({
+      ticket, body, signature: settings.signature(db), attachments: files,
+      inReplyTo: thread ? thread.message_id : null, references,
+    });
+    if (!result) return { sent: false, skipped };
+    // Die gesendete Mail kommt in dieselbe Tabelle: der nächste Durchlauf des Eingangs erkennt
+    // eine zurückgeworfene Kopie als Dublette und die References-Kette bleibt vollständig.
+    if (result.messageId) {
+      try {
+        db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, ?, 'out', ?, ?, 'gesendet', ?)")
+          .run(result.messageId, ticket.id, commentId, process.env.TICKETS_SMTP_FROM || null, replySubject(ticket), now);
+      } catch (err) {
+        console.error("tickets: gesendete Mail konnte nicht protokolliert werden:", err.message);
+      }
+    }
+    return { sent: true, to: ticket.reporter_email, attachments: files.length, skipped };
+  }
+
+  // --- Tags am Ticket -----------------------------------------------------------------------------
+  app.post("/api/tickets/:id/tags", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const tagId = Number((req.body || {}).tagId);
+    if (!Number.isInteger(tagId) || tagId <= 0) return res.status(400).json({ error: "tagId erforderlich" });
+    const tag = db.prepare("SELECT * FROM tags WHERE id = ?").get(tagId);
+    if (!tag) return res.status(404).json({ error: "Tag nicht gefunden" });
+    const count = db.prepare("SELECT COUNT(*) AS n FROM ticket_tags WHERE ticket_id = ?").get(row.id).n;
+    if (count >= V.LIMITS.tagsPerTicket) return res.status(400).json({ error: `Höchstens ${V.LIMITS.tagsPerTicket} Tags je Ticket` });
+    db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)").run(row.id, tag.id, Date.now());
+    res.status(201).json({ tags: tagsForTickets([row.id]).get(row.id) || [] });
+  });
+
+  app.delete("/api/tickets/:id/tags/:tagId", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM ticket_tags WHERE ticket_id = ? AND tag_id = ?").run(row.id, Number(req.params.tagId) || 0);
+    res.json({ tags: tagsForTickets([row.id]).get(row.id) || [] });
+  });
+
+  // --- Massenaktionen -----------------------------------------------------------------------------
+  // EIN Aufruf für die ganze Auswahl, EINE Transaktion: entweder alle Tickets sind geändert oder
+  // keines. Je Ticket entsteht derselbe Verlaufseintrag wie bei der Einzeländerung — wer später
+  // in ein Ticket schaut, soll nicht raten müssen, ob das von Hand oder in einem Schwung kam.
+  // Die Obergrenze (200) steht in der Validierung und nicht hier, damit sie auch die Oberfläche
+  // über /api/meta kennt.
+  app.post("/api/tickets/bulk", async (req, res) => {
+    const v = V.validateBulk(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const { ticketIds, changes } = v.value;
+    const u = authUser(req);
+    const now = Date.now();
+
+    if (changes.customerId != null && !q.customer.get(changes.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, changes.customerId, res)) return undefined;
+    for (const key of ["addTagId", "removeTagId"]) {
+      if (changes[key] && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(changes[key])) return res.status(404).json({ error: "Tag nicht gefunden" });
+    }
+
+    // Tickets eines Kunden im Papierkorb sind für die Massenaktion nicht vorhanden — sie fehlen
+    // dann in `rows` und die Aktion scheitert insgesamt, statt die Hälfte zu ändern.
+    const rows = db
+      .prepare(`SELECT t.* FROM tickets t WHERE t.id IN (${ticketIds.map(() => "?").join(",")}) AND ${VIS.activeCustomerSql("t.customer_id")}`)
+      .all(...ticketIds);
+    if (rows.length !== ticketIds.length) {
+      const found = new Set(rows.map((r) => r.id));
+      return res.status(404).json({ error: `Nicht gefunden: ${ticketIds.filter((i) => !found.has(i)).join(", ")}` });
+    }
+
+    const notices = [];
+    const resolvedTickets = [];
+    const result = db.transaction(() => {
+      let changed = 0;
+      for (const row of rows) {
+        let touched = false;
+        if (changes.status !== undefined) {
+          const outcome = setStatus(row, changes.status, u.username, now);
+          if (outcome.changed) {
+            touched = true;
+            notices.push({ ticketId: row.id, kind: "status", text: `Status geändert auf „${STATUS_WORDS[changes.status] || changes.status}“ (Massenaktion)` });
+            if (outcome.resolvedNow) resolvedTickets.push(row.id);
+          }
+        }
+        if (changes.assignee !== undefined && changes.assignee !== row.assignee) {
+          db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(changes.assignee, now, row.id);
+          addEvent(row.id, u.username, "assignee", { from: row.assignee, to: changes.assignee, bulk: true }, now);
+          if (changes.assignee) N.addWatcher(db, row.id, changes.assignee, now);
+          notices.push({ ticketId: row.id, kind: "assignee", text: changes.assignee ? "Ticket wurde zugewiesen (Massenaktion)" : "Zuständigkeit wurde entfernt (Massenaktion)" });
+          touched = true;
+        }
+        if (changes.priority !== undefined && changes.priority !== row.priority) {
+          const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
+          const due = computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults() });
+          db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
+            .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+          addEvent(row.id, u.username, "priority", { from: row.priority, to: changes.priority, bulk: true }, now);
+          notices.push({ ticketId: row.id, kind: "priority", text: `Priorität geändert auf „${changes.priority}“ (Massenaktion)` });
+          touched = true;
+        }
+        if (changes.customerId != null && changes.customerId !== row.customer_id) {
+          // Kundenwechsel: wie in PUT /api/tickets/:id fällt der Vertrag weg (er gehört dem alten
+          // Kunden), die SLA-Fristen werden aus dem Standard neu gerechnet, und die Zeiteinträge
+          // ziehen mit — sonst zählte die Zeit weiter beim alten Kunden.
+          const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults() });
+          db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
+            .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+          db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = NULL WHERE ticket_id = ?").run(changes.customerId, row.id);
+          addEvent(row.id, u.username, "customer", { from: row.customer_id, to: changes.customerId, bulk: true }, now);
+          touched = true;
+        }
+        if (changes.addTagId) {
+          const info = db.prepare("INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_id, created_at) VALUES (?, ?, ?)").run(row.id, changes.addTagId, now);
+          if (info.changes) { addEvent(row.id, u.username, "tag", { added: changes.addTagId, bulk: true }, now); touched = true; }
+        }
+        if (changes.removeTagId) {
+          const info = db.prepare("DELETE FROM ticket_tags WHERE ticket_id = ? AND tag_id = ?").run(row.id, changes.removeTagId);
+          if (info.changes) { addEvent(row.id, u.username, "tag", { removed: changes.removeTagId, bulk: true }, now); touched = true; }
+        }
+        if (touched) {
+          db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+          changed += 1;
+        }
+      }
+      return { changed };
+    })();
+
+    // Mails und Benachrichtigungen erst NACH der Transaktion: ein hängender SMTP-Server darf die
+    // Datenbank nicht für alle anderen sperren.
+    for (const n of notices) {
+      const ticket = q.ticket.get(n.ticketId);
+      if (ticket) await N.notifyTicket(db, { ticket, kind: n.kind, text: n.text, actor: u.username, url: ticketUrl(ticket), now });
+    }
+    for (const id of resolvedTickets) {
+      const ticket = q.ticket.get(id);
+      if (ticket) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+    }
+    res.json({ ok: true, requested: ticketIds.length, changed: result.changed });
+  });
+
+  // --- Verknüpfen und Zusammenführen --------------------------------------------------------------
+  app.get("/api/tickets/:id/links", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ links: linksFor(row.id) });
+  });
+
+  app.post("/api/tickets/:id/links", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateLink(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    if (v.value.otherId === row.id) return res.status(400).json({ error: "Ein Ticket kann nicht mit sich selbst verknüpft werden" });
+    const other = q.ticket.get(v.value.otherId);
+    if (!other) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    const now = Date.now();
+    const u = authUser(req);
+    try {
+      db.transaction(() => {
+        db.prepare("INSERT INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, ?, ?, ?)").run(row.id, other.id, v.value.kind, u.username || null, now);
+        addEvent(row.id, u.username, "link", { kind: v.value.kind, other: other.number }, now);
+        addEvent(other.id, u.username, "link", { kind: v.value.kind, other: row.number, reverse: true }, now);
+      })();
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Verknüpfung gibt es bereits" });
+      throw err;
+    }
+    res.status(201).json({ links: linksFor(row.id) });
+  });
+
+  app.delete("/api/tickets/:id/links/:linkId", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const link = db.prepare("SELECT * FROM ticket_links WHERE id = ?").get(req.params.linkId);
+    if (!link || (link.a_id !== row.id && link.b_id !== row.id)) return res.status(404).json({ error: "Verknüpfung nicht gefunden" });
+    db.prepare("DELETE FROM ticket_links WHERE id = ?").run(link.id);
+    res.json({ links: linksFor(row.id) });
+  });
+
+  // Zusammenführen: die QUELLE (:id) geht im ZIEL (targetId) auf. Kommentare, Zeiten und Anhänge
+  // wandern mit, die Quelle wird geschlossen und bleibt als „duplikat"-Verknüpfung sichtbar —
+  // gelöscht wird nichts, damit eine Zusammenführung rückblickend nachvollziehbar bleibt.
+  app.post("/api/tickets/:id/merge", async (req, res) => {
+    const source = q.ticket.get(req.params.id);
+    if (!source) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateMerge(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    if (v.value.targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
+    const target = q.ticket.get(v.value.targetId);
+    if (!target) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (source.status === "geschlossen" && db.prepare("SELECT 1 FROM ticket_links WHERE a_id = ? AND kind = 'duplikat'").get(source.id)) {
+      return res.status(409).json({ error: "Dieses Ticket wurde bereits zusammengeführt" });
+    }
+    const u = authUser(req);
+    const now = Date.now();
+
+    const moved = db.transaction(() => {
+      const comments = db.prepare("UPDATE ticket_comments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
+      const attachments = db.prepare("UPDATE attachments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
+      // Zeiteinträge tragen Kunde und Vertrag denormalisiert; im Ziel gelten dessen Werte.
+      const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
+        .run(target.id, target.customer_id, target.contract_id, source.id).changes;
+      // Beobachter der Quelle beobachten künftig das Ziel. Der Melder der Quelle kommt dazu,
+      // sofern es zu seiner Adresse einen bekannten Benutzer gibt — Beobachter sind Benutzernamen,
+      // eine reine E-Mail-Adresse lässt sich nicht eintragen.
+      for (const w of N.watchers(db, source.id)) N.addWatcher(db, target.id, w, now);
+      if (source.reporter_email) {
+        const reporter = db.prepare("SELECT username FROM users_seen WHERE email = ?").get(source.reporter_email);
+        if (reporter) N.addWatcher(db, target.id, reporter.username, now);
+      }
+      // Tags der Quelle ergänzen das Ziel (doppelte werden ignoriert).
+      const tagIds = db.prepare("SELECT tag_id AS tagId FROM ticket_tags WHERE ticket_id = ?").all(source.id).map((r) => r.tagId);
+      attachTags(target.id, tagIds, now);
+
+      db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
+      setStatus(source, "geschlossen", u.username, now);
+      addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, attachments }, now);
+      addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, attachments }, now);
+      if (v.value.comment) {
+        db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(target.id, u.username || "unbekannt", v.value.comment, now);
+      }
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id IN (?, ?)").run(now, source.id, target.id);
+      return { comments, times, attachments };
+    })();
+
+    const updated = q.ticket.get(target.id);
+    await N.notifyTicket(db, {
+      ticket: updated, kind: "merge",
+      text: `${ticketLabel(source.number)} wurde in dieses Ticket zusammengeführt`,
+      actor: u.username, url: ticketUrl(updated), now,
+    });
+    res.json({ ok: true, targetId: target.id, moved });
+  });
+
+  // --- Ticket ↔ Gerät (doku) ----------------------------------------------------------------------
+  // tickets kennt selbst keine Geräte. Die Auswahlliste kommt aus doku und braucht die ZENTRALE
+  // Kundenkennung; hat der Kunde keine (kein Kundenstamm angebunden), ist der Baustein aus.
+  app.get("/api/customers/:id/devices", async (req, res) => {
+    const customer = q.customer.get(req.params.id);
+    if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = await dokuDevices.fetchDevices(customer.central_id || null, {
+      baseUrl: process.env.DOKU_URL || "http://doku:3000",
+      secret: CUSTOMERS_INTERNAL_SECRET,
+    });
+    res.json(result);
+  });
+
+  app.put("/api/tickets/:id/device", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const raw = (req.body || {}).deviceRef;
+    if (raw == null || raw === "") {
+      db.prepare("UPDATE tickets SET device_ref_json = NULL, updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+      return res.json({ deviceRef: null });
+    }
+    const v = dokuDevices.sanitizeRef(raw);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const now = Date.now();
+    db.prepare("UPDATE tickets SET device_ref_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(v.value), now, row.id);
+    addEvent(row.id, authUser(req).username, "device", { name: v.value.name }, now);
+    res.json({ deviceRef: v.value });
+  });
+
+  // --- Passende Wissenseinträge (know) ------------------------------------------------------------
+  app.get("/api/tickets/:id/knowledge", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = await knowSearch.search(row.title, {
+      baseUrl: process.env.KNOW_URL || "http://know:3000",
+      secret: CUSTOMERS_INTERNAL_SECRET,
+    });
+    res.json(result);
+  });
+
+  // --- Checkliste ---------------------------------------------------------------------------------
+  app.post("/api/tickets/:id/checklist", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateChecklistText((req.body || {}).text);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const count = db.prepare("SELECT COUNT(*) AS n FROM ticket_checklist WHERE ticket_id = ?").get(row.id).n;
+    if (count >= V.LIMITS.checklistItems) return res.status(400).json({ error: `Höchstens ${V.LIMITS.checklistItems} Punkte je Ticket` });
+    const now = Date.now();
+    insertChecklistItems(row.id, [v.value], now);
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+    res.status(201).json({ checklist: checklistFor(row.id, userDisplayNames()) });
+  });
+
+  app.patch("/api/checklist/:id", (req, res) => {
+    const item = db.prepare("SELECT * FROM ticket_checklist WHERE id = ?").get(req.params.id);
+    if (!item) return res.status(404).json({ error: "Nicht gefunden" });
+    const b = req.body || {};
+    const u = authUser(req);
+    const now = Date.now();
+    if (b.text !== undefined) {
+      const v = V.validateChecklistText(b.text);
+      if (v.error) return res.status(400).json({ error: v.error });
+      db.prepare("UPDATE ticket_checklist SET text = ? WHERE id = ?").run(v.value, item.id);
+    }
+    if (b.done !== undefined) {
+      const done = b.done === true || b.done === 1 || b.done === "1" ? 1 : 0;
+      db.prepare("UPDATE ticket_checklist SET done = ?, done_by = ?, done_at = ? WHERE id = ?").run(done, done ? u.username || null : null, done ? now : null, item.id);
+    }
+    if (b.text === undefined && b.done === undefined) return res.status(400).json({ error: "Nichts zu ändern (text oder done angeben)" });
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, item.ticket_id);
+    res.json({ checklist: checklistFor(item.ticket_id, userDisplayNames()) });
+  });
+
+  app.delete("/api/checklist/:id", (req, res) => {
+    const item = db.prepare("SELECT * FROM ticket_checklist WHERE id = ?").get(req.params.id);
+    if (!item) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM ticket_checklist WHERE id = ?").run(item.id);
+    res.json({ checklist: checklistFor(item.ticket_id, userDisplayNames()) });
+  });
+
+  // --- Anhänge ------------------------------------------------------------------------------------
+  // Der Dateiname auf der Platte ist eine UUID; der gelieferte Name landet nur in der Datenbank.
+  // Damit kann kein Name aus dem Verzeichnis ausbrechen, auch nicht "../../etc/passwd".
+  const upload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        const ticketId = Number(req.params.id);
+        if (!Number.isInteger(ticketId) || ticketId <= 0) return cb(new Error("Ungültiges Ticket"));
+        const dir = A.absolutePath(ATTACHMENTS_DIR, String(ticketId));
+        if (!dir) return cb(new Error("Ungültiger Ablagepfad"));
+        fs.mkdirSync(dir, { recursive: true });
+        cb(null, dir);
+      },
+      filename: (req, file, cb) => cb(null, crypto.randomUUID()),
+    }),
+    limits: { fileSize: A.MAX_FILE_BYTES, files: A.MAX_FILES_PER_REQUEST },
+    fileFilter: (req, file, cb) => {
+      const verdict = A.checkFile({ filename: decodeFilename(file.originalname), mime: file.mimetype });
+      if (verdict.error) return cb(Object.assign(new Error(verdict.error), { status: 400 }));
+      cb(null, true);
+    },
+  });
+
+  function uploadFiles(req, res, next) {
+    upload.array("files", A.MAX_FILES_PER_REQUEST)(req, res, (err) => {
+      if (!err) return next();
+      // Multer meldet Grenzüberschreitungen als eigene Fehlerklasse — daraus wird hier ein 400 mit
+      // deutschem Text statt eines 500 aus der zentralen Fehlerbehandlung.
+      if (err instanceof multer.MulterError) {
+        const text =
+          err.code === "LIMIT_FILE_SIZE" ? "Jede Datei darf höchstens 10 MB groß sein"
+          : err.code === "LIMIT_FILE_COUNT" ? `Höchstens ${A.MAX_FILES_PER_REQUEST} Dateien je Vorgang`
+          : err.code === "LIMIT_UNEXPECTED_FILE" ? "Unerwartetes Feld im Upload"
+          : "Upload fehlgeschlagen";
+        return res.status(400).json({ error: text });
+      }
+      return res.status(err.status === 400 ? 400 : 500).json({ error: err.status === 400 ? err.message : "Upload fehlgeschlagen" });
+    });
+  }
+
+  app.post("/api/tickets/:id/attachments", uploadFiles, (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    const files = req.files || [];
+    if (!row) {
+      for (const f of files) A.removeFile(ATTACHMENTS_DIR, path.relative(ATTACHMENTS_DIR, f.path));
+      return res.status(404).json({ error: "Nicht gefunden" });
+    }
+    if (files.length === 0) return res.status(400).json({ error: "Keine Datei ausgewählt" });
+    const u = authUser(req);
+    const now = Date.now();
+    const insert = db.prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const created = [];
+    for (const f of files) {
+      const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
+      if (verdict.error) {
+        A.removeFile(ATTACHMENTS_DIR, path.relative(ATTACHMENTS_DIR, f.path));
+        continue;
+      }
+      const relative = path.relative(ATTACHMENTS_DIR, f.path).split(path.sep).join("/");
+      const info = insert.run(row.id, null, verdict.filename, verdict.mime, f.size, relative, u.username || null, now);
+      created.push(db.prepare("SELECT * FROM attachments WHERE id = ?").get(info.lastInsertRowid));
+    }
+    if (created.length === 0) return res.status(400).json({ error: "Keine der Dateien ist erlaubt" });
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+    const names = userDisplayNames();
+    res.status(201).json({ attachments: created.map((r) => attachmentRow(r, names)) });
+  });
+
+  app.get("/api/attachments/:id/download", (req, res) => {
+    const row = db.prepare("SELECT * FROM attachments WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const full = A.absolutePath(ATTACHMENTS_DIR, row.path);
+    if (!full || !fs.existsSync(full)) return res.status(404).json({ error: "Datei nicht mehr vorhanden" });
+    // Immer als Download, nie im Browser rendern; nosniff verhindert, dass ein Browser den Typ
+    // selbst „errät" und z. B. HTML in einer .log ausführt.
+    sendAsAttachment(res, row.filename, row.mime || "application/octet-stream");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Length", String(row.size));
+    fs.createReadStream(full).pipe(res);
+  });
+
+  app.delete("/api/attachments/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM attachments WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const u = authUser(req);
+    if (row.uploaded_by !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf den Anhang löschen" });
+    db.prepare("DELETE FROM attachments WHERE id = ?").run(row.id);
+    A.removeFile(ATTACHMENTS_DIR, row.path);
+    res.json({ ok: true });
+  });
+
+  // --- Beobachter und Benachrichtigungen ----------------------------------------------------------
+  app.post("/api/tickets/:id/watch", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const u = authUser(req);
+    if (!u.username) return res.status(400).json({ error: "Kein angemeldeter Nutzer" });
+    const watch = (req.body || {}).watch !== false;
+    if (watch) N.addWatcher(db, row.id, u.username);
+    else N.removeWatcher(db, row.id, u.username);
+    res.json({ watching: watch, watcherCount: N.watchers(db, row.id).length });
+  });
+
+  app.get("/api/notifications", (req, res) => {
+    const u = authUser(req);
+    res.json({ notifications: N.list(db, u.username), unread: N.unreadCount(db, u.username) });
+  });
+
+  app.post("/api/notifications/read", (req, res) => {
+    const u = authUser(req);
+    const changed = N.markRead(db, u.username, (req.body || {}).ids);
+    res.json({ ok: true, changed, unread: N.unreadCount(db, u.username) });
   });
 
   // --- Time entries ---------------------------------------------------------------------------------
@@ -526,10 +1812,57 @@ function createApp() {
     if (req.query.customerId) { where.push("e.customer_id = ?"); params.push(Number(req.query.customerId) || 0); }
     if (req.query.from) { where.push("e.worked_on >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { where.push("e.worked_on <= ?"); params.push(String(req.query.to)); }
+    where.push(VIS.activeCustomerSql("e.customer_id"));
     const rows = db
       .prepare(`SELECT e.*, t.number, t.title FROM time_entries e JOIN tickets t ON t.id = e.ticket_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY e.worked_on DESC, e.id DESC LIMIT 500`)
       .all(...params);
     res.json({ entries: rows.map((e) => ({ id: e.id, ticketId: e.ticket_id, number: e.number, title: e.title, customerId: e.customer_id, contractId: e.contract_id, author: e.author, minutes: e.minutes, billable: !!e.billable, description: e.description, workedOn: e.worked_on, createdAt: e.created_at })) });
+  });
+
+  // --- Timer (Stoppuhr) ---------------------------------------------------------------------------
+  // Ein Nutzer hat höchstens EINE laufende Uhr (Primärschlüssel username). Ein Start auf einem
+  // anderen Ticket löst die vorige ab und meldet das zurück, statt sie stillschweigend zu
+  // verwerfen — sonst wäre die Zeit weg und niemand wüsste, warum.
+  function timerRow(username) {
+    if (!username) return null;
+    const row = db.prepare(
+      `SELECT tt.username, tt.ticket_id AS ticketId, tt.started_at AS startedAt, t.number, t.title
+         FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE tt.username = ?`
+    ).get(username);
+    if (!row) return null;
+    return { ticketId: row.ticketId, startedAt: row.startedAt, number: row.number, label: ticketLabel(row.number), title: row.title, elapsedMs: Date.now() - row.startedAt };
+  }
+
+  app.get("/api/timer", (req, res) => {
+    res.json({ timer: timerRow(authUser(req).username) });
+  });
+
+  app.post("/api/tickets/:id/timer/start", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const u = authUser(req);
+    if (!u.username) return res.status(400).json({ error: "Kein angemeldeter Nutzer" });
+    const previous = timerRow(u.username);
+    if (previous && previous.ticketId === row.id) return res.status(409).json({ error: "Für dieses Ticket läuft bereits eine Zeitmessung", timer: previous });
+    db.prepare(
+      `INSERT INTO time_timers (username, ticket_id, started_at) VALUES (?, ?, ?)
+       ON CONFLICT(username) DO UPDATE SET ticket_id = excluded.ticket_id, started_at = excluded.started_at`
+    ).run(u.username, row.id, Date.now());
+    res.status(201).json({ timer: timerRow(u.username), replaced: previous });
+  });
+
+  // Stoppen erzeugt KEINEN Zeiteintrag: es liefert nur die gelaufenen Minuten zurück, damit die
+  // Oberfläche den Zeiteintrag-Dialog vorbefüllen kann. Erfasst wird erst mit dem Absenden dort —
+  // niemand soll aus Versehen eine Nachtpause abrechnen, weil die Uhr weiterlief.
+  app.post("/api/timer/stop", (req, res) => {
+    const u = authUser(req);
+    const current = timerRow(u.username);
+    if (!current) return res.status(404).json({ error: "Es läuft keine Zeitmessung" });
+    db.prepare("DELETE FROM time_timers WHERE username = ?").run(u.username);
+    // Auf ganze Minuten aufgerundet, mindestens 1 — eine Messung mit „0 Minuten" wäre kein
+    // erfassbarer Eintrag und die Validierung lehnte sie ab.
+    const minutes = Math.max(1, Math.min(1440, Math.round(current.elapsedMs / 60000)));
+    res.json({ stopped: { ...current, minutes } });
   });
 
   app.post("/api/tickets/:id/time", (req, res) => {
@@ -569,7 +1902,145 @@ function createApp() {
     res.json({ ok: true });
   });
 
+  // --- Verwaltung: Wartungspläne ------------------------------------------------------------------
+  app.get("/api/recurring", (req, res) => {
+    const names = userDisplayNames();
+    const rows = db.prepare(`SELECT * FROM recurring_tickets WHERE ${VIS.activeCustomerSql("customer_id")} ORDER BY active DESC, next_run_at ASC, id ASC`).all();
+    res.json({ recurring: rows.map((r) => ({ ...recurringRow(r), assigneeName: r.assignee ? names.get(r.assignee) || r.assignee : null })) });
+  });
+
+  app.post("/api/recurring", requireAdmin, (req, res) => {
+    const v = V.validateRecurring(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, p.customerId, res)) return undefined;
+    if (p.contractId) {
+      const contract = q.contract.get(p.contractId);
+      if (!contract || contract.customer_id !== p.customerId) return res.status(400).json({ error: "Vertrag gehört nicht zu diesem Kunden" });
+    }
+    const now = Date.now();
+    const next = recurring.firstRunAt(p, now);
+    if (next == null) return res.status(400).json({ error: "Aus Takt und Tag lässt sich kein Termin bestimmen" });
+    const info = db
+      .prepare(
+        `INSERT INTO recurring_tickets (title, description, customer_id, contract_id, priority, category, assignee,
+           tags_json, checklist_json, "interval", weekday, day_of_month, next_run_at, active, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(p.title, p.description, p.customerId, p.contractId, p.priority, p.category, p.assignee,
+        JSON.stringify(p.tagIds), JSON.stringify(p.checklist), p.interval, p.weekday, p.dayOfMonth, next, p.active, now);
+    res.status(201).json({ id: info.lastInsertRowid, nextRunAt: next });
+  });
+
+  app.put("/api/recurring/:id", requireAdmin, (req, res) => {
+    const row = q.recurring.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateRecurring(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    if (!q.customer.get(p.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (!VIS.guardCustomer(db, p.customerId, res)) return undefined;
+    if (p.contractId) {
+      const contract = q.contract.get(p.contractId);
+      if (!contract || contract.customer_id !== p.customerId) return res.status(400).json({ error: "Vertrag gehört nicht zu diesem Kunden" });
+    }
+    // Der nächste Termin wird nur neu gerechnet, wenn sich der Takt geändert hat — sonst würde
+    // jede Korrektur am Titel den Plan um einen Zyklus verschieben.
+    const rhythmChanged = row.interval !== p.interval || row.weekday !== p.weekday || row.day_of_month !== p.dayOfMonth;
+    const next = rhythmChanged ? recurring.firstRunAt(p, Date.now()) : row.next_run_at;
+    if (next == null) return res.status(400).json({ error: "Aus Takt und Tag lässt sich kein Termin bestimmen" });
+    db.prepare(
+      `UPDATE recurring_tickets SET title = ?, description = ?, customer_id = ?, contract_id = ?, priority = ?, category = ?,
+         assignee = ?, tags_json = ?, checklist_json = ?, "interval" = ?, weekday = ?, day_of_month = ?, next_run_at = ?, active = ? WHERE id = ?`
+    ).run(p.title, p.description, p.customerId, p.contractId, p.priority, p.category, p.assignee,
+      JSON.stringify(p.tagIds), JSON.stringify(p.checklist), p.interval, p.weekday, p.dayOfMonth, next, p.active, row.id);
+    res.json({ ok: true, nextRunAt: next });
+  });
+
+  app.delete("/api/recurring/:id", requireAdmin, (req, res) => {
+    const row = q.recurring.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM recurring_tickets WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
+  // „Jetzt ausführen": erzeugt das Ticket sofort und verschiebt den Termin regulär weiter. Für den
+  // Probelauf nach dem Anlegen — sonst müsste man bis zum nächsten Stichtag warten. Der Plan wird
+  // hier ausdrücklich übergeben, damit auch ein noch nicht aktivierter Plan probeweise laufen kann.
+  app.post("/api/recurring/:id/run", requireAdmin, async (req, res) => {
+    const row = q.recurring.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const created = await runDueRecurring(Date.now(), [row]);
+    const mine = created.find((c) => c.recurringId === row.id);
+    if (!mine) return res.status(500).json({ error: "Das Ticket konnte nicht angelegt werden" });
+    res.status(201).json(mine);
+  });
+
+  // --- Verwaltung: Automatisierungsregeln ---------------------------------------------------------
+  function automationRow(row) {
+    const rule = AU.fromRow(row);
+    return { ...rule, customerName: rule.conditions.customerId ? customerName(rule.conditions.customerId) : null, summary: AU.describe(rule), createdAt: row.created_at };
+  }
+
+  app.get("/api/automations", (req, res) => {
+    const rows = db.prepare('SELECT * FROM automations ORDER BY "trigger" ASC, id ASC').all();
+    res.json({ automations: rows.map(automationRow) });
+  });
+
+  app.post("/api/automations", requireAdmin, (req, res) => {
+    const v = V.validateAutomation(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const a = v.value;
+    if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const info = db
+      .prepare('INSERT INTO automations (name, "trigger", conditions_json, actions_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(a.name, a.trigger, JSON.stringify(a.conditions), JSON.stringify(a.actions), a.active, Date.now());
+    res.status(201).json({ id: info.lastInsertRowid });
+  });
+
+  app.put("/api/automations/:id", requireAdmin, (req, res) => {
+    const row = q.automation.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateAutomation(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const a = v.value;
+    if (a.conditions.customerId && !q.customer.get(a.conditions.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    db.transaction(() => {
+      db.prepare('UPDATE automations SET name = ?, "trigger" = ?, conditions_json = ?, actions_json = ?, active = ? WHERE id = ?')
+        .run(a.name, a.trigger, JSON.stringify(a.conditions), JSON.stringify(a.actions), a.active, row.id);
+      // Eine geänderte Regel ist eine andere Regel: das Gedächtnis „schon angewandt" wird geleert,
+      // sonst griffe die neue Fassung auf keinem der alten Tickets.
+      db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
+    })();
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/automations/:id", requireAdmin, (req, res) => {
+    const row = q.automation.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    db.prepare("DELETE FROM automations WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
   // --- Reports --------------------------------------------------------------------------------------
+  // Auswertungen des Reiters „Berichte" (lib/reports.js). `format=csv&table=<name>` liefert eine
+  // einzelne Tabelle als CSV; ohne format kommt alles als JSON.
+  app.get("/api/reports/overview", (req, res) => {
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const rangeErr = R.validateRange(from, to);
+    if (rangeErr) return res.status(400).json({ error: rangeErr });
+    const report = R.overview(db, { from, to });
+    if (req.query.format === "csv") {
+      const table = String(req.query.table || "");
+      if (!R.CSV_TABLES.includes(table)) return res.status(400).json({ error: `table muss eine aus ${R.CSV_TABLES.join(", ")} sein` });
+      sendAsAttachment(res, `bericht_${table}_${from}_${to}.csv`, "text/csv; charset=utf-8");
+      return res.send(R.toCsv(report, table));
+    }
+    res.json(report);
+  });
+
   app.get("/api/reports/leistungsnachweis", (req, res) => {
     const customerId = Number(req.query.customerId);
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "customerId erforderlich" });
@@ -577,16 +2048,27 @@ function createApp() {
     const to = String(req.query.to || "");
     const rangeErr = validateRange(from, to);
     if (rangeErr) return res.status(400).json({ error: rangeErr });
+    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
     const report = leistungsnachweis(db, { customerId, from, to });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}_${from}_${to}`;
     if (req.query.format === "csv") {
-      // Header-Werte müssen Latin-1 sein (Node wirft sonst ERR_INVALID_CHAR): ASCII-Fallback im
-      // `filename`, der echte Name UTF-8-kodiert im `filename*` (RFC 5987), das Browser bevorzugen.
-      const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}_${from}_${to}.csv`;
-      const ascii = stem.replace(/[^A-Za-z0-9._-]+/g, "_");
-      res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(stem)}`);
+      sendAsAttachment(res, `${stem}.csv`, "text/csv; charset=utf-8");
       return res.send(toCsv(report));
+    }
+    if (req.query.format === "invoice-csv") {
+      sendAsAttachment(res, `rechnung_${report.customer.name.slice(0, 60)}_${from}_${to}.csv`, "text/csv; charset=utf-8");
+      return res.send(nachweisPdf.invoiceCsv(report));
+    }
+    if (req.query.format === "pdf") {
+      sendAsAttachment(res, `${stem}.pdf`, "application/pdf");
+      // bufferPages: true, weil die Seitenzahl „Seite x von y" erst feststeht, wenn alle Seiten
+      // geschrieben sind (siehe lib/nachweis-pdf.js).
+      const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Leistungsnachweis ${report.customer.name}`, Author: BRAND_NAME } });
+      doc.pipe(res);
+      nachweisPdf.render(doc, report, { brandName: BRAND_NAME });
+      doc.end();
+      return undefined;
     }
     res.json(report);
   });
@@ -598,15 +2080,17 @@ function createApp() {
     const names = userDisplayNames();
     const byStatus = {};
     for (const s of V.STATUSES) byStatus[s] = 0;
-    for (const r of db.prepare("SELECT status, COUNT(*) AS n FROM tickets GROUP BY status").all()) byStatus[r.status] = r.n;
-    const openRows = db.prepare("SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.status NOT IN ('geloest','geschlossen') ORDER BY t.updated_at DESC").all();
+    // Auch die Kennzahlen der Übersicht sehen Kunden im Papierkorb nicht mehr.
+    const visible = VIS.activeCustomerSql("t.customer_id");
+    for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
+    const openRows = db.prepare(`SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));
     const slaViolated = open.filter((t) => t.sla.worst === "verletzt");
     const slaSoon = open.filter((t) => t.sla.worst === "bald_faellig");
     const mine = open.filter((t) => t.assignee && t.assignee === u.username);
     const overdue = open.filter((t) => t.dueAt && t.dueAt < now);
     const unassigned = open.filter((t) => !t.assignee);
-    const resolvedLast7 = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE resolved_at >= ?").get(now - 7 * 24 * 3600 * 1000).n;
+    const resolvedLast7 = db.prepare(`SELECT COUNT(*) AS n FROM tickets t WHERE resolved_at >= ? AND ${visible}`).get(now - 7 * 24 * 3600 * 1000).n;
     // Die Listen sind auf 50 Zeilen gekappt, die Zähler nicht — die Kacheln lesen die Zähler.
     res.json({
       byStatus,
@@ -627,9 +2111,12 @@ function createApp() {
   const formPageLimiter = rateLimiter({ windowMs: 60000, max: 60 });
   const formPostLimiter = rateLimiter({ windowMs: 60000, max: 10 });
 
+  // Ein Kunde im Papierkorb hat kein Meldeformular mehr: der Link wird zu einer 404, ohne zu
+  // verraten, dass es ihn einmal gab (COALESCE, weil Zeilen von vor dem Kundenstamm kein
+  // `active` haben).
   function customerByToken(token) {
     if (!token || token.length > 128) return null;
-    const row = db.prepare("SELECT * FROM customers WHERE form_token = ? AND form_enabled = 1").get(token);
+    const row = db.prepare("SELECT * FROM customers WHERE form_token = ? AND form_enabled = 1 AND COALESCE(active, 1) = 1").get(token);
     return row || null;
   }
 
@@ -658,9 +2145,217 @@ function createApp() {
     };
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    await notify("created", result.ticket);
+    await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: statusUrl(result.ticket) });
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
+
+  // --- Öffentlicher Statuslink für den Melder -----------------------------------------------------
+  // Wer den Link hat, sieht GENAU EIN Ticket: Nummer, Titel, Status als Wort und die öffentlichen
+  // Kommentare. Keine internen Notizen, keine Zeiteinträge, keine Anhänge, kein Zuständiger, kein
+  // anderer Kunde. Das Token wird per Datenbank-Lookup geprüft (kein Durchprobieren möglich), und
+  // beide Routen sind rate-limitiert.
+  const statusPageLimiter = rateLimiter({ windowMs: 60000, max: 60 });
+  const statusPostLimiter = rateLimiter({ windowMs: 60000, max: 10 });
+
+  // Wie beim Meldeformular: gehört das Ticket zu einem Kunden im Papierkorb, gibt es die Seite
+  // nicht mehr — dieselbe 404 wie bei einem unbekannten Token.
+  function ticketByPublicToken(token) {
+    if (!token || token.length > 128) return null;
+    const row = db.prepare("SELECT * FROM tickets WHERE public_token = ?").get(token) || null;
+    if (!row || !VIS.isActiveCustomerId(db, row.customer_id)) return null;
+    return row;
+  }
+
+  app.get("/t/:token", statusPageLimiter, (req, res) => {
+    res.sendFile(path.join(__dirname, "public", "status.html"));
+  });
+
+  app.get("/api/public/ticket/:token", statusPageLimiter, (req, res) => {
+    const ticket = ticketByPublicToken(req.params.token);
+    if (!ticket) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+    const comments = db
+      .prepare("SELECT author, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
+      .all(ticket.id);
+    const names = userDisplayNames();
+    res.json({
+      label: ticketLabel(ticket.number),
+      title: ticket.title,
+      description: ticket.description,
+      // Status immer als Wort — die Statusseite hat keine Legende und keine Farbdeutung.
+      status: ticket.status,
+      statusWord: STATUS_WORDS[ticket.status] || ticket.status,
+      closed: ticket.status === "geloest" || ticket.status === "geschlossen",
+      createdAt: ticket.created_at,
+      updatedAt: ticket.updated_at,
+      brandName: BRAND_NAME,
+      // „Wir" statt eines Namens: der Melder soll nicht sehen, welcher Techniker gerade dran ist.
+      comments: comments.map((c) => ({
+        von: c.author === ticket.reporter_email || c.author === "melder" ? "Sie" : names.get(c.author) || BRAND_NAME,
+        body: c.body,
+        createdAt: c.createdAt,
+      })),
+    });
+  });
+
+  app.post("/api/public/ticket/:token", statusPostLimiter, async (req, res) => {
+    const ticket = ticketByPublicToken(req.params.token);
+    if (!ticket) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+    const b = req.body || {};
+    // Honeypot wie im Meldeformular: gefüllt → freundliche 200, aber ohne Kommentar.
+    if (typeof b.website === "string" && b.website.trim() !== "") return res.json({ ok: true });
+    const v = V.validatePublicReply(b);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const now = Date.now();
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'melder', ?, 0, ?)").run(ticket.id, v.value.body, now);
+      // Eine Antwort des Melders auf einem erledigten Ticket heißt: das Problem besteht weiter —
+      // genau wie eine Antwort per E-Mail (siehe mailHooks.addComment).
+      if (ticket.status === "geloest" || ticket.status === "geschlossen") {
+        db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticket.id);
+        addEvent(ticket.id, null, "status", { from: ticket.status, to: "offen", auto: true, grund: "Antwort über den Statuslink" }, now);
+      } else {
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
+      }
+      addEvent(ticket.id, null, "public_reply", { quelle: "formular" }, now);
+    })();
+    const updated = q.ticket.get(ticket.id);
+    await N.notifyTicket(db, { ticket: updated, kind: "comment", text: "Antwort des Melders über den Statuslink", actor: null, url: ticketUrl(updated), now });
+    res.status(201).json({ ok: true });
+  });
+
+  // --- Assistent ------------------------------------------------------------------------------------
+  // Propose-then-confirm nach dem Muster aus doku/server.js: hier entsteht nur ein Vorschlag, die
+  // Ausführung macht das Widget danach über die normale REST-Schnittstelle. Ohne
+  // ANTHROPIC_API_KEY antwortet der Endpunkt mit 503 und einer Meldung statt mit einem 500.
+  const assistantLimiter = rateLimiter({ windowMs: 60000, max: 15 });
+  let anthropicClient = null;
+  // Standardweg: das Anthropic-SDK. Die Tests ersetzen ihn über app.setAssistantModel().
+  let callAssistantModel = async (request) => {
+    if (!anthropicClient) {
+      const Anthropic = require("@anthropic-ai/sdk");
+      anthropicClient = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    }
+    const msg = await anthropicClient.messages.create(request);
+    return (msg.content && msg.content[0] && msg.content[0].text) || "";
+  };
+  app.setAssistantModel = (fn) => { callAssistantModel = fn; };
+
+  // Lesende Suche für die Aktion „Ticket suchen" — läuft serverseitig, es gibt nichts zu bestätigen.
+  function assistantSearch(query) {
+    const like = `%${query}%`;
+    const numeric = query.replace(/^t-?/i, "");
+    const rows = db
+      .prepare(
+        `SELECT t.id, t.number, t.title, t.status FROM tickets t
+          WHERE (t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
+            AND ${VIS.activeCustomerSql("t.customer_id")}
+          ORDER BY t.updated_at DESC LIMIT 20`
+      )
+      .all(like, like, like, numeric);
+    return {
+      count: rows.length,
+      items: rows.slice(0, 5).map((r) => ({ label: ticketLabel(r.number), title: r.title, statusWord: STATUS_WORDS[r.status] || r.status })),
+    };
+  }
+
+  app.post("/api/assistant/interpret", assistantLimiter, async (req, res) => {
+    if (!anthropicGuard.requireConfigured(req, res)) return;
+    const body = req.body || {};
+    const result = await assistant.interpret({
+      message: body.message,
+      history: body.history,
+      ctx: assistant.buildContext(db),
+      brandName: BRAND_NAME,
+      callModel: callAssistantModel,
+      runSearch: assistantSearch,
+    });
+    res.status(result.status).json(result.body);
+  });
+
+  // --- E-Mail-Eingang ------------------------------------------------------------------------------
+  // Alles, was lib/mail-inbound.js an Datenbank und Dateisystem braucht, steckt in diesen Haken.
+  // Die Regeln (Dublette, Auto-Antwort, Betreff mit Ticketnummer) liegen dort und werden in den
+  // Tests ohne Postfach geprüft — über `app.processInboundMail()` läuft dieselbe Verdrahtung.
+  const mailHooks = {
+    checkFile: (file) => A.checkFile(file),
+    findMessage: (messageId) => db.prepare("SELECT * FROM mail_messages WHERE message_id = ?").get(messageId) || null,
+    recordMessage: ({ messageId, ticketId, commentId, from, subject, outcome }) => {
+      db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, ?, 'in', ?, ?, ?, ?)")
+        .run(messageId, ticketId || null, commentId || null, from || null, subject || null, outcome, Date.now());
+    },
+    // Papierkorb: eine Antwort auf ein Ticket eines gelöschten Kunden hängt sich NICHT wieder an
+    // dieses Ticket — die Mail landet stattdessen als neuer Vorgang beim Sammelkunden und damit
+    // vor Augen, statt einen gelöschten Kunden stillschweigend weiterzuführen.
+    findTicketByNumber: (number) => {
+      const row = db.prepare("SELECT * FROM tickets WHERE number = ?").get(number) || null;
+      return row && VIS.isActiveCustomerId(db, row.customer_id) ? row : null;
+    },
+    lookupCustomer: async (email) => {
+      const hit = await lookupCustomerByEmail(db, email, {
+        baseUrl: CUSTOMERS_URL,
+        secret: CUSTOMERS_INTERNAL_SECRET,
+        pull: CUSTOMERS_INTERNAL_SECRET ? () => sync.pull() : undefined,
+      });
+      // Ein Treffer auf einen Kunden im Papierkorb gilt als kein Treffer.
+      if (hit && hit.customerId && !VIS.isActiveCustomerId(db, hit.customerId)) return null;
+      return hit;
+    },
+    unassignedCustomerId: () => unassignedCustomerId(db),
+    createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource }) => {
+      const now = Date.now();
+      const value = {
+        customerId, contractId: null, title, description, priority: "normal", category: "Störung",
+        assignee: null, reporterName, reporterEmail, dueAt: null, tagIds: [], templateId: null,
+      };
+      const result = createTicket({ value, source: "email", actor: null, now });
+      if (result.error) {
+        console.error("tickets: Ticket aus E-Mail konnte nicht angelegt werden:", result.error);
+        return null;
+      }
+      addEvent(result.ticket.id, null, "mail_in", { kunde: lookupSource }, now);
+      return result.ticket;
+    },
+    addComment: ({ ticketId, body, author }) => {
+      const now = Date.now();
+      const ticket = q.ticket.get(ticketId);
+      const id = db.transaction(() => {
+        const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, author, body, now);
+        // Eine Antwort des Kunden ist KEINE Reaktion im SLA-Sinn — first_response_at bleibt, wie
+        // es ist. Auf einem gelösten Ticket heißt sie dagegen: das Problem besteht weiter.
+        if (ticket && (ticket.status === "geloest" || ticket.status === "geschlossen")) {
+          db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticketId);
+          addEvent(ticketId, null, "status", { from: ticket.status, to: "offen", auto: true, grund: "Antwort per E-Mail" }, now);
+        } else {
+          db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+        }
+        return info.lastInsertRowid;
+      })();
+      // Die Benachrichtigungszeilen schreibt notifyTicket noch synchron; nur der Mailversand
+      // danach ist asynchron und darf den Abruf nicht aufhalten.
+      if (ticket) {
+        N.notifyTicket(db, { ticket: q.ticket.get(ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen", actor: null, url: ticketUrl(ticket), now })
+          .catch((err) => console.error("tickets: Benachrichtigung zur E-Mail fehlgeschlagen:", err.message));
+      }
+      return { id };
+    },
+    saveAttachment: ({ ticketId, commentId, filename, mime, size, content }) =>
+      storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy: null }),
+    // Eingangsbestätigung nur, wenn SMTP eingerichtet ist — sonst passiert schlicht nichts.
+    confirm: async (ticket) => {
+      if (!emailAvailable()) return;
+      const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+      if (sent && sent.messageId) {
+        try {
+          db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
+            .run(sent.messageId, ticket.id, process.env.TICKETS_SMTP_FROM || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
+        } catch (err) {
+          console.error("tickets: Bestätigungsmail konnte nicht protokolliert werden:", err.message);
+        }
+      }
+    },
+  };
+  app.mailHooks = mailHooks;
+  app.processInboundMail = (mail) => inbound.handleMail(mail, mailHooks);
 
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
@@ -691,7 +2386,20 @@ function start() {
   });
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
-  return createApp().listen(PORT, () => console.log(`tickets listening on ${PORT}`));
+  const app = createApp();
+  // E-Mail-Abruf nur, wenn ein IMAP-Host gesetzt ist. Der Timer ist unref'd: er hält den Prozess
+  // nicht am Leben und verhindert kein sauberes Beenden.
+  if (inbound.imapConfigured()) {
+    inbound.startPolling(app.mailHooks);
+    console.log("tickets: E-Mail-Eingang aktiv (Abruf alle 60 s)");
+  }
+  // Minutenjob: fällige Wartungspläne und Regeln mit Auslöser „inaktiv". Ebenfalls unref'd — er
+  // hält den Prozess nicht am Leben und blockiert kein sauberes Beenden. Ein Fehler wird geloggt
+  // und der nächste Durchlauf versucht es erneut; der Dienst darf daran nie sterben.
+  setInterval(() => {
+    app.runMinuteJob().catch((err) => console.error("tickets: Minutenjob fehlgeschlagen:", err.message));
+  }, 60000).unref();
+  return app.listen(PORT, () => console.log(`tickets listening on ${PORT}`));
 }
 
 if (require.main === module) start();

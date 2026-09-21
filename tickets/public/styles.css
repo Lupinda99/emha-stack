@@ -47,11 +47,17 @@ button.kpi:hover { background: var(--accent-wash); }
 /* Klickbare Ticketzeilen. */
 .ticket-row { cursor: pointer; }
 .ticket-row .ticket-number { font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
-.ticket-row td.title-cell { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Der Titel bleibt einzeilig und wird bei Bedarf gekürzt; Tags stehen darunter, damit sie nicht
+   mit dem Titel um dieselbe Zeile ringen. */
+.ticket-row td.title-cell { max-width: 28ch; }
+.ticket-row .title-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-row td.date-cell { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: var(--fs-xs); }
 
 /* Aktionsspalte in Kunden-/Vertragstabellen: Knöpfe nebeneinander, nicht gestapelt. */
 .data-table td .cluster { flex-wrap: nowrap; }
+/* Namensspalte mit Notiz und Papierkorb-Hinweis darunter: darf nicht Wort für Wort umbrechen.
+   Wird die Tabelle dadurch breiter als die Seite, scrollt .table-wrap waagerecht. */
+.data-table td.name-cell { min-width: 16rem; }
 
 /* Filterleiste: Felder in einer umbrechenden Zeile, Suchfeld darf wachsen. */
 .filter-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); }
@@ -67,7 +73,11 @@ button.kpi:hover { background: var(--accent-wash); }
 .ticket-layout aside .facts dt { flex-basis: 6.5rem; }
 .ticket-layout aside .facts > div { flex-wrap: wrap; }
 .ticket-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: var(--space-5); margin-top: var(--space-4); }
-@media (max-width: 800px) { .ticket-layout { grid-template-columns: 1fr; } }
+/* minmax(0, 1fr) statt 1fr: eine 1fr-Spur hat sonst den min-content ihres Inhalts als Untergrenze,
+   und ein einzelnes langes Element (der Statuslink im maskierten Feld) macht die ganze Seite
+   breiter als das Fenster. min-width: 0 an den Kindern lässt sie ebenfalls schrumpfen. */
+@media (max-width: 800px) { .ticket-layout { grid-template-columns: minmax(0, 1fr); } }
+.ticket-layout > * { min-width: 0; }
 .ticket-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .comment { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--card); }
@@ -91,13 +101,219 @@ button.kpi:hover { background: var(--accent-wash); }
 /* Statuswechsel-Leiste im Detail: Knöpfe umbrechen, der aktuelle ist markiert. */
 .status-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
+/* Tags: feste Palette, die nur die Zustandstokens des Designsystems benutzt. Die Farbe verstärkt,
+   der Name steht immer daneben — ein Tag ohne Text gibt es nicht. */
+.tag-grau { --state: var(--neutral); }
+.tag-blau { --state: var(--accent); }
+.tag-gruen { --state: var(--ok); }
+.tag-gelb { --state: var(--warn); }
+.tag-rot { --state: var(--danger); }
+.tag-list { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); margin-left: var(--space-2); vertical-align: middle; }
+.ticket-row td.title-cell .tag-list { margin-left: 0; margin-top: 2px; max-width: 100%; }
+.tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+.tag-chips { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.tag-chip { padding-right: 0.25rem; }
+.tag-add { display: inline-flex; align-items: center; gap: var(--space-2); }
+.tag-add select { min-width: 10rem; }
+.tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tag-remove:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.tag-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Checkliste: das Kästchen ist ein Ziel für Finger, nicht nur für Mauszeiger (24 px). */
+.checklist { list-style: none; margin: 0; padding: 0; }
+.check-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border-top: 1px solid var(--border); }
+.check-item:first-child { border-top: 0; }
+.check-item input[type="checkbox"] { width: 24px; height: 24px; flex: 0 0 24px; margin: 0; cursor: pointer; }
+.check-item label { flex: 1; min-width: 0; margin: 0; cursor: pointer; font-weight: var(--fw-normal); }
+.check-item.is-done label { text-decoration: line-through; color: var(--muted); }
+.check-meta { font-size: var(--fs-xs); white-space: nowrap; }
+/* Beschriftung mit Ankreuzfeld in einer Zeile (Kommentarform, Dialoge). */
+.check-line { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
+.check-line input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 20px; margin: 0; }
+
+/* Anhänge. */
+.file-list { list-style: none; margin: 0; padding: 0; }
+.file-list-sm { margin-top: var(--space-2); }
+.file-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; font-size: var(--fs-sm); }
+.file-item a { display: inline-flex; align-items: center; gap: 6px; }
+.file-item .muted { font-size: var(--fs-xs); }
+
+/* Auswahlliste (Vorlage wählen). */
+.pick-list { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-2); }
+.pick-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  cursor: pointer;
+}
+.pick-item:hover { border-color: var(--accent); }
+.pick-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick-item .muted { font-size: var(--fs-xs); }
+
+/* Glocke in der Kopfzeile. Der Zähler ist eine Zahl, kein bloßer Punkt — Farbe allein sagt nichts. */
+.notif-menu { position: relative; }
+.notif-count {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 16px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .notif-count { color: var(--bg); }
+.notif-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: min(360px, calc(100vw - 2rem));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow-2, 0 8px 24px rgb(0 0 0 / 18%));
+}
+.notif-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
+.notif-list { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.notif-empty { padding: var(--space-3); font-size: var(--fs-sm); }
+.notif-item { border-top: 1px solid var(--border); }
+.notif-item:first-child { border-top: 0; }
+.notif-link {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.notif-link:hover { background: var(--accent-wash); }
+.notif-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.notif-item.is-unread .notif-link { background: var(--accent-wash); }
+.notif-text { font-size: var(--fs-sm); }
+.notif-link .muted { font-size: var(--fs-xs); }
+
+/* Board (Kanban). Eine Spalte je Status; auf schmalen Schirmen wird waagerecht gescrollt, damit
+   die Spalten nicht auf Briefmarkenbreite schrumpfen. */
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(250px, 1fr);
+  gap: var(--space-3);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+  margin-top: var(--space-4);
+}
+.board-col {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: var(--space-3);
+  min-width: 0;
+}
+.board-col.is-target { border-color: var(--accent); background: var(--accent-wash); }
+.board-col-head { margin: 0 0 var(--space-3); font-size: var(--fs-sm); display: flex; align-items: center; gap: var(--space-2); }
+.board-col-empty, .board-col-more { font-size: var(--fs-xs); margin: var(--space-2) 0 0; }
+.board-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.board-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--card);
+  padding: var(--space-3);
+  cursor: grab;
+}
+.board-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.board-card.is-dragging { opacity: 0.5; }
+.board-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-1); }
+.board-card-title { margin: 0 0 var(--space-1); font-weight: var(--fw-semibold); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.board-card-meta { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+.board-card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.board-card-hint { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--accent); }
+
+/* Auswahl für Massenaktionen: 24 px Ziel, eigene Zelle. */
+.data-table .select-cell { width: 40px; }
+.data-table .select-cell input[type="checkbox"] { width: 24px; height: 24px; margin: 0; cursor: pointer; }
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+}
+.bulk-bar select { width: auto; min-width: 9rem; }
+.bulk-bar .field-error { flex-basis: 100%; margin: 0; }
+
+/* Verknüpfte Tickets. */
+.link-list { list-style: none; margin: 0; padding: 0; }
+.link-item { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.link-item:first-child { border-top: 0; }
+.link-item .link-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Wissensvorschläge aus know. */
+.kb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); font-size: var(--fs-sm); }
+.kb-list li { display: flex; align-items: flex-start; gap: var(--space-2); }
+
+/* Laufende Zeitmessung: bleibt am unteren Rand stehen, auch beim Ansichtswechsel. */
+.timer-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: var(--shadow-2, 0 8px 24px rgb(0 0 0 / 18%));
+}
+.timer-bar .timer-dot { width: 10px; height: 10px; border-radius: var(--radius-pill); background: var(--accent); flex: 0 0 10px; }
+.timer-bar .timer-text { font-size: var(--fs-sm); }
+.timer-clock { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-lg); margin-left: auto; }
+
 /* Leistungsnachweis-Kopf für den Druck. */
 .report-head { display: none; }
 
 @media print {
-  .tabs, .view-header, .filter-bar, .report-form, .no-print { display: none !important; }
+  .tabs, .view-header, .filter-bar, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .board-card-actions { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   .card { border: 0; padding: 0; }
   .data-table { font-size: 10pt; }
+  .board { grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
 }
