@@ -76,6 +76,12 @@ function sqliteAdapter(db, { table = "customers", refs = [], defaults = null } =
     findByLocalId(id) {
       return db.prepare(`${select} WHERE id = ?`).get(id) || null;
     },
+    // Lokale Zeile ohne central_id mit (fast) gleichem Namen — fuer den Fall, dass die Adoption
+    // beim Start fehlschlug (Kundenstamm noch nicht hochgefahren) und der erste Pull sonst eine
+    // Dublette anlegen wuerde (UNIQUE customers.name, live auf Prod 2026-09-21 gesehen).
+    findUnlinkedByName(name) {
+      return db.prepare(`${select} WHERE central_id IS NULL AND lower(trim(name)) = lower(trim(?))`).get(name) || null;
+    },
     insert(row) {
       // defaults nur EINMAL auswerten (ein randomUUID() darin muss der eingefuegte Wert sein).
       const d = resolveDefaults(defaults);
@@ -133,6 +139,10 @@ function pgAdapter(pool, { table = "customers", refs = [], activeType = "int", d
     },
     async findByLocalId(id) {
       const r = await pool.query(`SELECT * FROM ${t} WHERE id = $1`, [id]);
+      return r.rows[0] || null;
+    },
+    async findUnlinkedByName(name) {
+      const r = await pool.query(`SELECT * FROM ${t} WHERE central_id IS NULL AND lower(trim(name)) = lower(trim($1)) LIMIT 1`, [name]);
       return r.rows[0] || null;
     },
     async insert(row) {
@@ -302,6 +312,13 @@ function createCustomerSync({
       }
       const active = c.deletedAt || c.mergedInto ? 0 : 1;
       if (!local) {
+        // Gleichnamige lokale Zeile ohne central_id (Adoption beim Start fehlgeschlagen)? Dann
+        // verknuepfen statt anlegen — sonst UNIQUE-Verletzung auf name in jedem weiteren Pull.
+        const unlinked = adapter.findUnlinkedByName ? await adapter.findUnlinkedByName(c.name) : null;
+        if (unlinked) {
+          await adapter.update(unlinked.id, { central_id: c.id, name: c.name, number: c.number || null, active, central_version: c.version });
+          continue;
+        }
         // Für einen Kunden, den diese App nie hatte und der schon weg ist, legen wir nichts an.
         if (!active) continue;
         await adapter.insert({ name: c.name, central_id: c.id, number: c.number || null, active: 1, central_version: c.version });
