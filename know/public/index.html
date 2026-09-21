@@ -37,6 +37,9 @@
 
   <main>
     <h1 class="sr-only">know – Wissensdatenbank durchsuchen</h1>
+    <!-- Eine Live-Region für alle Fehlermeldungen (app.js: announce/showError), damit Screenreader
+         Fehler auch dann mitbekommen, wenn sie nur als Inline-Text erscheinen. -->
+    <div id="live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <section class="composer card">
       <div class="composer-header">

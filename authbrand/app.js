@@ -71,6 +71,16 @@ async function executorRequest(slug, query, body) {
   return res.json();
 }
 
+// Authentiks eigene Flow-Oberfläche für denselben Flow: gleicher Pfad, gleiche Query, dazu die
+// Markierung `ui=authentik`, an der authbrand/Caddyfile die Anfrage an authentik-server durchreicht
+// statt index.html auszuliefern. Gleicher Host, gleiche Cookies — der Flow läuft in derselben
+// Sitzung weiter. Authentik ignoriert den unbekannten Parameter.
+function nativeFlowUrl(slug, query) {
+  const params = new URLSearchParams(query || "");
+  params.set("ui", "authentik");
+  return `/if/flow/${encodeURIComponent(slug)}/?${params.toString()}`;
+}
+
 function fieldErrorId(key) {
   return `field-error-${key}`;
 }
@@ -151,7 +161,13 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         {
           const next = await executorRequest(slug, initialQuery, {});
           if (JSON.stringify(next) === JSON.stringify(data)) {
-            renderError("Dieser Schritt wird noch nicht unterstützt.", true);
+            // Keine Sackgasse: eine Stage, die dieses UI nicht kennt (Consent, Captcha, WebAuthn,
+            // E-Mail-Bestätigung …), beendet die Anmeldung nicht, sondern übergibt denselben Flow an
+            // Authentiks Standardoberfläche.
+            renderError("Dieser Schritt wird noch nicht unterstützt.", true, {
+              href: nativeFlowUrl(slug, initialQuery),
+              label: "Im Standard-Anmeldefenster fortsetzen",
+            });
           } else {
             await step(next);
           }
@@ -164,18 +180,22 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
     app.appendChild(el(`<div class="center"><div class="spinner"></div><p class="sub">${escapeHtml(text)}</p></div>`));
   }
 
-  function renderError(message, showLoginLink) {
+  // `fallback` ({href, label}) ist optional: ein Ausweg als Schaltfläche über dem Login-Link. Der
+  // href wird als Eigenschaft gesetzt, nicht ins Markup interpoliert — escapeHtml maskiert keine
+  // Anführungszeichen, und der Slug stammt aus der URL.
+  function renderError(message, showLoginLink, fallback) {
     app.innerHTML = "";
-    app.appendChild(
-      el(`
+    const node = el(`
       <div class="center">
         <div class="icon-big"><svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
         <h1>Etwas ist schiefgelaufen</h1>
         <p class="sub">${escapeHtml(message)}</p>
+        ${fallback ? `<a class="btn btn-primary fallback-link">${escapeHtml(fallback.label)}</a>` : ""}
         ${showLoginLink ? `<a class="text-link" href="/if/flow/default-authentication-flow/">Zurück zum Login</a>` : ""}
       </div>
-    `)
-    );
+    `);
+    if (fallback) node.querySelector(".fallback-link").href = fallback.href;
+    app.appendChild(node);
   }
 
   function renderIdentification(data) {

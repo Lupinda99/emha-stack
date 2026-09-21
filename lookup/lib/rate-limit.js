@@ -20,4 +20,15 @@ function createRateLimiter(maxPerWindow, windowMs, now = () => Date.now()) {
   };
 }
 
-module.exports = { createRateLimiter };
+// Express-Middleware um einen Limiter: Schlüssel aus dem angemeldeten Nutzer (`keyOf(req)`),
+// Antwort 429 mit fester Meldung. Für die teuren Einzelchecks (tls-deep, blacklist = viele
+// DNSBL-Abfragen, whois = execFile, fullcheck = alles zusammen), die vorher nur implizit durch
+// einen Menschen am Prüfen-Knopf gebremst waren.
+function limitMiddleware(limiter, keyOf, message = "Zu viele Anfragen — bitte kurz warten.") {
+  return (req, res, next) => {
+    if (!limiter.check(keyOf(req))) return res.status(429).json({ error: message });
+    next();
+  };
+}
+
+module.exports = { createRateLimiter, limitMiddleware };

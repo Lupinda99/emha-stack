@@ -22,6 +22,15 @@
       setTimeout(() => (btn.textContent = original), 1200);
     } catch {}
   }
+  // Meldet einen Text über die eine Live-Region in index.html (#live-region, aria-live="polite").
+  // Erst leeren, dann verzögert setzen: dieselbe Meldung zweimal hintereinander würde sonst kein
+  // zweites Mal vorgelesen.
+  function announce(text) {
+    const region = document.getElementById("live-region");
+    if (!region) return;
+    region.textContent = "";
+    setTimeout(() => (region.textContent = text), 50);
+  }
   async function api(method, path, body) {
     const opts = { method, headers: {} };
     if (body !== undefined) {
@@ -34,7 +43,12 @@
     try {
       json = JSON.parse(text);
     } catch {}
-    if (!res.ok) throw new Error((json && json.error) || `Fehler (${res.status})`);
+    if (!res.ok) {
+      // Jede Ansicht zeigt e.message in ihrer Karte; hier einmal zentral für Screenreader ansagen.
+      const message = (json && json.error) || `Fehler (${res.status})`;
+      announce(message);
+      throw new Error(message);
+    }
     return json;
   }
   function badge(text, kind) {
@@ -43,7 +57,7 @@
 
   window.go = {
     view: document.getElementById("view"),
-    api, escapeHtml, formatDate, copyToClipboard, fmtNum, badge,
+    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge,
     _range: "30d", _from: null, _to: null, _bots: false,
     _timers: [],
     clearTimers() {

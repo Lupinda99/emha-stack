@@ -61,6 +61,7 @@ function route() {
   if (q === "hit" && parts[1]) return window.renderHitDetail(parts[1]);
   if (q === "visitor" && parts[1]) return window.renderVisitor(parts[1]);
   view.innerHTML = `<div class="card"><p class="muted">Seite nicht gefunden.</p></div>`;
+  window.go.announce("Seite nicht gefunden.");
 }
 window.addEventListener("hashchange", route);
 

@@ -211,3 +211,164 @@ entries:
       policy: !KeyOf policy-tool-sites
       order: 0
       enabled: true
+
+  # Seit 2026-09-21 (Audit H1): jede App hat eine Bindung im Blueprint, keine haengt mehr nur an
+  # von Hand angelegten Objekten. Die Policy-Namen entsprechen der Referenzinstallation
+  # (tool-go-access, status-access, labels-access), damit der Blueprint sie aktualisiert statt zu
+  # verdoppeln. go prueft die Gruppe tool-go; status, labels und die neuen Module stehen mit
+  # `return True` jedem angemeldeten Benutzer offen — wer sie einschraenken will, ersetzt die
+  # Expression durch
+  #   return request.user.is_superuser or ak_is_group_member(request.user, name="tool-<app>")
+  # (die Gruppe tool-<app> ist dafuer schon angelegt). profile bleibt offen (Selbstauskunft).
+
+  - model: authentik_core.group
+    id: group-tool-go
+    identifiers:
+      name: tool-go
+    attrs:
+      name: tool-go
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-go
+    identifiers:
+      name: tool-go-access
+    attrs:
+      expression: |
+        return request.user.is_superuser or ak_is_group_member(request.user, name="tool-go")
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, go]]
+      policy: !KeyOf policy-tool-go
+    attrs:
+      target: !Find [authentik_core.application, [slug, go]]
+      policy: !KeyOf policy-tool-go
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-status
+    identifiers:
+      name: tool-status
+    attrs:
+      name: tool-status
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-status
+    identifiers:
+      name: status-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, status]]
+      policy: !KeyOf policy-tool-status
+    attrs:
+      target: !Find [authentik_core.application, [slug, status]]
+      policy: !KeyOf policy-tool-status
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-labels
+    identifiers:
+      name: tool-labels
+    attrs:
+      name: tool-labels
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-labels
+    identifiers:
+      name: labels-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, labels]]
+      policy: !KeyOf policy-tool-labels
+    attrs:
+      target: !Find [authentik_core.application, [slug, labels]]
+      policy: !KeyOf policy-tool-labels
+      order: 0
+      enabled: true
+
+  # Neue Module 2026-09-21 — offen fuer jeden angemeldeten Benutzer, Gruppe zum Einschraenken vorhanden.
+
+  - model: authentik_core.group
+    id: group-tool-tickets
+    identifiers:
+      name: tool-tickets
+    attrs:
+      name: tool-tickets
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-tickets
+    identifiers:
+      name: tool-tickets-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, tickets]]
+      policy: !KeyOf policy-tool-tickets
+    attrs:
+      target: !Find [authentik_core.application, [slug, tickets]]
+      policy: !KeyOf policy-tool-tickets
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-runbooks
+    identifiers:
+      name: tool-runbooks
+    attrs:
+      name: tool-runbooks
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-runbooks
+    identifiers:
+      name: tool-runbooks-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, runbooks]]
+      policy: !KeyOf policy-tool-runbooks
+    attrs:
+      target: !Find [authentik_core.application, [slug, runbooks]]
+      policy: !KeyOf policy-tool-runbooks
+      order: 0
+      enabled: true
+
+  - model: authentik_core.group
+    id: group-tool-emergency
+    identifiers:
+      name: tool-emergency
+    attrs:
+      name: tool-emergency
+
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-tool-emergency
+    identifiers:
+      name: tool-emergency-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, emergency]]
+      policy: !KeyOf policy-tool-emergency
+    attrs:
+      target: !Find [authentik_core.application, [slug, emergency]]
+      policy: !KeyOf policy-tool-emergency
+      order: 0
+      enabled: true

@@ -17,6 +17,7 @@ const msgconvert = require("./msgconvert");
 const charset = require("./charset");
 const dataformats = require("./dataformats");
 const imagepresets = require("./imagepresets");
+const rateLimit = require("./lib/ratelimit");
 const { requireDiskSpace, tmpPath, rmrf, sniffOk } = require("./lib");
 
 const app = express();
@@ -75,6 +76,18 @@ function headerUtf8(req, name) {
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
 }
+
+// Rate-Limit-Schlüssel: der Authentik-Nutzername (stabil, auch wenn die E-Mail geändert wird).
+function rateLimitKey(req) {
+  return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
+}
+
+// Je Nutzer und Minute; steht VOR requireDiskSpace und multer, damit eine abgelehnte Anfrage gar
+// nicht erst auf die Platte geschrieben wird. Uploads sind billig (nur Speichern), die
+// Konvertierungen über LibreOffice/Tesseract nicht.
+const uploadLimit = rateLimit.perUser(30, "upload", rateLimitKey);
+const ocrLimit = rateLimit.perUser(10, "ocr", rateLimitKey);
+const documentLimit = rateLimit.perUser(10, "documents", rateLimitKey);
 
 app.get("/api/me", (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
@@ -138,7 +151,7 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000);
 
-app.post("/api/upload", requireDiskSpace, upload.single("file"), async (req, res) => {
+app.post("/api/upload", uploadLimit, requireDiskSpace, upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
   const ext = path.extname(req.file.originalname).slice(1).toLowerCase();
   const category = categoryFor(ext);
@@ -309,7 +322,7 @@ const uploadBatch = multer({
   limits: { fileSize: 200 * 1024 * 1024, files: 20 },
 });
 
-app.post("/api/upload-batch", requireDiskSpace, uploadBatch.array("files", 20), async (req, res) => {
+app.post("/api/upload-batch", uploadLimit, requireDiskSpace, uploadBatch.array("files", 20), async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) return res.status(400).json({ error: "Keine Dateien erhalten" });
 
@@ -490,7 +503,7 @@ app.post("/api/documents/info", requireDiskSpace, uploadMem.single("file"), asyn
   res.json({ ext, label: documents.labelFor(ext), targets });
 }));
 
-app.post("/api/documents/convert", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/documents/convert", documentLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const ext = extOf(file.originalname);
   const target = String(req.body.target || "").toLowerCase();
@@ -613,7 +626,7 @@ app.post("/api/pdf/unprotect", requireDiskSpace, uploadMem.single("file"), async
 
 // --- OCR ---
 
-app.post("/api/ocr", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/ocr", ocrLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const ext = extOf(file.originalname);
   let langs = ["deu", "eng"];

@@ -33,7 +33,7 @@ cat >> "$DST" <<'SITES_EOF'
 http://*.sites.{$DOMAIN} {
 	import accesslog
 	import security_headers
-	import hardening
+	import hardening_public
 	import perf
 	reverse_proxy sites-gateway:3000
 }

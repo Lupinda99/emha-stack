@@ -40,3 +40,10 @@ test("unbekannte Ebene und kaputte IDs sind harmlos", () => {
   assert.equal(resolve([{ scope: "galaxy", scope_id: 1, enabled: true }], ctx), false);
   assert.equal(resolve([{ scope: "customer", scope_id: "7", enabled: true }], ctx), true);
 });
+
+test("auto_remediation ist als geplant markiert, die wirksamen Flags nicht", () => {
+  const { FLAGS } = require("./feature-flags");
+  assert.equal(FLAGS.auto_remediation.planned, true);
+  assert.equal(FLAGS.reboot_command.planned, undefined);
+  assert.equal(FLAGS.service_restart_command.planned, undefined);
+});

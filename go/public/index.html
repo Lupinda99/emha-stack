@@ -56,6 +56,9 @@
       <div class="skeleton-line" style="width:55%"></div>
     </div>
   </main>
+  <!-- Eine Live-Region für alle Fehlertexte (window.go.announce in core.js): die Ansichten schreiben
+       Fehler per innerHTML in ihre Karten, was ein Screenreader nicht mitbekommt. -->
+  <div id="live-region" class="sr-only" role="status" aria-live="polite"></div>
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/tablist.js"></script>

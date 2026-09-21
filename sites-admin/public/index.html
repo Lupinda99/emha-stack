@@ -51,12 +51,12 @@
           </div>
           <div class="field">
             <label for="f-slug">Adresse <span class="muted" id="f-slug-suffix"></span></label>
-            <input id="f-slug" name="slug" required maxlength="63" autocomplete="off" pattern="[a-z0-9-]+" placeholder="musterbau">
+            <input id="f-slug" name="slug" required minlength="2" maxlength="63" autocomplete="off" pattern="[a-z0-9][a-z0-9-]{1,62}" placeholder="musterbau">
             <p class="field-error" id="f-slug-error"></p>
           </div>
         </div>
         <div class="field" id="f-password-field">
-          <label for="f-password">Passwortschutz <span class="muted">(optional)</span></label>
+          <label for="f-password">Passwortschutz <span class="muted">(optional, mindestens 12 Zeichen)</span></label>
         </div>
         <div class="actions">
           <button type="submit" class="btn btn-primary" id="create-submit">Anlegen</button>

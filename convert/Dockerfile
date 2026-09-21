@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js lib.js contacts.js contacts2.js documents.js pdftools.js ocr.js certs.js msgconvert.js charset.js dataformats.js imagepresets.js ./
+COPY lib ./lib
 COPY public ./public
 RUN mkdir -p /tmp/convert-jobs && chown -R node:node /tmp/convert-jobs /app
 USER node

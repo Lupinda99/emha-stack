@@ -8,7 +8,7 @@ WORKDIR /app
 RUN apk add --no-cache font-dejavu
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY server.js agent-api.js request-context.js sync-suggestions.js permissions.js command-state.js feature-flags.js rate-limit.js metrics.js checks.js device-groups.js retention.js rmm-monitor.js rmm-routes.js crypto-fields.js import-scan.js bulk-import.js windows-import.js rmm-import.js device-match.js ./
+COPY server.js agent-api.js request-context.js sync-suggestions.js permissions.js command-state.js feature-flags.js rate-limit.js metrics.js checks.js device-groups.js retention.js rmm-monitor.js rmm-routes.js crypto-fields.js import-scan.js bulk-import.js windows-import.js rmm-import.js device-match.js id-param.js llm-json.js ./
 # Demo-Daten: liegt im Image, damit `docker compose exec doku node seed-demo.js` ohne Mount geht.
 COPY seed-demo.js ./
 # Hilfsmodule (z. B. lib/anthropic-guard.js): ohne diese Zeile startet der Container mit MODULE_NOT_FOUND.

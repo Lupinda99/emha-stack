@@ -18,6 +18,7 @@ const { getDb } = require("./lib/db");
 const secrets = require("./lib/secrets");
 const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
+const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -104,6 +105,12 @@ app.get("/api/secrets", (req, res) => {
   }));
   res.json({ items });
 });
+
+// Passwort-Pruefer: HIBP-Abgleich per k-Anonymity (siehe lib/hibp.js). Nur ein 5-Zeichen-
+// Hash-Praefix kommt hier an; 60 Abfragen je Nutzer und Minute reichen fuer Tippen mit
+// Verzoegerung und bremsen einen Massenabgleich.
+const hibpLimiter = rateLimiter({ windowMs: 60000, max: 60, keyFn: (req) => headerUtf8(req, "X-Authentik-Username") || authUser(req).email });
+app.get("/api/hibp/:prefix", hibpLimiter, createHibpHandler({ lookup: createHibpLookup() }));
 
 app.delete("/api/secrets/:id", (req, res) => {
   const user = authUser(req);

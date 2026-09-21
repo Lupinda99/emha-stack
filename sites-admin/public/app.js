@@ -27,9 +27,17 @@
       .slice(0, 63);
   }
 
+  // Muss zur Server-Pruefung passen (PASSWORD_MIN in lib/app.js); der Server lehnt kuerzere
+  // Passwoerter mit 400 ab, die Pruefung hier spart nur den Umweg.
+  const PASSWORD_MIN = 12;
+
+  function passwordTooShort(password) {
+    return password.length > 0 && password.length < PASSWORD_MIN;
+  }
+
   function passwordInputHtml(id) {
     return `<div class="input-with-actions">
-      <input id="${id}" type="password" class="mono" autocomplete="new-password" placeholder="ohne Passwort = offen">
+      <input id="${id}" type="password" class="mono" autocomplete="new-password" minlength="${PASSWORD_MIN}" placeholder="ohne Passwort = offen, sonst mind. ${PASSWORD_MIN} Zeichen">
       <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
       <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
       <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Zufaelliges Passwort erzeugen">${KEY_ICON}</button>
@@ -200,6 +208,10 @@
         const input = document.getElementById(btn.dataset.target);
         const password = input.value;
         if (!password) return;
+        if (passwordTooShort(password)) {
+          alert(`Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`);
+          return;
+        }
         btn.disabled = true;
         try {
           await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, {
@@ -281,6 +293,10 @@
     const slug = slugInput.value.trim();
     const password = document.getElementById("f-password").value;
     if (!slug) { slugError.textContent = "Adresse darf nicht leer sein."; return; }
+    if (passwordTooShort(password)) {
+      createError.textContent = `Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`;
+      return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.setAttribute("aria-busy", "true");

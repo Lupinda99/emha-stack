@@ -53,6 +53,14 @@ const app = express();
   };
 });
 
+// Vorlagen-IDs sind crypto.randomUUID() (lib/templates.js) — das einzige :id in dieser Datei.
+// Alles, was nicht wie eine UUID aussieht, wird vor dem Handler mit 400 abgewiesen.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+app.param("id", (req, res, next, value) => {
+  if (!UUID_RE.test(String(value))) return res.status(400).json({ error: "Ungültige Vorlagen-ID" });
+  next();
+});
+
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";

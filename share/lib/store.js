@@ -82,7 +82,29 @@ function createStore(dataDir) {
     fs.renameSync(tmp, INDEX_PATH);
   }
 
-  return { FILES_DIR, TMP_DIR, BRANDING_DIR, INDEX_PATH, loadIndex, saveIndex };
+  // Jede Änderung am Index läuft durch diese eine Warteschlange (Promise-Kette): laden, fn(shares)
+  // in-place ändern lassen, speichern — nichts anderes kann sich dazwischenschieben. Vorher hielt
+  // z.B. der Formular-Upload (/u/:token/simple) eine vor multer geladene Liste über den
+  // asynchronen Parse hinweg und schrieb sie danach zurück; ein parallel abgeschlossener Chunk-
+  // Upload derselben Freigabe war damit aus dem Index verschwunden, die Datei lag verwaist auf der
+  // Platte. fn darf synchron oder async sein; gibt sie UNCHANGED zurück, wird nicht geschrieben
+  // (Fehlerpfade, Aufräumlauf ohne Befund). Der Rückgabewert von fn ist das Ergebnis von mutate().
+  const UNCHANGED = Symbol("store.unchanged");
+  let queue = Promise.resolve();
+  function mutate(fn) {
+    const run = queue.then(async () => {
+      const shares = loadIndex();
+      const result = await fn(shares);
+      if (result === UNCHANGED) return undefined;
+      saveIndex(shares);
+      return result;
+    });
+    // Ein fehlgeschlagener Schritt darf die Kette nicht für alle folgenden abreißen lassen.
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  return { FILES_DIR, TMP_DIR, BRANDING_DIR, INDEX_PATH, loadIndex, saveIndex, mutate, UNCHANGED };
 }
 
 module.exports = { createStore, SCHEMA_VERSION };

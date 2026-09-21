@@ -37,10 +37,13 @@ docker run --rm -v "$PWD/doku:/app:ro" -w /app node:20-alpine node --test
 
 echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 # Braucht den Superuser (legt eine Datenbank an) und das doku-Image (npm ci steckt dort).
-# Das Passwort kommt aus .env, wird nur in-process gelesen und nie ausgegeben.
+# Das Passwort kommt aus .env, wird nur in-process gelesen und nie ausgegeben. Dieser Aufruf ist
+# der einzige, der wirklich über das Netz verbindet (eigener Container, PGHOST=postgresql) und
+# deshalb ein Passwort braucht. `-e PGPASSWORD` OHNE Wert: docker übernimmt den Wert aus der
+# Umgebung des Aufrufers, argv bleibt frei davon (Audit 2026-09-21, N9).
 set -a; source .env; set +a
 docker build -q -t stack-doku doku >/dev/null
-docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD="$PG_PASS" \
+PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PGUSER=authentik -e PGPASSWORD \
   -v "$PWD/doku/agent-api.test.js:/app/agent-api.test.js:ro" -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
   -w /app stack-doku node --test agent-api.test.js
 
@@ -56,7 +59,8 @@ docker run --rm --network stack_internal -e TEST_DB=1 -e PGHOST=postgresql -e PG
 if [ -z "${CI_SKIP_APPS:-}" ]; then
   for eintrag in know:test:test/ lookup:test:test/ speak:test:test/ convert:test:test/ \
                  pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
-                 sites:test:test/unit/ sites-admin:test:test/unit/; do
+                 sites:test:test/unit/ sites-admin:test:test/unit/ profile:test:test/ \
+                 tickets:test:test/ runbooks:test:test/ emergency:test:test/; do
     app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
     [ -d "$app/$dir" ] || continue
     echo "== $app: node --test $ziel =="
@@ -68,7 +72,7 @@ fi
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
-for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin; do
+for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin tickets runbooks emergency; do
   [ -f "$app/Dockerfile" ] || continue
   if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
   echo "-- build $app"

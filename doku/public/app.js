@@ -6379,6 +6379,17 @@ async function renderFeatureFlags() {
     <p class="muted" style="max-width:62ch;">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
       Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p>
     ${Object.entries(flags).map(([key, def]) => {
+      // Geplantes Flag (feature-flags.js, planned: true): sichtbar als Ankündigung, aber ohne
+      // Schalter und ohne Ausnahmen — der Server lehnt ein PUT dafür ohnehin ab.
+      if (def.planned) {
+        return `<section class="dash-card flag-card" data-flag="${key}">
+          <header class="dash-card-head">
+            <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
+            <span class="muted" style="font-size:var(--fs-sm);">geplant, noch kein Schalter</span>
+          </header>
+          <p class="muted" style="margin:0; font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
+        </section>`;
+      }
       const rows = items.filter((i) => i.flag === key);
       const global = rows.find((r) => r.scope === "global");
       const overrides = rows.filter((r) => r.scope !== "global");

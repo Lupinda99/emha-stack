@@ -34,18 +34,22 @@ KNOW_PG_PASS DOKU_PG_PASS GO_PG_PASS PROFILE_PG_PASS DOKU_ENCRYPTION_KEY
 INTERNAL_SECRET KNOW_INTERNAL_SECRET DOKU_INTERNAL_SECRET CONVERT_INTERNAL_SECRET
 LOOKUP_INTERNAL_SECRET SPEAK_INTERNAL_SECRET SHARE_INTERNAL_SECRET GO_INTERNAL_SECRET
 PROFILE_INTERNAL_SECRET STATUS_INTERNAL_SECRET LABELS_INTERNAL_SECRET PASS_INTERNAL_SECRET
-SITES_ADMIN_INTERNAL_SECRET"
+SITES_ADMIN_INTERNAL_SECRET TICKETS_INTERNAL_SECRET RUNBOOKS_INTERNAL_SECRET
+EMERGENCY_INTERNAL_SECRET"
 
 # Optional: bleiben leer, der Stack läuft ohne sie. In der Zusammenfassung erklärt.
 ENV_OPTIONAL="ANTHROPIC_API_KEY ELEVENLABS_API_KEY AZURE_SPEECH_KEY AZURE_SPEECH_REGION
-STATUS_SMTP_HOST STATUS_SMTP_PORT STATUS_SMTP_USER STATUS_SMTP_PASS STATUS_SMTP_FROM"
+STATUS_SMTP_HOST STATUS_SMTP_PORT STATUS_SMTP_USER STATUS_SMTP_PASS STATUS_SMTP_FROM STATUS_SMTP_ALLOW_PLAIN
+TICKETS_SMTP_HOST TICKETS_SMTP_PORT TICKETS_SMTP_USER TICKETS_SMTP_PASS TICKETS_SMTP_FROM
+SHARE_SMTP_HOST SHARE_SMTP_PORT SHARE_SMTP_SECURE SHARE_SMTP_USER SHARE_SMTP_PASS SHARE_SMTP_FROM"
 
 # 64 Hex-Zeichen (openssl rand -hex 32). DOKU_ENCRYPTION_KEY MUSS genau so aussehen.
 ENV_SECRET_HEX="AUTHENTIK_SECRET_KEY DOKU_ENCRYPTION_KEY
 INTERNAL_SECRET KNOW_INTERNAL_SECRET DOKU_INTERNAL_SECRET CONVERT_INTERNAL_SECRET
 LOOKUP_INTERNAL_SECRET SPEAK_INTERNAL_SECRET SHARE_INTERNAL_SECRET GO_INTERNAL_SECRET
 PROFILE_INTERNAL_SECRET STATUS_INTERNAL_SECRET LABELS_INTERNAL_SECRET PASS_INTERNAL_SECRET
-SITES_ADMIN_INTERNAL_SECRET"
+SITES_ADMIN_INTERNAL_SECRET TICKETS_INTERNAL_SECRET RUNBOOKS_INTERNAL_SECRET
+EMERGENCY_INTERNAL_SECRET"
 
 # Postgres-Passwörter: nur [A-Za-z0-9]. Sonderzeichen brechen sonst entweder die .env-Zeile
 # (docker compose liest sie ohne Shell-Quoting) oder die psql-URL.
@@ -61,7 +65,9 @@ BLUEPRINT_REIHENFOLGE="dashboard-forward-auth.yaml access-control.yaml emha-bran
 # Host-Verzeichnisse, die docker-compose.yml als Bind-Mount erwartet. Fehlen sie, legt Docker sie
 # als root-Verzeichnis an — was bei /opt/backups die falschen Rechte bedeutet, deshalb hier
 # ausdrücklich mit Modus.
-HOST_VERZEICHNISSE="/opt/client-sites:755 /opt/client-sites-staging:755 /opt/status-disk-marker:755 /opt/backups:700"
+# /opt/client-sites gehoert dem Container-Benutzer node (uid 1000): sites-admin schreibt dort neue
+# Kundensites an (Audit 2026-09-21, I3 — als root:755 angelegt scheiterte das Anlegen mit EACCES).
+HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites-staging:755:1000 /opt/status-disk-marker:755 /opt/backups:700"
 
 # --- Secrets ---------------------------------------------------------------------------------
 
@@ -393,11 +399,11 @@ netz_anlegen() {
   fi
 }
 
-verzeichnis_anlegen() {
-  local pfad="$1" modus="${2:-755}"
+verzeichnis_anlegen() { # verzeichnis_anlegen <pfad> [modus] [uid] — uid: Besitzer (z. B. 1000 = node)
+  local pfad="$1" modus="${2:-755}" uid="${3:-}"
   [ -d "$pfad" ] || mkdir -p "$pfad"
   chmod "$modus" "$pfad"
-  hinweis "$pfad ($modus)"
+  if [ -n "$uid" ]; then chown "$uid:$uid" "$pfad"; hinweis "$pfad ($modus, uid $uid)"; else hinweis "$pfad ($modus)"; fi
 }
 
 # extra_caddyfiles_entfernen <stack-verzeichnis> — caddy/extra/*.Caddyfile ist bei emha die Kante
@@ -441,9 +447,13 @@ warte_auf_gesund() {
 # --- Postgres --------------------------------------------------------------------------------
 
 # psql_super <psql-argumente…> — als Cluster-Superuser (Rolle authentik) im postgresql-Container.
-# PG_PASS kommt aus der geladenen .env und wird nur in der Prozessumgebung übergeben.
+# Bewusst OHNE Passwort: psql läuft im Container und verbindet über den Unix-Socket, für den die
+# pg_hba.conf des offiziellen Images "trust" vorsieht. Ein `-e PGPASSWORD=…` stünde nur sinnlos im
+# argv von `docker compose exec` (Audit 2026-09-21, N9). Wer psql_super von außerhalb des
+# Containers über das Netz aufrufen will, muss das Passwort als exportierte Umgebungsvariable und
+# `-e PGPASSWORD` ohne Wert mitgeben — nie als `-e PGPASSWORD=<wert>`.
 psql_super() {
-  compose exec -T -e PGPASSWORD="${PG_PASS:-}" postgresql psql -U authentik -v ON_ERROR_STOP=1 "$@"
+  compose exec -T postgresql psql -U authentik -v ON_ERROR_STOP=1 "$@"
 }
 
 # erweiterungen_fuer <app> — Erweiterungen, die nur der Superuser anlegen kann. Die Apps selbst
@@ -457,11 +467,36 @@ erweiterungen_fuer() {
   esac
 }
 
+# rolle_anlegen <app> <passwort> — CREATE ROLE, ohne dass das Passwort irgendwo lesbar liegen
+# bleibt (Audit 2026-09-21, M2). Vorher stand es als `psql -c "CREATE ROLE … PASSWORD '…'"` im
+# argv (host-weit per `ps` lesbar) und bei einem Fehler mit dem kompletten Statement im
+# Postgres-Log (log_min_error_statement=error). Deshalb:
+#   * Das SQL geht über stdin — stdin ist weder in `ps` noch in /proc/*/cmdline sichtbar. Das ist
+#     einfacher und robuster als eine Umgebungsvariable plus `\getenv`: es hängt nicht davon ab,
+#     wie `docker compose exec -e` einen Namen ohne Wert auflöst, und ein psql-Argument
+#     (`-v pw=…`) wäre im Container wieder argv.
+#   * `SET log_min_error_statement = 'panic'` und `SET log_statement = 'none'` in derselben
+#     Sitzung: schlägt CREATE ROLE fehl, landet nur die Fehlermeldung im Log, nicht das Statement.
+#     Beides ist SUSET, die Rolle authentik ist Cluster-Superuser.
+#   * `\set VERBOSITY terse`: sonst druckt psql bei einem Syntaxfehler die Zeile "LINE 1: CREATE
+#     ROLE … PASSWORD '…'" auf stderr — und damit ins Installer-Protokoll.
+#   * Die Passwörter sind laut ENV_SECRET_ALNUM alphanumerisch; ein einfaches Anführungszeichen
+#     wird trotzdem verdoppelt, falls jemand die .env von Hand geändert hat.
+rolle_anlegen() {
+  local app="$1" pass="${2//\'/\'\'}"
+  psql_super -d postgres -q >/dev/null <<SQL
+\\set VERBOSITY terse
+SET log_min_error_statement = 'panic';
+SET log_statement = 'none';
+CREATE ROLE "$app" LOGIN PASSWORD '$pass';
+SQL
+}
+
 # db_anlegen <app> <passwort> — Rolle, Datenbank und Erweiterungen, idempotent.
 db_anlegen() {
   local app="$1" pass="$2" ext
   if [ -z "$(psql_super -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = '$app'")" ]; then
-    psql_super -d postgres -c "CREATE ROLE $app LOGIN PASSWORD '$pass'" >/dev/null
+    rolle_anlegen "$app" "$pass"
     hinweis "$app: Rolle angelegt"
   else
     hinweis "$app: Rolle vorhanden"

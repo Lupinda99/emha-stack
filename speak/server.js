@@ -14,6 +14,7 @@ const { CATEGORIES, fillTemplate } = require("./templates-data");
 const { PIPER_VOICES, isPiperVoice } = require("./voices");
 const elevenlabsMod = require("./elevenlabs-voices");
 const synth = require("./synth");
+const rateLimit = require("./lib/ratelimit");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
@@ -110,6 +111,11 @@ function headerUtf8(req, name) {
 
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+}
+
+// Rate-Limit-Schlüssel: der Authentik-Nutzername (stabil, auch wenn die E-Mail geändert wird).
+function rateLimitKey(req) {
+  return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
 }
 
 app.get("/api/me", (req, res) => {
@@ -248,7 +254,15 @@ function errorStatus(err) {
   return ERROR_STATUS_BY_CODE[err.code] || 500;
 }
 
-app.post("/api/speak", async (req, res) => {
+// Kostenpflichtige Synthese: erst der Gleichzeitigkeits-Deckel (ein Doppelklick verbraucht sonst
+// zwei Synthesen parallel und würde obendrein zwei Plätze im Minutenkontingent kosten), dann das
+// Minutenkontingent je Nutzer.
+const speakLimits = [
+  rateLimit.inFlight(2, "speak", rateLimitKey, "Bitte warten, eine Ansage wird gerade erzeugt"),
+  rateLimit.perUser(10, "speak", rateLimitKey),
+];
+
+app.post("/api/speak", ...speakLimits, async (req, res) => {
   const preset = presetsMod.resolvePreset(req.body.preset);
   const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });

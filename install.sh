@@ -139,7 +139,8 @@ netz_anlegen staging-link
 
 schritt "Verzeichnisse auf dem Host"
 for eintrag in $HOST_VERZEICHNISSE; do
-  verzeichnis_anlegen "${eintrag%%:*}" "${eintrag##*:}"
+  IFS=: read -r pfad modus uid <<<"$eintrag"
+  verzeichnis_anlegen "$pfad" "$modus" "${uid:-}"
 done
 # Bind-Mount von doku (agent/dist:/app/agent-dist:ro). Fehlt das Verzeichnis, legt Docker es als
 # root an und doku startet zwar, liefert aber keinen Collector aus.
@@ -245,6 +246,8 @@ cat <<NAECHSTE
      ELEVENLABS_API_KEY   natürliche Stimmen in speak (ohne ihn nur die lokale Piper-Stimme)
      AZURE_SPEECH_*       Alternative dazu
      STATUS_SMTP_*        E-Mail-Alarme der Statusseite
+     TICKETS_SMTP_*       Bestätigungs-E-Mails des Service Desks an Melder
+     SHARE_SMTP_*         Benachrichtigung bei Download/Upload einer Freigabe
   5. Backup: läuft täglich um 03:15 nach /opt/backups, 14 Tage Vorhaltung — ausschließlich auf
      diesem Server. Ein Ziel außerhalb dieser Maschine einrichten, sonst ist ein Totalverlust
      des Servers auch ein Totalverlust der Daten.

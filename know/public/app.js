@@ -24,6 +24,23 @@ const overlay = document.getElementById("detail-overlay");
 const detailContent = document.getElementById("detail-content");
 const detailClose = document.getElementById("detail-close");
 const importFile = document.getElementById("import-file");
+const liveStatus = document.getElementById("live-status");
+
+// Einzige aria-live-Region der Seite (index.html): Fehler, die nur als Inline-Text erscheinen,
+// werden hier zusätzlich angesagt. Leeren + kurz warten erzwingt die Ansage auch bei zweimal
+// derselben Meldung (Screenreader melden nur Änderungen).
+function announce(message) {
+  if (!liveStatus) return;
+  liveStatus.textContent = "";
+  setTimeout(() => {
+    liveStatus.textContent = message;
+  }, 50);
+}
+
+function showError(message) {
+  announce(message);
+  alert(message);
+}
 
 const MIN_LEN = 10;
 const MAX_LEN = 10000;
@@ -145,7 +162,7 @@ function wireImagePaste(textarea, entryId, onInserted) {
     const res = await fetch(`/api/entries/${entryId}/attachments`, { method: "POST", body: fd });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "Bild-Upload fehlgeschlagen.");
+      showError(data.error || "Bild-Upload fehlgeschlagen.");
       return;
     }
     const att = await res.json();
@@ -329,6 +346,7 @@ structureBtn.addEventListener("click", async () => {
     structureStatus.textContent = categoryNote;
   } catch (err) {
     structureStatus.textContent = "Fehler: " + err.message;
+    announce("Fehler: " + err.message);
   } finally {
     structureBtn.disabled = false;
   }
@@ -353,11 +371,11 @@ saveBtn.addEventListener("click", async () => {
     template: document.getElementById("template-select").value,
   };
   if (!payload.title || payload.solution_steps.length === 0) {
-    alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+    showError("Titel und mindestens ein Lösungsschritt sind Pflicht.");
     return;
   }
   if (payload.visibility === "kunde" && !payload.customer) {
-    alert("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
+    showError("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
     return;
   }
   if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
@@ -377,7 +395,7 @@ saveBtn.addEventListener("click", async () => {
     runSearch();
   } else {
     const data = await res.json().catch(() => ({}));
-    alert(data.error || "Speichern fehlgeschlagen");
+    showError(data.error || "Speichern fehlgeschlagen");
   }
 });
 
@@ -505,7 +523,7 @@ function wireLinkAdd(entryId) {
   const commit = async () => {
     const linkedId = titleToId.get(input.value.trim());
     if (!linkedId) {
-      alert("Bitte einen Eintrag aus der Liste auswählen.");
+      showError("Bitte einen Eintrag aus der Liste auswählen.");
       return;
     }
     const res = await fetch(`/api/entries/${entryId}/links`, {
@@ -517,7 +535,7 @@ function wireLinkAdd(entryId) {
       openDetail(entryId);
     } else {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "Verknüpfen fehlgeschlagen");
+      showError(data.error || "Verknüpfen fehlgeschlagen");
     }
   };
   addBtn.addEventListener("click", commit);
@@ -798,7 +816,7 @@ async function openHistory(entry) {
         runSearch();
       } else {
         const errData = await restoreRes.json().catch(() => ({}));
-        alert(errData.error || "Wiederherstellen fehlgeschlagen");
+        showError(errData.error || "Wiederherstellen fehlgeschlagen");
       }
     });
   });
@@ -885,7 +903,7 @@ async function openSharePanel(entry) {
       openSharePanel(entry);
     } else {
       const errData = await createRes.json().catch(() => ({}));
-      alert(errData.error || "Erstellen fehlgeschlagen");
+      showError(errData.error || "Erstellen fehlgeschlagen");
     }
   });
   if (!wasOpen) {
@@ -971,11 +989,11 @@ function editEntry(e) {
       template: document.getElementById("edit-template").value,
     };
     if (!payload.title || payload.solution_steps.length === 0) {
-      alert("Titel und mindestens ein Lösungsschritt sind Pflicht.");
+      showError("Titel und mindestens ein Lösungsschritt sind Pflicht.");
       return;
     }
     if (payload.visibility === "kunde" && !payload.customer) {
-      alert("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
+      showError("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
       return;
     }
     if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
@@ -993,7 +1011,7 @@ function editEntry(e) {
       runSearch();
     } else {
       const data = await res.json().catch(() => ({}));
-      alert(data.error || "Speichern fehlgeschlagen");
+      showError(data.error || "Speichern fehlgeschlagen");
     }
   });
 }
@@ -1032,7 +1050,7 @@ window.deleteEntry = async (id) => {
   const res = await fetch(`/api/entries/${id}`, { method: "DELETE" });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    alert(data.error || "Löschen fehlgeschlagen");
+    showError(data.error || "Löschen fehlgeschlagen");
     return;
   }
   closeDetailOverlay();
@@ -1210,7 +1228,7 @@ async function openReviewIntervalsPanel() {
         setTimeout(() => (btn.textContent = "Speichern"), 1500);
       } else {
         const errData = await saveRes.json().catch(() => ({}));
-        alert(errData.error || "Speichern fehlgeschlagen");
+        showError(errData.error || "Speichern fehlgeschlagen");
       }
     });
   });
@@ -1270,7 +1288,7 @@ importFile.addEventListener("change", async () => {
   const data = await res.json();
   importFile.value = "";
   if (!res.ok) {
-    alert("Import fehlgeschlagen: " + (data.error || ""));
+    showError("Import fehlgeschlagen: " + (data.error || ""));
     return;
   }
   if (data.candidates) {
@@ -1314,7 +1332,7 @@ function openImportPreview(candidates, truncated, cached) {
     const checks = detailContent.querySelectorAll(".import-preview-check:checked");
     const selected = Array.from(checks).map((c) => candidates[Number(c.dataset.index)]);
     if (selected.length === 0) {
-      alert("Keine Einträge ausgewählt.");
+      showError("Keine Einträge ausgewählt.");
       return;
     }
     ev.target.disabled = true;
@@ -1329,7 +1347,7 @@ function openImportPreview(candidates, truncated, cached) {
       closeDetailOverlay();
       runSearch();
     } else {
-      alert("Import fehlgeschlagen: " + (data.error || ""));
+      showError("Import fehlgeschlagen: " + (data.error || ""));
       ev.target.disabled = false;
     }
   });
@@ -1378,6 +1396,7 @@ aiSearchBtn.addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) {
       aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Fehler: ' + escapeHtml(data.error || "unbekannt");
+      announce("KI-Antwort fehlgeschlagen: " + (data.error || "unbekannt"));
       return;
     }
     const sourcesHtml =
@@ -1503,6 +1522,7 @@ assistantForm.addEventListener("submit", async (ev) => {
     typing.remove();
     if (!res.ok) {
       addAssistantMessage("Fehler: " + (data.error || "unbekannt"), "bot");
+      announce("Assistent: Fehler: " + (data.error || "unbekannt"));
       return;
     }
     addAssistantMessage(data.answer, "bot", data.sources, data.confidence);

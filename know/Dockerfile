@@ -6,7 +6,7 @@ WORKDIR /app
 # viewers) mangle non-ASCII characters like German umlauts into "�" even though the glyph itself
 # is usually fine — an embedded TTF sidesteps the whole class of problem and gives full Unicode
 # support besides.
-RUN apk add --no-cache font-dejavu
+RUN apk add --no-cache font-dejavu poppler-utils
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js schema.sql seed-demo.js ./

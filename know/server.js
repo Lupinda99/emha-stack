@@ -7,7 +7,8 @@ const { Pool } = require("pg");
 const Anthropic = require("@anthropic-ai/sdk");
 const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
-const pdfParse = require("pdf-parse");
+const { pdfToText } = require("./lib/pdfText");
+const { parseModelJson } = require("./lib/llmJson");
 const { normalizeVisibility, visibilityFilterClause } = require("./lib/visibility");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
@@ -40,6 +41,23 @@ const app = express();
     return original(routePath, ...wrapped);
   };
 });
+
+// Jeder dieser Pfadparameter ist eine SERIAL-Spalte (entries, attachments, entry_versions,
+// share_links). Ohne Prüfung landet "abc" oder "1;DROP" als Bind-Parameter bei Postgres, das mit
+// "invalid input syntax for type integer" antwortet — im Log ein 500 je Anfrage und für den Client
+// ein unverständlicher Fehler. Hier einmal, statt in 20 Routen: 400 mit klarer Meldung. `token`
+// (share_links) und `category` (review_intervals) sind Text und bleiben ungeprüft.
+const INT_ID_MAX = 2147483647; // Postgres integer
+const INT_ID_PARAMS = ["id", "linkedId", "versionId", "attachmentId", "linkId"];
+for (const name of INT_ID_PARAMS) {
+  app.param(name, (req, res, next, value) => {
+    if (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > INT_ID_MAX) {
+      if (req.path.startsWith("/api/")) return res.status(400).json({ error: "Ungültige ID." });
+      return res.status(400).type("text/plain").send("Ungültige ID.");
+    }
+    next();
+  });
+}
 
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
@@ -273,8 +291,13 @@ app.post("/api/structure", rateLimit.perUser(15, "structure", currentUser), asyn
       messages: [{ role: "user", content: trimmed }],
     });
     const raw = msg.content[0].text.trim();
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    const structured = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+    const structured = parseModelJson(raw);
+    if (!structured || typeof structured.title !== "string") {
+      // Kaputte/abgeschnittene Modellantwort: die Eingabe war in Ordnung, nur die Antwort nicht
+      // verwertbar — 502 mit Aufforderung zum Wiederholen statt eines anonymen 500.
+      console.error("structure JSON parse failed, raw model output was:", raw);
+      return res.status(502).json({ error: "Die KI-Antwort war nicht verwertbar, bitte erneut versuchen." });
+    }
 
     // DB-side trigram pre-filter as a second, independent signal alongside the AI's own judgement.
     const dup = await pool.query(
@@ -415,11 +438,8 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
     });
 
     const raw = msg.content[0].text.trim();
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
-    } catch (parseErr) {
+    const parsed = parseModelJson(raw);
+    if (!parsed) {
       // Fängt eine kaputte/abgeschnittene Modellantwort weich ab statt mit 500 zu enden --
       // die Frage selbst war legitim, nur die Antwort nicht verwertbar.
       console.error("assistant JSON parse failed, raw model output was:", raw);
@@ -1028,7 +1048,13 @@ function renderSharePage({ title, bodyHtml, statusCode }) {
 </html>`;
 }
 
-app.get("/share/:token", async (req, res) => {
+// Die beiden /share/*-Pfade sind die einzigen ohne Anmeldung (Caddy lässt sie an forward_auth
+// vorbei). Das Token ist mit 192 Bit nicht zu raten, aber jede Anfrage kostet eine DB-Abfrage —
+// deshalb ein Kontingent je IP wie bei share/pass/status/go. 60/min reicht für jeden Leser samt
+// eingebetteten Anhängen.
+const shareLimiter = rateLimit.perIp(60, "share");
+
+app.get("/share/:token", shareLimiter, async (req, res) => {
   try {
     const linkRes = await pool.query(`SELECT * FROM share_links WHERE token = $1`, [req.params.token]);
     if (linkRes.rows.length === 0) {
@@ -1070,7 +1096,7 @@ app.get("/share/:token", async (req, res) => {
   }
 });
 
-app.get("/share/:token/attachments/:attachmentId/download", async (req, res) => {
+app.get("/share/:token/attachments/:attachmentId/download", shareLimiter, async (req, res) => {
   try {
     const linkRes = await pool.query(`SELECT * FROM share_links WHERE token = $1`, [req.params.token]);
     if (linkRes.rows.length === 0 || shareLinkStatus(linkRes.rows[0]) !== "aktiv") {
@@ -1497,8 +1523,9 @@ function cleanExtractedText(text) {
 async function extractImportText(file) {
   const ext = path.extname(file.originalname).toLowerCase();
   if (ext === ".pdf") {
-    const data = await pdfParse(file.buffer);
-    return data.text;
+    // Eigener Prozess mit 30-s-Limit und Größendeckel (lib/pdfText.js); Fehler tragen einen
+    // HTTP-Status und werden vom /api/import-Handler als klare Meldung durchgereicht.
+    return pdfToText(file.buffer);
   }
   if (ext === ".xlsx" || ext === ".xls") {
     const wb = new ExcelJS.Workbook();
@@ -1539,8 +1566,15 @@ async function bulkStructureEntries(text) {
     messages: [{ role: "user", content: text.slice(0, BULK_IMPORT_MAX_CHARS) }],
   });
   const raw = msg.content[0].text.trim();
-  const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+  const parsed = parseModelJson(raw);
+  if (!parsed) {
+    // Der Aufrufer (/api/import) reicht err.status + err.message durch: der Nutzer sieht
+    // "nicht verwertbar, bitte erneut" statt eines pauschalen "Import fehlgeschlagen".
+    console.error("import JSON parse failed, raw model output was:", raw);
+    const err = new Error("Die KI-Antwort war nicht verwertbar, bitte den Import erneut starten.");
+    err.status = 502;
+    throw err;
+  }
   return Array.isArray(parsed.entries) ? parsed.entries : [];
 }
 

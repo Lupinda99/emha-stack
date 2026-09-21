@@ -1,5 +1,20 @@
 const view = document.getElementById("view");
 let me = { name: "", email: "", isAdmin: false };
+
+// Eine einzige, von Anfang an vorhandene Live-Region fuer Fehlermeldungen: Screenreader lesen
+// Textaenderungen darin vor, egal in welchem Dialog oder Bereich der sichtbare Fehlertext steht.
+// Sichtbar bleibt der Fehler weiterhin an Ort und Stelle; hier wird er nur zusaetzlich angesagt.
+const liveRegion = document.createElement("div");
+liveRegion.id = "live-errors";
+liveRegion.className = "sr-only";
+liveRegion.setAttribute("aria-live", "polite");
+liveRegion.setAttribute("aria-atomic", "true");
+document.body.appendChild(liveRegion);
+function announceError(message) {
+  // Erst leeren, damit auch dieselbe Meldung ein zweites Mal angesagt wird.
+  liveRegion.textContent = "";
+  setTimeout(() => { liveRegion.textContent = `Fehler: ${message}`; }, 50);
+}
 let customersCache = [];
 
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
@@ -197,6 +212,7 @@ async function render() {
     else if (activeTab === "reports") await renderReports();
   } catch (err) {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    announceError(`Ansicht konnte nicht geladen werden: ${err.message}`);
   }
 }
 
@@ -551,6 +567,7 @@ async function openCustomersDialog() {
       renderList();
     } catch (err) {
       overlay.querySelector("#customer-error").textContent = err.message;
+      announceError(err.message);
     }
   });
 }
@@ -614,6 +631,7 @@ function openMonitorDialog(monitor) {
     } catch (err) {
       resultEl.textContent = "Test fehlgeschlagen: " + err.message;
       resultEl.className = "flash-error";
+      announceError("Test fehlgeschlagen: " + err.message);
     }
   });
   overlay.querySelector("#monitor-form").addEventListener("submit", async (ev) => {
@@ -635,6 +653,7 @@ function openMonitorDialog(monitor) {
     } catch (err) {
       overlay.querySelector("#mf-test-result").textContent = err.message;
       overlay.querySelector("#mf-test-result").className = "flash-error";
+      announceError(err.message);
     }
   });
 }
@@ -779,6 +798,7 @@ async function openMonitorDetail(id) {
       } catch (err) {
         resultEl.textContent = "Fehlgeschlagen: " + err.message;
         resultEl.className = "flash-error";
+        announceError("Fehlgeschlagen: " + err.message);
         rebaselineBtn.disabled = false;
       }
     });
@@ -1000,6 +1020,7 @@ function openChannelDialog(emailAvailable) {
       renderAlerts();
     } catch (err) {
       overlay.querySelector("#ch-error").textContent = err.message;
+      announceError(err.message);
     }
   });
 }
@@ -1139,6 +1160,7 @@ function openWindowDialog(monitors) {
       renderMaintenance();
     } catch (err) {
       overlay.querySelector("#win-error").textContent = err.message;
+      announceError(err.message);
     }
   });
 }
@@ -1331,6 +1353,7 @@ async function renderReports() {
         </tbody></table></div>`;
     } catch (err) {
       previewEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      announceError(err.message);
     }
   });
 }

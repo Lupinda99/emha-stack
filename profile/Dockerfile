@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js schema.sql ./
+COPY lib ./lib
 COPY public ./public
 RUN chown -R node:node /app
 USER node

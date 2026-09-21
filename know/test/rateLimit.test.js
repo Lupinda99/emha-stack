@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { limited, perUser, _reset } = require("../lib/rateLimit");
+const { limited, perUser, perIp, clientIp, _reset } = require("../lib/rateLimit");
 
 test("limited lässt genau perMinute Anfragen je Schlüssel und Minute durch", () => {
   _reset();
@@ -36,4 +36,31 @@ test("perUser antwortet mit 429 statt den Handler aufzurufen", () => {
   for (let i = 0; i < 4; i++) mw({}, res, () => passed++);
   assert.equal(passed, 2);
   assert.equal(code, 429);
+});
+
+function fakeReq(xff, remote = "172.18.0.2") {
+  return { header: (n) => (n === "X-Forwarded-For" ? xff : undefined), socket: { remoteAddress: remote } };
+}
+
+test("clientIp nimmt den letzten X-Forwarded-For-Eintrag (den von Caddy), nicht den ersten", () => {
+  assert.equal(clientIp(fakeReq("1.2.3.4, 203.0.113.9")), "203.0.113.9");
+  assert.equal(clientIp(fakeReq("203.0.113.9")), "203.0.113.9");
+  assert.equal(clientIp(fakeReq(undefined)), "172.18.0.2", "ohne Header zählt die Socket-Adresse");
+});
+
+test("perIp drosselt je IP getrennt und antwortet als Text mit 429", () => {
+  _reset();
+  const mw = perIp(2, "share");
+  let passed = 0;
+  let code = null;
+  let type = null;
+  const res = { status(c) { code = c; return this; }, type(t) { type = t; return this; }, send() { return this; } };
+  for (let i = 0; i < 3; i++) mw(fakeReq("203.0.113.9"), res, () => passed++);
+  assert.equal(passed, 2);
+  assert.equal(code, 429);
+  assert.equal(type, "text/plain");
+  mw(fakeReq("198.51.100.1"), res, () => passed++);
+  assert.equal(passed, 3, "eine andere IP hat ihr eigenes Kontingent");
+  mw(fakeReq("spoofed.example, 203.0.113.9"), res, () => passed++);
+  assert.equal(passed, 3, "ein vorangestellter Fremd-Eintrag ändert den Schlüssel nicht");
 });

@@ -12,7 +12,8 @@ const emailSecurity = require("./lib/email-security");
 const dnsPropagation = require("./lib/dns-propagation");
 const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
-const { createRateLimiter } = require("./lib/rate-limit");
+const { createRateLimiter, limitMiddleware } = require("./lib/rate-limit");
+const watchlistMerge = require("./lib/watchlist-merge");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
@@ -55,10 +56,12 @@ app.use((req, res, next) => {
 });
 app.use(express.json());
 
-// --- Per-user rate limit (batch mode only) ---
-// The single-check endpoints are already rate-limited implicitly by a human clicking "Prüfen" one
-// at a time; batch mode is the first place a user can fire many requests back-to-back.
+// --- Per-user rate limits ---
+// Batch mode fires many requests back-to-back (60/min). The expensive single checks (tls-deep,
+// blacklist = dozens of DNSBL lookups, whois = execFile, fullcheck = all of them) get their own,
+// tighter bucket: a human clicking "Prüfen" never reaches 10/min, a script does.
 const batchRateLimiter = createRateLimiter(60, 60000);
+const expensiveCheckLimiter = createRateLimiter(10, 60000);
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
 // re-decode to fix mangled umlauts etc. in names.
@@ -70,6 +73,14 @@ function headerUtf8(req, name) {
 function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
 }
+
+// Rate-limit key: the Authentik username (stable even if the e-mail changes).
+function rateLimitKey(req) {
+  return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
+}
+
+const batchLimit = limitMiddleware(batchRateLimiter, rateLimitKey);
+const expensiveLimit = limitMiddleware(expensiveCheckLimiter, rateLimitKey);
 
 app.get("/api/me", (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
@@ -589,7 +600,7 @@ function checkOcspStapling(ip, servername, port, timeoutMs = 5000) {
   });
 }
 
-app.post("/api/tls-deep", async (req, res) => {
+app.post("/api/tls-deep", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   const port = parseInt(req.body.port, 10) || 443;
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
@@ -1073,7 +1084,7 @@ function extractWhoisFields(raw) {
   };
 }
 
-app.post("/api/whois", async (req, res) => {
+app.post("/api/whois", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   try {
@@ -1121,7 +1132,7 @@ async function checkBlacklistsAsync(host) {
   return { ip, results };
 }
 
-app.post("/api/blacklist", async (req, res) => {
+app.post("/api/blacklist", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   try {
@@ -1219,7 +1230,7 @@ async function runFullCheck(host, ip) {
   };
 }
 
-app.post("/api/fullcheck", async (req, res) => {
+app.post("/api/fullcheck", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   let ip;
@@ -1336,10 +1347,21 @@ app.post("/api/watchlist", async (req, res) => {
     error: null,
   };
   entry = await refreshWatchlistEntry(entry);
-  list.push(entry);
-  saveWatchlist(list);
+  // Re-read after the (slow) check: the list may have changed meanwhile, and the snapshot from
+  // before the await must never be written back wholesale (would revive deleted entries).
+  const current = readWatchlist();
+  if (current.some((e) => e.host === host && (e.type || "ssl") === type)) {
+    return res.status(400).json({ error: "Host ist mit diesem Typ bereits auf der Watchlist" });
+  }
+  current.push(entry);
+  saveWatchlist(current);
   res.status(201).json(entry);
 });
+
+// Shared plumbing for every "check, then write back" path: only the checked fields of the one
+// entry are merged into the then-current list (see lib/watchlist-merge.js for the why).
+const watchlistStore = { readList: readWatchlist, saveList: saveWatchlist };
+const sslRefresh = { ...watchlistStore, refreshEntry: refreshWatchlistEntry, fields: watchlistMerge.CHECK_FIELDS };
 
 app.delete("/api/watchlist/:id", (req, res) => {
   const list = readWatchlist();
@@ -1350,23 +1372,16 @@ app.delete("/api/watchlist/:id", (req, res) => {
 });
 
 app.post("/api/watchlist/:id/recheck", async (req, res) => {
-  const list = readWatchlist();
-  const idx = list.findIndex((e) => e.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden" });
-  list[idx] = await refreshWatchlistEntry(list[idx]);
-  saveWatchlist(list);
-  res.json(list[idx]);
+  const entry = await watchlistMerge.refreshOne({ ...sslRefresh, id: req.params.id });
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  res.json(entry);
 });
 
 // Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is
-// independently best-effort so one unreachable host never blocks the others.
-setInterval(async () => {
-  const list = readWatchlist();
-  if (list.length === 0) return;
-  for (const entry of list) {
-    await refreshWatchlistEntry(entry);
-  }
-  saveWatchlist(list);
+// independently best-effort so one unreachable host never blocks the others. Only the checked
+// fields are merged back per entry, so a POST/DELETE during the (minutes-long) pass survives.
+setInterval(() => {
+  watchlistMerge.runRefreshPass(sslRefresh).catch((err) => console.error("watchlist refresh failed", err));
 }, 60 * 60 * 1000);
 
 // Weekly "domain health digest" — reuses the exact same Gesamt-Check logic the interactive tab
@@ -1384,24 +1399,18 @@ async function refreshDigestEntry(entry) {
   return entry;
 }
 
-async function runWeeklyDigests() {
-  const list = readWatchlist();
-  if (list.length === 0) return;
-  for (const entry of list) {
-    await refreshDigestEntry(entry);
-  }
-  saveWatchlist(list);
+const digestRefresh = { ...watchlistStore, refreshEntry: refreshDigestEntry, fields: watchlistMerge.DIGEST_FIELDS };
+
+function runWeeklyDigests() {
+  return watchlistMerge.runRefreshPass(digestRefresh);
 }
 const WEEKLY_MS = 7 * 24 * 60 * 60 * 1000;
 setInterval(() => runWeeklyDigests().catch((err) => console.error("weekly digest failed", err)), WEEKLY_MS);
 
 app.post("/api/watchlist/:id/digest", async (req, res) => {
-  const list = readWatchlist();
-  const idx = list.findIndex((e) => e.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "Nicht gefunden" });
-  list[idx] = await refreshDigestEntry(list[idx]);
-  saveWatchlist(list);
-  res.json(list[idx]);
+  const entry = await watchlistMerge.refreshOne({ ...digestRefresh, id: req.params.id });
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  res.json(entry);
 });
 
 // --- Verlauf ---
@@ -1595,8 +1604,7 @@ async function runBatchCheck(host, checks) {
   return result;
 }
 
-app.post("/api/batch-check", async (req, res) => {
-  if (!batchRateLimiter.check(currentUser(req))) return res.status(429).json({ error: "Zu viele Anfragen — bitte kurz warten." });
+app.post("/api/batch-check", batchLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.json({ host: req.body.host, error: "Ungültiger Host" });
   const checks = req.body.checks || {};

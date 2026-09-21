@@ -9,6 +9,32 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// Eine Live-Region für alle Fehlertexte: die Fehler landen sonst nur per innerHTML in der
+// jeweiligen Ergebnisfläche, was Screenreader nicht ansagen. Die Region ist visuell verborgen
+// (.sr-only aus tokens.css) und wird vor jeder Meldung geleert, damit derselbe Text zweimal
+// hintereinander erneut angesagt wird.
+const liveErrors = document.createElement("div");
+liveErrors.id = "live-errors";
+liveErrors.className = "sr-only";
+liveErrors.setAttribute("aria-live", "polite");
+liveErrors.setAttribute("aria-atomic", "true");
+document.body.appendChild(liveErrors);
+
+function announceError(message) {
+  liveErrors.textContent = "";
+  requestAnimationFrame(() => {
+    liveErrors.textContent = `Fehler: ${message}`;
+  });
+}
+
+// Sichtbare Fehlermeldung als Markup PLUS Ansage in der Live-Region — an jeder Stelle, die einen
+// Fehler in eine Ergebnisfläche schreibt, statt beides einzeln zu pflegen.
+function errorHtml(message) {
+  const text = String(message || "Fehler");
+  announceError(text);
+  return `<p class="field-error">${escapeHtml(text)}</p>`;
+}
+
 async function api(path, body) {
   const res = await fetch(path, {
     method: "POST",
@@ -271,7 +297,7 @@ function render() {
       }
       if (mode !== "mac" && mode !== "subnet") addRecentHost(host);
     } catch (err) {
-      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      resultEl.innerHTML = errorHtml(err.message);
     } finally {
       submitBtn.disabled = false;
     }
@@ -292,6 +318,7 @@ function digestHtml(digest, host, entryId) {
   if (digest) lastDigests[entryId] = { host, digest };
   if (!digest) return `<p class="muted">Noch kein Bericht erzeugt.</p>`;
   const exportBtn = `<button type="button" class="btn btn-ghost wl-digest-export" data-id="${entryId}" style="margin-top:0.5rem">Als Text herunterladen</button>`;
+  // Gespeicherter Zustand, kein frischer Fehler: nur anzeigen, nicht über die Live-Region ansagen.
   if (digest.error) return `<p class="field-error">${escapeHtml(digest.error)}</p>${exportBtn}`;
   if (digest.issues.length === 0) return `<p class="status-ok">Keine Probleme gefunden.</p>${exportBtn}`;
   return `<ul class="issue-list">${digest.issues.map((i) => `<li class="${severityClass(i.severity)}">${escapeHtml(i.text)}</li>`).join("")}</ul>${exportBtn}`;
@@ -770,7 +797,7 @@ async function renderHistoryTab() {
     data = await res.json();
     if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
   } catch (err) {
-    listEl.innerHTML = `<p class="field-error">${escapeHtml(err.message || "Verlauf konnte nicht geladen werden.")}</p>`;
+    listEl.innerHTML = errorHtml(err.message || "Verlauf konnte nicht geladen werden.");
     return;
   }
   if (data.entries.length === 0) {
@@ -841,7 +868,7 @@ async function renderHistoryTab() {
       if (!cmpRes.ok) throw new Error(cmpData.error || "Fehler");
       renderHistoryCompare(compareResultEl, cmpData);
     } catch (err) {
-      compareResultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      compareResultEl.innerHTML = errorHtml(err.message);
     }
     compareBtn.disabled = selected.length !== 2;
   });
@@ -1017,7 +1044,7 @@ function buildFullCheckPdfPayload(data) {
 
 function renderFullCheckResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const issues = data.issues || [];
@@ -1188,7 +1215,7 @@ function buildEmailSecurityPdfPayload(data) {
 
 function renderEmailSecurityResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const critical = [data.spf, data.dmarc, data.mtaSts, data.tlsRpt, data.bimi, data.mx].filter((s) => s.status === "fail").length;
@@ -1269,7 +1296,7 @@ function renderEmailSecurityResult(el, data) {
 
 function renderMacVendorResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1284,7 +1311,7 @@ function renderMacVendorResult(el, data) {
 
 function renderGeoipResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1302,7 +1329,7 @@ function renderGeoipResult(el, data) {
 
 function renderSubnetResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1319,7 +1346,7 @@ function renderSubnetResult(el, data) {
 
 function renderDnsResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1343,7 +1370,7 @@ function propagationRow(entry) {
 
 function renderDnsPropagationResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const all = [...data.resolvers, ...data.authoritative];
@@ -1371,7 +1398,7 @@ function renderDnsPropagationResult(el, data) {
 
 function renderReverseDnsResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1395,7 +1422,7 @@ function renderPortResult(el, data) {
 
 function renderPathDiagnosisResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const p = data.ping;
@@ -1436,7 +1463,7 @@ function renderPathDiagnosisResult(el, data) {
 
 function renderSslResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const expiring = data.daysRemaining <= 14;
@@ -1485,7 +1512,7 @@ function buildTlsDeepPdfPayload(data) {
 
 function renderTlsDeepResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1568,7 +1595,7 @@ function buildHttpCheckPdfPayload(data) {
 function renderHttpCheckResult(el, data) {
   if (!data.final) {
     const lastHop = data.chain[data.chain.length - 1];
-    el.innerHTML = `<p class="field-error">${escapeHtml((lastHop && lastHop.error) || "Keine Antwort erhalten.")}</p>`;
+    el.innerHTML = errorHtml((lastHop && lastHop.error) || "Keine Antwort erhalten.");
     return;
   }
   const f = data.final;
@@ -1623,7 +1650,7 @@ function renderHttpCheckResult(el, data) {
 
 function renderWhoisResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   el.innerHTML = `
@@ -1634,7 +1661,7 @@ function renderWhoisResult(el, data) {
 
 function renderBlacklistResult(el, data) {
   if (data.error) {
-    el.innerHTML = `<p class="field-error">${escapeHtml(data.error)}</p>`;
+    el.innerHTML = errorHtml(data.error);
     return;
   }
   const anyListed = data.results.some((r) => r.listed);

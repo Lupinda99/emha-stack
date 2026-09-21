@@ -20,10 +20,8 @@ FEHLER=0
 
 # shellcheck disable=SC1091
 source scripts/backup-scope.sh
-set -a
-# shellcheck disable=SC1091
-source .env
-set +a
+# .env wird hier seit 2026-09-21 nicht mehr geladen: das einzige, was daraus gebraucht wurde, war
+# PG_PASS für `docker exec -e PGPASSWORD=…` — siehe psql_exec unten.
 
 # Nur die von backup.sh erzeugten Zeitstempel-Verzeichnisse kommen in Frage. Ein schlichtes
 # "ls | tail -1" würde die von Hand angelegten Ordner (pre-migration-…, authentik-pre-…) erwischen,
@@ -47,7 +45,9 @@ echo
 
 # Kein zusätzliches -c hier: sobald psql ein -c bekommt, liest es stdin nicht mehr — und genau
 # über stdin läuft weiter unten das Einspielen der Dumps.
-psql_exec() { docker exec -i -e PGPASSWORD="$PG_PASS" stack-postgresql-1 psql -U authentik -v ON_ERROR_STOP=1 "$@"; }
+# Kein PGPASSWORD: psql läuft im Container über den Unix-Socket (pg_hba "trust" im offiziellen
+# Image). `-e PGPASSWORD=<wert>` stand bis 2026-09-21 host-weit lesbar im argv (Audit N9).
+psql_exec() { docker exec -i stack-postgresql-1 psql -U authentik -v ON_ERROR_STOP=1 "$@"; }
 
 # Exakte Summe aller Zeilen einer Datenbank. Bewusst nicht über pg_stat_user_tables.n_live_tup:
 # das ist nur eine Schätzung aus der letzten ANALYSE und lag hier für profile bei 1, obwohl die

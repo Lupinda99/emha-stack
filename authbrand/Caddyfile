@@ -1,5 +1,20 @@
 :80 {
 	root * /srv
-	try_files {path} /index.html
-	file_server
+
+	# Ausweg aus dem eigenen UI: kennt app.js eine Authentik-Stage nicht (Consent, Captcha,
+	# WebAuthn, E-Mail-Bestätigung …), verweist es auf denselben Flow mit `?ui=authentik`. Der
+	# äußere Caddy schickt /if/flow/* immer hierher, deshalb muss die Durchreiche an Authentiks
+	# Standardoberfläche hier stehen. Der äußere Caddy ist ein vertrauter Proxy, damit
+	# X-Forwarded-Proto/-For aus seiner Hand erhalten bleiben (Authentik prüft CSRF gegen https).
+	@native query ui=authentik
+	handle @native {
+		reverse_proxy authentik-server:9000 {
+			trusted_proxies private_ranges
+		}
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
 }

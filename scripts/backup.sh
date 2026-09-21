@@ -31,18 +31,14 @@ mkdir -p "$DEST"
 # shellcheck disable=SC1091
 source "$STACK_DIR/scripts/backup-scope.sh"
 
-# Source PG_PASS from the same .env file docker compose itself reads — never echoed, only used
-# in-process by pg_dump below.
-set -a
-# shellcheck disable=SC1091
-source "$STACK_DIR/.env"
-set +a
-
 # The "authentik" Postgres role is the cluster superuser (created via POSTGRES_USER at first
 # init), so it can dump every app database, not just its own — no need for DOKU_PG_PASS/
-# KNOW_PG_PASS here.
+# KNOW_PG_PASS here. No PGPASSWORD either: pg_dump runs inside the container and connects over
+# the Unix socket, which the official image's pg_hba.conf sets to "trust". Until 2026-09-21 the
+# script sourced .env only to put PG_PASS into `docker exec -e PGPASSWORD=…`, where it was
+# readable host-wide via `ps` for the duration of the dump (audit N9) — dropped for the same reason.
 for db in $BACKUP_DATABASES; do
-  docker exec -e PGPASSWORD="$PG_PASS" stack-postgresql-1 pg_dump -U authentik -d "$db" \
+  docker exec stack-postgresql-1 pg_dump -U authentik -d "$db" \
     | gzip > "$DEST/${db}.sql.gz"
 done
 
@@ -51,7 +47,7 @@ done
 # "CREATE ROLE doku". Auf einem frischen Cluster bricht das Einspielen deshalb sofort ab. Diese
 # Datei ist die fehlende erste Zeile jeder Wiederherstellung (2026-09-16 beim Restore-Test
 # aufgefallen). Enthält Passwort-Hashes → 600, wie stack-config.tar.gz.
-docker exec -e PGPASSWORD="$PG_PASS" stack-postgresql-1 pg_dumpall -U authentik --globals-only \
+docker exec stack-postgresql-1 pg_dumpall -U authentik --globals-only \
   | gzip > "$DEST/globals.sql.gz"
 chmod 600 "$DEST/globals.sql.gz"
 

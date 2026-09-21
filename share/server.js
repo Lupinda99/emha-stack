@@ -64,6 +64,23 @@ const app = express();
   };
 });
 
+// Keine Integer-IDs in dieser App: Freigaben/Dateien/Upload-Sitzungen tragen UUIDs, Tokens sind
+// base64url aus randomBytes — seit der ersten Version, auch die migrierten v1-Eintraege. Alles
+// ausserhalb dieses Zeichenvorrats kann also nie treffen und wird hier einmal abgewiesen, statt
+// in jeder Route durch den Index zu laufen. Der oeffentliche :token antwortet wie ein unbekannter
+// Link (404-Seite), damit die Form eines Tokens nichts preisgibt.
+const OPAQUE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+for (const name of ["id", "fileId", "uploadId"]) {
+  app.param(name, (req, res, next, value) => {
+    if (!OPAQUE_ID_RE.test(value)) return res.status(400).json({ error: "Ungueltige Kennung." });
+    next();
+  });
+}
+app.param("token", (req, res, next, value) => {
+  if (!OPAQUE_ID_RE.test(value)) return res.status(404).send(render.invalidPage({}));
+  next();
+});
+
 // Unauthenticated liveness probe for Docker's healthcheck (runs from inside the container via
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
@@ -407,7 +424,7 @@ app.get("/api/stats", (req, res) => {
   res.json({ usedBytes: activeStorageBytes(shares), maxBytes: MAX_TOTAL_SIZE, freeDiskBytes: freeDiskBytes(), byShare });
 });
 
-app.post("/api/shares", (req, res) => {
+app.post("/api/shares", async (req, res) => {
   const { kind, title, message, ttl, password, maxDownloads, maxFiles, maxTotalSize, notifyOnDownload, notifyOnUpload } = req.body || {};
   if (kind !== "send" && kind !== "request") return res.status(400).json({ error: "Ungueltige Art der Freigabe." });
   const now = Date.now();
@@ -436,12 +453,14 @@ app.post("/api/shares", (req, res) => {
     files: [],
     ...(password ? hashPassword(String(password)) : {}),
   };
-  const items = store.loadIndex();
-  items.push(entry);
-  store.saveIndex(items);
+  await store.mutate((items) => {
+    items.push(entry);
+  });
   res.status(201).json(toApiShare(req, entry));
 });
 
+// Eigentuemerpruefung fuer lesende Routen (Chunk-Status, Upload-Start). Schreibende Routen nutzen
+// mutateOwnedShare, damit Pruefung und Aenderung im selben Warteschlangenschritt liegen.
 function findOwnedShare(req, res, { includeTrash } = {}) {
   const items = store.loadIndex();
   const idx = items.findIndex((s) => s.id === req.params.id);
@@ -456,85 +475,110 @@ function findOwnedShare(req, res, { includeTrash } = {}) {
   return { items, idx };
 }
 
-app.patch("/api/shares/:id", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  const entry = items[idx];
-  const b = req.body || {};
-  if (b.extendHours) entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + Number(b.extendHours) * 3600e3;
-  if (typeof b.disabled === "boolean") entry.disabled = b.disabled;
-  if (typeof b.title === "string") entry.title = sanitizeFilename(b.title) || entry.title;
-  if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
-  if (typeof b.notifyOnDownload === "boolean") entry.notifyOnDownload = notifier.enabled && b.notifyOnDownload;
-  if (typeof b.notifyOnUpload === "boolean") entry.notifyOnUpload = notifier.enabled && b.notifyOnUpload;
-  if (b.password === "") {
-    delete entry.passwordHash;
-    delete entry.passwordSalt;
-    entry.passwordAttempts = 0;
-  } else if (typeof b.password === "string" && b.password) {
-    Object.assign(entry, hashPassword(b.password));
-    entry.passwordAttempts = 0;
-  }
-  store.saveIndex(items);
-  res.json(toApiShare(req, entry));
+// Gleiche Pruefung, aber innerhalb von store.mutate: fn(items, idx) aendert in-place und antwortet
+// selbst; auf 404/403 wird nichts geschrieben. fn gibt store.UNCHANGED zurueck, wenn sie selbst
+// abgelehnt hat (z.B. "Nicht im Papierkorb").
+function mutateOwnedShare(req, res, { includeTrash } = {}, fn) {
+  return store.mutate((items) => {
+    const idx = items.findIndex((s) => s.id === req.params.id);
+    if (idx === -1 || (!includeTrash && items[idx].deletedAt)) {
+      res.status(404).json({ error: "Nicht gefunden." });
+      return store.UNCHANGED;
+    }
+    if (!isAdmin(req) && items[idx].createdBy !== requesterOf(req)) {
+      res.status(403).json({ error: "Nur eigene Freigaben." });
+      return store.UNCHANGED;
+    }
+    return fn(items, idx);
+  });
+}
+
+// Fehlversuch beim Passwort zaehlen — aus /d/:token/unlock, guardRequest und /u/:token/simple, in
+// allen drei Faellen auf dem frischen Index statt auf einer vorher geladenen Kopie.
+function bumpPasswordAttempts(shareId) {
+  return store.mutate((items) => {
+    const entry = items.find((s) => s.id === shareId);
+    if (!entry) return store.UNCHANGED;
+    entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
+  });
+}
+
+app.patch("/api/shares/:id", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    const entry = items[idx];
+    const b = req.body || {};
+    if (b.extendHours) entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + Number(b.extendHours) * 3600e3;
+    if (typeof b.disabled === "boolean") entry.disabled = b.disabled;
+    if (typeof b.title === "string") entry.title = sanitizeFilename(b.title) || entry.title;
+    if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
+    if (typeof b.notifyOnDownload === "boolean") entry.notifyOnDownload = notifier.enabled && b.notifyOnDownload;
+    if (typeof b.notifyOnUpload === "boolean") entry.notifyOnUpload = notifier.enabled && b.notifyOnUpload;
+    if (b.password === "") {
+      delete entry.passwordHash;
+      delete entry.passwordSalt;
+      entry.passwordAttempts = 0;
+    } else if (typeof b.password === "string" && b.password) {
+      Object.assign(entry, hashPassword(b.password));
+      entry.passwordAttempts = 0;
+    }
+    res.json(toApiShare(req, entry));
+  });
 });
 
-app.delete("/api/shares/:id", (req, res) => {
-  const found = findOwnedShare(req, res);
-  if (!found) return;
-  const { items, idx } = found;
-  items[idx].deletedAt = Date.now();
-  store.saveIndex(items);
-  res.status(204).end();
+app.delete("/api/shares/:id", async (req, res) => {
+  await mutateOwnedShare(req, res, {}, (items, idx) => {
+    items[idx].deletedAt = Date.now();
+    res.status(204).end();
+  });
 });
 
-app.post("/api/shares/:id/restore", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  if (!items[idx].deletedAt) return res.status(400).json({ error: "Nicht im Papierkorb." });
-  items[idx].deletedAt = null;
-  if (items[idx].expiresAt <= Date.now()) items[idx].expiresAt = Date.now() + TTL_MS["24h"];
-  store.saveIndex(items);
-  res.json(toApiShare(req, items[idx]));
+app.post("/api/shares/:id/restore", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    if (!items[idx].deletedAt) {
+      res.status(400).json({ error: "Nicht im Papierkorb." });
+      return store.UNCHANGED;
+    }
+    items[idx].deletedAt = null;
+    if (items[idx].expiresAt <= Date.now()) items[idx].expiresAt = Date.now() + TTL_MS["24h"];
+    res.json(toApiShare(req, items[idx]));
+  });
 });
 
-app.delete("/api/shares/:id/purge", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  for (const f of items[idx].files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
-  if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
-  items.splice(idx, 1);
-  store.saveIndex(items);
-  res.status(204).end();
+app.delete("/api/shares/:id/purge", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    for (const f of items[idx].files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
+    if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
+    items.splice(idx, 1);
+    res.status(204).end();
+  });
 });
 
-app.delete("/api/shares/:id/files/:fileId", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  const fi = items[idx].files.findIndex((f) => f.id === req.params.fileId);
-  if (fi === -1) return res.status(404).json({ error: "Datei nicht gefunden." });
-  const [removed] = items[idx].files.splice(fi, 1);
-  fs.unlink(path.join(FILES_DIR, removed.storedName), () => {});
-  store.saveIndex(items);
-  res.status(204).end();
+app.delete("/api/shares/:id/files/:fileId", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    const fi = items[idx].files.findIndex((f) => f.id === req.params.fileId);
+    if (fi === -1) {
+      res.status(404).json({ error: "Datei nicht gefunden." });
+      return store.UNCHANGED;
+    }
+    const [removed] = items[idx].files.splice(fi, 1);
+    fs.unlink(path.join(FILES_DIR, removed.storedName), () => {});
+    res.status(204).end();
+  });
 });
 
-app.post("/api/shares/:id/files/:fileId/seen", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  const file = items[idx].files.find((f) => f.id === req.params.fileId);
-  if (!file) return res.status(404).json({ error: "Datei nicht gefunden." });
-  file.seenAt = Date.now();
-  store.saveIndex(items);
-  res.status(204).end();
+app.post("/api/shares/:id/files/:fileId/seen", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    const file = items[idx].files.find((f) => f.id === req.params.fileId);
+    if (!file) {
+      res.status(404).json({ error: "Datei nicht gefunden." });
+      return store.UNCHANGED;
+    }
+    file.seenAt = Date.now();
+    res.status(204).end();
+  });
 });
 
-app.post("/api/shares/:id/branding", (req, res) => {
+app.post("/api/shares/:id/branding", (req, res, next) => {
   const found = findOwnedShare(req, res, { includeTrash: true });
   if (!found) return;
   brandingUpload.single("logo")(req, res, (err) => {
@@ -544,28 +588,31 @@ app.post("/api/shares/:id/branding", (req, res) => {
       fs.unlink(req.file.path, () => {});
       return res.status(400).json({ error: "Nur PNG, JPEG, GIF oder WebP als Logo." });
     }
-    const items = store.loadIndex();
-    const idx = items.findIndex((s) => s.id === req.params.id);
-    if (idx === -1) {
-      fs.unlink(req.file.path, () => {});
-      return res.status(404).json({ error: "Nicht gefunden." });
-    }
-    const old = items[idx].brandingLogo;
-    items[idx].brandingLogo = req.file.filename;
-    items[idx].brandingLogoMime = sniffed.mime;
-    store.saveIndex(items);
-    if (old) fs.unlink(path.join(BRANDING_DIR, old), () => {});
-    res.json({ ok: true });
+    // Der Index wird erst NACH dem asynchronen Multipart-Parse angefasst, deshalb hier ueber die
+    // Warteschlange und nicht ueber die Liste, die findOwnedShare oben geladen hat.
+    store
+      .mutate((items) => {
+        const idx = items.findIndex((s) => s.id === req.params.id);
+        if (idx === -1) {
+          fs.unlink(req.file.path, () => {});
+          res.status(404).json({ error: "Nicht gefunden." });
+          return store.UNCHANGED;
+        }
+        const old = items[idx].brandingLogo;
+        items[idx].brandingLogo = req.file.filename;
+        items[idx].brandingLogoMime = sniffed.mime;
+        if (old) fs.unlink(path.join(BRANDING_DIR, old), () => {});
+        res.json({ ok: true });
+      })
+      .catch(next);
   });
 });
-app.delete("/api/shares/:id/branding", (req, res) => {
-  const found = findOwnedShare(req, res, { includeTrash: true });
-  if (!found) return;
-  const { items, idx } = found;
-  if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
-  items[idx].brandingLogo = null;
-  store.saveIndex(items);
-  res.status(204).end();
+app.delete("/api/shares/:id/branding", async (req, res) => {
+  await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
+    if (items[idx].brandingLogo) fs.unlink(path.join(BRANDING_DIR, items[idx].brandingLogo), () => {});
+    items[idx].brandingLogo = null;
+    res.status(204).end();
+  });
 });
 
 // --- Staff: Chunk-Upload einer Datei zu einer bestehenden Freigabe -------------------------------
@@ -606,7 +653,7 @@ app.get("/api/shares/:id/uploads/:uploadId", (req, res) => {
   res.json({ receivedBytes: u.receivedBytes });
 });
 
-app.post("/api/shares/:id/uploads/:uploadId/complete", (req, res) => {
+app.post("/api/shares/:id/uploads/:uploadId/complete", async (req, res) => {
   if (!findOwnedShare(req, res, { includeTrash: true })) return;
   const u = pendingUploads.get(req.params.uploadId);
   if (!u || u.shareId !== req.params.id) return res.status(404).json({ error: "Upload nicht gefunden." });
@@ -616,15 +663,16 @@ app.post("/api/shares/:id/uploads/:uploadId/complete", (req, res) => {
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message });
   }
-  const items = store.loadIndex();
-  const idx = items.findIndex((s) => s.id === req.params.id);
-  if (idx === -1) {
-    fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
-    return res.status(404).json({ error: "Freigabe nicht mehr vorhanden." });
-  }
-  items[idx].files.push(file);
-  store.saveIndex(items);
-  res.status(201).json(toApiShare(req, items[idx]));
+  await store.mutate((items) => {
+    const idx = items.findIndex((s) => s.id === req.params.id);
+    if (idx === -1) {
+      fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
+      res.status(404).json({ error: "Freigabe nicht mehr vorhanden." });
+      return store.UNCHANGED;
+    }
+    items[idx].files.push(file);
+    res.status(201).json(toApiShare(req, items[idx]));
+  });
 });
 
 // =================================================================================================
@@ -640,13 +688,11 @@ app.get("/d/:token", rateLimit(publicGetLimiter), (req, res) => {
   res.send(render.downloadPage({ entry: renderEntry, files: publicFileList(entry) }));
 });
 
-app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), (req, res) => {
-  const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
+app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
   if (!verifyPassword(req.body.password, entry)) {
-    entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
-    store.saveIndex(items);
+    await bumpPasswordAttempts(entry.id);
     const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
     return res.status(401).send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock`, wrongPassword: true }));
   }
@@ -654,17 +700,23 @@ app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), (req, res) => {
   res.redirect(303, `/d/${entry.token}`);
 });
 
-function registerDownloadEvent(items, entry, fileIds) {
-  entry.downloadCount += 1;
-  entry.lastDownloadAt = Date.now();
-  for (const f of entry.files) {
-    if (fileIds.includes(f.id)) {
-      f.downloadCount += 1;
-      f.lastDownloadAt = Date.now();
+// Zaehler auf dem frischen Index hochsetzen (nicht auf der Kopie, die guardDownload geladen hat);
+// die Benachrichtigung geht erst raus, wenn der Stand geschrieben ist.
+async function registerDownloadEvent(shareId, fileIds) {
+  const entry = await store.mutate((items) => {
+    const target = items.find((s) => s.id === shareId);
+    if (!target) return store.UNCHANGED;
+    target.downloadCount += 1;
+    target.lastDownloadAt = Date.now();
+    for (const f of target.files) {
+      if (fileIds.includes(f.id)) {
+        f.downloadCount += 1;
+        f.lastDownloadAt = Date.now();
+      }
     }
-  }
-  store.saveIndex(items);
-  if (entry.notifyOnDownload && entry.createdByEmail) {
+    return target;
+  });
+  if (entry && entry.notifyOnDownload && entry.createdByEmail) {
     notifier.notify({ to: entry.createdByEmail, subject: `Freigabe „${entry.title}“ wurde heruntergeladen`, text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.\n\n${PUBLIC_BASE_URL}` });
   }
 }
@@ -684,8 +736,7 @@ function cleanupIfLimitReached(shareId) {
 }
 
 function guardDownload(req, res) {
-  const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
+  const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) {
     res.status(404).send(render.invalidPage({}));
     return null;
@@ -698,17 +749,16 @@ function guardDownload(req, res) {
     res.status(410).send(render.invalidPage({ reason: "Diese Freigabe hat ihr Download-Limit erreicht." }));
     return null;
   }
-  return { items, entry };
+  return entry;
 }
 
-app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), (req, res) => {
-  const ctx = guardDownload(req, res);
-  if (!ctx) return;
-  const { items, entry } = ctx;
+app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), async (req, res) => {
+  const entry = guardDownload(req, res);
+  if (!entry) return;
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !fs.existsSync(filePath)) return res.status(410).send(render.invalidPage({}));
-  registerDownloadEvent(items, entry, [file.id]);
+  await registerDownloadEvent(entry.id, [file.id]);
   res.on("finish", () => cleanupIfLimitReached(entry.id));
   res.set("X-Content-Type-Options", "nosniff");
   res.download(filePath, file.filename);
@@ -716,18 +766,16 @@ app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), (req, res) => {
 
 // Legacy single-file links created before multi-file shares existed keep working via this route.
 app.post("/d/:token/file", rateLimit(publicGetLimiter), (req, res) => {
-  const ctx = guardDownload(req, res);
-  if (!ctx) return;
-  const { entry } = ctx;
+  const entry = guardDownload(req, res);
+  if (!entry) return;
   const file = entry.files[0];
   if (!file) return res.status(410).send(render.invalidPage({}));
   res.redirect(303, `/d/${entry.token}/files/${file.id}`);
 });
 
-app.get("/d/:token/zip", rateLimit(publicGetLimiter), (req, res) => {
-  const ctx = guardDownload(req, res);
-  if (!ctx) return;
-  const { items, entry } = ctx;
+app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
+  const entry = guardDownload(req, res);
+  if (!entry) return;
   res.set("Content-Type", "application/zip");
   res.set("X-Content-Type-Options", "nosniff");
   res.set("Content-Disposition", `attachment; filename="${entry.title.replace(/["\r\n]/g, "_")}.zip"`);
@@ -746,7 +794,7 @@ app.get("/d/:token/zip", rateLimit(publicGetLimiter), (req, res) => {
   }
   res.on("finish", () => cleanupIfLimitReached(entry.id));
   archive.finalize();
-  registerDownloadEvent(items, entry, entry.files.map((f) => f.id));
+  await registerDownloadEvent(entry.id, entry.files.map((f) => f.id));
 });
 
 app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => {
@@ -804,20 +852,18 @@ app.get("/d/:token/qr.png", rateLimit(publicGetLimiter), async (req, res) => {
 // Oeffentlich: /u/:token — Datei-Anfrage (Upload ohne Login)
 // =================================================================================================
 
-function guardRequest(req, res, { needPassword } = {}) {
-  const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
+async function guardRequest(req, res, { needPassword } = {}) {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) {
     res.status(404).send(render.invalidPage({}));
     return null;
   }
   if (needPassword && !verifyPassword((req.body || {}).password, entry)) {
-    entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
-    store.saveIndex(items);
+    await bumpPasswordAttempts(entry.id);
     res.status(401).json({ error: "Falsches Passwort." });
     return null;
   }
-  return { items, entry };
+  return entry;
 }
 
 app.get("/u/:token", rateLimit(publicGetLimiter), (req, res) => {
@@ -837,10 +883,9 @@ function requestRoomLeft(entry) {
   };
 }
 
-app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), (req, res) => {
-  const ctx = guardRequest(req, res, { needPassword: true });
-  if (!ctx) return;
-  const { entry } = ctx;
+app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), async (req, res) => {
+  const entry = await guardRequest(req, res, { needPassword: true });
+  if (!entry) return;
   const { filename, size, mime, senderName } = req.body || {};
   const declaredSize = Number(size) || 0;
   if (!filename || declaredSize <= 0 || !senderName) return res.status(400).json({ error: "Name/Dateiname/Groesse fehlt." });
@@ -885,9 +930,8 @@ app.get("/u/:token/uploads/:uploadId", (req, res) => {
   res.json({ receivedBytes: u.receivedBytes });
 });
 
-app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), (req, res) => {
-  const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
+app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), async (req, res) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
   const u = pendingUploads.get(req.params.uploadId);
   if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
   let file;
@@ -896,9 +940,17 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message });
   }
-  const idx = items.findIndex((s) => s.id === entry.id);
-  items[idx].files.push(file);
-  store.saveIndex(items);
+  const saved = await store.mutate((items) => {
+    const target = items.find((s) => s.id === entry.id);
+    if (!target) return store.UNCHANGED;
+    target.files.push(file);
+    return true;
+  });
+  if (!saved) {
+    // Freigabe wurde waehrend des Uploads endgueltig geloescht: Datei nicht verwaist liegen lassen.
+    fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
+    return res.status(404).json({ error: "Anfrage nicht mehr vorhanden." });
+  }
   if (entry.notifyOnUpload && entry.createdByEmail) {
     notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei bei „${entry.title}“`, text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}\n\n${PUBLIC_BASE_URL}` });
   }
@@ -906,15 +958,19 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
 });
 
 // No-JS-Fallback: ein einfacher <form multipart> reicht fuer kleinere Dateien ohne Chunking/Fortschritt.
-app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res) => {
-  const items = store.loadIndex();
-  const entry = shareByToken(items, req.params.token);
+app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "request" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
+  // `entry` stammt von VOR dem Multipart-Parse; jede Aenderung am Index unten laeuft deshalb ueber
+  // store.mutate auf dem frischen Stand (genau hier ging frueher ein parallel abgeschlossener
+  // Chunk-Upload derselben Anfrage verloren).
   upload.array("file", MAX_FILES_PER_SHARE)(req, res, (err) => {
+    handleSimpleUpload(err).catch(next);
+  });
+  async function handleSimpleUpload(err) {
     const senderName = sanitizeFilename(req.body.senderName || "");
     if (!verifyPassword(req.body.password, entry)) {
-      entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
-      store.saveIndex(items);
+      await bumpPasswordAttempts(entry.id);
       (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
       const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash, maxFiles: entry.maxFiles, maxTotalSize: entry.maxTotalSize };
       return res.status(401).send(render.requestPage({ entry: renderEntry, error: "Falsches Passwort.", senderName }));
@@ -946,15 +1002,21 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res) => {
       const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
       return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Keine der Dateien war erlaubt (Sicherheitsfilter).", senderName }));
     }
-    const fresh = store.loadIndex();
-    const idx = fresh.findIndex((s) => s.id === entry.id);
-    fresh[idx].files.push(...accepted);
-    store.saveIndex(fresh);
+    const saved = await store.mutate((items) => {
+      const target = items.find((s) => s.id === entry.id);
+      if (!target) return store.UNCHANGED;
+      target.files.push(...accepted);
+      return true;
+    });
+    if (!saved) {
+      for (const a of accepted) fs.unlink(path.join(FILES_DIR, a.storedName), () => {});
+      return res.status(404).send(render.invalidPage({}));
+    }
     if (entry.notifyOnUpload && entry.createdByEmail) {
       notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei(en) bei „${entry.title}“`, text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.\n\n${PUBLIC_BASE_URL}` });
     }
     res.send(render.requestPage({ entry: { token: entry.token, title: entry.title }, done: true }));
-  });
+  }
 });
 
 // =================================================================================================
@@ -964,27 +1026,29 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res) => {
 // 7 Tagen endgueltig geloescht, laengst abgelaufene und nie aufgeraeumte Freigaben (30 Tage nach
 // Ablauf) ebenso — beides mit Log-Zeile, damit im Container-Log nachvollziehbar ist, was warum weg ist.
 setInterval(() => {
-  const items = store.loadIndex();
-  const now = Date.now();
-  const keep = [];
-  let purgedTrash = 0;
-  let purgedStale = 0;
-  for (const it of items) {
-    const purgeAsTrash = it.deletedAt && now - it.deletedAt > TRASH_RETENTION_MS;
-    const purgeAsStale = !it.deletedAt && it.expiresAt <= now - STALE_EXPIRED_PURGE_MS;
-    if (purgeAsTrash || purgeAsStale) {
-      for (const f of it.files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
-      if (it.brandingLogo) fs.unlink(path.join(BRANDING_DIR, it.brandingLogo), () => {});
-      if (purgeAsTrash) purgedTrash++;
-      else purgedStale++;
-    } else {
-      keep.push(it);
-    }
-  }
-  if (keep.length !== items.length) {
-    store.saveIndex(keep);
-    console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${purgedStale} lange abgelaufene Freigabe(n) entfernt.`);
-  }
+  store
+    .mutate((items) => {
+      const now = Date.now();
+      const keep = [];
+      let purgedTrash = 0;
+      let purgedStale = 0;
+      for (const it of items) {
+        const purgeAsTrash = it.deletedAt && now - it.deletedAt > TRASH_RETENTION_MS;
+        const purgeAsStale = !it.deletedAt && it.expiresAt <= now - STALE_EXPIRED_PURGE_MS;
+        if (purgeAsTrash || purgeAsStale) {
+          for (const f of it.files) fs.unlink(path.join(FILES_DIR, f.storedName), () => {});
+          if (it.brandingLogo) fs.unlink(path.join(BRANDING_DIR, it.brandingLogo), () => {});
+          if (purgeAsTrash) purgedTrash++;
+          else purgedStale++;
+        } else {
+          keep.push(it);
+        }
+      }
+      if (keep.length === items.length) return store.UNCHANGED;
+      items.splice(0, items.length, ...keep);
+      console.log(`share: Aufraeumjob — ${purgedTrash} aus dem Papierkorb, ${purgedStale} lange abgelaufene Freigabe(n) entfernt.`);
+    })
+    .catch((err) => console.error("share: Aufraeumjob fehlgeschlagen", err));
 }, 10 * 60 * 1000);
 
 // Central error handler (4-arg signature, registered last as Express requires). It never returns

@@ -10,6 +10,9 @@ class BlockedTargetError extends Error {
   constructor(msg) {
     super(msg || "Private, lokale und interne Adressen sind nicht erlaubt");
     this.code = "EBLOCKEDTARGET";
+    // Self-written German message without internal detail — routes may pass it to the client
+    // (see lib/errors.js).
+    this.expose = true;
   }
 }
 

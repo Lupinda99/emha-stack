@@ -12,7 +12,8 @@ const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
 const { summarizeMonitor, dailySeries } = require("./lib/availability");
 const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
 const { touchHeartbeat } = require("./lib/heartbeat");
-const { sendToChannel, emailAvailable } = require("./lib/alerts");
+const { sendToChannel, emailAvailable, validateWebhookTarget } = require("./lib/alerts");
+const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
 const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
@@ -38,6 +39,15 @@ const app = express();
     );
     return original(routePath, ...wrapped);
   };
+});
+
+// Jede :id in dieser Datei ist ein INTEGER-Primaerschluessel (monitors, customers, maintenance,
+// manual_incidents, alert_channels, alert_rules, public_pages). Alles andere wird vor dem Handler
+// mit 400 abgewiesen, statt als Text in "WHERE id = ?" zu landen. Token-Routen (/h/:token,
+// /p/:token, /api/public/:token) heissen bewusst anders und sind nicht betroffen.
+app.param("id", (req, res, next, value) => {
+  if (!/^[1-9][0-9]{0,15}$/.test(String(value))) return res.status(400).json({ error: "Ungültige ID" });
+  next();
 });
 const db = getDb();
 
@@ -484,21 +494,45 @@ function redactChannel(row, isAdmin) {
 app.get("/api/alert-channels", requireAdmin, (req, res) => {
   res.json({ channels: db.prepare("SELECT * FROM alert_channels ORDER BY id ASC").all().map((r) => redactChannel(r, true)) });
 });
-app.post("/api/alert-channels", requireAdmin, (req, res) => {
+// Webhook URLs are admin-chosen outbound targets and go through the same SSRF guard as monitor
+// targets — as a rejecting step before anything is stored (400 with the guard's own message), and
+// again on every send (lib/alerts.js). Returns the validated URL string or an error response.
+async function checkedWebhookUrl(raw, res) {
+  try {
+    return await validateWebhookTarget(raw);
+  } catch (err) {
+    const message = exposedMessage(err);
+    if (!message) throw err;
+    res.status(400).json({ error: message });
+    return null;
+  }
+}
+app.post("/api/alert-channels", requireAdmin, async (req, res) => {
   const b = req.body || {};
   const validTypes = ["webhook_teams", "webhook_slack", "webhook_discord", "webhook_generic", "email"];
   if (!validTypes.includes(b.type)) return res.status(400).json({ error: "Unbekannter Kanaltyp" });
   if (b.type === "email" && !emailAvailable()) return res.status(400).json({ error: "E-Mail-Versand ist nicht eingerichtet" });
   if (b.type.startsWith("webhook") && !b.config?.url) return res.status(400).json({ error: "Webhook-URL erforderlich" });
   if (b.type === "email" && !b.config?.to) return res.status(400).json({ error: "Empfängeradresse erforderlich" });
-  const info = db.prepare("INSERT INTO alert_channels (name, type, config, active, created_at) VALUES (?, ?, ?, 1, ?)").run(String(b.name || b.type).trim(), b.type, JSON.stringify(b.config || {}), Date.now());
+  const config = { ...(b.config || {}) };
+  if (b.type.startsWith("webhook")) {
+    const url = await checkedWebhookUrl(config.url, res);
+    if (url === null) return;
+    config.url = url;
+  }
+  const info = db.prepare("INSERT INTO alert_channels (name, type, config, active, created_at) VALUES (?, ?, ?, 1, ?)").run(String(b.name || b.type).trim(), b.type, JSON.stringify(config), Date.now());
   res.status(201).json({ id: info.lastInsertRowid });
 });
-app.put("/api/alert-channels/:id", requireAdmin, (req, res) => {
+app.put("/api/alert-channels/:id", requireAdmin, async (req, res) => {
   const row = db.prepare("SELECT * FROM alert_channels WHERE id = ?").get(req.params.id);
   if (!row) return res.status(404).json({ error: "Nicht gefunden" });
   const b = req.body || {};
   const config = { ...JSON.parse(row.config || "{}"), ...(b.config || {}) };
+  if (row.type.startsWith("webhook") && b.config && b.config.url !== undefined) {
+    const url = await checkedWebhookUrl(config.url, res);
+    if (url === null) return;
+    config.url = url;
+  }
   db.prepare("UPDATE alert_channels SET name = ?, config = ?, active = ? WHERE id = ?").run(String(b.name || row.name).trim(), JSON.stringify(config), b.active === false ? 0 : 1, row.id);
   res.json({ ok: true });
 });
@@ -513,7 +547,12 @@ app.post("/api/alert-channels/:id/test", requireAdmin, async (req, res) => {
     await sendToChannel(row, { kind: "test", monitorName: "Testalarm", customerName: null, detail: `Dies ist ein Testalarm von ${BRAND_NAME}.`, ts: Date.now() });
     res.json({ ok: true });
   } catch (err) {
-    res.status(502).json({ error: String(err.message || err) });
+    // Only self-written messages (UserError / BlockedTargetError) reach the client; transport
+    // errors such as `getaddrinfo ENOTFOUND doku` would reveal internal hostnames and go to the log.
+    const message = exposedMessage(err);
+    if (message) return res.status(502).json({ error: message });
+    console.error(`Testalarm über Kanal ${row.id} (${row.type}) fehlgeschlagen:`, err);
+    res.status(502).json({ error: "Interner Fehler beim Senden des Testalarms" });
   }
 });
 

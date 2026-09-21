@@ -1,9 +1,10 @@
 // Shared cross-app "ops assistant" widget — a floating button + chat panel that any emha.app
 // surface can add with a single <script> tag. It talks to THIS ORIGIN's own
-// `/api/assistant/interpret` endpoint (relative path, no cross-origin calls, no CORS needed) —
-// on a surface that doesn't implement that endpoint yet, it just tells the user so. This means
-// the button can be added to every app from day one; it becomes functional the moment that app's
-// backend grows an /api/assistant/interpret route, with no widget changes needed.
+// `/api/assistant/interpret` endpoint (relative path, no cross-origin calls, no CORS needed).
+// On a surface that doesn't implement that endpoint, the button is not rendered at all (see
+// backendAvailable below) — a customer must never see a button that can't do anything. This means
+// the script can be added to every app from day one; the button appears the moment that app's
+// backend grows a POST /api/assistant/interpret route, with no widget changes needed.
 //
 // Design: the assistant NEVER executes anything itself. It only ever returns a structured
 // {understood, description, params, api:{method,path}} proposal that the human must click
@@ -141,7 +142,27 @@
     return out;
   }
 
-  function init() {
+  // --- Gibt es auf dieser Herkunft überhaupt ein Backend? -----------------------------------------
+  // Geprüft wird per OPTIONS, nicht per GET/HEAD: die meisten Apps beantworten jeden unbekannten
+  // GET mit 200 und index.html (SPA-Fallback `app.get("*")`), ein 404 wäre also kein verlässliches
+  // Signal. Express beantwortet OPTIONS dagegen selbst — mit einem `Allow`-Header, der genau die
+  // Methoden nennt, für die es unter diesem Pfad eine Route gibt. „POST“ steht nur dort drin, wo der
+  // Endpunkt existiert; der SPA-Fallback liefert höchstens „GET,HEAD“, ohne Fallback kommt 404.
+  // Diese automatische Antwort läuft durch keinen Route-Handler: kein Rate-Limiter, kein Modellaufruf,
+  // kein Audit-Eintrag. Für doku ändert sich also nichts außer dem Zeitpunkt, an dem der Knopf
+  // erscheint. Ein Backend, das OPTIONS selbst beantwortet, muss `Allow: POST` mitsenden.
+  async function backendAvailable() {
+    try {
+      const res = await fetch("/api/assistant/interpret", { method: "OPTIONS", credentials: "same-origin" });
+      return /\bPOST\b/i.test(res.headers.get("Allow") || "");
+    } catch (err) {
+      return false;
+    }
+  }
+
+  async function init() {
+    if (!(await backendAvailable())) return;
+
     const style = document.createElement("style");
     style.textContent = STYLE;
     document.head.appendChild(style);

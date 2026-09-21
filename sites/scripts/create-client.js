@@ -19,7 +19,12 @@ for (let i = 0; i < rest.length; i++) {
   if (rest[i] === '--password') password = rest[++i];
 }
 
-if (!isValidSlug(slug)) usage(`Ungueltiger Slug "${slug}" (nur a-z 0-9 -)`);
+if (!isValidSlug(slug)) usage(`Ungueltiger Slug "${slug}" (a-z 0-9 -, 2-63 Zeichen, beginnt mit a-z/0-9)`);
+// Gleiche Mindestlaenge wie sites-admin (PASSWORD_MIN); ein 4-stelliges Site-Passwort ist in
+// Stunden durchprobiert (Audit 2026-09-21, M1).
+if (password !== null && (typeof password !== 'string' || password.length < 12 || password.length > 200)) {
+  usage('Passwort muss 12-200 Zeichen haben.');
+}
 
 const DATA_DIR = process.env.DATA_DIR || '/data/sites';
 const siteDir = path.join(DATA_DIR, slug);
@@ -31,7 +36,8 @@ if (fs.existsSync(registryPath)) {
   registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
 }
 
-const existing = registry[slug] || {};
+// Nur eigene Schluessel: registry["constructor"] waere sonst Object.prototype.constructor (N5).
+const existing = Object.hasOwn(registry, slug) && registry[slug] && typeof registry[slug] === 'object' ? registry[slug] : {};
 registry[slug] = {
   label,
   passwordHash: password ? hashPassword(password) : existing.passwordHash || null,

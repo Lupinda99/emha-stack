@@ -22,6 +22,8 @@ const rmmMonitor = require("./rmm-monitor");
 const rmmRoutes = require("./rmm-routes");
 const agentApi = require("./agent-api");
 const requestContext = require("./request-context");
+const { idParam } = require("./id-param");
+const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
@@ -210,6 +212,12 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// Numerische Pfad-Parameter zentral prüfen (id-param.js): "abc" oder "99999999999" als :id
+// endeten bisher als 500 aus Postgres, jetzt als 400 "Ungültige ID", bevor eine Abfrage läuft.
+// Gilt für jede Route auf diesem app-Objekt — auch die aus rmm-routes.js. Die beiden UUID-Routen
+// der Befehlsverwaltung nimmt id-param.js selbst aus.
+app.param(["id", "uploadId"], idParam);
 
 const uploadScan = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -3069,6 +3077,7 @@ app.put("/api/rmm/flags", async (req, res) => {
   const scopeId = scope === "global" ? null : Number(req.body?.scope_id);
   const enabled = req.body?.enabled === true;
   if (!featureFlags.FLAGS[flag]) return res.status(400).json({ error: "Unbekanntes Flag." });
+  if (featureFlags.FLAGS[flag].planned) return res.status(400).json({ error: "Dieses Flag ist noch geplant und lässt sich nicht schalten." });
   if (!featureFlags.SCOPES.includes(scope)) return res.status(400).json({ error: "Unbekannte Ebene." });
   if (scope !== "global" && !Number.isInteger(scopeId)) return res.status(400).json({ error: "Kennung der Ebene fehlt." });
   if (scope !== "global") {
@@ -5442,9 +5451,18 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       messages: [...history, { role: "user", content: message }],
     });
 
-    const raw = msg.content[0].text.trim();
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
+    const raw = ((msg.content && msg.content[0] && msg.content[0].text) || "").trim();
+    const parsed = parseModelJson(raw);
+    if (!parsed) {
+      // Kaputte oder abgeschnittene Modellantwort weich abfangen statt als 500 zu enden (Bauregel
+      // 17): die Anfrage war legitim, nur die Antwort nicht verwertbar. Gleiche Form wie eine
+      // ehrliche Rückfrage, damit das Widget sie ohne Sonderfall anzeigt.
+      console.error("assistant JSON parse failed, raw model output was:", raw.slice(0, 500));
+      return res.json({
+        understood: false,
+        message: "Die Antwort des Assistenten war nicht verwertbar. Bitte die Anfrage anders formulieren oder erneut versuchen.",
+      });
+    }
 
     if (parsed.understood && parsed.action && ASSISTANT_ACTIONS[parsed.action]) {
       const endpoint = ASSISTANT_ACTIONS[parsed.action];

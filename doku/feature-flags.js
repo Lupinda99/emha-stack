@@ -2,10 +2,14 @@
 // Gerät ein- oder ausgeschaltet. Die spezifischste Ebene gewinnt; ohne jede Zeile ist ein Flag AUS.
 //
 // resolve() ist rein und testbar; isEnabled() lädt die Zeilen eines Flags mit einer Abfrage.
+//
+// planned: true — das Flag ist angekündigt, hat aber noch keine Stelle im Code, die es abfragt.
+// Die Verwaltung zeigt es ohne Schalter, PUT /api/rmm/flags lehnt es ab (sonst schaltet jemand
+// etwas "ein", das nichts tut, und wundert sich). Sobald Kap. 71 es auswertet, planned entfernen.
 const FLAGS = {
   reboot_command:          { label: "Neustart-Befehl",       description: "REBOOT über die Agentenliste erlauben. Standard aus." },
   service_restart_command: { label: "Dienst-Neustart",       description: "RESTART_SERVICE über die Agentenliste erlauben." },
-  auto_remediation:        { label: "Automatische Behebung", description: "Checks dürfen Tasks auslösen (Kap. 71). Noch ohne Wirkung." },
+  auto_remediation:        { label: "Automatische Behebung", description: "Checks dürfen Tasks auslösen (Kap. 71). Geplant, noch ohne Wirkung.", planned: true },
 };
 
 const SCOPES = ["global", "customer", "location", "device"];

@@ -55,6 +55,14 @@ case "$*" in
   "compose version --short") echo "${FAKE_COMPOSE_VERSION:-2.29.0}" ;;
   "network inspect "*)    [ "${FAKE_NETZ_VORHANDEN:-0}" = 1 ] || exit 1 ;;
   "compose ps"*)          [ -n "${FAKE_COMPOSE_PS:-}" ] && echo "$FAKE_COMPOSE_PS" ;;
+  # psql_super aus lib.sh: Existenzabfragen antworten aus FAKE_PG_ROLLE/FAKE_PG_DB; ein Aufruf
+  # ohne -c (rolle_anlegen) bekommt sein SQL über stdin, das landet in FAKE_PSQL_STDIN.
+  "compose exec -T postgresql psql"*)
+    case "$*" in
+      *pg_roles*)    echo "${FAKE_PG_ROLLE:-}" ;;
+      *pg_database*) echo "${FAKE_PG_DB:-}" ;;
+      *" -q")        [ -n "${FAKE_PSQL_STDIN:-}" ] && cat >> "$FAKE_PSQL_STDIN" ;;
+    esac ;;
 esac
 exit 0'
 
@@ -312,6 +320,39 @@ pruefe "know braucht pg_trgm" "pg_trgm" "$(erweiterungen_fuer know)"
 pruefe "doku braucht keine"   ""        "$(erweiterungen_fuer doku)"
 pruefe "Variablenname doku"   "DOKU_PG_PASS" "$(db_passwort_variable doku)"
 pruefe "Variablenname profile" "PROFILE_PG_PASS" "$(db_passwort_variable profile)"
+
+# --- 10b. Rolle und Datenbank anlegen (Audit 2026-09-21, M2/N9) --------------------------------------------
+# Das Rollenpasswort darf weder im argv eines docker-Aufrufs stehen (DOCKER_LOG) noch darf ein
+# PGPASSWORD mitgegeben werden; das CREATE ROLE muss über stdin kommen und die Sitzung das
+# Statement-Logging abschalten.
+
+echo "== Rolle und Datenbank anlegen"
+export FAKE_PSQL_STDIN="$TMP/psql-stdin.sql" FAKE_PG_ROLLE="" FAKE_PG_DB="1"
+: > "$DOCKER_LOG"; : > "$FAKE_PSQL_STDIN"
+AUSGABE="$(db_anlegen doku 'Geheim0815xyz')"
+pruefe_wahr   "CREATE ROLE kommt über stdin"         grep -q "^CREATE ROLE \"doku\" LOGIN PASSWORD 'Geheim0815xyz';\$" "$FAKE_PSQL_STDIN"
+pruefe_wahr   "Fehler-Statements werden nicht geloggt" grep -q "^SET log_min_error_statement = 'panic';\$" "$FAKE_PSQL_STDIN"
+pruefe_wahr   "Statement-Logging aus"                grep -q "^SET log_statement = 'none';\$" "$FAKE_PSQL_STDIN"
+pruefe_wahr   "psql zeigt keine Statement-Zeile an"  grep -q '^\\set VERBOSITY terse$' "$FAKE_PSQL_STDIN"
+pruefe_falsch "Passwort steht in keinem docker-argv" grep -q "Geheim0815xyz" "$DOCKER_LOG"
+pruefe_falsch "kein PGPASSWORD im docker-argv"       grep -q "PGPASSWORD" "$DOCKER_LOG"
+pruefe_wahr   "psql läuft im Container ohne TTY"     grep -q "^compose exec -T postgresql psql -U authentik" "$DOCKER_LOG"
+pruefe_wahr   "Meldung: Rolle angelegt"              grep -q "doku: Rolle angelegt" <<<"$AUSGABE"
+pruefe_wahr   "Meldung: Datenbank vorhanden"         grep -q "doku: Datenbank vorhanden" <<<"$AUSGABE"
+
+export FAKE_PG_ROLLE="1"
+: > "$DOCKER_LOG"; : > "$FAKE_PSQL_STDIN"
+AUSGABE="$(db_anlegen doku 'Geheim0815xyz')"
+pruefe "vorhandene Rolle: kein CREATE ROLE"          "" "$(cat "$FAKE_PSQL_STDIN")"
+pruefe_wahr "Meldung: Rolle vorhanden"               grep -q "doku: Rolle vorhanden" <<<"$AUSGABE"
+
+export FAKE_PG_ROLLE="" FAKE_PG_DB=""
+: > "$DOCKER_LOG"; : > "$FAKE_PSQL_STDIN"
+db_anlegen know "O'Brien" >/dev/null
+pruefe_wahr "Anführungszeichen im Passwort verdoppelt" grep -q "PASSWORD 'O''Brien';\$" "$FAKE_PSQL_STDIN"
+pruefe_wahr "Datenbank wird angelegt"                  grep -q "CREATE DATABASE know OWNER know" "$DOCKER_LOG"
+pruefe_wahr "know bekommt pg_trgm"                     grep -q 'CREATE EXTENSION IF NOT EXISTS "pg_trgm"' "$DOCKER_LOG"
+export FAKE_PSQL_STDIN="" FAKE_PG_ROLLE="" FAKE_PG_DB=""
 
 # --- 11. caddy/extra ------------------------------------------------------------------------------------
 
