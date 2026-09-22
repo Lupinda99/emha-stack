@@ -24,6 +24,7 @@ const agentApi = require("./agent-api");
 const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
 const centralCustomers = require("./central-customers");
+const { runDataMigrations } = require("./data-migrations");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const requestContext = require("./request-context");
 const { idParam } = require("./id-param");
@@ -607,6 +608,11 @@ async function encryptionSelfTest() {
 
 async function initDb() {
   await runMigrations();
+  // Datenschritte zu den Migrationen (Runde 3, §4.2): was eine SQL-Migration nicht kann, weil
+  // Passwort-Chiffrate an ihre Tabelle gebunden sind (AAD) — Begründung im Kopf von
+  // data-migrations.js. Läuft vor dem Selbsttest, damit dessen Stichproben schon die neuen Zeilen
+  // sehen, und vor listen(): eine halb überführte Datenbank soll nie Anfragen beantworten.
+  await runDataMigrations(pool, { encryptField, decryptField, fieldAad, logAudit });
   await encryptionSelfTest();
   migrationsReady = true;
   // Nach den Migrationen (Auftrag Punkt 1): erst ab hier existieren central_id/number/active.

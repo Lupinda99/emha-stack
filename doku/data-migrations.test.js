@@ -1,0 +1,226 @@
+// Tests für den JS-Datenschritt (data-migrations.js) gegen eine Wegwerf-Datenbank.
+//
+// Läuft nur mit TEST_DB=1 und erreichbarem Postgres (siehe test-db.js); sonst übersprungen, damit
+// `node --test` auch im nackten node:20-alpine ohne Datenbank durchläuft.
+//
+// WICHTIG für die CI: scripts/ci.sh mountet für den TEST_DB-Lauf nur einzelne Testdateien. Diese
+// Datei braucht dort eine eigene -v-Zeile UND einen Eintrag in der `node --test …`-Liste.
+//
+// Warum das überhaupt testbar ist: freshDb() wendet alle Migrationen an, 021 also auch — die
+// Legacy-Tabellen (providers_legacy, notes_legacy, note_steps_legacy) existieren danach und sind
+// leer. Der Test füllt sie und lässt erst dann runDataMigrations() laufen. Genau deshalb steht die
+// Notizen-Überführung im JS-Schritt und nicht in der SQL-Datei: in SQL liefe sie beim Anlegen der
+// Testdatenbank über leere Tabellen und wäre nie prüfbar.
+//
+// Passwörter: im Test stehen bewusst nur Wegwerf-Klartexte ("geheim"). Weder Klartext noch
+// Chiffrat wird je ausgegeben — assert vergleicht, es druckt nicht.
+"use strict";
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { enabled, freshDb } = require("./test-db");
+
+if (!enabled) {
+  test("Datenschritt 021 (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
+} else {
+  // Vor dem Laden von crypto-fields: encryptField() liest den Schlüssel bei jedem Aufruf aus der
+  // Umgebung, aber so ist auch ein späteres Modul-Laden gedeckt.
+  process.env.DOKU_ENCRYPTION_KEY = "a".repeat(64);
+
+  const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+  const { runDataMigrations } = require("./data-migrations");
+
+  let db;
+  const audit = [];
+  const fixture = {};
+
+  // Der Ersatz für server.js' logAudit: gleiche Aufrufform (db zuerst), schreibt aber nur mit.
+  async function logAudit(client, entry) {
+    assert.ok(client && typeof client.query === "function", "logAudit bekommt einen Client");
+    audit.push(entry);
+  }
+
+  const deps = () => ({ encryptField, decryptField, fieldAad, logAudit });
+
+  before(async () => {
+    db = await freshDb();
+    const q = (sql, params) => db.pool.query(sql, params);
+
+    const c1 = await q(`INSERT INTO customers (name) VALUES ('Kunde Eins') RETURNING id`);
+    const c2 = await q(`INSERT INTO customers (name) VALUES ('Kunde Zwei') RETURNING id`);
+    fixture.c1 = c1.rows[0].id;
+    fixture.c2 = c2.rows[0].id;
+
+    // (a) ein vollständiger Provider mit ordentlich verschlüsseltem Passwort.
+    const p1 = await q(
+      `INSERT INTO providers_legacy (customer_id, anbieter, benutzername, passwort, kundennummer, sonstiges, link, created_by, created_at)
+       VALUES ($1, 'Telekom', 'kunde@example.test', $2, '4711', 'Anschluss DSL 250', 'https://portal.example.test', 'MOH', '2026-01-02T10:00:00Z')
+       RETURNING id`,
+      [fixture.c1, encryptField("geheim", fieldAad("providers", "passwort", fixture.c1))]
+    );
+    fixture.p1 = p1.rows[0].id;
+
+    // (c) ein Provider, dessen Chiffrat nicht zum Schlüssel passt (hier: schlicht Unsinn mit
+    // gültiger Key-ID). decryptField() gibt dafür den Sentinel zurück, kein Wurf.
+    const p2 = await q(
+      `INSERT INTO providers_legacy (customer_id, anbieter, benutzername, passwort, kundennummer, sonstiges, link, created_by)
+       VALUES ($1, 'Kaputt AG', 'nutzer', $2, '', 'Altbestand', '', 'MOH')
+       RETURNING id`,
+      [fixture.c2, "v1:" + Buffer.from("das ist kein gueltiges chiffrat").toString("base64")]
+    );
+    fixture.p2 = p2.rows[0].id;
+
+    // (d) zwei gleichnamige Notizen desselben Kunden (Slug-Kollision) und eine ohne Titel.
+    const n1 = await q(
+      `INSERT INTO notes_legacy (customer_id, titel, inhalt, created_by, created_at, updated_at)
+       VALUES ($1, 'Serverraum aufräumen', 'Bitte vor dem Umbau erledigen.', 'MOH', '2026-02-03T08:00:00Z', '2026-02-04T09:00:00Z')
+       RETURNING id`,
+      [fixture.c1]
+    );
+    fixture.n1 = n1.rows[0].id;
+    await q(
+      `INSERT INTO note_steps_legacy (note_id, position, text, done, done_by, done_at) VALUES
+         ($1, 0, 'Kabel beschriften', false, '', NULL),
+         ($1, 1, 'Patchfeld prüfen', true, 'MOH', '2026-02-04T09:00:00Z'),
+         ($1, 2, 'Fotos machen', false, '', NULL)`,
+      [fixture.n1]
+    );
+    const n2 = await q(
+      `INSERT INTO notes_legacy (customer_id, titel, inhalt, created_by) VALUES ($1, 'Serverraum aufräumen', 'Zweite Notiz gleichen Namens.', 'MOH') RETURNING id`,
+      [fixture.c1]
+    );
+    fixture.n2 = n2.rows[0].id;
+    const n3 = await q(
+      `INSERT INTO notes_legacy (customer_id, titel, inhalt, created_by, created_at) VALUES ($1, '', 'Notiz ohne Titel.', 'MOH', '2026-03-05T07:00:00Z') RETURNING id`,
+      [fixture.c2]
+    );
+    fixture.n3 = n3.rows[0].id;
+
+    fixture.firstRun = await runDataMigrations(db.pool, deps());
+  });
+
+  after(async () => {
+    await db.drop();
+  });
+
+  // --- (a) Provider → Zugang ---------------------------------------------------------------------
+
+  test("Provider wird zum Zugang mit kategorie='provider' und allen Feldern", async () => {
+    const { rows } = await db.pool.query(`SELECT * FROM access_credentials WHERE provider_legacy_id = $1`, [fixture.p1]);
+    assert.equal(rows.length, 1);
+    const row = rows[0];
+    assert.equal(row.customer_id, fixture.c1);
+    assert.equal(row.kategorie, "provider");
+    assert.equal(row.anwendung, "Telekom");
+    assert.equal(row.benutzer, "kunde@example.test");
+    assert.equal(row.portal, "https://portal.example.test");
+    assert.equal(row.bemerkung, "Anschluss DSL 250");
+    assert.equal(row.kundennummer, "4711");
+    assert.equal(row.created_by, "MOH");
+    assert.equal(row.created_at.toISOString(), "2026-01-02T10:00:00.000Z");
+    // last_rotated_at = created_at: nie rotiert, aber das Ablauf-Dashboard braucht einen Anker.
+    assert.equal(row.last_rotated_at.toISOString(), "2026-01-02T10:00:00.000Z");
+  });
+
+  test("Passwort ist unter der NEUEN AAD (Tabelle access_credentials) entschlüsselbar", async () => {
+    const { rows } = await db.pool.query(`SELECT passwort FROM access_credentials WHERE provider_legacy_id = $1`, [fixture.p1]);
+    const klartext = decryptField(rows[0].passwort, fieldAad("access_credentials", "passwort", fixture.c1));
+    assert.equal(klartext, "geheim");
+  });
+
+  test("Ein Audit-Eintrag je Kunde mit der Anzahl", () => {
+    const provider = audit.filter((e) => e.detail && e.detail.includes("Provider in Zugänge überführt"));
+    assert.equal(provider.length, 2, "je Kunde ein Eintrag");
+    const eins = provider.find((e) => e.customerId === fixture.c1);
+    assert.ok(eins, "Eintrag für Kunde Eins");
+    assert.equal(eins.customerName, "Kunde Eins");
+    assert.match(eins.detail, /\(1 Datensatz/);
+    // Kein Passwort und kein Chiffrat im Verlauf.
+    for (const e of audit) assert.ok(!JSON.stringify(e).includes("geheim"), "kein Klartext im Audit");
+  });
+
+  // --- (c) kaputtes Chiffrat ---------------------------------------------------------------------
+
+  test("Kaputtes Chiffrat: Zeile wird angelegt, Passwort leer, Hinweis in der Bemerkung", async () => {
+    const { rows } = await db.pool.query(`SELECT * FROM access_credentials WHERE provider_legacy_id = $1`, [fixture.p2]);
+    assert.equal(rows.length, 1, "kein Abbruch, kein Datenverlust");
+    assert.equal(rows[0].passwort, "");
+    assert.match(rows[0].bemerkung, /nicht entschlüsselbar/);
+    // Der ursprüngliche Bemerkungstext bleibt erhalten, der Hinweis kommt dazu.
+    assert.match(rows[0].bemerkung, /Altbestand/);
+  });
+
+  test("Die Legacy-Tabelle bleibt unangetastet", async () => {
+    const { rows } = await db.pool.query(`SELECT count(*)::int AS n FROM providers_legacy`);
+    assert.equal(rows[0].n, 2);
+  });
+
+  // --- (d) Notizen → Dokumente -------------------------------------------------------------------
+
+  test("Notiz wird Dokument mit Aufgabenliste, Ordner und Tag", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT * FROM documents WHERE customer_id = $1 AND title = 'Serverraum aufräumen' ORDER BY id`,
+      [fixture.c1]
+    );
+    assert.equal(rows.length, 2);
+    const doc = rows[0];
+    assert.equal(doc.folder, "Notizen");
+    assert.deepEqual(doc.tags_json, ["Notiz"]);
+    assert.equal(doc.version, 1);
+    assert.equal(doc.created_by, "MOH");
+    assert.equal(doc.updated_by, "MOH");
+    assert.equal(doc.created_at.toISOString(), "2026-02-03T08:00:00.000Z");
+    assert.equal(doc.updated_at.toISOString(), "2026-02-04T09:00:00.000Z");
+    assert.match(doc.body_md, /^Bitte vor dem Umbau erledigen\./);
+    assert.match(doc.body_md, /- \[ \] Kabel beschriften/);
+    assert.match(doc.body_md, /- \[x\] Patchfeld prüfen _\(erledigt von MOH am 04\.02\.2026\)_/);
+    assert.match(doc.body_md, /- \[ \] Fotos machen/);
+    // Reihenfolge nach position, nicht nach id-Zufall.
+    assert.ok(doc.body_md.indexOf("Kabel beschriften") < doc.body_md.indexOf("Patchfeld prüfen"));
+    assert.ok(doc.body_md.indexOf("Patchfeld prüfen") < doc.body_md.indexOf("Fotos machen"));
+  });
+
+  test("Gleichnamige Notizen bekommen eindeutige Slugs", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT slug FROM documents WHERE customer_id = $1 AND title = 'Serverraum aufräumen' ORDER BY id`,
+      [fixture.c1]
+    );
+    assert.equal(rows[0].slug, "serverraum-aufraeumen");
+    assert.equal(rows[1].slug, "serverraum-aufraeumen-2");
+  });
+
+  test("Notiz ohne Titel bekommt 'Notiz vom <Datum>'", async () => {
+    const { rows } = await db.pool.query(`SELECT * FROM documents WHERE customer_id = $1`, [fixture.c2]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, "Notiz vom 05.03.2026");
+    assert.equal(rows[0].body_md, "Notiz ohne Titel.");
+    assert.equal(rows[0].slug, "notiz-vom-05-03-2026");
+  });
+
+  // --- (e) Bookkeeping ---------------------------------------------------------------------------
+
+  test("schema_migrations enthält beide JS-Versionen", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT version, checksum FROM schema_migrations WHERE version LIKE '%.js' ORDER BY version`
+    );
+    assert.deepEqual(rows.map((r) => r.version), ["021_notes_data.js", "021_providers_data.js"]);
+    for (const r of rows) assert.match(r.checksum, /^[0-9a-f]{64}$/);
+    assert.deepEqual(fixture.firstRun.applied, ["021_providers_data.js", "021_notes_data.js"]);
+  });
+
+  // --- (b) Zweiter Lauf --------------------------------------------------------------------------
+
+  test("Zweiter Lauf legt nichts doppelt an", async () => {
+    const before = await db.pool.query(
+      `SELECT (SELECT count(*)::int FROM access_credentials) AS zugaenge, (SELECT count(*)::int FROM documents) AS dokumente`
+    );
+    const auditVorher = audit.length;
+    const result = await runDataMigrations(db.pool, deps());
+    assert.deepEqual(result.applied, []);
+    const after = await db.pool.query(
+      `SELECT (SELECT count(*)::int FROM access_credentials) AS zugaenge, (SELECT count(*)::int FROM documents) AS dokumente`
+    );
+    assert.deepEqual(after.rows[0], before.rows[0]);
+    assert.equal(audit.length, auditVorher, "kein zweiter Verlaufseintrag");
+  });
+}

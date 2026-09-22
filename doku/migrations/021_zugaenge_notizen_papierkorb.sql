@@ -1,0 +1,72 @@
+-- 021 (2026-09-22): Provider werden Zugänge, Notizen werden Dokumente, Papierkorb-Ablage.
+-- Begründung: docs/superpowers/specs/2026-09-22-doku-runde3-design.md §4.2.
+--
+-- Diese Datei enthält AUSSCHLIESSLICH Schemaänderungen. Die beiden Zeilen-Überführungen
+-- (Provider → Zugänge, Notizen → Dokumente) macht der JS-Datenschritt data-migrations.js,
+-- der direkt nach runMigrations() läuft:
+--   * Provider-Passwörter sind AAD-gebunden (fieldAad(tabelle, feld, kunde) in crypto-fields.js).
+--     Die Tabelle ist Teil der AAD — ein in SQL kopiertes Chiffrat wäre unter der neuen Tabelle
+--     nicht mehr entschlüsselbar. Der Datenschritt entschlüsselt mit der alten und verschlüsselt
+--     mit der neuen AAD.
+--   * Die Notizen-Überführung steht aus einem anderen Grund dort: nur so ist sie als Funktion
+--     (migrateNotesToDocuments) gegen eine Wegwerf-Datenbank prüfbar, und der Slug entsteht mit
+--     derselben slugify() wie jedes andere Dokument statt mit einer SQL-Nachbildung, die beim
+--     nächsten Umbau auseinanderlaufen würde.
+--
+-- providers/notes/note_steps werden NICHT gelöscht, sondern umbenannt. Es liegen echte Kundendaten
+-- darin; die Löschung gehört in eine spätere Migration, frühestens 30 Tage nach dem Rollout.
+
+-- --- Zugänge: Provider und Zugangsdaten werden ein Datensatztyp -------------------------------
+ALTER TABLE access_credentials ADD COLUMN IF NOT EXISTS kategorie TEXT NOT NULL DEFAULT 'anwendung';
+ALTER TABLE access_credentials DROP CONSTRAINT IF EXISTS access_credentials_kategorie_check;
+ALTER TABLE access_credentials ADD CONSTRAINT access_credentials_kategorie_check
+  CHECK (kategorie IN ('provider','anwendung','portal','sonstiges'));
+ALTER TABLE access_credentials ADD COLUMN IF NOT EXISTS kundennummer TEXT NOT NULL DEFAULT '';
+-- Herkunftsnachweis und zugleich die Idempotenz-Sperre des Datenschritts: eine Zeile, die schon
+-- eine provider_legacy_id trägt, wird nicht ein zweites Mal angelegt. NULL für normale Zugänge,
+-- deshalb ein partieller Unique-Index (NULL wäre sonst beliebig oft erlaubt, was hier stimmt,
+-- aber ein voller Index hielte unnötig jede NULL-Zeile).
+ALTER TABLE access_credentials ADD COLUMN IF NOT EXISTS provider_legacy_id INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_access_credentials_provider_legacy
+  ON access_credentials (provider_legacy_id) WHERE provider_legacy_id IS NOT NULL;
+
+-- Die Zeilen kopiert data-migrations.js (AAD-Rekey), nicht SQL.
+ALTER TABLE IF EXISTS providers RENAME TO providers_legacy;
+
+-- --- Notizen werden Dokumente ------------------------------------------------------------------
+-- Die Zeilen überführt data-migrations.js (migrateNotesToDocuments), siehe Kopf dieser Datei.
+ALTER TABLE IF EXISTS notes RENAME TO notes_legacy;
+ALTER TABLE IF EXISTS note_steps RENAME TO note_steps_legacy;
+
+-- --- Asset-Arten, die in den Geräte-Welten aufgehen ---------------------------------------------
+-- Drucker/MFP, Firewall und Telefonanlage sind Geräte und gehören ins Inventar, nicht in die
+-- flexiblen Assets. Gelöscht wird nur, was wirklich leer ist — eine Art mit Assets daran bleibt
+-- stehen (der Fremdschlüssel assets.type_id ist ohnehin RESTRICT). Die Seed-Liste in 015 wird
+-- nicht angefasst: eine angewendete Migration ist unveränderlich.
+DELETE FROM asset_types t WHERE t.name IN ('Drucker/MFP','Firewall','Telefonanlage')
+  AND NOT EXISTS (SELECT 1 FROM assets a WHERE a.type_id = t.id);
+
+-- --- Papierkorb für die Datensatztypen der IT-Dokumentation ------------------------------------
+-- Bewusst eine Ablage statt deleted_at-Spalten auf fünf Tabellen: ein deleted_at müsste in jeder
+-- der vielen Abfragen in server.js gefiltert werden, und eine vergessene Stelle zeigte gelöschte
+-- Daten wieder an. Hier ist die Zeile aus der Haupttabelle verschwunden — sichtbar nur, wer den
+-- Papierkorb aufmacht.
+--
+-- payload trägt die ganze Zeile inklusive Chiffrat plus tags/relations/attachments, damit das
+-- Wiederherstellen keine zweite Quelle braucht. Das Chiffrat bleibt AAD-gebunden (gleiche
+-- Tabelle, gleicher Kunde) und ist nach dem Zurückschreiben unverändert entschlüsselbar.
+--
+-- UNIQUE (table_name, record_id): zu einer gelöschten Zeile gibt es genau einen Papierkorbeintrag.
+CREATE TABLE IF NOT EXISTS record_trash (
+  id SERIAL PRIMARY KEY,
+  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  table_name TEXT NOT NULL,
+  record_id INTEGER NOT NULL,
+  payload JSONB NOT NULL,
+  deleted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_by TEXT NOT NULL DEFAULT '',
+  UNIQUE (table_name, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_record_trash_customer ON record_trash (customer_id, deleted_at DESC);
+GRANT SELECT, INSERT, UPDATE, DELETE ON record_trash TO doku;
+GRANT USAGE, SELECT ON SEQUENCE record_trash_id_seq TO doku;

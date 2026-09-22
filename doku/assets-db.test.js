@@ -9,7 +9,8 @@
 //
 // Nicht getestet, weil nicht hier zuhause: die globale Schreibsperre für "doku-readonly"
 // (permissions.test.js) und die ID-Prüfung von app.param (id-param.test.js). Getestet wird, was
-// assets-routes.js selbst entscheidet — und die Migration 015, weil sie acht Typen mitliefert.
+// assets-routes.js selbst entscheidet — und die mitgelieferten Typen (015 legt acht an, 021 nimmt
+// die drei Geräte-Arten wieder heraus; es bleiben fünf).
 "use strict";
 
 const { test, before, after } = require("node:test");
@@ -132,14 +133,15 @@ if (!enabled) {
 
   // --- Mitgelieferte Typen aus der Migration ------------------------------------------------------
 
-  test("die Migration liefert acht Asset-Typen, jeder mit Feldern und einem Ablauffeld", async () => {
+  // Acht Arten liefert 015; Drucker/MFP, Firewall und Telefonanlage nimmt 021 wieder heraus —
+  // das sind Geräte und gehören ins Inventar, nicht in die flexiblen Assets (Spec Runde 3 §4.2).
+  test("die Migration liefert fünf Asset-Typen, jeder mit Feldern und einem Ablauffeld", async () => {
     const { status, body } = await json("GET", "/api/asset-types");
     assert.equal(status, 200);
-    assert.equal(body.items.length, 8);
+    assert.equal(body.items.length, 5);
     assert.deepEqual(
       body.items.map((t) => t.name).sort(),
-      ["Backup-Job", "Domain", "Drucker/MFP", "Firewall", "Microsoft-365-Tenant",
-       "SSL-Zertifikat", "Telefonanlage", "Wartungsvertrag"].sort()
+      ["Backup-Job", "Domain", "Microsoft-365-Tenant", "SSL-Zertifikat", "Wartungsvertrag"].sort()
     );
     for (const t of body.items) {
       assert.ok(t.fields_json.length >= 5, `Typ ohne genug Felder: ${t.name}`);
@@ -199,20 +201,20 @@ if (!enabled) {
   });
 
   test("ein Verweis auf ein Gerät eines ANDEREN Kunden wird abgelehnt", async () => {
-    const typ = await typeByName("Firewall");
+    const typ = await typeByName("Backup-Job");
     const fremd = await json("POST", `/api/customers/${fixture.kundeA}/assets`, {
-      type_id: typ.id, name: "FW-A", values: { hersteller: "Sophos", geraet: `general_device:${fixture.geraetB}` },
+      type_id: typ.id, name: "BKP-A", values: { quelle: "Veeam", geraet: `general_device:${fixture.geraetB}` },
     });
     assert.equal(fremd.status, 400);
     assert.match(fremd.body.error, /anderen Kunden/);
 
     const eigen = await json("POST", `/api/customers/${fixture.kundeA}/assets`, {
       type_id: typ.id,
-      name: "FW-A",
-      values: { hersteller: "Sophos", modell: "XGS 2100", geraet: `general_device:${fixture.geraetA}`, support_bis: inTagen(200) },
+      name: "BKP-A",
+      values: { quelle: "Veeam", ziel: "NAS-A01", geraet: `general_device:${fixture.geraetA}`, naechster_rueckspieltest: inTagen(200) },
     });
     assert.equal(eigen.status, 201);
-    fixture.firewallA = eigen.body.asset.id;
+    fixture.backupA = eigen.body.asset.id;
   });
 
   test("ein Verweis auf ein Ziel, das es nicht gibt, wird abgelehnt", async () => {
@@ -225,14 +227,14 @@ if (!enabled) {
   });
 
   test("GET /api/assets/:id löst Verweise mit Namen und Sprungziel auf", async () => {
-    const { status, body } = await json("GET", `/api/assets/${fixture.firewallA}`);
+    const { status, body } = await json("GET", `/api/assets/${fixture.backupA}`);
     assert.equal(status, 200);
-    assert.equal(body.asset.name, "FW-A");
-    assert.equal(body.type.name, "Firewall");
+    assert.equal(body.asset.name, "BKP-A");
+    assert.equal(body.type.name, "Backup-Job");
     assert.equal(body.refs.geraet.name, "SRV-A01");
     assert.equal(body.refs.geraet.href, `#/kunden/${fixture.kundeA}/geraete/${fixture.geraetA}`);
     assert.equal(body.expiries.length, 1);
-    assert.equal(body.expiries[0].label, "Support / Lizenz bis");
+    assert.equal(body.expiries[0].label, "Nächster Rückspieltest");
   });
 
   test("die Kundenliste filtert nach Art, Schlagwort und Volltext über die Feldwerte", async () => {
@@ -251,10 +253,10 @@ if (!enabled) {
     const nachTag = await json("GET", `/api/customers/${fixture.kundeA}/assets?tag=${encodeURIComponent("Ablauf prüfen")}`);
     assert.equal(nachTag.body.items.length, 1);
 
-    // Volltext über values_json: "Sophos" steht in keinem Namen, nur in einem Feldwert.
-    const volltext = await json("GET", `/api/customers/${fixture.kundeA}/assets?q=Sophos`);
+    // Volltext über values_json: "Veeam" steht in keinem Namen, nur in einem Feldwert.
+    const volltext = await json("GET", `/api/customers/${fixture.kundeA}/assets?q=Veeam`);
     assert.equal(volltext.body.items.length, 1);
-    assert.equal(volltext.body.items[0].name, "FW-A");
+    assert.equal(volltext.body.items[0].name, "BKP-A");
 
     // Fremde Kunden bleiben außen vor.
     const kundeB = await json("GET", `/api/customers/${fixture.kundeB}/assets`);
@@ -262,18 +264,18 @@ if (!enabled) {
   });
 
   test("die globale Suche findet ein Asset über einen Feldwert", async () => {
-    const treffer = await assetsRoutes.searchAssets(db.pool, "Sophos", 10);
+    const treffer = await assetsRoutes.searchAssets(db.pool, "Veeam", 10);
     assert.equal(treffer.length, 1);
     assert.equal(treffer[0].type, "Asset");
     assert.equal(treffer[0].customerId, fixture.kundeA);
-    assert.equal(treffer[0].link, `/kunden/${fixture.kundeA}/assets/${fixture.firewallA}`);
+    assert.equal(treffer[0].link, `/kunden/${fixture.kundeA}/assets/${fixture.backupA}`);
   });
 
   test("PATCH ändert einzelne Werte, ohne die übrigen zu verlieren", async () => {
-    const res = await json("PATCH", `/api/assets/${fixture.firewallA}`, { values: { firmware: "20.0 MR1" } });
+    const res = await json("PATCH", `/api/assets/${fixture.backupA}`, { values: { zeitplan: "täglich 22:00" } });
     assert.equal(res.status, 200);
-    assert.equal(res.body.asset.values_json.firmware, "20.0 MR1");
-    assert.equal(res.body.asset.values_json.hersteller, "Sophos", "der nicht mitgeschickte Wert ist verloren gegangen");
+    assert.equal(res.body.asset.values_json.zeitplan, "täglich 22:00");
+    assert.equal(res.body.asset.values_json.quelle, "Veeam", "der nicht mitgeschickte Wert ist verloren gegangen");
     assert.equal(res.body.asset.values_json.geraet, `general_device:${fixture.geraetA}`);
   });
 
@@ -385,14 +387,14 @@ if (!enabled) {
 
   test("eine Verknüpfung ist ungerichtet: sie erscheint an beiden Enden gleich", async () => {
     const angelegt = await json("POST", "/api/relations", {
-      a_type: "asset", a_id: fixture.firewallA,
+      a_type: "asset", a_id: fixture.backupA,
       b_type: "general_device", b_id: fixture.geraetA,
       label: "läuft auf",
     });
     assert.equal(angelegt.status, 201);
     fixture.relation = angelegt.body.relation.id;
 
-    const vomAsset = await json("GET", `/api/related?type=asset&id=${fixture.firewallA}`);
+    const vomAsset = await json("GET", `/api/related?type=asset&id=${fixture.backupA}`);
     assert.equal(vomAsset.status, 200);
     const zumGeraet = vomAsset.body.items.find((i) => i.type === "general_device");
     assert.equal(zumGeraet.name, "SRV-A01");
@@ -402,34 +404,34 @@ if (!enabled) {
 
     const vomGeraet = await json("GET", `/api/related?type=general_device&id=${fixture.geraetA}`);
     const zumAsset = vomGeraet.body.items.find((i) => i.type === "asset");
-    assert.equal(zumAsset.name, "FW-A");
-    assert.equal(zumAsset.href, `#/kunden/${fixture.kundeA}/assets/${fixture.firewallA}`);
+    assert.equal(zumAsset.name, "BKP-A");
+    assert.equal(zumAsset.href, `#/kunden/${fixture.kundeA}/assets/${fixture.backupA}`);
   });
 
   test("dieselbe Verknüpfung ein zweites Mal — auch andersherum — wird abgelehnt", async () => {
     const nochmal = await json("POST", "/api/relations", {
-      a_type: "general_device", a_id: fixture.geraetA, b_type: "asset", b_id: fixture.firewallA,
+      a_type: "general_device", a_id: fixture.geraetA, b_type: "asset", b_id: fixture.backupA,
     });
     assert.equal(nochmal.status, 409);
-    const items = (await json("GET", `/api/related?type=asset&id=${fixture.firewallA}`)).body.items;
+    const items = (await json("GET", `/api/related?type=asset&id=${fixture.backupA}`)).body.items;
     assert.equal(items.filter((i) => i.type === "general_device").length, 1);
   });
 
   test("eine Verknüpfung über Kundengrenzen oder auf sich selbst wird abgelehnt", async () => {
     const fremd = await json("POST", "/api/relations", {
-      a_type: "asset", a_id: fixture.firewallA, b_type: "general_device", b_id: fixture.geraetB,
+      a_type: "asset", a_id: fixture.backupA, b_type: "general_device", b_id: fixture.geraetB,
     });
     assert.equal(fremd.status, 400);
     assert.match(fremd.body.error, /verschiedenen Kunden/);
 
     const selbst = await json("POST", "/api/relations", {
-      a_type: "asset", a_id: fixture.firewallA, b_type: "asset", b_id: fixture.firewallA,
+      a_type: "asset", a_id: fixture.backupA, b_type: "asset", b_id: fixture.backupA,
     });
     assert.equal(selbst.status, 400);
     assert.match(selbst.body.error, /sich selbst/);
 
     const unbekannt = await json("POST", "/api/relations", {
-      a_type: "zauberei", a_id: 1, b_type: "asset", b_id: fixture.firewallA,
+      a_type: "zauberei", a_id: 1, b_type: "asset", b_id: fixture.backupA,
     });
     assert.equal(unbekannt.status, 400);
   });
@@ -476,7 +478,7 @@ if (!enabled) {
     const weg = await json("DELETE", `/api/relations/${fixture.relation}`);
     assert.equal(weg.status, 204);
     assert.ok(audit.some((a) => a.entityType === "relation" && a.action === "deleted"));
-    const items = (await json("GET", `/api/related?type=asset&id=${fixture.firewallA}`)).body.items;
+    const items = (await json("GET", `/api/related?type=asset&id=${fixture.backupA}`)).body.items;
     assert.ok(!items.some((i) => i.type === "general_device" && i.name === "SRV-A01"));
     // Zweimal löschen ist kein Fehler (der Knopf kann doppelt geklickt werden).
     assert.equal((await json("DELETE", `/api/relations/${fixture.relation}`)).status, 204);
@@ -491,20 +493,20 @@ if (!enabled) {
   // --- CSV ------------------------------------------------------------------------------------------
 
   test("der CSV-Export je Typ und Kunde liefert eine Datei mit aufgelösten Verweisen", async () => {
-    const typ = await typeByName("Firewall");
+    const typ = await typeByName("Backup-Job");
     const res = await req("GET", `/api/customers/${fixture.kundeA}/assets/export.csv?type=${typ.id}`);
     assert.equal(res.status, 200);
     assert.match(res.headers.get("content-type"), /text\/csv/);
-    assert.match(res.headers.get("content-disposition"), /filename="Kunde A - Firewall\.csv"/);
+    assert.match(res.headers.get("content-disposition"), /filename="Kunde A - Backup-Job\.csv"/);
     // Die Byte-Reihenfolge-Marke muss über die rohen Bytes geprüft werden: res.text() dekodiert
     // nach UTF-8 und entfernt dabei laut Fetch-Norm eine führende BOM — sie fehlt dort also
     // immer, auch wenn der Server sie mitschickt (Excel braucht sie für die Umlaute).
     const bytes = new Uint8Array(await res.arrayBuffer());
     assert.deepEqual([bytes[0], bytes[1], bytes[2]], [0xef, 0xbb, 0xbf], "der CSV-Datei fehlt die BOM für Excel");
     const text = new TextDecoder("utf-8").decode(bytes);
-    assert.match(text, /"FW-A"/);
+    assert.match(text, /"BKP-A"/);
     assert.match(text, /"SRV-A01"/, "der Geräteverweis steht als Kennung statt als Name in der Datei");
-    assert.ok(audit.some((a) => a.action === "exported" && a.entityName === "Firewall"));
+    assert.ok(audit.some((a) => a.action === "exported" && a.entityName === "Backup-Job"));
 
     const ohneTyp = await json("GET", `/api/customers/${fixture.kundeA}/assets/export.csv`);
     assert.equal(ohneTyp.status, 400);
