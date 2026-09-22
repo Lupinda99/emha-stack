@@ -13,7 +13,10 @@ const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WEEKDAY_LABELS = { mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag", fri: "Freitag", sat: "Samstag", sun: "Sonntag" };
 
 const MAX_ATTACHMENT_TOTAL = 10 * 1024 * 1024;
-const MAX_RECIPIENTS = 50;
+// Empfänger je Versand (to + cc zusammen). Kein Dienst des Stacks schreibt an mehr als eine
+// Handvoll Adressen (Ticketantwort an Melder + CC, Einladung, Testmail); Rundschreiben gehen über
+// notify an einzelne Nutzer. 20 bremst einen Missbrauch als Massenversender (Sicherheitsreview).
+const MAX_RECIPIENTS = 20;
 const MAX_SUBJECT = 300;
 const MAX_TEXT = 200000;
 
@@ -100,6 +103,55 @@ function port(v, fallback) {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : NaN;
 }
 
+// Mailserver dürfen im LAN liegen (interne Relays sind legitim), aber nie auf einen Dienst dieses
+// Stacks, Loopback oder Link-Local zeigen: sonst ließe sich das gespeicherte Passwort per
+// „Verbindung testen" an einen Nachbarcontainer schicken bzw. dieser vom Konnektor ansprechen.
+const STACK_SERVICES = new Set([
+  "caddy", "postgresql", "authentik-server", "authentik-worker", "dashboard", "pass", "authbrand", "shared",
+  "know", "doku", "convert", "lookup", "speak", "share", "go", "profile", "status", "labels", "sites-gateway",
+  "sites-admin", "customers", "tickets", "runbooks", "emergency", "settings",
+]);
+function forbiddenHost(host) {
+  const h = String(host || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!h) return false;
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  const bare = h.replace(/^(stack|staging)[-_]/, "").replace(/[-_]\d+$/, "");
+  if (STACK_SERVICES.has(h) || STACK_SERVICES.has(bare)) return true;
+  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 127 || a === 0 || (a === 169 && b === 254)) return true;
+  }
+  if (h === "::1" || h === "::" || /^fe[89ab][0-9a-f]:/.test(h) || /^::ffff:(127\.|169\.254\.)/.test(h)) return true;
+  return false;
+}
+function hostError(host) {
+  if (!host || !HOST_RE.test(host)) return "Bitte einen gültigen Servernamen angeben.";
+  if (forbiddenHost(host)) return "Dieser Server ist nicht erlaubt (Dienst dieses Stacks, localhost oder Link-Local).";
+  return null;
+}
+
+// Geheimnis eines Abschnitts übernehmen. Ändert sich eines der „bindenden" Felder (Server, Port,
+// Benutzer, Sicherheit bzw. Tenant/Client-ID) gegenüber dem gespeicherten Stand, wird das
+// gespeicherte Geheimnis verworfen und muss neu eingegeben werden — sonst könnte ein Admin es per
+// Serverwechsel und „Verbindung testen" an einen eigenen Server schicken (Sicherheitsreview).
+function takeSecret({ input, clear, prevEnc, prevSection, next, bound, field, max, value, errors }) {
+  const changed = !!prevEnc && !!prevSection && bound.some((k) => String(prevSection[k] ?? "") !== String(next[k] ?? ""));
+  let set = !!prevEnc;
+  if (clear === true || (changed && !(typeof input === "string" && input !== ""))) {
+    if (prevEnc) value.secrets[field] = null;
+    set = false;
+  }
+  if (typeof input === "string" && input !== "") {
+    if (input.length > max) errors[field] = "Zu lang.";
+    else {
+      value.secrets[field] = input;
+      set = true;
+    }
+  }
+  return { set, invalidated: changed && !(typeof input === "string" && input !== "") };
+}
+
 function validateMailConfig(input, existing = {}) {
   const src = input && typeof input === "object" ? input : {};
   const prev = existing && typeof existing === "object" ? existing : {};
@@ -124,23 +176,20 @@ function validateMailConfig(input, existing = {}) {
     };
     if (!s.security) errors["smtp.security"] = "Bitte die Verschlüsselung wählen.";
     else if (!security) errors["smtp.security"] = "Unbekannte Verschlüsselung.";
-    if (!smtp.host || !HOST_RE.test(smtp.host)) errors["smtp.host"] = "Bitte einen gültigen Servernamen angeben.";
+    const smtpHostErr = hostError(smtp.host);
+    if (smtpHostErr) errors["smtp.host"] = smtpHostErr;
     if (Number.isNaN(smtp.port)) errors["smtp.port"] = "Port zwischen 1 und 65535.";
     if (smtp.security === "none" && !smtp.allowPlain) {
       errors["smtp.allowPlain"] = "Ohne Verschlüsselung nur mit dem Häkchen „internes Relay ohne Verschlüsselung“.";
     }
     if (!isEmail(smtp.from)) errors["smtp.from"] = "Bitte die Absenderadresse angeben.";
-    if (s.clearPassword === true) {
-      value.secrets["smtp.password"] = null;
-      smtp.passwordSet = false;
-    } else if (typeof s.password === "string" && s.password !== "") {
-      if (s.password.length > 1000) errors["smtp.password"] = "Passwort ist zu lang.";
-      else {
-        value.secrets["smtp.password"] = s.password;
-        smtp.passwordSet = true;
-      }
+    const sp = takeSecret({ input: s.password, clear: s.clearPassword, prevEnc: p.passwordEnc, prevSection: prev.smtp, next: smtp, bound: ["host", "port", "user", "security"], field: "smtp.password", max: 1000, value, errors });
+    smtp.passwordSet = sp.set;
+    if (smtp.user && !smtp.passwordSet) {
+      errors["smtp.password"] = sp.invalidated
+        ? "Server, Port, Benutzer oder Verschlüsselung geändert — bitte das Passwort neu eingeben."
+        : "Mit Benutzername wird auch ein Passwort gebraucht.";
     }
-    if (smtp.user && !smtp.passwordSet) errors["smtp.password"] = "Mit Benutzername wird auch ein Passwort gebraucht.";
     value.smtp = smtp;
 
     const i = src.imap || {};
@@ -150,25 +199,24 @@ function validateMailConfig(input, existing = {}) {
       host: line(i.host, 253),
       port: port(i.port, i.tls === false ? 143 : 993),
       tls: i.tls !== false,
+      allowPlain: i.allowPlain === true,
       user: line(i.user, 254),
       folder: line(i.folder, 200) || "INBOX",
       passwordSet: !!pi.passwordEnc,
     };
-    if (i.clearPassword === true) {
-      value.secrets["imap.password"] = null;
-      imap.passwordSet = false;
-    } else if (typeof i.password === "string" && i.password !== "") {
-      if (i.password.length > 1000) errors["imap.password"] = "Passwort ist zu lang.";
-      else {
-        value.secrets["imap.password"] = i.password;
-        imap.passwordSet = true;
-      }
-    }
+    const ip = takeSecret({ input: i.password, clear: i.clearPassword, prevEnc: pi.passwordEnc, prevSection: prev.imap, next: imap, bound: ["host", "port", "user", "tls"], field: "imap.password", max: 1000, value, errors });
+    imap.passwordSet = ip.set;
     if (imap.enabled) {
-      if (!imap.host || !HOST_RE.test(imap.host)) errors["imap.host"] = "Bitte einen gültigen Servernamen angeben.";
+      const imapHostErr = hostError(imap.host);
+      if (imapHostErr) errors["imap.host"] = imapHostErr;
       if (Number.isNaN(imap.port)) errors["imap.port"] = "Port zwischen 1 und 65535.";
       if (!imap.user) errors["imap.user"] = "Bitte den Benutzernamen angeben.";
-      if (!imap.passwordSet) errors["imap.password"] = "Bitte das Passwort angeben.";
+      if (!imap.tls && !imap.allowPlain) errors["imap.allowPlain"] = "Ohne TLS nur mit dem Häkchen „internes Postfach ohne Verschlüsselung“.";
+      if (!imap.passwordSet) {
+        errors["imap.password"] = ip.invalidated
+          ? "Server, Port, Benutzer oder TLS geändert — bitte das Passwort neu eingeben."
+          : "Bitte das Passwort angeben.";
+      }
     }
     value.imap = imap;
   }
@@ -188,17 +236,13 @@ function validateMailConfig(input, existing = {}) {
     }
     if (!GUID_RE.test(m365.clientId)) errors["m365.clientId"] = "Anwendungs-ID als GUID (aus der App-Registrierung).";
     if (!isEmail(m365.mailbox)) errors["m365.mailbox"] = "Postfach als E-Mail-Adresse (UPN oder freigegebenes Postfach).";
-    if (m.clearSecret === true) {
-      value.secrets["m365.clientSecret"] = null;
-      m365.secretSet = false;
-    } else if (typeof m.clientSecret === "string" && m.clientSecret !== "") {
-      if (m.clientSecret.length > 500) errors["m365.clientSecret"] = "Geheimer Clientschlüssel ist zu lang.";
-      else {
-        value.secrets["m365.clientSecret"] = m.clientSecret;
-        m365.secretSet = true;
-      }
+    const ms = takeSecret({ input: m.clientSecret, clear: m.clearSecret, prevEnc: pm.clientSecretEnc, prevSection: prev.m365, next: m365, bound: ["tenantId", "clientId"], field: "m365.clientSecret", max: 500, value, errors });
+    m365.secretSet = ms.set;
+    if (!m365.secretSet) {
+      errors["m365.clientSecret"] = ms.invalidated
+        ? "Verzeichnis- oder Anwendungs-ID geändert — bitte den geheimen Clientschlüssel neu eingeben."
+        : "Bitte den geheimen Clientschlüssel angeben.";
     }
-    if (!m365.secretSet) errors["m365.clientSecret"] = "Bitte den geheimen Clientschlüssel angeben.";
     value.m365 = m365;
   }
 
@@ -250,6 +294,7 @@ function validateSend(input) {
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(value.app)) errors.app = "app fehlt.";
   if (!value.subject) errors.subject = "Betreff fehlt.";
   if (!value.text && !value.html) errors.text = "Text fehlt.";
+  if (value.to.length + value.cc.length > MAX_RECIPIENTS) errors.to = `Höchstens ${MAX_RECIPIENTS} Empfänger (An und Cc zusammen).`;
   if (src.replyTo) {
     const r = line(src.replyTo, 254).toLowerCase();
     if (isEmail(r)) value.replyTo = r;
@@ -320,5 +365,5 @@ function validateNotify(input, getEvent) {
 
 module.exports = {
   WEEKDAYS, WEEKDAY_LABELS, MAX_ATTACHMENT_TOTAL,
-  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify,
+  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify, forbiddenHost,
 };

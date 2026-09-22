@@ -190,7 +190,9 @@ function createApp() {
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist
-  // sich mit SETTINGS_INTERNAL_SECRET aus. Die Antwort steuert, was settings mit der Nachricht tut:
+  // sich mit TICKETS_INBOUND_SECRET aus — einem eigenen Geheimnis, das NUR settings und tickets
+  // kennen (SETTINGS_INTERNAL_SECRET kennen auch status/share/doku; damit ließen sich sonst
+  // Tickets im Namen beliebiger Absender anlegen). Die Antwort steuert, was settings tut:
   //   2xx  verarbeitet (auch „verworfen" — Dublette, Auto-Antwort, Schleife …) → als gelesen markieren
   //   4xx  dauerhaft kaputt (Format) → als gelesen markieren, im Protokoll vermerken
   //   5xx  später erneut (Datenbank klemmt; oder Eingang „durch Umgebung belegt", s. u.)
@@ -198,14 +200,14 @@ function createApp() {
   // der zentrale Eingang wird NICHT angenommen. Bewusst 503 statt 4xx: settings lässt die Nachricht
   // dann ungelesen liegen — zeigen beide auf dasselbe Postfach, holt der eigene Abruf sie ab, statt
   // dass settings sie als gelesen markiert und sie so dem eigenen Abruf entzieht.
-  const SETTINGS_INTERNAL_SECRET = process.env.SETTINGS_INTERNAL_SECRET || "";
+  const TICKETS_INBOUND_SECRET = process.env.TICKETS_INBOUND_SECRET || "";
   function settingsAuth(req, res) {
-    if (!SETTINGS_INTERNAL_SECRET) {
+    if (!TICKETS_INBOUND_SECRET) {
       res.status(503).json({ error: "nicht-eingerichtet" });
       return false;
     }
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(SETTINGS_INTERNAL_SECRET);
+    const want = Buffer.from(TICKETS_INBOUND_SECRET);
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
       res.status(404).end();
       return false;
@@ -1383,7 +1385,7 @@ function createApp() {
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
         // Zentraler Eingang (settings → POST /api/internal/mail/inbound) nur, wenn KEIN eigener
         // IMAP-Abruf läuft — sonst ist er „durch Umgebung belegt".
-        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.SETTINGS_INTERNAL_SECRET, blockedByEnv: inbound.imapConfigured() },
+        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.TICKETS_INBOUND_SECRET, blockedByEnv: inbound.imapConfigured() },
         inbound: imap.configured
           ? { configured: true, host: imap.host, port: imap.port, secure: imap.secure, user: imap.user, folder: imap.folder }
           : { configured: false, host: imap.host || null, folder: imap.folder || null },

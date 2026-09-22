@@ -147,6 +147,44 @@ test("Gesperrt durch TICKETS_IMAP_HOST: kein Abruf", async () => {
   assert.equal(connector.status(getDb()).inbound, true);
 });
 
+test("Sicherheitsreview 5: giftige Mail nach 3 Fehlversuchen überspringen, ungelesen lassen, weiter mit der nächsten", async () => {
+  getDb().prepare("DELETE FROM inbound_failures").run();
+  const box = { 21: RAW("gift"), 22: RAW("normal") };
+  const imap = fakeImapflow(box);
+  const t = ticketsFake((b) => (b.subject === "gift" ? 500 : 200));
+  const logged = [];
+  const run = () => inbound.pollOnce(getDb(), { deps: imap, fetch: t.fetch, secret: "s3", audit: (e) => logged.push(e) });
+
+  const r1 = await run();
+  assert.match(r1.error, /tickets antwortet 500/);
+  assert.deepEqual(imap.flagged, [], "Versuch 1: Durchlauf endet, nichts gelesen");
+  await run();
+  assert.deepEqual(imap.flagged, [], "Versuch 2");
+  const r3 = await run();
+  assert.equal(r3.poisoned, 1);
+  assert.equal(r3.error, undefined);
+  assert.deepEqual(imap.flagged, ["22"], "Versuch 3: giftige übersprungen (ungelesen), nächste verarbeitet");
+  assert.ok(logged.some((e) => e.action === "mail.inbound.poison" && e.after.versuche === 3));
+  const row = getDb().prepare("SELECT attempts, skipped FROM inbound_failures WHERE key = 'imap:INBOX:21'").get();
+  assert.deepEqual(row, { attempts: 3, skipped: 1 });
+
+  // Weitere Durchläufe fassen sie nicht mehr an.
+  const postsBefore = t.posts.length;
+  box[23] = RAW("neu");
+  await run();
+  assert.ok(!t.posts.slice(postsBefore).some((p) => p.body.subject === "gift"));
+  assert.ok(imap.flagged.includes("23"));
+});
+
+test("503 zählt nicht als Fehlversuch der Nachricht", async () => {
+  getDb().prepare("DELETE FROM inbound_failures").run();
+  const imap = fakeImapflow({ 31: RAW("x") });
+  const t = ticketsFake(() => 503);
+  for (let i = 0; i < 4; i++) await inbound.pollOnce(getDb(), { deps: imap, fetch: t.fetch, secret: "s3" });
+  assert.equal(getDb().prepare("SELECT COUNT(*) AS n FROM inbound_failures").get().n, 0);
+  assert.deepEqual(imap.flagged, []);
+});
+
 test("IMAP-Adapter übergibt TLS, Benutzer und Passwort an imapflow", async () => {
   let opts = null;
   class ImapFlow {

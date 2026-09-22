@@ -12,6 +12,7 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-central-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.SETTINGS_INTERNAL_SECRET = "settings-geheim";
+process.env.TICKETS_INBOUND_SECRET = "inbound-geheim";
 process.env.SETTINGS_URL = "http://127.0.0.1:3530";
 process.env.PUBLIC_BASE_URL = "https://tickets.example";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_SMTP_PORT", "TICKETS_SMTP_FROM", "TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET"]) delete process.env[k];
@@ -51,7 +52,7 @@ let app;
 let base;
 const ANNA = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "anna@example", "X-Authentik-Groups": "admins|tool-tickets" };
 const BEN = { ...ANNA, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "ben@example", "X-Authentik-Groups": "tool-tickets" };
-const SETTINGS = { "X-Internal-Auth": "settings-geheim" };
+const SETTINGS = { "X-Internal-Auth": "inbound-geheim" };
 
 async function call(method, url, { body, headers = ANNA } = {}) {
   const res = await fetch(base + url, {
@@ -322,6 +323,12 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   // INTERNAL_SECRET (Caddy) reicht NICHT — der Eingang gehört settings.
   const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "test" } });
   assert.equal(r3.status, 404);
+  // Auch SETTINGS_INTERNAL_SECRET reicht NICHT: das kennen status/share/doku ebenfalls. Der Eingang
+  // hat sein eigenes TICKETS_INBOUND_SECRET, das nur settings und tickets kennen.
+  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "settings-geheim" } });
+  assert.equal(r4.status, 404);
+  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { "X-Internal-Auth": "settings-geheim" } });
+  assert.equal(r5.status, 404);
 });
 
 test("Eingang: neue Nachricht → 200 + Ticket, Eingangsbestätigung über den Konnektor, gleiche Nachricht erneut → 200 Dublette", async () => {

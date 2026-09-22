@@ -44,7 +44,7 @@ function ticketsInboundState() {
 async function refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret } = {}) {
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   const url = `${ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000"}/api/internal/mail/inbound`;
-  const key = secret !== undefined ? secret : process.env.SETTINGS_INTERNAL_SECRET || "";
+  const key = secret !== undefined ? secret : process.env.TICKETS_INBOUND_SECRET || "";
   try {
     const res = await f(url, { headers: { "x-internal-auth": key, accept: "application/json" }, signal: AbortSignal.timeout(5000) });
     const data = await res.json().catch(() => ({}));

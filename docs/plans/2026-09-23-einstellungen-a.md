@@ -45,6 +45,29 @@ sind eingemergt und verdrahtet.
 - Dashboard-Kachel für Einstellungen bewusst nicht angelegt (nicht in der Dateihoheit; erreichbar
   über Kontomenü und Werkzeugmenü).
 
+## Nachträge aus dem Sicherheitsreview (2026-09-23)
+
+1. **Geheimnis an den Server gebunden:** Ändern sich Host, Port, Benutzer oder Sicherheit (SMTP,
+   IMAP) bzw. Tenant-/Client-ID (M365), wird das gespeicherte Passwort/Secret verworfen und muss
+   neu eingegeben werden (`takeSecret()` in `lib/validate.js`). Server, die auf einen Dienst dieses
+   Stacks, localhost, 127/8, 0.0.0.0, ::1 oder Link-Local (169.254/16, fe80::/10) zeigen, lehnt die
+   Validierung ab; LAN-Adressen und einteilige Namen außerhalb der Dienstliste bleiben erlaubt.
+2. **`TICKETS_INBOUND_SECRET`** (nur settings + tickets) für den Mail-Eingang statt
+   `SETTINGS_INTERNAL_SECRET` (tickets/server.js und Test angepasst). **Mengenbremse**
+   `lib/ratelimit.js`: je App 60/min und gesamt 300/min auf `/api/internal/mail/send` und
+   `/api/internal/notify`, sonst 429 mit Klartext und `Retry-After`. Höchstens 20 Empfänger je
+   Versand (An + Cc).
+3. **CSRF:** Ändernde Anfragen auf die Oberfläche (inkl. `/api/users`) nur mit
+   `Sec-Fetch-Site: same-origin`, ersatzweise `Origin` = eigener Host; sonst 403.
+4. **Admin nur über die frische Authentik-Auskunft** `isSuperuser` (Cache 60 s in lib/authentik),
+   nicht mehr über `X-Authentik-Groups`.
+5. **„Giftige" Mail:** Fehlversuche (5xx außer 503) je Nachricht in `inbound_failures`; nach 3
+   Versuchen bleibt sie ungelesen im Postfach, wird protokolliert (`mail.inbound.poison`) und
+   künftig übersprungen, ohne neuen Mails das Abrufkontingent wegzunehmen.
+- P3: Dedupe wird vor dem Versand reserviert (bei Fehlschlag freigegeben); IMAP ohne TLS nur mit
+  Pflicht-Häkchen; GCM mit `authTagLength: 16`; Graph liest die Größe über PR_MESSAGE_SIZE
+  (`Integer 0x0E08`, message v1.0 hat kein `size`) und lädt Riesenmails nicht.
+
 ## Infrastruktur (Dateihoheit A)
 
 - `docker-compose.yml`: Dienst `settings` (Netz `web`, erreicht `authentik-server:9000` und
@@ -78,7 +101,7 @@ sind eingemergt und verdrahtet.
 
 1. `.env` Staging **und** Produktion (nie lesen, nur anhängen), je eigene Werte:
    `grep -q '^SETTINGS_INTERNAL_SECRET=' .env || echo "SETTINGS_INTERNAL_SECRET=$(openssl rand -hex 32)" >> .env`,
-   ebenso `SETTINGS_PROXY_SECRET`, `SETTINGS_ENCRYPTION_KEY` und `AUTHENTIK_SETTINGS_TOKEN`.
+   ebenso `SETTINGS_PROXY_SECRET`, `TICKETS_INBOUND_SECRET`, `SETTINGS_ENCRYPTION_KEY` und `AUTHENTIK_SETTINGS_TOKEN`.
    Lokal (dev-proxy): settings mit `SETTINGS_PROXY_SECRET=dev-secret` starten, der Proxy schickt
    `INTERNAL_SECRET` (Vorgabe `dev-secret`).
 2. Deploy (baut `settings`, startet tickets/status/share/doku/caddy/authentik-server+worker mit neuer

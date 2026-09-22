@@ -36,7 +36,7 @@ test("Konnektor SMTP: ohne Verschlüsselung nur mit ausdrücklichem Häkchen", (
 });
 
 test("Konnektor SMTP: leeres Passwort = unverändert, clearPassword löscht", () => {
-  const existing = { smtp: { passwordEnc: "v1:x" } };
+  const existing = { smtp: { host: "smtp.firma.de", port: 587, security: "starttls", user: "it", passwordEnc: "v1:x" } };
   const input = { kind: "smtp", smtp: { host: "smtp.firma.de", security: "starttls", user: "it", password: "", from: "it@firma.de" } };
   const keep = V.validateMailConfig(input, existing);
   assert.equal(keep.errors, undefined);
@@ -59,8 +59,62 @@ test("Konnektor M365: GUIDs, Postfach, Secret Pflicht beim ersten Mal", () => {
   const ok = V.validateMailConfig({ kind: "m365", m365: { tenantId: "firma.onmicrosoft.com", clientId: GUID, mailbox: "Service@Firma.de", clientSecret: "s3cr3t" } });
   assert.equal(ok.value.m365.mailbox, "service@firma.de");
   assert.equal(ok.value.secrets["m365.clientSecret"], "s3cr3t");
-  const again = V.validateMailConfig({ kind: "m365", m365: { tenantId: GUID, clientId: GUID, mailbox: "a@b.de" } }, { m365: { clientSecretEnc: "v1:x" } });
+  const again = V.validateMailConfig({ kind: "m365", m365: { tenantId: GUID, clientId: GUID, mailbox: "a@b.de" } }, { m365: { tenantId: GUID, clientId: GUID, clientSecretEnc: "v1:x" } });
   assert.equal(again.errors, undefined);
+  // Postfach wechseln bindet das Secret nicht (Token geht immer an Microsoft).
+  const mb = V.validateMailConfig({ kind: "m365", m365: { tenantId: GUID, clientId: GUID, mailbox: "neu@b.de" } }, { m365: { tenantId: GUID, clientId: GUID, mailbox: "a@b.de", clientSecretEnc: "v1:x" } });
+  assert.equal(mb.errors, undefined);
+});
+
+test("Sicherheitsreview 1: Server/Port/Benutzer/Sicherheit geändert → gespeichertes Passwort verworfen", () => {
+  const prev = { smtp: { host: "smtp.firma.de", port: 587, security: "starttls", user: "it", passwordEnc: "v1:x" } };
+  const base = { host: "smtp.firma.de", port: 587, security: "starttls", user: "it", from: "it@firma.de", password: "" };
+  for (const change of [{ host: "boese.example.com" }, { port: 2525 }, { user: "anderer" }, { security: "tls" }]) {
+    const r = V.validateMailConfig({ kind: "smtp", smtp: { ...base, ...change } }, prev);
+    assert.match(r.errors["smtp.password"], /neu eingeben/, JSON.stringify(change));
+  }
+  // Mit neuem Passwort ist der Wechsel in Ordnung (das neue ersetzt das alte).
+  const ok = V.validateMailConfig({ kind: "smtp", smtp: { ...base, host: "neu.firma.de", password: "neu" } }, prev);
+  assert.equal(ok.value.secrets["smtp.password"], "neu");
+  // Ohne Benutzer: kein Fehler, aber das alte Passwort wird trotzdem gelöscht.
+  const noUser = V.validateMailConfig({ kind: "smtp", smtp: { ...base, user: "", host: "relay.firma.de" } }, prev);
+  assert.equal(noUser.value.secrets["smtp.password"], null);
+  // IMAP ebenso
+  const prevI = { smtp: prev.smtp, imap: { enabled: true, host: "imap.firma.de", port: 993, tls: true, user: "it", passwordEnc: "v1:y" } };
+  const r = V.validateMailConfig({ kind: "smtp", smtp: base, imap: { enabled: true, host: "boese.example.com", port: 993, tls: true, user: "it" } }, prevI);
+  assert.match(r.errors["imap.password"], /neu eingeben/);
+  const same = V.validateMailConfig({ kind: "smtp", smtp: base, imap: { enabled: true, host: "imap.firma.de", port: 993, tls: true, user: "it" } }, prevI);
+  assert.equal(same.errors, undefined);
+  // M365: Tenant oder Client-ID
+  const prevM = { m365: { tenantId: GUID, clientId: GUID, mailbox: "a@b.de", clientSecretEnc: "v1:z" } };
+  const other = "22222222-2222-3333-4444-555555555555";
+  assert.match(V.validateMailConfig({ kind: "m365", m365: { tenantId: other, clientId: GUID, mailbox: "a@b.de" } }, prevM).errors["m365.clientSecret"], /neu eingeben/);
+  assert.match(V.validateMailConfig({ kind: "m365", m365: { tenantId: GUID, clientId: other, mailbox: "a@b.de" } }, prevM).errors["m365.clientSecret"], /neu eingeben/);
+});
+
+test("Server: Docker-Dienste, localhost, Loopback, Link-Local gesperrt; LAN erlaubt", () => {
+  for (const h of ["tickets", "authentik-server", "stack-tickets-1", "staging-settings-1", "localhost", "a.localhost", "127.0.0.1", "127.8.9.1", "169.254.169.254", "0.0.0.0", "::1", "[::1]", "fe80::1"]) {
+    assert.equal(V.forbiddenHost(h), true, h);
+    const r = V.validateMailConfig({ kind: "smtp", smtp: { host: h, security: "tls", from: "a@b.de" } });
+    assert.ok(r.errors && r.errors["smtp.host"], h);
+  }
+  for (const h of ["10.0.0.5", "192.168.1.20", "172.16.0.9", "mailrelay", "smtp.office365.com"]) {
+    assert.equal(V.forbiddenHost(h), false, h);
+  }
+});
+
+test("IMAP ohne TLS nur mit Pflicht-Häkchen", () => {
+  const smtp = { host: "smtp.firma.de", security: "tls", from: "a@b.de" };
+  const imap = { enabled: true, host: "imap.firma.de", port: 143, tls: false, user: "u", password: "p" };
+  assert.ok(V.validateMailConfig({ kind: "smtp", smtp, imap }).errors["imap.allowPlain"]);
+  assert.equal(V.validateMailConfig({ kind: "smtp", smtp, imap: { ...imap, allowPlain: true } }).errors, undefined);
+});
+
+test("Versand: höchstens 20 Empfänger (An + Cc)", () => {
+  const to = Array.from({ length: 15 }, (_, i) => `a${i}@b.de`);
+  const cc = Array.from({ length: 6 }, (_, i) => `c${i}@b.de`);
+  assert.ok(V.validateSend({ app: "tickets", to, cc, subject: "x", text: "y" }).errors.to);
+  assert.equal(V.validateSend({ app: "tickets", to, cc: cc.slice(0, 5), subject: "x", text: "y" }).errors, undefined);
 });
 
 test("Konnektor: Tickets-Eingang nur mit eingeschaltetem Eingang", () => {

@@ -135,13 +135,22 @@ function mailFor(n, u) {
 // sendFn(msg) → { ok, error? } (connector.send mit gebundener DB).
 async function deliver(db, n, targets, { sendFn, now = () => Date.now() }) {
   const out = { sent: 0, skipped: [] };
-  const mark = db.prepare("INSERT INTO notify_dedupe (key, ts) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET ts = excluded.ts");
+  // Dedupe VOR dem Versand reservieren (Sicherheitsreview): zwei gleichzeitige Aufrufe mit
+  // demselben dedupeKey planen beide, aber nur einer bekommt die Reservierung. Scheitert der
+  // Versand, wird sie wieder freigegeben, damit ein späterer Versuch durchgeht.
+  const reserve = db.prepare("INSERT INTO notify_dedupe (key, ts) VALUES (?, ?) ON CONFLICT(key) DO NOTHING");
+  const release = db.prepare("DELETE FROM notify_dedupe WHERE key = ?");
   for (const u of targets) {
+    const dk = n.dedupeKey ? dedupeHash(n, u.username) : null;
+    if (dk && reserve.run(dk, now()).changes === 0) {
+      out.skipped.push({ username: u.username, reason: "dedupe" });
+      continue;
+    }
     const r = await sendFn(mailFor(n, u));
     if (r && r.ok) {
       out.sent += 1;
-      if (n.dedupeKey) mark.run(dedupeHash(n, u.username), now());
     } else {
+      if (dk) release.run(dk);
       out.skipped.push({ username: u.username, reason: r && r.error === "kein-konnektor" ? "kein-konnektor" : "versand-fehlgeschlagen" });
       if (r && r.error === "kein-konnektor") {
         // Ohne Konnektor scheitert auch jede weitere Mail — nicht einzeln durchprobieren.

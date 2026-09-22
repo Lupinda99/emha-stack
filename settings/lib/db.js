@@ -7,6 +7,7 @@
 //   notification_defaults  vom Admin gesetzte Vorgabe je Ereignis (überschreibt den Katalog)
 //   notify_dedupe          dedupeKey je Empfänger, 1 h
 //   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
+//   inbound_failures       Mail-Eingang: Fehlversuche je Nachricht, nach 3 übersprungen
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -50,6 +51,16 @@ CREATE TABLE IF NOT EXISTS audit (
   after_json TEXT
 );
 CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts DESC);
+-- Mail-Eingang: Fehlversuche je Nachricht („giftige" Mail). Nach 3 Versuchen wird sie übersprungen
+-- (bleibt ungelesen im Postfach, nie gelöscht), damit sie den Abruf nicht dauerhaft blockiert.
+CREATE TABLE IF NOT EXISTS inbound_failures (
+  key TEXT PRIMARY KEY,
+  attempts INTEGER NOT NULL,
+  last_error TEXT,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  skipped INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 let singleton = null;

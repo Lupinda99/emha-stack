@@ -26,6 +26,8 @@ const ADMIN = {
   "X-Authentik-Name": "Anna Schmidt",
   "X-Authentik-Email": "a.schmidt@example.test",
   "X-Authentik-Groups": "admins|tool-tickets",
+  // Browser senden das bei jeder Anfrage aus derselben Origin (CSRF-Schutz, server.js).
+  "Sec-Fetch-Site": "same-origin",
 };
 const USER = { ...ADMIN, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "b.keller@example.test", "X-Authentik-Groups": "tool-tickets" };
 const INTERNAL = { "X-Internal-Auth": "internal-test" };
