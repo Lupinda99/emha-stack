@@ -14,7 +14,6 @@
 const path = require("path");
 const fs = require("fs");
 const nodeCrypto = require("crypto");
-const multer = require("multer");
 
 const MAX_ATTACHMENTS_TOTAL = 5 * 1024 * 1024 * 1024; // 5 GB über alle Anhänge zusammen
 const MIN_FREE_DISK_ATTACH = 2 * 1024 * 1024 * 1024;
@@ -55,6 +54,10 @@ async function deleteAttachmentsFor(pool, uploadDir, entityType, entityId) {
 }
 
 function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, customerNameOf }) {
+  // multer erst hier laden, nicht im Modulkopf: attachments-routes.test.js prüft
+  // unlinkAttachmentFile() und die server.js-Aufrufstellen in der CI im nackten node:20-alpine
+  // OHNE node_modules — ein Top-Level-require würde diese Tests mit MODULE_NOT_FOUND kippen.
+  const multer = require("multer");
   if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
   const uploadAttachment = multer({
     storage: multer.diskStorage({
