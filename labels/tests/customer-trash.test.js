@@ -41,3 +41,34 @@ test("trashedIds(): gelöschte Kunden, geteilter Cache mit list(), tolerant bei 
   const down = createCustomersProxy({ app: "labels", secret: "s", fetchImpl: async () => { throw new Error("x"); }, log: quiet });
   assert.equal((await down.trashedIds()).size, 0);
 });
+
+test("Zusammengeführte Kunden sind kein Papierkorb; Ziel im Papierkorb nimmt die Quelle mit", () => {
+  const { trashedIdsOf } = require("../lib/customers-proxy");
+  const ids = trashedIdsOf([
+    { id: "A", deletedAt: 5, mergedInto: "B" },
+    { id: "B" },
+    { id: "C", deletedAt: 5, mergedInto: "D" },
+    { id: "D", deletedAt: 9 },
+    { id: "E", deletedAt: 5 },
+  ]);
+  assert.deepEqual([...ids].sort(), ["C", "D", "E"]);
+});
+
+test("trashedIds(): Fehlschlag behält den letzten bekannten Stand, abgelaufen = alter Stand sofort", async () => {
+  let t = 0;
+  let fail = false;
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    if (fail) throw new Error("down");
+    return { ok: true, json: async () => ({ customers: [{ id: "c1", name: "X", deletedAt: 1 }] }) };
+  };
+  const proxy = createCustomersProxy({ app: "t", secret: "s", fetchImpl, now: () => t, log: quiet });
+  assert.equal((await proxy.trashedIds()).has("c1"), true);
+  fail = true;
+  t = 61000;
+  assert.equal((await proxy.trashedIds()).has("c1"), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await proxy.trashedIds()).has("c1"), true);
+  assert.equal(calls, 2, "nach dem Fehlschlag kein weiterer Abruf innerhalb cacheMs");
+});

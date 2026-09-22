@@ -164,6 +164,12 @@ async function resolveEntriesAndRenderer(req, format) {
   let logoBuffer = null;
   if (req.body.templateId) {
     const tpl = templateStore.get(req.body.templateId);
+    // Vorlage eines Kunden im zentralen Papierkorb: ihr Logo wird nicht mehr ausgegeben.
+    if (tpl && isTrashed(tpl, await customersProxy.trashedIds())) {
+      const err = new Error(TRASH_MESSAGE);
+      err.status = 404;
+      throw err;
+    }
     if (tpl && tpl.logoBase64) logoBuffer = Buffer.from(tpl.logoBase64, "base64");
   }
   const renderOpts = { blackWhite: !!req.body.blackWhite, logoBuffer };

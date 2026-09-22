@@ -37,6 +37,14 @@ async function buildContext(mailing) {
   return { baseUrl: BASE_URL, pixelToken, linksByCode, imagesByToken, filesByToken };
 }
 
+// Für Unterrouten eines Mailings (Empfänger): gehört es einem Kunden im Papierkorb, 404 mit Hinweis.
+// Ein unbekanntes Mailing lässt die Route selbst mit ihrer eigenen Meldung scheitern.
+async function mailingVisible(id, res) {
+  const { rows } = await pool.query("SELECT customer_central_id FROM mailings WHERE id = $1", [id]);
+  if (!rows[0]) return true;
+  return guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res);
+}
+
 function mount(app) {
   app.get("/api/mailings", async (req, res) => {
     const archived = req.query.archived === "1";
@@ -120,6 +128,7 @@ function mount(app) {
 
   // ---- recipients ----
   app.get("/api/mailings/:id/recipients", async (req, res) => {
+    if (!(await mailingVisible(req.params.id, res))) return;
     const { rows } = await pool.query(
       `SELECT r.*, (SELECT COUNT(*)::int FROM hits h WHERE h.recipient_id = r.id AND h.event='open' AND h.is_bot=false) AS opens,
          (SELECT COUNT(*)::int FROM hits h WHERE h.recipient_id = r.id AND h.event='click' AND h.is_bot=false) AS clicks
@@ -130,8 +139,9 @@ function mount(app) {
   });
 
   app.post("/api/mailings/:id/recipients", async (req, res) => {
-    const m = await pool.query("SELECT id FROM mailings WHERE id = $1", [req.params.id]);
+    const m = await pool.query("SELECT id, customer_central_id FROM mailings WHERE id = $1", [req.params.id]);
     if (m.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(m.rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     const { recipients, errors } = parseRecipientsCsv((req.body || {}).csv || "");
     let added = 0;
     for (const r of recipients) {
@@ -156,6 +166,7 @@ function mount(app) {
 
   // Recipient timeline + forwarded-suspected heuristic.
   app.get("/api/mailings/:id/recipient/:rid", async (req, res) => {
+    if (!(await mailingVisible(req.params.id, res))) return;
     const r = await pool.query("SELECT * FROM mailing_recipients WHERE id = $1 AND mailing_id = $2", [req.params.rid, req.params.id]);
     if (r.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
     const hits = await pool.query(
