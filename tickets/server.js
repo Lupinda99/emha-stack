@@ -219,8 +219,10 @@ function createApp() {
     if (!settingsAuth(req, res)) return;
     res.json(inboundState());
   });
-  app.post("/api/internal/mail/inbound", express.json({ limit: "30mb" }), async (req, res) => {
-    if (!settingsAuth(req, res)) return;
+  // Erst das Secret, DANN den bis zu 30 MB großen Rumpf lesen — ein fremder Aufrufer soll den
+  // Dienst nicht mit großen Anfragen beschäftigen können.
+  const settingsAuthFirst = (req, res, next) => (settingsAuth(req, res) ? next() : undefined);
+  app.post("/api/internal/mail/inbound", settingsAuthFirst, express.json({ limit: "30mb" }), async (req, res) => {
     const state = inboundState();
     if (!state.accepting) {
       res.setHeader("Retry-After", "300");
