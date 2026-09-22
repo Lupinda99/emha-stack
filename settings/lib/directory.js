@@ -1,43 +1,28 @@
-// Lesender Zugriff auf Authentik für settings-Kernaufgaben: Gruppen → Nutzer, Nutzer → E-Mail
-// (für /api/internal/notify) und „ist Superuser?" (für die Admin-Prüfung). Nur GET-Aufrufe mit dem
-// Token des Service-Accounts svc-settings (AUTHENTIK_SETTINGS_TOKEN, Rechte: Nutzer und Gruppen
-// ansehen). Das Anlegen/Ändern von Nutzern liegt in lib/authentik/ (Benutzer & Rechte).
+// Verzeichnis-Sicht für die settings-Kernaufgaben: Gruppen → Nutzer, Nutzer → E-Mail (für
+// /api/internal/notify) und „ist Superuser?" (für die Admin-Prüfung).
 //
-// Cache 5 Minuten je Nutzer und Gruppe. Ohne Token oder bei Fehlern liefert jede Funktion
-// „unbekannt" (null/[]), wirft aber nie in den Aufrufer.
+// Kein zweiter Authentik-Client: dies ist nur ein Adapter über lib/authentik (Benutzer & Rechte,
+// getDirectory()), der dessen Nutzerform auf die schmale Form von notify abbildet und Fehler
+// schluckt. Cache 5 Minuten je Nutzer und Gruppe (B cacht isSuperuser selbst 60 s).
+//
+// Form eines Nutzers hier: { username, name, email, isActive, isSuperuser }.
+// Ohne Token oder bei Fehlern liefert jede Funktion „unbekannt" (null / [] / false), wirft nie.
 "use strict";
 
 const CACHE_MS = 5 * 60 * 1000;
 
 function createDirectory(options = {}) {
-  const fetchImpl = options.fetch || ((...a) => globalThis.fetch(...a));
-  const baseUrl = String(options.baseUrl || process.env.AUTHENTIK_API_URL || "http://authentik-server:9000").replace(/\/+$/, "");
-  const token = () => (options.token !== undefined ? options.token : process.env.AUTHENTIK_SETTINGS_TOKEN || "");
+  const ak = () => options.ak || require("./authentik").getDirectory();
   const now = options.now || (() => Date.now());
   const users = new Map();
   const groups = new Map();
 
   function available() {
-    return !!token();
-  }
-
-  async function get(pathAndQuery) {
-    const res = await fetchImpl(`${baseUrl}/api/v3${pathAndQuery}`, {
-      headers: { authorization: `Bearer ${token()}`, accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`Authentik ${res.status}`);
-    return res.json();
-  }
-
-  function slim(u) {
-    return {
-      username: u.username,
-      name: u.name || "",
-      email: u.email || "",
-      isActive: u.is_active !== false,
-      isSuperuser: u.is_superuser === true,
-    };
+    try {
+      return !!ak().configured();
+    } catch {
+      return false;
+    }
   }
 
   async function user(username) {
@@ -45,9 +30,10 @@ function createDirectory(options = {}) {
     const hit = users.get(username);
     if (hit && hit.at + CACHE_MS > now()) return hit.value;
     try {
-      const data = await get(`/core/users/?username=${encodeURIComponent(username)}`);
-      const found = (data.results || []).find((u) => u.username === username);
-      const value = found ? slim(found) : null;
+      const u = await ak().findByUsername(username);
+      const value = u && !u.internal
+        ? { username: u.username, name: u.name || "", email: u.email || "", isActive: u.active !== false, isSuperuser: !!u.superuser }
+        : null;
       users.set(username, { at: now(), value });
       return value;
     } catch (err) {
@@ -56,17 +42,14 @@ function createDirectory(options = {}) {
     }
   }
 
-  // Mitglieder einer Gruppe (aktive und inaktive; gefiltert wird beim Versand).
+  // Aktive Mitglieder einer Gruppe (lib/authentik filtert inaktive und interne Konten schon).
   async function groupMembers(name) {
     if (!name || !available()) return [];
     const hit = groups.get(name);
     if (hit && hit.at + CACHE_MS > now()) return hit.value;
     try {
-      const data = await get(`/core/groups/?name=${encodeURIComponent(name)}&include_users=true`);
-      const g = (data.results || []).find((x) => x.name === name);
-      const value = g && Array.isArray(g.users_obj) ? g.users_obj.map(slim) : [];
-      // Bewusst NICHT in den Nutzer-Cache übernehmen: users_obj der Gruppenantwort kennt
-      // is_superuser nicht, isSuperuser() läse sonst ein falsches „nein".
+      const list = await ak().usersInGroup(name);
+      const value = list.map((u) => ({ username: u.username, name: u.name || "", email: u.email || "", isActive: true, isSuperuser: false }));
       groups.set(name, { at: now(), value });
       return value;
     } catch (err) {
@@ -76,8 +59,12 @@ function createDirectory(options = {}) {
   }
 
   async function isSuperuser(username) {
-    const u = await user(username);
-    return !!(u && u.isSuperuser);
+    if (!username || !available()) return false;
+    try {
+      return !!(await ak().isSuperuser(username));
+    } catch {
+      return false;
+    }
   }
 
   function clear() {

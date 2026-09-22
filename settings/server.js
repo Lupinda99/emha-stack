@@ -51,7 +51,8 @@ function createApp(options = {}) {
   const app = express();
   const db = options.db || getDb();
   const deps = options.deps || {};
-  const directory = options.directory || createDirectory({ fetch: options.authentikFetch });
+  // Adapter über lib/authentik (kein zweiter Client), siehe lib/directory.js.
+  const directory = options.directory || createDirectory();
   const secretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.INTERNAL_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
@@ -291,7 +292,9 @@ function createApp(options = {}) {
   const usersRoute = path.join(__dirname, "routes", "users.js");
   if (options.usersRouter || fs.existsSync(usersRoute)) {
     const factory = options.usersRouter || require(usersRoute);
-    app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser, directory }));
+    // Kein `directory` durchreichen: der Router nutzt getDirectory() aus lib/authentik direkt
+    // (dessen volle Schnittstelle), lib/directory.js ist nur die schmale notify-Sicht.
+    app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser }));
   }
 
   app.get("*", (req, res) => {
