@@ -1,0 +1,331 @@
+// settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
+// zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
+// Authentik-API, routes/users.js), Protokoll. Vertrag: docs/superpowers/specs/2026-09-23-einstellungen-design.md
+//
+// PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
+//
+// Zwei APIs hinter demselben Geheimnis (SETTINGS_INTERNAL_SECRET, hier INTERNAL_SECRET):
+//   /api/internal/*  für die App-Backends im Docker-Netz (Mail-Status, Versand, notify, Firmendaten).
+//                    Caddy beantwortet diesen Pfad von außen mit 404.
+//   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
+// Admin-Routen prüft der Server selbst: Gruppe `admins` im X-Authentik-Groups-Header ODER
+// Superuser laut Authentik-API (gecacht, lib/directory.js).
+"use strict";
+const express = require("express");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+
+const { getDb } = require("./lib/db");
+const { EVENTS, APP_LABELS, getEvent } = require("./lib/events");
+const V = require("./lib/validate");
+const connector = require("./lib/connector");
+const notify = require("./lib/notify");
+const inbound = require("./lib/inbound");
+const { createDirectory } = require("./lib/directory");
+const { createAudit, listAudit } = require("./lib/audit");
+const { getCompany, saveCompany, brandInfo } = require("./lib/company");
+
+function headerUtf8(req, name) {
+  const val = req.header(name);
+  return val ? Buffer.from(val, "latin1").toString("utf8") : "";
+}
+function authUser(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  const username = headerUtf8(req, "X-Authentik-Username");
+  const email = headerUtf8(req, "X-Authentik-Email");
+  return {
+    username: username || email || "",
+    name: headerUtf8(req, "X-Authentik-Name"),
+    email,
+    groups,
+    isAdmin: groups.includes("admins"),
+  };
+}
+
+function badRequest(res, errors) {
+  return res.status(400).json({ error: "Bitte die markierten Felder prüfen.", fields: errors });
+}
+
+function createApp(options = {}) {
+  const app = express();
+  const db = options.db || getDb();
+  const deps = options.deps || {};
+  const directory = options.directory || createDirectory({ fetch: options.authentikFetch });
+  const secretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.INTERNAL_SECRET || "");
+
+  // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
+  // (dasselbe Muster wie customers/tickets).
+  ["get", "post", "put", "patch", "delete"].forEach((method) => {
+    const original = app[method].bind(app);
+    app[method] = (routePath, ...handlers) => {
+      const wrapped = handlers.map((h) =>
+        typeof h === "function" && h.length < 4 ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next) : h
+      );
+      return original(routePath, ...wrapped);
+    };
+  });
+
+  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  // Internal-Auth als erste Middleware (Bauregel 13).
+  app.use((req, res, next) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(secretOf());
+    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    next();
+  });
+  app.set("trust proxy", true);
+  // Versand mit Anhängen: 10 MB Nutzlast sind base64 gut 13 MB. Nur dieser Pfad bekommt die große
+  // Grenze; alle anderen bleiben bei 256 kB (body-parser überspringt schon gelesene Anfragen).
+  app.use("/api/internal/mail/send", express.json({ limit: "16mb" }));
+  app.use(express.json({ limit: "256kb" }));
+  app.use(express.static(path.join(__dirname, "public"), {
+    maxAge: "5m",
+    setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); },
+  }));
+
+  const actorOf = (req) => authUser(req).username || "(unbekannt)";
+  const audit = createAudit(db, { actorOf });
+
+  // --- Admin-Prüfung -------------------------------------------------------------------------------
+  async function isAdmin(req) {
+    const u = authUser(req);
+    if (u.isAdmin) return true;
+    if (!u.username) return false;
+    return directory.isSuperuser(u.username);
+  }
+  async function currentUserAsync(req) {
+    if (req.user) return req.user;
+    const u = authUser(req);
+    req.user = { ...u, isAdmin: await isAdmin(req) };
+    return req.user;
+  }
+  // Synchron für den Router von Benutzer & Rechte: nach requireAdmin steht req.user fest.
+  function currentUser(req) {
+    return req.user || authUser(req);
+  }
+  async function requireAdmin(req, res, next) {
+    try {
+      const u = await currentUserAsync(req);
+      if (!u.isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+      next();
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Versand über den zentralen Konnektor, für interne API, Testmail und routes/users.js.
+  const sendDeps = { deps, timeoutMs: options.sendTimeoutMs };
+  async function sendValidated(value) {
+    return connector.send(db, value, { company: getCompany(db), ...sendDeps });
+  }
+  const mail = {
+    // msg im Format von Vertrag 5.2. Liefert { ok:true, messageId } | { ok:false, status, error, fields? }.
+    async send(msg) {
+      const v = V.validateSend({ app: "settings", ...msg });
+      if (v.errors) return { ok: false, status: 400, error: "ungueltig", fields: v.errors };
+      return sendValidated(v.value);
+    },
+    status: () => connector.status(db),
+  };
+
+  // --- Interne API (nur Docker-Netz) ----------------------------------------------------------------
+  app.get("/api/internal/mail/status", (req, res) => res.json(connector.status(db)));
+
+  app.post("/api/internal/mail/send", async (req, res) => {
+    const v = V.validateSend(req.body);
+    if (v.errors) return badRequest(res, v.errors);
+    const r = await sendValidated(v.value);
+    if (r.ok) return res.json({ ok: true, messageId: r.messageId });
+    return res.status(r.status || 502).json({ error: r.error });
+  });
+
+  app.post("/api/internal/notify", async (req, res) => {
+    const v = V.validateNotify(req.body, getEvent);
+    if (v.errors) return badRequest(res, v.errors);
+    const n = v.value;
+    const planned = await notify.plan(db, n, { directory });
+    const sendFn = (msg) => sendValidated(msg);
+    if (planned.targets.length > 5) {
+      res.status(202).json({ accepted: true, queued: planned.targets.length, sent: 0, skipped: planned.skipped });
+      notify.deliver(db, n, planned.targets, { sendFn }).catch((err) => console.error("settings: notify im Hintergrund:", err.message));
+      return;
+    }
+    const d = await notify.deliver(db, n, planned.targets, { sendFn });
+    res.json({ sent: d.sent, skipped: planned.skipped.concat(d.skipped) });
+  });
+
+  app.get("/api/internal/company", (req, res) => {
+    const { configured, ...company } = getCompany(db);
+    res.json({ ...company, configured, ...brandInfo() });
+  });
+
+  // --- Oberfläche: alle Mitarbeiter ---------------------------------------------------------------
+  app.get("/api/me", async (req, res) => {
+    const u = await currentUserAsync(req);
+    const st = connector.status(db);
+    res.json({
+      username: u.username,
+      name: u.name,
+      email: u.email,
+      isAdmin: u.isAdmin,
+      mailConfigured: st.configured,
+      usersModule: fs.existsSync(path.join(__dirname, "routes", "users.js")),
+      ...brandInfo(),
+    });
+  });
+
+  app.get("/api/me/notifications", async (req, res) => {
+    const u = await currentUserAsync(req);
+    res.json({ email: u.email, mailConfigured: connector.status(db).configured, events: notify.listForUser(db, u.username), apps: APP_LABELS });
+  });
+
+  app.put("/api/me/notifications", async (req, res) => {
+    const u = await currentUserAsync(req);
+    if (!u.username) return res.status(400).json({ error: "Kein angemeldeter Benutzer." });
+    const v = notify.validatePrefChanges(req.body, { allowNull: true });
+    if (v.errors) return badRequest(res, v.errors);
+    notify.setPrefs(db, u.username, v.value);
+    res.json({ events: notify.listForUser(db, u.username) });
+  });
+
+  // --- Oberfläche: Admin ----------------------------------------------------------------------------
+  app.get("/api/company", requireAdmin, (req, res) => res.json({ company: getCompany(db), brand: brandInfo() }));
+
+  app.put("/api/company", requireAdmin, (req, res) => {
+    const v = V.validateCompany(req.body);
+    if (v.errors) return badRequest(res, v.errors);
+    const before = getCompany(db);
+    const saved = saveCompany(db, v.value, actorOf(req));
+    const { configured: _b, ...b } = before;
+    const { configured: _a, ...a } = saved;
+    audit(req, { action: "company.update", target: "Unternehmen", before: b, after: a });
+    res.json({ company: saved, brand: brandInfo() });
+  });
+
+  function mailView() {
+    return {
+      config: connector.publicConfig(db),
+      status: connector.status(db),
+      runtime: connector.runtimeStatus(db),
+      inboundLockedByEnv: connector.inboundLockedByEnv(),
+      keyAvailable: connector.keyAvailable(),
+      senderName: getCompany(db).senderName || "",
+    };
+  }
+
+  app.get("/api/mail", requireAdmin, (req, res) => res.json(mailView()));
+
+  app.put("/api/mail", requireAdmin, (req, res) => {
+    const existing = connector.stored(db);
+    const v = V.validateMailConfig(req.body, existing);
+    if (v.errors) return badRequest(res, v.errors);
+    if (connector.inboundLockedByEnv() && v.value.inboundToTickets) {
+      return badRequest(res, { inboundToTickets: "Der Eingang für den Service Desk ist durch die Umgebung (TICKETS_IMAP_*) belegt." });
+    }
+    const newSecrets = Object.entries(v.value.secrets).filter(([, val]) => val !== null);
+    if (newSecrets.length && !connector.keyAvailable()) {
+      return res.status(503).json({ error: "SETTINGS_ENCRYPTION_KEY fehlt auf dem Server — Geheimnisse können nicht gespeichert werden." });
+    }
+    const before = connector.publicConfig(db);
+    const after = connector.saveConfig(db, v.value, actorOf(req));
+    audit(req, {
+      action: "mail.update",
+      target: "E-Mail-Konnektor",
+      before,
+      after: { ...after, geaenderteGeheimnisse: Object.keys(v.value.secrets) },
+    });
+    res.json(mailView());
+  });
+
+  app.post("/api/mail/verify", requireAdmin, async (req, res) => {
+    const r = await connector.verify(db, sendDeps);
+    audit(req, { action: "mail.verify", target: "E-Mail-Konnektor", after: { ok: r.ok, fehler: r.error || null } });
+    res.json({ ...r, view: mailView() });
+  });
+
+  app.post("/api/mail/test-send", requireAdmin, async (req, res) => {
+    const u = await currentUserAsync(req);
+    if (!V.isEmail(String(u.email || "").toLowerCase())) return res.status(400).json({ error: "Für Ihr Konto ist keine E-Mail-Adresse hinterlegt." });
+    const brand = brandInfo().brandName;
+    const r = await sendValidated({
+      app: "settings",
+      to: [u.email.toLowerCase()],
+      cc: [],
+      subject: `Testmail aus den Einstellungen (${brand})`,
+      text: `Guten Tag ${u.name || u.username},\n\ndiese Testmail bestätigt, dass der zentrale E-Mail-Konnektor funktioniert.\n\nGesendet am ${new Date().toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}.`,
+      references: [],
+      attachments: [],
+      signature: true,
+    });
+    audit(req, { action: "mail.test_send", target: u.email, after: { ok: r.ok, fehler: r.ok ? null : r.error } });
+    if (r.ok) return res.json({ ok: true, to: u.email, view: mailView() });
+    res.status(r.status === 503 ? 409 : 502).json({ ok: false, error: r.error === "kein-konnektor" ? "Der Konnektor ist nicht vollständig eingerichtet." : r.error, view: mailView() });
+  });
+
+  app.get("/api/notifications/defaults", requireAdmin, (req, res) => {
+    const d = notify.defaultsMap(db);
+    res.json({ events: EVENTS.map((e) => ({ ...e, appLabel: APP_LABELS[e.app] || e.app, catalogDefault: e.mail, mail: d[e.event] })) });
+  });
+
+  app.put("/api/notifications/defaults", requireAdmin, (req, res) => {
+    const v = notify.validatePrefChanges(req.body, { allowNull: false });
+    if (v.errors) return badRequest(res, v.errors);
+    const before = notify.defaultsMap(db);
+    notify.setDefaults(db, v.value, actorOf(req));
+    const after = notify.defaultsMap(db);
+    audit(req, { action: "notifications.defaults", target: "Benachrichtigungs-Vorgaben", before, after });
+    const d = after;
+    res.json({ events: EVENTS.map((e) => ({ ...e, appLabel: APP_LABELS[e.app] || e.app, catalogDefault: e.mail, mail: d[e.event] })) });
+  });
+
+  app.get("/api/audit", requireAdmin, (req, res) => {
+    res.json({ entries: listAudit(db, { limit: req.query.limit, before: req.query.before, action: req.query.action }) });
+  });
+
+  // --- Benutzer & Rechte (Agent B, Vertrag 8) ------------------------------------------------------
+  // Eingebunden, sobald die Datei existiert; bis dahin zeigt die Oberfläche einen leeren Zustand.
+  const usersRoute = path.join(__dirname, "routes", "users.js");
+  if (options.usersRouter || fs.existsSync(usersRoute)) {
+    const factory = options.usersRouter || require(usersRoute);
+    app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser, directory }));
+  }
+
+  app.get("*", (req, res) => {
+    if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
+    res.sendFile(path.join(__dirname, "public", "index.html"));
+  });
+
+  // Zentrale Fehlerbehandlung: nie err.message an den Client.
+  app.use((err, req, res, next) => {
+    if (err && err.type === "entity.too.large") return res.status(413).json({ error: "Anfrage zu groß." });
+    if (err && err.type === "entity.parse.failed") return res.status(400).json({ error: "Ungültiges JSON." });
+    console.error("Unhandled route error:", (err && err.stack) || err);
+    if (res.headersSent) return next(err);
+    res.status(500).json({ error: "Interner Fehler" });
+  });
+
+  app.locals.mail = mail;
+  app.locals.audit = audit;
+  app.locals.db = db;
+  return app;
+}
+
+function start() {
+  process.on("unhandledRejection", (err) => {
+    console.error("Unhandled rejection (request failed, service kept running):", err);
+  });
+  const app = createApp();
+  // Zentraler Mail-Eingang für den Service Desk (läuft nur, wenn in der Oberfläche eingeschaltet;
+  // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
+  inbound.startPolling(app.locals.db, { audit: app.locals.audit });
+  const PORT = Number(process.env.PORT) || 3000;
+  return app.listen(PORT, () => console.log(`settings listening on ${PORT}`));
+}
+
+if (require.main === module) start();
+
+module.exports = { createApp, start, authUser, headerUtf8 };

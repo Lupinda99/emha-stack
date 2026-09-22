@@ -1,0 +1,97 @@
+"use strict";
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const H = require("./helper");
+
+H.setup();
+const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+const connector = require("../lib/connector");
+const V = require("../lib/validate");
+
+const users = {
+  anna: { username: "anna", name: "Anna", email: "anna@example.test", isActive: true },
+  ben: { username: "ben", name: "Ben", email: "ben@example.test", isActive: true },
+  carl: { username: "carl", name: "Carl", email: "", isActive: true },
+  dora: { username: "dora", name: "Dora", email: "dora@example.test", isActive: false },
+};
+for (let i = 1; i <= 7; i++) users[`u${i}`] = { username: `u${i}`, name: `U${i}`, email: `u${i}@example.test`, isActive: true };
+const directory = H.fakeDirectory({
+  users,
+  groups: { "tool-tickets": ["anna", "ben", "carl", "dora"], "tool-status": ["u1", "u2", "u3", "u4", "u5", "u6", "u7"] },
+});
+const nm = H.fakeNodemailer();
+let server;
+let base;
+const call = H.caller(() => base);
+
+before(async () => {
+  const db = getDb();
+  const v = V.validateMailConfig({ kind: "smtp", smtp: { host: "smtp.firma.de", security: "tls", from: "it@firma.de" } });
+  connector.saveConfig(db, v.value, "test");
+  server = await H.listen(createApp({ directory, deps: { nodemailer: nm } }));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server && server.close());
+
+function payload(extra = {}) {
+  return { app: "tickets", event: "tickets.customer_reply", subject: "[T-7] Kunde hat geantwortet", text: "Neue Antwort.", url: "https://tickets.example.test/#/t/7", ...extra };
+}
+
+test("Gruppe → Nutzer: inaktive und adresslose werden übersprungen, Auslöser bekommt nichts", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ actor: "anna", recipients: { groups: ["tool-tickets"] } }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.sent, 1);
+  const reasons = Object.fromEntries(r.data.skipped.map((s) => [s.username, s.reason]));
+  assert.deepEqual(reasons, { anna: "selbst-ausgeloest", carl: "keine-adresse", dora: "inaktiv" });
+  assert.deepEqual(nm.sent[0].to, ["ben@example.test"]);
+  assert.match(nm.sent[0].text, /Öffnen: https:\/\/tickets\.example\.test/);
+  assert.match(nm.sent[0].text, /settings\.example\.test\/#\/konto/);
+});
+
+test("Unbekannter Nutzer wird gemeldet, nicht verschickt", async () => {
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ recipients: { users: ["niemand"] } }) });
+  assert.deepEqual(r.data.skipped, [{ username: "niemand", reason: "unbekannt" }]);
+});
+
+test("Persönliche Wahl schlägt die Vorgabe (an → aus, aus → an)", async () => {
+  getDb().prepare("INSERT OR REPLACE INTO notification_prefs (username, event, mail, updated_at) VALUES ('ben', 'tickets.customer_reply', 0, 1)").run();
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ recipients: { users: ["ben"] } }) });
+  assert.deepEqual(r.data.skipped, [{ username: "ben", reason: "abgeschaltet" }]);
+  // tickets.watch_update ist per Vorgabe aus — mit eigener Wahl an kommt es doch.
+  getDb().prepare("INSERT OR REPLACE INTO notification_prefs (username, event, mail, updated_at) VALUES ('ben', 'tickets.watch_update', 1, 1)").run();
+  const r2 = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ event: "tickets.watch_update", recipients: { users: ["ben", "anna"] } }) });
+  assert.equal(r2.data.sent, 1);
+  assert.deepEqual(r2.data.skipped, [{ username: "anna", reason: "abgeschaltet" }]);
+});
+
+test("dedupeKey: innerhalb einer Stunde nur einmal je Empfänger", async () => {
+  nm.sent.length = 0;
+  const body = payload({ event: "tickets.assigned", recipients: { users: ["anna"] }, dedupeKey: "T-7-assign" });
+  const a = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body });
+  const b = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body });
+  assert.equal(a.data.sent, 1);
+  assert.equal(b.data.sent, 0);
+  assert.deepEqual(b.data.skipped, [{ username: "anna", reason: "dedupe" }]);
+  // Nach Ablauf wieder zugelassen
+  getDb().prepare("UPDATE notify_dedupe SET ts = ts - 3600001").run();
+  const c = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body });
+  assert.equal(c.data.sent, 1);
+  assert.equal(nm.sent.length, 2);
+});
+
+test("Mehr als 5 Empfänger: sofort 202, Versand im Hintergrund", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ event: "status.outage", app: "status", recipients: { groups: ["tool-status"] } }) });
+  assert.equal(r.status, 202);
+  assert.equal(r.data.queued, 7);
+  for (let i = 0; i < 50 && nm.sent.length < 7; i++) await new Promise((res) => setTimeout(res, 10));
+  assert.equal(nm.sent.length, 7);
+});
+
+test("Ungültige Anfrage: 400 mit Feldern", async () => {
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: { app: "tickets", event: "x" } });
+  assert.equal(r.status, 400);
+  assert.ok(r.data.fields.event);
+});

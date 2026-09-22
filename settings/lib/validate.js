@@ -1,0 +1,324 @@
+// Validierung — ein eigener, ablehnender Schritt VOR jedem Speichern oder Versenden (Bauregel 16).
+// Jede Funktion liefert { value } (bereinigt) oder { errors: { feld: "Klartext" } }; gespeichert
+// wird nur `value`, nie die Eingabe selbst.
+"use strict";
+
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/;
+const HOST_RE = /^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$|^\d{1,3}(\.\d{1,3}){3}$|^\[?[0-9a-fA-F:]+\]?$/;
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TENANT_DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const WEEKDAY_LABELS = { mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag", fri: "Freitag", sat: "Samstag", sun: "Sonntag" };
+
+const MAX_ATTACHMENT_TOTAL = 10 * 1024 * 1024;
+const MAX_RECIPIENTS = 50;
+const MAX_SUBJECT = 300;
+const MAX_TEXT = 200000;
+
+function str(v, max) {
+  if (v === undefined || v === null) return "";
+  return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
+}
+// Zeilenumbrüche raus: für alles, was in einen Mail-Header wandert.
+function line(v, max) {
+  return str(v, max).replace(/[\r\n]+/g, " ");
+}
+function isEmail(v) {
+  return typeof v === "string" && v.length <= 254 && EMAIL_RE.test(v);
+}
+function result(value, errors) {
+  return Object.keys(errors).length ? { errors } : { value };
+}
+
+// --- Unternehmen ------------------------------------------------------------------------------
+function defaultHours() {
+  const out = {};
+  for (const d of WEEKDAYS) out[d] = d === "sat" || d === "sun" ? { closed: true, from: "", to: "" } : { closed: false, from: "08:00", to: "17:00" };
+  return out;
+}
+
+function validateCompany(input) {
+  const src = input && typeof input === "object" ? input : {};
+  const errors = {};
+  const value = {
+    name: line(src.name, 200),
+    street: line(src.street, 200),
+    zip: line(src.zip, 20),
+    city: line(src.city, 120),
+    country: line(src.country, 80),
+    phone: line(src.phone, 60),
+    email: line(src.email, 254).toLowerCase(),
+    website: line(src.website, 300),
+    vatId: line(src.vatId, 40).toUpperCase().replace(/\s+/g, ""),
+    timezone: "Europe/Berlin",
+    senderName: line(src.senderName, 120),
+    signature: str(src.signature, 2000).replace(/\r\n/g, "\n"),
+    hours: {},
+  };
+  if (!value.name) errors.name = "Bitte den Firmennamen angeben.";
+  if (value.email && !isEmail(value.email)) errors.email = "Keine gültige E-Mail-Adresse.";
+  if (value.website) {
+    const w = /^https?:\/\//i.test(value.website) ? value.website : `https://${value.website}`;
+    try {
+      const u = new URL(w);
+      if (!u.hostname.includes(".")) throw new Error("x");
+      value.website = w;
+    } catch {
+      errors.website = "Keine gültige Adresse (z. B. https://www.beispiel.de).";
+    }
+  }
+  if (value.vatId && !/^[A-Z]{2}[0-9A-Z]{2,13}$/.test(value.vatId)) errors.vatId = "USt-ID beginnt mit dem Länderkürzel, z. B. DE123456789.";
+  if (value.phone && !/^[0-9+()\/\s.-]{3,60}$/.test(value.phone)) errors.phone = "Nur Ziffern, Leerzeichen und + ( ) / - .";
+  const hours = src.hours && typeof src.hours === "object" ? src.hours : defaultHours();
+  for (const d of WEEKDAYS) {
+    const h = hours[d] && typeof hours[d] === "object" ? hours[d] : { closed: true };
+    const closed = h.closed === true || h.closed === "true";
+    const from = line(h.from, 5);
+    const to = line(h.to, 5);
+    if (closed) {
+      value.hours[d] = { closed: true, from: "", to: "" };
+      continue;
+    }
+    if (!TIME_RE.test(from) || !TIME_RE.test(to)) {
+      errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: Zeiten im Format HH:MM oder „geschlossen“.`;
+    } else if (from >= to) {
+      errors[`hours.${d}`] = `${WEEKDAY_LABELS[d]}: „bis“ muss nach „von“ liegen.`;
+    }
+    value.hours[d] = { closed: false, from, to };
+  }
+  return result(value, errors);
+}
+
+// --- E-Mail-Konnektor ---------------------------------------------------------------------------
+// `existing` ist die gespeicherte Konfiguration (mit *Enc-Feldern). Ein leeres Passwortfeld heißt
+// „unverändert" — ausdrücklich gelöscht wird nur mit clearPassword/clearSecret.
+function port(v, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : NaN;
+}
+
+function validateMailConfig(input, existing = {}) {
+  const src = input && typeof input === "object" ? input : {};
+  const prev = existing && typeof existing === "object" ? existing : {};
+  const errors = {};
+  const kind = src.kind === "smtp" || src.kind === "m365" ? src.kind : null;
+  if (src.kind && !kind && src.kind !== "none") errors.kind = "Unbekannte Art des Konnektors.";
+  const value = { kind, inboundToTickets: src.inboundToTickets === true, secrets: {} };
+  // secrets: { "smtp.password": "neu" | null (löschen) } — verschlüsselt wird erst beim Speichern.
+
+  if (kind === "smtp") {
+    const s = src.smtp || {};
+    const p = prev.smtp || {};
+    const security = ["starttls", "tls", "none"].includes(s.security) ? s.security : null;
+    const smtp = {
+      host: line(s.host, 253),
+      port: port(s.port, security === "tls" ? 465 : 587),
+      security: security || "starttls",
+      allowPlain: s.allowPlain === true,
+      user: line(s.user, 254),
+      from: line(s.from, 254).toLowerCase(),
+      passwordSet: !!p.passwordEnc,
+    };
+    if (!s.security) errors["smtp.security"] = "Bitte die Verschlüsselung wählen.";
+    else if (!security) errors["smtp.security"] = "Unbekannte Verschlüsselung.";
+    if (!smtp.host || !HOST_RE.test(smtp.host)) errors["smtp.host"] = "Bitte einen gültigen Servernamen angeben.";
+    if (Number.isNaN(smtp.port)) errors["smtp.port"] = "Port zwischen 1 und 65535.";
+    if (smtp.security === "none" && !smtp.allowPlain) {
+      errors["smtp.allowPlain"] = "Ohne Verschlüsselung nur mit dem Häkchen „internes Relay ohne Verschlüsselung“.";
+    }
+    if (!isEmail(smtp.from)) errors["smtp.from"] = "Bitte die Absenderadresse angeben.";
+    if (s.clearPassword === true) {
+      value.secrets["smtp.password"] = null;
+      smtp.passwordSet = false;
+    } else if (typeof s.password === "string" && s.password !== "") {
+      if (s.password.length > 1000) errors["smtp.password"] = "Passwort ist zu lang.";
+      else {
+        value.secrets["smtp.password"] = s.password;
+        smtp.passwordSet = true;
+      }
+    }
+    if (smtp.user && !smtp.passwordSet) errors["smtp.password"] = "Mit Benutzername wird auch ein Passwort gebraucht.";
+    value.smtp = smtp;
+
+    const i = src.imap || {};
+    const pi = prev.imap || {};
+    const imap = {
+      enabled: i.enabled === true,
+      host: line(i.host, 253),
+      port: port(i.port, i.tls === false ? 143 : 993),
+      tls: i.tls !== false,
+      user: line(i.user, 254),
+      folder: line(i.folder, 200) || "INBOX",
+      passwordSet: !!pi.passwordEnc,
+    };
+    if (i.clearPassword === true) {
+      value.secrets["imap.password"] = null;
+      imap.passwordSet = false;
+    } else if (typeof i.password === "string" && i.password !== "") {
+      if (i.password.length > 1000) errors["imap.password"] = "Passwort ist zu lang.";
+      else {
+        value.secrets["imap.password"] = i.password;
+        imap.passwordSet = true;
+      }
+    }
+    if (imap.enabled) {
+      if (!imap.host || !HOST_RE.test(imap.host)) errors["imap.host"] = "Bitte einen gültigen Servernamen angeben.";
+      if (Number.isNaN(imap.port)) errors["imap.port"] = "Port zwischen 1 und 65535.";
+      if (!imap.user) errors["imap.user"] = "Bitte den Benutzernamen angeben.";
+      if (!imap.passwordSet) errors["imap.password"] = "Bitte das Passwort angeben.";
+    }
+    value.imap = imap;
+  }
+
+  if (kind === "m365") {
+    const m = src.m365 || {};
+    const pm = prev.m365 || {};
+    const m365 = {
+      tenantId: line(m.tenantId, 120).toLowerCase(),
+      clientId: line(m.clientId, 60).toLowerCase(),
+      mailbox: line(m.mailbox, 254).toLowerCase(),
+      inbound: m.inbound === true,
+      secretSet: !!pm.clientSecretEnc,
+    };
+    if (!GUID_RE.test(m365.tenantId) && !TENANT_DOMAIN_RE.test(m365.tenantId)) {
+      errors["m365.tenantId"] = "Verzeichnis-ID (GUID) oder Domäne wie firma.onmicrosoft.com.";
+    }
+    if (!GUID_RE.test(m365.clientId)) errors["m365.clientId"] = "Anwendungs-ID als GUID (aus der App-Registrierung).";
+    if (!isEmail(m365.mailbox)) errors["m365.mailbox"] = "Postfach als E-Mail-Adresse (UPN oder freigegebenes Postfach).";
+    if (m.clearSecret === true) {
+      value.secrets["m365.clientSecret"] = null;
+      m365.secretSet = false;
+    } else if (typeof m.clientSecret === "string" && m.clientSecret !== "") {
+      if (m.clientSecret.length > 500) errors["m365.clientSecret"] = "Geheimer Clientschlüssel ist zu lang.";
+      else {
+        value.secrets["m365.clientSecret"] = m.clientSecret;
+        m365.secretSet = true;
+      }
+    }
+    if (!m365.secretSet) errors["m365.clientSecret"] = "Bitte den geheimen Clientschlüssel angeben.";
+    value.m365 = m365;
+  }
+
+  if (value.inboundToTickets) {
+    const inboundPossible = (kind === "smtp" && value.imap && value.imap.enabled) || (kind === "m365" && value.m365 && value.m365.inbound);
+    if (!inboundPossible) errors.inboundToTickets = "Dafür muss der Eingang (IMAP bzw. Posteingang lesen) eingeschaltet sein.";
+  }
+  return result(value, errors);
+}
+
+// --- interne API: Versand --------------------------------------------------------------------
+function addressList(v, field, errors, { required = false } = {}) {
+  const list = v === undefined || v === null || v === "" ? [] : Array.isArray(v) ? v : [v];
+  const out = [];
+  for (const raw of list) {
+    const a = line(raw, 254).toLowerCase();
+    if (!isEmail(a)) {
+      errors[field] = `Ungültige Adresse: ${String(raw).slice(0, 80)}`;
+      return [];
+    }
+    if (!out.includes(a)) out.push(a);
+  }
+  if (required && out.length === 0) errors[field] = "Mindestens ein Empfänger.";
+  if (out.length > MAX_RECIPIENTS) errors[field] = `Höchstens ${MAX_RECIPIENTS} Empfänger.`;
+  return out;
+}
+
+function messageIdList(v) {
+  const list = Array.isArray(v) ? v : v ? String(v).split(/\s+/) : [];
+  return list.map((x) => line(x, 500)).filter((x) => /^<[^<>\s]+>$/.test(x)).slice(0, 50);
+}
+
+function validateSend(input) {
+  const src = input && typeof input === "object" ? input : {};
+  const errors = {};
+  const value = {
+    app: line(src.app, 40).toLowerCase(),
+    to: addressList(src.to, "to", errors, { required: true }),
+    cc: addressList(src.cc, "cc", errors),
+    subject: line(src.subject, MAX_SUBJECT),
+    text: str(src.text, MAX_TEXT).replace(/\r\n/g, "\n"),
+    html: src.html ? String(src.html).slice(0, MAX_TEXT) : null,
+    replyTo: null,
+    inReplyTo: null,
+    references: messageIdList(src.references),
+    signature: src.signature === true,
+    attachments: [],
+  };
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(value.app)) errors.app = "app fehlt.";
+  if (!value.subject) errors.subject = "Betreff fehlt.";
+  if (!value.text && !value.html) errors.text = "Text fehlt.";
+  if (src.replyTo) {
+    const r = line(src.replyTo, 254).toLowerCase();
+    if (isEmail(r)) value.replyTo = r;
+    else errors.replyTo = "Ungültige Antwortadresse.";
+  }
+  if (src.inReplyTo) {
+    const ids = messageIdList([src.inReplyTo]);
+    if (ids.length) value.inReplyTo = ids[0];
+    else errors.inReplyTo = "In-Reply-To muss eine Message-ID in <…> sein.";
+  }
+  if (src.attachments !== undefined && !Array.isArray(src.attachments)) errors.attachments = "attachments muss eine Liste sein.";
+  let total = 0;
+  for (const a of Array.isArray(src.attachments) ? src.attachments.slice(0, 20) : []) {
+    const filename = line(a && a.filename, 200).replace(/[\\/]/g, "_");
+    const contentType = line(a && a.contentType, 100) || "application/octet-stream";
+    const b64 = typeof (a && a.contentBase64) === "string" ? a.contentBase64.replace(/\s+/g, "") : "";
+    if (!filename || !b64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) {
+      errors.attachments = "Anhang ohne Dateinamen oder mit ungültigem Inhalt.";
+      break;
+    }
+    if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
+      errors.attachments = `Ungültiger Inhaltstyp bei ${filename}.`;
+      break;
+    }
+    const content = Buffer.from(b64, "base64");
+    total += content.length;
+    value.attachments.push({ filename, contentType, content });
+  }
+  if (Array.isArray(src.attachments) && src.attachments.length > 20) errors.attachments = "Höchstens 20 Anhänge.";
+  if (total > MAX_ATTACHMENT_TOTAL) errors.attachments = "Anhänge zusammen höchstens 10 MB.";
+  return result(value, errors);
+}
+
+// --- interne API: notify ----------------------------------------------------------------------
+function validateNotify(input, getEvent) {
+  const src = input && typeof input === "object" ? input : {};
+  const errors = {};
+  const rec = src.recipients && typeof src.recipients === "object" ? src.recipients : {};
+  const users = (Array.isArray(rec.users) ? rec.users : []).map((u) => line(u, 150)).filter(Boolean);
+  const groups = (Array.isArray(rec.groups) ? rec.groups : []).map((g) => line(g, 150)).filter(Boolean);
+  const value = {
+    app: line(src.app, 40).toLowerCase(),
+    event: line(src.event, 80),
+    actor: line(src.actor, 150) || null,
+    users: [...new Set(users)].slice(0, 500),
+    groups: [...new Set(groups)].slice(0, 20),
+    subject: line(src.subject, MAX_SUBJECT),
+    text: str(src.text, 20000).replace(/\r\n/g, "\n"),
+    url: null,
+    dedupeKey: line(src.dedupeKey, 200) || null,
+  };
+  if (!/^[a-z][a-z0-9-]{0,39}$/.test(value.app)) errors.app = "app fehlt.";
+  if (!getEvent(value.event)) errors.event = "Unbekanntes Ereignis.";
+  if (!value.users.length && !value.groups.length) errors.recipients = "Keine Empfänger (users oder groups).";
+  if (!value.subject) errors.subject = "Betreff fehlt.";
+  if (!value.text) errors.text = "Text fehlt.";
+  if (src.url) {
+    try {
+      const u = new URL(String(src.url));
+      if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("x");
+      value.url = u.toString().slice(0, 1000);
+    } catch {
+      errors.url = "url muss mit http(s):// beginnen.";
+    }
+  }
+  return result(value, errors);
+}
+
+module.exports = {
+  WEEKDAYS, WEEKDAY_LABELS, MAX_ATTACHMENT_TOTAL,
+  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify,
+};

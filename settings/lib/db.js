@@ -1,0 +1,102 @@
+// SQLite-Speicher von settings. Eine Datei unter SETTINGS_DATA_DIR (/data im Container, Volume
+// settings_data, im Backup-Umfang). Zeitstempel sind Unix-Millisekunden.
+//
+//   kv                     Schlüssel/Wert (JSON): company, mail (Konnektor, Geheimnisse
+//                          verschlüsselt), mail.status (zuletzt gesendet/abgeholt, letzter Fehler)
+//   notification_prefs     persönliche Wahl je Nutzer und Ereignis (überschreibt die Vorgabe)
+//   notification_defaults  vom Admin gesetzte Vorgabe je Ereignis (überschreibt den Katalog)
+//   notify_dedupe          dedupeKey je Empfänger, 1 h
+//   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
+"use strict";
+const path = require("path");
+const fs = require("fs");
+const Database = require("better-sqlite3");
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS schema_version (
+  version INTEGER PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS notification_prefs (
+  username TEXT NOT NULL,
+  event TEXT NOT NULL,
+  mail INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (username, event)
+);
+CREATE TABLE IF NOT EXISTS notification_defaults (
+  event TEXT PRIMARY KEY,
+  mail INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+CREATE TABLE IF NOT EXISTS notify_dedupe (
+  key TEXT PRIMARY KEY,
+  ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  before_json TEXT,
+  after_json TEXT
+);
+CREATE INDEX IF NOT EXISTS audit_ts ON audit (ts DESC);
+`;
+
+let singleton = null;
+
+function dataDir() {
+  return process.env.SETTINGS_DATA_DIR || "/data";
+}
+
+function openDb(file) {
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  db.exec(SCHEMA);
+  const has = db.prepare("SELECT 1 FROM schema_version WHERE version = 1").get();
+  if (!has) db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (1, ?)").run(Date.now());
+  return db;
+}
+
+function getDb() {
+  if (singleton) return singleton;
+  const dir = dataDir();
+  fs.mkdirSync(dir, { recursive: true });
+  singleton = openDb(path.join(dir, "settings.sqlite"));
+  return singleton;
+}
+
+// Nur für Tests: neue Datei im neuen Verzeichnis.
+function resetDb() {
+  if (singleton) singleton.close();
+  singleton = null;
+}
+
+function kvGet(db, key, fallback = null) {
+  const row = db.prepare("SELECT value FROM kv WHERE key = ?").get(key);
+  if (!row) return fallback;
+  try {
+    return JSON.parse(row.value);
+  } catch {
+    return fallback;
+  }
+}
+
+function kvSet(db, key, value, actor = null) {
+  db.prepare(
+    "INSERT INTO kv (key, value, updated_at, updated_by) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+  ).run(key, JSON.stringify(value), Date.now(), actor);
+}
+
+module.exports = { getDb, resetDb, openDb, kvGet, kvSet };
