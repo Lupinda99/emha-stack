@@ -190,7 +190,10 @@ function createApp() {
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist
-  // sich mit SETTINGS_INTERNAL_SECRET aus. Die Antwort steuert, was settings mit der Nachricht tut:
+  // sich mit TICKETS_INBOUND_SECRET aus — einem Geheimnis, das NUR settings und tickets kennen.
+  // Nicht SETTINGS_INTERNAL_SECRET: das haben auch status/share/doku, die sonst Kundenmails
+  // einschleusen könnten (Sicherheitsreview 2026-09-23). Ohne gesetztes Secret ist der Endpunkt
+  // zu (404, wie ein unbekannter Pfad). Die Antwort steuert, was settings mit der Nachricht tut:
   //   2xx  verarbeitet (auch „verworfen" — Dublette, Auto-Antwort, Schleife …) → als gelesen markieren
   //   4xx  dauerhaft kaputt (Format) → als gelesen markieren, im Protokoll vermerken
   //   5xx  später erneut (Datenbank klemmt; oder Eingang „durch Umgebung belegt", s. u.)
@@ -198,14 +201,14 @@ function createApp() {
   // der zentrale Eingang wird NICHT angenommen. Bewusst 503 statt 4xx: settings lässt die Nachricht
   // dann ungelesen liegen — zeigen beide auf dasselbe Postfach, holt der eigene Abruf sie ab, statt
   // dass settings sie als gelesen markiert und sie so dem eigenen Abruf entzieht.
-  const SETTINGS_INTERNAL_SECRET = process.env.SETTINGS_INTERNAL_SECRET || "";
+  const TICKETS_INBOUND_SECRET = process.env.TICKETS_INBOUND_SECRET || "";
   function settingsAuth(req, res) {
-    if (!SETTINGS_INTERNAL_SECRET) {
-      res.status(503).json({ error: "nicht-eingerichtet" });
+    if (!TICKETS_INBOUND_SECRET) {
+      res.status(404).end();
       return false;
     }
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(SETTINGS_INTERNAL_SECRET);
+    const want = Buffer.from(TICKETS_INBOUND_SECRET);
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
       res.status(404).end();
       return false;
@@ -1383,7 +1386,7 @@ function createApp() {
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
         // Zentraler Eingang (settings → POST /api/internal/mail/inbound) nur, wenn KEIN eigener
         // IMAP-Abruf läuft — sonst ist er „durch Umgebung belegt".
-        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.SETTINGS_INTERNAL_SECRET, blockedByEnv: inbound.imapConfigured() },
+        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.TICKETS_INBOUND_SECRET, blockedByEnv: inbound.imapConfigured() },
         inbound: imap.configured
           ? { configured: true, host: imap.host, port: imap.port, secure: imap.secure, user: imap.user, folder: imap.folder }
           : { configured: false, host: imap.host || null, folder: imap.folder || null },
@@ -3078,17 +3081,26 @@ function createApp() {
     saveAttachment: ({ ticketId, commentId, filename, mime, size, content }) =>
       storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy: null }),
     // Eingangsbestätigung nur, wenn SMTP eingerichtet ist — sonst passiert schlicht nichts.
-    confirm: async (ticket) => {
+    // Läuft im HINTERGRUND (followUps): handleMail wartet nicht auf den Mailserver. Sonst hinge
+    // die Antwort an settings am Versand — bei einem langsamen Server liefe settings' 30-s-Grenze
+    // ab, die Nachricht käme erneut (Sicherheitsreview 2026-09-23). Dasselbe gilt für den
+    // eigenen IMAP-Abruf, der so nicht an einem hängenden SMTP-Server stehen bleibt.
+    confirm: (ticket) => {
       if (!emailAvailable()) return;
-      const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
-      if (sent && sent.messageId) {
-        try {
-          db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
-            .run(sent.messageId, ticket.id, fromAddress() || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
-        } catch (err) {
-          console.error("tickets: Bestätigungsmail konnte nicht protokolliert werden:", err.message);
+      const p = (async () => {
+        const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+        if (sent && sent.messageId) {
+          try {
+            db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
+              .run(sent.messageId, ticket.id, fromAddress() || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
+          } catch (err) {
+            console.error("tickets: Bestätigungsmail konnte nicht protokolliert werden:", err.message);
+          }
         }
-      }
+      })()
+        .catch((err) => console.error(`tickets: Eingangsbestätigung zu ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
+        .finally(() => followUps.delete(p));
+      followUps.add(p);
     },
   };
   app.mailHooks = mailHooks;

@@ -158,7 +158,12 @@ function parseTicketNumber(subject) {
 function messageIdOf(mail) {
   const raw = String((mail && mail.messageId) || "").trim();
   if (raw) return raw.slice(0, 500);
-  const basis = `${senderAddress(mail)}|${mail && mail.subject}|${(mail && mail.date && new Date(mail.date).getTime()) || ""}|${(mail && mail.text ? String(mail.text).slice(0, 500) : "")}`;
+  // Grundlage: Absender, Betreff, Datum und Anfang des Textes (ersatzweise des HTML-Teils) — so
+  // ergibt auch eine erneut gelieferte Mail ohne Message-ID (zentraler Eingang nach Zeitüberschreitung)
+  // kein zweites Ticket.
+  const body = mail && mail.text ? String(mail.text) : mail && mail.html ? String(mail.html) : "";
+  const date = mail && mail.date ? new Date(mail.date).getTime() : NaN;
+  const basis = `${senderAddress(mail)}|${(mail && mail.subject) || ""}|${Number.isFinite(date) ? date : ""}|${body.slice(0, 500)}`;
   return `<sha256-${crypto.createHash("sha256").update(basis).digest("hex").slice(0, 32)}@tickets.local>`;
 }
 
@@ -250,7 +255,15 @@ async function handleMail(mail, hooks) {
   if (!ticket) return record("fehler");
   for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: null, ...a });
   const result = record("ticket", { ticketId: ticket.id, attachments: attachments.length, assigned: !!match });
-  if (hooks.confirm) await hooks.confirm(ticket);
+  // Eingangsbestätigung NICHT abwarten: die Weitergabe (settings, IMAP-Abruf) soll sofort ihr
+  // Ergebnis bekommen und nicht am Mailversand hängen. Ein Fehler landet im Log.
+  if (hooks.confirm) {
+    try {
+      Promise.resolve(hooks.confirm(ticket)).catch((err) => console.error("tickets: Eingangsbestätigung fehlgeschlagen:", (err && err.message) || err));
+    } catch (err) {
+      console.error("tickets: Eingangsbestätigung fehlgeschlagen:", err.message);
+    }
+  }
   return result;
 }
 
