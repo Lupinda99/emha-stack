@@ -5454,7 +5454,14 @@ async function globalSearch(q) {
         // so a "Zugangsdaten"-Treffer doesn't leave the user hunting for it themselves.
         // IT-Dokumentation lives at /kunden/:id/it-doku again (2026-09-15) — the bare /kunden/:id
         // is the Kunden-Dashboard, which is not where a specific record hit belongs.
-        link: `/kunden/${r.customer_id}/it-doku?tab=${rt.urlSegment}`,
+        // VLANs sind die eine Ausnahme: sie sind seit 2026-09-15 KEIN Reiter der
+        // IT-Dokumentation mehr, sondern eine eigene Seite (app.js, renderVlansPage). Ein
+        // `?tab=vlans` landete deshalb stillschweigend auf dem Vorgabereiter Netzwerk — der
+        // Treffer war sichtbar, führte aber nirgendwohin.
+        link:
+          rt.urlSegment === "vlans"
+            ? `/kunden/${r.customer_id}/vlans`
+            : `/kunden/${r.customer_id}/it-doku?tab=${rt.urlSegment}`,
       })
     );
   }

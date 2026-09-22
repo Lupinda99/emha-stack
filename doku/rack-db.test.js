@@ -235,12 +235,34 @@ if (!enabled) {
 
   // --- Ports: Label, Verbindungen, Anzahl ändern ----------------------------------------------------
 
-  test("einen Port beschriften", async () => {
+  // Die Beschriftung steht seit Runde 3 auch im Verlauf (Review Runde 3, Befund I3): bis dahin war
+  // das die einzige Schreibroute der Schrank-Welt ohne Eintrag — wer eine Beschriftung änderte oder
+  // leerte, tat das spurlos. Der Eintrag hängt am Gerät, weil ein Port für sich nirgends auftaucht.
+  test("einen Port beschriften — mit Verlaufseintrag am Gerät", async () => {
     const ports = await portsOf(fixture.panel);
     fixture.panelPort1 = ports[0].id;
+    const vorher = audit.length;
     const res = await json("PATCH", `/api/ports/${fixture.panelPort1}`, { label: "Büro 1 links" });
     assert.equal(res.status, 200);
     assert.equal(res.body.port.label, "Büro 1 links");
+
+    const eintraege = audit.slice(vorher);
+    assert.equal(eintraege.length, 1, "genau ein Eintrag");
+    const eintrag = eintraege[0];
+    assert.equal(eintrag.customerId, fixture.kunde, "der Kunde wird über Port → Gerät → Schrank aufgelöst");
+    assert.equal(eintrag.customerName, "Schrank-Kunde");
+    assert.equal(eintrag.entityType, "device");
+    assert.equal(eintrag.entityName, "PP-01");
+    assert.equal(eintrag.action, "updated");
+    assert.equal(eintrag.detail, `Port ${ports[0].port_number} beschriftet`);
+    assert.equal(eintrag.actor, "tester");
+    // Die Beschriftung selbst steht NICHT im Verlauf — sie kann alles enthalten, auch einen Namen.
+    assert.ok(!JSON.stringify(eintrag).includes("Büro 1 links"));
+
+    // Gleiche Beschriftung noch einmal: keine Änderung, also auch kein zweiter Eintrag.
+    const nochmal = audit.length;
+    assert.equal((await json("PATCH", `/api/ports/${fixture.panelPort1}`, { label: "Büro 1 links" })).status, 200);
+    assert.equal(audit.length, nochmal, "unveränderte Beschriftung schreibt keinen Eintrag");
 
     const unbekannt = await json("PATCH", `/api/ports/999999`, { label: "x" });
     assert.equal(unbekannt.status, 404);
@@ -355,6 +377,22 @@ if (!enabled) {
     assert.equal(jetzt.status, 200);
     const nachher = await portsOf(fixture.switch);
     assert.deepEqual(nachher.filter((p) => p.kind === "sfp").map((p) => p.port_number), [49, 50, 51, 52]);
+  });
+
+  // Review Runde 3, Befund M6: bis dahin lief die SFP-Umnummerierung (Negativ-Zwischenschritt plus
+  // Neuvergabe) bei JEDEM Geräte-PATCH — auch bei einem reinen Umbenennen. `xmin` ist die
+  // Zeilenversion in Postgres: sie ändert sich bei jedem UPDATE, auch wenn der Wert derselbe
+  // bleibt. Ist sie hinterher unverändert, wurde die Zeile wirklich nicht angefasst.
+  test("Ein PATCH ohne Änderung der Portanzahlen fasst keine Port-Zeile an", async () => {
+    const spalten = `SELECT id, port_number, xmin::text AS version FROM ports WHERE device_id = $1 ORDER BY id`;
+    const vorher = await db.pool.query(spalten, [fixture.switch]);
+
+    const res = await json("PATCH", `/api/devices/${fixture.switch}`, { name: "SW-01", poe: true });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.device.poe, true);
+
+    const nachher = await db.pool.query(spalten, [fixture.switch]);
+    assert.deepEqual(nachher.rows, vorher.rows, "die SFP-Ports wurden ohne Anlass neu geschrieben");
   });
 
   // --- Patchliste (Spec §5.2) -----------------------------------------------------------------------

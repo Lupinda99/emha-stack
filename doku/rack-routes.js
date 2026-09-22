@@ -499,24 +499,33 @@ module.exports = function registerRackRoutes(app, deps) {
           throw conflict;
         }
       }
-      if (sfp.length > 0) {
+      // Umnummeriert wird nur, wenn sich eine der beiden Portanzahlen wirklich geändert hat. Jeder
+      // andere PATCH (Umbenennen, Position, PoE, Know-Link …) schrieb bisher jede SFP-Zeile des
+      // Geräts zweimal um und vergab am Ende exakt dieselben Nummern — Schreiblast auf genau den
+      // Zeilen, an denen Verbindungen und Beschriftungen hängen, ohne jede Wirkung.
+      const portCountsChanged = portCount !== device.port_count || sfpPortCount !== device.sfp_port_count;
+      if (portCountsChanged && sfp.length > 0) {
         // SFP zählt hinter RJ45 weiter — ändert sich die RJ45-Anzahl, müssen die bleibenden
         // SFP-Ports umnummeriert werden. Zwischenschritt ins Negative, weil UNIQUE(device_id,
         // port_number) sofort und zeilenweise prüft: ohne ihn kollidierte 25 → 49 mit einem noch
         // nicht verschobenen Nachbarn. Verbindungen und Beschriftungen hängen an der Port-Kennung
         // und überleben das Umnummerieren unverändert.
         await client.query(`UPDATE ports SET port_number = -port_number WHERE device_id = $1 AND kind <> 'rj45'`, [device.id]);
+        if (keptSfp > 0) {
+          // Muss zum Negativ-Schritt gehören: ohne ihn stünden die Nummern negativ in der Tabelle.
+          await client.query(
+            `UPDATE ports p SET port_number = $2::int + o.rn
+               FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
+                       FROM ports WHERE device_id = $1 AND kind <> 'rj45') o
+              WHERE p.id = o.id`,
+            [device.id, portCount]
+          );
+        }
       }
+      // Die beiden createPorts-Aufrufe bleiben ungeschützt: bei unveränderten Anzahlen ist
+      // generate_series() leer (von > bis), sie kosten also nichts — füllen aber eine Lücke auf,
+      // falls einem Gerät einmal Port-Zeilen fehlen.
       await createPorts(client, device.id, { rj45From: keptRj45 + 1, rj45To: portCount });
-      if (keptSfp > 0) {
-        await client.query(
-          `UPDATE ports p SET port_number = $2::int + o.rn
-             FROM (SELECT id, row_number() OVER (ORDER BY port_number DESC) AS rn
-                     FROM ports WHERE device_id = $1 AND kind <> 'rj45') o
-            WHERE p.id = o.id`,
-          [device.id, portCount]
-        );
-      }
       await createPorts(client, device.id, {
         sfpFrom: portCount + keptSfp + 1, sfpTo: portCount + sfpPortCount,
       });
@@ -693,12 +702,39 @@ module.exports = function registerRackRoutes(app, deps) {
 
   // --- Ports --------------------------------------------------------------------------------------
 
+  // Eine Port-Beschriftung IST Dokumentation: sie sagt, was an dem Port hängt. Bis Runde 3 war sie
+  // die einzige Schreibroute der Schrank-Ansicht ohne Verlaufseintrag — eine geänderte oder
+  // gelöschte Beschriftung ließ sich hinterher niemandem zuordnen. Der Kunde kommt wie überall
+  // sonst hier über Port → Gerät → Schrank (die Port-Zeile selbst kennt keinen Kunden), und der
+  // Eintrag hängt am GERÄT, weil ein Port für sich in keiner Ansicht auftaucht.
   app.patch("/api/ports/:id", async (req, res) => {
+    const label = (req.body.label || "").trim();
+    const vorher = await pool.query(
+      `SELECT p.label, p.port_number, d.name AS device_name, r.customer_id, c.name AS customer_name
+         FROM ports p JOIN devices d ON d.id = p.device_id
+         JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+        WHERE p.id = $1`,
+      [req.params.id]
+    );
     const { rows } = await pool.query(`UPDATE ports SET label = $1 WHERE id = $2 RETURNING *`, [
-      (req.body.label || "").trim(),
+      label,
       req.params.id,
     ]);
     if (rows.length === 0) return res.status(404).json({ error: "Port nicht gefunden" });
+    // Nur bei echter Änderung, und nur wenn der Kunde auflösbar war (ein verwaister Port ohne
+    // Gerät/Schrank soll die Beschriftung trotzdem speichern können, statt hier zu scheitern).
+    const ctx = vorher.rows[0];
+    if (ctx && ctx.label !== label) {
+      await logAudit(pool, {
+        customerId: ctx.customer_id,
+        customerName: ctx.customer_name,
+        entityType: "device",
+        entityName: ctx.device_name,
+        action: "updated",
+        detail: viaAssistant(req, `Port ${ctx.port_number} beschriftet`),
+        actor: currentUser(req),
+      });
+    }
     res.json({ port: rows[0] });
   });
 
