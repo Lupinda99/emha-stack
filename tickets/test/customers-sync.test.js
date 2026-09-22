@@ -201,12 +201,17 @@ test("summary: unbekannte central_id liefert 404, bekannte liefert Zahlen mit De
     assert.ok(centralId);
     const r = await call(boot.base, "GET", `/api/internal/customers/${centralId}/summary`, { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } });
     assert.equal(r.status, 200);
-    assert.ok(Array.isArray(r.data.items) && r.data.items.length >= 2 && r.data.items.length <= 4);
+    // Seit dem Console-Vertrag (2026-09-22, Abschnitt 2.2): jedes Element hat ein `kind`, und der
+    // Deep-Link trägt die ZENTRALE Kennung (uuid), nicht mehr die lokale Zahl.
+    assert.ok(Array.isArray(r.data.items) && r.data.items.length >= 2);
     for (const item of r.data.items) {
       assert.equal(typeof item.label, "string");
-      assert.equal(typeof item.value, "number");
-      assert.match(item.url, /#\/(tickets|contracts)\?customer=\d+/);
+      assert.ok(["ticket", "count", "contract"].includes(item.kind), `unerwartetes kind: ${item.kind}`);
+      assert.ok(item.value !== undefined && item.value !== null);
+      assert.match(item.url, /#\/(tickets|contracts)(\/\d+)?\?customer=/);
+      assert.ok(item.url.includes(`customer=${encodeURIComponent(centralId)}`), "Deep-Link muss die zentrale Kennung tragen");
     }
+    assert.ok(r.data.items.some((i) => i.kind === "count" && i.label === "Offene Tickets"));
   } finally {
     await boot.close();
   }

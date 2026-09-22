@@ -1,0 +1,260 @@
+// Operations Console: die drei internen Endpunkte dieses Moduls in einer Datei, damit sie ohne
+// laufenden Server prüfbar sind (test/console.test.js) und server.js nur noch verdrahtet.
+//
+// Verbindlich aus dem Umsetzungsvertrag (docs/superpowers/specs/2026-09-22-ops-console-design.md,
+// Abschnitt 2.2):
+//   GET /api/internal/attention                      -> { items: [AttentionItem] }
+//   GET /api/internal/search?q=&limit=               -> { results: [SearchResult] }
+//   GET /api/internal/customers/:centralId/summary   -> { items: [{ kind, label, value, url, … }] }
+// Alle URLs absolut und mit `?customer=<centralId>` (uuid), nie mit der lokalen Zahl — die Shell
+// hängt den Parameter an, und jede App löst ihn über `central_id` auf.
+//
+// Keine Geheimnisse, keine Beschreibungstexte, keine Melder-Adressen in diesen Antworten: sie
+// landen im Cockpit eines Nutzers, dessen Rechte diese App nicht kennt. Sichtbar ist nur, was auf
+// einer Ticketliste ohnehin steht (Nummer, Titel, Status, Priorität, Kunde, Zuständiger).
+const { ticketSla } = require("./sla");
+const { activeCustomerSql } = require("./visibility");
+const { contractUsage, todayIso } = require("./contracts");
+
+const MODULE = "tickets";
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+const STATUS_WORDS = { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde", geloest: "Gelöst", geschlossen: "Geschlossen" };
+const PRIORITY_WORDS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
+
+// Ein Ticket erzeugt HÖCHSTENS EIN Element in der Attention Queue — sonst stünde dasselbe Ticket
+// dreimal untereinander (SLA verletzt + nicht zugewiesen + heute fällig). Gewinner ist die
+// dringlichste zutreffende Regel, die Reihenfolge hier ist die Rangfolge.
+const RULES = [
+  { key: "sla_verletzt", severity: "critical" },
+  { key: "sla_bald", severity: "warning" },
+  { key: "unassigned", severity: "warning" },
+  { key: "wartet_kunde", severity: "info" },
+  { key: "faellig_heute", severity: "info" },
+];
+const RULE_RANK = Object.fromEntries(RULES.map((r, i) => [r.key, i]));
+
+function iso(ms) {
+  return ms ? new Date(ms).toISOString() : null;
+}
+
+// Tagesgrenzen in der Zeitzone des Dienstes. Die Container laufen mit derselben TZ wie der
+// Betrieb, deshalb ist „heute" hier dasselbe „heute" wie in der Oberfläche.
+function dayBounds(now) {
+  const d = new Date(now);
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return { start, end: start + DAY - 1 };
+}
+
+function ticketPath(ticket) {
+  return `/#/tickets/${ticket.id}`;
+}
+
+// URL mit `?customer=<centralId>` im Hash-Query. Ohne zentrale Kennung (Kunde noch nicht im
+// Kundenstamm) bleibt der Parameter weg statt eine lokale Zahl vorzutäuschen.
+function absUrl(baseUrl, path, centralId) {
+  const url = `${baseUrl}${path}`;
+  if (!centralId) return url;
+  return `${url}${path.includes("?") ? "&" : "?"}customer=${encodeURIComponent(centralId)}`;
+}
+
+function ticketLabel(number) {
+  return `T-${number}`;
+}
+
+// --- Attention Queue ------------------------------------------------------------------------------
+
+// Welche Regel greift bei diesem Ticket? `null`, wenn keine.
+function classify(row, now, bounds) {
+  const sla = ticketSla(row, now);
+  if (sla.worst === "verletzt") {
+    return {
+      key: "sla_verletzt",
+      problem: "SLA-Frist überschritten",
+      since: row.sla_resolve_due_at && row.sla_resolve_due_at < now ? row.sla_resolve_due_at : row.sla_response_due_at,
+      impact: `Priorität ${PRIORITY_WORDS[row.priority] || row.priority}`,
+    };
+  }
+  if (sla.remainingMs != null && sla.remainingMs > 0 && sla.remainingMs < 2 * HOUR) {
+    const minutes = Math.max(1, Math.round(sla.remainingMs / 60000));
+    return {
+      key: "sla_bald",
+      problem: `SLA-Frist läuft in ${minutes} Minuten ab`,
+      since: row.created_at,
+      impact: `Priorität ${PRIORITY_WORDS[row.priority] || row.priority}`,
+    };
+  }
+  if (!row.assignee && row.created_at <= now - HOUR) {
+    return {
+      key: "unassigned",
+      problem: "Seit über einer Stunde niemandem zugewiesen",
+      since: row.created_at,
+      impact: null,
+    };
+  }
+  if (row.status === "wartet_kunde" && row.updated_at <= now - 3 * DAY) {
+    const days = Math.floor((now - row.updated_at) / DAY);
+    return {
+      key: "wartet_kunde",
+      problem: `Wartet seit ${days} Tagen auf den Kunden`,
+      since: row.updated_at,
+      impact: null,
+    };
+  }
+  if (row.due_at && row.due_at >= bounds.start && row.due_at <= bounds.end) {
+    return { key: "faellig_heute", problem: "Heute fällig", since: row.due_at, impact: null };
+  }
+  return null;
+}
+
+// Alle offenen Tickets aktiver Kunden, bewertet. Ohne Kundenfilter — die Console filtert selbst
+// (Vertrag 2.2). `names` ist die Anzeigenamen-Tabelle aus server.js (username -> Name).
+function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limit = 200 } = {}) {
+  const rows = db
+    .prepare(
+      `SELECT t.*, c.name AS customer_name, c.central_id AS customer_central_id
+         FROM tickets t JOIN customers c ON c.id = t.customer_id
+        WHERE t.status NOT IN ('geloest','geschlossen') AND ${activeCustomerSql("t.customer_id")}
+        ORDER BY t.updated_at DESC`
+    )
+    .all();
+  const bounds = dayBounds(now);
+  const items = [];
+  for (const row of rows) {
+    const hit = classify(row, now, bounds);
+    if (!hit) continue;
+    const rule = RULES[RULE_RANK[hit.key]];
+    const url = absUrl(baseUrl, ticketPath(row), row.customer_central_id);
+    items.push({
+      id: `${MODULE}:ticket:${row.id}`,
+      severity: rule.severity,
+      module: MODULE,
+      customer: row.customer_central_id ? { id: row.customer_central_id, name: row.customer_name } : null,
+      object: { type: "ticket", label: `${ticketLabel(row.number)} · ${row.title}`, url },
+      problem: hit.problem,
+      since: iso(hit.since || row.created_at),
+      impact: hit.impact,
+      owner: row.assignee ? names.get(row.assignee) || row.assignee : null,
+      action: { label: "Ticket öffnen", url },
+      _rank: RULE_RANK[hit.key],
+      _since: hit.since || row.created_at,
+    });
+  }
+  items.sort((a, b) => a._rank - b._rank || a._since - b._since);
+  return items.slice(0, limit).map(({ _rank, _since, ...rest }) => rest);
+}
+
+// --- Suche ----------------------------------------------------------------------------------------
+
+// Tickets (Nummer, Titel, Melder) und Verträge. `q` mindestens zwei Zeichen, `limit` höchstens 20 —
+// beides prüft der Aufrufer, hier wird nur noch gekappt.
+function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
+  const term = String(q || "").trim().slice(0, 100);
+  if (term.length < 2) return [];
+  const max = Math.min(20, Math.max(1, Number(limit) || 20));
+  const like = `%${term}%`;
+  const numeric = term.replace(/^t-?/i, "");
+
+  const tickets = db
+    .prepare(
+      `SELECT t.id, t.number, t.title, t.status, t.priority, t.reporter_name, t.updated_at,
+              c.name AS customer_name, c.central_id AS customer_central_id
+         FROM tickets t JOIN customers c ON c.id = t.customer_id
+        WHERE (t.title LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
+          AND ${activeCustomerSql("t.customer_id")}
+        ORDER BY (CAST(t.number AS TEXT) = ?) DESC, t.updated_at DESC
+        LIMIT ?`
+    )
+    .all(like, like, numeric, numeric, max);
+
+  const results = tickets.map((r, i) => ({
+    type: "ticket",
+    label: `${ticketLabel(r.number)} · ${r.title}`,
+    sub: `${STATUS_WORDS[r.status] || r.status} · ${r.customer_name}`,
+    url: absUrl(baseUrl, ticketPath(r), r.customer_central_id),
+    customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+    // Ein Nummerntreffer steht oben, danach fällt die Bewertung mit der Position.
+    score: Math.round((1 - i / (max + 1)) * 100) / 100,
+  }));
+
+  if (results.length < max) {
+    const contracts = db
+      .prepare(
+        `SELECT ct.id, ct.name, ct.kind, ct.active, c.name AS customer_name, c.central_id AS customer_central_id
+           FROM contracts ct JOIN customers c ON c.id = ct.customer_id
+          WHERE ct.name LIKE ? AND ${activeCustomerSql("ct.customer_id")}
+          ORDER BY ct.active DESC, ct.name COLLATE NOCASE ASC
+          LIMIT ?`
+      )
+      .all(like, max - results.length);
+    for (const [i, r] of contracts.entries()) {
+      results.push({
+        type: "contract",
+        label: r.name,
+        sub: `${r.customer_name}${r.active ? "" : " · inaktiv"}`,
+        url: absUrl(baseUrl, "/#/contracts", r.customer_central_id),
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        score: Math.round((0.5 - i / ((max + 1) * 2)) * 100) / 100,
+      });
+    }
+  }
+  return results.slice(0, max);
+}
+
+// --- Cockpit-Kachel (summary) ---------------------------------------------------------------------
+
+// `kind` je Element (Vertrag 2.2): bis zu fünf offene Tickets einzeln (`ticket`), die Zähler als
+// `count`, jeder aktive Vertrag mit Restkontingent als `contract`.
+function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = 5 } = {}) {
+  const centralId = customer.central_id || null;
+  const listUrl = absUrl(baseUrl, "/#/tickets", centralId);
+  const items = [];
+
+  const open = db
+    .prepare(
+      `SELECT * FROM tickets
+        WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')
+        ORDER BY updated_at DESC LIMIT ?`
+    )
+    .all(customer.id, ticketLimit);
+  for (const row of open) {
+    const sla = ticketSla(row, now);
+    items.push({
+      kind: "ticket",
+      label: `${ticketLabel(row.number)} · ${row.title}`,
+      value: STATUS_WORDS[row.status] || row.status,
+      url: absUrl(baseUrl, ticketPath(row), centralId),
+      severity: sla.worst === "verletzt" ? "critical" : sla.worst === "bald_faellig" ? "warning" : null,
+      meta: { priority: row.priority, status: row.status },
+    });
+  }
+
+  const openTotal = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(customer.id).n;
+  const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(customer.id).n;
+  items.push({ kind: "count", label: "Offene Tickets", value: openTotal, url: listUrl });
+  items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
+
+  const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC").all(customer.id);
+  const contractsUrl = absUrl(baseUrl, "/#/contracts", centralId);
+  for (const contract of contracts) {
+    const usage = contractUsage(db, contract, today);
+    const value = usage.includedMinutes == null
+      ? "ohne Kontingent"
+      : usage.remainingMinutes >= 0
+        ? `${(usage.remainingMinutes / 60).toFixed(1)} h übrig`
+        : `${(Math.abs(usage.remainingMinutes) / 60).toFixed(1)} h über Kontingent`;
+    items.push({
+      kind: "contract",
+      label: contract.name,
+      value,
+      url: contractsUrl,
+      severity: usage.exceeded ? "warning" : null,
+      meta: { minutesUsed: usage.minutesUsed, includedMinutes: usage.includedMinutes, percent: usage.percent },
+    });
+  }
+  items.push({ kind: "count", label: "Aktive Verträge", value: contracts.length, url: contractsUrl });
+  return items;
+}
+
+module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, STATUS_WORDS, PRIORITY_WORDS };

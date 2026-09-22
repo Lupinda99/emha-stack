@@ -47,15 +47,109 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    Drucken.
 8. **Berichte** → Zeitraum wählen → Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote,
    Auslastung, Top-Kategorien, jede Tabelle einzeln als CSV.
-9. Als Administrator: **Verwaltung** → Kategorien und Tags anlegen, eine Ticket-Vorlage bauen,
-   Wartungspläne und Automatisierungsregeln einrichten, SLA-Standardwerte und Signatur setzen,
-   E-Mail-Konto prüfen.
+9. **Verwaltung** → Sammelreiter mit vier Unterpunkten (Pillen): Kunden, Leistungsnachweis,
+   Berichte und — nur für Administratoren — Einstellungen (Kategorien, Tags, Vorlagen,
+   Wartungspläne, Automatisierungsregeln, SLA-Standardwerte, Signatur, E-Mail-Konto).
 
 Die Übersicht zeigt Kennzahlen (offen je Status, SLA verletzt, bald fällig, nicht zugewiesen,
 gelöst in 7 Tagen) sowie die Listen „SLA verletzt“ und „Mir zugewiesen“ (Listen auf 50 Zeilen
-gekappt, die Zähler nicht). Alle Ansichten sind über die Adresse erreichbar (`#/tickets`,
-`#/tickets/12`, `#/board`, `#/customers`, `#/contracts`, `#/report`, `#/stats`, `#/admin`). Die
-Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets.
+gekappt, die Zähler nicht). Jede Kachel ist ein Filter: der Klick öffnet die Ticketliste mit
+genau dem Filter, den die Kachel zählt.
+
+### Ansichten und Adressen
+
+Sichtbar sind fünf Reiter: **Übersicht, Tickets, Board, Verträge** und der Sammelreiter
+**Verwaltung**. Unter 640 px wird die Reiterleiste zu einem waagerechten Scroller mit sichtbarem
+Rand; die Tabelle wird zur Kartenliste (Nr., Titel, Kunde, Status, Priorität, SLA-Rest — die
+übrigen Spalten sind dort ausgeblendet).
+
+| Adresse | Ansicht |
+|---|---|
+| `#/overview` | Übersicht (Kennzahlen, SLA verletzt, mir zugewiesen) |
+| `#/tickets` | Ticketliste |
+| `#/tickets/12` | Ticketakte |
+| `#/new?customer=&title=&source=` | Anlegen-Formular mit vorbelegten Feldern (s. u.) |
+| `#/board` | Board (Kanban) |
+| `#/contracts` | Verträge |
+| `#/verwaltung` | Sammelreiter, zuletzt benutzter Unterpunkt |
+| `#/customers` | Verwaltung → Kunden (Pflegeliste) |
+| `#/report` | Verwaltung → Leistungsnachweis |
+| `#/stats` | Verwaltung → Berichte |
+| `#/admin` | Verwaltung → Einstellungen (nur Administratoren) |
+
+Die vier alten Adressen `#/customers`, `#/report`, `#/stats` und `#/admin` bleiben gültig — sie
+öffnen den Sammelreiter mit der passenden Pille. Lesezeichen und alte Links funktionieren weiter.
+
+**Kundenparameter**: jede Ansicht mit Kundenbezug akzeptiert `?customer=` — sowohl im Hash
+(`#/tickets?customer=…`) als auch vor dem Rautezeichen (`/?customer=…`, so hängt die App-Shell ihn
+an). Als Wert gilt die **zentrale Kundenkennung (uuid)** aus dem Kundenstamm; eine reine Zahl wird
+weiterhin als lokale Kennung verstanden (Kompatibilität mit alten Links). Eine uuid, zu der es hier
+keinen Kunden gibt, setzt keinen Filter statt einen falschen. Wechselt der Kunde in der App-Shell
+(Ereignis `stack:customer`), zieht die Liste mit — steht schon derselbe Kunde im Filter, passiert
+nichts.
+
+**`#/new`** öffnet das Anlegen-Formular vorbelegt: `customer=<uuid|id>` setzt den Kunden,
+`title=<Text>` den Titel, `source=<monitoring|manual|…>` zeigt eine Herkunftszeile an und setzt bei
+`monitoring` die Kategorie „Störung“. Angelegt wird das Ticket erst beim Absenden, mit den Rechten
+des angemeldeten Nutzers — eine andere App kann darüber also kein Ticket erzeugen, nur eines
+vorschlagen. Die Spalte `source` des Tickets bleibt dabei `intern`; sie beschreibt, wie das Ticket
+technisch entstand (Oberfläche, Formular, E-Mail, Wartungsplan), nicht, wer den Link geschickt hat.
+
+Die Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets.
+
+### Filter, gespeicherte Ansichten, Spalten
+
+Sichtbar in der Leiste stehen **Status, Kunde, Zuständig und Suche**. „Weitere Filter“ klappt ein
+Panel mit **Priorität, Tag, Kategorie, Vertrag, Quelle, Zeitraum (angelegt ab/bis), Sortierung und
+Richtung** auf; jeder gesetzte weitere Filter erscheint darunter als entfernbarer Chip.
+„Zurücksetzen“ räumt alles ab.
+
+Über der Leiste liegen **gespeicherte Ansichten** als Chip-Reihe:
+
+| Ansicht | Filter |
+|---|---|
+| Meine offenen | alle offenen, Zuständig = ich |
+| Nicht zugewiesen | alle offenen ohne Zuständigen |
+| SLA kritisch | offen und mindestens eine Frist überschritten |
+| Wartet auf Kunde | Status „Wartet auf Kunde“ |
+| Heute fällig | offen, Fälligkeitsdatum heute |
+| Gelöst, nicht abgerechnet | gelöst und mit abrechenbarer Zeit daran |
+
+„Ansicht speichern“ legt eine eigene Ansicht (Name + aktueller Filter) an. Gespeichert wird in den
+Console-Prefs (`PUT /api/console/prefs`, Feld `savedFilters.tickets`); gibt es die Console-API auf
+diesem Host nicht, fällt die Ansicht auf den lokalen Browserspeicher zurück und sagt das auch
+(„nur in diesem Browser gespeichert“).
+
+„Spalten & Dichte“ blendet optionale Spalten ein und aus (Nr., Titel und Status bleiben immer
+sichtbar) und schaltet zwischen komfortabler und kompakter Zeilenhöhe. Beides gilt je Browser.
+
+### Ticketakte
+
+Der Kopf trägt Nummer, Titel, Status und Priorität, darunter die vier Kernangaben **Kunde
+(verlinkt in die Kundenakte), Gerät, Vertrag mit Restkontingent und SLA-Rest**. Aktionen sind nach
+Gewicht gestaffelt:
+
+- **primär**: „Lösen“ — erscheint, solange das Ticket offen ist;
+- **sekundär**: Zeit messen, Beobachten, Bearbeiten;
+- **kritisch**: „⋯“-Menü mit „Aus Ticket dokumentieren“ (öffnet `know` mit vorbelegtem Titel,
+  Kunde und Ticketnummer), „Runbook empfehlen“ (öffnet `runbooks` mit dem Kunden) und — hinter
+  einer Trennlinie — „Zusammenführen …“.
+
+Statuswechsel, Zuständigkeit und Priorität werden sofort gespeichert; eine Anzeige am Status-Kasten
+sagt „Speichert …“ bzw. „Gespeichert hh:mm“. Ein nicht abgeschickter Kommentar wird je Ticket im
+Browser gesichert und beim nächsten Öffnen mit Hinweis wiederhergestellt („Entwurf verwerfen“
+räumt ihn weg). Der Verlauf lässt sich auf **Technische Aktivität** (Status, Zeit, Zuweisung,
+Verknüpfungen, interne Notizen) oder **Kundenkommunikation** (Kommentare an den Melder, E-Mails)
+einschränken. Die Karte „Passendes Wissen“ zeigt Vorschläge aus `know`.
+
+**Zusammenführen** zeigt eine Vorschau, sobald die Zielnummer steht (wie viele Kommentare,
+Zeiteinträge, Minuten, Anhänge, Tags und Beobachter wandern, und ob der Kunde wechselt), und danach
+eine Bestätigung, die Objekt und Auswirkung benennt. **Massenaktionen** nennen vor der Ausführung
+die Zahl der betroffenen Tickets und die genaue Änderung; mehr als 200 Tickets auf einmal lehnt der
+Server ab. **Eine gelöschte Zeitbuchung** verlangt eine Bestätigung mit Minuten, Tag und
+Mitarbeiter und steht danach im Verlauf des Tickets (`time_deleted`); ebenso das Anlegen
+(`time_added`). Änderungen, die über den Assistenten bestätigt wurden, tragen einen eigenen
+Verlaufseintrag.
 
 ## Funktionen
 
@@ -94,13 +188,28 @@ Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets.
   nie gepullter Treffer wird einmal nachgezogen) und fällt erst danach auf die lokale Suche
   zurück (Kontakt-E-Mail → Ticket-Historie → eindeutige Firmendomain), unverändert falls kein
   Secret gesetzt oder der Kundenstamm nicht erreichbar ist.
-- **Cockpit-Endpunkt** für die Kundenakte im Kundenstamm: `GET
-  /api/internal/customers/:centralId/summary` liefert „Offene Tickets“, „Tickets gesamt“ und
-  „Aktive Verträge“ mit Deep-Links `#/tickets?customer=<lokale ID>` bzw.
-  `#/contracts?customer=<lokale ID>` (öffnet die jeweilige Liste vorgefiltert auf den Kunden).
-  Geprüft wird ausschließlich `CUSTOMERS_INTERNAL_SECRET` (nicht `INTERNAL_SECRET`) in einer
-  eigenen, früh registrierten Route — unbekannte `central_id`, falscher/fehlender Header oder ein
-  nicht gesetztes `CUSTOMERS_INTERNAL_SECRET` ergeben einheitlich 404, nie 403.
+- **Interne Endpunkte für die Operations Console** (`lib/console.js`). Alle drei prüfen
+  ausschließlich `CUSTOMERS_INTERNAL_SECRET` (nicht `INTERNAL_SECRET`) in einer eigenen, früh
+  registrierten Route und antworten einheitlich **404** — bei falschem oder fehlendem Header, bei
+  unbekannter `central_id` und wenn das Secret gar nicht gesetzt ist. Nie 403, nie eine
+  unterscheidbare Fehlermeldung. `X-Authentik-*`-Header werden dort **nicht** ausgewertet. Reicht
+  der Kundenstamm den Aufrufer per `X-Console-Actor`/`X-Console-Groups` durch, wird das nur
+  protokolliert: tickets hat keine feinere Sichtbarkeit als „darf die App sehen“.
+  - `GET /api/internal/customers/:centralId/summary` → Elemente mit `kind`: bis zu fünf offene
+    Tickets einzeln (`ticket`, mit Status als Wort und `severity` bei verletzter/bald fälliger
+    Frist), die Zähler „Offene Tickets“, „Tickets gesamt“, „Aktive Verträge“ (`count`) und jeder
+    aktive Vertrag mit Restkontingent (`contract`).
+  - `GET /api/internal/attention` → offene Tickets, die Aufmerksamkeit brauchen, höchstens ein
+    Element je Ticket (die dringlichste zutreffende Regel gewinnt): SLA verletzt = `critical`;
+    SLA-Frist in unter zwei Stunden = `warning`; seit über einer Stunde niemandem zugewiesen =
+    `warning`; wartet seit über drei Tagen auf den Kunden = `info`; heute fällig = `info`.
+    `owner` ist der Anzeigename des Zuständigen, `action` „Ticket öffnen“.
+  - `GET /api/internal/search?q=&limit=` → Tickets (Nummer, Titel, Melder; `type: "ticket"`) und
+    Verträge (`type: "contract"`), ab zwei Zeichen, höchstens 20 Treffer.
+  - In keiner dieser Antworten stehen Beschreibungstexte, Melder-Adressen, Kommentare oder
+    Anhänge — nur, was auf einer Ticketliste ohnehin sichtbar ist.
+  - **Alle URLs sind absolut** (`PUBLIC_BASE_URL`) und tragen `?customer=<centralId>` als uuid;
+    Kunden ohne zentrale Kennung bekommen keinen Parameter statt einer lokalen Zahl.
 - Link „Im Kundenstamm öffnen“ im Bearbeiten-Dialog eines Kunden (sobald er eine `central_id`
   hat) führt zur Kundenakte in `customers`.
 
@@ -417,14 +526,48 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   `POST /api/assistant/interpret` **führt nie etwas aus**: es übersetzt eine Anfrage in genau einen
   Vorschlag, den ein Mensch bestätigt; ausgeführt wird danach über die normale Schnittstelle mit
   den Rechten des angemeldeten Nutzers.
-- Aktionen: **Ticket anlegen** (Kunde, Titel, Priorität), **Status setzen**, **Zeit erfassen** und
-  **Ticket suchen**. Die Suche ist lesend und kommt als Text zurück, ohne Bestätigungskarte.
+- `GET /api/assistant/profile` liefert dem Widget Titel („Service-Desk-Assistent“), Einleitung,
+  Beispiele und die Fähigkeiten mit ihrem Risiko (`read`/`write`).
+- **Lesende Fähigkeiten** (Antwort sofort als Text, keine Bestätigungskarte): Ticket
+  zusammenfassen, Antwort an den Melder entwerfen (**gesendet wird nichts**), Wissenseintrag aus
+  einem Ticket vorbereiten (mit fertigem `know`-Link: `?customer=&title=&fromTicket=`), passendes
+  Runbook — dort rät der Assistent nicht, sondern verweist auf die Runbooks des Kunden, weil
+  tickets keinen Runbook-Katalog kennt — und ähnliche Tickets finden (Datenbanksuche, ohne Modell).
+- **Schreibende Fähigkeiten** (Vorschlag mit Bestätigung): **Ticket anlegen** (Kunde, Titel,
+  Priorität), **Status setzen**, **Zeit erfassen**. Zusammenführen und Löschen kann der Assistent
+  gar nicht.
+- Bei den lesenden Fähigkeiten geht **nur das eine Ticket** an die Modell-API (Nummer, Titel,
+  Beschreibung, Status, Priorität, Kategorie, Kundenname, Melder-Name, Kommentare) — kein
+  Kundenverzeichnis, keine Melder-Adresse, keine Fremdtickets. Jede Fähigkeit hat ihre eigene
+  Systemanweisung, damit eine Zusammenfassung nicht versehentlich eine Kundenantwort formuliert.
+- Bestätigt der Nutzer einen Vorschlag, sendet das Widget `X-Via-Assistant`; tickets schreibt das
+  in den Verlauf des Tickets (Statuswechsel und Zeitbuchung).
 - Pfad und Rumpf des Aufrufs entstehen ausschließlich aus einer festen Aktionstabelle im Server;
   Kennungen, die nicht im übergebenen Kontext stehen, werden abgelehnt. Die Seite führt zusätzlich
   eine eigene Freigabeliste (`window.opsAssistantAllowedActions`).
 - Ohne `ANTHROPIC_API_KEY` antwortet der Endpunkt mit **503** und der Meldung „Funktion nicht
   konfiguriert (ANTHROPIC_API_KEY fehlt)“ — nicht mit einem allgemeinen Fehler.
 - Rate-Limit 15 Anfragen je Minute und IP.
+
+### Ereignisse (`stack.event/1`)
+tickets meldet drei Ereignisse an den Kundenstamm, die dort die Zeitleiste eines Kunden füllen:
+
+| Typ | wann |
+|---|---|
+| `ticket.created` | ein Ticket entsteht — egal ob über die Oberfläche, das Meldeformular, eine E-Mail oder einen Wartungsplan |
+| `ticket.closed` | ein Ticket wird **geschlossen**. „Gelöst“ zählt bewusst nicht: der Melder kann widersprechen, und eine Antwort per E-Mail öffnet das Ticket wieder |
+| `ticket.sla_at_risk` | die laufende Frist eines offenen Tickets fällt unter zwei Stunden oder ist überschritten — **genau einmal je Ticket** |
+
+`customer_id` ist die zentrale Kundenkennung. `data` trägt nur Nummer, Titel (auf 120 Zeichen
+gekürzt), Priorität und Status — keine Beschreibung, keine Melderdaten. Der Versand läuft über eine
+Outbox in derselben SQLite-Datei (`lib/stack-events.js`, byteidentische Kopie aus dem Kundenstamm);
+`emit` schreibt synchron hinein, der Versand danach im Hintergrund mit Backoff. Fehlt die
+Bibliothek oder das Secret, läuft tickets unverändert weiter und meldet schlicht nichts.
+
+Die SLA-Wache läuft im Minutenjob (derselbe Timer wie Wartungspläne und Automatisierungsregeln).
+Als Sperre gegen wiederholte Meldungen dient der Verlauf selbst: ein Eintrag `sla_at_risk` je
+Ticket. Damit braucht es weder eine neue Spalte noch eine Migration, und der Grund steht sichtbar
+am Ticket.
 
 ### Verwaltung (nur Administratoren)
 Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:

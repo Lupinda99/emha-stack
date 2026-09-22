@@ -157,7 +157,7 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan" };
 const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzelabrechnung: "Einzelabrechnung" };
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
@@ -255,6 +255,17 @@ async function loadTemplates() {
   templatesCache = data.templates;
   return templatesCache;
 }
+// Für den Vertragsfilter der Ticketliste. Scheitert der Abruf, bleibt das Auswahlfeld leer statt
+// die ganze Liste zu verhindern.
+async function loadContracts() {
+  try {
+    const data = await api("/api/contracts");
+    contractsCache = data.contracts || [];
+  } catch {
+    contractsCache = [];
+  }
+  return contractsCache;
+}
 
 // --- Dialoge ------------------------------------------------------------------------------------
 let dialogSeq = 0;
@@ -338,8 +349,21 @@ function drainFlash() {
 }
 
 // --- Routing (Hash) -----------------------------------------------------------------------------
-const TABS = ["overview", "tickets", "board", "customers", "contracts", "report", "stats", "admin"];
+// Sichtbar sind fünf Reiter: vier Arbeitsansichten und der Sammelreiter „Verwaltung". Dessen vier
+// Unterpunkte behalten ihre bisherigen Adressen (#/customers, #/report, #/stats, #/admin) — ein
+// alter Link, ein Lesezeichen oder eine E-Mail von gestern landet weiterhin genau dort, nur eben
+// mit der Pillenleiste darüber. #/verwaltung öffnet den zuletzt benutzten Unterpunkt.
+const TABS = ["overview", "tickets", "board", "contracts", "verwaltung", "customers", "report", "stats", "admin", "new"];
+// Unterpunkt -> Reiter, unter dem er hängt.
+const SUBTAB_PARENT = { customers: "verwaltung", report: "verwaltung", stats: "verwaltung", admin: "verwaltung" };
+const ADMIN_SECTIONS = [
+  { key: "customers", label: "Kunden", adminOnly: false },
+  { key: "report", label: "Leistungsnachweis", adminOnly: false },
+  { key: "stats", label: "Berichte", adminOnly: false },
+  { key: "admin", label: "Einstellungen", adminOnly: true },
+];
 let activeTab = "overview";
+let activeSection = "customers";
 let activeTicketId = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
@@ -356,53 +380,124 @@ function navigate(hash) {
   else location.hash = hash;
 }
 
+// Kundenparameter eines Deep-Links. Verbindlich ist seit dem Console-Vertrag die ZENTRALE Kennung
+// (uuid); eine reine Zahl bleibt aus Kompatibilität die lokale Kennung. Gesucht wird in beiden
+// Quellen: `?customer=` vor dem Rautezeichen (die Shell hängt es an Navigationslinks) und im
+// Query-Teil hinter dem Hash (die Cockpit-Kacheln liefern es so).
+function customerParamRaw(hashQuery) {
+  const fromHash = hashQuery ? new URLSearchParams(hashQuery).get("customer") : null;
+  return fromHash || new URLSearchParams(location.search).get("customer") || "";
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Liefert die LOKALE Kennung als Zeichenkette (für die Auswahlfelder) oder "" — eine uuid, zu der
+// es hier keinen Kunden gibt, ergibt bewusst kein Filter statt eines falschen.
+async function resolveCustomerParam(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  if (/^\d+$/.test(value)) return value;
+  if (!UUID_RE.test(value)) return "";
+  await loadCustomers();
+  const hit = customersCache.find((c) => c.centralId === value);
+  return hit ? String(hit.id) : "";
+}
+
 function syncTabAttrs() {
-  document.querySelectorAll('[role="tablist"] [role="tab"]').forEach((btn) => {
-    const selected = btn.dataset.tab === activeTab;
+  const parent = SUBTAB_PARENT[activeTab] || activeTab;
+  document.querySelectorAll('.tabs[role="tablist"] [role="tab"]').forEach((btn) => {
+    const selected = btn.dataset.tab === parent;
     btn.setAttribute("aria-selected", String(selected));
     btn.classList.toggle("active", selected);
     btn.tabIndex = selected ? 0 : -1;
   });
 }
 function wireTabs() {
-  const tablist = document.querySelector('[role="tablist"]');
+  const tablist = document.querySelector('.tabs[role="tablist"]');
   wireTablist(tablist, (tab) => {
     navigate(`#/${tab.dataset.tab}`);
     document.getElementById(tab.id)?.focus();
   });
 }
 
+// Pillen-Unternavigation des Sammelreiters. Kein zweites `role="tablist"`: die Pillen sind echte
+// Navigationsknöpfe zu eigenen Adressen, kein Umschalten innerhalb einer Seite.
+function adminPillsHtml() {
+  const sections = ADMIN_SECTIONS.filter((s) => !s.adminOnly || me.isAdmin);
+  return `<nav class="tabs is-pills no-print" aria-label="Verwaltung">
+    ${sections.map((s) => `<button type="button" class="tab-btn${s.key === activeSection ? " active" : ""}" data-section="${s.key}"${s.key === activeSection ? ' aria-current="page"' : ""}>${s.label}</button>`).join("")}
+  </nav>`;
+}
+function wireAdminPills(scope) {
+  scope.querySelectorAll("[data-section]").forEach((b) => b.addEventListener("click", () => navigate(`#/${b.dataset.section}`)));
+}
+
 async function render() {
   const { tab, id, query } = parseHash();
   activeTab = tab;
   activeTicketId = tab === "tickets" ? id : null;
-  // Deep-Link aus dem Kundenstamm-Cockpit: "#/tickets?customer=<localId>" bzw.
-  // "#/contracts?customer=<localId>" filtert die Liste sofort auf den Kunden.
-  if (query) {
-    const customerParam = new URLSearchParams(query).get("customer");
-    if (customerParam) {
-      if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, customerId: customerParam };
-      else if (tab === "contracts") contractFilter = { customerId: customerParam };
-    }
+  if (ADMIN_SECTIONS.some((s) => s.key === tab)) activeSection = tab;
+  // „Einstellungen" ist der einzige Unterpunkt, den nur Administratoren sehen.
+  if (activeSection === "admin" && !me.isAdmin) activeSection = "customers";
+
+  const rawCustomer = customerParamRaw(query);
+  if (rawCustomer) {
+    const localId = await resolveCustomerParam(rawCustomer);
+    if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, customerId: localId };
+    else if (tab === "contracts") contractFilter = { customerId: localId };
+    else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
+
   syncTabAttrs();
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   document.querySelectorAll(".overlay").forEach((o) => o.remove());
-  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
-    if (tab === "overview") await renderOverview();
+    if (tab === "new") await renderNewTicketRoute(query);
+    else if (tab === "overview") await renderOverview();
     else if (tab === "tickets" && activeTicketId) await renderTicketDetail(activeTicketId);
     else if (tab === "tickets") await renderTickets();
     else if (tab === "board") await renderBoard();
-    else if (tab === "customers") await renderCustomers();
     else if (tab === "contracts") await renderContracts();
-    else if (tab === "report") await renderReport();
-    else if (tab === "stats") await renderStats();
-    else if (tab === "admin") await renderAdmin();
+    else if (tab === "verwaltung" || SUBTAB_PARENT[tab] === "verwaltung") await renderVerwaltung();
+    else await renderOverview();
     drainFlash();
   } catch (err) {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
   }
+}
+
+// Sammelreiter: die gewählte Ansicht wird zuerst gebaut (die bestehenden Renderer schreiben nach
+// `view` und verdrahten ihre Ereignisse dabei selbst), danach kommt die Pillenleiste davor.
+// insertAdjacentHTML fügt nur neue Knoten ein und rührt die bestehenden nicht an — die Ereignisse
+// der Ansicht bleiben also erhalten.
+async function renderVerwaltung() {
+  if (activeSection === "customers") await renderCustomers();
+  else if (activeSection === "report") await renderReport();
+  else if (activeSection === "stats") await renderStats();
+  else await renderAdmin();
+  view.insertAdjacentHTML("afterbegin", adminPillsHtml());
+  wireAdminPills(view);
+}
+
+// `#/new?customer=<uuid|id>&title=<Text>&source=<monitoring|manual|…>`: öffnet das Anlegen-Formular
+// mit vorbelegten Feldern. So verlinken Monitoring-Alarme und der Kundenchip hierher, ohne dass
+// eine andere App ein Ticket anlegen dürfte — angelegt wird erst nach Absenden des Formulars.
+async function renderNewTicketRoute(query) {
+  const params = new URLSearchParams(query || "");
+  const customerId = await resolveCustomerParam(customerParamRaw(query));
+  const prefill = {
+    customerId,
+    title: (params.get("title") || "").slice(0, 200),
+    source: (params.get("source") || "").slice(0, 40),
+  };
+  // Die Liste darunter ist die Ansicht, zu der der Dialog gehört — und die bleibt, wenn er
+  // abgebrochen wird. Die Adresse wird dabei auf #/tickets gesetzt, damit ein Neuladen nicht
+  // erneut den Dialog öffnet.
+  activeTab = "tickets";
+  syncTabAttrs();
+  if (customerId) ticketFilter = { ...EMPTY_FILTER, customerId };
+  await renderTickets();
+  history.replaceState(null, "", `#/tickets${customerId ? `?customer=${encodeURIComponent(customerParamRaw(query))}` : ""}`);
+  openTicketDialog(null, null, prefill);
 }
 
 // Ein Anhang in einer Liste: Name, Größe, Herkunft, Download; Löschen nur für den Ersteller
@@ -427,37 +522,146 @@ function wireAttachmentDeletes(scope, onDone, onError) {
   }));
 }
 
+// --- Ticketliste: Spalten, Dichte, Kartenansicht --------------------------------------------------
+// `core: true` = Kernspalte, sie lässt sich nicht abwählen (ohne Nummer, Titel und Status ist die
+// Liste unbrauchbar). `mobile: true` = steht auch in der Kartenansicht unter 640 px; alle übrigen
+// Zellen tragen `col-desk` und sind dort ausgeblendet, statt neun Felder untereinander zu stapeln.
+const TICKET_COLUMNS = [
+  { key: "number", label: "Nr.", core: true, mobile: true },
+  { key: "title", label: "Titel", core: true, mobile: true },
+  { key: "customer", label: "Kunde", mobile: true },
+  { key: "status", label: "Status", core: true, mobile: true },
+  { key: "priority", label: "Priorität", mobile: true },
+  { key: "assignee", label: "Zuständig" },
+  { key: "sla", label: "SLA-Rest", mobile: true },
+  { key: "category", label: "Kategorie", off: true },
+  { key: "source", label: "Quelle", off: true },
+  { key: "updated", label: "Aktualisiert" },
+];
+const TABLE_PREFS_KEY = "tickets.table";
+// Spaltenwahl und Dichte sind eine Bequemlichkeit dieses einen Browsers — sie gehören nicht in die
+// serverseitigen Prefs. Ein blockierter oder geleerter Speicher darf die Liste nie zerlegen.
+function loadTablePrefs() {
+  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key), compact: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null");
+    if (!raw || typeof raw !== "object") return fallback;
+    const known = TICKET_COLUMNS.map((c) => c.key);
+    const columns = Array.isArray(raw.columns) ? raw.columns.filter((k) => known.includes(k)) : fallback.columns;
+    return { columns: columns.length ? columns : fallback.columns, compact: !!raw.compact };
+  } catch {
+    return fallback;
+  }
+}
+function saveTablePrefs(prefs) {
+  try {
+    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* privates Fenster o. Ä. — die Wahl gilt dann nur für diese Sitzung */
+  }
+}
+let tablePrefs = loadTablePrefs();
+
+function visibleColumns({ showCustomer = true } = {}) {
+  return TICKET_COLUMNS.filter((c) => (c.core || tablePrefs.columns.includes(c.key)) && (c.key !== "customer" || showCustomer));
+}
+
+function ticketCellHtml(col, t) {
+  if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
+  if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}`;
+  if (col.key === "customer") return escapeHtml(t.customerName || "—");
+  if (col.key === "status") return statusBadge(t.status);
+  if (col.key === "priority") return priorityBadge(t.priority);
+  if (col.key === "assignee") return escapeHtml(t.assigneeName || "—");
+  if (col.key === "sla") return slaCell(t);
+  if (col.key === "category") return escapeHtml(t.category || "—");
+  if (col.key === "source") return escapeHtml(SOURCE_LABELS[t.source] || t.source || "—");
+  return fmtDate(t.updatedAt);
+}
+
 // `selectable` ergänzt eine Auswahlspalte für die Massenaktionen. Das Kästchen ist 24 px groß und
 // liegt in einer eigenen Zelle, damit es ein Fingerziel ist und nicht die Zeile öffnet.
-function ticketTableHtml(tickets, { showCustomer = true, selectable = false } = {}) {
-  return `<div class="table-wrap"><table class="data-table">
-    <thead><tr>${selectable ? `<th class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}<th>Nr.</th><th>Titel</th>${showCustomer ? "<th>Kunde</th>" : ""}<th>Status</th><th>Priorität</th><th>Zuständig</th><th>SLA-Rest</th><th>Aktualisiert</th></tr></thead>
+function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste" } = {}) {
+  const cols = visibleColumns({ showCustomer });
+  const cls = `data-table is-cards${tablePrefs.compact ? " is-compact" : ""}`;
+  return `<div class="table-wrap"><table class="${cls}">
+    <caption class="sr-only">${escapeHtml(caption)}</caption>
+    <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
+      .map((c) => `<th scope="col"${c.mobile ? "" : ' class="col-desk"'}>${c.label}</th>`)
+      .join("")}</tr></thead>
     <tbody>${tickets
       .map(
-        (t) => `<tr class="ticket-row" data-id="${t.id}" tabindex="0">
+        (t) => `<tr class="ticket-row" data-id="${t.id}">
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
-      <td class="ticket-number">${escapeHtml(t.label)}</td>
-      <td class="title-cell" title="${escapeHtml(t.title)}"><span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}</td>
-      ${showCustomer ? `<td>${escapeHtml(t.customerName || "—")}</td>` : ""}
-      <td>${statusBadge(t.status)}</td>
-      <td>${priorityBadge(t.priority)}</td>
-      <td>${escapeHtml(t.assigneeName || "—")}</td>
-      <td>${slaCell(t)}</td>
-      <td class="date-cell">${fmtDate(t.updatedAt)}</td>
+      ${cols
+        .map((c) => {
+          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.mobile ? "" : "col-desk"].filter(Boolean).join(" ");
+          return `<td data-label="${escapeHtml(c.label)}"${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : ""}>${ticketCellHtml(c, t)}</td>`;
+        })
+        .join("")}
     </tr>`
       )
       .join("")}</tbody>
   </table></div>`;
 }
+// Die erste Zelle ist ein echter Link — Strg-Klick, mittlere Maustaste und „Link in neuem Tab
+// öffnen" funktionieren damit von selbst, und ein Screenreader liest einen benannten Link statt
+// einer namenlosen Zeile. Die Zeile bleibt zusätzlich klickbar; `tabindex` und der eigene
+// Enter/Leertaste-Behandler entfallen, der Link ist ohnehin fokussierbar.
 function wireTicketRows(scope) {
   scope.querySelectorAll(".ticket-row").forEach((row) => {
-    const go = () => navigate(`#/tickets/${row.dataset.id}`);
-    // Ein Klick in die Auswahlspalte gehört dem Kästchen, nicht dem Ticket.
-    row.addEventListener("click", (e) => { if (!e.target.closest(".select-cell")) go(); });
-    row.addEventListener("keydown", (e) => {
-      if (e.target.closest(".select-cell")) return;
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+    row.addEventListener("click", (e) => {
+      if (e.target.closest(".select-cell, a, button, input, label, select")) return;
+      row.querySelector(".row-link")?.click();
     });
+  });
+}
+
+// Spaltenwahl und Dichte, als Menü neben der Ticketzahl.
+function tableMenuHtml() {
+  return `<div class="table-menu no-print">
+    <button type="button" class="btn btn-ghost btn-sm" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel">Spalten &amp; Dichte</button>
+    <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten und Dichte">
+      <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
+      ${TICKET_COLUMNS.filter((c) => !c.core)
+        .map((c) => `<label class="check-line"><input type="checkbox" class="col-box" data-key="${c.key}" ${tablePrefs.columns.includes(c.key) ? "checked" : ""}> ${c.label}</label>`)
+        .join("")}
+      <hr>
+      <label class="check-line"><input type="checkbox" id="density-box" ${tablePrefs.compact ? "checked" : ""}> Kompakte Darstellung</label>
+    </div>
+  </div>`;
+}
+function wireTableMenu(onChange) {
+  const btn = document.getElementById("cols-btn");
+  const panel = document.getElementById("cols-panel");
+  if (!btn || !panel) return;
+  const setOpen = (open) => { panel.classList.toggle("hidden", !open); btn.setAttribute("aria-expanded", String(open)); };
+  btn.addEventListener("click", () => setOpen(panel.classList.contains("hidden")));
+  // Escape und der Klick daneben hängen am Dokument, weil sie außerhalb des Menüs passieren.
+  // Beim nächsten Neuzeichnen ist das Panel nicht mehr im Dokument — dann trägt sich der Hörer
+  // selbst wieder aus, statt sich mit jeder Ansicht zu vervielfachen.
+  const onKey = (e) => {
+    if (!panel.isConnected) { document.removeEventListener("keydown", onKey); return; }
+    if (e.key === "Escape" && !panel.classList.contains("hidden")) { setOpen(false); btn.focus(); }
+  };
+  const onClickAway = (e) => {
+    if (!panel.isConnected) { document.removeEventListener("click", onClickAway); return; }
+    if (!e.target.closest(".table-menu")) setOpen(false);
+  };
+  document.addEventListener("keydown", onKey);
+  document.addEventListener("click", onClickAway);
+  panel.querySelectorAll(".col-box").forEach((box) =>
+    box.addEventListener("change", () => {
+      const key = box.dataset.key;
+      tablePrefs.columns = box.checked ? [...new Set([...tablePrefs.columns, key])] : tablePrefs.columns.filter((k) => k !== key);
+      saveTablePrefs(tablePrefs);
+      onChange();
+    })
+  );
+  document.getElementById("density-box")?.addEventListener("change", (e) => {
+    tablePrefs.compact = e.target.checked;
+    saveTablePrefs(tablePrefs);
+    onChange();
   });
 }
 
@@ -487,9 +691,9 @@ async function renderOverview() {
       ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "is-neutral", "#/tickets?status=neu")}
       ${kpi("In Arbeit", dash.byStatus.offen, "is-neutral", "#/tickets?status=offen")}
       ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "is-neutral", "#/tickets?status=wartet_kunde")}
-      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets")}
-      ${kpi("SLA bald fällig", dash.slaSoonCount, dash.slaSoonCount > 0 ? "is-warn" : "is-ok", "#/tickets")}
-      ${kpi("Nicht zugewiesen", dash.unassignedCount, dash.unassignedCount > 0 ? "is-warn" : "is-ok", "#/tickets")}
+      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?sla=verletzt")}
+      ${kpi("SLA bald fällig", dash.slaSoonCount, dash.slaSoonCount > 0 ? "is-warn" : "is-ok", "#/tickets?sla=bald_faellig")}
+      ${kpi("Nicht zugewiesen", dash.unassignedCount, dash.unassignedCount > 0 ? "is-warn" : "is-ok", "#/tickets?open=1&unassigned=1")}
       ${kpi("Gelöst (7 Tage)", dash.resolvedLast7, "is-ok", "#/tickets?status=geloest")}
     </ul>
     <section class="card" style="margin-top:var(--space-5);">
@@ -502,35 +706,174 @@ async function renderOverview() {
     </section>
     ${dash.overdue.length > 0 ? `<section class="card" style="margin-top:var(--space-5);"><div class="card-head"><h2>Fälligkeitsdatum überschritten</h2><span class="muted">${dash.overdueCount}${listCap(dash.overdueCount, dash.overdue)}</span></div>${ticketTableHtml(dash.overdue)}</section>` : ""}
   `;
+  // Eine Kennzahl ist ein Filter: der Klick setzt genau den Filter, den die Kachel zählt, und
+  // öffnet damit die Liste. `open=1` heißt „alle offenen" (dasselbe Wort wie im Auswahlfeld).
   view.querySelectorAll(".kpi").forEach((b) => b.addEventListener("click", () => {
     const [hash, query] = b.dataset.hash.split("?");
     ticketFilter = { ...EMPTY_FILTER };
-    if (query) ticketFilter.status = new URLSearchParams(query).get("status") || "";
+    if (query) {
+      const params = new URLSearchParams(query);
+      if (params.get("open") === "1") ticketFilter.status = "open";
+      for (const key of ["status", "sla", "unassigned", "dueToday", "unbilled"]) {
+        const v = params.get(key);
+        if (v) ticketFilter[key] = v;
+      }
+    }
     navigate(hash);
   }));
   wireTicketRows(view);
 }
 
 // --- Tickets ------------------------------------------------------------------------------------
-const EMPTY_FILTER = { status: "", customerId: "", assignee: "", priority: "", tagId: "", q: "", sort: "updated", dir: "desc", page: 1 };
+const EMPTY_FILTER = {
+  status: "", customerId: "", assignee: "", q: "",
+  // „Weitere Filter" — sie stecken im aufklappbaren Bereich und erscheinen als entfernbare Chips.
+  priority: "", tagId: "", category: "", contractId: "", source: "", from: "", to: "",
+  // Von den gespeicherten Ansichten gesetzt, ohne eigenes Bedienelement in der Leiste.
+  unassigned: "", sla: "", dueToday: "", unbilled: "",
+  sort: "updated", dir: "desc", page: 1,
+};
+// Felder, die als Chip auftauchen, mit ihrer Beschriftung. Reihenfolge = Reihenfolge der Chips.
+const EXTRA_FILTERS = [
+  { key: "priority", label: "Priorität", value: (v) => PRIORITY_LABELS[v] || v },
+  { key: "tagId", label: "Tag", value: (v) => (tagsCache.find((t) => String(t.id) === String(v)) || {}).name || v },
+  { key: "category", label: "Kategorie", value: (v) => v },
+  { key: "contractId", label: "Vertrag", value: (v) => (contractsCache.find((c) => String(c.id) === String(v)) || {}).name || v },
+  { key: "source", label: "Quelle", value: (v) => SOURCE_LABELS[v] || v },
+  { key: "from", label: "Angelegt ab", value: (v) => fmtDay(v) },
+  { key: "to", label: "Angelegt bis", value: (v) => fmtDay(v) },
+  { key: "unassigned", label: "Zuständigkeit", value: () => "nicht zugewiesen" },
+  { key: "sla", label: "SLA", value: (v) => (v === "verletzt" ? "verletzt" : "bald fällig") },
+  { key: "dueToday", label: "Fälligkeit", value: () => "heute" },
+  { key: "unbilled", label: "Abrechnung", value: () => "gelöst, Zeit offen" },
+];
 let ticketFilter = { ...EMPTY_FILTER };
+let filterPanelOpen = false;
+let contractsCache = [];
+
+// Gespeicherte Ansichten. Die sechs festen stehen im Code (sie leiten sich aus Feldern ab, die es
+// ohnehin gibt); eigene kommen aus den Console-Prefs, ersatzweise aus dem lokalen Speicher.
+function builtinViews() {
+  return [
+    { key: "mine", name: "Meine offenen", filter: { status: "open", assignee: me.username || "" } },
+    { key: "unassigned", name: "Nicht zugewiesen", filter: { status: "open", unassigned: "1" } },
+    { key: "sla", name: "SLA kritisch", filter: { sla: "verletzt" } },
+    { key: "waiting", name: "Wartet auf Kunde", filter: { status: "wartet_kunde" } },
+    { key: "due", name: "Heute fällig", filter: { status: "open", dueToday: "1" } },
+    { key: "unbilled", name: "Gelöst, nicht abgerechnet", filter: { unbilled: "1" } },
+  ];
+}
+
+const SAVED_VIEWS_KEY = "tickets.savedFilters";
+let savedViews = [];
+let savedViewsLocalOnly = false;
+// Gespeicherte Ansichten liegen serverseitig in den Console-Prefs (`savedFilters.tickets`). Gibt es
+// die Console-API auf diesem Host nicht (statischer Betrieb, 404), fällt die Ansicht auf den
+// lokalen Speicher zurück — und sagt das auch, statt still nur in diesem Browser zu wirken.
+async function loadSavedViews() {
+  try {
+    const res = await fetch("/api/console/prefs", { headers: { accept: "application/json" } });
+    if (res.ok) {
+      const data = await res.json();
+      const list = ((data.savedFilters || {}).tickets) || [];
+      savedViews = Array.isArray(list) ? list.filter((v) => v && v.name) : [];
+      savedViewsLocalOnly = false;
+      return;
+    }
+  } catch {
+    /* kein Netz zur Console — unten weiter mit dem lokalen Speicher */
+  }
+  savedViewsLocalOnly = true;
+  try {
+    const raw = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) || "[]");
+    savedViews = Array.isArray(raw) ? raw.filter((v) => v && v.name) : [];
+  } catch {
+    savedViews = [];
+  }
+}
+async function persistSavedViews() {
+  if (!savedViewsLocalOnly) {
+    try {
+      const res = await fetch("/api/console/prefs", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ savedFilters: { tickets: savedViews } }),
+      });
+      if (res.ok) return true;
+    } catch {
+      /* siehe unten */
+    }
+    savedViewsLocalOnly = true;
+  }
+  try {
+    localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(savedViews));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Filter -> Abfragezeichenkette (ohne Seite), damit sich eine Ansicht als Text speichern und
+// später wieder einlesen lässt.
+function filterToQuery(filter) {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) {
+    if (k === "page" || !v) continue;
+    params.set(k, String(v));
+  }
+  return params.toString();
+}
+function queryToFilter(query) {
+  const params = new URLSearchParams(query || "");
+  const out = { ...EMPTY_FILTER };
+  for (const key of Object.keys(EMPTY_FILTER)) {
+    if (key === "page") continue;
+    const v = params.get(key);
+    if (v) out[key] = v;
+  }
+  return out;
+}
+function sameFilter(a, b) {
+  return filterToQuery(a) === filterToQuery({ ...EMPTY_FILTER, ...b });
+}
+
+function savedViewsHtml() {
+  const views = [...builtinViews(), ...savedViews.map((v, i) => ({ key: `own-${i}`, name: v.name, filter: queryToFilter(v.query), own: true, index: i }))];
+  return `<div class="chips view-chips no-print" role="group" aria-label="Gespeicherte Ansichten">
+    <span class="chip-group-label">Ansichten</span>
+    ${views
+      .map((v) => `<button type="button" class="chip view-chip" data-view="${v.key}" aria-pressed="${sameFilter(ticketFilter, v.filter)}">${escapeHtml(v.name)}${v.own ? `<span class="sr-only"> (eigene Ansicht)</span>` : ""}</button>`)
+      .join("")}
+    <button type="button" class="chip" id="save-view-btn">${PLUS_ICON} Ansicht speichern</button>
+    ${savedViewsLocalOnly ? `<span class="muted" style="font-size:var(--fs-xs)">nur in diesem Browser gespeichert</span>` : ""}
+  </div>`;
+}
+
+function activeExtraChips() {
+  return EXTRA_FILTERS.filter((f) => ticketFilter[f.key]).map((f) => ({ ...f, raw: ticketFilter[f.key] }));
+}
 
 async function renderTickets() {
-  await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadTemplates()]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
-  for (const k of ["customerId", "assignee", "priority", "tagId", "q", "sort", "dir"]) if (ticketFilter[k]) params.set(k, ticketFilter[k]);
+  for (const k of ["customerId", "assignee", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "q", "sort", "dir"]) {
+    if (ticketFilter[k]) params.set(k, ticketFilter[k]);
+  }
   params.set("page", ticketFilter.page);
   const data = await api(`/api/tickets?${params}`);
+  const chips = activeExtraChips();
 
   view.innerHTML = `
     <div class="toolbar" style="margin-bottom:var(--space-3);">
       <h2 style="margin:0;">Tickets <span class="muted">(${data.total})</span></h2>
       <span class="spacer"></span>
+      ${tableMenuHtml()}
       ${templatesCache.length > 0 ? `<button type="button" class="btn btn-ghost" id="new-from-template-btn">Neu aus Vorlage</button>` : ""}
       <button type="button" class="btn btn-primary" id="new-ticket-btn">${PLUS_ICON} Ticket anlegen</button>
     </div>
+    ${savedViewsHtml()}
     <form class="filter-bar" id="filter-form" aria-label="Filter">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status"><option value="">Alle Status</option><option value="open" ${ticketFilter.status === "open" ? "selected" : ""}>Alle offenen</option>${meta.statuses.map((s) => `<option value="${s}" ${ticketFilter.status === s ? "selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}</select>
@@ -538,43 +881,83 @@ async function renderTickets() {
       <select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>
       <label class="sr-only" for="f-assignee">Zuständig</label>
       <select id="f-assignee">${userOptionsHtml(ticketFilter.assignee, { empty: "Alle Zuständigen" })}</select>
-      <label class="sr-only" for="f-priority">Priorität</label>
-      <select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>
-      ${tagsCache.length > 0 ? `<label class="sr-only" for="f-tag">Tag</label>
-      <select id="f-tag">${tagOptionsHtml(ticketFilter.tagId, { empty: "Alle Tags" })}</select>` : ""}
       <label class="sr-only" for="f-q">Suche</label>
       <input id="f-q" type="search" placeholder="Suche: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
-      <label class="sr-only" for="f-sort">Sortierung</label>
-      <select id="f-sort">
-        ${[["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"]].map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>${l}</option>`).join("")}
-      </select>
-      <button type="button" class="btn btn-ghost btn-sm" id="f-dir" aria-label="Sortierrichtung umkehren">${ticketFilter.dir === "asc" ? "↑ aufsteigend" : "↓ absteigend"}</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>
     </form>
+    <div class="filter-more${filterPanelOpen ? "" : " hidden"}" id="more-panel">
+      <div class="field-row">
+        ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-tag">Tag</label>`, `<select id="f-tag">${tagOptionsHtml(ticketFilter.tagId, { empty: "Alle Tags" })}</select>`)}
+        ${field(`<label for="f-category">Kategorie</label>`, `<select id="f-category"><option value="">Alle Kategorien</option>${(meta.categories || []).map((c) => `<option value="${escapeHtml(c)}" ${ticketFilter.category === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="f-contract">Vertrag</label>`, `<select id="f-contract"><option value="">Alle Verträge</option>${contractsCache.map((c) => `<option value="${c.id}" ${String(ticketFilter.contractId) === String(c.id) ? "selected" : ""}>${escapeHtml(c.name)} — ${escapeHtml(c.customerName || "")}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-source">Quelle</label>`, `<select id="f-source"><option value="">Alle Quellen</option>${(meta.sources || []).map((s) => `<option value="${s}" ${ticketFilter.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="f-from">Angelegt ab</label>`, `<input id="f-from" type="date" value="${escapeHtml(ticketFilter.from)}">`)}
+        ${field(`<label for="f-to">Angelegt bis</label>`, `<input id="f-to" type="date" value="${escapeHtml(ticketFilter.to)}">`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="f-sort">Sortierung</label>`, `<select id="f-sort">${[["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"]].map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${ticketFilter.dir === "desc" ? "selected" : ""}>↓ absteigend</option><option value="asc" ${ticketFilter.dir === "asc" ? "selected" : ""}>↑ aufsteigend</option></select>`)}
+      </div>
+    </div>
+    ${chips.length ? `<div class="chips active-chips" role="group" aria-label="Aktive weitere Filter">${chips.map((c) => `<button type="button" class="chip chip-remove" data-clear="${c.key}">${escapeHtml(c.label)}: ${escapeHtml(String(c.value(c.raw)))} <span aria-hidden="true">✕</span><span class="sr-only">Filter entfernen</span></button>`).join("")}</div>` : ""}
     <div id="tickets-body"></div>
   `;
   document.getElementById("new-ticket-btn").addEventListener("click", () => openTicketDialog());
   document.getElementById("new-from-template-btn")?.addEventListener("click", () => openTemplatePicker());
+  wireTableMenu(() => renderTickets());
+
+  const val = (id) => document.getElementById(id)?.value || "";
   const apply = () => {
     ticketFilter = {
-      status: document.getElementById("f-status").value,
-      customerId: document.getElementById("f-customer").value,
-      assignee: document.getElementById("f-assignee").value,
-      priority: document.getElementById("f-priority").value,
-      tagId: document.getElementById("f-tag")?.value || "",
-      q: document.getElementById("f-q").value.trim(),
-      sort: document.getElementById("f-sort").value,
-      dir: ticketFilter.dir,
+      ...ticketFilter,
+      status: val("f-status"),
+      customerId: val("f-customer"),
+      assignee: val("f-assignee"),
+      q: val("f-q").trim(),
+      priority: val("f-priority"),
+      tagId: val("f-tag"),
+      category: val("f-category"),
+      contractId: val("f-contract"),
+      source: val("f-source"),
+      from: val("f-from"),
+      to: val("f-to"),
+      sort: val("f-sort") || ticketFilter.sort,
+      dir: val("f-dir") || ticketFilter.dir,
       page: 1,
     };
     renderTickets();
   };
-  ["f-status", "f-customer", "f-assignee", "f-priority", "f-tag", "f-sort"].forEach((id) => document.getElementById(id)?.addEventListener("change", apply));
+  ["f-status", "f-customer", "f-assignee", "f-priority", "f-tag", "f-category", "f-contract", "f-source", "f-from", "f-to", "f-sort", "f-dir"].forEach((id) =>
+    document.getElementById(id)?.addEventListener("change", apply)
+  );
   document.getElementById("filter-form").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
-  document.getElementById("f-dir").addEventListener("click", () => { ticketFilter.dir = ticketFilter.dir === "asc" ? "desc" : "asc"; ticketFilter.page = 1; renderTickets(); });
+  document.getElementById("more-btn").addEventListener("click", () => {
+    filterPanelOpen = !filterPanelOpen;
+    document.getElementById("more-panel").classList.toggle("hidden", !filterPanelOpen);
+    document.getElementById("more-btn").setAttribute("aria-expanded", String(filterPanelOpen));
+  });
   document.getElementById("f-reset").addEventListener("click", () => { ticketFilter = { ...EMPTY_FILTER }; renderTickets(); });
+  view.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => { ticketFilter = { ...ticketFilter, [b.dataset.clear]: "", page: 1 }; renderTickets(); }));
+
+  // Gespeicherte Ansichten
+  const allViews = [...builtinViews(), ...savedViews.map((v, i) => ({ key: `own-${i}`, name: v.name, filter: queryToFilter(v.query) }))];
+  view.querySelectorAll(".view-chip").forEach((b) =>
+    b.addEventListener("click", () => {
+      const v = allViews.find((x) => x.key === b.dataset.view);
+      if (!v) return;
+      ticketFilter = sameFilter(ticketFilter, v.filter) ? { ...EMPTY_FILTER } : { ...EMPTY_FILTER, ...v.filter };
+      renderTickets();
+    })
+  );
+  document.getElementById("save-view-btn").addEventListener("click", () => openSaveViewDialog());
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -593,6 +976,41 @@ async function renderTickets() {
   wireBulkBar(body);
   document.getElementById("pg-prev")?.addEventListener("click", () => { ticketFilter.page -= 1; renderTickets(); });
   document.getElementById("pg-next")?.addEventListener("click", () => { ticketFilter.page += 1; renderTickets(); });
+}
+
+function openSaveViewDialog() {
+  const query = filterToQuery(ticketFilter);
+  if (!query) {
+    const info = openDialog(`<h2>Nichts zu speichern</h2><p>Es ist gerade kein Filter gesetzt. Zuerst filtern, dann die Ansicht speichern.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button></div>`);
+    info.querySelector("#dlg-cancel").addEventListener("click", () => info.remove());
+    return;
+  }
+  const chips = activeExtraChips();
+  const overlay = openDialog(`
+    <h2>Ansicht speichern</h2>
+    <p class="muted">Gespeichert wird der aktuelle Filter: ${escapeHtml([
+      ticketFilter.status ? `Status ${ticketFilter.status === "open" ? "alle offenen" : STATUS_LABELS[ticketFilter.status] || ticketFilter.status}` : "",
+      ticketFilter.customerId ? `Kunde ${customerName(ticketFilter.customerId)}` : "",
+      ticketFilter.assignee ? `Zuständig ${userLabel(ticketFilter.assignee)}` : "",
+      ticketFilter.q ? `Suche „${ticketFilter.q}“` : "",
+      ...chips.map((c) => `${c.label}: ${c.value(c.raw)}`),
+    ].filter(Boolean).join(" · "))}</p>
+    <form id="view-form" class="stack">
+      ${field(`<label for="vf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="vf-name" required maxlength="60" placeholder="z. B. Meine kritischen">`)}
+      <p class="field-error form-error" hidden></p>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+    </form>
+  `);
+  wireDialogForm(overlay, "#view-form", async () => {
+    const name = overlay.querySelector("#vf-name").value.trim();
+    if (!name) { showFormError(overlay, "Name erforderlich."); return; }
+    savedViews = [...savedViews.filter((v) => v.name !== name), { name, query }];
+    const ok = await persistSavedViews();
+    overlay.remove();
+    flash(ok ? (savedViewsLocalOnly ? `Ansicht „${name}“ gespeichert — nur in diesem Browser.` : `Ansicht „${name}“ gespeichert.`) : "Die Ansicht konnte nicht gespeichert werden.", ok ? "ok" : "warn");
+    await renderTickets();
+    drainFlash();
+  });
 }
 
 // --- Massenaktionen ------------------------------------------------------------------------------
@@ -655,6 +1073,25 @@ function wireBulkBar(scope) {
     if (addTagId) body.addTagId = Number(addTagId);
     if (removeTagId) body.removeTagId = Number(removeTagId);
     if (customerId) body.customerId = Number(customerId);
+    if (ticketIds.length === 0) { error.textContent = "Zuerst Tickets auswählen."; error.hidden = false; return; }
+    const max = (meta.limits && meta.limits.bulkTickets) || 200;
+    if (ticketIds.length > max) { error.textContent = `Höchstens ${max} Tickets auf einmal.`; error.hidden = false; return; }
+    // Vor jeder Massenaktion steht, WIE VIELE Objekte betroffen sind und WAS sich ändert — das
+    // fehlte bisher in jedem Modul (Sicherheitsbericht Abschnitt 4, Muster 4).
+    const changes = [
+      status ? `Status → ${STATUS_LABELS[status] || status}` : "",
+      assignee ? `Zuständig → ${assignee === "__none__" ? "niemand" : userLabel(assignee)}` : "",
+      priority ? `Priorität → ${PRIORITY_LABELS[priority] || priority}` : "",
+      addTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === addTagId) || {}).name || addTagId}“ hinzufügen` : "",
+      removeTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === removeTagId) || {}).name || removeTagId}“ entfernen` : "",
+      customerId ? `Kunde → ${customerName(Number(customerId))}` : "",
+    ].filter(Boolean);
+    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
+    const ok = await confirmDialog(
+      `${ticketIds.length === 1 ? "1 Ticket ist betroffen" : `${ticketIds.length} Tickets sind betroffen`}: ${changes.join(", ")}. Die Änderung wird sofort wirksam.`,
+      "Jetzt anwenden"
+    );
+    if (!ok) return;
     try {
       const r = await api("/api/tickets/bulk", { method: "POST", body });
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
@@ -888,7 +1325,14 @@ async function openTemplatePicker() {
   );
 }
 
-async function openTicketDialog(existing, template) {
+// Woher ein über `#/new?source=…` vorbelegtes Ticket kommt. Die Liste ist offen (jeder Wert wird
+// angezeigt), diese hier bekommen nur eine deutsche Beschriftung und eine passende Kategorie.
+const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen" };
+const NEW_SOURCE_CATEGORY = { monitoring: "Störung", status: "Störung" };
+
+// `prefill` = { customerId, title, source } aus der Adresse (#/new?…). Es belegt nur Felder vor;
+// angelegt wird erst beim Absenden, mit den Rechten des angemeldeten Nutzers.
+async function openTicketDialog(existing, template, prefill) {
   await Promise.all([loadCustomers(), loadUsers()]);
   if (customersCache.length === 0) {
     const overlay = openDialog(`<h2>Zuerst einen Kunden anlegen</h2><p>Jedes Ticket gehört zu einem Kunden. Es gibt noch keinen.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="dlg-customer">Kunden anlegen</button></div>`);
@@ -896,9 +1340,19 @@ async function openTicketDialog(existing, template) {
     overlay.querySelector("#dlg-customer").addEventListener("click", () => { overlay.remove(); openCustomerDialog(null); });
     return;
   }
+  const p = prefill || {};
   const t = existing || (template ? { title: template.title, description: template.description, priority: template.priority, category: template.category } : {});
+  if (!existing) {
+    if (p.customerId) t.customerId = p.customerId;
+    if (p.title) t.title = p.title;
+    if (!t.category && p.source && NEW_SOURCE_CATEGORY[p.source]) t.category = NEW_SOURCE_CATEGORY[p.source];
+  }
+  const sourceHint = !existing && p.source
+    ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
+    : "";
   const overlay = openDialog(`
     <h2>${existing ? "Ticket bearbeiten" : template ? `Ticket aus Vorlage „${escapeHtml(template.name)}“` : "Ticket anlegen"}</h2>
+    ${sourceHint}
     ${template ? `<p class="muted">Übernommen werden ${template.checklist.length} Checklistenpunkt(e)${template.tags.length ? ` und die Tags ${template.tags.map((x) => escapeHtml(x.name)).join(", ")}` : ""}.</p>` : ""}
     <form id="ticket-form" class="stack">
       ${field(`<label for="tf-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="tf-customer" required>${customerOptionsHtml(t.customerId)}</select>`)}
@@ -972,6 +1426,57 @@ async function openTicketDialog(existing, template) {
 }
 
 // --- Ticketdetail -------------------------------------------------------------------------------
+// Kunde als Link in die Kundenakte des Kundenstamms, sobald es eine zentrale Kennung gibt —
+// sonst in die lokale Pflegeliste unter „Verwaltung".
+function customerLinkHtml(t) {
+  const name = escapeHtml(t.customerName || "—");
+  if (t.customerCentralId && window.stack && window.stack.url) {
+    return `<a href="${window.stack.url("customers")}/#/kunden/${encodeURIComponent(t.customerCentralId)}">${name}</a>`;
+  }
+  return `<a href="#/customers">${name}</a>`;
+}
+// Ziel eines Deep-Links in ein anderes Modul. Der Hostname kommt immer aus window.stack.url()
+// (Bauregel 1: kein Hostname im Code); ohne links.js gibt es schlicht keinen Link.
+function moduleUrl(slug, path, params = {}) {
+  if (!(window.stack && window.stack.url)) return null;
+  const base = window.stack.url(slug);
+  if (!base) return null;
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) q.set(k, String(v));
+  const qs = q.toString();
+  return `${base}${path}${qs ? (path.includes("?") ? "&" : "?") + qs : ""}`;
+}
+
+// Hinweis der Auto-Speicherung, der eine Neuzeichnung der Ticketakte überlebt (patch() ruft
+// render(), das die Ansicht neu baut — sonst wäre die Rückmeldung sofort wieder weg).
+let pendingAutosave = null;
+
+// Welche Verlaufseinträge zur Kundenkommunikation gehören und welche zur technischen Arbeit.
+// Alles, was der Melder sieht oder schickt, ist Kommunikation — der Rest ist Technik.
+const LOG_CUSTOMER_KINDS = new Set(["mail_in", "public_reply", "created"]);
+function logGroup(kind) {
+  return LOG_CUSTOMER_KINDS.has(kind) ? "kunde" : "technik";
+}
+function timelineHtml(t, mode, eventText) {
+  const rows = [
+    ...t.events.map((e) => ({ at: e.createdAt, group: logGroup(e.kind), text: eventText(e), who: e.actorName || "" })),
+    // Öffentliche Kommentare gehören sichtbar in den Kommunikationsstrang, interne Notizen in die
+    // technische Aktivität.
+    ...t.comments.map((c) => ({
+      at: c.createdAt,
+      group: c.internal ? "technik" : "kunde",
+      text: `${c.internal ? "Interne Notiz" : "Kommentar an den Melder"}: ${String(c.body).slice(0, 120)}${String(c.body).length > 120 ? " …" : ""}`,
+      who: c.authorName || "",
+    })),
+  ]
+    .filter((r) => mode === "alle" || r.group === mode)
+    .sort((a, b) => a.at - b.at);
+  if (rows.length === 0) return `<li class="muted">Für diese Auswahl gibt es noch keine Einträge.</li>`;
+  return rows
+    .map((r) => `<li><span class="when">${fmtDate(r.at)}</span><span>${escapeHtml(r.text)}${r.who ? ` <span class="muted">· ${escapeHtml(r.who)}</span>` : ""}</span></li>`)
+    .join("");
+}
+
 async function renderTicketDetail(id) {
   await Promise.all([loadCustomers(), loadUsers(), loadTags()]);
   let t;
@@ -989,6 +1494,8 @@ async function renderTicketDetail(id) {
     if (!s || !s.dueAt) return "";
     return `<div><dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd></div>`;
   };
+  const knowUrl = moduleUrl("know", "/", { customer: t.customerCentralId, title: t.title, fromTicket: t.number });
+  const runbooksUrl = moduleUrl("runbooks", "/#/runs", { customer: t.customerCentralId });
   const eventText = (e) => {
     const p = e.payload || {};
     if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
@@ -1016,11 +1523,35 @@ async function renderTicketDetail(id) {
       <h2>${escapeHtml(t.title)}</h2>
       ${statusBadge(t.status)} ${priorityBadge(t.priority)}
       <span class="spacer"></span>
-      <button type="button" class="btn ${t.timer && t.timer.running ? "btn-primary" : "btn-ghost"} btn-sm no-print" id="ticket-timer-btn">${CLOCK_ICON} ${t.timer && t.timer.running ? "Zeitmessung stoppen" : "Zeit messen"}</button>
-      <button type="button" class="btn ${t.watching ? "btn-primary" : "btn-ghost"} btn-sm no-print" id="watch-btn" aria-pressed="${t.watching}">${EYE_ICON} ${t.watching ? "Beobachtet" : "Beobachten"}${t.watcherCount ? ` (${t.watcherCount})` : ""}</button>
-      <button type="button" class="btn btn-ghost btn-sm no-print" id="merge-btn">Zusammenführen</button>
+      <!-- Genau eine primäre Aktion: der nächste Schritt im Lebenszyklus. Ist das Ticket schon
+           gelöst oder geschlossen, gibt es sie nicht — dann ist „Wieder öffnen" der ehrliche
+           Weg über die Statusknöpfe weiter unten. -->
+      ${isClosed ? "" : `<button type="button" class="btn btn-primary btn-sm no-print" id="resolve-btn">${CHECK_ICON} Lösen</button>`}
+      <button type="button" class="btn btn-ghost btn-sm no-print" id="ticket-timer-btn" aria-pressed="${!!(t.timer && t.timer.running)}">${CLOCK_ICON} ${t.timer && t.timer.running ? "Zeitmessung stoppen" : "Zeit messen"}</button>
+      <button type="button" class="btn btn-ghost btn-sm no-print" id="watch-btn" aria-pressed="${t.watching}">${EYE_ICON} ${t.watching ? "Beobachtet" : "Beobachten"}${t.watcherCount ? ` (${t.watcherCount})` : ""}</button>
       <button type="button" class="btn btn-ghost btn-sm no-print" id="edit-ticket-btn">Bearbeiten</button>
+      <!-- Kritische Aktionen liegen hinter einem „⋯"-Menü, abgesetzt durch eine Trennlinie.
+           Löschen gibt es in diesem Modul bewusst nicht (kein Papierkorb für Tickets). -->
+      <div class="overflow-menu no-print">
+        <button type="button" class="icon-btn" id="more-actions-btn" aria-haspopup="true" aria-expanded="false" aria-controls="more-actions" aria-label="Weitere Aktionen für ${escapeHtml(t.label)}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+        </button>
+        <div class="overflow-panel hidden" id="more-actions" role="group" aria-label="Weitere Aktionen">
+          ${knowUrl ? `<a class="overflow-item" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
+          ${runbooksUrl ? `<a class="overflow-item" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
+          <hr>
+          <button type="button" class="overflow-item is-critical" id="merge-btn">Zusammenführen …</button>
+        </div>
+      </div>
     </div>
+    <!-- Der Kopf beantwortet auf einen Blick: wessen Ticket, welches Gerät, welcher Vertrag,
+         wie viel SLA-Zeit bleibt. Vorher standen diese vier Angaben an drei Stellen verteilt. -->
+    <dl class="facts-grid ticket-facts">
+      <div><dt>Kunde</dt><dd>${customerLinkHtml(t)}</dd></div>
+      <div><dt>Gerät</dt><dd>${t.deviceRef ? escapeHtml(t.deviceRef.name) : '<span class="is-empty">keins zugeordnet</span>'}</dd></div>
+      <div><dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${t.contract.usage && t.contract.usage.remainingMinutes != null ? ` <span class="muted">(${fmtHours(t.contract.usage.remainingMinutes)} übrig)</span>` : ""}` : '<span class="is-empty">kein Vertrag, Standard-SLA</span>'}</dd></div>
+      <div><dt>SLA-Rest</dt><dd>${slaCell(t)}</dd></div>
+    </dl>
     <div class="tag-bar" id="tag-bar">
       <span class="chip-group-label" id="tag-bar-label">Tags</span>
       <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
@@ -1038,7 +1569,7 @@ async function renderTicketDetail(id) {
           <p class="ticket-description">${t.description ? escapeHtml(t.description) : '<span class="muted">Keine Beschreibung.</span>'}</p>
         </section>
         <section class="card">
-          <div class="card-head"><h3>Status</h3></div>
+          <div class="card-head"><h3>Status</h3><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span></div>
           <div class="status-actions no-print" role="group" aria-label="Status setzen">
             ${meta.statuses.map((s) => `<button type="button" class="btn ${s === t.status ? "btn-primary" : "btn-ghost"} btn-sm status-btn" data-status="${s}" aria-pressed="${s === t.status}" ${s === t.status ? "disabled" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</button>`).join("")}
           </div>
@@ -1107,7 +1638,8 @@ async function renderTicketDetail(id) {
             </div>`).join("")}
           </div>
           <form id="comment-form" class="stack no-print" style="margin-top:var(--space-4);">
-            ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet.</span>`)}
+            <p class="callout hidden" id="draft-note" role="status">Ein nicht abgeschickter Entwurf von diesem Rechner wurde wiederhergestellt. <button type="button" class="btn btn-ghost btn-sm" id="draft-discard">Entwurf verwerfen</button></p>
+            ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
             ${field(`<label for="cf-files">Dateien anhängen (optional)</label>`, `<input id="cf-files" type="file" multiple>`)}
             <div class="stack stack-sm">
               <label class="check-line"><input type="checkbox" id="cf-internal"> Interne Notiz (zählt nicht als Reaktion, der Melder sieht sie nie)</label>
@@ -1122,8 +1654,8 @@ async function renderTicketDetail(id) {
         </section>
         <section class="card">
           <div class="card-head"><h3>Arbeitszeit</h3><span class="muted">${fmtMinutes(t.totalMinutes)} gesamt · ${fmtMinutes(t.billableMinutes)} abrechenbar</span></div>
-          ${t.timeEntries.length === 0 ? `<p class="muted">Noch keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table">
-            <thead><tr><th>Datum</th><th>Mitarbeiter</th><th>Beschreibung</th><th class="num">Minuten</th><th>Abrechenbar</th><th class="no-print"></th></tr></thead>
+          ${t.timeEntries.length === 0 ? `<p class="muted">Noch keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Erfasste Arbeitszeit</caption>
+            <thead><tr><th scope="col">Datum</th><th scope="col">Mitarbeiter</th><th scope="col">Beschreibung</th><th scope="col" class="num">Minuten</th><th scope="col">Abrechenbar</th><th scope="col" class="no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${t.timeEntries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td>${escapeHtml(e.authorName)}</td><td>${escapeHtml(e.description || "—")}</td><td class="num">${e.minutes}</td><td>${e.billable ? "✓ ja" : "– nein"}</td><td class="no-print">${e.author === me.username || me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm time-delete-btn" data-id="${e.id}">Löschen</button>` : ""}</td></tr>`).join("")}</tbody>
           </table></div>`}
           <form id="time-form" class="no-print" style="margin-top:var(--space-4);">
@@ -1175,18 +1707,31 @@ async function renderTicketDetail(id) {
           </div>
           <p class="field-error" id="device-error" hidden></p>
         </section>` : ""}
-        <section class="card card-sm hidden no-print" id="kb-card">
-          <div class="card-head"><h3>Passende Wissenseinträge</h3></div>
-          <ul class="kb-list" id="kb-list"></ul>
+        <section class="card card-sm no-print" id="kb-card">
+          <div class="card-head"><h3>Passendes Wissen</h3></div>
+          <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
+          <div class="cluster" style="margin-top:var(--space-3);">
+            ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
+            ${runbooksUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
+          </div>
         </section>
         <section class="card card-sm">
           <h3>Statuslink für den Melder</h3>
           <p class="muted">Diesen Link bekommt der Melder in der Eingangsbestätigung. Er zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
           ${maskedFieldHtml("status-link", t.statusUrl || "")}
         </section>
+        <!-- Zwei Sichten auf denselben Verlauf: „Technische Aktivität" ist alles, was intern
+             passiert ist (Status, Zeit, Zuweisung, Verknüpfung); „Kundenkommunikation" sind die
+             Kommentare, die der Melder sieht, plus die Post in beide Richtungen. Vorher lief
+             beides ungetrennt durcheinander. -->
         <section class="card card-sm">
-          <h3>Verlauf</h3>
-          <ul class="timeline">${t.events.map((e) => `<li><span class="when">${fmtDate(e.createdAt)}</span><span>${escapeHtml(eventText(e))}${e.actorName ? ` <span class="muted">· ${escapeHtml(e.actorName)}</span>` : ""}</span></li>`).join("")}</ul>
+          <div class="card-head"><h3>Verlauf</h3></div>
+          <div class="chips no-print" role="group" aria-label="Verlauf filtern">
+            <button type="button" class="chip log-chip" data-log="alle" aria-pressed="true">Alles</button>
+            <button type="button" class="chip log-chip" data-log="technik" aria-pressed="false">Technische Aktivität</button>
+            <button type="button" class="chip log-chip" data-log="kunde" aria-pressed="false">Kundenkommunikation</button>
+          </div>
+          <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventText)}</ul>
         </section>
       </aside>
     </div>
@@ -1194,19 +1739,55 @@ async function renderTicketDetail(id) {
 
   const statusError = document.getElementById("status-error");
   const showStatusError = (msg) => { statusError.textContent = msg || ""; statusError.hidden = !msg; };
+  // Statuswechsel, Zuständigkeit und Priorität werden sofort gespeichert — die Anzeige sagt das,
+  // statt den Nutzer raten zu lassen, ob seine Auswahl angekommen ist.
+  const autosave = document.getElementById("autosave");
+  function setAutosave(state, text) {
+    if (!autosave) return;
+    autosave.className = `autosave-status${state ? ` is-${state}` : ""}`;
+    autosave.textContent = text || "";
+  }
   async function patch(body) {
     showStatusError("");
+    setAutosave("", "Speichert …");
     try {
       await api(`/api/tickets/${t.id}`, { method: "PATCH", body });
+      pendingAutosave = `Gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
       render();
     } catch (err) {
+      setAutosave("error", "Nicht gespeichert");
       showStatusError(err.message);
     }
   }
+  if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
   view.querySelectorAll(".status-btn").forEach((b) => b.addEventListener("click", () => patch({ status: b.dataset.status })));
+  document.getElementById("resolve-btn")?.addEventListener("click", () => patch({ status: "geloest" }));
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
   document.getElementById("edit-ticket-btn").addEventListener("click", () => openTicketDialog(t));
+
+  // „⋯"-Menü: öffnet und schließt sich wie das Kontomenü, Escape gibt den Fokus zurück.
+  const moreBtn = document.getElementById("more-actions-btn");
+  const morePanel = document.getElementById("more-actions");
+  if (moreBtn && morePanel) {
+    const setOpen = (open) => { morePanel.classList.toggle("hidden", !open); moreBtn.setAttribute("aria-expanded", String(open)); };
+    moreBtn.addEventListener("click", () => setOpen(morePanel.classList.contains("hidden")));
+    // Wie beim Spaltenmenü: der Hörer am Dokument trägt sich aus, sobald seine Ansicht weg ist.
+    const onClickAway = (e) => {
+      if (!morePanel.isConnected) { document.removeEventListener("click", onClickAway); return; }
+      if (!e.target.closest(".overflow-menu")) setOpen(false);
+    };
+    document.addEventListener("click", onClickAway);
+    morePanel.addEventListener("keydown", (e) => { if (e.key === "Escape") { setOpen(false); moreBtn.focus(); } });
+  }
+
+  // Verlauf: „Alles" / „Technische Aktivität" / „Kundenkommunikation"
+  view.querySelectorAll(".log-chip").forEach((chip) =>
+    chip.addEventListener("click", () => {
+      view.querySelectorAll(".log-chip").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+      document.getElementById("timeline").innerHTML = timelineHtml(t, chip.dataset.log, eventText);
+    })
+  );
 
   // --- Beobachten ---
   document.getElementById("watch-btn").addEventListener("click", async () => {
@@ -1290,6 +1871,40 @@ async function renderTicketDetail(id) {
   wireAttachmentDeletes(view, () => render(), (msg) => showFormError(attachForm.parentElement, msg));
 
   const commentForm = document.getElementById("comment-form");
+  // Kommentarentwurf je Ticket im lokalen Speicher: ein versehentlich geschlossener Reiter oder
+  // ein Klick auf „Zurück" mitten im Schreiben kostet sonst den halben Text. Der Entwurf lebt nur
+  // in diesem Browser und verschwindet, sobald der Kommentar gespeichert ist.
+  const draftKey = `tickets.draft.${t.id}`;
+  const bodyEl = document.getElementById("cf-body");
+  const draftStatus = document.getElementById("draft-status");
+  const draftNote = document.getElementById("draft-note");
+  function readDraft() {
+    try { return localStorage.getItem(draftKey) || ""; } catch { return ""; }
+  }
+  function writeDraft(value) {
+    try { if (value) localStorage.setItem(draftKey, value); else localStorage.removeItem(draftKey); } catch { /* privates Fenster */ }
+  }
+  const restored = readDraft();
+  if (restored) {
+    bodyEl.value = restored;
+    draftNote.classList.remove("hidden");
+  }
+  document.getElementById("draft-discard")?.addEventListener("click", () => {
+    writeDraft("");
+    bodyEl.value = "";
+    draftNote.classList.add("hidden");
+    if (draftStatus) draftStatus.textContent = "";
+    bodyEl.focus();
+  });
+  let draftTimer;
+  bodyEl.addEventListener("input", () => {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      writeDraft(bodyEl.value.trim());
+      if (draftStatus) draftStatus.textContent = bodyEl.value.trim() ? "Entwurf gesichert" : "";
+    }, 800);
+  });
+
   const submitComment = async () => {
     const body = document.getElementById("cf-body").value.trim();
     if (!body) { showFormError(commentForm, "Kommentartext erforderlich."); return; }
@@ -1310,6 +1925,7 @@ async function renderTicketDetail(id) {
       } else if (result.mail && result.mail.sent) {
         flash(`Antwort an ${result.mail.to} gesendet.`, "ok");
       }
+      writeDraft("");
       render();
     } catch (err) {
       showFormError(commentForm, err.message);
@@ -1330,8 +1946,12 @@ async function renderTicketDetail(id) {
       showFormError(timeForm, err.message);
     }
   });
+  // Eine Zeitbuchung ist abrechnungsrelevant und es gibt keinen Papierkorb für sie: die Frage
+  // nennt deshalb Minuten, Tag und Mitarbeiter, damit klar ist, WAS verschwindet.
   view.querySelectorAll(".time-delete-btn").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog("Zeiteintrag wirklich löschen?"))) return;
+    const entry = t.timeEntries.find((e) => String(e.id) === String(b.dataset.id)) || {};
+    const what = entry.minutes ? `${entry.minutes} Minuten vom ${fmtDay(entry.workedOn)}${entry.authorName ? ` (${entry.authorName})` : ""}` : "diesen Zeiteintrag";
+    if (!(await confirmDialog(`${what} endgültig löschen? Die Zeit fällt aus dem Leistungsnachweis heraus; einen Papierkorb gibt es dafür nicht. Das Löschen steht danach im Verlauf des Tickets.`))) return;
     try {
       await api(`/api/time-entries/${b.dataset.id}`, { method: "DELETE" });
       render();
@@ -1400,22 +2020,29 @@ async function renderTicketDetail(id) {
   loadKnowledge(t.id);
 }
 
-// Wissensvorschläge werden nachgeladen und der Kasten bleibt aus, solange know den Endpunkt nicht
-// hat oder nichts passt — ein dauerhaft leerer Kasten mit „nicht verfügbar" hilft niemandem.
+// Wissensvorschläge werden nachgeladen. Die Karte bleibt jetzt stehen (sie trägt auch „Aus Ticket
+// dokumentieren" und „Runbook empfehlen"); nur die Liste sagt, ob etwas gefunden wurde.
 async function loadKnowledge(ticketId) {
-  const card = document.getElementById("kb-card");
-  if (!card) return;
+  const list = document.getElementById("kb-list");
+  if (!list) return;
   let data;
   try {
     data = await api(`/api/tickets/${ticketId}/knowledge`);
   } catch {
+    list.innerHTML = `<li class="muted">– Wissensdatenbank nicht erreichbar.</li>`;
     return;
   }
-  if (!data.available || data.items.length === 0) return;
-  document.getElementById("kb-list").innerHTML = data.items
+  if (!data.available) {
+    list.innerHTML = `<li class="muted">– Wissensdatenbank nicht angebunden.</li>`;
+    return;
+  }
+  if (data.items.length === 0) {
+    list.innerHTML = `<li class="muted">Kein passender Eintrag gefunden.</li>`;
+    return;
+  }
+  list.innerHTML = data.items
     .map((i) => `<li>${BOOK_ICON} ${i.url ? `<a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a>` : escapeHtml(i.title)}</li>`)
     .join("");
-  card.classList.remove("hidden");
 }
 
 async function openDevicePicker(t) {
@@ -1466,22 +2093,56 @@ async function findTicketByNumber(number) {
   return found.tickets.find((x) => x.number === number) || null;
 }
 
+// Zusammenführen ist dauerhaft und nicht umkehrbar. Deshalb: Vorschau, sobald die Zielnummer
+// steht (wie viele Kommentare, Minuten und Anhänge wandern, wechselt der Kunde?), und danach eine
+// Bestätigung, die Objekt und Auswirkung beim Namen nennt.
 function openMergeDialog(t) {
   const overlay = openDialog(`
     <h2>Ticket zusammenführen</h2>
-    <p class="muted">${escapeHtml(t.label)} geht im Zielticket auf: Kommentare, Zeiten und Anhänge wandern dorthin, ${escapeHtml(t.label)} wird geschlossen und als Duplikat verknüpft. Gelöscht wird nichts.</p>
+    <p class="muted">${escapeHtml(t.label)} geht im Zielticket auf: Kommentare, Zeiten und Anhänge wandern dorthin, ${escapeHtml(t.label)} wird geschlossen und als Duplikat verknüpft. Gelöscht wird nichts — rückgängig machen lässt sich der Vorgang aber auch nicht.</p>
     <form id="merge-form" class="stack">
       ${field(`<label for="mg-target">Zielticket (Nummer) <span aria-hidden="true">*</span></label>`, `<input id="mg-target" required inputmode="numeric" maxlength="12" placeholder="1001">`, `<span class="hint">Das Ticket, das bestehen bleibt.</span>`)}
+      <div class="callout hidden" id="mg-preview" role="status"></div>
       ${field(`<label for="mg-comment">Interne Notiz im Ziel (optional)</label>`, `<textarea id="mg-comment" rows="2" maxlength="2000" placeholder="Warum zusammengeführt?"></textarea>`)}
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Zusammenführen</button></div>
     </form>
   `);
+  const preview = overlay.querySelector("#mg-preview");
+  let previewData = null;
+  let previewTimer;
+  async function refreshPreview() {
+    previewData = null;
+    preview.classList.add("hidden");
+    const number = Number(overlay.querySelector("#mg-target").value.trim().replace(/^t-?/i, ""));
+    if (!Number.isInteger(number) || number <= 0) return;
+    const target = await findTicketByNumber(number);
+    if (!target || target.id === t.id) return;
+    try {
+      previewData = await api(`/api/tickets/${t.id}/merge-preview?targetId=${target.id}`);
+    } catch {
+      return;
+    }
+    const m = previewData.moves;
+    preview.innerHTML = `<strong>Vorschau:</strong> ${escapeHtml(previewData.source.label)} → ${escapeHtml(previewData.target.label)} „${escapeHtml(previewData.target.title)}“.
+      Es wandern ${m.comments} Kommentar(e), ${m.times} Zeiteintrag/-einträge (${fmtMinutes(m.minutes)}), ${m.attachments} Anhang/Anhänge, ${m.tags} Tag(s) und ${m.watchers} Beobachter.
+      ${previewData.customerChanges ? `<br><strong>Achtung:</strong> Der Kunde wechselt von ${escapeHtml(previewData.source.customerName || "—")} zu ${escapeHtml(previewData.target.customerName || "—")} — die Zeiten landen im Leistungsnachweis des Ziels.` : ""}`;
+    preview.classList.remove("hidden");
+  }
+  overlay.querySelector("#mg-target").addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(refreshPreview, 400); });
+
   wireDialogForm(overlay, "#merge-form", async () => {
     const number = Number(overlay.querySelector("#mg-target").value.trim().replace(/^t-?/i, ""));
     if (!Number.isInteger(number) || number <= 0) { showFormError(overlay, "Bitte eine Ticketnummer angeben."); return; }
     const target = await findTicketByNumber(number);
     if (!target) { showFormError(overlay, `Kein Ticket mit der Nummer ${number} gefunden.`); return; }
+    if (!previewData || previewData.target.id !== target.id) await refreshPreview();
+    const m = (previewData && previewData.moves) || { comments: 0, times: 0, attachments: 0 };
+    const ok = await confirmDialog(
+      `${t.label} „${t.title}“ wird in T-${number} zusammengeführt und geschlossen. ${m.comments} Kommentar(e), ${m.times} Zeiteintrag/-einträge und ${m.attachments} Anhang/Anhänge wandern mit. Der Vorgang lässt sich nicht rückgängig machen.`,
+      "Zusammenführen"
+    );
+    if (!ok) return;
     const r = await api(`/api/tickets/${t.id}/merge`, { method: "POST", body: { targetId: target.id, comment: overlay.querySelector("#mg-comment").value } });
     overlay.remove();
     flash(`Zusammengeführt: ${r.moved.comments} Kommentar(e), ${r.moved.times} Zeiteintrag/-einträge, ${r.moved.attachments} Anhang/Anhänge übernommen.`);
@@ -1508,7 +2169,8 @@ async function renderCustomers() {
     <div id="customers-body"></div>
   `;
   document.getElementById("new-customer-btn").addEventListener("click", () => openCustomerDialog(null));
-  document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; renderCustomers(); });
+  // Über renderVerwaltung(), damit die Pillenleiste des Sammelreiters nicht verloren geht.
+  document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; renderVerwaltung(); });
   const body = document.getElementById("customers-body");
   if (customersCache.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-primary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
@@ -1519,8 +2181,8 @@ async function renderCustomers() {
     body.innerHTML = `<p class="muted">Keine aktiven Kunden — „Inaktive einblenden" oben zeigt die deaktivierten.</p>`;
     return;
   }
-  body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Nummer</th><th>Name</th><th>Kontakt</th><th class="num">Offene Tickets</th><th class="num">Aktive Verträge</th><th>Meldeformular</th><th></th></tr></thead>
+  body.innerHTML = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kundenliste</caption>
+    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr>
       <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
       <td class="name-cell"><strong>${escapeHtml(c.name)}</strong>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted" style="font-size:var(--fs-xs)">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}" target="_blank" rel="noopener">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
@@ -1640,8 +2302,8 @@ async function renderContracts() {
   body.innerHTML = [...byCustomer.entries()].map(([cid, list]) => `
     <section class="card" style="margin-bottom:var(--space-4);">
       <h3>${escapeHtml(customerName(cid))}</h3>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Vertrag</th><th>Art</th><th>Periode</th><th>Kontingent (laufende Periode)</th><th>Ablauf</th><th>Zustand</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
+        <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr>
           <td><strong>${escapeHtml(c.name)}</strong>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}</td>
@@ -1808,14 +2470,14 @@ async function loadReport() {
       <li><div class="kpi is-ok"><span class="kpi-value">${fmtHours(r.totals.billableMinutes)}</span><span class="kpi-label">Abrechenbar</span></div></li>
       <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHours(r.totals.nonBillableMinutes)}</span><span class="kpi-label">Nicht abrechenbar</span></div></li>
     </ul>
-    ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Vertrag</th><th>Art</th><th class="num">Abrechenbar im Zeitraum</th><th>Laufende Periode</th><th>Ablauf</th></tr></thead>
+    ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
+      <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col" class="num">Abrechenbar im Zeitraum</th><th scope="col">Laufende Periode</th><th scope="col">Ablauf</th></tr></thead>
       <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td class="num">${fmtHours(c.billableMinutesInRange)}${c.amountInRange != null ? `<br><span class="muted">${c.amountInRange.toLocaleString("de-DE", { style: "currency", currency: "EUR" })}</span>` : ""}</td><td>${quotaHtml(c.currentPeriod)}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
     </table></div></section>` : ""}
     <section class="card" style="margin-top:var(--space-4);">
       <h3>Leistungen je Ticket</h3>
-      ${r.tickets.length === 0 ? `<p class="muted">Keine Zeiteinträge im Zeitraum.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Ticket</th><th>Datum</th><th>Mitarbeiter</th><th>Beschreibung</th><th class="num">Minuten</th><th>Abrechenbar</th></tr></thead>
+      ${r.tickets.length === 0 ? `<p class="muted">Keine Zeiteinträge im Zeitraum.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Zeiteinträge im Zeitraum</caption>
+        <thead><tr><th scope="col">Ticket</th><th scope="col">Datum</th><th scope="col">Mitarbeiter</th><th scope="col">Beschreibung</th><th scope="col" class="num">Minuten</th><th scope="col">Abrechenbar</th></tr></thead>
         <tbody>${r.tickets.map((t) => `
           <tr><td colspan="4"><strong>T-${t.number}</strong> ${escapeHtml(t.title)} ${statusBadge(t.status)}</td><td class="num"><strong>${t.minutes}</strong></td><td>${fmtMinutes(t.billableMinutes)} abr.</td></tr>
           ${t.entries.map((e) => `<tr><td></td><td>${fmtDay(e.workedOn)}</td><td>${escapeHtml(e.authorName)}</td><td>${escapeHtml(e.description || "—")}</td><td class="num">${e.minutes}</td><td>${e.billable ? "✓ ja" : "– nein"}</td></tr>`).join("")}
@@ -2021,8 +2683,8 @@ async function loadStats() {
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Tickets je Kunde und Monat</h2><span class="no-print">${csvLink("kunden", "CSV")}</span></div>
-      ${r.byCustomerMonth.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Kunde</th>${months.map((m) => `<th class="num">${escapeHtml(m)}</th>`).join("")}<th class="num">Gesamt</th></tr></thead>
+      ${r.byCustomerMonth.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets je Kunde und Monat</caption>
+        <thead><tr><th scope="col">Kunde</th>${months.map((m) => `<th scope="col" class="num">${escapeHtml(m)}</th>`).join("")}<th scope="col" class="num">Gesamt</th></tr></thead>
         <tbody>${r.byCustomerMonth.rows.map((row) => `<tr><td>${escapeHtml(row.customerName)}</td>${months.map((m) => `<td class="num">${row.months[m] || 0}</td>`).join("")}<td class="num"><strong>${row.total}</strong></td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
@@ -2030,8 +2692,8 @@ async function loadStats() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Durchlaufzeit (Median)</h2><span class="no-print">${csvLink("durchlaufzeit", "CSV")}</span></div>
       <p class="muted">Von der Anlage bis zur Lösung, gezählt über die im Zeitraum gelösten Tickets. Der Median sagt: die Hälfte war schneller, die Hälfte langsamer.</p>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Priorität</th><th class="num">Gelöste Tickets</th><th class="num">Median</th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Lösungszeit je Priorität</caption>
+        <thead><tr><th scope="col">Priorität</th><th scope="col" class="num">Gelöste Tickets</th><th scope="col" class="num">Median</th></tr></thead>
         <tbody>
           <tr><td><strong>Alle</strong></td><td class="num">${r.cycleTime.count}</td><td class="num">${r.cycleTime.medianHours == null ? "keine Daten" : fmtHours(r.cycleTime.medianHours * 60)}</td></tr>
           ${meta.priorities.filter((p) => r.cycleTime.byPriority[p]).map((p) => `<tr><td>${PRIORITY_LABELS[p]}</td><td class="num">${r.cycleTime.byPriority[p].count}</td><td class="num">${r.cycleTime.byPriority[p].medianHours == null ? "keine Daten" : fmtHours(r.cycleTime.byPriority[p].medianHours * 60)}</td></tr>`).join("")}
@@ -2042,8 +2704,8 @@ async function loadStats() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>SLA-Quote</h2><span class="no-print">${csvLink("sla", "CSV")}</span></div>
       <p class="muted">Gezählt werden nur entschiedene Fristen: erfüllt oder verletzt. Noch laufende Fristen bleiben außen vor.</p>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Frist</th><th class="num">Eingehalten</th><th class="num">Verletzt</th><th class="num">Quote</th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">SLA-Einhaltung je Frist</caption>
+        <thead><tr><th scope="col">Frist</th><th scope="col" class="num">Eingehalten</th><th scope="col" class="num">Verletzt</th><th scope="col" class="num">Quote</th></tr></thead>
         <tbody>
           <tr><td>Reaktion</td><td class="num">${r.sla.response.met}</td><td class="num">${r.sla.response.missed}</td><td class="num">${pct(r.sla.response.percent)}</td></tr>
           <tr><td>Lösung</td><td class="num">${r.sla.resolve.met}</td><td class="num">${r.sla.resolve.missed}</td><td class="num">${pct(r.sla.resolve.percent)}</td></tr>
@@ -2053,8 +2715,8 @@ async function loadStats() {
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Auslastung je Techniker</h2><span class="no-print">${csvLink("auslastung", "CSV")}</span></div>
-      ${r.utilization.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Mitarbeiter</th><th class="num">Einträge</th><th class="num">Gesamt</th><th class="num">Abrechenbar</th><th class="num">Nicht abrechenbar</th><th class="num">Anteil abrechenbar</th></tr></thead>
+      ${r.utilization.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Arbeitszeit je Mitarbeiter</caption>
+        <thead><tr><th scope="col">Mitarbeiter</th><th scope="col" class="num">Einträge</th><th scope="col" class="num">Gesamt</th><th scope="col" class="num">Abrechenbar</th><th scope="col" class="num">Nicht abrechenbar</th><th scope="col" class="num">Anteil abrechenbar</th></tr></thead>
         <tbody>${r.utilization.rows.map((u) => `<tr><td>${escapeHtml(u.authorName)}</td><td class="num">${u.entries}</td><td class="num">${fmtHours(u.minutes)}</td><td class="num">${fmtHours(u.billableMinutes)}</td><td class="num">${fmtHours(u.nonBillableMinutes)}</td><td class="num">${pct(u.billablePercent)}</td></tr>`).join("")}
         <tr><td><strong>Summe</strong></td><td class="num"></td><td class="num"><strong>${fmtHours(r.utilization.totals.minutes)}</strong></td><td class="num">${fmtHours(r.utilization.totals.billableMinutes)}</td><td class="num">${fmtHours(r.utilization.totals.nonBillableMinutes)}</td><td class="num"></td></tr></tbody>
       </table></div>`}
@@ -2062,8 +2724,8 @@ async function loadStats() {
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Häufigste Kategorien</h2><span class="no-print">${csvLink("kategorien", "CSV")}</span></div>
-      ${r.topCategories.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Kategorie</th><th class="num">Tickets</th><th class="num">Anteil</th></tr></thead>
+      ${r.topCategories.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets je Kategorie</caption>
+        <thead><tr><th scope="col">Kategorie</th><th scope="col" class="num">Tickets</th><th scope="col" class="num">Anteil</th></tr></thead>
         <tbody>${r.topCategories.rows.map((c) => `<tr><td>${escapeHtml(c.category)}</td><td class="num">${c.count}</td><td class="num">${pct(c.percent)}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
@@ -2090,8 +2752,8 @@ async function renderAdmin() {
     <section class="card">
       <div class="card-head"><h2>Kategorien</h2><span class="muted">${cats.categories.length}</span></div>
       <p class="muted">Kategorien ordnen Tickets grob ein (Störung, Anfrage …). Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Name</th><th class="num">Reihenfolge</th><th class="num">Tickets</th><th>Zustand</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kategorien</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${cats.categories.map((c) => `<tr>
           <td><strong>${escapeHtml(c.name)}</strong></td>
           <td class="num">${c.sortOrder}</td>
@@ -2116,8 +2778,8 @@ async function renderAdmin() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Tags</h2><span class="muted">${tags.tags.length}</span></div>
       <p class="muted">Tags sind frei vergebbare Etiketten für die Ticketliste (z. B. „Hardware“, „Rückruf“). Die Farbe ist nur Verstärkung — der Name steht immer dabei.</p>
-      ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Tag</th><th>Farbe</th><th class="num">Tickets</th><th></th></tr></thead>
+      ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
+        <thead><tr><th scope="col">Tag</th><th scope="col">Farbe</th><th scope="col" class="num">Tickets</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${tags.tags.map((t) => `<tr>
           <td>${tagBadgeHtml(t)}</td>
           <td>${escapeHtml(TAG_COLOR_LABELS[t.color] || t.color)}</td>
@@ -2141,8 +2803,8 @@ async function renderAdmin() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
       <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste. In der Ticketliste steht dafür „Neu aus Vorlage“.</p>
-      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Vorlage</th><th>Titel</th><th>Priorität</th><th>Kategorie</th><th class="num">Checkliste</th><th>Tags</th><th></th></tr></thead>
+      ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorlagen</caption>
+        <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Kategorie</th><th scope="col" class="num">Checkliste</th><th scope="col">Tags</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${templates.templates.map((t) => `<tr>
           <td><strong>${escapeHtml(t.name)}</strong></td>
           <td>${escapeHtml(t.title)}</td>
@@ -2162,8 +2824,8 @@ async function renderAdmin() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Wartungspläne</h2><span class="muted">${plans.recurring.length}</span></div>
       <p class="muted">Ein Wartungsplan legt in festem Takt ein Ticket an — etwa die monatliche Serverprüfung. Der Dienst sieht jede Minute nach, ob ein Plan fällig ist; ein verpasster Termin wird beim nächsten Start nachgeholt, aber nie mehrfach.</p>
-      ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Titel</th><th>Kunde</th><th>Takt</th><th>Nächster Termin</th><th>Priorität</th><th>Zustand</th><th></th></tr></thead>
+      ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungspläne</caption>
+        <thead><tr><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Takt</th><th scope="col">Nächster Termin</th><th scope="col">Priorität</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${plans.recurring.map((p) => `<tr>
           <td><strong>${escapeHtml(p.title)}</strong>${p.checklist.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
           <td>${escapeHtml(p.customerName || "—")}</td>
@@ -2185,8 +2847,8 @@ async function renderAdmin() {
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
       <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket.</p>
-      ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Name</th><th>Auslöser</th><th>Wirkung</th><th>Zustand</th><th></th></tr></thead>
+      ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rules.automations.map((a) => `<tr>
           <td><strong>${escapeHtml(a.name)}</strong>${a.customerName ? `<br><span class="muted" style="font-size:var(--fs-xs)">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
@@ -2622,12 +3284,19 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     meta = { ...meta, ...mt };
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  // Der Verwaltungsreiter verschwindet für alle außer Administratoren komplett aus dem Markup —
-  // sonst liefe die Pfeiltastennavigation der Reiterleiste auf einen unsichtbaren Eintrag.
-  const adminTab = document.getElementById("tab-admin");
-  if (me.isAdmin) adminTab?.classList.remove("hidden");
-  else adminTab?.remove();
+  // Der Sammelreiter „Verwaltung" ist für alle da — nur die Pille „Einstellungen" darin bleibt
+  // Administratoren vorbehalten (siehe ADMIN_SECTIONS).
   wireTabs();
+  // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
+  // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
+  document.addEventListener("stack:customer", async (ev) => {
+    const localId = await resolveCustomerParam(ev.detail && ev.detail.id);
+    if (String(ticketFilter.customerId || "") === String(localId || "")) return;
+    ticketFilter = { ...EMPTY_FILTER, customerId: localId };
+    contractFilter = { customerId: localId };
+    if (activeTab === "tickets" && !activeTicketId) renderTickets();
+    else if (activeTab === "contracts") renderContracts();
+  });
   wireNotifications();
   wireTimerBar();
   if (!location.hash) history.replaceState(null, "", "#/overview");

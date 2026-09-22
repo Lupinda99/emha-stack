@@ -44,6 +44,16 @@ const nachweisPdf = require("./lib/nachweis-pdf");
 const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
 const VIS = require("./lib/visibility");
+const CONSOLE = require("./lib/console");
+// Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
+// lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
+// keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
+let stackEvents = null;
+try {
+  stackEvents = require("./lib/stack-events");
+} catch {
+  stackEvents = null;
+}
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -133,23 +143,46 @@ function createApp() {
   // nicht unterscheiden, was genau nicht passte.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-    if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).end();
+
+  // Dieselbe Prüfung für alle drei Console-Endpunkte. Immer 404, nie 403 (siehe oben).
+  function consoleAuthOk(req) {
+    if (!CUSTOMERS_INTERNAL_SECRET) return false;
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
     const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
-    const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  // Der Kundenstamm reicht den Aufrufer durch (X-Console-Actor/-Groups, Vertrag 1.1). tickets hat
+  // keine feinere Sichtbarkeit als „darf die App sehen" — wer hier ankommt, darf alles sehen, was
+  // auf einer Ticketliste steht. Der Kontext wird deshalb nur protokolliert, damit im Zweifel
+  // nachvollziehbar ist, für wen der Kundenstamm gefragt hat.
+  function logConsoleCaller(req, what) {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    if (!actor) return;
+    const groups = headerUtf8(req, "X-Console-Groups");
+    console.log(`tickets: ${what} für ${actor}${groups ? ` (${groups})` : ""}`);
+  }
+
+  app.get("/api/internal/attention", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    logConsoleCaller(req, "attention");
+    res.json({ items: CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() }) });
+  });
+
+  app.get("/api/internal/search", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    logConsoleCaller(req, "search");
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) return res.json({ results: [] });
+    const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 20));
+    res.json({ results: CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL }) });
+  });
+
+  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    logConsoleCaller(req, "summary");
+    const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
-    const openTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(row.id).n;
-    const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
-    const activeContracts = db.prepare("SELECT COUNT(*) AS n FROM contracts WHERE customer_id = ? AND active = 1").get(row.id).n;
-    res.json({
-      items: [
-        { label: "Offene Tickets", value: openTickets, url: `${PUBLIC_BASE_URL}/#/tickets?customer=${row.id}` },
-        { label: "Tickets gesamt", value: totalTickets, url: `${PUBLIC_BASE_URL}/#/tickets?customer=${row.id}` },
-        { label: "Aktive Verträge", value: activeContracts, url: `${PUBLIC_BASE_URL}/#/contracts?customer=${row.id}` },
-      ],
-    });
+    res.json({ items: CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL }) });
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
@@ -246,6 +279,54 @@ function createApp() {
     console.warn("tickets: CUSTOMERS_INTERNAL_SECRET nicht gesetzt — Kundenstamm-Abgleich ist aus, Kunden bleiben lokal.");
   }
 
+  // --- Ereignisse (stack.event/1, Vertrag 2.3) -----------------------------------------------------
+  // Die Outbox liegt in derselben SQLite-Datei; `emit` schreibt synchron hinein, der Versand läuft
+  // im Hintergrund mit Backoff. Fehlt die Bibliothek (der Customers-Agent legt sie an), bleibt
+  // `events` null und jeder Emit ist ein no-op — tickets läuft dann unverändert weiter.
+  let events = null;
+  if (stackEvents && CUSTOMERS_INTERNAL_SECRET) {
+    try {
+      events = stackEvents.createEventEmitter({
+        app: "tickets",
+        baseUrl: CUSTOMERS_URL,
+        secret: CUSTOMERS_INTERNAL_SECRET,
+        adapter: stackEvents.sqliteOutbox(db),
+        log: console,
+      });
+      // start() legt die Outbox-Tabelle an und startet den Versandtimer (unref'd). Fire-and-forget
+      // wie beim Kundenstamm-Abgleich: createApp() ist synchron, und ein nicht erreichbarer
+      // Kundenstamm darf den Start des Dienstes nicht aufhalten — die Ereignisse warten dann in
+      // der Outbox auf den nächsten Durchlauf.
+      events.start().catch((err) => console.warn("tickets: Ereignis-Outbox konnte nicht starten:", err.message));
+    } catch (err) {
+      console.warn("tickets: Ereignis-Outbox konnte nicht starten:", err.message);
+      events = null;
+    }
+  }
+  app.stackEvents = events;
+
+  // Ein Ereignis zu einem Ticket. `data` trägt bewusst KEINE Beschreibung und keine Melderdaten:
+  // nur Nummer, gekürzter Titel, Priorität, Status (Vertrag 2.3).
+  function emitTicketEvent(type, ticket, { actor, now = Date.now() } = {}) {
+    if (!events || !ticket) return;
+    try {
+      const customer = q.customer.get(ticket.customer_id) || {};
+      events.emit({
+        schema: "stack.event/1",
+        event_id: crypto.randomUUID(),
+        type,
+        ts: new Date(now).toISOString(),
+        customer_id: customer.central_id || null,
+        actor: { kind: actor ? "user" : "system", name: actor || "tickets" },
+        subject: { type: "ticket", id: String(ticket.id), label: ticketLabel(ticket.number), url: ticketUrl(ticket) },
+        data: { number: ticket.number, title: String(ticket.title || "").slice(0, 120), priority: ticket.priority, status: ticket.status },
+      });
+    } catch (err) {
+      console.error("tickets: Ereignis konnte nicht abgelegt werden:", err.message);
+    }
+  }
+  app.emitTicketEvent = emitTicketEvent;
+
   function customerName(id) {
     const c = id ? q.customer.get(id) : null;
     return c ? c.name : null;
@@ -340,6 +421,13 @@ function createApp() {
     q.insertEvent.run(ticketId, actor || null, kind, JSON.stringify(payload || {}), now);
   }
 
+  // Das Assistenten-Widget setzt diesen Kopf, wenn der Nutzer einen Vorschlag bestätigt hat
+  // (shared/assistant-widget.js). Er landet im Verlauf, damit später erkennbar ist, welche
+  // Änderung über den Assistenten kam — und welche von Hand (Vertrag 2.4, Audit).
+  function viaAssistant(req) {
+    return req.header("X-Via-Assistant") ? true : false;
+  }
+
   // Statuswechsel an einer Stelle: „gelöst" hält resolved_at fest, „geschlossen" zusätzlich
   // closed_at, jeder andere Wechsel räumt beide wieder ab (Wiedereröffnung). Einzeländerung und
   // Massenaktion gehen denselben Weg — sonst driften die beiden Pfade auseinander.
@@ -361,6 +449,9 @@ function createApp() {
     sets.push("updated_at = ?"); params.push(now, row.id);
     db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
     addEvent(row.id, actor, "status", { from: row.status, to: status }, now);
+    // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
+    // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
+    if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
     return { changed: true, resolvedNow };
   }
 
@@ -425,7 +516,9 @@ function createApp() {
     // fertige Ticket soll seinen Zuständigen schon tragen, wenn der Anleger es öffnet. Der Aufruf
     // ist in sich gekapselt und wirft nie — eine kaputte Regel darf keine Anlage verhindern.
     runAnlageAutomations(id, now);
-    return { ticket: q.ticket.get(id), template };
+    const ticket = q.ticket.get(id);
+    emitTicketEvent("ticket.created", ticket, { actor, now });
+    return { ticket, template };
   }
 
   // --- Tags, Kategorien, Checkliste, Anhänge ------------------------------------------------------
@@ -696,10 +789,37 @@ function createApp() {
     return created;
   }
 
+  // SLA-Wache: meldet jedes offene Ticket GENAU EINMAL, sobald seine laufende Frist unter zwei
+  // Stunden fällt. Als Sperre dient der Verlauf selbst (ein `sla_at_risk`-Eintrag je Ticket) —
+  // damit braucht es weder eine neue Spalte noch eine Migration, und der Grund steht sichtbar am
+  // Ticket. Ein Prioritätswechsel setzt die Fristen neu; ein zweites Mal meldet die Wache trotzdem
+  // nicht, das wäre Lärm.
+  const SLA_WARN_MS = 2 * 60 * 60 * 1000;
+  function runSlaWatch(now) {
+    const rows = db
+      .prepare(
+        `SELECT t.* FROM tickets t
+          WHERE t.status NOT IN ('geloest','geschlossen')
+            AND ${VIS.activeCustomerSql("t.customer_id")}
+            AND NOT EXISTS (SELECT 1 FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'sla_at_risk')`
+      )
+      .all();
+    const flagged = [];
+    for (const row of rows) {
+      const sla = ticketSla(row, now);
+      const atRisk = sla.worst === "verletzt" || (sla.remainingMs != null && sla.remainingMs > 0 && sla.remainingMs < SLA_WARN_MS);
+      if (!atRisk) continue;
+      addEvent(row.id, null, "sla_at_risk", { restMinuten: sla.remainingMs == null ? 0 : Math.max(0, Math.round(sla.remainingMs / 60000)), zustand: sla.worst }, now);
+      emitTicketEvent("ticket.sla_at_risk", row, { now });
+      flagged.push(row.id);
+    }
+    return flagged;
+  }
+
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
   app.runMinuteJob = async (now = Date.now()) => {
-    const out = { recurring: [], automations: [] };
+    const out = { recurring: [], automations: [], slaAtRisk: [] };
     try {
       out.recurring = await runDueRecurring(now);
     } catch (err) {
@@ -709,6 +829,11 @@ function createApp() {
       out.automations = await runInaktivAutomations(now);
     } catch (err) {
       console.error("tickets: Automatisierungsregeln konnten nicht laufen:", err.message);
+    }
+    try {
+      out.slaAtRisk = runSlaWatch(now);
+    } catch (err) {
+      console.error("tickets: SLA-Wache konnte nicht laufen:", err.message);
     }
     return out;
   };
@@ -1149,6 +1274,47 @@ function createApp() {
     if (f.priority && V.PRIORITIES.includes(f.priority)) { where.push("t.priority = ?"); params.push(f.priority); }
     if (f.category) { where.push("t.category = ?"); params.push(String(f.category).slice(0, V.LIMITS.category)); }
     if (f.tagId) { where.push("EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_id = ?)"); params.push(Number(f.tagId) || 0); }
+    if (f.contractId) { where.push("t.contract_id = ?"); params.push(Number(f.contractId) || 0); }
+    if (f.source && V.SOURCES.includes(f.source)) { where.push("t.source = ?"); params.push(f.source); }
+    // Zeitraum der Anlage, als Tag (YYYY-MM-DD) — „von" ab 00:00, „bis" einschließlich 23:59:59.
+    const dayStart = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00`).getTime() : null);
+    if (dayStart(f.from) != null) { where.push("t.created_at >= ?"); params.push(dayStart(f.from)); }
+    if (dayStart(f.to) != null) { where.push("t.created_at < ?"); params.push(dayStart(f.to) + 24 * 3600 * 1000); }
+    // --- Gespeicherte Ansichten -------------------------------------------------------------------
+    // Diese vier Filter gibt es, weil die Oberfläche sie als Chip-Reihe anbietet und jede Ansicht
+    // seitenweise blättern muss — nachträglich im Browser zu filtern würde die Seitenzahlen brechen.
+    const nowMs = Date.now();
+    if (f.unassigned === "1") where.push("(t.assignee IS NULL OR t.assignee = '')");
+    if (f.sla === "verletzt") {
+      // Spiegelt lib/sla.js für OFFENE Tickets: eine Frist ohne Erledigung und in der Vergangenheit.
+      where.push(
+        `t.status NOT IN ('geloest','geschlossen') AND (
+           (t.first_response_at IS NULL AND t.sla_response_due_at IS NOT NULL AND t.sla_response_due_at < ?)
+           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`
+      );
+      params.push(nowMs, nowMs);
+    } else if (f.sla === "bald_faellig") {
+      // Restzeit unter 25 % der Gesamtzeit, gerechnet auf die gerade laufende Frist (sla.js:
+      // `openDue` = Reaktionsfrist, solange keine erste Antwort da ist, sonst Lösungsfrist).
+      where.push(
+        `t.status NOT IN ('geloest','geschlossen')
+         AND COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) > ?
+         AND (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - ?)
+             < (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - t.created_at) * 0.25`
+      );
+      params.push(nowMs, nowMs);
+    }
+    if (f.dueToday === "1") {
+      const bounds = CONSOLE.dayBounds(nowMs);
+      where.push("t.due_at IS NOT NULL AND t.due_at BETWEEN ? AND ?");
+      params.push(bounds.start, bounds.end);
+    }
+    // „Gelöst, aber nicht abgerechnet": tickets kennt keine Rechnungsmarke an der Zeitbuchung
+    // (time_entries hat keine), deshalb gilt laut Auftrag der Ersatz: gelöst und mit abrechenbarer
+    // Zeit daran. Kommt die Marke später, ändert sich nur diese eine Bedingung.
+    if (f.unbilled === "1") {
+      where.push("t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
+    }
     if (f.q) {
       const like = `%${String(f.q).slice(0, 100)}%`;
       const numeric = String(f.q).replace(/^t-?/i, "");
@@ -1278,6 +1444,7 @@ function createApp() {
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
         resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
+        if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push({ kind: "status", text: `Status geändert auf „${STATUS_WORDS[p.status] || p.status}“` });
       }
       if (p.assignee !== undefined && p.assignee !== row.assignee) {
@@ -1557,6 +1724,35 @@ function createApp() {
   // Zusammenführen: die QUELLE (:id) geht im ZIEL (targetId) auf. Kommentare, Zeiten und Anhänge
   // wandern mit, die Quelle wird geschlossen und bleibt als „duplikat"-Verknüpfung sichtbar —
   // gelöscht wird nichts, damit eine Zusammenführung rückblickend nachvollziehbar bleibt.
+  // Vorschau vor dem Zusammenführen (Sicherheitsbericht Abschnitt 4: „Merge mit Vorschau").
+  // Zählt, was wandern würde, ohne irgendetwas zu ändern — der Bestätigungsdialog zeigt es an.
+  app.get("/api/tickets/:id/merge-preview", (req, res) => {
+    const source = q.ticket.get(req.params.id);
+    if (!source) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, source.customer_id, res)) return undefined;
+    const targetId = Number(req.query.targetId);
+    if (!Number.isInteger(targetId) || targetId <= 0) return res.status(400).json({ error: "targetId erforderlich" });
+    if (targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
+    const target = q.ticket.get(targetId);
+    if (!target) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
+    const count = (sql) => db.prepare(sql).get(source.id).n;
+    res.json({
+      source: { id: source.id, label: ticketLabel(source.number), title: source.title, customerName: customerName(source.customer_id) },
+      target: { id: target.id, label: ticketLabel(target.number), title: target.title, customerName: customerName(target.customer_id) },
+      moves: {
+        comments: count("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?"),
+        times: count("SELECT COUNT(*) AS n FROM time_entries WHERE ticket_id = ?"),
+        minutes: db.prepare("SELECT COALESCE(SUM(minutes), 0) AS n FROM time_entries WHERE ticket_id = ?").get(source.id).n,
+        attachments: count("SELECT COUNT(*) AS n FROM attachments WHERE ticket_id = ?"),
+        tags: count("SELECT COUNT(*) AS n FROM ticket_tags WHERE ticket_id = ?"),
+        watchers: N.watchers(db, source.id).length,
+      },
+      // Ein Kundenwechsel beim Zusammenführen zieht die Zeiten in einen anderen Leistungsnachweis.
+      customerChanges: source.customer_id !== target.customer_id,
+    });
+  });
+
   app.post("/api/tickets/:id/merge", async (req, res) => {
     const source = q.ticket.get(req.params.id);
     if (!source) return res.status(404).json({ error: "Nicht gefunden" });
@@ -1877,6 +2073,9 @@ function createApp() {
         .prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(row.id, row.customer_id, row.contract_id, u.username || "unbekannt", v.value.minutes, v.value.billable, v.value.description, v.value.workedOn || todayIso(now), now);
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+      // Zeitbuchungen sind abrechnungsrelevant: jede steht ab jetzt im Verlauf des Tickets, mit
+      // Vermerk, wenn sie über den Assistenten kam (Sicherheitsbericht Abschnitt 4).
+      addEvent(row.id, u.username, "time_added", { minutes: v.value.minutes, billable: !!v.value.billable, viaAssistant: viaAssistant(req) || undefined }, now);
       return info.lastInsertRowid;
     })();
     res.status(201).json({ id });
@@ -1898,7 +2097,14 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (row.author !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf den Eintrag löschen" });
-    db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);
+    const now = Date.now();
+    db.transaction(() => {
+      db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);
+      // Ein gelöschter Zeiteintrag verschwindet aus dem Leistungsnachweis — der Verlauf hält fest,
+      // wer wie viele Minuten entfernt hat (Sicherheitsbericht Abschnitt 4, „kein Papierkorb").
+      addEvent(row.ticket_id, u.username, "time_deleted", { minutes: row.minutes, billable: !!row.billable, workedOn: row.worked_on, author: row.author }, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
+    })();
     res.json({ ok: true });
   });
 
@@ -2258,6 +2464,17 @@ function createApp() {
     };
   }
 
+  // Profil für shared/assistant-widget.js (Vertrag 2.4). Öffentlich im Sinne von „hinter SSO wie
+  // jede andere Route": es steht nichts darin, was nicht ohnehin in der Oberfläche steht.
+  app.get("/api/assistant/profile", (req, res) => res.json(assistant.PROFILE));
+
+  // Zugang der lesenden Fähigkeiten zu GENAU EINEM Ticket plus die Adressen der Nachbarmodule.
+  // Mehr sieht das Modell bei diesen Fähigkeiten nicht (kein Kundenverzeichnis, keine Fremdtickets).
+  const assistantRead = {
+    loadTicket: (ticketId) => assistant.buildTicketContext(db, ticketId),
+    links: { runbooks: `https://runbooks.${DOMAIN}`, know: `https://know.${DOMAIN}` },
+  };
+
   app.post("/api/assistant/interpret", assistantLimiter, async (req, res) => {
     if (!anthropicGuard.requireConfigured(req, res)) return;
     const body = req.body || {};
@@ -2268,6 +2485,7 @@ function createApp() {
       brandName: BRAND_NAME,
       callModel: callAssistantModel,
       runSearch: assistantSearch,
+      read: assistantRead,
     });
     res.status(result.status).json(result.body);
   });

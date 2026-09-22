@@ -10,12 +10,15 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Zum Hauptinhalt</a>
   <header class="app-header">
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark">emha</a><span class="sep">/</span><a href="/">tickets</a></span>
-    <nav>
+    <!-- app-shell.js hängt hier die globale <nav class="shell-nav"> ein (Vertrag 2.5). -->
+    <nav aria-label="Kontoaktionen">
       <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <div class="notif-menu">
         <button class="icon-btn" id="notif-btn" aria-label="Benachrichtigungen" aria-expanded="false" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg><span class="notif-count hidden" id="notif-count"></span></button>
@@ -43,21 +46,20 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main">
     <div class="view-header">
       <h1>Service Desk</h1>
     </div>
-    <div class="tabs no-print" role="tablist" aria-label="Bereich">
+    <!-- Vier tägliche Arbeitsansichten plus ein Sammelreiter. Was nicht täglich gebraucht wird
+         (Kunden, Leistungsnachweis, Berichte, Einstellungen), liegt unter „Verwaltung" in einer
+         Pillen-Unternavigation. Unter 640 px wird die Leiste zu einem waagerechten Scroller mit
+         sichtbarem Rand (styles.css), die alten Hash-Adressen bleiben gültig. -->
+    <div class="tabs tabs-scroll no-print" role="tablist" aria-label="Bereich">
       <button type="button" role="tab" id="tab-overview" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="overview">Übersicht</button>
       <button type="button" role="tab" id="tab-tickets" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="tickets">Tickets</button>
       <button type="button" role="tab" id="tab-board" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="board">Board</button>
-      <button type="button" role="tab" id="tab-customers" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="customers">Kunden</button>
       <button type="button" role="tab" id="tab-contracts" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="contracts">Verträge</button>
-      <button type="button" role="tab" id="tab-report" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="report">Leistungsnachweis</button>
-      <button type="button" role="tab" id="tab-stats" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="stats">Berichte</button>
-      <!-- Nur für Administratoren: app.js entfernt den Reiter für alle anderen, bevor die
-           Tastaturbedienung der Reiterleiste verdrahtet wird. -->
-      <button type="button" role="tab" id="tab-admin" aria-selected="false" aria-controls="view" class="tab-btn hidden" data-tab="admin">Verwaltung</button>
+      <button type="button" role="tab" id="tab-verwaltung" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="verwaltung">Verwaltung</button>
     </div>
     <div id="view"></div>
     <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
@@ -77,6 +79,7 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/tablist.js"></script>
+  <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>
 </body>

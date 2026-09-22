@@ -1,0 +1,286 @@
+// Operations Console: die drei internen Endpunkte, das Assistenten-Profil, die neuen Listenfilter
+// der gespeicherten Ansichten, die Merge-Vorschau, das Audit beim Löschen einer Zeitbuchung und
+// die SLA-Wache. Alles ohne Netz: der Kundenstamm wird nicht angefragt, die zentrale Kennung wird
+// direkt in die lokale Tabelle geschrieben (genau das täte der Pull auch).
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-console-"));
+process.env.INTERNAL_SECRET = "test";
+process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+// Zeigt ins Leere: der Abgleich scheitert leise, das ist für diesen Test genau richtig.
+process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
+process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
+delete process.env.TICKETS_SMTP_HOST;
+delete process.env.ANTHROPIC_API_KEY;
+
+const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+
+const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a@example", "X-Authentik-Groups": "admins" };
+const CONSOLE_AUTH = { "X-Internal-Auth": "console-secret" };
+const HOUR = 60 * 60 * 1000;
+const CENTRAL = "11111111-2222-3333-4444-555555555555";
+
+let app;
+let server;
+let base;
+let db;
+let customerId;
+
+async function call(method, url, { body, headers = AUTH } = {}) {
+  const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data };
+}
+
+// Ein Ticket mit gestellten Zeiten: die Fristen stehen in der Tabelle, also lassen sie sich für
+// den Test direkt setzen, statt Stunden zu warten.
+function shiftTicket(id, patch) {
+  const sets = Object.keys(patch).map((k) => `${k} = ?`).join(", ");
+  db.prepare(`UPDATE tickets SET ${sets} WHERE id = ?`).run(...Object.values(patch), id);
+}
+
+before(async () => {
+  app = createApp();
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  db = getDb();
+  await call("GET", "/api/me");
+  // Direkt in die lokale Tabelle: POST /api/customers ginge über den Kundenstamm, der in diesem
+  // Test absichtlich nicht erreichbar ist. Der Pull schriebe dieselben Spalten.
+  customerId = db
+    .prepare("INSERT INTO customers (name, contact_email, central_id, number, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")
+    .run("Musterbau GmbH", "info@musterbau.test", CENTRAL, "K-1001", Date.now()).lastInsertRowid;
+});
+after(() => server.close());
+
+// --- Auth und Fehlersemantik ---------------------------------------------------------------------
+
+test("attention/search/summary antworten ohne oder mit falschem Secret mit 404, nie mit 403", async () => {
+  for (const url of ["/api/internal/attention", "/api/internal/search?q=dru", `/api/internal/customers/${CENTRAL}/summary`]) {
+    assert.equal((await call("GET", url, { headers: {} })).status, 404, url);
+    assert.equal((await call("GET", url, { headers: { "X-Internal-Auth": "falsch" } })).status, 404, url);
+  }
+});
+
+test("summary: unbekannter Kunde ergibt 404", async () => {
+  const r = await call("GET", "/api/internal/customers/gibt-es-nicht/summary", { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 404);
+});
+
+test("Die internen Endpunkte werten keine X-Authentik-Header aus", async () => {
+  // Ein Angreifer, der nur die Identitätsheader setzt, kommt nicht durch.
+  const r = await call("GET", "/api/internal/attention", { headers: { "X-Authentik-Username": "a.schmidt", "X-Authentik-Groups": "admins" } });
+  assert.equal(r.status, 404);
+});
+
+// --- attention ------------------------------------------------------------------------------------
+
+test("attention: SLA-Verletzung ist critical, ein unzugewiesenes altes Ticket warning", async () => {
+  const violated = (await call("POST", "/api/tickets", { body: { customerId, title: "Server down", priority: "kritisch" } })).data.id;
+  shiftTicket(violated, { sla_response_due_at: Date.now() - HOUR, sla_resolve_due_at: Date.now() - HOUR, created_at: Date.now() - 4 * HOUR });
+  const old = (await call("POST", "/api/tickets", { body: { customerId, title: "Drucker druckt nicht" } })).data.id;
+  shiftTicket(old, { created_at: Date.now() - 3 * HOUR, sla_response_due_at: Date.now() + 40 * HOUR, sla_resolve_due_at: Date.now() + 80 * HOUR });
+
+  const r = await call("GET", "/api/internal/attention", { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 200);
+  const byId = new Map(r.data.items.map((i) => [i.id, i]));
+  const crit = byId.get(`tickets:ticket:${violated}`);
+  assert.ok(crit, "verletztes Ticket fehlt in der Attention Queue");
+  assert.equal(crit.severity, "critical");
+  assert.equal(crit.module, "tickets");
+  assert.deepEqual(crit.customer, { id: CENTRAL, name: "Musterbau GmbH" });
+  assert.equal(crit.action.label, "Ticket öffnen");
+  assert.match(crit.action.url, /^https:\/\/tickets\.example\.test\/#\/tickets\/\d+\?customer=11111111-/);
+  assert.ok(!Number.isNaN(Date.parse(crit.since)), "since muss ISO sein");
+
+  const warn = byId.get(`tickets:ticket:${old}`);
+  assert.equal(warn.severity, "warning");
+  assert.match(warn.problem, /niemandem zugewiesen/);
+  assert.equal(warn.owner, null);
+
+  // Kritisch steht vor Warnung.
+  assert.ok(r.data.items.findIndex((i) => i.severity === "critical") < r.data.items.findIndex((i) => i.severity === "warning"));
+  // Ein Ticket erzeugt höchstens ein Element.
+  assert.equal(new Set(r.data.items.map((i) => i.id)).size, r.data.items.length);
+});
+
+test("attention: gelöste Tickets und Beschreibungstexte tauchen nicht auf", async () => {
+  const done = (await call("POST", "/api/tickets", { body: { customerId, title: "Erledigt", description: "GEHEIMER TEXT" } })).data.id;
+  shiftTicket(done, { created_at: Date.now() - 5 * HOUR });
+  await call("PATCH", `/api/tickets/${done}`, { body: { status: "geschlossen" } });
+  const r = await call("GET", "/api/internal/attention", { headers: CONSOLE_AUTH });
+  assert.ok(!r.data.items.some((i) => i.id === `tickets:ticket:${done}`));
+  assert.ok(!JSON.stringify(r.data).includes("GEHEIMER TEXT"));
+  assert.ok(!JSON.stringify(r.data).includes("info@musterbau.test"));
+});
+
+test("attention: der Zuständige steht als owner mit Anzeigenamen", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Zugewiesen und überfällig", assignee: "a.schmidt" } })).data.id;
+  shiftTicket(id, { sla_resolve_due_at: Date.now() - HOUR, created_at: Date.now() - 6 * HOUR });
+  const r = await call("GET", "/api/internal/attention", { headers: CONSOLE_AUTH });
+  const item = r.data.items.find((i) => i.id === `tickets:ticket:${id}`);
+  assert.equal(item.owner, "Anna Schmidt");
+});
+
+// --- search ---------------------------------------------------------------------------------------
+
+test("search: Tickets und Verträge, Ticketnummer trifft, limit wird gekappt", async () => {
+  const created = await call("POST", "/api/contracts", {
+    body: { customerId, name: "Wartungsvertrag Basis", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: new Date().toISOString().slice(0, 8) + "01" },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+
+  const short = await call("GET", "/api/internal/search?q=d", { headers: CONSOLE_AUTH });
+  assert.deepEqual(short.data.results, [], "weniger als zwei Zeichen liefert nichts");
+
+  const r = await call("GET", "/api/internal/search?q=Drucker&limit=99", { headers: CONSOLE_AUTH });
+  assert.ok(r.data.results.length >= 1 && r.data.results.length <= 20);
+  const hit = r.data.results[0];
+  assert.equal(hit.type, "ticket");
+  assert.match(hit.label, /^T-\d+ · Drucker druckt nicht$/);
+  assert.match(hit.url, /\?customer=11111111-/);
+  assert.equal(hit.customer.id, CENTRAL);
+  assert.equal(typeof hit.score, "number");
+
+  const contracts = await call("GET", "/api/internal/search?q=Wartungsvertrag", { headers: CONSOLE_AUTH });
+  const contract = contracts.data.results.find((x) => x.type === "contract");
+  assert.ok(contract, "Vertrag fehlt in der Suche");
+  assert.equal(contract.label, "Wartungsvertrag Basis");
+  assert.match(contract.url, /#\/contracts\?customer=/);
+});
+
+// --- summary --------------------------------------------------------------------------------------
+
+test("summary: kind je Element, offene Tickets einzeln, Vertrag mit Restkontingent", async () => {
+  const r = await call("GET", `/api/internal/customers/${CENTRAL}/summary`, { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 200);
+  const kinds = r.data.items.map((i) => i.kind);
+  assert.ok(kinds.includes("ticket"));
+  assert.ok(kinds.includes("count"));
+  assert.ok(kinds.includes("contract"));
+  assert.ok(r.data.items.filter((i) => i.kind === "ticket").length <= 5, "höchstens fünf Einzeltickets");
+  for (const item of r.data.items) assert.ok(item.url.includes(`customer=${CENTRAL}`), item.url);
+  const contract = r.data.items.find((i) => i.kind === "contract");
+  assert.match(String(contract.value), /h (übrig|über Kontingent)/);
+});
+
+// --- Assistent-Profil -------------------------------------------------------------------------------
+
+test("GET /api/assistant/profile liefert Titel, Beispiele und Fähigkeiten mit risk", async () => {
+  const r = await call("GET", "/api/assistant/profile");
+  assert.equal(r.status, 200);
+  assert.equal(r.data.title, "Service-Desk-Assistent");
+  assert.ok(r.data.examples.includes("Fasse Ticket T-1003 zusammen"));
+  assert.ok(r.data.examples.some((e) => e.startsWith("Formuliere eine Antwort")));
+  assert.ok(r.data.examples.some((e) => e.startsWith("Welches Runbook")));
+  assert.ok(r.data.examples.some((e) => e.startsWith("Bereite einen Wissenseintrag")));
+  assert.ok(r.data.capabilities.length >= 5);
+  for (const c of r.data.capabilities) {
+    assert.ok(["read", "write", "critical"].includes(c.risk), `unerwartetes risk: ${c.risk}`);
+    assert.equal(typeof c.label, "string");
+  }
+  // Zusammenführen und Löschen bietet der Assistent bewusst nicht an.
+  assert.ok(!r.data.capabilities.some((c) => /zusammenführ|lösch/i.test(c.label)));
+});
+
+// --- Filter der gespeicherten Ansichten ---------------------------------------------------------------
+
+test("Listenfilter: unassigned, sla, dueToday, unbilled, source, Zeitraum", async () => {
+  const unassigned = await call("GET", "/api/tickets?open=1&unassigned=1");
+  assert.ok(unassigned.data.tickets.length > 0);
+  assert.ok(unassigned.data.tickets.every((t) => !t.assignee));
+
+  const violated = await call("GET", "/api/tickets?sla=verletzt");
+  assert.ok(violated.data.tickets.length > 0);
+  assert.ok(violated.data.tickets.every((t) => t.sla.worst === "verletzt"));
+
+  const today = (await call("POST", "/api/tickets", { body: { customerId, title: "Heute fällig", dueAt: Date.now() } })).data.id;
+  const due = await call("GET", "/api/tickets?dueToday=1");
+  assert.ok(due.data.tickets.some((t) => t.id === today));
+
+  const billed = (await call("POST", "/api/tickets", { body: { customerId, title: "Gelöst mit Zeit" } })).data.id;
+  await call("POST", `/api/tickets/${billed}/time`, { body: { minutes: 30, billable: true } });
+  await call("PATCH", `/api/tickets/${billed}`, { body: { status: "geloest" } });
+  const unbilled = await call("GET", "/api/tickets?unbilled=1");
+  assert.ok(unbilled.data.tickets.some((t) => t.id === billed));
+  assert.ok(unbilled.data.tickets.every((t) => t.status === "geloest"));
+
+  const intern = await call("GET", "/api/tickets?source=intern");
+  assert.ok(intern.data.tickets.every((t) => t.source === "intern"));
+  const byMail = await call("GET", "/api/tickets?source=email");
+  assert.equal(byMail.data.total, 0);
+
+  const iso = new Date().toISOString().slice(0, 10);
+  const range = await call("GET", `/api/tickets?from=${iso}&to=${iso}`);
+  assert.ok(range.data.total > 0);
+  const empty = await call("GET", "/api/tickets?from=2000-01-01&to=2000-01-02");
+  assert.equal(empty.data.total, 0);
+});
+
+// --- Merge-Vorschau ---------------------------------------------------------------------------------
+
+test("Merge-Vorschau zählt, was wandern würde, und ändert nichts", async () => {
+  const source = (await call("POST", "/api/tickets", { body: { customerId, title: "Quelle" } })).data.id;
+  const target = (await call("POST", "/api/tickets", { body: { customerId, title: "Ziel" } })).data.id;
+  await call("POST", `/api/tickets/${source}/comments`, { body: { body: "Ein Kommentar", internal: true } });
+  await call("POST", `/api/tickets/${source}/time`, { body: { minutes: 45, billable: true } });
+
+  const r = await call("GET", `/api/tickets/${source}/merge-preview?targetId=${target}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.moves.comments, 1);
+  assert.equal(r.data.moves.times, 1);
+  assert.equal(r.data.moves.minutes, 45);
+  assert.equal(r.data.customerChanges, false);
+  assert.match(r.data.source.label, /^T-\d+$/);
+  // Nichts verschoben: die Quelle hat ihren Kommentar noch.
+  const after = await call("GET", `/api/tickets/${source}`);
+  assert.equal(after.data.comments.length, 1);
+  assert.equal(after.data.status, "neu");
+
+  assert.equal((await call("GET", `/api/tickets/${source}/merge-preview?targetId=${source}`)).status, 400);
+  assert.equal((await call("GET", `/api/tickets/${source}/merge-preview?targetId=999999`)).status, 404);
+});
+
+// --- Audit beim Löschen einer Zeitbuchung ---------------------------------------------------------
+
+test("Eine gelöschte Zeitbuchung steht im Verlauf des Tickets", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Zeit löschen" } })).data.id;
+  const entry = (await call("POST", `/api/tickets/${id}/time`, { body: { minutes: 20, billable: true, description: "Fernwartung" } })).data.id;
+  const added = await call("GET", `/api/tickets/${id}`);
+  assert.ok(added.data.events.some((e) => e.kind === "time_added" && e.payload.minutes === 20));
+
+  await call("DELETE", `/api/time-entries/${entry}`);
+  const after = await call("GET", `/api/tickets/${id}`);
+  const del = after.data.events.find((e) => e.kind === "time_deleted");
+  assert.ok(del, "Löschen einer Zeitbuchung muss im Verlauf stehen");
+  assert.equal(del.payload.minutes, 20);
+  assert.equal(del.actor, "a.schmidt");
+});
+
+test("Eine über den Assistenten bestätigte Statusänderung ist im Verlauf erkennbar", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Per Assistent" } })).data.id;
+  await call("PATCH", `/api/tickets/${id}`, { body: { status: "offen" }, headers: { ...AUTH, "X-Via-Assistant": "1" } });
+  const after = await call("GET", `/api/tickets/${id}`);
+  assert.ok(after.data.events.some((e) => e.kind === "assistant" && e.payload.was === "status"));
+});
+
+// --- SLA-Wache ----------------------------------------------------------------------------------
+
+test("Die SLA-Wache meldet jedes Ticket genau einmal", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Läuft bald ab" } })).data.id;
+  shiftTicket(id, { sla_response_due_at: Date.now() + 30 * 60 * 1000, sla_resolve_due_at: Date.now() + 30 * 60 * 1000 });
+  const first = await app.runMinuteJob();
+  assert.ok(first.slaAtRisk.includes(id));
+  const second = await app.runMinuteJob();
+  assert.ok(!second.slaAtRisk.includes(id), "zweiter Durchlauf darf nicht erneut melden");
+  const detail = await call("GET", `/api/tickets/${id}`);
+  assert.equal(detail.data.events.filter((e) => e.kind === "sla_at_risk").length, 1);
+});
