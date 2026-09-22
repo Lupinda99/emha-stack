@@ -89,6 +89,10 @@ Die Validierung ist ein eigener, ablehnender Schritt vor jedem Aufruf von Authen
    Ohne sie könnte ein Admin, der kein Superuser ist, über einen Strohmann Superuser-Rechte vergeben.
 5. Der letzte aktive Administrator kann weder aus `admins` entfernt noch deaktiviert werden.
    Gezählt wird mit `groups_by_name=admins&is_active=true`.
+   Nachtrag nach Review P3: Alle prüfenden und ändernden Routen laufen in einer Promise-Kette
+   (settings ist ein einzelner Prozess). Innerhalb der Kette werden Ziel und Admin-Zahl frisch
+   gelesen, unmittelbar vor der Änderung. Ein Test mit zwei parallelen Aufrufen je Weg
+   (Deaktivieren und Rechte-Entzug) schlug vorher fehl und läuft jetzt durch.
 
 ## Belege aus Authentik 2026.5.7 (Quelltext, Tag `version/2026.5.7`)
 
