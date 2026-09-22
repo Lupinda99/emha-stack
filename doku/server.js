@@ -23,6 +23,7 @@ const rmmRoutes = require("./rmm-routes");
 const agentApi = require("./agent-api");
 const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
+const attachmentsRoutes = require("./attachments-routes");
 const centralCustomers = require("./central-customers");
 const { runDataMigrations } = require("./data-migrations");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -271,140 +272,43 @@ app.param(["id", "uploadId"], idParam);
 
 const uploadScan = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
-// --- Photo/file attachments on devices and racks ---
-const UPLOAD_DIR = "/app/uploads";
-if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-const uploadAttachment = multer({
-  storage: multer.diskStorage({
-    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-    filename: (req, file, cb) => {
-      const safeExt = path.extname(file.originalname).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
-      cb(null, `${nodeCrypto.randomUUID()}${safeExt}`);
-    },
-  }),
-  limits: { fileSize: 25 * 1024 * 1024 },
-});
-const MAX_ATTACHMENTS_TOTAL = 5 * 1024 * 1024 * 1024; // 5 GB across all attachments combined
-const MIN_FREE_DISK_ATTACH = 2 * 1024 * 1024 * 1024;
-// Arbitrary fixed key for pg_advisory_xact_lock below — only needs to be unique within this app's
-// use of advisory locks (none other exist here), not globally.
-const ATTACHMENT_QUOTA_LOCK_KEY = 727001;
-function freeDiskBytesUploads() {
-  const stat = fs.statfsSync(UPLOAD_DIR);
-  return stat.bavail * stat.bsize;
-}
-async function deleteAttachmentsFor(entityType, entityId) {
-  const { rows } = await pool.query(`SELECT filename FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [
-    entityType,
-    entityId,
-  ]);
-  for (const a of rows) {
-    const fp = path.join(UPLOAD_DIR, a.filename);
-    if (fs.existsSync(fp)) fs.unlinkSync(fp);
-  }
-  await pool.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [entityType, entityId]);
-}
-
-// urlPrefix/entityType: wie überall sonst (registerRecordType, TAGGABLE_TYPES) — Konstanten aus
-// unserer eigenen Konfiguration, nie aus der Anfrage. ownerLookup(id) prüft, ob der Datensatz
-// überhaupt existiert (404 sonst — ein Anhang lässt sich weder auflisten noch anlegen, wenn es die
-// Zeile nicht gibt) und liefert im Erfolgsfall die Besitzerzeile (mindestens { customer_id }), die
-// Aufrufer hier aktuell nur für die Existenzprüfung brauchen.
-function registerAttachmentRoutes(urlPrefix, entityType, ownerLookup) {
-  app.get(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
-    const owner = await ownerLookup(req.params.id);
-    if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
-    const { rows } = await pool.query(
-      `SELECT id, original_name, mime_type, size_bytes, created_at, created_by FROM attachments
-       WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at`,
-      [entityType, req.params.id]
-    );
-    res.json({ items: rows });
-  });
-
-  app.post(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
-    const owner = await ownerLookup(req.params.id);
-    if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
-    const declaredSize = Number(req.header("content-length")) || 0;
-    const { rows } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
-    if (Number(rows[0].total) + declaredSize > MAX_ATTACHMENTS_TOTAL || declaredSize > freeDiskBytesUploads() - MIN_FREE_DISK_ATTACH) {
-      return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
-    }
-    uploadAttachment.single("file")(req, res, async (err) => {
-      if (err) {
-        const msg = err.code === "LIMIT_FILE_SIZE" ? "Datei ist größer als 25 MB." : "Upload fehlgeschlagen.";
-        return res.status(400).json({ error: msg });
-      }
-      if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
-      // The pre-upload check above is just an early-reject optimization (racebar, and fine to be —
-      // it only ever lets a request *proceed* to actually uploading, never grants storage). This
-      // second check is the one that actually counts against the quota, so it runs inside a
-      // transaction holding a single fixed advisory lock: concurrent uploads serialize here, so two
-      // requests can never both read "there's still room" for the same free space and both commit.
-      const client = await pool.connect();
-      try {
-        await client.query("BEGIN");
-        await client.query("SELECT pg_advisory_xact_lock($1)", [ATTACHMENT_QUOTA_LOCK_KEY]);
-        const { rows: after } = await client.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
-        if (Number(after[0].total) + req.file.size > MAX_ATTACHMENTS_TOTAL || freeDiskBytesUploads() < MIN_FREE_DISK_ATTACH) {
-          await client.query("ROLLBACK");
-          fs.unlink(req.file.path, () => {});
-          return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
-        }
-        const result = await client.query(
-          `INSERT INTO attachments (entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, original_name, mime_type, size_bytes, created_at, created_by`,
-          [entityType, req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size, currentUser(req)]
-        );
-        await client.query("COMMIT");
-        res.status(201).json(result.rows[0]);
-      } catch (e) {
-        // Runs inside multer's own callback, not the outer async route handler — a rethrow here
-        // would become a detached, un-awaited rejection the Express error pipeline never sees
-        // (the request would just hang), so this has to answer the response itself.
-        await client.query("ROLLBACK").catch(() => {});
-        console.error("attachment upload error", e);
-        if (!res.headersSent) res.status(500).json({ error: "Upload fehlgeschlagen." });
-      } finally {
-        client.release();
-      }
-    });
-  });
-}
-registerAttachmentRoutes(
-  "racks", "rack",
-  (id) => pool.query(`SELECT customer_id FROM racks WHERE id = $1`, [id]).then((r) => r.rows[0] || null)
-);
-registerAttachmentRoutes(
-  "devices", "device",
-  (id) => pool.query(
-    `SELECT r.customer_id FROM devices dv JOIN racks r ON r.id = dv.rack_id WHERE dv.id = $1`, [id]
-  ).then((r) => r.rows[0] || null)
-);
-
-app.get("/api/attachments/:id/download", async (req, res) => {
-  const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
-  if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
-  const att = result.rows[0];
-  res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
-});
-
-app.delete("/api/attachments/:id", async (req, res) => {
-  const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
-  if (result.rows.length === 0) return res.status(204).end();
-  const att = result.rows[0];
-  const fp = path.join(UPLOAD_DIR, att.filename);
-  if (fs.existsSync(fp)) fs.unlinkSync(fp);
-  await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
-  res.status(204).end();
-});
-
+// Vor den Anhang-Routen deklariert (Review Runde 1, Important 2): die brauchen `pool` schon beim
+// Aufbau (nicht erst lazy in einem Request-Handler wie fast überall sonst hier), also muss die
+// Zuweisung selbst vor diesem Block stehen, nicht nur als Closure erreichbar sein.
 const pool = new Pool({
   host: process.env.PGHOST || "postgresql",
   user: process.env.PGUSER || "doku",
   password: process.env.PGPASSWORD,
   database: process.env.PGDATABASE || "doku",
 });
+
+// --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
+// Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
+// bauten die Registrierung bisher von Hand nach, ohne die echte Funktion zu laden — ein Tippfehler
+// an einer Aufrufstelle wäre so nie aufgefallen. `registerAttachmentRoutes` ist jetzt die von
+// server.js aus RECORD_TYPE_REGISTRY heraus (und über documents-routes.js/assets-routes.js für
+// Dokumente/Assets) mehrfach aufgerufene, ECHTE Funktion.
+const UPLOAD_DIR = "/app/uploads";
+const registerAttachmentRoutes = attachmentsRoutes.makeAttachmentRoutes(app, {
+  pool, uploadDir: UPLOAD_DIR, currentUser, logAudit, customerNameOf,
+});
+// Weiterhin unter diesem Namen: deleteAttachmentsFor("device", id) usw. an den bestehenden
+// Aufrufstellen (racks/devices-DELETE, purgeDeletedCustomers) bleibt unverändert lesbar.
+const deleteAttachmentsFor = (entityType, entityId) =>
+  attachmentsRoutes.deleteAttachmentsFor(pool, UPLOAD_DIR, entityType, entityId);
+
+registerAttachmentRoutes(
+  "racks", "rack",
+  (id) => pool.query(`SELECT customer_id, name FROM racks WHERE id = $1`, [id]).then((r) => r.rows[0] || null),
+  "Schrank"
+);
+registerAttachmentRoutes(
+  "devices", "device",
+  (id) => pool.query(
+    `SELECT r.customer_id, dv.name FROM devices dv JOIN racks r ON r.id = dv.rack_id WHERE dv.id = $1`, [id]
+  ).then((r) => r.rows[0] || null),
+  "Rack-Gerät"
+);
 
 // --- Kundenstamm-Abgleich (customers-sync.js) ----------------------------------------------------
 // doku bleibt Cache: gelesen wird immer lokal, geschrieben (anlegen/umbenennen/deaktivieren) geht
@@ -1356,12 +1260,41 @@ async function purgeDeletedCustomers() {
     [String(CUSTOMER_PURGE_DAYS)]
   );
   for (const c of due.rows) {
+    // Anhänge haben KEINEN Fremdschlüssel auf ihren Datensatz (entity_type/entity_id ist reine
+    // eigene Buchführung, siehe attachments-routes.js) — CASCADE räumt beim DELETE FROM customers
+    // unten also nur die Datensätze selbst weg, nie ihre Anhänge (Review Runde 1, Important 1: vor
+    // dieser Änderung blieben general_device/it_user/access_credential/license/vlan/document/
+    // asset-Anhänge einer gelöschten Kundin für immer liegen, Zeile UND Datei). Racks/Rack-Geräte
+    // zuerst (wie bisher), dann die fünf registerRecordType()-Typen generisch über
+    // RECORD_TYPE_REGISTRY, dann Dokumente/Assets.
     const racks = await pool.query(`SELECT id FROM racks WHERE customer_id = $1`, [c.id]);
     for (const r of racks.rows) {
       const devices = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [r.id]);
       for (const d of devices.rows) await deleteAttachmentsFor("device", d.id);
       await deleteAttachmentsFor("rack", r.id);
     }
+    for (const rt of RECORD_TYPE_REGISTRY) {
+      const rows = await pool.query(`SELECT id FROM ${rt.table} WHERE customer_id = $1`, [c.id]);
+      for (const row of rows.rows) await deleteAttachmentsFor(rt.entityType, row.id);
+    }
+    const docs = await pool.query(`SELECT id FROM documents WHERE customer_id = $1`, [c.id]);
+    for (const d of docs.rows) await deleteAttachmentsFor("document", d.id);
+    const purgeAssets = await pool.query(`SELECT id FROM assets WHERE customer_id = $1`, [c.id]);
+    for (const a of purgeAssets.rows) await deleteAttachmentsFor("asset", a.id);
+
+    // Anhang-DATEIEN, die nur noch im Papierkorb dieser Kundin hängen (record_trash.payload.
+    // attachments — die zugehörige `attachments`-Zeile ist beim Löschen des Datensatzes schon in
+    // dieses JSON gewandert, trash.moveToTrash). record_trash selbst hat ON DELETE CASCADE auf
+    // customers und verschwindet gleich von allein mit dem DELETE unten — die referenzierten
+    // Dateien auf der Platte aber nicht, die JSON-Zeile nimmt sie beim Verschwinden einfach mit.
+    // Task 3, als Minor geparkt: hier nachgeholt.
+    const trashRows = await pool.query(`SELECT payload FROM record_trash WHERE customer_id = $1`, [c.id]);
+    for (const tr of trashRows.rows) {
+      for (const att of (tr.payload && tr.payload.attachments) || []) {
+        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, att.filename);
+      }
+    }
+
     await pool.query(`DELETE FROM customers WHERE id = $1`, [c.id]);
     await logAudit(pool, { customerId: null, customerName: c.name, entityType: "customer", entityName: c.name,
       action: "purged", detail: `Endgültig entfernt, ${CUSTOMER_PURGE_DAYS} Tage nach dem Löschen`, actor: "system" });
@@ -2794,7 +2727,8 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
   // auch Tags (taggable) und der Papierkorb (trash.moveToTrash) für dieselbe Zeile benutzen.
   registerAttachmentRoutes(
     urlSegment, entityType,
-    (id) => pool.query(`SELECT customer_id FROM ${table} WHERE id = $1`, [id]).then((r) => r.rows[0] || null)
+    (id) => pool.query(`SELECT customer_id, ${nameField} AS name FROM ${table} WHERE id = $1`, [id]).then((r) => r.rows[0] || null),
+    entityLabel
   );
 
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
@@ -5649,6 +5583,11 @@ registerRecordType(app, {
   urlSegment: "users",
   fields: ["benutzer", "passwort", "email", "geraet", "sonstiges", "linked_general_device_id"],
   encryptedField: "passwort",
+  // entityType "user" (attachments.entity_type, audit entity_type, relations a_type/b_type) ist
+  // historisch kürzer als der Tabellenname — taggable "it_user" (tag_assignments.entity_type, seit
+  // Runde 3 Task 2) folgt dagegen der neueren Konvention "Tabellenname im Singular". Zwei
+  // verschiedene Zeichenketten für dieselbe Zeile, beide fest und je an ihrer eigenen Stelle
+  // benutzt — keine der beiden ist ein Tippfehler.
   entityType: "user",
   entityLabel: "Benutzer",
   nameField: "benutzer",

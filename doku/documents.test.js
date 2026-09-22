@@ -20,80 +20,14 @@ if (!enabled) {
 } else {
   const express = require("express");
   const documentsRoutes = require("./documents-routes");
-  const multer = require("multer");
+  const attachmentsRoutes = require("./attachments-routes");
   const fs = require("fs");
   const os = require("os");
   const path = require("path");
-  const nodeCrypto = require("crypto");
 
   let db, server, base, uploadsDir;
   const audit = [];
   let currentGroups = "admins";
-
-  // Nachbau von registerAttachmentRoutes aus server.js (server.js selbst lässt sich nicht isoliert
-  // laden — Muster: registerDeleteRoute in trash-db.test.js). Genau die Signatur, die
-  // documents-routes.js über deps.registerAttachmentRoutes bekommt — dieser Test übt also den
-  // echten Verdrahtungspfad, nicht nur eine Nachbildung davon.
-  function makeAttachmentRoutes(app, pool) {
-    uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), "doku-documents-attach-test-"));
-    const upload = multer({
-      storage: multer.diskStorage({
-        destination: (req, file, cb) => cb(null, uploadsDir),
-        filename: (req, file, cb) => {
-          const safeExt = path.extname(file.originalname).slice(0, 10).replace(/[^a-zA-Z0-9.]/g, "");
-          cb(null, `${nodeCrypto.randomUUID()}${safeExt}`);
-        },
-      }),
-      limits: { fileSize: 25 * 1024 * 1024 },
-    });
-
-    function registerAttachmentRoutes(urlPrefix, entityType, ownerLookup) {
-      app.get(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
-        const owner = await ownerLookup(req.params.id);
-        if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
-        const { rows } = await pool.query(
-          `SELECT id, original_name, mime_type, size_bytes, created_at, created_by FROM attachments
-           WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at`,
-          [entityType, req.params.id]
-        );
-        res.json({ items: rows });
-      });
-
-      app.post(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
-        const owner = await ownerLookup(req.params.id);
-        if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
-        upload.single("file")(req, res, async (err) => {
-          if (err) return res.status(400).json({ error: "Upload fehlgeschlagen." });
-          if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
-          const { rows } = await pool.query(
-            `INSERT INTO attachments (entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, original_name, mime_type, size_bytes, created_at, created_by`,
-            [entityType, req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size, req.header("x-test-user") || "tester"]
-          );
-          res.status(201).json(rows[0]);
-        });
-      });
-    }
-
-    app.get("/api/attachments/:id/download", async (req, res) => {
-      const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
-      if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
-      const att = result.rows[0];
-      res.download(path.join(uploadsDir, att.filename), att.original_name);
-    });
-
-    app.delete("/api/attachments/:id", async (req, res) => {
-      const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
-      if (result.rows.length === 0) return res.status(204).end();
-      const att = result.rows[0];
-      const fp = path.join(uploadsDir, att.filename);
-      if (fs.existsSync(fp)) fs.unlinkSync(fp);
-      await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
-      res.status(204).end();
-    });
-
-    return registerAttachmentRoutes;
-  }
 
   before(async () => {
     db = await freshDb();
@@ -107,16 +41,28 @@ if (!enabled) {
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
     app.use(express.json({ limit: "1mb" }));
-    const registerAttachmentRoutes = makeAttachmentRoutes(app, db.pool);
+
+    const logAuditFn = async (_db, entry) => { audit.push(entry); };
+    const currentUserFn = (req) => req.header("x-test-user") || "tester";
+    const customerNameOfFn = async (id) => {
+      const { rows } = await db.pool.query(`SELECT name FROM customers WHERE id = $1`, [id]);
+      return rows[0] ? rows[0].name : "";
+    };
+
+    // Die ECHTE Funktion aus attachments-routes.js (Review Runde 1, Important 2) — kein Nachbau
+    // mehr daneben. Als deps.registerAttachmentRoutes in documentsRoutes.register() gereicht, übt
+    // also den echten Verdrahtungspfad für "document".
+    uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), "doku-documents-attach-test-"));
+    const registerAttachmentRoutes = attachmentsRoutes.makeAttachmentRoutes(app, {
+      pool: db.pool, uploadDir: uploadsDir, currentUser: currentUserFn, logAudit: logAuditFn, customerNameOf: customerNameOfFn,
+    });
+
     documentsRoutes.register(app, {
       pool: db.pool,
-      logAudit: async (_db, entry) => { audit.push(entry); },
-      currentUser: (req) => req.header("x-test-user") || "tester",
+      logAudit: logAuditFn,
+      currentUser: currentUserFn,
       isAdminReq: () => currentGroups.split("|").includes("admins"),
-      customerNameOf: async (id) => {
-        const { rows } = await db.pool.query(`SELECT name FROM customers WHERE id = $1`, [id]);
-        return rows[0] ? rows[0].name : "";
-      },
+      customerNameOf: customerNameOfFn,
       viaAssistant: (_req, detail) => detail,
       registerAttachmentRoutes,
       pdf: pdfStub(),
@@ -618,7 +564,7 @@ if (!enabled) {
     return { status: res.status, body: res.status === 204 ? null : await res.json() };
   }
 
-  test("Anhang an einem Dokument: Hochladen, Liste, Download, Löschen", async () => {
+  test("Anhang an einem Dokument: Hochladen, Liste, Download, Löschen, Verlauf", async () => {
     const cid = await customer("Doku-Test Anhänge");
     const doc = (await json("POST", `/api/customers/${cid}/documents`, { title: "Mit Anhang" })).body.document;
 
@@ -635,12 +581,23 @@ if (!enabled) {
     const runter = await req("GET", `/api/attachments/${hoch.body.id}/download`);
     assert.equal(runter.status, 200);
     assert.match(runter.headers.get("content-disposition"), /attachment/, "muss zum Herunterladen zwingen, nicht zum Ausführen im Browser");
+    assert.equal(runter.headers.get("content-type"), "application/octet-stream", "Content-Type darf nie den Browser zur Ausführung verleiten");
+    assert.equal(runter.headers.get("x-content-type-options"), "nosniff");
     assert.equal(await runter.text(), "Dokument-Notiz");
+
+    // Verlauf: entityName ist der Datensatzname, nie der Dateiinhalt (Review Runde 1, Minor 3).
+    const angehaengt = audit.find((a) => a.action === "attached" && a.entityType === "document" && a.entityName === "Mit Anhang");
+    assert.ok(angehaengt, "das Anlegen eines Anhangs fehlt im Verlauf");
+    assert.match(angehaengt.detail, /notiz\.txt/);
+    assert.ok(!angehaengt.detail.includes("Dokument-Notiz"), "der Dateiinhalt darf nie im Verlauf stehen");
 
     const weg = await json("DELETE", `/api/attachments/${hoch.body.id}`);
     assert.equal(weg.status, 204);
     const nachher = await json("GET", `/api/documents/${doc.id}/attachments`);
     assert.equal(nachher.body.items.length, 0);
+
+    const entfernt = audit.find((a) => a.action === "detached" && a.entityType === "document" && a.entityName === "Mit Anhang");
+    assert.ok(entfernt, "das Löschen eines Anhangs fehlt im Verlauf");
   });
 
   test("Anhang an einem unbekannten oder gelöschten Dokument ist weder anzulegen noch aufzulisten", async () => {

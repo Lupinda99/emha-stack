@@ -265,12 +265,17 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
   const via = typeof viaAssistant === "function" ? viaAssistant : (req, detail) => detail;
 
   // Anhänge (Spezifikation Runde 3 §4.2): dieselbe Registrierung wie bei den fünf Datensatztypen in
-  // server.js, hier für Assets — entity_type 'asset', OWNER_SQL.asset prüft zugleich Existenz und
-  // Papierkorb-Status (ein gelöschtes Asset nimmt keine neuen Anhänge mehr an).
+  // server.js, hier für Assets — entity_type 'asset'. Eigene Abfrage statt OWNER_SQL.asset (das
+  // andere Aufrufer unten für die reine Existenzprüfung brauchen): name zusätzlich, für den
+  // Verlaufseintrag der Anhang-Routen (attachments-routes.js). deleted_at IS NULL wie dort — ein
+  // Asset im Papierkorb nimmt keine neuen Anhänge mehr an.
   if (typeof registerAttachmentRoutes === "function") {
     registerAttachmentRoutes(
       "assets", "asset",
-      (id) => pool.query(OWNER_SQL.asset, [id]).then((r) => r.rows[0] || null)
+      (id) => pool.query(
+        `SELECT customer_id, name FROM assets WHERE id = $1 AND deleted_at IS NULL`, [id]
+      ).then((r) => r.rows[0] || null),
+      "Asset"
     );
   }
 
