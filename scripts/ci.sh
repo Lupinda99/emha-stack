@@ -78,6 +78,13 @@ if [ -z "${CI_SKIP_APPS:-}" ]; then
   done
 fi
 
+echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
+# Diese Tests lesen Dateien ANDERER Module (Blueprint, doku-Routen, Kopien der Sync-Bibliothek).
+# Im App-Image oben liegt nur das eigene Modul, dort überspringen sie sich still — so blieb am
+# 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
+docker run --rm -v "$PWD:/repo:ro" -w /repo node:20-alpine node --test \
+  customers/test/console-modules.test.js customers/test/client-copies.test.js
+
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
