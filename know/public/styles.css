@@ -140,9 +140,9 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
    unvorhersehbar (siehe QA-Screenshot 2026-09-22, vor dieser Korrektur). */
 .filterbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .filterbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.filterbar-group select { width: auto; max-width: 200px; margin: 0; }
+.filterbar-group select { width: auto; max-width: 200px; min-height: 44px; margin: 0; }
 .filterbar-tags .tag-cloud { margin-top: 0; }
-.saved-searches-group select { max-width: 180px; }
+.saved-searches-group select { max-width: 220px; }
 .more-tags-btn { color: var(--accent); white-space: nowrap; }
 
 /* Aktive Filter als entfernbare Chips -- eigene Zeile unter der Filterleiste, leer = kein Platzverbrauch. */
