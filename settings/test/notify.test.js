@@ -85,7 +85,8 @@ test("Mehr als 5 Empfänger: sofort 202, Versand im Hintergrund", async () => {
   nm.sent.length = 0;
   const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ event: "status.outage", app: "status", recipients: { groups: ["tool-status"] } }) });
   assert.equal(r.status, 202);
-  assert.equal(r.data.queued, 7);
+  assert.equal(r.data.queued, true);
+  assert.equal(r.data.recipients, 7);
   for (let i = 0; i < 50 && nm.sent.length < 7; i++) await new Promise((res) => setTimeout(res, 10));
   assert.equal(nm.sent.length, 7);
 });

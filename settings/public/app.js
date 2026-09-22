@@ -363,6 +363,18 @@
     "<li>Speichern, dann „Verbindung testen“ und „Testmail an mich“.</li>" +
     "</ol></details>";
 
+  // Antwort von tickets auf „nimmst du den zentralen Eingang an?" — nur zeigen, wenn es etwas zu
+  // sagen gibt (tickets nicht eingerichtet oder nicht erreichbar).
+  const TICKETS_REASONS = {
+    "nicht-eingerichtet": "tickets hat kein SETTINGS_INTERNAL_SECRET — Mails bleiben bis dahin ungelesen im Postfach.",
+    "tickets-nicht-erreichbar": "tickets ist gerade nicht erreichbar — Mails bleiben ungelesen und werden später übernommen.",
+  };
+  function ticketsHint(t, on) {
+    if (!t || t.accepting === true || !on) return "";
+    const text = TICKETS_REASONS[t.reason] || (t.accepting === false ? "tickets nimmt derzeit keine Mails an (" + t.reason + ")." : "");
+    return text ? '<p class="callout callout-warn">! ' + escapeHtml(text) + "</p>" : "";
+  }
+
   function mailForm(v) {
     const c = v.config || {};
     const s = c.smtp || { security: "starttls" };
@@ -410,7 +422,8 @@
       '<label class="check"><input type="checkbox" name="inboundToTickets"' + (c.inboundToTickets ? " checked" : "") + (v.inboundLockedByEnv ? " disabled" : "") + "> Eingehende Mails als Tickets übernehmen</label>" +
       (v.inboundLockedByEnv
         ? '<p class="callout">• Durch Umgebung belegt: tickets ruft sein Postfach selbst ab (TICKETS_IMAP_* ist gesetzt). Ein zweiter Abruf ist gesperrt.</p>'
-        : '<p class="muted small">Holt alle 60 Sekunden ungelesene Mails ab und legt daraus Tickets oder Kommentare an. Erst nach erfolgreicher Übernahme wird die Mail als gelesen markiert, gelöscht wird nie.</p>') +
+        : '<p class="muted small">Holt alle 60 Sekunden ungelesene Mails ab und legt daraus Tickets oder Kommentare an. Erst nach erfolgreicher Übernahme wird die Mail als gelesen markiert, gelöscht wird nie.</p>' +
+          ticketsHint(v.ticketsInbound, c.inboundToTickets)) +
       "</section>" +
       '<p class="form-error flash flash-error" hidden></p>' +
       '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +

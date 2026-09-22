@@ -15,6 +15,7 @@ function setup(prefix = "settings-test-") {
   process.env.DOMAIN = "example.test";
   process.env.BRAND_NAME = "Beispiel-Stack";
   delete process.env.TICKETS_IMAP_HOST;
+  process.env.SETTINGS_CHECK_TICKETS = "0";
   return dir;
 }
 

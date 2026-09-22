@@ -151,7 +151,7 @@ function createApp(options = {}) {
     const planned = await notify.plan(db, n, { directory });
     const sendFn = (msg) => sendValidated(msg);
     if (planned.targets.length > 5) {
-      res.status(202).json({ accepted: true, queued: planned.targets.length, sent: 0, skipped: planned.skipped });
+      res.status(202).json({ accepted: true, queued: true, recipients: planned.targets.length, sent: 0, skipped: planned.skipped });
       notify.deliver(db, n, planned.targets, { sendFn }).catch((err) => console.error("settings: notify im Hintergrund:", err.message));
       return;
     }
@@ -213,19 +213,30 @@ function createApp(options = {}) {
       status: connector.status(db),
       runtime: connector.runtimeStatus(db),
       inboundLockedByEnv: connector.inboundLockedByEnv(),
+      ticketsInbound: connector.ticketsInboundState(),
       keyAvailable: connector.keyAvailable(),
       senderName: getCompany(db).senderName || "",
     };
   }
+  // Frisch bei tickets nachfragen, ob es den zentralen Eingang annimmt (Sperre „durch Umgebung
+  // belegt"). In den Tests aus (SETTINGS_CHECK_TICKETS=0), dort gibt es kein tickets.
+  async function refreshTickets() {
+    if (process.env.SETTINGS_CHECK_TICKETS === "0") return;
+    await connector.refreshTicketsInbound();
+  }
 
-  app.get("/api/mail", requireAdmin, (req, res) => res.json(mailView()));
+  app.get("/api/mail", requireAdmin, async (req, res) => {
+    await refreshTickets();
+    res.json(mailView());
+  });
 
-  app.put("/api/mail", requireAdmin, (req, res) => {
+  app.put("/api/mail", requireAdmin, async (req, res) => {
+    await refreshTickets();
     const existing = connector.stored(db);
     const v = V.validateMailConfig(req.body, existing);
     if (v.errors) return badRequest(res, v.errors);
     if (connector.inboundLockedByEnv() && v.value.inboundToTickets) {
-      return badRequest(res, { inboundToTickets: "Der Eingang für den Service Desk ist durch die Umgebung (TICKETS_IMAP_*) belegt." });
+      return badRequest(res, { inboundToTickets: "Der Eingang für den Service Desk ist durch die Umgebung belegt (tickets ruft über TICKETS_IMAP_* selbst ab)." });
     }
     const newSecrets = Object.entries(v.value.secrets).filter(([, val]) => val !== null);
     if (newSecrets.length && !connector.keyAvailable()) {

@@ -26,10 +26,42 @@ function stored(db) {
   return kvGet(db, "mail", { kind: null }) || { kind: null };
 }
 
-// Ist TICKETS_IMAP_* gesetzt, ruft tickets sein Postfach selbst ab — der zentrale Eingang bleibt
-// dann gesperrt, sonst würden zwei Dienste dasselbe Postfach leeren (Vertrag 3).
+// Ist TICKETS_IMAP_* bei tickets gesetzt, ruft tickets sein Postfach selbst ab — der zentrale
+// Eingang bleibt dann gesperrt, sonst würden zwei Dienste dasselbe Postfach leeren (Vertrag 3).
+// settings kennt tickets' Umgebung nicht; es fragt GET tickets:3000/api/internal/mail/inbound
+// → { accepting, reason } (refreshTicketsInbound) und merkt sich die letzte Antwort hier.
+// TICKETS_IMAP_HOST in der eigenen Umgebung sperrt zusätzlich (lokale Prüfung, Tests).
+let ticketsInbound = { accepting: null, reason: "unbekannt", checkedAt: 0 };
+
 function inboundLockedByEnv() {
-  return !!String(process.env.TICKETS_IMAP_HOST || "").trim();
+  return !!String(process.env.TICKETS_IMAP_HOST || "").trim() || ticketsInbound.reason === "durch-umgebung-belegt";
+}
+
+function ticketsInboundState() {
+  return { ...ticketsInbound };
+}
+
+async function refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret } = {}) {
+  const f = fetchImpl || ((...a) => globalThis.fetch(...a));
+  const url = `${ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000"}/api/internal/mail/inbound`;
+  const key = secret !== undefined ? secret : process.env.SETTINGS_INTERNAL_SECRET || process.env.INTERNAL_SECRET || "";
+  try {
+    const res = await f(url, { headers: { "x-internal-auth": key, accept: "application/json" }, signal: AbortSignal.timeout(5000) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && typeof data.accepting === "boolean") {
+      ticketsInbound = { accepting: data.accepting, reason: data.reason || null, checkedAt: Date.now() };
+    } else {
+      ticketsInbound = { accepting: null, reason: `tickets-http-${res.status}`, checkedAt: Date.now() };
+    }
+  } catch {
+    ticketsInbound = { accepting: null, reason: "tickets-nicht-erreichbar", checkedAt: Date.now() };
+  }
+  return ticketsInboundState();
+}
+
+// Nur für Tests.
+function setTicketsInbound(state) {
+  ticketsInbound = { accepting: null, reason: "unbekannt", checkedAt: 0, ...state };
 }
 
 function secret(cfg, field) {
@@ -266,4 +298,5 @@ function inboundSource(db, deps = {}) {
 module.exports = {
   SECRET_FIELDS, stored, publicConfig, saveConfig, status, runtimeStatus, recordRuntime,
   send, verify, inboundSource, inboundLockedByEnv, isConfigured, buildMessage, keyAvailable,
+  ticketsInboundState, refreshTicketsInbound, setTicketsInbound,
 };

@@ -86,19 +86,37 @@ test("toPayload: Vertragsformat 5.5 mit Anhang als base64 und Header für die Au
   assert.equal(p.date, "2026-09-22T08:00:00.000Z");
 });
 
-test("2xx → gelesen; 4xx → gelesen + Protokoll; 5xx → bleibt ungelesen", async () => {
-  const box = { 1: RAW("ok"), 2: RAW("kaputt"), 3: RAW("spaeter") };
+test("2xx → gelesen; 4xx → gelesen + Protokoll; 5xx → bleibt ungelesen, Durchlauf endet", async () => {
+  const box = { 1: RAW("ok"), 2: RAW("kaputt"), 3: RAW("spaeter"), 4: RAW("danach") };
   const imap = fakeImapflow(box);
   const t = ticketsFake((b) => (b.subject === "ok" ? 201 : b.subject === "kaputt" ? 422 : 503));
   const logged = [];
   const r = await inbound.pollOnce(getDb(), { deps: imap, fetch: t.fetch, secret: "s3", ticketsUrl: "http://tickets:3000", audit: (e) => logged.push(e) });
   assert.deepEqual({ f: r.forwarded, rej: r.rejected, retry: r.retry }, { f: 1, rej: 1, retry: 1 });
   assert.deepEqual(imap.flagged.sort(), ["1", "2"]);
+  assert.equal(t.posts.length, 3, "nach dem 503 keine weitere Mail");
   assert.equal(t.posts[0].url, "http://tickets:3000/api/internal/mail/inbound");
   assert.equal(t.posts[0].headers["x-internal-auth"], "s3");
-  assert.equal(logged.length, 1);
+  assert.equal(logged.length, 1, "503 flutet das Protokoll nicht");
   assert.equal(logged[0].action, "mail.inbound.rejected");
-  assert.ok(connector.runtimeStatus(getDb()).lastFetchAt);
+  assert.match(r.error, /tickets antwortet 503/);
+});
+
+test("tickets meldet accepting:false (durch Umgebung belegt): kein Abruf, Schalter gesperrt", async () => {
+  const imap = fakeImapflow({ 1: RAW("x") });
+  const posts = [];
+  const fetch = async (url, opts = {}) => {
+    if (!opts.method || opts.method === "GET") return new Response(JSON.stringify({ accepting: false, reason: "durch-umgebung-belegt" }), { status: 200 });
+    posts.push(url);
+    return new Response("{}", { status: 200 });
+  };
+  const r = await inbound.pollOnce(getDb(), { deps: imap, fetch, secret: "s3" });
+  assert.match(r.skipped, /durch-umgebung-belegt/);
+  assert.equal(posts.length, 0);
+  assert.equal(connector.inboundLockedByEnv(), true);
+  assert.equal(connector.status(getDb()).inbound, false);
+  connector.setTicketsInbound({ accepting: true, reason: null });
+  assert.equal(connector.inboundLockedByEnv(), false);
 });
 
 test("tickets nicht erreichbar: nichts wird als gelesen markiert, Fehler im Status", async () => {

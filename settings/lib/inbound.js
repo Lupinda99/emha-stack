@@ -6,7 +6,10 @@
 //   POST http://tickets:3000/api/internal/mail/inbound   X-Internal-Auth: SETTINGS_INTERNAL_SECRET
 //   2xx → verarbeitet (auch „verworfen"): als gelesen markieren
 //   4xx → dauerhaft kaputt: als gelesen markieren und ins Protokoll
-//   5xx / nicht erreichbar → ungelesen lassen, nächster Durchlauf versucht es erneut
+//         (außer 401/403/404 = Secret/Einrichtung falsch → ungelesen, Durchlauf endet)
+//   5xx / nicht erreichbar → ungelesen lassen, Durchlauf endet, nächster Takt versucht es erneut
+// Vor jedem Durchlauf: GET tickets/api/internal/mail/inbound → { accepting, reason }; bei
+// accepting:false (z. B. TICKETS_IMAP_* gesetzt) wird nicht abgerufen.
 "use strict";
 const connector = require("./connector");
 
@@ -70,6 +73,13 @@ function toPayload(parsed) {
 const PASS_HEADERS = ["auto-submitted", "precedence", "x-auto-response-suppress", "x-autoreply", "x-autorespond", "list-id", "list-unsubscribe", "return-path"];
 function pickHeaders(parsed) {
   const out = {};
+  // Rohwerte aus headerLines bevorzugen: mailparser macht aus Return-Path ein Adressobjekt, und ein
+  // leerer Return-Path "<>" (Bounce) ginge dabei verloren.
+  for (const l of Array.isArray(parsed.headerLines) ? parsed.headerLines : []) {
+    const k = String(l.key || "").toLowerCase();
+    if (PASS_HEADERS.includes(k) && !(k in out)) out[k] = String(l.line).slice(String(l.line).indexOf(":") + 1).trim().slice(0, 500);
+  }
+  if (Object.keys(out).length) return out;
   const h = parsed.headers;
   if (!h || typeof h.get !== "function") return out;
   for (const k of PASS_HEADERS) {
@@ -82,11 +92,18 @@ function pickHeaders(parsed) {
 
 // Ein Durchlauf. options: { deps, fetch, ticketsUrl, secret, audit(entry), parse }
 async function pollOnce(db, options = {}) {
-  const src = connector.inboundSource(db, options.deps || {});
-  if (!src || !src.source) return { skipped: "nicht aktiv" };
-  const secret = options.secret !== undefined ? options.secret : process.env.SETTINGS_INTERNAL_SECRET || "";
+  const secret = options.secret !== undefined ? options.secret : process.env.SETTINGS_INTERNAL_SECRET || process.env.INTERNAL_SECRET || "";
   const ticketsUrl = options.ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000";
   const fetchImpl = options.fetch || ((...a) => globalThis.fetch(...a));
+  // Erst fragen, ob tickets überhaupt annimmt (TICKETS_IMAP_* belegt → gesperrt). Das hält auch
+  // die Anzeige „durch Umgebung belegt" in der Oberfläche aktuell.
+  const cfg = connector.stored(db);
+  if (cfg.inboundToTickets) {
+    const t = await connector.refreshTicketsInbound({ fetch: fetchImpl, ticketsUrl, secret });
+    if (t.accepting === false) return { skipped: `tickets nimmt nicht an (${t.reason})` };
+  }
+  const src = connector.inboundSource(db, options.deps || {});
+  if (!src || !src.source) return { skipped: "nicht aktiv" };
   const parse = options.parse || require("mailparser").simpleParser;
   const audit = options.audit || (() => {});
   const own = String(src.ownAddress || "").toLowerCase();
@@ -133,6 +150,13 @@ async function pollOnce(db, options = {}) {
       result.forwarded += 1;
       return "done";
     }
+    // 401/403/404 heißt bei tickets „falsches oder fehlendes Secret" bzw. Endpunkt fehlt — ein
+    // Einrichtungsfehler, kein kaputter Brief. Nicht als gelesen markieren, sonst gingen bei einem
+    // vertauschten Secret alle Mails verloren.
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
+      result.retry += 1;
+      throw new Error(`tickets lehnt ab (${res.status}) — SETTINGS_INTERNAL_SECRET bei tickets und settings gleich?`);
+    }
     if (res.status >= 400 && res.status < 500) {
       const body = await res.text().catch(() => "");
       audit({
@@ -144,8 +168,11 @@ async function pollOnce(db, options = {}) {
       result.rejected += 1;
       return "done";
     }
+    // 5xx: Nachricht bleibt ungelesen. Den Durchlauf abbrechen statt jede weitere Mail gegen
+    // denselben Fehler zu schicken (503 = durch Umgebung belegt / nicht eingerichtet, 500 = später).
     result.retry += 1;
-    return "retry";
+    const body = await res.json().catch(() => ({}));
+    throw new Error(`tickets antwortet ${res.status}${body && body.error ? ` (${body.error})` : ""} — später erneut`);
   };
 
   try {
