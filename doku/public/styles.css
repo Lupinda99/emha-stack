@@ -122,50 +122,6 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   background-color: var(--card);
 }
 
-/* Dauerhafte Suche in der Kopfleiste — von jeder Seite aus erreichbar. */
-.header-search { position: relative; flex: 1; max-width: 420px; margin: 0 var(--space-4); }
-.header-search-icon {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted);
-  pointer-events: none;
-}
-.header-search-input {
-  width: 100%;
-  font-size: var(--fs-sm);
-  padding: 0.45rem 0.6rem 0.45rem 2rem;
-  background-color: var(--card);
-}
-.header-search-results {
-  position: absolute;
-  top: calc(100% + var(--space-1));
-  left: 0;
-  right: 0;
-  max-height: 60vh;
-  overflow-y: auto;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  z-index: 90;
-  padding: var(--space-1);
-}
-.header-search-results .hsr-row {
-  display: block;
-  padding: 0.5rem 0.6rem;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  text-decoration: none;
-}
-.header-search-results .hsr-row:hover { background: var(--accent-wash); }
-.header-search-results .hsr-type { font-size: var(--fs-xs); color: var(--accent); font-weight: var(--fw-semibold); }
-.header-search-results .hsr-label { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
-.header-search-results .hsr-meta { font-size: var(--fs-xs); color: var(--muted); }
-@media (max-width: 640px) {
-  .header-search { order: 3; flex-basis: 100%; max-width: none; margin: 0; }
-}
 
 
 /* ============================================================================
@@ -1714,3 +1670,50 @@ tr.is-disabled td { opacity: .55; }
   .md-body h2.md-h, .md-body h3.md-h { break-after: avoid; }
   .md-table { font-size: 9pt; }
 }
+
+/* ============================================================================
+   Übersicht-Runde 2026-09-22: Kundenliste, Kundenseite, Netzwerk-Abschnitte
+   ============================================================================ */
+/* Reiter als Links (Startansicht Kunden · RMM): ein <a> braucht dieselbe Fingerhöhe wie der Knopf. */
+a.tab-btn { display: inline-flex; align-items: center; }
+/* Kopf direkt über Reitern: nur EINE Linie (die der Reiterleiste), nicht zwei übereinander. */
+.view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
+.view-header + .tabs { margin-top: var(--space-4); }
+
+/* Kundenkarte: eine ganze, klickbare Karte in drei ruhigen Zeilen. */
+.kunde-karte { display: grid; gap: 2px; align-items: start; justify-content: stretch; }
+.kunde-karte-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
+.kunde-karte-nr { font-size: var(--fs-sm); }
+.kunde-karte .kunden-reifegrad-slot { margin-left: auto; }
+.kunde-karte-meta { display: flex; gap: var(--space-2); min-width: 0; }
+.kunde-karte-schraenke { flex: none; }
+/* Beschreibung höchstens eine Zeile — der volle Text steht im title und auf der Kundenseite. */
+.kunde-karte-notiz { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kunde-karte-notiz::before { content: "·"; margin-right: var(--space-2); }
+
+/* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
+   umbrochener Reihen, bei denen der aktive Reiter unten nicht mehr als Leiste erkennbar wäre. */
+@media (max-width: 720px) {
+  #itdoku-tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-3); scrollbar-width: none; }
+  #itdoku-tabs .tab-btn { flex: none; white-space: nowrap; }
+}
+.kunde-kopf-nr { font-weight: 400; font-size: 0.6em; margin-left: var(--space-2); }
+
+/* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
+.netz-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
+.netz-folds > .fold { min-width: 0; }
+/* Reiter ohne Hauptaktion (Netzwerk): der leere Platzhalter soll keine Lücke vor „Mehr" lassen. */
+#itdoku-primary:empty { display: none; }
+
+/* Das Mehr-Menü der Kundenseite ist lang (Reiter-Werkzeuge + Kunde + Ausgeben + Werkzeuge): es
+   rollt in sich, statt unten aus dem Fenster zu laufen. */
+.more-menu-list { max-height: min(75vh, 40rem); overflow-y: auto; overscroll-behavior: contain; }
+
+/* Kopf einer Datensatzliste auf der Kundenseite: „Anlegen" und die Werkzeuge stehen im Seitenkopf,
+   hier bleiben nur die Sammelaktionen, die erst bei einer Auswahl erscheinen — ohne Auswahl also
+   keine leere Leiste mit Trennlinie. */
+#itdoku-content .rt-section-head { border-bottom: 0; padding-bottom: 0; }
+#itdoku-content .rt-section-head:not(:has(button:not([style*="display:none"]):not([style*="display: none"]))) { display: none; }
+
+/* Dokumente-Reiter: „Dokument anlegen" steht als Hauptaktion im Kopf der Kundenseite. */
+#itdoku-content #doc-new-btn { display: none; }

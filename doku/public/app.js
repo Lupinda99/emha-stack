@@ -619,9 +619,6 @@ function route() {
 }
 
 function routeAfterCustomer(hash, parts, query, queryString) {
-  // Nur die Kundenliste blendet die Kopfzeilen-Suche aus (sie hat ein eigenes, größeres Feld) —
-  // überall sonst ist sie der einzige Sucheinstieg und muss wieder da sein.
-  setHeaderSearchVisible(true);
   if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
     window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
   }
@@ -694,7 +691,12 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
     return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open")));
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") return dispatchRoute(renderCustomerDetail(parts[1]));
+  // Die Schränke sind seit der Übersicht-Runde 2026-09-22 ein Reiter der Kundenseite; alte Lesezeichen
+  // und Links landen dort.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") {
+    window.location.hash = `/kunden/${parts[1]}/it-doku?tab=racks`;
+    return;
+  }
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "verbindungen") return dispatchRoute(renderConnections(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "vlans") return dispatchRoute(renderVlansPage(parts[1]));
   if (parts[0] === "schrank" && parts.length === 2) {
@@ -712,81 +714,63 @@ function routeAfterCustomer(hash, parts, query, queryString) {
 }
 window.addEventListener("hashchange", route);
 
-// Closes whichever page's "Werkzeuge" dropdown (see toolsMenuHtml/wireToolsMenu below) is open on
-// an outside click or Escape. Registered once here, looked up live by id each time, rather than
-// inside each render function — every page using toolsMenuHtml recreates the dropdown's DOM from
-// scratch on its own navigation, so attaching this per-render would stack a new document-level
-// listener on every visit instead of just one.
-// Bis Runde 3 trug jede Seite höchstens EIN Werkzeuge-Menü, und die feste id "tools-dropdown"
-// reichte. Die IT-Dokumentation hat jetzt zwei (Kopfzeile mit dem Papierkorb + das der
-// Datensatzliste darunter), deshalb wird hier jedes vorhandene Menü über sein Datenattribut
-// geschlossen statt eine feste id.
-function closeAllToolsMenus() {
-  document.querySelectorAll("[data-tools-dropdown]").forEach((dd) => {
-    dd.classList.add("hidden");
-    document.getElementById(dd.dataset.toolsDropdown)?.setAttribute("aria-expanded", "false");
-  });
+// --- „⋯ Mehr"-Menü (Übersicht-Runde 2026-09-22, Vertrag Regel 1) ---------------------------------
+//
+// Bis zur Übersicht-Runde trug jede Seite ein eigenes „Werkzeuge"-Aufklappmenü (account-menu-
+// Markup, eigenes Öffnen/Schließen hier). Jetzt gibt es im ganzen Stack genau EIN Menü für
+// Seltenes: shared/more-menu.js. Es arbeitet deklarativ über Ereignisdelegation am document —
+// öffnen, schließen, Esc, Pfeiltasten, Klick daneben erledigt es selbst. toolsMenuHtml baut nur
+// noch dessen Markup; die bisherigen Aufrufer (Einträge mit `href` oder `id`) bleiben unverändert.
+//
+// Einträge: {label, href} ist ein echter Link, {label, id} ein Knopf, dessen Klick der Aufrufer
+// per document.getElementById(id) selbst verdrahtet. `danger: true` färbt wie eine Löschaktion,
+// `newTab: true` öffnet ein Ziel außerhalb der App (Notfallblatt) in einem neuen Tab.
+// Gliederung: {group: "Überschrift"} setzt eine Zwischenüberschrift, {sep: true} eine Linie.
+// `options.id` gibt dem Menü eigene Kennungen ("<id>-btn"/"<id>-dropdown"), `options.label` die
+// Knopfbeschriftung (Vorgabe „Mehr"), `options.slotId` einen leeren Bereich am Anfang der Liste, den
+// eine Ansicht später selbst füllt (Reiter-Aktionen der Kundenseite).
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>';
+function moreMenuItemHtml(it) {
+  if (it.sep) return '<div class="menu-sep" role="separator"></div>';
+  if (it.group) return `<div class="menu-label" role="presentation">${escapeHtml(it.group)}</div>`;
+  const cls = `menu-item${it.danger ? " is-danger" : ""}`;
+  if (it.href) {
+    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${
+      it.newTab ? ` target="_blank" rel="noopener"` : ""
+    }>${escapeHtml(it.label)}</a>`;
+  }
+  return `<button type="button" class="${cls}" role="menuitem"${it.id ? ` id="${it.id}"` : ""}>${escapeHtml(it.label)}</button>`;
 }
-document.addEventListener("click", closeAllToolsMenus);
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape") return;
-  closeAllToolsMenus();
-});
-
-// Reusable overflow menu for a page's rarely-used actions (import/export/history/delete, ...) —
-// keeps the primary view header down to the 2-3 things actually reached for often. Same
-// .account-menu/.account-dropdown/.account-item classes (from the shared header's own Konto-Menü
-// and the Kunden page's original Werkzeuge menu) so every page's overflow menu looks and behaves
-// identically rather than a bespoke dropdown per page. `items`: {label, href} for a real link, or
-// {label, id} for an action wired separately by the caller via document.getElementById(id) — see
-// wireToolsMenu, which auto-preventDefaults and closes the menu for any href="#" item so callers
-// never have to remember to do that themselves. `danger: true` colors an item like a delete action.
-// `options.id` gibt dem Menü eigene Kennungen ("<id>-btn"/"<id>-dropdown") — nötig, seit die
-// IT-Dokumentation neben dem Menü ihrer Datensatzliste ein zweites in der Kopfzeile trägt. Ohne
-// Angabe bleibt es bei den bisherigen festen ids, also bei genau dem Verhalten von vorher.
 function toolsMenuHtml(items, options) {
   const key = (options && options.id) || "tools";
-  const btnId = `${key}-btn`;
-  const ddId = `${key}-dropdown`;
-  return `<div class="account-menu">
-    <button type="button" class="btn btn-ghost" id="${btnId}" aria-haspopup="true" aria-expanded="false">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
-    </button>
-    <div class="account-dropdown hidden" id="${ddId}" data-tools-dropdown="${btnId}">
-      ${items
-        .map(
-          (it) =>
-            // `newTab: true` für Ziele, die keine Ansicht dieser App sind (Notfallblatt): eine
-            // serverseitig gerenderte Seite soll die Dokumentation nicht aus dem Fenster schieben.
-            `<a class="account-item${it.danger ? " is-danger" : ""}" href="${it.href || "#"}"${
-              it.id ? ` id="${it.id}"` : ""
-            }${it.newTab ? ` target="_blank" rel="noopener"` : ""}>${escapeHtml(it.label)}</a>`
-        )
-        .join("")}
+  const label = (options && options.label) || "Mehr";
+  const slot = options && options.slotId ? `<div id="${options.slotId}" role="none"></div>` : "";
+  // Eine Überschrift oder Linie ganz am Anfang/Ende oder doppelt hintereinander (weil ein Eintrag
+  // dazwischen nur mit einem Recht erscheint) wäre ein leerer Abschnitt — weg damit.
+  const clean = [];
+  for (const it of items) {
+    if (it.sep && (clean.length === 0 || clean[clean.length - 1].sep)) continue;
+    if (it.group && clean.length && clean[clean.length - 1].group) clean.pop();
+    if (it.group && clean.length && !clean[clean.length - 1].sep) clean.push({ sep: true });
+    clean.push(it);
+  }
+  while (clean.length && (clean[clean.length - 1].sep || clean[clean.length - 1].group)) clean.pop();
+  return `<div class="more-menu">
+    <button type="button" class="btn btn-secondary" id="${key}-btn" data-more-menu
+            aria-haspopup="true" aria-expanded="false" aria-controls="${key}-dropdown">${MORE_ICON} ${escapeHtml(label)}</button>
+    <div class="menu more-menu-list" id="${key}-dropdown" role="menu" hidden>
+      ${slot}${clean.map(moreMenuItemHtml).join("")}
     </div>
   </div>`;
 }
+// Früher verdrahtete diese Funktion Öffnen/Schließen. Das tut jetzt shared/more-menu.js; sie
+// bleibt, weil viele Ansichten sie aufrufen, und verhindert nur noch das Springen an den
+// Seitenanfang bei einem Eintrag, der versehentlich href="#" trägt.
 function wireToolsMenu(id) {
-  const key = id || "tools";
-  const btn = document.getElementById(`${key}-btn`);
-  const dd = document.getElementById(`${key}-dropdown`);
-  if (!btn || !dd) return;
-  btn.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    // Erst alles zu, dann dieses eine auf: der Klick auf Menü B soll Menü A schließen, und
-    // ev.stopPropagation() verhindert genau dafür den Dokument-Zuhörer oben.
-    const willOpen = dd.classList.contains("hidden");
-    closeAllToolsMenus();
-    if (willOpen) dd.classList.remove("hidden");
-    btn.setAttribute("aria-expanded", String(willOpen));
-  });
-  dd.querySelectorAll(".account-item").forEach((a) => {
-    a.addEventListener("click", (ev) => {
-      if (a.getAttribute("href") === "#") ev.preventDefault();
-      dd.classList.add("hidden");
-      btn.setAttribute("aria-expanded", "false");
-    });
-  });
+  const dd = document.getElementById(`${id || "tools"}-dropdown`);
+  if (!dd) return;
+  dd.querySelectorAll('a.menu-item[href="#"]').forEach((a) => a.addEventListener("click", (ev) => ev.preventDefault()));
 }
 
 // Notfallblatt (Spec §6.3) — dieselben ein bis zwei Einträge im Werkzeuge-Menü des
@@ -817,75 +801,10 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") closeRowMoreMenu();
 });
 
-// --- Globale Kopfzeilen-Suche: von jeder Seite aus erreichbar, nicht nur von der Kundenliste ---
-// Wired once here (the header markup lives statically in index.html, outside #view, so it never
-// gets re-created on navigation) rather than inside any per-view render function.
-{
-  const headerSearchInput = document.getElementById("header-search-input");
-  const headerSearchResults = document.getElementById("header-search-results");
-  let headerSearchTimeout;
-  headerSearchInput.addEventListener("input", () => {
-    clearTimeout(headerSearchTimeout);
-    const q = headerSearchInput.value.trim();
-    if (q.length < 2) {
-      headerSearchResults.classList.add("hidden");
-      headerSearchResults.innerHTML = "";
-      return;
-    }
-    headerSearchTimeout = setTimeout(() => runHeaderSearch(q), 300);
-  });
-  headerSearchInput.addEventListener("focus", () => {
-    if (headerSearchResults.innerHTML) headerSearchResults.classList.remove("hidden");
-  });
-  document.addEventListener("click", (ev) => {
-    if (!document.getElementById("header-search-wrap").contains(ev.target)) {
-      headerSearchResults.classList.add("hidden");
-    }
-  });
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") headerSearchResults.classList.add("hidden");
-  });
-
-  async function runHeaderSearch(q) {
-    headerSearchResults.classList.remove("hidden");
-    headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Suche...</p>`;
-    const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
-    if (headerSearchInput.value.trim() !== q) return; // a newer keystroke already superseded this
-    if (results.length === 0) {
-      headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Keine Treffer.</p>`;
-      return;
-    }
-    headerSearchResults.innerHTML = results
-      .slice(0, 20)
-      .map(
-        (r) => `
-      <a class="hsr-row" href="#${r.link}">
-        <div class="hsr-type">${escapeHtml(r.type)}</div>
-        <div class="hsr-label">${escapeHtml(r.label)}</div>
-        <div class="hsr-meta">${escapeHtml(r.customerName)}</div>
-      </a>`
-      )
-      .join("");
-    headerSearchResults.querySelectorAll(".hsr-row").forEach((a) => {
-      a.addEventListener("click", () => {
-        headerSearchResults.classList.add("hidden");
-        headerSearchInput.value = "";
-      });
-    });
-  }
-}
-
 // --- Kundenliste ---
 // showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
 // die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
 let kundenShowInactive = false;
-// Das Suchfeld in der Kopfzeile und das große auf der Kundenseite taten dasselbe — zwei Felder
-// nebeneinander, die dieselbe Route abfragen (UX-Konzept, Auftrag Punkt 1: „doppelte Suchfelder
-// in der Kundenübersicht zusammenführen"). Auf der Kundenliste bleibt nur das große; überall
-// sonst bleibt das in der Kopfzeile, weil es dort das einzige ist.
-function setHeaderSearchVisible(visible) {
-  document.getElementById("header-search-wrap")?.classList.toggle("hidden", !visible);
-}
 
 // Eine Risikozeile je Kunde (Auftrag Punkt 1). Status nie nur farbig — jede Angabe trägt ihr
 // Wort, und die Zeichen ✕ / ! / – stehen zusätzlich davor (Bauregel 21).
@@ -907,47 +826,74 @@ function customerRiskHtml(risk) {
     .join('<span class="muted" aria-hidden="true"> · </span>')}</div>`;
 }
 
-function lastActivityHtml(risk) {
-  if (!risk || !risk.lastActivityAt) return `<span class="muted">keine Aktivität erfasst</span>`;
-  const ms = Date.now() - new Date(risk.lastActivityAt).getTime();
-  return `<span class="muted">zuletzt bearbeitet ${escapeHtml(relativeTimeDe(ms))}</span>`;
+// Reiter der Startansicht (Übersicht-Runde 2026-09-22): „Kunden · RMM". Echte Links statt eines
+// role=tablist — jeder Reiter ist eine eigene Route mit eigener Adresse, kein umschaltbares Feld.
+function dokuStartTabsHtml(active) {
+  const tabs = [
+    { key: "kunden", label: "Kunden", href: "#/kunden" },
+    { key: "rmm", label: "RMM", href: "#/rmm" },
+  ];
+  return `<nav class="tabs doku-start-tabs" aria-label="doku-Bereiche">${tabs
+    .map(
+      (t) =>
+        `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`
+    )
+    .join("")}</nav>`;
+}
+
+// Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
+function dokuStartMoreMenuHtml() {
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit");
+  return toolsMenuHtml([
+    { group: "Werkzeuge" },
+    { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
+    { label: "Geräte-Vorlagen", href: "#/vorlagen" },
+    { label: "Änderungsverlauf", href: "#/verlauf" },
+    { group: "Verwaltung" },
+    { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
+    { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
+    { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
+    ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
+    ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
+    ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
+    ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
+  ]);
 }
 
 async function renderCustomerList() {
   setHeaderPath();
-  setHeaderSearchVisible(false);
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
   const { customers: allCustomers } = await api("/api/customers");
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
+  // Eine ruhige Karte je Kunde (Übersicht-Runde 2026-09-22): Name + Nummer, Befund, Reifegrad,
+  // Schränke, Beschreibung höchstens eine Zeile. Die ganze Karte führt auf die Kundenseite — vorher
+  // standen dort zwei Knöpfe („Doku", „Schränke"); die Schränke sind jetzt ein Reiter der Kundenseite.
   const customerRowHtml = (c) => `
-        <div class="list-row" data-customer-row data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
-          <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
-            <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</div>
-            <div class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Risiken werden geprüft …</span></div>
-            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}
-              <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span></div>
-          </a>
-          <div class="actions">
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/schraenke">Schränke</a>
-          </div>
-        </div>
+        <a class="list-row kunde-karte" data-customer-row href="#/kunden/${c.id}/it-doku"
+           data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
+          <span class="kunde-karte-kopf">
+            <span class="name">${escapeHtml(c.name)}</span>
+            ${c.number ? `<span class="muted kunde-karte-nr">${escapeHtml(c.number)}</span>` : ""}
+            ${c.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span>
+          </span>
+          <span class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Befund wird geprüft …</span></span>
+          <span class="meta kunde-karte-meta">
+            <span class="kunde-karte-schraenke">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}</span>
+            ${c.notes ? `<span class="kunde-karte-notiz" title="${escapeHtml(c.notes)}">${escapeHtml(c.notes)}</span>` : ""}
+          </span>
+        </a>
       `;
   view.innerHTML = `
     <div class="view-header">
       <h1>Kunden</h1>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-        ${toolsMenuHtml([
-          { label: "Geräte-Vorlagen", href: "#/vorlagen" },
-          { label: "Änderungsverlauf", href: "#/verlauf" },
-          { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
-          { label: "Verwaltung", href: "#/verwaltung" },
-        ])}
-        <a class="btn btn-ghost" href="#/rmm">RMM</a>
-        ${meState.canWrite ? `<button class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+      <div class="cluster">
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+        ${dokuStartMoreMenuHtml()}
       </div>
     </div>
+    ${dokuStartTabsHtml("kunden")}
     <div class="kunden-search-wrap">
       <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
       <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
@@ -991,12 +937,12 @@ async function renderCustomerList() {
       const byId = new Map(risks.map((r) => [String(r.id), r]));
       view.querySelectorAll("[data-risk-for]").forEach((slot) => {
         const r = byId.get(slot.dataset.riskFor);
-        slot.innerHTML = `${customerRiskHtml(r)}<div class="meta">${lastActivityHtml(r)}</div>`;
+        slot.innerHTML = customerRiskHtml(r);
       });
     })
     .catch(() => {
       view.querySelectorAll("[data-risk-for]").forEach((slot) => {
-        slot.innerHTML = `<span class="muted">– Risiken nicht abrufbar</span>`;
+        slot.innerHTML = `<span class="muted">– Befund nicht abrufbar</span>`;
       });
     });
 
@@ -1193,7 +1139,7 @@ function openCustomerDialog(customer, onSaved) {
       // Redraw whichever page opened this dialog (see openLocationDialog's onSaved for the same
       // reasoning) — editing the customer from the Dashboard must not drop you on the rack list.
       if (onSaved) onSaved();
-      else renderCustomerDetail(customer.id);
+      else route();
     } catch (err) {
       document.getElementById("c-error").textContent = err.message;
     }
@@ -1517,7 +1463,7 @@ function openSetupDokuStep(customerId, customerName) {
     // Back to Schränke, not IT-Dokumentation — the racks just created in the previous step are what's
     // worth seeing right after this dialog, not an empty Netzwerk-Übersicht.
     onSkip: () => {
-      window.location.hash = `#/kunden/${customerId}/schraenke`;
+      window.location.hash = `#/kunden/${customerId}/it-doku?tab=racks`;
     },
   });
 }
@@ -1576,7 +1522,8 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       api(`/api/agent/info`).catch(() => null),
       api(`/api/customers/${customerId}/enrollment-profiles`).catch(() => ({ items: [] })),
     ]);
-  setHeaderPath(customer.name);
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Übersicht");
+  setShellCustomer(customer);
   const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
   // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
   // a long tail of one-device types — the point of this block is "woraus besteht dieser Kunde", and
@@ -1589,52 +1536,46 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>${escapeHtml(customer.name)}${customer.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail">inaktiv</span>` : ""}</h1>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
+        <h1>Übersicht${customer.number ? ` <span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</h1>
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div class="cluster">
-        <!-- Bereiche der Kundenakte als eine Gruppe mit Zählern (Auftrag Punkt 6): vorher waren
-             es fünf gleich aussehende Knöpfe ohne Anhaltspunkt, wo überhaupt etwas drinsteht. -->
-        <nav class="akte-bereiche" aria-label="Bereiche dieses Kunden">
-          ${[
-            { label: "Geräte", n: counts.devices, href: `#/kunden/${customerId}/geraete` },
-            { label: "Standorte", n: counts.locations, href: `#/kunden/${customerId}/schraenke` },
-            { label: "Schränke", n: counts.racks, href: `#/kunden/${customerId}/schraenke` },
-            { label: "Assets", n: counts.assets, href: `#/kunden/${customerId}/assets` },
-            { label: "Dokumente", n: counts.documents, href: `#/kunden/${customerId}/dokumente` },
-            { label: "Verbindungen", n: null, href: `#/kunden/${customerId}/verbindungen` },
-          ]
-            .map(
-              (b) =>
-                `<a class="btn btn-ghost" href="${b.href}">${escapeHtml(b.label)}${
-                  b.n === null || b.n === undefined ? "" : ` <span class="bereich-zahl">${b.n}</span>`
-                }</a>`
-            )
-            .join("")}
-        </nav>
-        ${
-          // Eigener <a target="_blank"> statt eines Menüeintrags: "Im Kundenstamm öffnen" ist ein
-          // täglicher Sprung und gehört sichtbar in die Kopfzeile — gleiches Muster wie in
-          // tickets/lookup/status/emergency/runbooks.
-          customer.central_id
-            ? `<a class="btn btn-ghost" href="${escapeHtml((window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`
-            : ""
-        }
+        <!-- Übersicht-Runde 2026-09-22: eine Hauptaktion (zur Kundenseite) und ein Mehr-Menü. Die
+             Bereichsknöpfe (Geräte, Standorte, Schränke, Assets, Dokumente, Verbindungen) stehen
+             jetzt im Menü — die Kennzahlkacheln darunter führen ohnehin in dieselben Bereiche. -->
+        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">Zur Kundenseite</a>
         ${toolsMenuHtml([
+          { group: "Bereiche" },
+          { label: `Geräte (${counts.devices})`, href: `#/kunden/${customerId}/geraete` },
+          { label: `Schränke und Standorte (${counts.racks} / ${counts.locations})`, href: `#/kunden/${customerId}/it-doku?tab=racks` },
+          { label: `Assets (${counts.assets})`, href: `#/kunden/${customerId}/assets` },
+          { label: `Dokumente (${counts.documents})`, href: `#/kunden/${customerId}/dokumente` },
+          { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
           { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
+          { group: "Kunde" },
           { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
           { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
           ...notfallblattMenuItems(customerId),
+          ...(customer.central_id
+            ? [
+                {
+                  label: "Im Kundenstamm öffnen",
+                  href: (window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id),
+                  newTab: true,
+                },
+              ]
+            : []),
+          { group: "Werkzeuge" },
           { label: "Daten importieren", id: "dash-import-btn" },
           { label: "Alles exportieren", id: "dash-export-all-btn" },
-          ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "dash-new-location-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Standort anlegen", id: "dash-new-location-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
         ])}
-        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
       </div>
     </div>
+
 
     <div class="kpi-row">
       ${kpiTileHtml({
@@ -1676,7 +1617,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       ${kpiTileHtml({
         label: "Schränke",
         value: counts.racks,
-        href: `#/kunden/${customerId}/schraenke`,
+        href: `#/kunden/${customerId}/it-doku?tab=racks`,
         sub: `${counts.rack_devices} eingebaute Geräte`,
       })}
       ${(() => {
@@ -1880,172 +1821,9 @@ async function renderCustomerDashboard(customerId, opts = {}) {
 }
 
 // --- Kunde-Detail ---
-async function renderCustomerDetail(id) {
-  view.innerHTML = loadingHtml("Lädt Kundendetails...");
-  const { customer, racks, locations } = await api(`/api/customers/${id}`);
-  setHeaderPath([customer.name, `#/kunden/${id}`], "Schränke");
-  const racksByLocation = new Map(locations.map((l) => [l.id, []]));
-  const unassigned = [];
-  racks.forEach((r) => {
-    if (r.location_id && racksByLocation.has(r.location_id)) racksByLocation.get(r.location_id).push(r);
-    else unassigned.push(r);
-  });
-  function rackGrid(list) {
-    if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;
-    return `<div class="rack-grid">
-      ${list
-        .map(
-          (r) => `
-        <a class="rack-card" href="#/schrank/${r.id}">
-          <div class="name">${escapeHtml(r.name)}</div>
-          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte</div>
-          ${rackUsageHtml(r.used_u, r.height_u)}
-        </a>
-      `
-        )
-        .join("")}
-    </div>`;
-  }
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${id}">${escapeHtml(customer.name)}</a></div>
-        <h1>Schränke</h1>
-      </div>
-      <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${id}/it-doku">IT-Dokumentation</a>
-        <a class="btn btn-ghost" href="#/kunden/${id}/verbindungen">Verbindungen</a>
-        ${toolsMenuHtml([
-          { label: "VLANs", href: `#/kunden/${id}/vlans` },
-          { label: "Änderungsverlauf", href: `#/verlauf/${id}` },
-          { label: "Alles exportieren", id: "export-all-btn" },
-          ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "new-location-btn" }] : []),
-          ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "edit-customer-btn" }] : []),
-          ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "delete-customer-btn", danger: true }] : []),
-        ])}
-        ${meState.canWrite ? `<button class="btn btn-primary" id="new-rack-btn">+ Neuer Schrank</button>` : ""}
-      </div>
-    </div>
-    ${customer.notes ? `<p class="muted">${escapeHtml(customer.notes)}</p>` : ""}
-    <div id="locations-list">
-      ${
-        locations.length === 0 && unassigned.length === 0
-          ? `<p class="muted">Noch keine Schränke angelegt.</p>`
-          : locations
-              .map(
-                (l) => `
-        <div class="location-group" data-location-id="${l.id}">
-          <div class="location-group-header">
-            <h2>${escapeHtml(l.name)}</h2>
-            ${l.notes ? `<p class="muted location-notes">${escapeHtml(l.notes)}</p>` : ""}
-            ${
-              meState.canWrite
-                ? `<div class="location-actions">
-                    <a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>
-                    <button class="btn btn-ghost btn-sm edit-location-btn" data-id="${l.id}">Bearbeiten</button>
-                    <button class="btn btn-danger btn-sm delete-location-btn" data-id="${l.id}">Löschen</button>
-                  </div>`
-                : `<a class="btn btn-ghost btn-sm" href="#/kunden/${id}/it-doku?location=${l.id}">Standort-Doku</a>`
-            }
-          </div>
-          ${rackGrid(racksByLocation.get(l.id) || [])}
-        </div>
-      `
-              )
-              .join("") +
-            (unassigned.length > 0
-              ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${rackGrid(unassigned)}</div>`
-              : "")
-      }
-    </div>
-  `;
-  document.getElementById("new-location-btn")?.addEventListener("click", () => openLocationDialog(id));
-  document.querySelectorAll(".edit-location-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
-      openLocationDialog(id, loc);
-    });
-  });
-  document.querySelectorAll(".delete-location-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
-      if (
-        !confirm(
-          `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
-        )
-      )
-        return;
-      await api(`/api/locations/${loc.id}`, { method: "DELETE" });
-      renderCustomerDetail(id);
-    });
-  });
-  // Same "Alles exportieren" the Kunden-Dashboard offers — one implementation, see
-  // wireExportAllButton (a plain re-entrancy flag rather than a disabled/loading-text button state:
-  // this link lives inside the Werkzeuge dropdown, which closes the instant it's clicked, so no
-  // visible loading state would be seen anyway — the browser's own download indicator is the feedback).
-  wireExportAllButton("export-all-btn", id, customer.name);
-  wireToolsMenu();
-  document.getElementById("edit-customer-btn")?.addEventListener("click", () => openCustomerDialog(customer));
-  document.getElementById("delete-customer-btn")?.addEventListener("click", async () => {
-    if (
-      !confirm(
-        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
-      )
-    )
-      return;
-    try {
-      await api(`/api/customers/${id}`, { method: "DELETE" });
-      window.location.hash = "#/kunden";
-    } catch (err) {
-      alert(err.message);
-    }
-  });
-  document.getElementById("new-rack-btn")?.addEventListener("click", () => {
-    // Only asks for a Standort when there's a real choice to make — one location (the common
-    // case, including every freshly-migrated customer's auto-created "Hauptstandort") is picked
-    // silently server-side, zero locations get one auto-created too (see resolveLocationId).
-    openDialog(`
-      <h2>Neuer Schrank</h2>
-      <form id="rack-form">
-        <label for="r-name">Name / Standort im Schrank</label>
-        <input id="r-name" name="name" type="text" required autofocus placeholder="z.B. Serverraum EG">
-        ${
-          locations.length > 1
-            ? `<label for="r-location">Standort</label>
-               <select id="r-location" name="location_id">
-                 ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
-               </select>`
-            : ""
-        }
-        <label for="r-height">Höhe (HE)</label>
-        <input id="r-height" name="height_u" type="number" min="1" max="60" value="42" required>
-        <div id="r-error" class="field-error"></div>
-        <div class="actions">
-          <button type="button" class="btn btn-ghost" id="r-cancel">Abbrechen</button>
-          <button type="submit" class="btn btn-primary">Anlegen</button>
-        </div>
-      </form>
-    `);
-    document.getElementById("r-cancel").addEventListener("click", closeDialog);
-    document.getElementById("rack-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(ev.target);
-      try {
-        const { rack } = await api(`/api/customers/${id}/racks`, {
-          method: "POST",
-          body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), location_id: fd.get("location_id") }),
-        });
-        closeDialog();
-        // Fresh rack has nothing in it yet — go straight to adding the first device instead of
-        // making the user find the button on an empty page.
-        autoOpenAddDeviceForRack = rack.id;
-        window.location.hash = `#/schrank/${rack.id}`;
-      } catch (err) {
-        document.getElementById("r-error").textContent = err.message;
-      }
-    });
-  });
-}
+// Die frühere Schränke-Seite (#/kunden/:id/schraenke, renderCustomerDetail) ist seit der
+// Übersicht-Runde 2026-09-22 der Reiter „Schränke" der Kundenseite: renderRacksSection und
+// openNewRackDialog stehen bei drawItDoku, die alte Adresse leitet in route() dorthin um.
 
 // --- Schrank-Editor (rack elevation view) ---
 let pendingPortId = null;
@@ -2174,7 +1952,7 @@ function openLocationDialog(customerId, loc, onSaved) {
       else await api(`/api/customers/${customerId}/locations`, { method: "POST", body });
       closeDialog();
       if (onSaved) onSaved();
-      else renderCustomerDetail(customerId);
+      else route();
     } catch (err) {
       document.getElementById("loc-error").textContent = err.message;
     }
@@ -2406,9 +2184,9 @@ function renderRackView(rack, devices, connections, templates) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${rack.customer_id}">${escapeHtml(
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${rack.customer_id}/it-doku">${escapeHtml(
     rack.customer_name
-  )}</a> / <a href="#/kunden/${rack.customer_id}/schraenke">Schränke</a></div>
+  )}</a> / <a href="#/kunden/${rack.customer_id}/it-doku?tab=racks">Schränke</a></div>
         <h1>${escapeHtml(rack.name)} <span class="muted" style="font-size:1rem; font-weight:400;">· ${
     rack.height_u
   } HE</span></h1>
@@ -2589,7 +2367,7 @@ function renderRackView(rack, devices, connections, templates) {
     if (!confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
     try {
       await api(`/api/racks/${rack.id}`, { method: "DELETE" });
-      window.location.hash = `#/kunden/${rack.customer_id}/schraenke`;
+      window.location.hash = `#/kunden/${rack.customer_id}/it-doku?tab=racks`;
     } catch (err) {
       alert(err.message);
     }
@@ -3373,7 +3151,8 @@ async function renderConnections(customerId) {
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Verbindungen");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Verbindungen");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
       <div>
@@ -3689,7 +3468,7 @@ let itDokuOpenRecordId = null;
 // Inhalt heute steht — siehe Spec §4.1.
 const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", assets: "licenses" };
 function itDokuTabKeys() {
-  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "documents"];
+  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "documents", "racks"];
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId) {
@@ -3709,33 +3488,61 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   } else if (!itDokuActiveLocationId || !locations.some((l) => l.id === itDokuActiveLocationId)) {
     itDokuActiveLocationId = locations[0]?.id || null;
   }
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], ["IT-Dokumentation", `#/kunden/${customerId}/it-doku`]);
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`]);
+  setShellCustomer(customer);
+  // Kundenseite (Übersicht-Runde 2026-09-22): Brotkrume „Kunden / <Name>", H1 = Kundenname, rechts
+  // EINE kontextabhängige Hauptaktion (setzt der gerade offene Reiter, siehe setItDokuTabActions)
+  // und EIN Mehr-Menü. Vorher standen hier sechs Einzelknöpfe (Schränke, Verbindungen, Verlauf,
+  // Fristen, Drucken, Werkzeuge) — die Schränke sind jetzt ein Reiter, der Rest steht im Menü.
+  const kundenstammUrl = customer.central_id
+    ? (window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id)
+    : "";
   view.innerHTML = `
     <div class="view-header no-print">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
-        <h1>IT-Dokumentation</h1>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <span aria-current="page">${escapeHtml(customer.name)}</span></div>
+        <h1>${escapeHtml(customer.name)}${customer.number ? `<span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${
+          customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""
+        }</h1>
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
-        <a class="btn btn-ghost" href="#/verlauf/${customerId}">Verlauf</a>
-        <a class="btn btn-ghost" href="#/ablauf?tage=90&amp;kunde=${customerId}">Fristen</a>
-        <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
-        ${toolsMenuHtml([...notfallblattMenuItems(customerId), { label: "Papierkorb", id: "itdoku-trash-btn" }], {
-          id: "itdoku-tools",
-        })}
+        <span id="itdoku-primary"></span>
+        ${toolsMenuHtml(
+          [
+            { group: "Kunde" },
+            { label: "Übersicht (Kennzahlen, Standorte, Agent)", href: `#/kunden/${customerId}` },
+            { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
+            { label: "Verlauf", href: `#/verlauf/${customerId}` },
+            { label: "Fristen", href: `#/ablauf?tage=90&kunde=${customerId}` },
+            { label: "IP-Plan", id: "itdoku-ipplan-btn" },
+            { label: "Doku-Reifegrad", id: "itdoku-reifegrad-btn" },
+            { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
+            { group: "Ausgeben" },
+            { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
+            ...notfallblattMenuItems(customerId),
+            { label: "Alles exportieren (ZIP)", id: "itdoku-export-all-btn" },
+            { group: "Werkzeuge" },
+            ...(meState.canWrite ? [{ label: "Daten importieren", id: "itdoku-import-btn" }] : []),
+            ...(meState.canWrite ? [{ label: "Standort anlegen", id: "itdoku-new-location-btn" }] : []),
+            { label: "Papierkorb", id: "itdoku-trash-btn" },
+            ...(kundenstammUrl ? [{ label: "Im Kundenstamm öffnen", href: kundenstammUrl, newTab: true }] : []),
+            ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "itdoku-edit-customer-btn" }] : []),
+            ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "itdoku-delete-customer-btn", danger: true }] : []),
+          ],
+          { id: "itdoku-tools", slotId: "itdoku-tab-menu" }
+        )}
       </div>
     </div>
+    <div class="tabs no-print" id="itdoku-tabs" role="tablist" aria-label="Bereiche der Kundendokumentation"></div>
     <div class="no-print" id="itdoku-fristen"></div>
-    <div class="tabs no-print" id="itdoku-tabs"></div>
     <div class="no-print" id="itdoku-location-bar"></div>
-    <div class="no-print" id="itdoku-content"></div>
+    <div class="no-print" id="itdoku-content" role="tabpanel" aria-labelledby="itdoku-tab-${escapeHtml(itDokuActiveTab)}"></div>
     <div id="itdoku-print-area"></div>
   `;
   document.getElementById("itdoku-print-btn").addEventListener("click", () => printItDoku(customerId, customer.name, locations));
   wireToolsMenu("itdoku-tools");
   wireItDokuTrashMenu(customerId, locations);
+  wireItDokuMoreMenu(customerId, customer, locations);
   // Die Fristen-Leiste lädt ihre eigene Zahl nach und darf dabei scheitern, ohne die Seite
   // mitzunehmen — sie ist ein Hinweis, keine Voraussetzung (fristen-ui.js).
   mountFristenBar(document.getElementById("itdoku-fristen"), customerId);
@@ -3770,6 +3577,120 @@ function wireItDokuTrashMenu(customerId, locations) {
     });
   });
   refreshCount();
+}
+
+// --- Kundenseite: Kopf-Aktionen je Reiter (Übersicht-Runde 2026-09-22) --------------------------
+//
+// Der Kopf der Kundenseite trägt genau eine Hauptaktion, und die hängt am offenen Reiter („Gerät
+// anlegen" im Reiter Geräte, „Schrank anlegen" im Reiter Schränke …). Dazu kommen die Werkzeuge
+// dieses Reiters als eigene Gruppe OBEN im Mehr-Menü. Jeder Reiter meldet beides hier an; ein
+// Reiterwechsel räumt vorher ab (drawItDoku ruft setItDokuTabActions(null)).
+//
+// `primary`/`items`: {label, id?, run?}. Mit `run` verdrahtet diese Funktion den Klick selbst;
+// ohne `run` nur die `id` — dann hängt der Reiter seinen Klick wie bisher per getElementById an
+// (so behält renderRecordListSection seine gesamte Verdrahtung unverändert).
+const ITDOKU_ADD_LABELS = {
+  "general-devices": "Gerät anlegen",
+  users: "Benutzer anlegen",
+  "access-credentials": "Zugang anlegen",
+  licenses: "Lizenz anlegen",
+};
+function setItDokuTabActions(actions) {
+  const primarySlot = document.getElementById("itdoku-primary");
+  const menuSlot = document.getElementById("itdoku-tab-menu");
+  if (!primarySlot || !menuSlot) return false;
+  primarySlot.textContent = "";
+  menuSlot.textContent = "";
+  const a = actions || {};
+  if (a.primary && meState.canWrite) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-primary";
+    if (a.primary.id) b.id = a.primary.id;
+    b.textContent = a.primary.label;
+    if (a.primary.run) b.addEventListener("click", a.primary.run);
+    primarySlot.appendChild(b);
+  }
+  const items = (a.items || []).filter(Boolean);
+  if (items.length > 0) {
+    menuSlot.insertAdjacentHTML("beforeend", `<div class="menu-label" role="presentation">${escapeHtml(a.groupLabel || "Dieser Reiter")}</div>`);
+    for (const it of items) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "menu-item";
+      b.setAttribute("role", "menuitem");
+      if (it.id) b.id = it.id;
+      b.textContent = it.label;
+      if (it.run) b.addEventListener("click", it.run);
+      menuSlot.appendChild(b);
+    }
+    menuSlot.insertAdjacentHTML("beforeend", '<div class="menu-sep" role="separator"></div>');
+  }
+  return true;
+}
+
+// Kundenkontext der Shell (Vertrag Regel 7): wer eine Kundenseite öffnet, soll oben denselben
+// Kunden im Chip sehen (Befund: doku zeigte Musterbau, der Chip „Zahnarztpraxis"). Nur mit bekannter
+// zentraler ID, und nur wenn sich etwas ändert — setCustomer speichert jedes Mal in den Prefs.
+function setShellCustomer(customer) {
+  if (!customer || !customer.central_id) return;
+  activeCentralCustomerId = customer.central_id;
+  const shell = window.stackShell;
+  if (!shell || typeof shell.setCustomer !== "function") return;
+  const current = shell.customer;
+  if (current && current.id === customer.central_id) return;
+  shell.setCustomer({ id: customer.central_id, name: customer.name, number: customer.number || "" });
+}
+
+// Einmaliger Merker: „IP-Plan" im Mehr-Menü öffnet den Netzwerk-Reiter mit aufgeklapptem IP-Plan.
+let itDokuFocusIpPlan = false;
+// Ordner der Off-/Onboarding-Checklisten (tools-routes.js, CHECKLIST_FOLDER).
+const CHECKLIST_FOLDER = "Onboarding und Offboarding";
+
+async function confirmDeleteCustomer(customerId, customer) {
+  if (
+    !confirm(
+      `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
+    )
+  )
+    return;
+  try {
+    await api(`/api/customers/${customerId}`, { method: "DELETE" });
+    window.location.hash = "#/kunden";
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function wireItDokuMoreMenu(customerId, customer, locations) {
+  const on = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
+  const redraw = () => renderItDoku(customerId);
+  on("itdoku-ipplan-btn", () => {
+    itDokuActiveTab = "network-overview";
+    itDokuFocusIpPlan = true;
+    drawItDoku(customerId, locations);
+  });
+  on("itdoku-checklists-btn", () => {
+    const state = docListStateFor(customerId);
+    state.folder = CHECKLIST_FOLDER;
+    state.tag = "";
+    state.q = "";
+    state.showDeleted = false;
+    itDokuActiveTab = "documents";
+    drawItDoku(customerId, locations);
+  });
+  on("itdoku-reifegrad-btn", () => {
+    openDialog(`
+      <div id="itdoku-reifegrad-mount"></div>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="itdoku-reifegrad-close">Schließen</button></div>`);
+    document.getElementById("itdoku-reifegrad-close").addEventListener("click", closeDialog);
+    mountCompletenessCard(document.getElementById("itdoku-reifegrad-mount"), customerId);
+  });
+  wireExportAllButton("itdoku-export-all-btn", customerId, customer.name);
+  on("itdoku-import-btn", () => openImportStartDialog(customerId, customer.name, { locationId: null, locationName: "" }));
+  on("itdoku-new-location-btn", () => openLocationDialog(customerId, null, redraw));
+  on("itdoku-edit-customer-btn", () => openCustomerDialog(customer, redraw));
+  on("itdoku-delete-customer-btn", () => confirmDeleteCustomer(customerId, customer));
 }
 
 // Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
@@ -3893,31 +3814,36 @@ function drawItDoku(customerId, locations) {
   const tabsEl = document.getElementById("itdoku-tabs");
   const locationBarEl = document.getElementById("itdoku-location-bar");
   const contentEl = document.getElementById("itdoku-content");
-  // Sechs Reiter (Runde 3, Spec §4.1). „Provider" ist in „Zugänge" aufgegangen, „Notizen" in
-  // „Dokumente", und der frühere Assets-Reiter steht als zweiter Abschnitt unter den Lizenzen —
-  // die alten Schlüssel leiten weiter (IT_DOKU_TAB_ALIASES).
+  // Sieben Reiter (Übersicht-Runde 2026-09-22): die sechs aus Runde 3 plus „Schränke". Die
+  // Schränke waren bis dahin eine eigene Seite, die man nur über einen Knopf im Kopf erreichte —
+  // für die tägliche Arbeit (Port suchen, Gerät im Schrank finden) ein Umweg. Alte Reiterschlüssel
+  // leiten weiter (IT_DOKU_TAB_ALIASES), #/kunden/:id/schraenke ebenso (route()).
   const tabs = [
     { key: "network-overview", label: "Netzwerk" },
     ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.navLabel || rt.tabLabel })),
     { key: "documents", label: "Dokumente" },
+    { key: "racks", label: "Schränke" },
   ];
   tabsEl.innerHTML = tabs
-    .map(
-      (t) =>
-        `<button class="tab-btn ${t.key === itDokuActiveTab ? "active" : ""}" data-tab="${t.key}">${escapeHtml(
-          t.label
-        )}</button>`
-    )
+    .map((t) => {
+      const on = t.key === itDokuActiveTab;
+      return `<button type="button" class="tab-btn${on ? " active" : ""}" role="tab" id="itdoku-tab-${t.key}" data-tab="${t.key}"
+        aria-selected="${on}" aria-controls="itdoku-content">${escapeHtml(t.label)}</button>`;
+    })
     .join("");
-  tabsEl.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      itDokuActiveTab = btn.dataset.tab;
-      // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
-      itDokuScrollToVertraege = false;
-      itDokuOpenRecordId = null;
-      drawItDoku(customerId, locations);
-    });
-  });
+  contentEl.setAttribute("aria-labelledby", `itdoku-tab-${itDokuActiveTab}`);
+  const activate = (key) => {
+    itDokuActiveTab = key;
+    // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
+    itDokuScrollToVertraege = false;
+    itDokuOpenRecordId = null;
+    drawItDoku(customerId, locations);
+    document.getElementById(`itdoku-tab-${key}`)?.focus();
+  };
+  if (typeof window.wireTablist === "function") window.wireTablist(tabsEl, (tab) => activate(tab.dataset.tab));
+  else tabsEl.querySelectorAll(".tab-btn").forEach((btn) => btn.addEventListener("click", () => activate(btn.dataset.tab)));
+  // Die Kopf-Aktionen gehören dem Reiter, der sie setzt — beim Wechsel erst einmal leer.
+  setItDokuTabActions(null);
   // Netzwerk-Übersicht is per Standort now — only that tab needs the picker, and only when there's
   // a real choice (one location, the common case, is shown as a plain label instead).
   if (itDokuActiveTab === "network-overview" && locations.length > 0) {
@@ -3940,27 +3866,47 @@ function drawItDoku(customerId, locations) {
   // Datensatzliste liegen und ginge beim nächsten Reiterwechsel unerwartet auf.
   const openId = takeItDokuOpenId();
   if (itDokuActiveTab === "network-overview") {
+    const focusIpPlan = itDokuFocusIpPlan;
+    itDokuFocusIpPlan = false;
     if (!itDokuActiveLocationId) {
       // Ohne Standort gibt es keine Netzwerkübersicht — die VLANs hängen am Kunden und stehen
       // trotzdem da, sonst wäre der Reiter hier komplett leer.
       contentEl.innerHTML = `
-        <p class="muted">Noch kein Standort angelegt — auf der Schränke-Seite einen anlegen.</p>
-        <section class="doku-subsection" id="netz-vlan-mount"></section>`;
-      renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
+        <p class="muted">Noch kein Standort angelegt — über „Mehr → Standort anlegen" einen anlegen.</p>
+        <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", true)}</div>`;
+      renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
       return;
     }
-    // Ein Reiter, drei Abschnitte: die Netzwerkübersicht dieses Standorts, der IP-Plan (Spec §6.1,
-    // ip-plan-ui.js) und die VLANs des Kunden.
+    // Stammdaten (Netzwerk, Domäne, Systeme & Dienste) oben; WLAN, IP-Plan und VLANs darunter als
+    // aufklappbare Abschnitte (Vertrag Abschnitt 3): WLAN offen, IP-Plan zu, VLANs zu — jeweils
+    // mit Anzahl im Titel, damit man ohne Aufklappen sieht, ob etwas drinsteht.
     contentEl.innerHTML = `
       <div id="netz-overview-mount"></div>
-      <section id="ip-plan-mount"></section>
-      <section class="doku-subsection" id="netz-vlan-mount"></section>`;
+      <div class="netz-folds">
+        ${netzFoldHtml("wlan", "WLAN", true)}
+        ${netzFoldHtml("ipplan", "IP-Plan", focusIpPlan)}
+        ${netzFoldHtml("vlan", "VLANs", false)}
+      </div>`;
     renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
-    // Der IP-Plan lädt für sich und darf scheitern, ohne die beiden Abschnitte drumherum
-    // mitzunehmen — er sagt in seinem eigenen Kasten, was los ist.
-    mountIpPlan(document.getElementById("ip-plan-mount"), itDokuActiveLocationId);
-    renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
+    renderWlanSection(document.getElementById("netz-fold-wlan-body"), itDokuActiveLocationId).catch((err) => {
+      document.getElementById("netz-fold-wlan-body").innerHTML = `<p class="muted">WLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    });
+    // Der IP-Plan lädt für sich und darf scheitern, ohne die Abschnitte drumherum mitzunehmen —
+    // er sagt in seinem eigenen Kasten, was los ist.
+    mountIpPlan(document.getElementById("netz-fold-ipplan-body"), itDokuActiveLocationId, { fold: "ipplan" });
+    renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
+    if (focusIpPlan) document.getElementById("netz-fold-ipplan")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (itDokuActiveTab === "racks") {
+    renderRacksSection(contentEl, customerId).catch((err) => {
+      contentEl.innerHTML = `<div class="empty-state"><h2>Schränke konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+    });
   } else if (itDokuActiveTab === "documents") {
+    // „Dokument anlegen" als Hauptaktion im Kopf; der Knopf in der Werkzeugleiste des Abschnitts
+    // ist auf der Kundenseite per CSS ausgeblendet und wird von hier aus ausgelöst (so bleibt der
+    // ganze Anlegen-Dialog, samt Vorlagenwahl, genau einer).
+    setItDokuTabActions({
+      primary: { label: "Dokument anlegen", run: () => contentEl.querySelector("#doc-new-btn")?.click() },
+    });
     renderDocumentsSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
@@ -3998,6 +3944,147 @@ function drawItDoku(customerId, locations) {
   }
 }
 
+// Ein aufklappbarer Abschnitt im Netzwerk-Reiter (shared/tokens.css `.fold`). Die Anzahl setzt
+// der jeweilige Abschnitt nach dem Laden selbst (setNetzFoldCount).
+function netzFoldHtml(key, title, open) {
+  return `<details class="fold" id="netz-fold-${key}"${open ? " open" : ""}>
+    <summary>${escapeHtml(title)} <span class="fold-count" id="netz-fold-${key}-count"></span></summary>
+    <div class="fold-body" id="netz-fold-${key}-body">${loadingTextHtml(`Lädt ${title} …`)}</div>
+  </details>`;
+}
+function setNetzFoldCount(key, text) {
+  const el = document.getElementById(`netz-fold-${key}-count`);
+  if (el) el.textContent = text === "" || text === null || text === undefined ? "" : `(${text})`;
+}
+
+// Schränke als Reiter der Kundenseite (Übersicht-Runde 2026-09-22) — vorher die eigene Seite
+// #/kunden/:id/schraenke (renderCustomerDetail), die jetzt hierher umleitet. Standortgruppen mit
+// Schrankkacheln wie bisher; „Schrank anlegen" ist die Hauptaktion im Kopf, die Standort-Werkzeuge
+// stehen je Gruppe. Kunde bearbeiten/löschen, Export und „Standort anlegen" stehen im Mehr-Menü
+// der Kundenseite und sind hier deshalb nicht noch einmal.
+async function renderRacksSection(container, customerId) {
+  container.innerHTML = loadingTextHtml("Lädt Schränke...");
+  const { racks, locations } = await api(`/api/customers/${customerId}`);
+  const redraw = () => renderRacksSection(container, customerId);
+  setItDokuTabActions({ primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) } });
+  const racksByLocation = new Map(locations.map((l) => [l.id, []]));
+  const unassigned = [];
+  racks.forEach((r) => {
+    if (r.location_id && racksByLocation.has(r.location_id)) racksByLocation.get(r.location_id).push(r);
+    else unassigned.push(r);
+  });
+  function rackGrid(list) {
+    if (list.length === 0) return `<p class="muted">Noch keine Schränke an diesem Standort.</p>`;
+    return `<div class="rack-grid">
+      ${list
+        .map(
+          (r) => `
+        <a class="rack-card" href="#/schrank/${r.id}">
+          <div class="name">${escapeHtml(r.name)}</div>
+          <div class="meta">${r.height_u} HE · ${r.device_count} Geräte</div>
+          ${rackUsageHtml(r.used_u, r.height_u)}
+        </a>`
+        )
+        .join("")}
+    </div>`;
+  }
+  container.innerHTML = `
+    <div id="locations-list">
+      ${
+        locations.length === 0 && unassigned.length === 0
+          ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Über „Schrank anlegen" oben rechts den ersten Schrank dokumentieren.</p></div>`
+          : locations
+              .map(
+                (l) => `
+        <div class="location-group" data-location-id="${l.id}">
+          <div class="location-group-header">
+            <h2>${escapeHtml(l.name)}</h2>
+            ${l.notes ? `<p class="muted location-notes">${escapeHtml(l.notes)}</p>` : ""}
+            ${
+              meState.canWrite
+                ? `<div class="location-actions">
+                    <button type="button" class="btn btn-ghost btn-sm edit-location-btn" data-id="${l.id}">Standort bearbeiten</button>
+                    <button type="button" class="btn btn-danger btn-sm delete-location-btn" data-id="${l.id}">Löschen</button>
+                  </div>`
+                : ""
+            }
+          </div>
+          ${rackGrid(racksByLocation.get(l.id) || [])}
+        </div>`
+              )
+              .join("") +
+            (unassigned.length > 0
+              ? `<div class="location-group"><div class="location-group-header"><h2>Ohne Standort</h2></div>${rackGrid(unassigned)}</div>`
+              : "")
+      }
+    </div>`;
+  container.querySelectorAll(".edit-location-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
+      openLocationDialog(customerId, loc, redraw);
+    });
+  });
+  container.querySelectorAll(".delete-location-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const loc = locations.find((l) => l.id === Number(btn.dataset.id));
+      if (
+        !confirm(
+          `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
+        )
+      )
+        return;
+      await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      redraw();
+    });
+  });
+}
+
+function openNewRackDialog(customerId, locations) {
+  // Only asks for a Standort when there's a real choice to make — one location (the common
+  // case, including every freshly-migrated customer's auto-created "Hauptstandort") is picked
+  // silently server-side, zero locations get one auto-created too (see resolveLocationId).
+  openDialog(`
+    <h2>Neuer Schrank</h2>
+    <form id="rack-form">
+      <label for="r-name">Name / Standort im Schrank</label>
+      <input id="r-name" name="name" type="text" required autofocus placeholder="z.B. Serverraum EG">
+      ${
+        locations.length > 1
+          ? `<label for="r-location">Standort</label>
+             <select id="r-location" name="location_id">
+               ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+             </select>`
+          : ""
+      }
+      <label for="r-height">Höhe (HE)</label>
+      <input id="r-height" name="height_u" type="number" min="1" max="60" value="42" required>
+      <div id="r-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="r-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Anlegen</button>
+      </div>
+    </form>
+  `);
+  document.getElementById("r-cancel").addEventListener("click", closeDialog);
+  document.getElementById("rack-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    try {
+      const { rack } = await api(`/api/customers/${customerId}/racks`, {
+        method: "POST",
+        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u"), location_id: fd.get("location_id") }),
+      });
+      closeDialog();
+      // Fresh rack has nothing in it yet — go straight to adding the first device instead of
+      // making the user find the button on an empty page.
+      autoOpenAddDeviceForRack = rack.id;
+      window.location.hash = `#/schrank/${rack.id}`;
+    } catch (err) {
+      document.getElementById("r-error").textContent = err.message;
+    }
+  });
+}
+
 // Der Deep-Link `?tab=<key>&open=<id>` gilt genau einmal — die nächste Neuzeichnung derselben
 // Liste (nach dem Speichern, nach einem Filterklick) soll den Dialog nicht erneut aufreißen.
 function takeItDokuOpenId() {
@@ -4008,10 +4095,12 @@ function takeItDokuOpenId() {
 
 // Kurzliste der VLANs im Netzwerk-Reiter: welche es gibt, mehr nicht — gepflegt werden sie auf
 // ihrer eigenen Seite, die von hier verlinkt ist (Spec §4.1).
-async function renderVlanSummarySection(container, customerId) {
+// `opts.fold`: der Abschnitt steht in einem aufklappbaren Kasten (netzFoldHtml), dessen Titel schon
+// „VLANs" sagt — dann keine zweite Überschrift, dafür die Anzahl in den Titel.
+async function renderVlanSummarySection(container, customerId, opts = {}) {
   if (!container) return;
   container.innerHTML = `
-    <h2 class="doku-subsection-title">VLANs</h2>
+    ${opts.fold ? "" : `<h2 class="doku-subsection-title">VLANs</h2>`}
     <div id="vlan-summary-body">${loadingTextHtml("Lädt VLANs...")}</div>`;
   const body = document.getElementById("vlan-summary-body");
   let items = [];
@@ -4021,6 +4110,7 @@ async function renderVlanSummarySection(container, customerId) {
     body.innerHTML = `<p class="muted">VLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
     return;
   }
+  if (opts.fold) setNetzFoldCount(opts.fold, items.length);
   const link = `<a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/vlans">VLANs bearbeiten</a>`;
   if (items.length === 0) {
     body.innerHTML = `<p class="muted">Noch keine VLANs hinterlegt. ${link}</p>`;
@@ -4044,6 +4134,8 @@ async function renderVlanSummarySection(container, customerId) {
 
 async function renderWlanSection(container, locationId) {
   const { items } = await api(`/api/locations/${locationId}/wlans`);
+  // Anzahl in den Titel des aufklappbaren WLAN-Abschnitts (drawItDoku); ohne Kasten folgenlos.
+  setNetzFoldCount("wlan", items.length);
   container.innerHTML = `
     <div class="field-group-header" style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:0.5rem;">
       <span></span>
@@ -4209,13 +4301,10 @@ async function renderNetworkOverviewSection(container, locationId) {
           : ""
       }
     </form>
-    <fieldset class="field-group">
-      <legend>WLAN</legend>
-      <div id="wlan-section"></div>
-    </fieldset>
   `;
+  // WLAN steht seit der Übersicht-Runde als eigener aufklappbarer Abschnitt unter den Stammdaten
+  // (drawItDoku), nicht mehr als vierte Feldgruppe in diesem Formular.
   wirePasswordInputs(container);
-  renderWlanSection(document.getElementById("wlan-section"), locationId);
   document.getElementById("network-overview-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
@@ -4237,11 +4326,12 @@ async function renderNetworkOverviewSection(container, locationId) {
 async function renderVlansPage(customerId) {
   view.innerHTML = loadingHtml("Lädt VLANs...");
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "VLANs");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "VLANs");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
         <h1>VLANs</h1>
       </div>
     </div>
@@ -4817,8 +4907,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     return `<td>${escapeHtml(item[f.name] || "")}</td>`;
   }
 
+  // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern „Anlegen" und die Werkzeuge dieses
+  // Datensatztyps in den Kopf der Seite: die Hauptaktion als Knopf, die Werkzeuge als eigene Gruppe
+  // im Mehr-Menü. Dieselben ids wie vorher — die Verdrahtung weiter unten findet sie dort per
+  // getElementById, ohne zu wissen, wo sie stehen. Auf der VLAN-Seite bleibt alles, wie es war.
+  const itDokuHost = !!container.closest("#itdoku-content") && !!document.getElementById("itdoku-tab-menu");
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="view-header rt-section-head" style="margin-top:0;">
       <div></div>
       <div class="cluster">
         ${
@@ -4827,8 +4922,12 @@ async function renderRecordListSection(container, customerId, rt, openId) {
             : `${rt.key === "general-devices" ? `<button class="btn btn-ghost" id="rt-bulk-location-btn" style="display:none;">Standort zuweisen</button>` : ""}
         ${rt.taggable ? `<button class="btn btn-ghost" id="rt-bulk-tag-btn" style="display:none;">Tags vergeben</button>` : ""}
         <button class="btn btn-ghost" id="rt-bulk-delete-btn" style="color:var(--danger); display:none;">Ausgewählte löschen</button>
-        ${rtToolsItems.length > 1 ? toolsMenuHtml(rtToolsItems) : `<button class="btn btn-ghost" id="${rtToolsItems[0].id}">${escapeHtml(rtToolsItems[0].label)}</button>`}
+        ${
+          itDokuHost
+            ? ""
+            : `${rtToolsItems.length > 1 ? toolsMenuHtml(rtToolsItems) : `<button class="btn btn-ghost" id="${rtToolsItems[0].id}">${escapeHtml(rtToolsItems[0].label)}</button>`}
         <button class="btn btn-primary" id="rt-add-btn">+ Neuer Eintrag</button>`
+        }`
         }
       </div>
     </div>
@@ -4887,6 +4986,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     </table></div>`
     }
   `;
+  if (itDokuHost && meState.canWrite) {
+    setItDokuTabActions({
+      primary: { id: "rt-add-btn", label: ITDOKU_ADD_LABELS[rt.key] || "Eintrag anlegen" },
+      groupLabel: rt.navLabel || rt.tabLabel,
+      items: rtToolsItems,
+    });
+  }
 
   const table = document.getElementById("rt-table");
   const tbody = table ? table.querySelector("tbody") : null;
@@ -6696,7 +6802,8 @@ async function renderDevicesView(customerId, deviceId) {
   deviceViewState = { customerId, items, total, filter: deviceViewState.filter || "" };
 
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Geräte");
+  setShellCustomer(customer);
 
   view.innerHTML = `
     <div class="view-header">
@@ -7463,7 +7570,8 @@ async function renderAgentsView(customerId) {
     api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })),
     api("/api/rmm/flags").catch(() => null),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Agenten");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Agenten");
+  setShellCustomer(customer);
 
   const agents = agentsRes.items;
   const uploads = uploadsRes.items;
@@ -7751,13 +7859,10 @@ async function renderRmmOverview() {
   const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
-      <div class="cluster">
-        ${can("rmm.checks.edit") ? `<a class="btn btn-ghost" href="#/rmm/checks">Checks</a><a class="btn btn-ghost" href="#/rmm/gruppen">Gruppen</a>` : ""}
-        ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
-        ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
-      </div>
+      <h1>RMM</h1>
+      <div class="cluster">${dokuStartMoreMenuHtml()}</div>
     </div>
+    ${dokuStartTabsHtml("rmm")}
     ${notausBannerHtml(flagState)}
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
@@ -7985,10 +8090,11 @@ async function renderCustomerAlerts(customerId) {
   const [{ customer }, live, done] = await Promise.all([
     api(`/api/customers/${customerId}`), api(`/api/customers/${customerId}/alerts`), api(`/api/customers/${customerId}/alerts?status=resolved&limit=20`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Alerts");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Alerts");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
+      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
       <div class="cluster"><a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a><a class="btn btn-ghost" href="#/rmm">RMM</a></div>
     </div>
     <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>

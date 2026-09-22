@@ -9,7 +9,9 @@
 // app.js. Aufgerufen wird hier nichts beim Laden, sondern erst aus renderItDoku().
 "use strict";
 
-const FRISTEN_DAYS = 90;
+// 30 statt 90 Tage (Übersicht-Runde 2026-09-22): die Leiste erscheint nur noch, wenn etwas
+// überfällig oder in höchstens 30 Tagen fällig ist. Alles Weitere steht unter „Mehr → Fristen".
+const FRISTEN_DAYS = 30;
 
 // Uhr-Symbol im Stil der übrigen Icons dieser App (Inline-SVG, keine Emojis — Hausregel 21).
 const FRISTEN_ICON =

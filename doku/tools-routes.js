@@ -768,6 +768,13 @@ table.liste thead th { background: var(--head); }
 
     res.status(201).json({ document_id: created.id, document: created });
   });
+
+  // Für die interne Kunden-Summary (central-customers.js, Kachel „Doku-Reifegrad" im Cockpit des
+  // Kundenstamms): derselbe Wert wie GET /api/customers/:id/completeness, ohne zweite
+  // Faktensammlung daneben.
+  return {
+    completenessScore: async (customerId) => completeness.assess(await collectFacts(customerId)).score,
+  };
 }
 
 module.exports = { register, escapeHtml, checklistMarkdown, CHECKLIST_KINDS, CHECKLIST_FOLDER };

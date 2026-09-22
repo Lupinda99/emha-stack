@@ -51,26 +51,31 @@ function ipPlanDeviceLinkHtml(customerId, device) {
 // el: Zielelement (wird komplett ersetzt). locationId: Standort, dessen Plan gezeigt wird.
 // Scheitert die Abfrage, bleibt ein Satz stehen — der Reiter darüber und die VLANs darunter
 // sollen davon nichts merken.
-async function mountIpPlan(el, locationId) {
+// opts.fold (Übersicht-Runde 2026-09-22): der Plan steht in einem aufklappbaren Abschnitt des
+// Netzwerk-Reiters, dessen Titel schon „IP-Plan" sagt — dann keine eigene Überschrift, dafür die
+// Belegung als Kurzform im Titel (setNetzFoldCount aus app.js).
+async function mountIpPlan(el, locationId, opts = {}) {
   if (!el) return;
-  el.classList.add("doku-subsection");
-  el.innerHTML = `<h2 class="doku-subsection-title">IP-Plan</h2>${loadingTextHtml("Lädt IP-Plan...")}`;
+  const head = opts.fold ? "" : `<h2 class="doku-subsection-title">IP-Plan</h2>`;
+  const count = (text) => { if (opts.fold && typeof setNetzFoldCount === "function") setNetzFoldCount(opts.fold, text); };
+  if (!opts.fold) el.classList.add("doku-subsection");
+  el.innerHTML = `${head}${loadingTextHtml("Lädt IP-Plan...")}`;
 
   let data;
   try {
     data = await api(`/api/locations/${locationId}/ip-plan`);
   } catch (err) {
-    el.innerHTML = `<h2 class="doku-subsection-title">IP-Plan</h2>
+    el.innerHTML = `${head}
       <p class="muted">IP-Plan konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
     return;
   }
 
   const plan = data.plan || {};
-  const head = `<h2 class="doku-subsection-title">IP-Plan</h2>`;
 
   // „Nicht berechenbar" ist ein eigener, benannter Zustand — kein leerer Abschnitt und keine
   // erfundene Null. Der Grund kommt vom Server (fehlender/ungültiger CIDR).
   if (!plan.ok) {
+    count("nicht berechenbar");
     el.innerHTML = `${head}
       <p class="ip-plan-unavailable"><span class="status-warn"><span aria-hidden="true">!</span> nicht berechenbar</span>
         — ${escapeHtml(plan.reason || "Kein gültiges Netz hinterlegt.")}</p>
@@ -83,6 +88,7 @@ async function mountIpPlan(el, locationId) {
   const entries = plan.entries || [];
   const invalid = plan.invalid || [];
   const customerId = data.location && data.location.customer_id;
+  count(`${Number(plan.used) || 0} belegt, ${Number(plan.free) || 0} frei`);
 
   el.innerHTML = `
     ${head}
