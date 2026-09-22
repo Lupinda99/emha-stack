@@ -113,7 +113,7 @@ function assess(facts) {
       ok: providers >= 1,
       weight: WEIGHTS.providers,
       hint: "Mindestens einen Zugang mit Kategorie Provider anlegen",
-      tab: "providers",
+      tab: "access-credentials",
     },
     {
       key: "devices",

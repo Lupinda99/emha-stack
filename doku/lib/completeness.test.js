@@ -153,6 +153,17 @@ test("jede Prüfung hat key, label, ok, weight, hint, tab", () => {
   }
 });
 
+// Die sechs it-doku-Reiter, auf die eine Prüfung verlinken darf (Fix round 1, Review-Vorgabe) —
+// jeder abweichende Wert wäre ein toter Link auf dem Kunden-Dashboard.
+const VALID_TABS = ["network-overview", "general-devices", "users", "access-credentials", "licenses", "documents"];
+
+test("jede Prüfung verlinkt auf einen der sechs bekannten it-doku-Reiter", () => {
+  const result = assess(completeFacts());
+  for (const check of result.checks) {
+    assert.ok(VALID_TABS.includes(check.tab), `Prüfung "${check.key}" hat unbekanntes tab "${check.tab}"`);
+  }
+});
+
 test("Score ist immer eine ganze Zahl zwischen 0 und 100", () => {
   const facts = completeFacts({ devices: 7, devices_with_location: 5, devices_with_ip: 3 });
   const result = assess(facts);
