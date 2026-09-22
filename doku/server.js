@@ -4549,12 +4549,21 @@ setInterval(async () => {
   }
 }, CHECK_INTERVAL_MS).unref();
 setInterval(async () => {
+  // Der Papierkorb-Lauf bekommt ein EIGENES try/catch (Review Runde 1, Befund wichtig 2): scheitert
+  // er (z. B. ein einzelner kaputter Dateiname beim Unlink), dürfen rmmMonitor.runRetention() und
+  // purgeDeletedCustomers() trotzdem laufen — sonst risse ein Papierkorb-Fehler das ganze restliche
+  // stündliche Aufräumen mit. Die Meldung bleibt kurz und ohne Daten (kein Dateiname, kein Payload).
+  let trashPurged = 0;
   try {
-    // Zuerst der dateibewusste Papierkorb-Lauf (räumt seine record_trash-Zeilen samt Anhang-Dateien
-    // selbst weg) — retention.js führt für record_trash zusätzlich eine reine SQL-Absicherung mit
-    // (siehe dort), die danach nichts mehr vorfindet und nur als Netz dient, falls dieser Aufruf
-    // einmal fehlschlägt.
-    const trashPurged = await trash.purgeTrash(pool, 30, UPLOAD_DIR);
+    // Zuerst (innerhalb des eigenen try/catch), weil er der dateibewusste Lauf ist (räumt seine
+    // record_trash-Zeilen samt Anhang-Dateien selbst weg) — retention.js führt für record_trash
+    // zusätzlich eine reine SQL-Absicherung mit (siehe dort), die danach nichts mehr vorfindet und
+    // nur als Netz dient, falls dieser Aufruf einmal fehlschlägt.
+    trashPurged = await trash.purgeTrash(pool, 30, UPLOAD_DIR);
+  } catch (err) {
+    console.error("Papierkorb aufräumen fehlgeschlagen:", err.message);
+  }
+  try {
     const out = await rmmMonitor.runRetention(pool);
     const purged = await purgeDeletedCustomers();
     if (out) console.log(`Aufräumen: ${out.join(", ")}${purged ? `, Kunden endgültig ${purged}` : ""}${trashPurged ? `, Papierkorb ${trashPurged}` : ""}`);
