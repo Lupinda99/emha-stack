@@ -467,6 +467,26 @@ if (!enabled) {
     assert.equal((await json("POST", "/api/documents/999999/task", { index: 0, checked: true })).status, 404);
   });
 
+  // Fix Runde 1: ein Codezaun darf keine "Aufgabe" beisteuern (der Renderer zeigt diese Zeile nie
+  // als Checkbox an, /task darf sie also auch nie treffen), und ein nummerierter Marker zählt
+  // genauso wie "-"/"*"/"+".
+  test("/task trifft trotz Codezaun und nummerierter Liste dieselbe Zeile wie der Renderer", async () => {
+    const cid = await customer("Doku-Test Aufgaben Codezaun");
+    const doc = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Mit Codezaun",
+      body_md: "- [ ] a\n\n```\n- [ ] fake\n```\n\n1. [ ] b\n2. [x] c",
+    })).body.document;
+
+    const b = await json("POST", `/api/documents/${doc.id}/task`, { index: 1, checked: true });
+    assert.equal(b.status, 200);
+    assert.ok(b.body.document.body_md.includes("1. [x] b"), "Index 1 muss 'b' treffen, nicht die Codezaun-Zeile");
+    assert.ok(b.body.document.body_md.includes("- [ ] fake"), "der Codezaun-Inhalt bleibt unverändert");
+
+    const a = await json("POST", `/api/documents/${doc.id}/task`, { index: 0, checked: true });
+    assert.ok(a.body.document.body_md.includes("- [x] a"));
+    assert.ok(a.body.document.body_md.includes("- [ ] fake"));
+  });
+
   // --- Verlauf -------------------------------------------------------------------------------------
 
   test("jede Änderung steht im Verlauf — angelegt, geändert, gelöscht, exportiert", async () => {

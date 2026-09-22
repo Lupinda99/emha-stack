@@ -68,30 +68,60 @@ function normalizeBody(value) {
   return str(value, MAX_BODY).replace(/\r\n?/g, "\n");
 }
 
-// Muss dieselbe Zählweise treffen wie der Renderer (public/markdown.js, data-task-index): beide
-// zählen Aufgabenzeilen ("- [ ] "/"- [x] ", auch "*"/"+" als Marker, auch eingerückt) in
-// Dokumentreihenfolge von 0. Anders als der Renderer arbeitet toggleTask direkt auf dem Rohtext
-// und ersetzt NUR das Kästchen-Zeichen der getroffenen Zeile — Einrückung, Markerzeichen und der
-// übrige Zeilentext bleiben byteidentisch erhalten. Ergebnis null heißt: dieser Index existiert
-// nicht (mehr) in diesem Dokument, z. B. weil zwischenzeitlich jemand die Aufgabe entfernt hat.
-const RE_TASK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\]\s/;
+// MUSS mit der Aufgaben-Zählung des Renderers übereinstimmen (public/markdown.js: RE_TASK,
+// RE_ITEM, RE_FENCE in blocks()/collectList()) — sonst trifft ein Klick auf Checkbox n im Browser
+// eine andere Zeile als die, die dort mit data-task-index="n" angezeigt wurde. Bei einer Änderung
+// der Zählregel dort MUSS taskLineIndices() hier mitgezogen werden (und umgekehrt).
+//
+// Zwei Regeln, in genau dieser Reihenfolge, wie beim Renderer:
+//   1. Codezäune (``` oder ~~~) schlucken ihren gesamten Inhalt ungeprüft — eine "- [ ] "-Zeile
+//      DARIN ist Beispieltext, keine Aufgabe (der Renderer sieht sie nie, weil er Codeblöcke
+//      vollständig konsumiert, bevor er auf Listenpunkte prüft).
+//   2. Ein Listenpunkt beginnt mit "-"/"*"/"+" ODER einem nummerierten Marker ("1." / "1)") —
+//      RE_ITEM im Renderer unterscheidet hier nicht, RE_TASK_LINE also auch nicht.
+const RE_TASK_LINE = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)\[( |x|X)\]\s/;
+const RE_FENCE_LINE = /^ {0,3}(```|~~~)/;
 
+// Liefert die Zeilenindizes (0-basiert, im per "\n" gesplitteten Rohtext) aller Aufgabenzeilen in
+// Dokumentreihenfolge — Index n hier ist derselbe Index, den der Renderer als data-task-index="n"
+// ausgibt. Anders als der volle Markdown-Parser in public/markdown.js reicht hier ein einfacher
+// Zeilenscan, weil toggleTask nur die REIHENFOLGE und die tatsächliche Zeilennummer im Rohtext
+// braucht, keinen Baum — solange er dieselben zwei Regeln beachtet wie der Renderer (s. o.).
+function taskLineIndices(bodyMd) {
+  const lines = normalizeBody(bodyMd).split("\n");
+  const out = [];
+  let fenceMarker = null; // aktiver Zaun ("```"/"~~~"), null = außerhalb eines Codeblocks
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fenceMarker) {
+      if (new RegExp("^ {0,3}" + fenceMarker).test(line)) fenceMarker = null; // schließende Zeile
+      continue; // Inhalt eines Codeblocks zählt nie als Aufgabe, egal wie er aussieht
+    }
+    const fence = line.match(RE_FENCE_LINE);
+    if (fence) {
+      fenceMarker = fence[1];
+      continue;
+    }
+    if (RE_TASK_LINE.test(line)) out.push(i);
+  }
+  return out;
+}
+
+// Ergebnis null heißt: dieser Index existiert nicht (mehr) in diesem Dokument — z. B. weil
+// zwischenzeitlich jemand die Aufgabe entfernt hat, oder weil der Index über die Anzahl der
+// Aufgabenzeilen hinausgeht.
 function toggleTask(bodyMd, index, checked) {
   if (!Number.isInteger(index) || index < 0) return null;
+  const indices = taskLineIndices(bodyMd);
+  if (index >= indices.length) return null;
   const lines = normalizeBody(bodyMd).split("\n");
-  let n = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(RE_TASK_LINE);
-    if (!m) continue;
-    n++;
-    if (n !== index) continue;
-    const mark = checked ? "x" : " ";
-    // m[0] endet auf genau das eine Leerzeichen nach der schließenden Klammer — alles davor
-    // (Einrückung + Marker + "[x]") wird ersetzt, alles ab diesem Leerzeichen bleibt stehen.
-    lines[i] = `${m[1]}[${mark}]${lines[i].slice(m[0].length - 1)}`;
-    return lines.join("\n");
-  }
-  return null;
+  const i = indices[index];
+  const m = lines[i].match(RE_TASK_LINE);
+  const mark = checked ? "x" : " ";
+  // m[0] endet auf genau das eine Leerzeichen nach der schließenden Klammer — alles davor
+  // (Einrückung + Marker + "[x]") wird ersetzt, alles ab diesem Leerzeichen bleibt stehen.
+  lines[i] = `${m[1]}[${mark}]${lines[i].slice(m[0].length - 1)}`;
+  return lines.join("\n");
 }
 
 function normalizeSummary(value) {
@@ -195,6 +225,7 @@ module.exports = {
   normalizeTags,
   normalizeBody,
   normalizeSummary,
+  taskLineIndices,
   toggleTask,
   slugify,
   excerpt,

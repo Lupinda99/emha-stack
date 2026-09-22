@@ -200,6 +200,23 @@ test("eine eckige Klammer in einem normalen Absatz wird nicht zur Aufgabe", () =
   assert.ok(!html.includes("data-task-index"));
 });
 
+test("eine Aufgabenzeile innerhalb eines Codeblocks wird nicht zur Checkbox (fix round 1)", () => {
+  const html = md.render("- [ ] a\n\n```\n- [ ] fake\n```\n\n- [ ] b");
+  const idx = [...html.matchAll(/data-task-index="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(idx, [0, 1], "die Zeile im Codeblock darf nicht mitgezählt werden");
+  assert.ok(html.includes("<span>a</span>"));
+  assert.ok(html.includes("<span>b</span>"));
+  assert.ok(html.includes("- [ ] fake"), "der Codeblock-Inhalt bleibt unangetastet als Text stehen");
+});
+
+test("eine nummerierte Aufgabenzeile (1. [ ] …) wird ebenfalls zur Checkbox (fix round 1)", () => {
+  const html = md.render("1. [ ] Erstens\n2. [x] Zweitens");
+  assert.ok(html.startsWith('<ol class="md-list">'));
+  const idx = [...html.matchAll(/data-task-index="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(idx, [0, 1]);
+  assert.equal((html.match(/class="task"/g) || []).length, 2);
+});
+
 test("fett, kursiv, durchgestrichen — und snake_case bleibt heil", () => {
   assert.ok(md.render("**fett**").includes("<strong>fett</strong>"));
   assert.ok(md.render("__auch fett__").includes("<strong>auch fett</strong>"));
@@ -352,4 +369,52 @@ test("toggleTask liefert null, wenn der Index nicht existiert", () => {
 test("toggleTask zählt nur echte Aufgabenzeilen, keine normalen Listenpunkte oder Absätze", () => {
   const out = docs.toggleTask("- normaler Punkt\n- [ ] echte Aufgabe", 0, true);
   assert.equal(out, "- normaler Punkt\n- [x] echte Aufgabe");
+});
+
+// --- Fix Runde 1: Codezäune und nummerierte Listen -----------------------------------------
+//
+// Fund aus dem Review: toggleTask zählte vorher eine "- [ ] "-Zeile INNERHALB eines Codezauns
+// mit (der Renderer tut das nie, weil er Codeblöcke vollständig konsumiert, bevor er Listen
+// prüft) und akzeptierte nur "-"/"*"/"+" als Marker, nie einen nummerierten ("1. [ ] "). Beide
+// Lücken hätten dazu geführt, dass ein Klick auf Checkbox n im Browser eine andere Zeile trifft
+// als die, die dort mit data-task-index="n" gezeigt wurde.
+
+test("toggleTask lässt eine gleich aussehende Zeile innerhalb eines Codezauns unangetastet", () => {
+  const src = "- [ ] a\n\n```\n- [ ] fake\n```\n\n- [ ] b";
+  // Zeile 3 ("- [ ] fake") steckt im Codezaun (Zeilen 2–4) und darf nicht mitgezählt werden —
+  // Aufgabe 0 ist "a" (Zeile 0), Aufgabe 1 ist "b" (Zeile 6, nicht 5: dazwischen liegt eine
+  // Leerzeile).
+  assert.deepEqual(docs.taskLineIndices(src), [0, 6]);
+  assert.equal(docs.toggleTask(src, 1, true), "- [ ] a\n\n```\n- [ ] fake\n```\n\n- [x] b");
+  assert.equal(docs.toggleTask(src, 0, true), "- [x] a\n\n```\n- [ ] fake\n```\n\n- [ ] b");
+});
+
+test("toggleTask akzeptiert nummerierte Listenmarker, genau wie der Renderer", () => {
+  const out = docs.toggleTask("1. [ ] Erstens\n2. [x] Zweitens", 0, true);
+  assert.equal(out, "1. [x] Erstens\n2. [x] Zweitens");
+  assert.equal(docs.toggleTask("1) [ ] Klammer-Variante", 0, true), "1) [x] Klammer-Variante");
+});
+
+test("Renderer-Index und toggleTask-Index treffen dieselbe Zeile — auch mit Codezaun und nummerierter Liste", () => {
+  const src = "- [ ] a\n\n```\n- [ ] fake\n```\n\n1. [ ] b\n2. [x] c";
+  const html = md.render(src);
+  // Je Index: sichtbarer Text UND ob die Checkbox im Renderer schon angehakt ist — damit wir
+  // toggleTask gezielt in den JEWEILS ANDEREN Zustand schicken und garantiert eine echte
+  // Textänderung bekommen (ein "c" ist im Beispiel bereits [x]; ein erneutes checked:true wäre
+  // ein No-op und würde die Prüfung selbst verfälschen).
+  const byIndex = new Map();
+  const re = /<input type="checkbox" data-task-index="(\d+)"( checked)? disabled>\s*<span>([^<]*)<\/span>/g;
+  let m;
+  while ((m = re.exec(html))) byIndex.set(Number(m[1]), { text: m[3], checked: !!m[2] });
+  assert.deepEqual([...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v.text), ["a", "b", "c"]);
+
+  for (const [index, { text, checked }] of byIndex) {
+    const out = docs.toggleTask(src, index, !checked);
+    const before = src.split("\n");
+    const after = out.split("\n");
+    const changed = after.map((l, i) => (l !== before[i] ? i : -1)).filter((i) => i !== -1);
+    assert.equal(changed.length, 1, `toggleTask(${index}) hätte genau eine Zeile ändern müssen`);
+    assert.ok(after[changed[0]].includes(text), `die geänderte Zeile passt nicht zu "${text}" (Index ${index})`);
+    assert.ok(after[changed[0]].includes(checked ? "[ ]" : "[x]"));
+  }
 });
