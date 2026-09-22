@@ -568,6 +568,8 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 }
 
 .act-table td.num strong { font-variant-numeric: tabular-nums; }
+/* Lange Gerätenamen (PC-BEHANDLUNG-2) und Beschreibungen umbrechen statt die Tabelle seitlich scrollen zu lassen. */
+.act-table td { overflow-wrap: anywhere; }
 .act-billed { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-normal); }
 .act-desc-cell { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 12rem; }
 .act-meta { display: block; font-size: var(--fs-xs); color: var(--muted); white-space: normal; }
