@@ -28,7 +28,11 @@
 "use strict";
 
 const crypto = require("crypto");
-const { slugify, normalizeTitle, normalizeBody } = require("./documents");
+// freeSlug kommt aus documents.js (in Aufgabe 9 genau dafür dorthin gezogen): dieselbe
+// Kollisionsregel wie beim Anlegen über die Oberfläche, eine Quelle statt zweier. Die Signatur
+// passt unverändert — `db` ist alles mit query(), also auch der Transaktions-Client hier, und
+// slugify() macht die Funktion selbst.
+const { normalizeTitle, normalizeBody, freeSlug } = require("./documents");
 // Nicht über deps: das ist ein reines Prädikat auf dem Sentinel, kein Krypto-Vorgang — und der
 // Aufrufer soll es nicht austauschen können, sonst liefe ein fehlgeschlagener Entschlüsselungs-
 // versuch unbemerkt als „Passwort" weiter.
@@ -118,6 +122,11 @@ async function migrateNotesToDocuments(client, deps) {
   // Deutschland bestimmt. Ohne das entschiede die Zeitzone des Containers (UTC), und eine Notiz
   // von 23:30 Uhr trüge den Vortag im Titel — beim nächsten Start auf einer anders gestellten
   // Maschine ein anderes Datum als beim letzten.
+  // Idempotent über documents.note_legacy_id (Migration 021), dasselbe Muster wie
+  // provider_legacy_id beim Schritt davor: eine bereits überführte Notiz wird übersprungen. Ohne
+  // diese Sperre hinge die Einmaligkeit allein am schema_migrations-Eintrag — ein von Hand
+  // entfernter Eintrag legte jede Notiz ein zweites Mal an, und der automatisch durchnummerierte
+  // Slug ließe das nicht einmal auffallen.
   const { rows } = await client.query(
     `SELECT n.id, n.customer_id, n.titel, n.inhalt, n.created_at, n.created_by, n.updated_at,
             to_char(n.created_at AT TIME ZONE 'Europe/Berlin', 'DD.MM.YYYY') AS created_datum,
@@ -138,6 +147,7 @@ async function migrateNotesToDocuments(client, deps) {
            FROM note_steps_legacy st
           WHERE st.note_id = n.id
        ) s ON TRUE
+      WHERE NOT EXISTS (SELECT 1 FROM documents d WHERE d.note_legacy_id = n.id)
       ORDER BY n.customer_id, n.id`
   );
 
@@ -151,13 +161,15 @@ async function migrateNotesToDocuments(client, deps) {
     // trimEnd statt trim: führende Einrückung kann in Markdown bedeutungstragend sein.
     const inhalt = normalizeBody(n.inhalt || "").replace(/\s+$/, "");
     const body = normalizeBody([inhalt, n.steps_md].filter((t) => t && t.trim()).join("\n\n"));
-    const slug = await freierSlug(client, n.customer_id, slugify(title));
+    // Sieht die eigenen Einfügungen desselben Laufs (gleiche Transaktion): zwei gleichnamige
+    // Notizen bekommen -2, -3 …
+    const slug = await freeSlug(client, n.customer_id, title, null);
 
     await client.query(
       `INSERT INTO documents
-         (customer_id, title, slug, body_md, folder, tags_json, version, created_by, updated_by, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, 'Notizen', '["Notiz"]'::jsonb, 1, $5, $5, $6, $7)`,
-      [n.customer_id, title, slug, body, n.created_by || "", n.created_at, n.updated_at]
+         (customer_id, title, slug, body_md, folder, tags_json, version, created_by, updated_by, created_at, updated_at, note_legacy_id)
+       VALUES ($1, $2, $3, $4, 'Notizen', '["Notiz"]'::jsonb, 1, $5, $5, $6, $7, $8)`,
+      [n.customer_id, title, slug, body, n.created_by || "", n.created_at, n.updated_at, n.id]
     );
 
     const eintrag = proKunde.get(n.customer_id) || { name: n.customer_name, n: 0 };
@@ -167,26 +179,6 @@ async function migrateNotesToDocuments(client, deps) {
 
   await auditProKunde(client, deps, proKunde, "021_notes_data",
     (n) => `Notizen in Dokumente überführt (${anzahl(n, "Dokument", "Dokumente")})`);
-}
-
-// Der Unique-Index auf (customer_id, slug) gilt nur für nicht gelöschte Dokumente — die Suche
-// muss genauso filtern, sonst würde ein längst gelöschtes Dokument einen Namen blockieren.
-// Die Schleife sieht die eigenen Einfügungen desselben Laufs (gleiche Transaktion), zwei
-// gleichnamige Notizen bekommen also -2, -3 …
-//
-// Begrenzt wie freeSlug() in documents-routes.js: nach 50 Versuchen entscheidet ein Zeitstempel.
-// Ein Slug ist nur ein sprechender Name, kein Schlüssel — 51 gleichnamige Notizen desselben
-// Kunden sind es nicht wert, dass der Start in einer Endlosschleife hängen bleibt.
-async function freierSlug(client, customerId, basis) {
-  for (let n = 1; n <= 50; n++) {
-    const kandidat = n === 1 ? basis : `${basis}-${n}`;
-    const { rows } = await client.query(
-      `SELECT 1 FROM documents WHERE customer_id = $1 AND slug = $2 AND deleted_at IS NULL LIMIT 1`,
-      [customerId, kandidat]
-    );
-    if (rows.length === 0) return kandidat;
-  }
-  return `${basis}-${Date.now().toString(36)}`;
 }
 
 // Ein Verlaufseintrag je Kunde, nicht je Zeile: 181 Einträge „überführt" wären kein Verlauf mehr,

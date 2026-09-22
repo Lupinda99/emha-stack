@@ -13,6 +13,11 @@
 --     derselben slugify() wie jedes andere Dokument statt mit einer SQL-Nachbildung, die beim
 --     nächsten Umbau auseinanderlaufen würde.
 --
+-- FOLGE FÜR schema_migrations: die Tabelle enthält ab jetzt neben den .sql-Dateinamen auch die
+-- beiden Buchungszeilen der JS-Datenschritte ("021_providers_data.js", "021_notes_data.js"), zu
+-- denen es keine Datei unter doku/migrations/ gibt — die Unveränderlichkeitsprüfung in
+-- scripts/ci.sh überspringt .js-Versionen deshalb ausdrücklich.
+--
 -- providers/notes/note_steps werden NICHT gelöscht, sondern umbenannt. Es liegen echte Kundendaten
 -- darin; die Löschung gehört in eine spätere Migration, frühestens 30 Tage nach dem Rollout.
 
@@ -35,6 +40,14 @@ ALTER TABLE IF EXISTS providers RENAME TO providers_legacy;
 
 -- --- Notizen werden Dokumente ------------------------------------------------------------------
 -- Die Zeilen überführt data-migrations.js (migrateNotesToDocuments), siehe Kopf dieser Datei.
+-- Herkunftsnachweis und Idempotenz-Sperre dieses Schritts, genau wie provider_legacy_id oben: ohne
+-- sie hinge die Einmaligkeit allein am schema_migrations-Eintrag, und ein von Hand entfernter
+-- Eintrag (oder ein zweiter Lauf gegen dieselbe Datenbank) legte jede Notiz ein zweites Mal als
+-- Dokument an — mit durchnummeriertem Slug, also ohne dass irgendetwas auffiele. NULL für jedes
+-- normal angelegte Dokument, deshalb ein partieller Unique-Index.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS note_legacy_id INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_note_legacy
+  ON documents (note_legacy_id) WHERE note_legacy_id IS NOT NULL;
 ALTER TABLE IF EXISTS notes RENAME TO notes_legacy;
 ALTER TABLE IF EXISTS note_steps RENAME TO note_steps_legacy;
 

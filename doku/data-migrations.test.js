@@ -273,11 +273,73 @@ if (!enabled) {
     assert.equal(halb.rows.length, 0);
   });
 
+  // --- (f) Idempotenz auf Datenebene (Review Runde 3, Befund M1) ----------------------------------
+
+  // Bis Runde 3 hing die Einmaligkeit der Notizen-Überführung allein am schema_migrations-Eintrag.
+  // Fehlt der (von Hand entfernt, aus einer älteren Sicherung eingespielt, zweiter Lauf gegen
+  // dieselbe Datenbank), legte der Schritt jede Notiz ein zweites Mal an — und der automatisch
+  // durchnummerierte Slug ließ das nicht einmal auffallen. documents.note_legacy_id ist dagegen
+  // die Sperre in den DATEN selbst.
+  test("Jedes überführte Dokument trägt seine note_legacy_id", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT note_legacy_id FROM documents WHERE folder = 'Notizen' ORDER BY note_legacy_id`
+    );
+    assert.deepEqual(
+      rows.map((r) => r.note_legacy_id).sort((a, b) => a - b),
+      [fixture.n1, fixture.n2, fixture.n3, fixture.n4].sort((a, b) => a - b)
+    );
+  });
+
+  test("Ohne Buchungszeile läuft der Notizen-Schritt erneut — und legt trotzdem nichts doppelt an", async () => {
+    const vorher = await db.pool.query(`SELECT count(*)::int AS n FROM documents`);
+    const auditVorher = audit.length;
+    await db.pool.query(`DELETE FROM schema_migrations WHERE version = '021_notes_data.js'`);
+
+    const result = await runDataMigrations(db.pool, deps());
+    assert.deepEqual(result.applied, ["021_notes_data.js"], "der Schritt lief erneut");
+
+    const nachher = await db.pool.query(`SELECT count(*)::int AS n FROM documents`);
+    assert.equal(nachher.rows[0].n, vorher.rows[0].n, "kein zweites Dokument je Notiz");
+    assert.equal(audit.length, auditVorher, "und kein zweiter Verlaufseintrag");
+    // Die Buchungszeile steht danach wieder da, damit die folgenden Tests unverändert gelten.
+    const buch = await db.pool.query(`SELECT 1 FROM schema_migrations WHERE version = '021_notes_data.js'`);
+    assert.equal(buch.rows.length, 1);
+  });
+
   test("Die Prüfsumme gehört zum Schritt, nicht zur Datei", async () => {
     const { rows } = await db.pool.query(
       `SELECT version, checksum FROM schema_migrations WHERE version LIKE '021%.js' ORDER BY version`
     );
     assert.equal(rows.length, 2);
     assert.notEqual(rows[0].checksum, rows[1].checksum, "zwei Schritte mit derselben Prüfsumme wären die Dateiprüfsumme");
+  });
+
+  // --- (g) Frische Installation (Review Runde 3, Befund M2) ---------------------------------------
+
+  // Der Weg, den jede Neuinstallation nach der späteren Aufräum-Migration geht: beide Legacy-
+  // Tabellen sind weg. Der Datenschritt darf dann nicht werfen (ein Abbruch beim Start machte eine
+  // Datenbank mit echten Kundendaten unerreichbar), sondern muss sich schlicht als erledigt
+  // eintragen. Eigene Wegwerf-Datenbank, weil die oben gerade die Legacy-Tabellen braucht.
+  test("Frische Installation: beide Legacy-Tabellen fehlen — beide Schritte gelten als angewendet, nichts wird geschrieben", async () => {
+    const frisch = await freshDb();
+    try {
+      await frisch.pool.query(`DROP TABLE IF EXISTS note_steps_legacy`);
+      await frisch.pool.query(`DROP TABLE IF EXISTS notes_legacy`);
+      await frisch.pool.query(`DROP TABLE IF EXISTS providers_legacy`);
+
+      const result = await runDataMigrations(frisch.pool, deps());
+      assert.deepEqual(result.applied, ["021_providers_data.js", "021_notes_data.js"]);
+
+      const { rows } = await frisch.pool.query(
+        `SELECT (SELECT count(*)::int FROM access_credentials) AS zugaenge,
+                (SELECT count(*)::int FROM documents) AS dokumente`
+      );
+      assert.deepEqual(rows[0], { zugaenge: 0, dokumente: 0 });
+
+      // Und beim nächsten Start passiert gar nichts mehr.
+      assert.deepEqual((await runDataMigrations(frisch.pool, deps())).applied, []);
+    } finally {
+      await frisch.drop();
+    }
   });
 }
