@@ -1,5 +1,9 @@
-// Reine Hilfsfunktionen für Kundendokumente — ohne Datenbank, ohne Express, damit sie im
-// `node --test`-Lauf ohne node_modules und ohne Postgres prüfbar bleiben (so läuft die CI).
+// Hilfsfunktionen für Kundendokumente — ohne Express und ohne eigene Datenbankverbindung, damit
+// sie im `node --test`-Lauf ohne node_modules und ohne Postgres LADBAR bleiben (so läuft die CI).
+// Einzige Ausnahme von "keine Datenbank" ist createDocument/freeSlug ganz unten: beide bekommen
+// den Abfrage-Kanal (Pool oder Transaktions-Client) als Argument herein, importieren also weiterhin
+// kein `pg` und bauen keine Verbindung auf — sie sind nur die EINE Stelle, an der ein Dokument
+// entsteht (Route "Dokument anlegen" und Off-/Onboarding-Checkliste, Spec §6.4).
 //
 // Die Routen selbst stehen in documents-routes.js, der Markdown-Renderer in public/markdown.js
 // (derselbe Code wie im Browser — der PDF-Export baut sein Layout aus dessen `blocks()`).
@@ -199,6 +203,59 @@ function toMarkdownFile(doc, customerName) {
   return `${head.join("\n")}\n${body.trimStart()}\n`;
 }
 
+// --- Anlegen (die einzige Stelle, an der ein Dokument entsteht) ---------------------------------
+//
+// `db` ist alles mit einer `query(text, params)`-Methode: der Pool oder ein Transaktions-Client.
+// Deshalb steht hier kein `require("pg")` und keine Verbindung — die Funktion bleibt ohne Postgres
+// ladbar, und der Aufrufer entscheidet, ob sie in seiner Transaktion mitläuft.
+
+// Ein Slug ist je Kunde eindeutig (partieller Index in 014). Kollision heißt: hinten eine Zahl
+// anhängen — nicht ablehnen. Zwei Dokumente "Backup-Konzept" bei einem Kunden sind legitim
+// (z. B. je Standort), und der Slug ist ohnehin nur Kosmetik für Links und Dateinamen.
+async function freeSlug(db, customerId, title, excludeId) {
+  const base = slugify(title);
+  for (let n = 1; n <= 50; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    const { rows } = await db.query(
+      `SELECT 1 FROM documents WHERE customer_id = $1 AND slug = $2 AND deleted_at IS NULL AND id <> $3 LIMIT 1`,
+      [customerId, candidate, excludeId || 0]
+    );
+    if (rows.length === 0) return candidate;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+// Legt Dokument UND erste Fassung an. Der Aufrufer muss die Transaktion öffnen/schließen (beide
+// Schreibvorgänge gehören zusammen: ein Dokument ohne seine Fassung 1 hätte eine Lücke in der
+// Historie). Gibt die eingefügte Zeile zurück; der Verlaufseintrag bleibt beim Aufrufer, weil nur
+// der weiß, was in seinem Detail stehen soll ("aus Vorlage …", "Offboarding-Checkliste", …).
+//
+// Der Titel wird hier normalisiert und ein leerer Titel abgelehnt — als eigener, ablehnender
+// Schritt VOR dem Schreiben, nicht als stiller Rückfallwert.
+async function createDocument(db, { customerId, title, folder, tags, bodyMd, actor, pinned, versionSummary }) {
+  const cleanTitle = normalizeTitle(title);
+  if (!cleanTitle) {
+    const err = new Error("Titel fehlt.");
+    err.status = 400;
+    err.expose = true;
+    throw err;
+  }
+  const slug = await freeSlug(db, customerId, cleanTitle, null);
+  const { rows } = await db.query(
+    `INSERT INTO documents (customer_id, title, slug, body_md, folder, tags_json, pinned, version, created_by, updated_by)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 1, $8, $8) RETURNING *`,
+    [customerId, cleanTitle, slug, normalizeBody(bodyMd), normalizeFolder(folder), JSON.stringify(normalizeTags(tags)), !!pinned, actor || ""]
+  );
+  const doc = rows[0];
+  await db.query(
+    `INSERT INTO document_versions (document_id, version, title, body_md, saved_by, summary)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (document_id, version) DO NOTHING`,
+    [doc.id, doc.version, doc.title, doc.body_md, actor || "", versionSummary || "Angelegt"]
+  );
+  return doc;
+}
+
 module.exports = {
   LINK_TYPES,
   LINK_TARGETS,
@@ -218,4 +275,6 @@ module.exports = {
   tagList,
   exportFilename,
   toMarkdownFile,
+  freeSlug,
+  createDocument,
 };

@@ -25,6 +25,7 @@ const documentsRoutes = require("./documents-routes");
 const assetsRoutes = require("./assets-routes");
 const attachmentsRoutes = require("./attachments-routes");
 const registerRackRoutes = require("./rack-routes");
+const toolsRoutes = require("./tools-routes");
 const centralCustomers = require("./central-customers");
 const { runDataMigrations } = require("./data-migrations");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
@@ -6608,6 +6609,23 @@ assetsRoutes.register(app, {
   registerAttachmentRoutes,
   expiringLicenses: expiringLicenseRows,
   expiringCredentials: expiringCredentialRows,
+});
+
+// --- Werkzeuge: IP-Plan, Reifegrad, Notfallblatt, Checklisten (Spec Runde 3 §6) -----------------
+// Wie die beiden Router darüber: Rechte, Verlauf und Entschlüsselung kommen von hier herein, damit
+// es genau eine Rechteprüfung und genau ein Audit gibt. expiringLicenses ist dieselbe Funktion,
+// die assetsRoutes bekommt — die Ablauflogik existiert nur einmal.
+toolsRoutes.register(app, {
+  pool,
+  logAudit,
+  currentUser,
+  getPermissions,
+  decryptIfAllowed,
+  decryptField,
+  fieldAad,
+  customerNameOf,
+  viaAssistant,
+  expiringLicenses: expiringLicenseRows,
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));

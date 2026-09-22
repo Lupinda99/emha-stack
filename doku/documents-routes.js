@@ -90,21 +90,10 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     });
   }
 
-  // Ein Slug ist je Kunde eindeutig (partieller Index in 014). Kollision heißt: hinten eine Zahl
-  // anhängen — nicht ablehnen. Zwei Dokumente "Backup-Konzept" bei einem Kunden sind legitim
-  // (z. B. je Standort), und der Slug ist ohnehin nur Kosmetik für Links und Dateinamen.
-  async function freeSlug(customerId, title, excludeId) {
-    const base = docs.slugify(title);
-    for (let n = 1; n <= 50; n++) {
-      const candidate = n === 1 ? base : `${base}-${n}`;
-      const { rows } = await pool.query(
-        `SELECT 1 FROM documents WHERE customer_id = $1 AND slug = $2 AND deleted_at IS NULL AND id <> $3 LIMIT 1`,
-        [customerId, candidate, excludeId || 0]
-      );
-      if (rows.length === 0) return candidate;
-    }
-    return `${base}-${Date.now().toString(36)}`;
-  }
+  // Die Slug-Vergabe steht seit Runde 3 in documents.js (docs.freeSlug), damit das Anlegen eines
+  // Dokuments genau EINE Implementierung hat — die Off-/Onboarding-Checkliste in tools-routes.js
+  // legt Dokumente über dieselbe Funktion an. Hier bleibt nur die Bindung an den Pool.
+  const freeSlug = (customerId, title, excludeId) => docs.freeSlug(pool, customerId, title, excludeId);
 
   // Jede gespeicherte Fassung landet hier — auch die gerade aktuelle. Absicht: die Historie ist
   // damit für sich allein vollständig, der Vergleich zweier Fassungen braucht keine Sonderbehandlung
@@ -236,19 +225,17 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     const body = docs.normalizeBody(req.body.body_md !== undefined ? req.body.body_md : template ? template.body_md : "");
     const tags = docs.normalizeTags(req.body.tags);
     const actor = currentUser(req);
-    const slug = await freeSlug(customerId, title, null);
 
     const client = await pool.connect();
     let created;
     try {
       await client.query("BEGIN");
-      const ins = await client.query(
-        `INSERT INTO documents (customer_id, title, slug, body_md, folder, tags_json, pinned, version, created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 1, $8, $8) RETURNING *`,
-        [customerId, title, slug, body, folder, JSON.stringify(tags), !!req.body.pinned, actor]
-      );
-      created = ins.rows[0];
-      await saveVersion(client, created, template ? `Angelegt aus Vorlage „${template.name}"` : "Angelegt", actor);
+      // Dokument + Fassung 1 in einer Funktion (documents.js) — dieselbe, die die
+      // Off-/Onboarding-Checkliste benutzt.
+      created = await docs.createDocument(client, {
+        customerId, title, folder, tags, bodyMd: body, actor, pinned: !!req.body.pinned,
+        versionSummary: template ? `Angelegt aus Vorlage „${template.name}"` : "Angelegt",
+      });
       await client.query("COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
