@@ -150,7 +150,11 @@ async function renderAssetsSection(container, customerId) {
   // Mehr-Menü des Seitenkopfs (Gruppe „Verträge & Dienste") — ein Menümuster für ganz doku.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
   container.innerHTML = loadingTextHtml("Lädt Assets...");
+  const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/assets${assetQuery(state)}`);
+  // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
+  // hierher — weder ihr Inhalt noch ihre Menüeinträge (Review P3, siehe setItDokuTabActions).
+  if (tabToken !== null && tabToken !== itDokuTabToken()) return;
 
   // Ein Typ ist gewählt, wenn genau einer gefiltert ist — nur dann kann die Tabelle seine Spalten
   // zeigen und nur dann ergibt "neues Asset" ohne Rückfrage Sinn.
@@ -228,6 +232,7 @@ async function renderAssetsSection(container, customerId) {
   if (itDokuHost) {
     const writable = meState.canWrite && !state.showDeleted;
     setItDokuTabActions({
+      token: tabToken ?? undefined,
       key: "assets",
       groupLabel: "Verträge & Dienste",
       items: [
