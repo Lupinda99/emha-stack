@@ -225,6 +225,49 @@
   --texture-dot: rgba(255, 255, 255, 0.055);
 }
 
+/* --- Semantische Alias-Schicht (Ops-Console, 2026-09-22) ---------------------
+   Zeigt nur auf bestehende Werte, ersetzt nichts. Neue Bausteine (Shell,
+   Sidepanel, Toast, Filterleiste) benutzen diese Namen; der Bestand bleibt
+   unverändert auf --bg/--card/--text/--muted/--border/--accent-solid/--ok/
+   --warn/--danger.
+
+   Warum überhaupt zwei Namen für dieselbe Farbe: die älteren Namen sagen, was
+   etwas IST (--card, --muted), die neuen sagen, wofür es DA ist
+   (--surface-raised, --text-secondary). Umbenennen hätte jede App angefasst;
+   die Alias-Schicht kostet nichts und macht neuen Code lesbar.
+
+   Vier Einträge sind KEIN Alias, sondern echte neue Werte — sie schließen
+   Lücken, gegen die drei Apps heute mit hartem Hex-Fallback anschreiben
+   (doku/public/styles.css:1188,1199,1200,1202,1207; tickets/public/styles.css:199,303).
+   Sobald sie hier existieren, greifen die Fallbacks dort nie mehr und die Farben
+   sind wieder die der Marke — ohne einen einzigen Diff in jenen Apps. */
+:root {
+  --surface: var(--bg);
+  --surface-raised: var(--card);
+  --surface-subtle: color-mix(in srgb, var(--card) 55%, var(--bg));
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-muted: var(--muted);
+  --border-default: var(--border);
+  --action-primary: var(--accent-solid);
+  --action-primary-hover: var(--accent-solid-hover);
+  --status-ok: var(--ok);
+  --status-warn: var(--warn);
+  --status-danger: var(--danger);
+  --status-info: var(--info);
+  --focus-ring: var(--accent);
+
+  /* Echte neue Werte (kein Alias, weil es im Bestand keinen zweiten Rahmen-/
+     Grauton gibt). Alle über color-mix aus vorhandenen Tokens abgeleitet, also
+     in beiden Themen automatisch richtig — keine Wiederholung im Dark-Block. */
+  --border-strong: color-mix(in srgb, var(--text) 28%, var(--border));
+  --surface-2: color-mix(in srgb, var(--text) 8%, transparent);
+  --success: var(--ok);          /* deckt doku var(--success, #2e9e5b) ab */
+  --warning: var(--warn);        /* deckt doku var(--warning, #c98a00) ab */
+  --accent-contrast: #fff;       /* themenunabhängig, s. Kommentar --accent-solid */
+  --shadow-2: var(--shadow-lg);  /* alter Name aus tickets, zeigt auf die echte Stufe */
+}
+
 
 /* ============================================================================
    2  GRUNDSCHICHT — wie ein rohes Element aussieht, wenn niemand etwas dazu sagt
@@ -389,6 +432,29 @@ a { color: var(--accent-solid); text-underline-offset: 2px; }
   white-space: nowrap;
   border: 0;
 }
+
+/* Der Sprung über die Kopfleiste. Nicht `.sr-only`, sondern wirklich nur aus
+   dem Bild geschoben: ein Element mit `clip: rect(0,0,0,0)` bleibt beim Fokus
+   unsichtbar, und genau dann muss es zu sehen sein. Erstes Element im <body>,
+   vor der Kopfleiste — sonst springt man mit der Tabulatortaste erst durch
+   Navigation, Kundenchip, Suche, Thema und Konto, bevor der Inhalt kommt.
+   Fügt app-shell.js selbst ein, wenn die Seite keinen hat. */
+.skip-link {
+  position: absolute;
+  left: var(--space-3);
+  top: -100%;
+  z-index: 100;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  transition: top var(--dur-1) var(--ease-out);
+}
+.skip-link:focus { top: var(--space-3); }
 
 
 /* ============================================================================
@@ -865,11 +931,16 @@ select {
    dem gehört was folgt. In lookup live gesehen. */
 :is(h1, h2) + .tabs,
 .view-header + .tabs { margin-top: var(--space-5); }
+/* min-height 44 ist keine Optik, sondern die Zielgröße für den Finger
+   (WCAG 2.2, 2.5.8). Der Reiter war mit 8px/12px Innenabstand rund 39px hoch —
+   auf dem Telefon trifft man daneben, und daneben heißt hier: eine andere
+   Ansicht. */
 .tab-btn {
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
+  min-height: 44px;
   padding: var(--space-2) 2px var(--space-3);
   font: inherit;
   font-size: var(--fs-sm);
@@ -894,7 +965,7 @@ select {
   border-radius: var(--radius-pill);
   background: var(--card);
   padding: 0.5rem 0.9rem;
-  min-height: 40px;
+  min-height: 44px;
   margin-bottom: 0;
 }
 .tabs.is-pills .tab-btn:hover { border-color: var(--accent-solid); }
@@ -929,19 +1000,32 @@ select {
    schaltet keine Ansicht um, er engt eine Liste ein, und mehrere davon können
    gleichzeitig an sein. Deshalb aria-pressed und nicht aria-selected. */
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* Zwei Größen in einem Element: die Pille bleibt optisch kompakt (rund 34px, so
+   dicht wie eine Filterreihe sein muss, damit acht davon nebeneinander passen),
+   das anfassbare Ziel ist über ::before trotzdem 44px hoch. Nur senkrecht
+   vergrößert — waagerecht würde die unsichtbare Fläche die Nachbarpille
+   überdecken und der Finger träfe den falschen Filter.
+   ::before ist leer und aria-unsichtbar: es ist ein Ziel, kein Inhalt. */
 .chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  padding: 0.25rem 0.7rem;
+  padding: 0.4rem 0.8rem;
   font: inherit;
   font-size: var(--fs-xs);
   color: var(--text);
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.chip::before {
+  content: "";
+  position: absolute;
+  inset-block: -6px;
+  inset-inline: 0;
 }
 .chip:hover { border-color: var(--accent); }
 .chip[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
@@ -971,6 +1055,26 @@ select {
   line-height: 1.6;
   white-space: nowrap;
 }
+/* Kontrast im hellen Thema (axe, serious — gefunden 2026-09-22 in der neuen
+   status-Übersicht, wo viele Etiketten nebeneinander stehen).
+   Die Zustandsfarben sind gegen --card als VOLLFLÄCHE geprüft (Kommentar bei
+   --ok/--warn/--danger). Im Etikett steht dieselbe Farbe aber als Schrift auf
+   einer nur 10 % getönten Auflage derselben Farbe — und dort reichte sie nicht:
+
+     gemessen auf --card / auf --bg      danger 3,90 / 3,47
+                                         ok     4,11 / 3,66
+                                         warn   4,43 / 3,98
+
+   78 % Zustandsfarbe plus 22 % Textfarbe macht daraus 5,38/4,79 (danger),
+   5,50/4,89 (ok), 5,82/5,22 (warn) — überall über 4,5:1, auch auf dem
+   dunkleren Seitengrund, und die Farbe bleibt als Aussage erkennbar.
+
+   Nur im hellen Thema: dort ist --text fast schwarz und dunkelt ab. Im dunklen
+   Thema sind die Zustandsfarben helle Pastelltöne auf dunklem Grund und liegen
+   bereits bei 4,83–6,79 — eine Beimischung des dort fast weißen --text würde
+   sie aufhellen und den Kontrast wieder senken. */
+.badge { color: color-mix(in srgb, var(--state) 78%, var(--text)); }
+:root[data-theme="dark"] .badge { color: var(--state); }
 .badge-ok { --state: var(--ok); }
 .badge-warn { --state: var(--warn); }
 .badge-danger { --state: var(--danger); }
@@ -1271,7 +1375,15 @@ select {
   text-decoration: none;
 }
 .app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
-.app-header .brand a { color: inherit; text-decoration: none; }
+/* Die Klickfläche war die reine Zeilenhöhe (rund 23px). padding-block vergrößert
+   sie auf 44, das negative margin-block nimmt den Platz wieder zurück — die
+   Leiste bleibt 56px hoch, das Ziel ist trotzdem groß genug. */
+.app-header .brand a {
+  color: inherit;
+  text-decoration: none;
+  padding-block: 0.7rem;
+  margin-block: -0.7rem;
+}
 /* Die Unterstreichung beim Überfahren ist nicht Zierde: im Kopf erben alle
    Segmente dieselbe Farbe, damit die Leiste ruhig bleibt — ohne sie ist einem
    Segment nicht anzusehen, ob es ein Weg zurück oder nur eine Ortsangabe ist. */
@@ -1348,6 +1460,359 @@ select {
 
 
 /* ============================================================================
+   7b  KONSOLE — Bausteine, die erst entstehen, wenn 15 Werkzeuge eine
+       gemeinsame Oberfläche werden (Ops-Console, 2026-09-22)
+   ----------------------------------------------------------------------------
+   Alles hier benutzt die Alias-Namen aus Abschnitt 1 und funktioniert dadurch
+   in beiden Themen ohne eigenen Dark-Block. Die App-Shell selbst (Kopfzeile,
+   Palette, Sheet-Inhalt) steht in shared/app-shell.css — hier steht nur, was
+   auch eine App ohne Shell einzeln benutzen kann.
+   ========================================================================= */
+
+/* --- Toast -----------------------------------------------------------------
+   Rückmeldung zu etwas, das gerade passiert ist, aber nicht an der Stelle
+   steht, an der man hinsieht (Speichern im Hintergrund, Kundenwechsel). Für
+   Rückmeldung AM Auslöser bleibt .flash richtig — ein Toast für etwas, das
+   direkt unter dem Zeiger steht, ist eine Wanderung des Blicks ohne Grund.
+   Die Region ist EINMAL auf der Seite, role="status"/aria-live="polite", und
+   app-shell.js legt sie an, falls sie fehlt. */
+.toast-region {
+  position: fixed;
+  bottom: var(--space-5);
+  right: var(--space-5);
+  z-index: 210;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: min(360px, calc(100vw - 2 * var(--space-5)));
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--status-ok);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+.toast-warn { border-left-color: var(--status-warn); }
+.toast-danger { border-left-color: var(--status-danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: fade-in var(--dur-2) var(--ease-out); }
+}
+/* Der Kundenchip sitzt auf schmalen Schirmen unter der Kopfleiste, die
+   Assistenten-Schaltfläche unten rechts — der Toast weicht ihr aus. */
+@media (max-width: 640px) {
+  .toast-region {
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(1.5rem + 52px + var(--space-3));
+    max-width: none;
+  }
+}
+
+/* --- Teilausfall -----------------------------------------------------------
+   Eine Ansicht, die aus fünf Quellen zusammenläuft, hat einen Zustand, den es
+   vorher nicht gab: sie stimmt, aber nicht vollständig. Das ist weder Fehler
+   noch Erfolg, und darum weder .callout-danger noch stilles Weglassen — sonst
+   hält man eine halbe Liste für die ganze. Immer mit Zahl ("3 von 5") und
+   immer mit einem Weg zurück (erneut versuchen). */
+.degraded-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  background: color-mix(in srgb, var(--status-warn) 12%, var(--surface));
+  border: 1px solid var(--status-warn);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+.degraded-banner-icon { display: inline-flex; color: var(--status-warn); flex-shrink: 0; }
+
+/* --- Filterleiste ----------------------------------------------------------
+   Beschriftung, Pillen, Zurücksetzen — in dieser Reihenfolge. Das Zurücksetzen
+   steht rechts außen und ist immer da, auch wenn nichts gefiltert ist: ein
+   Knopf, der auftaucht, sobald man ihn braucht, wird genau dann gesucht. */
+.filterbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border-default);
+}
+.filterbar-label { font-size: var(--fs-xs); color: var(--text-secondary); }
+.filterbar-reset { margin-left: auto; }
+@media (max-width: 640px) {
+  .filterbar-reset { margin-left: 0; }
+}
+
+/* --- Sidepanel -------------------------------------------------------------
+   Detail neben dem Zusammenhang, statt Detail anstelle des Zusammenhangs. Ein
+   Dialog nimmt die Liste weg, aus der man kommt; das Panel lässt sie stehen.
+   Trotzdem modal (role="dialog" aria-modal="true" + Fokusfalle aus
+   shared/dialog.js), weil dahinter nichts bedient werden soll. */
+.sidepanel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.4);
+}
+.sidepanel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(420px, 100vw);
+  z-index: 201;
+  background: var(--surface-raised);
+  border-left: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+}
+.sidepanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+}
+.sidepanel-head h2 { margin: 0; font-size: var(--fs-md); }
+.sidepanel-body { padding: var(--space-4); overflow-y: auto; }
+.sidepanel-foot {
+  margin-top: auto;
+  padding: var(--space-4);
+  border-top: 1px solid var(--border-default);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) { .sidepanel { width: 100vw; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sidepanel { animation: sidepanel-in var(--dur-2) var(--ease-out); }
+}
+
+/* --- Sheet -----------------------------------------------------------------
+   Das Menü von unten. Auf dem Telefon ist der untere Rand die Stelle, die der
+   Daumen erreicht — ein Aufklappmenü oben rechts ist dort die schlechteste
+   denkbare Position. Gleiche Regeln wie beim Dialog: Fokusfalle, Escape,
+   Scroll-Sperre am <body>. */
+.sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.5);
+}
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 201;
+  max-height: 80vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--border-default);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+}
+.sheet-head h2 { margin: 0; font-size: var(--fs-md); }
+.sheet-section { margin-top: var(--space-3); }
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: var(--fs-base);
+  background: none;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sheet-item:hover { background: var(--accent-wash); color: var(--accent); }
+.sheet-item[aria-current="page"] { background: var(--accent-wash-strong); font-weight: var(--fw-semibold); }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet { animation: sheet-in var(--dur-2) var(--ease-out); }
+}
+
+/* --- Aufmerksamkeitszeile --------------------------------------------------
+   Eine Zeile der Attention Queue: links ein Streifen und ein Wort für die
+   Dringlichkeit, in der Mitte Objekt/Problem/Zusammenhang, rechts der eine
+   Schritt, der etwas daran ändert.
+
+   Der Streifen ist Farbe und trägt deshalb nichts allein. Das Zeichen und das
+   Wort daneben tragen die Aussage: ● kritisch, ! Warnung, i Info. Wer die
+   Farbe nicht sieht, liest dasselbe. */
+.attention-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--text-secondary);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+.attention-row + .attention-row { margin-top: var(--space-2); }
+.attention-row.is-critical { border-left-color: var(--status-danger); }
+.attention-row.is-warning { border-left-color: var(--status-warn); }
+.attention-row.is-info { border-left-color: var(--status-info); }
+.attention-severity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-width: 6.5rem;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-secondary);
+}
+.attention-row.is-critical .attention-severity { color: var(--status-danger); }
+.attention-row.is-warning .attention-severity { color: var(--status-warn); }
+.attention-row.is-info .attention-severity { color: var(--status-info); }
+.attention-sign { font-size: var(--fs-sm); line-height: 1; }
+.attention-main { flex: 1 1 18rem; min-width: 0; }
+.attention-object { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
+.attention-problem { margin: 2px 0 0; font-size: var(--fs-sm); }
+.attention-meta {
+  margin: var(--space-1) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+.attention-action { flex: 0 0 auto; margin-left: auto; }
+@media (max-width: 640px) {
+  .attention-action { margin-left: 0; width: 100%; }
+}
+
+/* --- Speicherstand ---------------------------------------------------------
+   Ein Formular, das von selbst speichert, muss sagen, wo es damit steht. Die
+   drei Zustände heißen im Text "Speichert …", "Gespeichert ✓" und "Speichern
+   fehlgeschlagen ✕" — mit Zeichen, nicht nur in Farbe. Das Element trägt
+   role="status", damit der Wechsel auch angesagt wird. */
+.autosave-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.autosave-status.is-saved { color: var(--status-ok); }
+.autosave-status.is-error { color: var(--status-danger); font-weight: var(--fw-semibold); }
+
+/* --- Dichte Tabelle --------------------------------------------------------
+   Zum Anschalten, nicht als Vorgabe: dichter heißt mehr Zeilen im Blick und
+   weniger Ruhe. Richtig für eine Liste, die man überfliegt; falsch für eine,
+   in der man liest. */
+.data-table.is-compact th,
+.data-table.is-compact td { padding: 0.3rem 0.5rem; }
+.data-table.is-compact { line-height: var(--lh-snug); }
+
+/* --- Zeilen-Link -----------------------------------------------------------
+   Wenn eine Tabellenzeile ein Objekt IST, ist die ganze Zeile der Weg dorthin,
+   nicht nur das eine Wort in der ersten Spalte. Der Link spannt über ::after
+   eine unsichtbare Fläche über die Zeile; Tastaturfokus und Vorlesereihenfolge
+   bleiben am Text, weil der Link dort steht. Andere Bedienelemente derselben
+   Zeile werden angehoben, sonst lägen sie unter der Fläche. */
+.data-table tbody tr:has(> td > .row-link) { position: relative; }
+.row-link { color: var(--text-primary); text-decoration: none; font-weight: var(--fw-semibold); }
+.row-link:hover { color: var(--accent); text-decoration: underline; }
+.row-link::after { content: ""; position: absolute; inset: 0; }
+.data-table tbody tr:has(> td > .row-link) :where(button, input, select, a:not(.row-link)) {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- Kartenliste -----------------------------------------------------------
+   Der Ersatz für eine Tabelle auf einem Schirm, auf dem sie nicht lesbar ist.
+   Zwei Wege, je nachdem, was die App ohnehin hat:
+
+     .card-list                  eigenes Markup, wenn die Ansicht sowieso
+                                 clientseitig gebaut wird
+     .data-table.is-cards        dieselbe Tabelle, unter 640px als Karten —
+                                 jede Zelle braucht data-label="Spaltenname",
+                                 sonst steht der Wert ohne Beschriftung da,
+                                 sobald der Tabellenkopf weg ist. */
+.card-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.card-list-item {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  padding: var(--space-3) var(--space-4);
+}
+.card-list-title { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
+.card-list-field {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 2px 0;
+  font-size: var(--fs-sm);
+}
+.card-list-field > .label { color: var(--text-secondary); font-size: var(--fs-xs); flex: 0 0 auto; }
+
+@media (max-width: 640px) {
+  .data-table.is-cards,
+  .data-table.is-cards tbody,
+  .data-table.is-cards tbody tr,
+  .data-table.is-cards tbody td { display: block; }
+  .data-table.is-cards thead { display: none; }
+  .data-table.is-cards tbody tr {
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    padding: var(--space-3) var(--space-4);
+  }
+  .data-table.is-cards tbody tr + tr { margin-top: var(--space-3); }
+  .data-table.is-cards tbody td {
+    display: flex;
+    gap: var(--space-3);
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 0;
+    padding: 2px 0;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    text-align: left;
+  }
+  .data-table.is-cards tbody td[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    flex: 0 0 auto;
+  }
+}
+
+
+/* ============================================================================
    8  BEWEGUNG UND DRUCK
    ========================================================================= */
 
@@ -1358,6 +1823,17 @@ select {
 }
 @keyframes menu-in {
   from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+/* Kommt aus der Richtung, in der es liegt — das Panel von rechts, das Sheet von
+   unten. Der Weg ist kurz (16px, nicht die volle Breite): er sagt, woher etwas
+   kam, ohne dass man ihm zusehen muss. */
+@keyframes sidepanel-in {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: none; }
 }
 
@@ -1377,18 +1853,42 @@ select {
   }
 }
 
+/* Was "reduzierte Bewegung" wirklich heißt: keine Bewegung — nicht: keine
+   Rückmeldung. Die frühere Regel hier war ein `*, *::before, *::after`-Blanket
+   und hat jede Animation UND jede Übergangsdauer stackweit auf 0,01ms gesetzt.
+   Damit verschwand auch das, was gar keine Bewegung ist: der Farbwechsel eines
+   Filters beim Umschalten, der Rahmen eines fokussierten Feldes, das Aufblenden
+   einer Erfolgsmeldung. Für jemanden, der Bewegung nicht verträgt, sind genau
+   diese Zustandswechsel die einzige verbleibende Rückmeldung — sie wegzuwerfen
+   ist keine Rücksicht, sondern ein zweiter Schaden. WCAG 2.3.3 meint Bewegung
+   (Weg, Parallaxe, Laufschrift), nicht Zustand.
+
+   Deshalb gezielt: die layoutbewegten und dekorativen Keyframes aus, das
+   Schimmern des Skeletts durch eine ruhige Fläche ersetzt, Opazitäts-Antworten
+   nur verkürzt, Farb- und Fokusübergänge unangetastet. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  main, .dialog-card, .overlay, .account-dropdown, .menu, .sheet, .sidepanel,
+  .toast, .skeleton-line, .skeleton-block,
+  *[class*="parallax"] {
+    animation: none !important;
   }
   .skeleton-line, .skeleton-block { background: var(--border); }
+  /* Kurze Opazitäts-Rückmeldung bleibt sichtbar, nur schneller statt bewegt. */
+  .flash, .flash-error, .btn[aria-busy="true"]::before, .btn.is-busy::before {
+    transition-duration: 120ms;
+  }
+  /* Fokus-/Statuswechsel (Farbe, Rahmen, outline) behalten ihre normale Dauer —
+     darum steht hier bewusst keine Zeile dafür. */
+  html { scroll-behavior: auto; }
 }
 
 @media print {
-  .app-header, .no-print { display: none !important; }
+  /* Die Shell ist Weg, kein Inhalt — auf Papier gibt es keinen Weg. Sie steht
+     hier mit, weil sonst jede App sie einzeln wieder ausblenden müsste
+     (emergency und runbooks drucken ihre Ansichten wirklich). */
+  .app-header, .no-print,
+  .shell-nav, .shell-customer-bar, .shell-palette, .shell-palette-overlay,
+  .toast-region, .sheet, .sheet-overlay, .skip-link { display: none !important; }
   body { background: #fff; color: #000; }
   main { max-width: none; padding: 0; }
   a { color: inherit; text-decoration: none; }

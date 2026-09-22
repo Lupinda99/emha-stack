@@ -1,0 +1,421 @@
+/* ============================================================================
+   App-Shell — die gemeinsame Kopfzeile aller Werkzeuge (Ops-Console 2026-09-22)
+   ============================================================================
+
+   Gehört zu shared/app-shell.js. Die Shell baut sich in die bestehende
+   <header class="app-header"> hinein, zwischen Marke und die vorhandene
+   Konto-<nav>. Deshalb steht hier nichts über .app-header selbst — die Leiste,
+   ihre Höhe, ihr Rand und das Umbruchverhalten auf schmalen Schirmen kommen
+   weiter aus shared/tokens.css. Diese Datei beschreibt nur, was neu dazukommt.
+
+   Drei Breiten, und der Grund dafür:
+
+     < 640px   Das Telefon. Sieben Bereiche passen nicht nebeneinander, und
+               nebeneinander gequetscht trifft man sie ohnehin nicht. Also:
+               Hamburger → Sheet von unten. Der Kundenchip bleibt sichtbar
+               (eigene Zeile unter der Leiste), weil er sagt, WORAN man gerade
+               arbeitet — das darf ein Menü nicht verstecken.
+
+     640–880   Die Bereiche bleiben in der Leiste, aber als Zeichen mit
+               aria-label und title. Ein Icon ohne Beschriftung ist eine
+               Zumutung, solange Platz für Text ist; ab hier ist keiner mehr.
+
+     ≥ 880     Alles mit Wort, dazu "Suche" und die Tastenangabe.
+
+   Alle Farben über die Alias-Namen aus tokens.css — dadurch stimmt jedes
+   Element in hell und dunkel, ohne dass hier ein einziger Dark-Block steht.
+   ========================================================================= */
+
+/* --- Rahmen in der Kopfzeile ------------------------------------------------
+   Die Shell-Zeile nimmt den Platz zwischen Marke und Konto-nav und darf dabei
+   schrumpfen (min-width: 0), sonst drückt eine lange Navigation die Konto-nav
+   aus der Leiste. */
+.shell-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* `.app-header` steht hier mit, und das ist kein Zierrat: tokens.css setzt
+   `.app-header nav { display:flex; gap: var(--space-3) }` mit der Spezifität
+   (0,1,1). Ein blankes `.shell-nav` (0,1,0) verliert dagegen — die Shell-Nav
+   bekäme die großen Abstände der Konto-nav und, schlimmer, ließe sich auf dem
+   Telefon nicht ausblenden. Genau daran ist der erste Anlauf gescheitert
+   (waagerechter Überlauf bei 390px). Deshalb alles, was mit jener Regel
+   kollidiert, eine Stufe höher. */
+.app-header .shell-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/* Zeichen statt Wörter — gesetzt von app-shell.js (fitNav), sobald die Leiste
+   nicht mehr in eine Zeile passt. Eine feste Bildschirmbreite reicht dafür
+   nicht: wie viel Platz bleibt, hängt vom Markennamen, vom Kundennamen und von
+   den eigenen Knöpfen der App ab. Auf 1366px war die Zeile mit sieben
+   ausgeschriebenen Bereichen und einem langen Kundennamen voll — gemessen,
+   nicht geraten.
+   Im Zeichenmodus darf die Reihe als letzte Rettung beschneiden, statt die
+   Seite waagerecht scrollen zu lassen. */
+.shell-nav.is-icons { overflow: hidden; }
+.shell-nav.is-icons .shell-link-label { display: none; }
+.shell-nav.is-icons .shell-link { padding: 0 10px; min-width: 44px; justify-content: center; }
+/* Wenn selbst die Zeichen nicht mehr nebeneinander passen (sieben Bereiche à
+   44px brauchen 332px, und auf einem 768er Tablet bleiben nach Marke,
+   Kundenchip, Suche, Thema und Konto weniger übrig), schiebt sich das letzte
+   Zeichen sonst unter das Werkzeugmenü. Dann lieber waagerecht schieben: jeder
+   Bereich bleibt erreichbar, die Tabulatortaste rollt von selbst mit, und die
+   Seite selbst scrollt weiterhin nicht zur Seite. Ohne sichtbare Rollleiste,
+   weil sie in einer 56px hohen Leiste mehr Schaden als Nutzen stiftet — unter
+   640px übernimmt ohnehin das Sheet, das alles untereinander zeigt. */
+.shell-nav.is-icons .shell-links {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.shell-nav.is-icons .shell-links::-webkit-scrollbar { width: 0; height: 0; }
+/* Die Liste der Bereiche IST die Reihe — ohne eigenes flex wären die Links
+   Inline-Inhalt eines Blocks und würden umbrechen, sobald es eng wird. Genau
+   das ist in status live passiert: zwei Zeilen Navigation in einer 56px hohen
+   Leiste, die zweite halb abgeschnitten. Eine Leiste mit fester Höhe darf
+   nicht umbrechen; sie muss schrumpfen (darum min-width: 0 und, ab 1100px
+   abwärts, Zeichen statt Wörter). */
+.app-header .shell-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* flex-shrink: 0 — ein Bereichsname darf nicht gequetscht werden. Ohne diese
+   Zeile schrumpfen die Links unter ihre Textbreite, und "Runbooks" schiebt sich
+   über "Werkzeuge". Passt die Reihe nicht, kürzt fitNav sie auf Zeichen; sie
+   wird nie unleserlich gestaucht. */
+.shell-link {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.shell-link:hover { color: var(--text-primary); background: var(--accent-wash); }
+.shell-link svg { flex-shrink: 0; }
+
+/* Der aktive Bereich. Nicht nur Farbe: das Wort steht halbfett und trägt eine
+   Unterkante — wer den Blauton nicht unterscheidet, sieht trotzdem, wo er ist.
+   aria-current="page" setzt app-shell.js aus <html data-app>. */
+.shell-link[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: var(--fw-semibold);
+  background: var(--accent-wash-strong);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* --- Werkzeug-Menü ---------------------------------------------------------
+   Neun sekundäre Werkzeuge. Als Reiter wären sie neun Ablenkungen; als Menü
+   sind sie ein Ort, an dem man nachsieht. Dasselbe Aufklappmuster wie das
+   Kontomenü (.account-dropdown), nur links ausgerichtet. */
+.shell-menu-wrap { position: relative; }
+.shell-toolbox-menu {
+  left: 0;
+  right: auto;
+  width: 260px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+.shell-menu-label {
+  padding: 0.4rem 0.6rem 0.2rem;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.shell-menu-row { display: flex; align-items: center; gap: var(--space-1); }
+.shell-menu-row .account-item { flex: 1 1 auto; }
+
+/* Favoritenstern. Ein Knopf, kein Zeichen im Text: er schaltet etwas um und
+   muss deshalb selbst erreichbar und beschriftet sein (aria-pressed trägt den
+   Zustand, der gefüllte gegen den leeren Stern trägt ihn sichtbar). */
+.shell-fav-btn {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.shell-fav-btn:hover { color: var(--accent); background: var(--accent-wash); }
+.shell-fav-btn[aria-pressed="true"] { color: var(--accent); }
+
+/* --- Werkzeugseite rechts: Kundenchip, Suche, Hamburger -------------------- */
+.shell-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  min-width: 0;
+}
+
+.shell-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.shell-search:hover { border-color: var(--action-primary); color: var(--text-primary); }
+.shell-search kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+
+.shell-burger { display: none; }
+
+/* --- Kundenchip ------------------------------------------------------------
+   Drei Zustände, und jeder sagt etwas anderes:
+
+     kein Kunde   gestrichelter Rahmen, "Kunde wählen" — eine Aufforderung,
+                  optisch erkennbar als noch nicht ausgefüllt
+     aktiv        gefüllt, Name · Nummer, mit Menü
+     ohne Bezug   gedämpft und nicht bedienbar auf Werkzeugen, die keinen
+                  Kundenbezug kennen (<html data-shell-customer="off">). Er
+                  verschwindet NICHT: ein Kontext, der ohne Ansage weg ist,
+                  wirkt verloren, und beim nächsten Modul wundert man sich. */
+.shell-customer { position: relative; min-width: 0; }
+.shell-customer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 22rem;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.shell-customer-btn:hover { border-color: var(--accent); }
+.shell-customer-name { overflow: hidden; text-overflow: ellipsis; }
+.shell-customer-number { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+/* Das Trennzeichen steht zwischen Name und Nummer und verschwindet mit dem
+   Namen — ein Punkt vor einer Nummer, neben der nichts steht, ist ein Rest. */
+.shell-customer-name + .shell-customer-number::before { content: "· "; }
+.shell-customer.is-empty .shell-customer-btn {
+  border-style: dashed;
+  color: var(--text-secondary);
+  background: none;
+}
+.shell-customer.is-active .shell-customer-btn {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-wash-strong);
+  font-weight: var(--fw-medium);
+}
+.shell-customer.is-off .shell-customer-btn {
+  opacity: 0.6;
+  cursor: default;
+  background: none;
+}
+.shell-customer-menu { width: 260px; }
+.shell-customer-menu .account-info { padding-bottom: 0.5rem; }
+
+/* Die eigene Zeile unter der Kopfleiste — nur auf dem Telefon belegt.
+   app-shell.js hängt den Chip dort hinein und wieder heraus. */
+.shell-customer-bar { display: none; }
+
+/* --- Command Palette -------------------------------------------------------
+   Oben mittig statt in der Bildmitte: der Blick ist beim Tippen oben, und eine
+   Liste, die nach unten wächst, schiebt das Eingabefeld sonst unter den Zeiger. */
+.shell-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: max(8vh, var(--space-6)) var(--space-4) var(--space-4);
+  overflow-y: auto;
+}
+.shell-palette {
+  width: min(640px, 100%);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  max-height: min(70vh, 560px);
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell-palette { animation: dialog-in var(--dur-2) var(--ease-out); }
+}
+.shell-palette-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+}
+.shell-palette-head > svg { color: var(--text-secondary); flex-shrink: 0; }
+/* Randlos: der Rahmen des Dialogs ist schon da, ein zweiter darin macht aus dem
+   Suchfeld eine Schachtel in einer Schachtel. */
+.shell-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: var(--fs-md);
+  color: var(--text-primary);
+}
+.shell-palette-input:focus { outline: none; }
+.shell-palette-head:focus-within { box-shadow: inset 0 0 0 2px var(--focus-ring); }
+
+.shell-palette-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border-default);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.shell-palette-list { overflow-y: auto; padding: var(--space-2); flex: 1 1 auto; }
+.shell-palette-group {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.shell-palette-opt {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+/* aria-selected trägt den Zustand für die Vorlesehilfe, die Fläche trägt ihn
+   fürs Auge. Keine :hover-gesteuerte Auswahl: die Tastatur führt, die Maus
+   folgt — zwei gleichzeitig hervorgehobene Zeilen wären eine Lüge darüber, was
+   die Eingabetaste gleich öffnet. */
+.shell-palette-opt[aria-selected="true"] { background: var(--accent-wash-strong); }
+.shell-palette-opt .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-palette-opt .sub { color: var(--text-secondary); font-size: var(--fs-xs); flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-palette-note { padding: var(--space-3) var(--space-2); font-size: var(--fs-sm); color: var(--text-secondary); }
+.shell-palette-degraded { padding: var(--space-2); font-size: var(--fs-xs); color: var(--text-secondary); opacity: 0.85; }
+.shell-palette-foot {
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border-default);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+/* --- Tablet: Zeichen statt Wörter ----------------------------------------- */
+/* --- Tablet ----------------------------------------------------------------
+   Unter 880px sind die Zeichen gesetzt, ohne dass gemessen werden muss — das
+   ist die Regel aus dem UX-Konzept und gleichzeitig das Netz unter fitNav,
+   falls eine Messung einmal zu spät kommt (Schrift noch nicht geladen). */
+@media (max-width: 880px) {
+  .shell-link-label { display: none; }
+  /* Ohne Beschriftung bleibt nur das Zeichen — dann muss die Fläche selbst auf
+     44px kommen, sonst schrumpft das Ziel genau dort, wo häufiger mit dem
+     Finger bedient wird. Den Namen trägt aria-label/title (app-shell.js). */
+  .shell-link { padding: 0 10px; min-width: 44px; justify-content: center; }
+  .shell-search-label,
+  .shell-search kbd { display: none; }
+  .shell-search { padding: 0 12px; min-width: 44px; justify-content: center; }
+  .shell-customer-btn { max-width: 12rem; }
+  /* Der Name weicht nur, wenn die Nummer ihn ersetzen kann — sonst stünde auf
+     dem Tablet ein leerer Chip. */
+  .shell-customer.has-number .shell-customer-name { display: none; }
+  .shell-customer.has-number .shell-customer-name + .shell-customer-number::before { content: none; }
+}
+
+/* --- Telefon: Hamburger, Sheet, Kundenzeile ------------------------------- */
+@media (max-width: 640px) {
+  .app-header .shell-nav { display: none; }
+  .shell-burger { display: inline-flex; }
+  .shell-search { padding: 0; width: 44px; justify-content: center; }
+  /* Die Leiste darf hier schrumpfen. Mit flex:0 0 auto behielte sie die Breite
+     ihres Inhalts und schöbe die Konto-nav aus dem Bild. */
+  .shell-bar { flex: 1 1 auto; justify-content: flex-end; }
+  .shell-tools { gap: var(--space-1); }
+
+  .shell-customer-bar {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 79;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border-bottom: 1px solid var(--border-default);
+  }
+  .shell-customer-bar .shell-customer { display: block; }
+  .shell-customer-bar .shell-customer-btn { width: 100%; max-width: none; justify-content: flex-start; }
+  /* Höhere Spezifität als `.shell-customer.has-number .shell-customer-name`
+     aus dem Tablet-Block (0,3,0) — sonst stünde in der eigenen Zeile nur
+     "· K-1042" ohne Namen, und der Chip sagte nichts mehr. Auf dem Telefon ist
+     Platz für den Namen: die Zeile gehört ihm allein. */
+  .shell-customer-bar .shell-customer.has-number .shell-customer-name,
+  .shell-customer-bar .shell-customer-name { display: inline; }
+  .shell-customer-bar .shell-customer.has-number .shell-customer-name + .shell-customer-number::before { content: "· "; }
+  .shell-customer-menu { left: 0; right: 0; width: auto; }
+
+  .shell-palette-overlay { padding: var(--space-3); align-items: flex-start; }
+  .shell-palette { max-height: calc(100vh - 2 * var(--space-3)); }
+  .shell-palette-foot { display: none; }
+}

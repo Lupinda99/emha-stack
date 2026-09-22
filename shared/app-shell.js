@@ -1,0 +1,1362 @@
+// ============================================================================
+// App-Shell — eine Oberfläche aus fünfzehn Werkzeugen (Ops-Console 2026-09-22)
+// ============================================================================
+//
+// Was diese Datei löst: bis hierher war jede App eine Insel mit einem
+// "← Dashboard"-Knopf. Wer von einem Ticket zur Netzdokumentation desselben
+// Kunden wollte, ging über die Startseite und suchte den Kunden dort noch
+// einmal. Die Shell ersetzt das durch drei Dinge, die auf jeder Seite gleich
+// aussehen und gleich funktionieren: eine Navigation über die sieben
+// Kernbereiche, einen sichtbaren Kundenkontext, und eine Suche über alles
+// (Strg/Cmd+K).
+//
+// EINBINDUNG (Vertrag, Abschnitt 2.5 der Design-Spezifikation) — zwei Zeilen je App:
+//   <link rel="stylesheet" href="/shared/app-shell.css">   im <head>, nach links.js
+//   <script src="/shared/app-shell.js"></script>           vor assistant-widget.js
+// shared/dialog.js wird NICHT eingebunden: die Shell lädt es bei Bedarf selbst nach
+// (siehe ensureDialog). Ein drittes Tag in sechzehn index.html wäre eine dritte
+// Stelle, an der es fehlen kann. Wer dialog.js für eigene Dialoge ohnehin lädt,
+// darf es weiterhin per Tag einbinden — dann findet die Shell es einfach vor.
+// Die Seite braucht dafür: <html data-app="<slug>">, eine <header class="app-header">
+// mit .brand, und ein <main> mit einer id. Fehlt die id, setzt die Shell "main".
+// <html data-shell-customer="off"> markiert Werkzeuge ohne Kundenbezug.
+//
+// ZWEI BETRIEBSARTEN, und das ist der wichtigste Entwurfsentscheid hier:
+//
+//   Statisch   Ohne jede Netzantwort. Navigation und Werkzeugmenü entstehen aus
+//              window.stack.url(); die Palette zeigt Module und Aktionen. Es gibt
+//              keinen Kundenkontext außer einem ?customer= in der Adresse.
+//   Angereichert  GET /api/console/nav (same-origin, von Caddy an customers
+//              weitergereicht) liefert Rechte, Favoriten, Zuletzt und den aktiven
+//              Kunden. Was der Server nicht liefert, wird nicht gezeigt.
+//
+// Jede API-Antwort außer 200 (401, 403, 404, Zeitüberschreitung, kein Netz) führt
+// zurück in den statischen Modus — ohne sichtbare Fehlermeldung. Begründung: die
+// Shell ist Rahmen, nicht Inhalt. Ein Rahmen, der eine Fehlerleiste über eine
+// funktionierende App legt, weil ein Zusatzdienst schweigt, macht die Seite
+// kaputt statt sie zu retten. Fehlende Anreicherung sieht man daran, dass
+// Favoriten und Kundenchip fehlen — nicht an einem roten Kasten.
+//
+// RECHTE: gezeigt wird nur, was der Server in `modules` mit allowed:true nennt.
+// Im statischen Modus stehen alle Kernbereiche da — das ist kein Rechteleck,
+// weil jeder Link ohnehin an derselben SSO-Prüfung hängt wie die Zielseite; ein
+// nicht berechtigter Nutzer sieht dort die Authentik-Meldung, keine Daten.
+//
+// SICHERHEIT: alle Ergebnistexte aus der Suche werden mit textContent gesetzt,
+// nie als HTML. Aktionen der Palette sind ausschließlich Navigation (location =
+// url) — die Palette führt nichts aus. Der aktive Kunde ist reine Anzeige- und
+// Verlinkungshilfe und niemals eine Autorisierungsquelle; jede Serverprüfung
+// leitet den Kunden aus ihrem eigenen Pfad-/Query-Parameter ab.
+// ============================================================================
+(function () {
+  "use strict";
+
+  // --- Bereiche ------------------------------------------------------------
+  // Die Reihenfolge ist der Arbeitstag: erst was anliegt (Übersicht), dann für
+  // wen (Kunden), dann die Arbeit selbst. "Dokumentation" und nicht "doku/RMM":
+  // in der Leiste steht der Fachbegriff, nicht der Name des Dienstes.
+  const CORE = [
+    { slug: "dashboard", label: "Übersicht", customerAware: false, icon: "grid" },
+    { slug: "customers", label: "Kunden", customerAware: true, icon: "users" },
+    { slug: "tickets", label: "Service Desk", customerAware: true, icon: "inbox" },
+    { slug: "doku", label: "Dokumentation", customerAware: true, icon: "book" },
+    { slug: "status", label: "Monitoring", customerAware: true, icon: "activity" },
+    { slug: "runbooks", label: "Runbooks", customerAware: true, icon: "checklist" },
+    { slug: "know", label: "Wissen", customerAware: true, icon: "bulb" },
+  ];
+
+  const TOOLBOX = [
+    { slug: "lookup", label: "Netzabfrage", customerAware: false },
+    { slug: "pass", label: "Passwörter", customerAware: false },
+    { slug: "share", label: "Dateiübergabe", customerAware: false },
+    { slug: "speak", label: "Ansagen", customerAware: true },
+    { slug: "convert", label: "Umwandeln", customerAware: false },
+    { slug: "labels", label: "Etiketten", customerAware: true },
+    { slug: "go", label: "Kampagnen", customerAware: true },
+    { slug: "sites", label: "Websites", customerAware: false },
+    { slug: "profile", label: "Mein Profil", customerAware: false },
+  ];
+
+  const GROUP_LABELS = {
+    customers: "Kunden",
+    tickets: "Tickets",
+    devices: "Geräte",
+    docs: "Dokumentation",
+    runbooks: "Runbooks",
+    knowledge: "Wissen",
+    monitors: "Monitore",
+    actions: "Aktionen",
+    modules: "Module",
+  };
+  const GROUP_ORDER = Object.keys(GROUP_LABELS);
+
+  // --- Zeichen -------------------------------------------------------------
+  // Inline-SVG im Stil der vorhandenen Kopfzeilen-Zeichen (24er Raster, Strich
+  // 1.8, currentColor). Keine Emojis: die sehen auf jedem Betriebssystem anders
+  // aus, lassen sich nicht einfärben und werden von Vorlesehilfen vorgelesen.
+  const ICONS = {
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect>',
+    users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>',
+    book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>',
+    activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>',
+    checklist: '<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
+    bulb: '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>',
+    dots: '<circle cx="12" cy="12" r="1.6"></circle><circle cx="5" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle>',
+    search: '<circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
+    burger: '<line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line>',
+    user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
+    star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"></polygon>',
+    warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+    close: '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>',
+  };
+  function icon(name, size, filled) {
+    const px = size || 16;
+    return (
+      '<svg viewBox="0 0 24 24" width="' + px + '" height="' + px + '" fill="' +
+      (filled ? "currentColor" : "none") +
+      '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+      (ICONS[name] || "") +
+      "</svg>"
+    );
+  }
+
+  // el() baut ausschließlich aus festen Zeichenketten dieser Datei. Alles, was
+  // von außen kommt (Kundenname, Suchtreffer, Modullabel vom Server), wird
+  // danach über textContent gesetzt — nie über diesen Weg.
+  function el(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html.trim();
+    return t.content.firstElementChild;
+  }
+
+  // --- Zustand -------------------------------------------------------------
+  const root = document.documentElement;
+  const appSlug = root.hasAttribute("data-apex") ? "dashboard" : root.dataset.app || "";
+  const customerOff = root.getAttribute("data-shell-customer") === "off";
+  const stack = window.stack || null;
+  const CUSTOMER_CACHE_KEY = "stack.shell.customer";
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  let nav = null; // Antwort von /api/console/nav, solange sie kam
+  let prefs = { favorites: [], recentCustomers: [], recentModules: [], savedFilters: {}, startView: null };
+  let customer = null; // { id, name, number } | null
+  let customerSource = "none"; // none | cache | url | prefs
+  let apiAvailable = false;
+  let reloaded = false;
+
+  function moduleAllowed(slug) {
+    if (!nav || !Array.isArray(nav.modules)) return true; // statischer Modus: alles anbieten
+    const m = nav.modules.find((x) => x && x.slug === slug);
+    return m ? m.allowed !== false : false;
+  }
+  function moduleUrl(slug) {
+    if (nav && Array.isArray(nav.modules)) {
+      const m = nav.modules.find((x) => x && x.slug === slug && typeof x.url === "string" && x.url);
+      if (m) return m.url;
+    }
+    if (!stack) return "#";
+    return slug === "dashboard" ? stack.url() : stack.url(slug);
+  }
+  function moduleLabel(slug, fallback) {
+    if (nav && Array.isArray(nav.modules)) {
+      const m = nav.modules.find((x) => x && x.slug === slug && typeof x.label === "string" && x.label);
+      if (m) return m.label;
+    }
+    return fallback;
+  }
+  function moduleCustomerAware(slug, fallback) {
+    if (nav && Array.isArray(nav.modules)) {
+      const m = nav.modules.find((x) => x && x.slug === slug);
+      if (m && typeof m.customerAware === "boolean") return m.customerAware;
+    }
+    return fallback;
+  }
+
+  // Der Kunde gehört VOR ein etwaiges #, nicht dahinter: einige Apps routen über
+  // den Hash und würden ein ?customer= dahinter als Teil ihrer Route lesen. Der
+  // Vertrag verlangt trotzdem, dass jede App beides parst (location.search UND
+  // die Query im Hash), weil ältere Deep-Links noch in Umlauf sind.
+  function withCustomer(href, aware) {
+    if (!aware || !customer || !customer.id) return href;
+    try {
+      const u = new URL(href, location.href);
+      u.searchParams.set("customer", customer.id);
+      return u.toString();
+    } catch (err) {
+      return href;
+    }
+  }
+
+  // --- Netz ----------------------------------------------------------------
+  // Abgelaufene Sitzung — und NUR die.
+  //
+  // forward_auth beantwortet eine abgelaufene Sitzung mit einer Weiterleitung auf
+  // Authentik. Würde fetch ihr folgen, käme eine HTML-Loginseite zurück, und ein
+  // JSON.parse darauf wäre ein irreführender Fehler. Deshalb `redirect: "manual"`:
+  // fetch folgt nicht, sondern liefert eine undurchsichtige Antwort
+  // (type "opaqueredirect", status 0). Das ist das einzige verlässliche Zeichen.
+  //
+  // Warum nicht mehr `res.redirected`: mit automatischem Folgen ist dieses Flag
+  // auch dann wahr, wenn ein Entwicklungs-Proxy die Anfrage irgendwohin umleitet
+  // und dort ein 404 herauskommt — also bei einer ganz normalen "gibt es hier
+  // nicht"-Antwort. Genau das hat im Dev-Proxy zweimal zu einem Neuladen geführt,
+  // das niemand wollte. 4xx, 5xx und Netzfehler bedeuten nie "Sitzung abgelaufen";
+  // sie führen in den statischen Modus, nicht zum Neuladen.
+  function sessionExpired(res) {
+    return res.type === "opaqueredirect" || (res.redirected === true && res.status === 0);
+  }
+
+  // Höchstens ein Neuladen je Seitenbesuch. Die Marke liegt im sessionStorage,
+  // weil eine Variable im Modul das Neuladen selbst nicht überlebt — und eine
+  // Shell, die sich in einer Schleife neu lädt, macht die Seite unbenutzbar.
+  const RELOAD_MARK = "stack.shell.reloadedAt";
+  function reloadOnce() {
+    if (reloaded) return;
+    reloaded = true;
+    try {
+      const last = Number(sessionStorage.getItem(RELOAD_MARK) || 0);
+      if (last && Date.now() - last < 30000) return; // schon versucht, nicht noch einmal
+      sessionStorage.setItem(RELOAD_MARK, String(Date.now()));
+    } catch (err) {
+      // Ohne Speicher lässt sich eine Schleife nicht ausschließen — dann lieber
+      // gar nicht neu laden und im statischen Modus bleiben.
+      return;
+    }
+    location.reload();
+  }
+
+  async function api(path, options) {
+    const opts = Object.assign({ credentials: "same-origin", redirect: "manual" }, options || {});
+    opts.headers = Object.assign({ Accept: "application/json" }, opts.headers || {});
+    const res = await fetch(path, opts);
+    if (sessionExpired(res)) {
+      reloadOnce();
+      throw new Error("session");
+    }
+    if (!res.ok) throw new Error("http-" + res.status);
+    return res.json();
+  }
+
+  // --- Fokusfalle ----------------------------------------------------------
+  // Der Markup-Vertrag je App ist bewusst zwei Zeilen lang: app-shell.css und
+  // app-shell.js, sonst nichts. Also darf die Shell kein drittes <script>-Tag
+  // voraussetzen — sie holt sich shared/dialog.js selbst, same-origin und über
+  // createElement (kein Inline-Script, CSP `script-src 'self'` bleibt scharf).
+  // Geladen wird schon beim Start, nicht erst beim Öffnen: sonst hinge das erste
+  // Strg+K an einem Netzweg.
+  let dialogPromise = null;
+  function ensureDialog() {
+    if (window.stackDialog) return Promise.resolve(window.stackDialog);
+    if (dialogPromise) return dialogPromise;
+    dialogPromise = new Promise((resolve) => {
+      let s = document.querySelector('script[data-stack-dialog]');
+      const isNew = !s;
+      if (isNew) {
+        s = document.createElement("script");
+        s.src = "/shared/dialog.js";
+        s.setAttribute("data-stack-dialog", "");
+      }
+      s.addEventListener("load", () => resolve(window.stackDialog || null));
+      s.addEventListener("error", () => resolve(null));
+      if (isNew) document.head.appendChild(s);
+    });
+    return dialogPromise;
+  }
+
+  // Notbehelf, falls dialog.js nicht geladen werden kann: Escape und
+  // Fokusrückgabe, ohne Tab-Kreis. Weniger als die echte Falle, aber deutlich
+  // mehr als ein Dialog, aus dem die Escape-Taste nicht herausführt.
+  let fallbackState = null;
+  function fallbackKeydown(ev) {
+    if (ev.key !== "Escape" || !fallbackState) return;
+    ev.preventDefault();
+    fallbackState.onClose();
+  }
+  // Den Öffner SYNCHRON merken. Direkt nach trapIn() setzt der Aufrufer den
+  // Fokus ins Panel; bis das await zurückkommt, ist document.activeElement also
+  // schon ein Element im Panel — und der Fokus fiele beim Schließen auf <body>
+  // statt auf den Knopf, von dem man kam.
+  async function trapIn(container, onClose) {
+    const opener = document.activeElement;
+    const d = await ensureDialog();
+    if (d) {
+      d.trap(container, { onClose: onClose, returnFocusTo: opener });
+      return;
+    }
+    fallbackState = { previouslyFocused: opener, onClose: onClose };
+    document.addEventListener("keydown", fallbackKeydown, true);
+  }
+  function releaseTrap() {
+    if (window.stackDialog) {
+      window.stackDialog.release();
+      return;
+    }
+    if (!fallbackState) return;
+    const target = fallbackState.previouslyFocused;
+    document.removeEventListener("keydown", fallbackKeydown, true);
+    fallbackState = null;
+    if (target && document.contains(target) && typeof target.focus === "function") target.focus();
+  }
+
+  // --- Kundenkontext -------------------------------------------------------
+  function readCachedCustomer() {
+    try {
+      const raw = sessionStorage.getItem(CUSTOMER_CACHE_KEY);
+      if (!raw) return null;
+      const c = JSON.parse(raw);
+      if (c && typeof c.id === "string" && typeof c.name === "string") return c;
+    } catch (err) {
+      /* privates Fenster, gesperrter Speicher — dann eben ohne Sofort-Render */
+    }
+    return null;
+  }
+  function writeCachedCustomer(c) {
+    try {
+      if (c) sessionStorage.setItem(CUSTOMER_CACHE_KEY, JSON.stringify(c));
+      else sessionStorage.removeItem(CUSTOMER_CACHE_KEY);
+    } catch (err) {
+      /* egal: der Cache ist eine Beschleunigung, keine Quelle */
+    }
+  }
+  function customerFromUrl() {
+    const direct = new URLSearchParams(location.search).get("customer");
+    if (direct && UUID_RE.test(direct)) return direct;
+    const hash = location.hash || "";
+    const q = hash.indexOf("?");
+    if (q >= 0) {
+      const v = new URLSearchParams(hash.slice(q + 1)).get("customer");
+      if (v && UUID_RE.test(v)) return v;
+    }
+    return null;
+  }
+  function announceCustomer() {
+    document.dispatchEvent(
+      new CustomEvent("stack:customer", { detail: customer ? Object.assign({}, customer) : null })
+    );
+  }
+
+  // ==========================================================================
+  // Aufbau
+  // ==========================================================================
+  let toastRegion = null;
+  let chipWrap = null;
+  let chipSlotHeader = null;
+  let chipSlotBar = null;
+  let navLinksEl = null;
+  let toolboxMenu = null;
+  let toolboxBtn = null;
+
+  function ensureSkipLinkAndLandmarks() {
+    const main = document.querySelector("main");
+    if (main && !main.id) main.id = "main";
+    const target = main ? main.id : null;
+    if (target && !document.querySelector("a.skip-link")) {
+      const a = el('<a class="skip-link">Zum Hauptinhalt</a>');
+      a.setAttribute("href", "#" + target);
+      // Ein Sprungziel muss den Fokus auch wirklich annehmen können. <main> ist
+      // ohne tabindex nicht fokussierbar; der Sprung bewegt dann nur den
+      // Bildausschnitt und die Tabulatortaste beginnt wieder ganz oben.
+      if (main && !main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+      document.body.insertBefore(a, document.body.firstChild);
+    }
+    // Zwei unbeschriftete <nav> auf derselben Seite sind für eine Vorlesehilfe
+    // zwei gleich heißende Landmarken. Die bestehende ist die Konto-nav.
+    const header = document.querySelector("header.app-header");
+    if (header) {
+      header.querySelectorAll("nav:not([aria-label]):not([aria-labelledby])").forEach((n) => {
+        n.setAttribute("aria-label", "Kontoaktionen");
+      });
+    }
+  }
+
+  function ensureToastRegion() {
+    toastRegion = document.getElementById("toast-region");
+    if (!toastRegion) {
+      toastRegion = el('<div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>');
+      document.body.appendChild(toastRegion);
+    }
+  }
+
+  function toast(message, variant) {
+    if (!toastRegion) ensureToastRegion();
+    const t = document.createElement("div");
+    t.className = "toast" + (variant === "warn" ? " toast-warn" : variant === "danger" ? " toast-danger" : "");
+    t.textContent = String(message == null ? "" : message);
+    toastRegion.appendChild(t);
+    setTimeout(() => t.remove(), 5000);
+  }
+
+  function buildNavLink(mod) {
+    const a = el('<a class="shell-link">' + icon(mod.icon, 18) + '<span class="shell-link-label"></span></a>');
+    const label = moduleLabel(mod.slug, mod.label);
+    a.querySelector(".shell-link-label").textContent = label;
+    // aria-label und title stehen IMMER da, nicht nur unter 880px: zwischen 640
+    // und 880 verschwindet die Beschriftung per CSS, und ein Zeichen ohne Namen
+    // ist für eine Vorlesehilfe ein namenloser Link. Ein Attribut, das nur in
+    // einem Breitenbereich gesetzt wird, müsste beim Ändern der Fenstergröße
+    // nachgezogen werden — eine Fehlerquelle für nichts.
+    a.setAttribute("aria-label", label);
+    a.setAttribute("title", label);
+    a.dataset.slug = mod.slug;
+    return a;
+  }
+
+  function buildShell() {
+    const header = document.querySelector("header.app-header");
+    if (!header) return false;
+    const brand = header.querySelector(".brand");
+
+    const bar = el(
+      '<div class="shell-bar">' +
+      // Startet im Zeichenmodus: das ist der Zustand, der immer passt. fitNav
+      // macht daraus Wörter, sobald nachgewiesen ist, dass sie hineinpassen —
+      // andersherum gäbe es einen Moment mit übereinanderliegenden Wörtern.
+      '<nav class="shell-nav is-icons" aria-label="Hauptnavigation"><div class="shell-links"></div>' +
+      '<div class="shell-menu-wrap shell-toolbox">' +
+      '<button type="button" class="shell-link shell-toolbox-btn" aria-haspopup="true" aria-expanded="false" ' +
+      'aria-label="Werkzeuge" title="Werkzeuge">' +
+      icon("dots", 18) + '<span class="shell-link-label">Werkzeuge</span></button>' +
+      '<div class="account-dropdown shell-toolbox-menu hidden"></div>' +
+      "</div></nav>" +
+      '<div class="shell-tools">' +
+      '<div class="shell-customer-slot"></div>' +
+      '<button type="button" class="shell-search" aria-label="Suchen (Strg + K)">' +
+      icon("search", 18) + '<span class="shell-search-label">Suche</span><kbd>Ctrl K</kbd></button>' +
+      '<button type="button" class="icon-btn shell-burger" aria-label="Menü" aria-expanded="false">' +
+      icon("burger", 20) + "</button>" +
+      "</div></div>"
+    );
+
+    if (brand && brand.parentNode === header) brand.after(bar);
+    else header.insertBefore(bar, header.firstChild);
+
+    navLinksEl = bar.querySelector(".shell-links");
+    toolboxBtn = bar.querySelector(".shell-toolbox-btn");
+    toolboxMenu = bar.querySelector(".shell-toolbox-menu");
+    chipSlotHeader = bar.querySelector(".shell-customer-slot");
+
+    // Die Kundenzeile für das Telefon steht als Geschwister direkt hinter der
+    // Kopfleiste, nicht darin: im Sheet wäre sie beim Blättern verdeckt, und
+    // genau während man das Menü benutzt, will man wissen, an wem man arbeitet.
+    chipSlotBar = el('<div class="shell-customer-bar"></div>');
+    header.after(chipSlotBar);
+
+    bar.querySelector(".shell-search").addEventListener("click", () => openPalette());
+    bar.querySelector(".shell-burger").addEventListener("click", openSheet);
+    toolboxBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      toggleToolbox();
+    });
+    document.addEventListener("click", closeToolbox);
+    toolboxBtn.closest(".shell-menu-wrap").addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !toolboxMenu.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeToolbox();
+        toolboxBtn.focus();
+      }
+    });
+
+    renderNavLinks();
+    renderToolbox();
+    buildChip();
+    placeChip();
+    return true;
+  }
+
+  function renderNavLinks() {
+    if (!navLinksEl) return;
+    navLinksEl.textContent = "";
+    CORE.forEach((mod) => {
+      if (!moduleAllowed(mod.slug)) return;
+      const a = buildNavLink(mod);
+      a.setAttribute("href", withCustomer(moduleUrl(mod.slug), moduleCustomerAware(mod.slug, mod.customerAware)));
+      if (mod.slug === appSlug) a.setAttribute("aria-current", "page");
+      navLinksEl.appendChild(a);
+    });
+  }
+
+  function toolboxEntries() {
+    return TOOLBOX.filter((m) => moduleAllowed(m.slug));
+  }
+
+  function renderToolbox() {
+    if (!toolboxMenu) return;
+    toolboxMenu.textContent = "";
+    const favs = Array.isArray(prefs.favorites) ? prefs.favorites : [];
+    const entries = toolboxEntries();
+    const favEntries = entries.filter((m) => favs.indexOf(m.slug) >= 0);
+    const rest = entries.filter((m) => favs.indexOf(m.slug) < 0);
+
+    if (favEntries.length) {
+      toolboxMenu.appendChild(el('<div class="shell-menu-label">Favoriten</div>'));
+      favEntries.forEach((m) => toolboxMenu.appendChild(toolboxRow(m, true)));
+      toolboxMenu.appendChild(el("<hr>"));
+    }
+    if (favEntries.length) toolboxMenu.appendChild(el('<div class="shell-menu-label">Alle Werkzeuge</div>'));
+    rest.forEach((m) => toolboxMenu.appendChild(toolboxRow(m, false)));
+  }
+
+  function toolboxRow(mod, isFav) {
+    const row = el('<div class="shell-menu-row"><a class="account-item"></a></div>');
+    const a = row.querySelector(".account-item");
+    a.textContent = moduleLabel(mod.slug, mod.label);
+    a.setAttribute("href", withCustomer(moduleUrl(mod.slug), moduleCustomerAware(mod.slug, mod.customerAware)));
+    if (mod.slug === appSlug) a.setAttribute("aria-current", "page");
+    // Favoriten gibt es nur mit Prefs-Speicher. Ohne API wäre der Stern ein
+    // Knopf, der nichts merkt — den zeigen wir lieber gar nicht.
+    if (apiAvailable) {
+      const btn = el(
+        '<button type="button" class="shell-fav-btn" aria-pressed="false">' + icon("star", 16, isFav) + "</button>"
+      );
+      btn.setAttribute("aria-pressed", isFav ? "true" : "false");
+      btn.setAttribute("aria-label", (isFav ? "Favorit entfernen: " : "Als Favorit merken: ") + moduleLabel(mod.slug, mod.label));
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        toggleFavorite(mod.slug);
+      });
+      row.appendChild(btn);
+    }
+    return row;
+  }
+
+  function toggleToolbox() {
+    if (!toolboxMenu) return;
+    const open = toolboxMenu.classList.contains("hidden");
+    toolboxMenu.classList.toggle("hidden", !open);
+    toolboxBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function closeToolbox() {
+    if (!toolboxMenu || toolboxMenu.classList.contains("hidden")) return;
+    toolboxMenu.classList.add("hidden");
+    toolboxBtn.setAttribute("aria-expanded", "false");
+  }
+
+  async function toggleFavorite(slug) {
+    const favs = Array.isArray(prefs.favorites) ? prefs.favorites.slice() : [];
+    const i = favs.indexOf(slug);
+    if (i >= 0) favs.splice(i, 1);
+    else favs.push(slug);
+    prefs.favorites = favs;
+    renderToolbox();
+    try {
+      await api("/api/console/prefs", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ favorites: favs }),
+      });
+    } catch (err) {
+      toast("Favorit konnte nicht gespeichert werden.", "warn");
+    }
+  }
+
+  // --- Kundenchip ----------------------------------------------------------
+  let chipBtn = null;
+  let chipMenu = null;
+
+  function buildChip() {
+    chipWrap = el('<div class="shell-customer is-empty"></div>');
+    renderChip();
+  }
+
+  function renderChip() {
+    if (!chipWrap) return;
+    chipWrap.textContent = "";
+    chipWrap.classList.remove("is-empty", "is-active", "is-off", "has-number");
+    chipBtn = null;
+    chipMenu = null;
+
+    if (customerOff) {
+      // Werkzeug ohne Kundenbezug: kein Kunde, kein Chip. Ein leerer "Kunde
+      // wählen"-Chip, den man hier nicht benutzen kann, wäre eine tote Taste.
+      if (!customer) {
+        chipWrap.classList.add("is-empty");
+        chipWrap.hidden = true;
+        return;
+      }
+      chipWrap.hidden = false;
+      chipWrap.classList.add("is-off");
+      const span = el('<span class="shell-customer-btn">' + icon("user", 16) + '<span class="shell-customer-name"></span></span>');
+      span.querySelector(".shell-customer-name").textContent = customer.name;
+      span.setAttribute("title", "In diesem Werkzeug ohne Kundenbezug: " + customer.name);
+      chipWrap.appendChild(span);
+      return;
+    }
+
+    chipWrap.hidden = false;
+    if (!customer) {
+      chipWrap.classList.add("is-empty");
+      const b = el('<button type="button" class="shell-customer-btn">' + icon("user", 16) + '<span class="shell-customer-name">Kunde wählen</span></button>');
+      b.addEventListener("click", () => openPalette({ mode: "customer" }));
+      chipWrap.appendChild(b);
+      chipBtn = b;
+      return;
+    }
+
+    chipWrap.classList.add("is-active");
+    if (customer.number) chipWrap.classList.add("has-number");
+    const b = el(
+      '<button type="button" class="shell-customer-btn" aria-haspopup="true" aria-expanded="false">' +
+      icon("user", 16) +
+      '<span class="shell-customer-name"></span><span class="shell-customer-number"></span></button>'
+    );
+    b.querySelector(".shell-customer-name").textContent = customer.name;
+    // Nur die Nummer, ohne Trennzeichen: das "·" gehört zwischen zwei Dinge und
+    // setzt deshalb die CSS-Regel, die auch weiß, ob der Name gerade sichtbar
+    // ist. Sonst stünde auf dem Tablet "· K-1042" mit einem Punkt, der auf
+    // nichts zeigt.
+    b.querySelector(".shell-customer-number").textContent = customer.number || "";
+    b.setAttribute("aria-label", "Aktiver Kunde: " + customer.name + (customer.number ? ", " + customer.number : "") + " — Menü öffnen");
+    chipWrap.appendChild(b);
+    chipBtn = b;
+
+    chipMenu = el('<div class="account-dropdown shell-customer-menu hidden"></div>');
+    chipWrap.appendChild(chipMenu);
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (chipMenu.classList.contains("hidden")) openChipMenu();
+      else closeChipMenu();
+    });
+    chipWrap.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !chipMenu.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeChipMenu();
+        b.focus();
+      }
+    });
+  }
+
+  function closeChipMenu() {
+    if (chipMenu && !chipMenu.classList.contains("hidden")) {
+      chipMenu.classList.add("hidden");
+      if (chipBtn) chipBtn.setAttribute("aria-expanded", "false");
+    }
+  }
+  document.addEventListener("click", closeChipMenu);
+
+  async function openChipMenu() {
+    if (!chipMenu || !customer) return;
+    chipMenu.classList.remove("hidden");
+    chipBtn.setAttribute("aria-expanded", "true");
+    chipMenu.textContent = "";
+
+    const info = el('<div class="account-info"><div class="account-name"></div><div class="account-email"></div></div>');
+    info.querySelector(".account-name").textContent = customer.name;
+    info.querySelector(".account-email").textContent = customer.number || "";
+    chipMenu.appendChild(info);
+    chipMenu.appendChild(el("<hr>"));
+
+    const actionsHost = el("<div></div>");
+    chipMenu.appendChild(actionsHost);
+    const tail = el("<div></div>");
+    chipMenu.appendChild(tail);
+
+    const sw = el('<button type="button" class="account-item">Kunde wechseln</button>');
+    sw.addEventListener("click", () => {
+      closeChipMenu();
+      openPalette({ mode: "customer" });
+    });
+    // "Entfernen" nur, wenn der Kunde aus den Prefs stammt. Kommt er aus der
+    // Adresse (?customer=), würde Entfernen nichts bewirken — die Adresse
+    // gewinnt beim nächsten Laden wieder, und ein Knopf ohne Wirkung ist
+    // schlimmer als kein Knopf.
+    if (apiAvailable && customerSource === "prefs") {
+      const rm = el('<button type="button" class="account-item is-danger">Kunde entfernen</button>');
+      rm.addEventListener("click", () => {
+        closeChipMenu();
+        setCustomer(null);
+      });
+      tail.appendChild(el("<hr>"));
+      tail.appendChild(sw);
+      tail.appendChild(rm);
+    } else {
+      tail.appendChild(el("<hr>"));
+      tail.appendChild(sw);
+    }
+
+    if (!apiAvailable) return;
+    actionsHost.appendChild(el('<div class="shell-menu-label">Wird geladen …</div>'));
+    try {
+      const data = await api("/api/console/customers/" + encodeURIComponent(customer.id) + "/quick");
+      actionsHost.textContent = "";
+      const actions = Array.isArray(data && data.actions) ? data.actions : [];
+      if (!actions.length) {
+        actionsHost.appendChild(el('<div class="shell-menu-label">Keine Schnellaktionen</div>'));
+        return;
+      }
+      actions.forEach((act) => {
+        if (!act || typeof act.label !== "string" || typeof act.url !== "string") return;
+        const a = el('<a class="account-item"></a>');
+        a.textContent = act.label;
+        a.setAttribute("href", act.url);
+        actionsHost.appendChild(a);
+      });
+    } catch (err) {
+      actionsHost.textContent = "";
+      actionsHost.appendChild(el('<div class="shell-menu-label">Schnellaktionen nicht erreichbar</div>'));
+    }
+  }
+
+  // --- Passt die Zeile? ----------------------------------------------------
+  // Eine Medienabfrage kennt nur die Fensterbreite. Wie viel Platz in der
+  // Kopfleiste übrig ist, hängt aber am Markennamen, an der Länge des
+  // Kundennamens und an den Knöpfen, die eine App selbst dort hat (tickets hat
+  // eine Glocke, mehrere Apps einen eigenen "← Dashboard"-Knopf). Auf 1366px —
+  // der häufigsten Laptop-Breite — war die Zeile damit voll und "Runbooks" schob
+  // sich über "Werkzeuge". Also wird gemessen statt geraten: passt es nicht,
+  // weichen die Wörter den Zeichen. Der Name bleibt über aria-label und title.
+  function fitNav() {
+    const header = document.querySelector("header.app-header");
+    const nav = header && header.querySelector(".shell-nav");
+    if (!header || !nav) return;
+    if (getComputedStyle(nav).display === "none") {
+      nav.classList.remove("is-icons");
+      return; // Telefon: Nav liegt im Sheet, Messung wäre bedeutungslos
+    }
+    // Solange die Schrift noch lädt, bleibt es bei Zeichen. Eine Messung auf der
+    // Ersatzschrift ist wertlos: "Dokumentation" ist in Plex Sans anders breit,
+    // und wer auf der falschen Schrift misst, entscheidet sich für Wörter, die
+    // beim Schriftwechsel übereinanderrutschen. Genau das war live zu sehen —
+    // eine knappe Sekunde lang stand "RunbookWerkzeuge" in der Leiste.
+    if (document.fonts && document.fonts.status !== "loaded") {
+      nav.classList.add("is-icons");
+      return;
+    }
+    nav.classList.remove("is-icons");
+    // Gemessen wird die Reihe der Bereiche selbst — nicht die Kopfleiste und
+    // nicht die Nav darum herum. Beide melden keinen Überlauf: der überstehende
+    // Teil liegt UNTER dem, was rechts folgt (Werkzeugmenü, Kundenchip, Suche),
+    // statt über den Rand der Leiste hinaus. Erst der Vergleich von Inhalts-
+    // und Kastenbreite genau an der Reihe zeigt, dass es zu eng ist. Beide
+    // Messpunkte, weil der überstehende Teil je nach App an der einen oder der
+    // anderen Stelle entsteht.
+    const row = nav.querySelector(".shell-links");
+    const tight =
+      (row && row.scrollWidth > row.clientWidth + 1) || nav.scrollWidth > nav.clientWidth + 1;
+    if (tight) nav.classList.add("is-icons");
+  }
+  // Zweimal messen: einmal sofort, einmal nachdem die Schriften geladen sind —
+  // mit der Ersatzschrift sind die Wörter anders breit, und eine Messung auf
+  // der falschen Schrift ist keine Messung.
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {
+    document.fonts.ready.then(fitNav).catch(() => {});
+  }
+  let fitTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(fitTimer);
+    fitTimer = setTimeout(fitNav, 100);
+  });
+
+  // Der Chip wandert zwischen Kopfleiste und eigener Zeile. Das geht nur im
+  // Skript: CSS kann ein Element nicht an eine andere Stelle im Dokument
+  // hängen, und zwei Kopien wären zwei Menüs, zwei Zustände, zwei Fehlerquellen.
+  const narrowMq = window.matchMedia ? window.matchMedia("(max-width: 640px)") : null;
+  function placeChip() {
+    if (!chipWrap) return;
+    const target = narrowMq && narrowMq.matches ? chipSlotBar : chipSlotHeader;
+    if (target && chipWrap.parentNode !== target) target.appendChild(chipWrap);
+    // Der Chip ist das breiteste veränderliche Stück der Leiste: ein langer
+    // Kundenname entscheidet darüber, ob die Bereiche noch als Wort passen.
+    fitNav();
+  }
+  if (narrowMq) {
+    const onChange = () => placeChip();
+    if (narrowMq.addEventListener) narrowMq.addEventListener("change", onChange);
+    else if (narrowMq.addListener) narrowMq.addListener(onChange);
+  }
+
+  async function setCustomer(next) {
+    customer = next && next.id ? { id: next.id, name: next.name || "", number: next.number || "" } : null;
+    customerSource = customer ? "prefs" : "none";
+    writeCachedCustomer(customer);
+    renderChip();
+    placeChip();
+    renderNavLinks();
+    renderToolbox();
+    announceCustomer();
+    if (!apiAvailable) return;
+    try {
+      await api("/api/console/prefs", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ activeCustomer: customer }),
+      });
+      if (customer) {
+        await api("/api/console/recent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customer: customer }),
+        }).catch(() => {});
+      }
+    } catch (err) {
+      toast("Kundenkontext konnte nicht gespeichert werden.", "warn");
+    }
+  }
+
+  // ==========================================================================
+  // Command Palette
+  // ==========================================================================
+  let palette = null;
+  let paletteOverlay = null;
+  let paletteInput = null;
+  let paletteList = null;
+  let paletteScope = null;
+  let paletteMode = "all"; // all | customer
+  let options = []; // [{ id, label, sub, url, kind, customer }]
+  let cursor = -1;
+  let searchTimer = null;
+  let searchSeq = 0;
+  let ignoreCustomerFilter = false;
+
+  function buildPalette() {
+    paletteOverlay = el(
+      '<div class="shell-palette-overlay hidden">' +
+      '<div class="shell-palette" role="dialog" aria-modal="true" aria-label="Suche und Befehle">' +
+      '<div class="shell-palette-head">' + icon("search", 18) +
+      '<label class="sr-only" for="shell-palette-input">Suche</label>' +
+      '<input class="shell-palette-input" id="shell-palette-input" type="text" role="combobox" autocomplete="off" ' +
+      'aria-expanded="true" aria-controls="shell-palette-list" aria-autocomplete="list" spellcheck="false">' +
+      '<button type="button" class="icon-btn shell-palette-close" aria-label="Schließen">' + icon("close", 18) + "</button>" +
+      "</div>" +
+      '<div class="shell-palette-scope hidden"></div>' +
+      '<div class="shell-palette-list" id="shell-palette-list" role="listbox" aria-label="Ergebnisse"></div>' +
+      '<div class="shell-palette-foot"><span>Pfeiltasten: bewegen</span><span>Eingabetaste: öffnen</span><span>Esc: schließen</span></div>' +
+      "</div></div>"
+    );
+    document.body.appendChild(paletteOverlay);
+    palette = paletteOverlay.querySelector(".shell-palette");
+    paletteInput = paletteOverlay.querySelector(".shell-palette-input");
+    paletteList = paletteOverlay.querySelector(".shell-palette-list");
+    paletteScope = paletteOverlay.querySelector(".shell-palette-scope");
+
+    paletteOverlay.querySelector(".shell-palette-close").addEventListener("click", closePalette);
+    paletteOverlay.addEventListener("mousedown", (ev) => {
+      if (ev.target === paletteOverlay) closePalette();
+    });
+    paletteInput.addEventListener("input", onPaletteInput);
+    paletteInput.addEventListener("keydown", onPaletteKeydown);
+  }
+
+  function openPalette(opts) {
+    if (!paletteOverlay) buildPalette();
+    paletteMode = opts && opts.mode === "customer" ? "customer" : "all";
+    ignoreCustomerFilter = false;
+    paletteInput.value = "";
+    paletteInput.setAttribute(
+      "placeholder",
+      paletteMode === "customer" ? "Kunden suchen …" : "Kunde, Ticket, Gerät, Dokument, Runbook …"
+    );
+    paletteOverlay.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    renderScopeLine();
+    renderEmptyState();
+    trapIn(palette, closePalette);
+    paletteInput.focus();
+  }
+
+  function closePalette() {
+    if (!paletteOverlay || paletteOverlay.classList.contains("hidden")) return;
+    paletteOverlay.classList.add("hidden");
+    document.body.style.overflow = "";
+    clearTimeout(searchTimer);
+    releaseTrap();
+  }
+
+  function renderScopeLine() {
+    if (!paletteScope) return;
+    paletteScope.textContent = "";
+    if (paletteMode === "customer" || !customer) {
+      paletteScope.classList.add("hidden");
+      return;
+    }
+    paletteScope.classList.remove("hidden");
+    const label = document.createElement("span");
+    label.textContent = ignoreCustomerFilter ? "Alle Kunden" : "Nur " + customer.name;
+    const btn = el('<button type="button" class="btn btn-ghost btn-sm"></button>');
+    btn.textContent = ignoreCustomerFilter ? "Auf " + customer.name + " einschränken" : "alle Kunden durchsuchen";
+    btn.addEventListener("click", () => {
+      ignoreCustomerFilter = !ignoreCustomerFilter;
+      renderScopeLine();
+      runSearch(paletteInput.value.trim(), true);
+      paletteInput.focus();
+    });
+    paletteScope.appendChild(label);
+    paletteScope.appendChild(btn);
+  }
+
+  function staticModuleOptions(query) {
+    const q = (query || "").toLowerCase();
+    const mods = CORE.concat(TOOLBOX).filter((m) => moduleAllowed(m.slug));
+    return mods
+      .filter((m) => !q || moduleLabel(m.slug, m.label).toLowerCase().indexOf(q) >= 0 || m.slug.indexOf(q) >= 0)
+      .map((m) => ({
+        kind: "modules",
+        label: moduleLabel(m.slug, m.label),
+        sub: m.slug,
+        url: withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
+      }));
+  }
+
+  function renderEmptyState() {
+    const groups = [];
+    if (paletteMode === "customer") {
+      const recent = Array.isArray(prefs.recentCustomers) ? prefs.recentCustomers : [];
+      if (recent.length) {
+        groups.push({
+          key: "customers",
+          label: "Zuletzt geöffnet",
+          results: recent.slice(0, 5).map((c) => ({
+            kind: "customers",
+            label: c.name || "",
+            sub: c.number || "",
+            customer: { id: c.id, name: c.name, number: c.number },
+          })),
+        });
+      }
+      renderGroups(groups, []);
+      if (!groups.length) renderNote("Kundennamen oder -nummer eingeben.");
+      return;
+    }
+
+    const recentMods = Array.isArray(prefs.recentModules) ? prefs.recentModules : [];
+    const recentEntries = recentMods
+      .map((slug) => CORE.concat(TOOLBOX).find((m) => m.slug === slug))
+      .filter((m) => m && moduleAllowed(m.slug))
+      .slice(0, 5)
+      .map((m) => ({
+        kind: "modules",
+        label: moduleLabel(m.slug, m.label),
+        sub: "zuletzt geöffnet",
+        url: withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
+      }));
+    if (recentEntries.length) groups.push({ key: "modules", label: "Zuletzt geöffnet", results: recentEntries });
+    groups.push({ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions("") });
+    renderGroups(groups, []);
+  }
+
+  function renderNote(text) {
+    const n = document.createElement("div");
+    n.className = "shell-palette-note";
+    n.textContent = text;
+    paletteList.appendChild(n);
+  }
+
+  function renderLoading() {
+    paletteList.textContent = "";
+    options = [];
+    cursor = -1;
+    const wrap = el('<div class="shell-palette-note"><span class="sr-only">Sucht …</span></div>');
+    for (let i = 0; i < 3; i++) wrap.appendChild(el('<div class="skeleton-line"></div>'));
+    paletteList.appendChild(wrap);
+  }
+
+  function renderGroups(groups, degraded) {
+    paletteList.textContent = "";
+    options = [];
+    cursor = -1;
+    let n = 0;
+
+    groups.forEach((g) => {
+      if (!g || !Array.isArray(g.results) || !g.results.length) return;
+      const box = document.createElement("div");
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", g.label);
+      const head = document.createElement("div");
+      head.className = "shell-palette-group";
+      head.setAttribute("aria-hidden", "true");
+      head.textContent = g.label;
+      box.appendChild(head);
+
+      g.results.forEach((r) => {
+        const id = "shell-opt-" + n++;
+        const opt = document.createElement("div");
+        opt.className = "shell-palette-opt";
+        opt.id = id;
+        opt.setAttribute("role", "option");
+        opt.setAttribute("aria-selected", "false");
+        const label = document.createElement("span");
+        label.className = "label";
+        label.textContent = r.label || "";
+        opt.appendChild(label);
+        // Der Kundenname steht in der Kundengruppe schon als Titel — ihn dort
+        // noch einmal als Beiwerk zu wiederholen, macht die Zeile länger und
+        // sagt nichts.
+        const showCustomer = r.kind !== "customers" && r.customer && r.customer.name;
+        const subText = [r.sub, showCustomer ? r.customer.name : null].filter(Boolean).join(" · ");
+        if (subText) {
+          const sub = document.createElement("span");
+          sub.className = "sub";
+          sub.textContent = subText;
+          opt.appendChild(sub);
+        }
+        const entry = Object.assign({ id: id, node: opt }, r);
+        options.push(entry);
+        opt.addEventListener("mousedown", (ev) => ev.preventDefault());
+        opt.addEventListener("click", () => activate(entry));
+        box.appendChild(opt);
+      });
+      paletteList.appendChild(box);
+    });
+
+    (degraded || []).forEach((d) => {
+      if (!d || !d.module) return;
+      const line = document.createElement("div");
+      line.className = "shell-palette-degraded";
+      line.textContent = String(d.module) + " nicht erreichbar";
+      paletteList.appendChild(line);
+    });
+
+    if (options.length) moveCursor(0);
+    else paletteInput.removeAttribute("aria-activedescendant");
+  }
+
+  function moveCursor(next) {
+    if (!options.length) return;
+    const i = ((next % options.length) + options.length) % options.length;
+    if (cursor >= 0 && options[cursor]) options[cursor].node.setAttribute("aria-selected", "false");
+    cursor = i;
+    const node = options[cursor].node;
+    node.setAttribute("aria-selected", "true");
+    paletteInput.setAttribute("aria-activedescendant", node.id);
+    if (node.scrollIntoView) node.scrollIntoView({ block: "nearest" });
+  }
+
+  function activate(entry) {
+    if (!entry) return;
+    if (paletteMode === "customer" || (entry.kind === "customers" && entry.customer)) {
+      const c = entry.customer || null;
+      closePalette();
+      if (c && c.id) setCustomer(c);
+      return;
+    }
+    if (entry.url) {
+      const slug = entry.kind === "modules" ? entry.sub : null;
+      if (slug && apiAvailable) {
+        api("/api/console/recent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ module: slug }),
+        }).catch(() => {});
+      }
+      closePalette();
+      // Ausschließlich Navigation. Die Palette führt nichts aus — eine Aktion,
+      // die die Eingabetaste in einer Trefferliste sofort ausführt, ist ein
+      // Versehen, das man nicht zurücknehmen kann.
+      location.assign(entry.url);
+    }
+  }
+
+  function onPaletteInput() {
+    const q = paletteInput.value.trim();
+    clearTimeout(searchTimer);
+    if (q.length < 2) {
+      renderEmptyState();
+      return;
+    }
+    if (!apiAvailable) {
+      paletteList.textContent = "";
+      options = [];
+      cursor = -1;
+      renderGroups([{ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) }], []);
+      renderNote("Suche auf dieser Seite nicht verfügbar.");
+      return;
+    }
+    searchTimer = setTimeout(() => runSearch(q, false), 250);
+  }
+
+  async function runSearch(q, immediate) {
+    if (!q || q.length < 2) {
+      renderEmptyState();
+      return;
+    }
+    if (!apiAvailable) return;
+    const seq = ++searchSeq;
+    if (!immediate) renderLoading();
+    const params = new URLSearchParams({ q: q, limit: "20" });
+    if (paletteMode === "customer") params.set("kind", "customers");
+    if (customer && !ignoreCustomerFilter && paletteMode !== "customer") params.set("customer", customer.id);
+    try {
+      const data = await api("/api/console/search?" + params.toString());
+      if (seq !== searchSeq) return; // eine neuere Anfrage ist schon unterwegs
+      const byKey = {};
+      (Array.isArray(data.groups) ? data.groups : []).forEach((g) => {
+        if (g && typeof g.key === "string") byKey[g.key] = g;
+      });
+      const ordered = [];
+      GROUP_ORDER.forEach((key) => {
+        if (paletteMode === "customer" && key !== "customers") return;
+        const g = byKey[key];
+        if (!g || !Array.isArray(g.results) || !g.results.length) return;
+        ordered.push({
+          key: key,
+          label: g.label || GROUP_LABELS[key] || key,
+          results: g.results.map((r) => ({
+            kind: key,
+            label: typeof r.label === "string" ? r.label : "",
+            sub: typeof r.sub === "string" ? r.sub : "",
+            url: typeof r.url === "string" ? r.url : "",
+            customer: r.customer && r.customer.id ? r.customer : null,
+          })),
+        });
+      });
+      if (paletteMode !== "customer") {
+        const mods = staticModuleOptions(q);
+        if (mods.length && !byKey.modules) ordered.push({ key: "modules", label: GROUP_LABELS.modules, results: mods });
+      }
+      renderGroups(ordered, Array.isArray(data.degraded) ? data.degraded : []);
+      if (!options.length) renderNote("Keine Treffer für „" + q + "“.");
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      renderGroups([{ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) }], []);
+      renderNote("Suche nicht erreichbar — nur Module werden angezeigt.");
+    }
+  }
+
+  function onPaletteKeydown(ev) {
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      moveCursor(cursor + 1);
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      moveCursor(cursor - 1);
+    } else if (ev.key === "Home" && options.length) {
+      ev.preventDefault();
+      moveCursor(0);
+    } else if (ev.key === "End" && options.length) {
+      ev.preventDefault();
+      moveCursor(options.length - 1);
+    } else if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (cursor >= 0 && options[cursor]) activate(options[cursor]);
+    }
+    // Escape behandelt shared/dialog.js (capture) und ruft closePalette.
+  }
+
+  // Strg/Cmd+K von überall. "/" bleibt bewusst frei: mehrere Apps benutzen es
+  // schon für ihre eigene Suche auf der Seite, und eine Taste, die je nach
+  // Modul etwas anderes tut, ist schlimmer als zwei Tasten.
+  document.addEventListener("keydown", (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "k" || ev.key === "K")) {
+      ev.preventDefault();
+      if (paletteOverlay && !paletteOverlay.classList.contains("hidden")) closePalette();
+      else openPalette();
+    }
+  });
+
+  // ==========================================================================
+  // Mobiles Sheet
+  // ==========================================================================
+  let sheetOverlay = null;
+  let sheetEl = null;
+  let burgerBtn = null;
+
+  function openSheet() {
+    burgerBtn = document.querySelector(".shell-burger");
+    if (!sheetOverlay) {
+      sheetOverlay = el('<div class="sheet-overlay hidden"></div>');
+      sheetEl = el(
+        '<div class="sheet hidden" role="dialog" aria-modal="true" aria-label="Navigation">' +
+        '<div class="sheet-head"><h2>Navigation</h2>' +
+        '<button type="button" class="icon-btn sheet-close" aria-label="Schließen">' + icon("close", 18) + "</button></div>" +
+        '<div class="sheet-body"></div></div>'
+      );
+      document.body.appendChild(sheetOverlay);
+      document.body.appendChild(sheetEl);
+      sheetOverlay.addEventListener("click", closeSheet);
+      sheetEl.querySelector(".sheet-close").addEventListener("click", closeSheet);
+    }
+    renderSheetBody();
+    sheetOverlay.classList.remove("hidden");
+    sheetEl.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    if (burgerBtn) burgerBtn.setAttribute("aria-expanded", "true");
+    trapIn(sheetEl, closeSheet);
+    const first = sheetEl.querySelector(".sheet-item, .sheet-close");
+    if (first) first.focus();
+  }
+
+  function closeSheet() {
+    if (!sheetEl || sheetEl.classList.contains("hidden")) return;
+    sheetOverlay.classList.add("hidden");
+    sheetEl.classList.add("hidden");
+    document.body.style.overflow = "";
+    if (burgerBtn) burgerBtn.setAttribute("aria-expanded", "false");
+    releaseTrap();
+  }
+
+  function sheetLink(label, href, current) {
+    const a = el('<a class="sheet-item"></a>');
+    a.textContent = label;
+    a.setAttribute("href", href);
+    if (current) a.setAttribute("aria-current", "page");
+    return a;
+  }
+
+  function renderSheetBody() {
+    const body = sheetEl.querySelector(".sheet-body");
+    body.textContent = "";
+
+    // Die Suche steht oben: Strg+K greift auf dem Telefon nicht, also muss sie
+    // hier der erste Eintrag sein und nicht unter neun Werkzeugen liegen.
+    const search = el('<button type="button" class="sheet-item">' + icon("search", 18) + "<span>Suchen …</span></button>");
+    search.addEventListener("click", () => {
+      closeSheet();
+      openPalette();
+    });
+    body.appendChild(search);
+
+    const coreSec = el('<div class="sheet-section"><div class="section-label">Bereiche</div></div>');
+    CORE.forEach((m) => {
+      if (!moduleAllowed(m.slug)) return;
+      coreSec.appendChild(
+        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug)
+      );
+    });
+    body.appendChild(coreSec);
+
+    const toolSec = el('<div class="sheet-section"><div class="section-label">Werkzeuge</div></div>');
+    toolboxEntries().forEach((m) => {
+      toolSec.appendChild(
+        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug)
+      );
+    });
+    body.appendChild(toolSec);
+
+    const recent = (Array.isArray(prefs.recentModules) ? prefs.recentModules : [])
+      .map((slug) => CORE.concat(TOOLBOX).find((m) => m.slug === slug))
+      .filter((m) => m && moduleAllowed(m.slug))
+      .slice(0, 5);
+    if (recent.length) {
+      const recSec = el('<div class="sheet-section"><div class="section-label">Zuletzt</div></div>');
+      recent.forEach((m) => {
+        recSec.appendChild(
+          sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), false)
+        );
+      });
+      body.appendChild(recSec);
+    }
+  }
+
+  // ==========================================================================
+  // Anreicherung über die Console-API
+  // ==========================================================================
+  async function refreshNav() {
+    try {
+      const data = await api("/api/console/nav");
+      if (!data || !Array.isArray(data.modules)) return false;
+      nav = data;
+      apiAvailable = true;
+      prefs = Object.assign(
+        { favorites: [], recentCustomers: [], recentModules: [], savedFilters: {}, startView: null },
+        data.prefs || {}
+      );
+
+      // Die Adresse gewinnt über die Prefs: wer einem Deep-Link folgt, arbeitet
+      // an DIESEM Kunden. Die Prefs werden dabei nicht überschrieben — sonst
+      // würde ein einziger geteilter Link den Arbeitskontext eines Kollegen
+      // dauerhaft umstellen.
+      const urlId = customerFromUrl();
+      const pref = prefs.activeCustomer && prefs.activeCustomer.id ? prefs.activeCustomer : null;
+      if (urlId) {
+        if (pref && pref.id === urlId) {
+          customer = pref;
+          customerSource = "prefs";
+        } else if (!customer || customer.id !== urlId) {
+          customer = { id: urlId, name: customer && customer.id === urlId ? customer.name : "Kunde aus Adresse", number: "" };
+          customerSource = "url";
+          resolveUrlCustomer(urlId);
+        }
+      } else if (pref) {
+        customer = { id: pref.id, name: pref.name || "", number: pref.number || "" };
+        customerSource = "prefs";
+        writeCachedCustomer(customer);
+      } else {
+        customer = null;
+        customerSource = "none";
+        writeCachedCustomer(null);
+      }
+
+      renderNavLinks();
+      renderToolbox();
+      renderChip();
+      placeChip();
+      announceCustomer();
+      return true;
+    } catch (err) {
+      // 401/403/404/Netzfehler: statischer Modus bleibt, nichts wird gemeldet.
+      apiAvailable = false;
+      return false;
+    }
+  }
+
+  // Ein Kunde aus der Adresse hat erst mal nur eine Kennung. Den Namen holt die
+  // Chip-Anzeige nach, damit dort nicht dauerhaft "Kunde aus Adresse" steht.
+  async function resolveUrlCustomer(id) {
+    try {
+      const data = await api("/api/console/customers/" + encodeURIComponent(id) + "/quick");
+      if (!data || !data.customer || !data.customer.id || data.customer.id !== id) return;
+      if (!customer || customer.id !== id) return;
+      customer = { id: id, name: data.customer.name || "", number: data.customer.number || "" };
+      renderChip();
+      placeChip();
+      announceCustomer();
+    } catch (err) {
+      /* bleibt bei der Kennung — kein Grund, die Seite damit zu behelligen */
+    }
+  }
+
+  // ==========================================================================
+  // Start
+  // ==========================================================================
+  function init() {
+    ensureSkipLinkAndLandmarks();
+    ensureToastRegion();
+
+    // Sofort-Render aus dem Sitzungsspeicher: die Kopfzeile soll nicht erst
+    // leer sein und dann nachspringen. Der Cache liegt per Herkunft, ist keine
+    // Quelle und wird von der API sofort korrigiert.
+    // Auch auf Werkzeugen ohne Kundenbezug gelesen: der Chip zeigt dort den
+    // aktiven Kunden gedämpft an, statt ihn wortlos verschwinden zu lassen.
+    const cached = readCachedCustomer();
+    if (cached) {
+      customer = cached;
+      customerSource = "cache";
+    }
+    const urlId = customerFromUrl();
+    if (urlId && (!customer || customer.id !== urlId)) {
+      customer = { id: urlId, name: "Kunde aus Adresse", number: "" };
+      customerSource = "url";
+    }
+
+    if (!buildShell()) return;
+    announceCustomer();
+    ensureDialog(); // im Hintergrund, damit das erste Strg+K sofort sitzt
+    refreshNav();
+  }
+
+  // Öffentliche Schnittstelle. window.stack ist von links.js eingefroren, also
+  // ist window.stackShell die verbindliche Adresse; der Versuch, stack.shell zu
+  // ergänzen, ist nur Bequemlichkeit und darf scheitern.
+  const shellApi = {
+    openPalette: openPalette,
+    setCustomer: setCustomer,
+    toast: toast,
+    refreshNav: refreshNav,
+  };
+  Object.defineProperty(shellApi, "customer", {
+    enumerable: true,
+    get: function () {
+      return customer ? Object.assign({}, customer) : null;
+    },
+  });
+  window.stackShell = shellApi;
+  try {
+    if (window.stack && !window.stack.shell) window.stack.shell = shellApi;
+  } catch (err) {
+    /* eingefroren — erwartet, window.stackShell ist der Vertrag */
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

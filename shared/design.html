@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Designvorlage</title>
 <link rel="stylesheet" href="/shared/tokens.css">
+<!-- Die Designvorlage führt auch die Shell-Bausteine vor (Abschnitt „App-Shell“) und braucht
+     deren Stilblatt dafür. Das Skript selbst wird hier bewusst NICHT geladen: diese Seite soll
+     die Bausteine zeigen, nicht selbst navigieren. -->
+<link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">
 <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
 <script src="/shared/brand.js"></script>
@@ -103,6 +107,8 @@
     <a href="#tabelle">Tabelle und Fakten</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
+    <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
+    <a href="#shell">App-Shell</a>
     <a href="#bewegung">Bewegung</a>
     <a href="#barrierefrei">Barrierefreiheit</a>
   </nav>
@@ -477,6 +483,219 @@
     <div class="callout">
       Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Er sagt, was als Nächstes
       zu tun ist, und hat den Knopf dafür gleich dabei.
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <!-- ================================================================== -->
+  <section id="konsole">
+    <h2>Konsole — Toast, Teilausfall, Filter, Panel</h2>
+    <p>Bausteine, die erst entstehen, wenn fünfzehn Werkzeuge eine gemeinsame Oberfläche werden.
+       Alle benutzen die semantische Alias-Schicht (<code>--surface-raised</code>,
+       <code>--text-secondary</code>, <code>--status-*</code>) und stimmen dadurch in hell und
+       dunkel ohne eigenen Dark-Block.</p>
+
+    <h3>Toast</h3>
+    <p>Rückmeldung zu etwas, das nicht an der Stelle steht, an der man hinsieht. Für Rückmeldung
+       <em>am</em> Auslöser bleibt <code>.flash</code> richtig.</p>
+    <div class="demo block">
+      <div class="toast-region" style="position: static; max-width: none;">
+        <div class="toast">Kunde gewechselt: Musterbau GmbH</div>
+        <div class="toast toast-warn">Favorit konnte nicht gespeichert werden.</div>
+        <div class="toast toast-danger">Speichern fehlgeschlagen — Verbindung unterbrochen.</div>
+      </div>
+      <pre><code>&lt;div id="toast-region" class="toast-region" role="status" aria-live="polite"&gt;&lt;/div&gt;
+window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
+    </div>
+
+    <h3>Teilausfall</h3>
+    <p>Eine Ansicht aus mehreren Quellen hat einen dritten Zustand: sie stimmt, aber nicht
+       vollständig. Immer mit Zahl und immer mit einem Weg zurück.</p>
+    <div class="demo block">
+      <div class="degraded-banner">
+        <span class="degraded-banner-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
+        <span>3 von 5 Quellen nicht erreichbar —
+          <button type="button" class="btn btn-ghost btn-sm">erneut versuchen</button>
+        </span>
+      </div>
+    </div>
+
+    <h3>Filterleiste</h3>
+    <div class="demo block">
+      <div class="filterbar">
+        <span class="filterbar-label">Filter</span>
+        <div class="chips" role="group" aria-label="Filter">
+          <button type="button" class="chip" aria-pressed="true">Offen<span class="chip-count">12</span></button>
+          <button type="button" class="chip" aria-pressed="false">Kritisch</button>
+          <button type="button" class="chip" aria-pressed="false">Mir zugewiesen</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm filterbar-reset">Zurücksetzen</button>
+      </div>
+    </div>
+
+    <h3>Aufmerksamkeitszeile</h3>
+    <p>Die Zeile der Attention Queue. Der Streifen links ist Farbe und trägt deshalb nichts allein —
+       Zeichen und Wort daneben tragen die Aussage: <strong>●&nbsp;kritisch</strong>,
+       <strong>!&nbsp;Warnung</strong>, <strong>i&nbsp;Info</strong>.</p>
+    <div class="demo block">
+      <div class="attention-row is-critical">
+        <span class="attention-severity"><span class="attention-sign" aria-hidden="true">●</span>kritisch</span>
+        <div class="attention-main">
+          <div class="attention-object">sw-core-01</div>
+          <p class="attention-problem">Antwortet seit 12 Minuten nicht.</p>
+          <p class="attention-meta"><span>Musterbau GmbH</span><span>seit 12 Min.</span><span>Standort Ulm ohne Netz</span></p>
+        </div>
+        <div class="attention-action"><a class="btn btn-ghost btn-sm" href="#konsole">Monitor öffnen</a></div>
+      </div>
+      <div class="attention-row is-warning">
+        <span class="attention-severity"><span class="attention-sign" aria-hidden="true">!</span>Warnung</span>
+        <div class="attention-main">
+          <div class="attention-object">T-1024 Drucker im EG druckt nicht</div>
+          <p class="attention-problem">Reaktionszeit läuft in 40 Minuten ab.</p>
+          <p class="attention-meta"><span>Musterbau GmbH</span><span>seit 3 Std.</span><span>Zuständig: MOH</span></p>
+        </div>
+        <div class="attention-action"><a class="btn btn-ghost btn-sm" href="#konsole">Ticket öffnen</a></div>
+      </div>
+      <div class="attention-row is-info">
+        <span class="attention-severity"><span class="attention-sign" aria-hidden="true">i</span>Info</span>
+        <div class="attention-main">
+          <div class="attention-object">Zertifikat kunde.de</div>
+          <p class="attention-problem">Läuft in 21 Tagen ab.</p>
+          <p class="attention-meta"><span>seit heute</span></p>
+        </div>
+        <div class="attention-action"><a class="btn btn-ghost btn-sm" href="#konsole">Ansehen</a></div>
+      </div>
+    </div>
+
+    <h3>Speicherstand</h3>
+    <p>Ein Formular, das von selbst speichert, muss sagen, wo es damit steht — mit Zeichen, nicht
+       nur in Farbe. Das Element trägt <code>role="status"</code>.</p>
+    <div class="demo">
+      <span class="autosave-status" role="status">Speichert …</span>
+      <span class="autosave-status is-saved" role="status">Gespeichert ✓</span>
+      <span class="autosave-status is-error" role="status">Speichern fehlgeschlagen ✕</span>
+    </div>
+
+    <h3>Tabelle: dicht, Zeilen-Link, Karten</h3>
+    <p><code>.is-compact</code> für Listen, die man überfliegt. <code>.row-link</code> macht die
+       ganze Zeile zum Weg zum Objekt. <code>.is-cards</code> wird unter 640&nbsp;px zur
+       Kartenliste — <strong>jede Zelle braucht dann <code>data-label</code></strong>, sonst steht
+       der Wert ohne Beschriftung da, sobald der Tabellenkopf weg ist.</p>
+    <div class="demo block">
+      <table class="data-table is-compact is-cards">
+        <thead>
+          <tr><th scope="col">Kunde</th><th scope="col">Nummer</th><th scope="col">Offen</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td data-label="Kunde"><a class="row-link" href="#konsole">Musterbau GmbH</a></td>
+            <td data-label="Nummer" class="mono">K-1042</td>
+            <td data-label="Offen" class="num">7</td>
+          </tr>
+          <tr>
+            <td data-label="Kunde"><a class="row-link" href="#konsole">Seeblick Hotel KG</a></td>
+            <td data-label="Nummer" class="mono">K-1043</td>
+            <td data-label="Offen" class="num">2</td>
+          </tr>
+        </tbody>
+      </table>
+      <pre><code>&lt;table class="data-table is-compact is-cards"&gt;
+  &lt;td data-label="Kunde"&gt;&lt;a class="row-link" href="…"&gt;Musterbau GmbH&lt;/a&gt;&lt;/td&gt;</code></pre>
+    </div>
+
+    <h3>Sidepanel und Sheet</h3>
+    <p>Detail <em>neben</em> dem Zusammenhang statt an seiner Stelle (<code>.sidepanel</code>,
+       rechts) und das Menü von unten für den Daumen (<code>.sheet</code>). Beide sind modal:
+       <code>role="dialog" aria-modal="true"</code>, Fokusfalle und Escape kommen aus
+       <code>/shared/dialog.js</code>.</p>
+    <div class="demo block">
+      <pre><code>window.stackDialog.trap(panelEl, { onClose: close });   // beim Öffnen
+window.stackDialog.release();                          // beim Schließen, gibt den Fokus zurück</code></pre>
+      <div class="card-list">
+        <div class="card-list-item">
+          <div class="card-list-title">.sidepanel</div>
+          <div class="card-list-field"><span class="label">Breite</span><span>min(420px, 100vw), unter 640&nbsp;px voll</span></div>
+          <div class="card-list-field"><span class="label">Teile</span><span>.sidepanel-head / -body / -foot</span></div>
+        </div>
+        <div class="card-list-item">
+          <div class="card-list-title">.sheet</div>
+          <div class="card-list-field"><span class="label">Lage</span><span>unten, max. 80&nbsp;vh, Scroll-Sperre am body</span></div>
+          <div class="card-list-field"><span class="label">Teile</span><span>.sheet-head / .sheet-section / .sheet-item</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="shell">
+    <h2>App-Shell</h2>
+    <p>Die gemeinsame Kopfzeile (<code>/shared/app-shell.js</code> + <code>app-shell.css</code>)
+       baut sich in die vorhandene <code>&lt;header class="app-header"&gt;</code> hinein. Keine App
+       schreibt diese Navigation selbst.</p>
+
+    <div class="demo block">
+      <pre><code>&lt;!-- head, nach links.js --&gt;
+&lt;link rel="stylesheet" href="/shared/app-shell.css"&gt;
+
+&lt;body&gt;
+  &lt;a class="skip-link" href="#main"&gt;Zum Hauptinhalt&lt;/a&gt;
+  &lt;header class="app-header"&gt;
+    &lt;span class="brand"&gt;…&lt;/span&gt;            &lt;!-- bleibt, Shell hängt sich dahinter --&gt;
+    &lt;nav aria-label="Kontoaktionen"&gt;…&lt;/nav&gt;  &lt;!-- bleibt rechts --&gt;
+  &lt;/header&gt;
+  &lt;main id="main"&gt;…&lt;/main&gt;
+
+  &lt;script src="/shared/dialog.js"&gt;&lt;/script&gt;
+  &lt;script src="/shared/app-shell.js"&gt;&lt;/script&gt;
+  &lt;script src="/shared/assistant-widget.js"&gt;&lt;/script&gt;</code></pre>
+    </div>
+
+    <div class="demo block">
+      <table class="data-table">
+        <tbody>
+          <tr><td><code>&lt;html data-app="tickets"&gt;</code></td><td>bestimmt, welcher Bereich <code>aria-current="page"</code> bekommt</td></tr>
+          <tr><td><code>&lt;html data-shell-customer="off"&gt;</code></td><td>Werkzeug ohne Kundenbezug: der Chip wird gedämpft angezeigt, nie stillschweigend entfernt</td></tr>
+          <tr><td><code>&lt;main id="…"&gt;</code></td><td>Ziel des Skip-Links; fehlt die id, setzt die Shell <code>id="main"</code></td></tr>
+          <tr><td>Strg/Cmd + K</td><td>Command Palette. <code>/</code> bleibt den Apps</td></tr>
+          <tr><td>&lt; 640&nbsp;px</td><td>Hamburger → Sheet; Kundenchip in eigener Zeile unter der Leiste</td></tr>
+          <tr><td>640–880&nbsp;px</td><td>Bereiche als Zeichen mit <code>aria-label</code> und <code>title</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Kundenchip</h3>
+    <p>Drei Zustände, und jeder sagt etwas anderes.</p>
+    <div class="demo">
+      <div class="shell-customer is-empty" style="position: static">
+        <button type="button" class="shell-customer-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Kunde wählen</span></button>
+      </div>
+      <div class="shell-customer is-active" style="position: static">
+        <button type="button" class="shell-customer-btn" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span><span class="shell-customer-number">· K-1042</span></button>
+      </div>
+      <div class="shell-customer is-off" style="position: static">
+        <span class="shell-customer-btn" title="In diesem Werkzeug ohne Kundenbezug: Musterbau GmbH"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg><span class="shell-customer-name">Musterbau GmbH</span></span>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Die Shell läuft ohne Backend.</strong> Navigation und Werkzeugmenü entstehen aus
+      <code>window.stack.url()</code>; <code>GET /api/console/nav</code> reichert nur an (Rechte,
+      Favoriten, Zuletzt, aktiver Kunde). Antwortet die Console-API nicht, bleibt der statische
+      Modus — <strong>ohne</strong> sichtbare Fehlermeldung. Ein Rahmen, der eine funktionierende
+      App mit einer roten Leiste überzieht, weil ein Zusatzdienst schweigt, macht sie kaputt statt
+      sie zu retten.
+    </div>
+
+    <div class="demo block">
+      <pre><code>window.stackShell.openPalette()            // Command Palette öffnen
+window.stackShell.setCustomer({id,name,number} | null)
+window.stackShell.toast("Gespeichert", "ok")
+window.stackShell.refreshNav()
+window.stackShell.customer                 // {id,name,number} | null  (Getter)
+
+document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder null */);</code></pre>
+      <p><code>links.js</code> friert <code>window.stack</code> ein — verbindlich ist deshalb
+         <code>window.stackShell</code>.</p>
     </div>
   </section>
 

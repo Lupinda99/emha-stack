@@ -63,8 +63,25 @@
     .ops-assistant-msg { padding: 0.6rem 0.8rem; border-radius: var(--radius-sm); font-size: 0.88rem; line-height: 1.4; max-width: 90%; white-space: pre-wrap; }
     .ops-assistant-msg-user { background: var(--accent-solid); color: white; align-self: flex-end; }
     .ops-assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
+    .ops-assistant-intro { color: var(--muted); font-size: 0.85rem; line-height: 1.45; }
+    .ops-assistant-examples { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0 1rem 0.8rem; }
+    .ops-assistant-examples:empty { display: none; }
     .ops-assistant-proposal { background: var(--bg); border: 1px solid var(--accent-solid); border-radius: var(--radius-sm); padding: 0.7rem 0.8rem; align-self: flex-start; max-width: 92%; }
+    .ops-assistant-proposal.is-critical { border-color: var(--danger); }
     .ops-assistant-proposal .desc { font-size: 0.88rem; margin-bottom: 0.5rem; }
+    /* Risiko als Wort, nicht als Farbe: wer den Rotton nicht unterscheidet, muss
+       trotzdem lesen können, ob hier etwas gelöscht wird. */
+    .ops-assistant-risk {
+      display: inline-flex; align-items: center; gap: 5px; margin-bottom: 0.5rem;
+      font-size: 0.75rem; font-weight: 600; color: var(--muted);
+    }
+    .ops-assistant-risk.is-write { color: var(--warn); }
+    .ops-assistant-risk.is-critical { color: var(--danger); }
+    .ops-assistant-affected { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.8rem; color: var(--text); }
+    .ops-assistant-affected li { margin: 1px 0; }
+    .ops-assistant-gate { margin-bottom: 0.6rem; }
+    .ops-assistant-gate label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 0.2rem; }
+    .ops-assistant-gate input { margin: 0; font-family: var(--font-mono); text-transform: uppercase; }
     .ops-assistant-proposal .call { margin-bottom: 0.6rem; font-size: 0.78rem; }
     .ops-assistant-proposal .call summary { cursor: pointer; color: var(--muted); }
     .ops-assistant-proposal .call summary code { font-size: 0.78rem; word-break: break-all; }
@@ -160,8 +177,90 @@
     }
   }
 
+  // --- Profil je Modul ---------------------------------------------------------------------------
+  // GET /api/assistant/profile -> { title, intro, placeholder, examples:[…], capabilities:[{key,label,risk}] }
+  //
+  // Warum das sein muss: der Platzhalter im Eingabefeld war bis hierher ein doku-Beispiel
+  // ("Kunde Musterbau, Port 8 im EG mit Switch Port 20 verbinden") — auf jeder anderen Seite eine
+  // Anleitung zu etwas, das dort gar nicht geht. Ein Beispiel, das nicht funktioniert, ist
+  // schlimmer als keines: es lehrt die falsche Erwartung und der erste Versuch scheitert.
+  // Jedes Backend beschreibt deshalb selbst, was es kann. Fehlt das Profil, steht hier bewusst
+  // etwas Allgemeines OHNE technisches Beispiel.
+  const GENERIC_PROFILE = {
+    title: "Assistent",
+    intro:
+      "Was soll ich vorbereiten? Ich schlage die Aktion vor, du bestätigst sie — es passiert nichts ohne deine Bestätigung.",
+    placeholder: "Frage oder Auftrag, z. B. „Zeige offene Punkte von Kunde …“",
+    examples: [],
+    capabilities: [],
+  };
+
+  async function loadProfile() {
+    try {
+      const res = await fetch("/api/assistant/profile", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) return GENERIC_PROFILE;
+      const data = await res.json();
+      if (!data || typeof data !== "object") return GENERIC_PROFILE;
+      return {
+        title: typeof data.title === "string" && data.title.trim() ? data.title.trim() : GENERIC_PROFILE.title,
+        intro: typeof data.intro === "string" && data.intro.trim() ? data.intro.trim() : GENERIC_PROFILE.intro,
+        placeholder:
+          typeof data.placeholder === "string" && data.placeholder.trim()
+            ? data.placeholder.trim()
+            : GENERIC_PROFILE.placeholder,
+        examples: Array.isArray(data.examples) ? data.examples.filter((e) => typeof e === "string" && e.trim()).slice(0, 6) : [],
+        capabilities: Array.isArray(data.capabilities) ? data.capabilities.filter((c) => c && typeof c.key === "string") : [],
+      };
+    } catch (err) {
+      return GENERIC_PROFILE;
+    }
+  }
+
+  // --- Risiko ------------------------------------------------------------------------------------
+  // Drei Stufen, und für jede ein Wort. Die Farbe verstärkt, sie trägt nicht.
+  const RISK_WORDS = {
+    read: "Nur lesend",
+    write: "Verändert Daten",
+    critical: "Kritisch — schwer rückgängig zu machen",
+  };
+  function riskOf(data, profile) {
+    if (typeof data.risk === "string" && RISK_WORDS[data.risk]) return data.risk;
+    const key = data.action || data.capability || null;
+    if (key && profile && Array.isArray(profile.capabilities)) {
+      const cap = profile.capabilities.find((c) => c.key === key);
+      if (cap && RISK_WORDS[cap.risk]) return cap.risk;
+    }
+    // Ohne Angabe aus der Methode abgeleitet, und im Zweifel nach oben: ein
+    // DELETE ohne Risikoangabe ist kritisch, nicht harmlos.
+    const method = String(data.api && data.api.method).toUpperCase();
+    if (method === "GET") return "read";
+    if (method === "DELETE") return "critical";
+    return "write";
+  }
+  // Betroffene Objekte: entweder Zeichenketten oder { type, label }.
+  function affectedList(data) {
+    const src = Array.isArray(data.affected) ? data.affected : Array.isArray(data.objects) ? data.objects : [];
+    return src
+      .map((o) => {
+        if (typeof o === "string") return o;
+        if (o && typeof o === "object") {
+          const label = typeof o.label === "string" ? o.label : "";
+          const type = typeof o.type === "string" ? o.type : "";
+          return type && label ? type + ": " + label : label || type;
+        }
+        return "";
+      })
+      .filter(Boolean)
+      .slice(0, 12);
+  }
+
   async function init() {
     if (!(await backendAvailable())) return;
+    const profile = await loadProfile();
 
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -173,13 +272,14 @@
     const panel = el(`
       <div class="ops-assistant-panel hidden" role="dialog" aria-label="Assistent">
         <div class="ops-assistant-header">
-          <strong>Assistent</strong>
+          <strong class="ops-assistant-title"></strong>
           <button class="ops-assistant-close" aria-label="Schließen">×</button>
         </div>
         <div class="ops-assistant-messages"></div>
+        <div class="ops-assistant-examples"></div>
         <form class="ops-assistant-form">
           <label for="ops-assistant-input" class="sr-only">Nachricht an den Assistenten</label>
-          <input type="text" id="ops-assistant-input" placeholder="z.B. Kunde Musterbau, Port 8 im EG mit Switch Port 20 verbinden" autocomplete="off">
+          <input type="text" id="ops-assistant-input" autocomplete="off">
           <button type="submit" class="btn btn-primary">Senden</button>
         </form>
       </div>
@@ -191,9 +291,32 @@
     const form = panel.querySelector(".ops-assistant-form");
     const input = form.querySelector("input");
     const closeBtn = panel.querySelector(".ops-assistant-close");
+    const examplesEl = panel.querySelector(".ops-assistant-examples");
+
+    // Titel und Platzhalter kommen aus dem Profil des Moduls — per textContent
+    // bzw. setAttribute, nie über innerHTML: es ist Servertext, kein Markup.
+    panel.querySelector(".ops-assistant-title").textContent = profile.title;
+    panel.setAttribute("aria-label", profile.title);
+    fab.setAttribute("aria-label", profile.title + " öffnen");
+    input.setAttribute("placeholder", profile.placeholder);
+
+    // Beispiele als anklickbare Pillen statt als Absatz: ein Beispiel, das man
+    // abtippen muss, wird nicht benutzt.
+    profile.examples.forEach((text) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = text;
+      chip.addEventListener("click", () => {
+        input.value = text;
+        input.focus();
+      });
+      examplesEl.appendChild(chip);
+    });
 
     let history = [];
     let greeted = false;
+    let gateSeq = 0;
     // Non-modal by design: the panel has no backdrop and never traps focus, so the rest of the page
     // stays reachable while it's open (a deliberate choice, not an oversight — see the header
     // comment at the top of this file). role="dialog" without aria-modal is the correct ARIA shape
@@ -206,7 +329,9 @@
       panel.classList.remove("hidden");
       if (!greeted) {
         greeted = true;
-        addBotMessage("Was soll ich vorbereiten? Ich schlage die Aktion vor, du bestätigst sie — es passiert nichts ohne deine Bestätigung.");
+        const intro = el(`<div class="ops-assistant-intro"></div>`);
+        intro.textContent = profile.intro;
+        messagesEl.appendChild(intro);
       }
       input.focus();
     }
@@ -235,9 +360,16 @@
     function addProposal(data) {
       const method = String(data.api.method).toUpperCase();
       const paramsJson = method === "DELETE" ? "" : JSON.stringify(maskParams(data.params), null, 2);
+      const risk = riskOf(data, profile);
+      const affected = affectedList(data);
       const card = el(`
-        <div class="ops-assistant-proposal">
+        <div class="ops-assistant-proposal${risk === "critical" ? " is-critical" : ""}">
+          <div class="ops-assistant-risk is-${escapeHtml(risk)}">
+            <span aria-hidden="true">${risk === "critical" ? "●" : risk === "write" ? "!" : "i"}</span>
+            <span class="risk-word"></span>
+          </div>
           <div class="desc">${escapeHtml(data.description)}</div>
+          <ul class="ops-assistant-affected"></ul>
           <details class="call">
             <summary><code>${escapeHtml(method)} ${escapeHtml(data.api.path)}</code></summary>
             <pre>${escapeHtml(paramsJson || "(kein Inhalt)")}</pre>
@@ -248,6 +380,41 @@
           </div>
         </div>
       `);
+      card.querySelector(".risk-word").textContent = RISK_WORDS[risk];
+
+      const affectedEl = card.querySelector(".ops-assistant-affected");
+      if (affected.length) {
+        affected.forEach((line) => {
+          const li = document.createElement("li");
+          li.textContent = line;
+          affectedEl.appendChild(li);
+        });
+      } else {
+        affectedEl.remove();
+      }
+
+      // Kritische Aktionen bekommen eine zweite Hürde: ein Wort abtippen. Nicht
+      // als Schikane, sondern weil der Bestätigen-Knopf an derselben Stelle
+      // steht wie bei jeder harmlosen Aktion davor — und die Hand dorthin
+      // schneller ist als das Auge auf den Text. Das Abtippen unterbricht genau
+      // diesen Automatismus.
+      const confirmBtn = card.querySelector(".confirm-btn");
+      if (risk === "critical") {
+        const gate = el(`
+          <div class="ops-assistant-gate">
+            <label for="ops-assistant-gate-${gateSeq}">Zum Bestätigen AUSFÜHREN eintippen</label>
+            <input type="text" id="ops-assistant-gate-${gateSeq}" autocomplete="off">
+          </div>
+        `);
+        gateSeq += 1;
+        const gateInput = gate.querySelector("input");
+        confirmBtn.disabled = true;
+        gateInput.addEventListener("input", () => {
+          confirmBtn.disabled = gateInput.value.trim().toUpperCase() !== "AUSFÜHREN";
+        });
+        card.querySelector(".actions").before(gate);
+      }
+
       card.querySelector(".cancel-btn").addEventListener("click", () => {
         card.remove();
         addBotMessage("Verworfen — nichts wurde verändert.");
@@ -296,10 +463,26 @@
         } catch (err) {
           pageContext = undefined;
         }
+        // Der aktive Kunde der App-Shell reist mit: ohne ihn muss der Nutzer in
+        // jedem Satz wiederholen, an wem er gerade arbeitet. Das Backend darf ihn
+        // benutzen, um die Auswahl einzugrenzen — als Berechtigung zählt er
+        // ausdrücklich NICHT (der Server leitet Rechte aus der Sitzung ab, nie
+        // aus einem Wert, den der Browser mitschickt).
+        let activeCustomer = null;
+        try {
+          activeCustomer = (window.stackShell && window.stackShell.customer) || null;
+        } catch (err) {
+          activeCustomer = null;
+        }
         const res = await fetch("/api/assistant/interpret", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text, history, pageContext }),
+          body: JSON.stringify({
+            message: text,
+            history,
+            pageContext,
+            context: { customer: activeCustomer },
+          }),
         });
         typing.remove();
         if (res.status === 404) {
