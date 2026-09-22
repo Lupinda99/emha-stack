@@ -390,21 +390,28 @@ function drainFlash() {
 }
 
 // --- Routing (Hash) -----------------------------------------------------------------------------
-// Sichtbar sind fünf Reiter: vier Arbeitsansichten und der Sammelreiter „Verwaltung". Dessen vier
-// Unterpunkte behalten ihre bisherigen Adressen (#/customers, #/report, #/stats, #/admin) — ein
-// alter Link, ein Lesezeichen oder eine E-Mail von gestern landet weiterhin genau dort, nur eben
-// mit der Pillenleiste darüber. #/verwaltung öffnet den zuletzt benutzten Unterpunkt.
-const TABS = ["overview", "tickets", "board", "contracts", "verwaltung", "customers", "report", "stats", "admin", "new"];
-// Unterpunkt -> Reiter, unter dem er hängt.
-const SUBTAB_PARENT = { customers: "verwaltung", report: "verwaltung", stats: "verwaltung", admin: "verwaltung" };
-const ADMIN_SECTIONS = [
-  { key: "customers", label: "Kunden", adminOnly: false },
-  { key: "report", label: "Leistungsnachweis", adminOnly: false },
-  { key: "stats", label: "Berichte", adminOnly: false },
-  { key: "admin", label: "Einstellungen", adminOnly: true },
-];
+// Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1+2.5): drei Reiter für das
+// Tägliche (Übersicht · Tickets · Board). Alles andere ist eine eigene Seite, erreichbar über das
+// Mehr-Menü im Kopf, mit Brotkrume „Service Desk / ‹Seite›" und ohne aktiven Reiter. Die alten
+// Adressen bleiben gültig: #/contracts, #/customers, #/report, #/stats, #/admin, und #/verwaltung
+// (früherer Sammelreiter) führt zum Leistungsnachweis.
+const DAILY_TABS = ["overview", "tickets", "board"];
+// Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
+const PAGES = {
+  report: { title: "Leistungsnachweis", group: "Abrechnung" },
+  stats: { title: "Berichte", group: "Abrechnung" },
+  contracts: { title: "Verträge", group: "Stammdaten" },
+  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  zeitarten: { title: "Zeitarten", group: "Stammdaten" },
+  kategorien: { title: "Kategorien, Tags & Vorlagen", group: "Stammdaten", adminOnly: true },
+  automationen: { title: "Automationen", group: "System", adminOnly: true },
+  wartungsplaene: { title: "Wartungspläne", group: "System", adminOnly: true },
+  email: { title: "E-Mail-Eingang", group: "System", adminOnly: true },
+  admin: { title: "Einstellungen", group: "System", adminOnly: true },
+};
+const PAGE_ALIASES = { verwaltung: "report" };
+const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new"];
 let activeTab = "overview";
-let activeSection = "customers";
 let activeTicketId = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
@@ -442,13 +449,16 @@ async function resolveCustomerParam(raw) {
   return hit ? String(hit.id) : "";
 }
 
+// Reiter: auf einer Seite aus dem Mehr-Menü ist keiner markiert; dann trägt der erste den
+// Tastaturfokus (tabindex 0), damit die Leiste per Tab erreichbar bleibt.
 function syncTabAttrs() {
-  const parent = SUBTAB_PARENT[activeTab] || activeTab;
-  document.querySelectorAll('.tabs[role="tablist"] [role="tab"]').forEach((btn) => {
-    const selected = btn.dataset.tab === parent;
+  const tabs = [...document.querySelectorAll('.tabs[role="tablist"] [role="tab"]')];
+  const current = DAILY_TABS.includes(activeTab) ? activeTab : null;
+  tabs.forEach((btn, i) => {
+    const selected = btn.dataset.tab === current;
     btn.setAttribute("aria-selected", String(selected));
     btn.classList.toggle("active", selected);
-    btn.tabIndex = selected ? 0 : -1;
+    btn.tabIndex = selected || (!current && i === 0) ? 0 : -1;
   });
 }
 function wireTabs() {
@@ -459,25 +469,103 @@ function wireTabs() {
   });
 }
 
-// Pillen-Unternavigation des Sammelreiters. Kein zweites `role="tablist"`: die Pillen sind echte
-// Navigationsknöpfe zu eigenen Adressen, kein Umschalten innerhalb einer Seite.
-function adminPillsHtml() {
-  const sections = ADMIN_SECTIONS.filter((s) => !s.adminOnly || me.isAdmin);
-  return `<nav class="tabs is-pills no-print" aria-label="Verwaltung">
-    ${sections.map((s) => `<button type="button" class="tab-btn${s.key === activeSection ? " active" : ""}" data-section="${s.key}"${s.key === activeSection ? ' aria-current="page"' : ""}>${s.label}</button>`).join("")}
-  </nav>`;
+// --- Kopf der Ansicht ------------------------------------------------------------------------------
+// Links Brotkrume + H1 (+ optionale Etiketten), rechts höchstens zwei Knöpfe und genau ein
+// Mehr-Menü (shared/more-menu.js). Jede Ansicht ruft setHeader() genau einmal.
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+
+function headerButtonHtml(b, cls) {
+  if (!b) return "";
+  const attrs = b.attrs ? ` ${b.attrs}` : "";
+  return `<button type="button" class="btn ${cls}" id="${b.id}"${attrs}>${b.icon || ""}${escapeHtml(b.label)}</button>`;
 }
-function wireAdminPills(scope) {
-  scope.querySelectorAll("[data-section]").forEach((b) => b.addEventListener("click", () => navigate(`#/${b.dataset.section}`)));
+
+function moreMenuHtml(itemsHtml, { id = "hdr-more", label = "Mehr" } = {}) {
+  return `<div class="more-menu">
+    <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${id}">${MORE_ICON} ${escapeHtml(label)}</button>
+    <div class="menu more-menu-list" id="${id}" role="menu" hidden>${itemsHtml}</div>
+  </div>`;
+}
+
+// Das Mehr-Menü des Moduls: Abrechnung · Stammdaten · System (Spec 2.5). Verwaltungsseiten, die
+// nur Administratoren öffnen dürfen, erscheinen gar nicht erst für andere.
+function moduleMenuItemsHtml() {
+  const link = (hash, label, hint) => `<a class="menu-item" role="menuitem" href="${hash}"${activeTab === hash.slice(2).split("?")[0] ? ' aria-current="page"' : ""}>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
+  const allowed = (key) => !PAGES[key].adminOnly || me.isAdmin;
+  const trashUrl = moduleUrl("customers", "/#/papierkorb");
+  const groups = [
+    ["Abrechnung", [
+      link("#/report", "Leistungsnachweis"),
+      link("#/report?export=invoice", "Rechnungs-Export (CSV)"),
+      link("#/stats", "Berichte"),
+    ]],
+    ["Stammdaten", [
+      link("#/contracts", "Verträge"),
+      link("#/customers", "Kunden-Meldeformulare"),
+      link("#/zeitarten", "Zeitarten"),
+      allowed("kategorien") ? link("#/kategorien", "Kategorien, Tags & Vorlagen") : "",
+    ]],
+    ["System", [
+      allowed("automationen") ? link("#/automationen", "Automationen") : "",
+      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
+      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
+      allowed("admin") ? link("#/admin", "Einstellungen") : "",
+      trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
+    ]],
+  ];
+  return groups
+    .map(([label, items]) => items.filter(Boolean))
+    .map((items, i) => (items.length ? `${i ? '<div class="menu-sep" role="separator"></div>' : ""}<div class="menu-label">${groups[i][0]}</div>${items.join("")}` : ""))
+    .join("");
+}
+
+function setHeader({ crumb = null, title, titleHtml = null, after = "", primary = null, secondary = null, menuHtml = moduleMenuItemsHtml() } = {}) {
+  const head = document.getElementById("view-head");
+  if (!head) return;
+  head.innerHTML = `
+    <div class="view-title">
+      ${crumb ? `<p class="crumb">${crumb}</p>` : ""}
+      <h1>${titleHtml || escapeHtml(title)}</h1>
+      ${after ? `<div class="view-title-after">${after}</div>` : ""}
+    </div>
+    <div class="view-actions no-print">
+      ${headerButtonHtml(secondary, "btn-secondary")}
+      ${headerButtonHtml(primary, "btn-primary")}
+      ${menuHtml ? moreMenuHtml(menuHtml) : ""}
+    </div>`;
+  document.title = `${title ? `${title} · ` : ""}tickets`;
+}
+
+// Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
+function setModuleHeader() {
+  setHeader({ title: "Service Desk", primary: { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } });
+  document.getElementById("hdr-new-ticket").addEventListener("click", () => openTicketDialog());
+}
+
+// Kopf einer Seite aus dem Mehr-Menü: Brotkrume zurück zum Modul, H1 = Seitenname.
+function setPageHeader(key, { primary = null } = {}) {
+  const page = PAGES[key];
+  setHeader({ crumb: `<a href="#/overview">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
+}
+
+// Regel 1.7: wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), setzt den
+// Kundenchip der Shell auf genau diesen Kunden — sonst zeigt der Chip einen anderen Kunden als die
+// Seite. Nur mit zentraler Kennung, und nur wenn sich wirklich etwas ändert (setCustomer speichert
+// in die Prefs und meldet `stack:customer`).
+function syncShellCustomer(customer) {
+  if (!customer || !customer.centralId || !window.stackShell || typeof window.stackShell.setCustomer !== "function") return;
+  const current = window.stackShell.customer;
+  if (current && current.id === customer.centralId) return;
+  window.stackShell.setCustomer({ id: customer.centralId, name: customer.name || "", number: customer.number || "" });
 }
 
 async function render() {
-  const { tab, id, query } = parseHash();
+  const parsed = parseHash();
+  const tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
+  const { id, query } = parsed;
   activeTab = tab;
   activeTicketId = tab === "tickets" ? id : null;
-  if (ADMIN_SECTIONS.some((s) => s.key === tab)) activeSection = tab;
-  // „Einstellungen" ist der einzige Unterpunkt, den nur Administratoren sehen.
-  if (activeSection === "admin" && !me.isAdmin) activeSection = "customers";
 
   const rawCustomer = customerParamRaw(query);
   if (rawCustomer) {
@@ -490,33 +578,73 @@ async function render() {
   syncTabAttrs();
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
+  if (window.stackMoreMenu) window.stackMoreMenu.close();
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
-    if (tab === "new") await renderNewTicketRoute(query);
-    else if (tab === "overview") await renderOverview();
+    if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
     else if (tab === "tickets" && activeTicketId) await renderTicketDetail(activeTicketId);
-    else if (tab === "tickets") await renderTickets();
-    else if (tab === "board") await renderBoard();
-    else if (tab === "contracts") await renderContracts();
-    else if (tab === "verwaltung" || SUBTAB_PARENT[tab] === "verwaltung") await renderVerwaltung();
-    else await renderOverview();
+    else if (DAILY_TABS.includes(tab)) {
+      setModuleHeader();
+      if (tab === "tickets") await renderTickets();
+      else if (tab === "board") await renderBoard();
+      else await renderOverview();
+    } else if (PAGES[tab]) {
+      if (PAGES[tab].adminOnly && !me.isAdmin) {
+        setPageHeader(tab);
+        view.innerHTML = `<div class="empty-state"><h2>Nur für Administratoren</h2><p>Diese Einstellungen pflegt die Administration.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+      } else await renderPage(tab, query);
+    } else {
+      setModuleHeader();
+      await renderOverview();
+    }
     drainFlash();
+    restoreActivityFocus();
   } catch (err) {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
   }
 }
 
-// Sammelreiter: die gewählte Ansicht wird zuerst gebaut (die bestehenden Renderer schreiben nach
-// `view` und verdrahten ihre Ereignisse dabei selbst), danach kommt die Pillenleiste davor.
-// insertAdjacentHTML fügt nur neue Knoten ein und rührt die bestehenden nicht an — die Ereignisse
-// der Ansicht bleiben also erhalten.
-async function renderVerwaltung() {
-  if (activeSection === "customers") await renderCustomers();
-  else if (activeSection === "report") await renderReport();
-  else if (activeSection === "stats") await renderStats();
-  else await renderAdmin();
-  view.insertAdjacentHTML("afterbegin", adminPillsHtml());
-  wireAdminPills(view);
+// Seiten aus dem Mehr-Menü. Die Hauptaktion der Seite steht im Kopf, nicht mehr in einer eigenen
+// Werkzeugleiste darunter.
+async function renderPage(tab, query) {
+  const params = new URLSearchParams(query || "");
+  if (tab === "report") {
+    setPageHeader(tab);
+    await renderReport({ focusInvoice: params.get("export") === "invoice" });
+  } else if (tab === "stats") {
+    setPageHeader(tab);
+    await renderStats();
+  } else if (tab === "contracts") {
+    setPageHeader(tab, { primary: { id: "hdr-new-contract", label: "Vertrag anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-contract").addEventListener("click", () => openContractDialog(null));
+    await renderContracts();
+  } else if (tab === "customers") {
+    setPageHeader(tab, { primary: { id: "hdr-new-customer", label: "Kunde anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-customer").addEventListener("click", () => openCustomerDialog(null));
+    await renderCustomers();
+  } else if (tab === "zeitarten") {
+    setPageHeader(tab, me.isAdmin ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
+    document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
+    await renderActivityTypesPage();
+  } else if (tab === "automationen") {
+    setPageHeader(tab, { primary: { id: "hdr-new-rule", label: "Regel anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-rule").addEventListener("click", () => openAutomationDialog(null));
+    await renderAdmin(["aut"]);
+  } else if (tab === "wartungsplaene") {
+    setPageHeader(tab, { primary: { id: "hdr-new-plan", label: "Wartungsplan anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-plan").addEventListener("click", () => openRecurringDialog(null));
+    await renderAdmin(["rec"]);
+  } else if (tab === "kategorien") {
+    setPageHeader(tab, { primary: { id: "hdr-new-template", label: "Vorlage anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-template").addEventListener("click", () => openTemplateDialog(null));
+    await renderAdmin(["cat", "tag", "tpl"]);
+  } else if (tab === "email") {
+    setPageHeader(tab);
+    await renderAdmin(["mail", "sig"]);
+  } else {
+    setPageHeader(tab);
+    await renderAdmin(["sla"]);
+  }
 }
 
 // `#/new?customer=<uuid|id>&title=<Text>&source=<monitoring|manual|…>`: öffnet das Anlegen-Formular
@@ -655,10 +783,13 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
 // angehoben. Ein zusätzlicher Klick-Zuhörer auf der <tr> wäre toter Code — sein Klickziel ist
 // immer schon der <a> (Review 1 Frontend, B20), deshalb gibt es ihn hier nicht mehr.
 
-// Spaltenwahl und Dichte, als Menü neben der Ticketzahl.
+// Spaltenwahl und Dichte: Symbolknopf am Kopf der Tabelle (Spec 1, Regel 3) — Anzeigeoptionen
+// gehören nicht in die Werkzeugleiste.
+const COLUMNS_ICON =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="9" y1="4" x2="9" y2="20"></line><line x1="15" y1="4" x2="15" y2="20"></line></svg>';
 function tableMenuHtml() {
   return `<div class="table-menu no-print">
-    <button type="button" class="btn btn-ghost btn-sm" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel">Spalten &amp; Dichte</button>
+    <button type="button" class="icon-btn" id="cols-btn" aria-expanded="false" aria-haspopup="true" aria-controls="cols-panel" aria-label="Spalten und Dichte" title="Spalten und Dichte">${COLUMNS_ICON}</button>
     <div class="table-menu-panel hidden" id="cols-panel" role="group" aria-label="Spalten und Dichte">
       <p class="muted">Nr., Titel und Status bleiben immer sichtbar.</p>
       ${TICKET_COLUMNS.filter((c) => !c.core)
@@ -709,55 +840,48 @@ function listCap(total, list) {
   return total > list.length ? ` · erste ${list.length} angezeigt` : "";
 }
 
+// Startansicht (Spec 2.5): EINE Zeile kompakter Kacheln — jede ein Filter auf die Liste —, darunter
+// „Mir zugewiesen", „SLA verletzt/bald fällig" und „Neu, nicht zugewiesen".
 async function renderOverview() {
-  const [dash] = await Promise.all([api("/api/dashboard"), loadCustomers(), loadUsers()]);
+  const [dash] = await Promise.all([api(`/api/dashboard?today=${todayIso()}`), loadCustomers(), loadUsers()]);
   const total = Object.values(dash.byStatus).reduce((a, b) => a + b, 0);
   if (total === 0) {
     view.innerHTML = `<div class="empty-state">
       <h2>Noch keine Tickets</h2>
-      <p>Der Service Desk nimmt Störungen und Anfragen der Kunden als Tickets auf, überwacht Reaktions- und Lösungszeiten und erfasst die Arbeitszeit für den Leistungsnachweis. Zuerst einen Kunden anlegen, dann das erste Ticket.</p>
+      <p>Der Service Desk nimmt Leistungen für Kunden als Tickets auf — Störungen, Aufträge, Projektschritte —, überwacht Reaktions- und Lösungszeiten und hält jede Tätigkeit für den Leistungsnachweis fest. Zuerst einen Kunden anlegen, dann das erste Ticket.</p>
       ${customersCache.length === 0 ? `<button type="button" class="btn btn-primary" id="empty-customer-btn">Ersten Kunden anlegen</button>` : `<button type="button" class="btn btn-primary" id="empty-ticket-btn">Erstes Ticket anlegen</button>`}
     </div>`;
     document.getElementById("empty-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
     document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
     return;
   }
-  const kpi = (label, value, cls, hash) => `<li><button type="button" class="kpi ${cls}" data-hash="${hash}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span></button></li>`;
+  // Die Farbe der Kachel ist Verstärkung; die Aussage steht im Wort darunter.
+  const kpi = (label, value, cls, filter) => `<li><button type="button" class="kpi ${cls}" data-filter="${escapeHtml(JSON.stringify(filter))}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span></button></li>`;
+  const section = (title, count, list, empty, word = "") => `<section class="card overview-card">
+      <div class="card-head"><h2>${title}</h2><span class="muted">${count}${word}${listCap(count, list)}</span></div>
+      ${list.length === 0 ? `<p class="muted">${empty}</p>` : ticketTableHtml(list)}
+    </section>`;
+  const slaCount = dash.slaViolatedCount + dash.slaSoonCount;
   view.innerHTML = `
-    <ul class="kpi-grid" aria-label="Kennzahlen">
-      ${kpi("Offen gesamt", dash.openTotal, "", "#/tickets")}
-      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "is-neutral", "#/tickets?status=neu")}
-      ${kpi("In Arbeit", dash.byStatus.offen, "is-neutral", "#/tickets?status=offen")}
-      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "is-neutral", "#/tickets?status=wartet_kunde")}
-      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?sla=verletzt")}
-      ${kpi("SLA bald fällig", dash.slaSoonCount, dash.slaSoonCount > 0 ? "is-warn" : "is-ok", "#/tickets?sla=bald_faellig")}
-      ${kpi("Nicht zugewiesen", dash.unassignedCount, dash.unassignedCount > 0 ? "is-warn" : "is-ok", "#/tickets?open=1&unassigned=1")}
-      ${kpi("Gelöst (7 Tage)", dash.resolvedLast7, "is-ok", "#/tickets?status=geloest")}
+    <ul class="kpi-grid kpi-row" aria-label="Kennzahlen">
+      ${kpi("Offen", dash.openTotal, "is-neutral", { status: "open" })}
+      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "is-neutral", { status: "neu" })}
+      ${kpi("Mir zugewiesen", dash.mineCount, "is-neutral", { status: "open", assignee: me.username || "" })}
+      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "is-neutral", { status: "wartet_kunde" })}
+      ${kpi(dash.slaViolatedCount > 0 ? "SLA verletzt" : "SLA verletzt: keins", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", { sla: "verletzt" })}
+      ${kpi("Heute erfasst", `${fmtHm(dash.todayMinutes)} h`, "is-neutral", { timeDay: dash.today, timeAuthor: "me" })}
     </ul>
-    <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>SLA verletzt</h2><span class="muted">${dash.slaViolatedCount} Ticket(s)${listCap(dash.slaViolatedCount, dash.slaViolated)}</span></div>
-      ${dash.slaViolated.length === 0 ? `<p class="muted">✓ Keine Frist überschritten.</p>` : ticketTableHtml(dash.slaViolated)}
-    </section>
-    <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>Mir zugewiesen</h2><span class="muted">${dash.mineCount} offen${listCap(dash.mineCount, dash.mine)}</span></div>
-      ${dash.mine.length === 0 ? `<p class="muted">Keine offenen Tickets für ${escapeHtml(me.name || me.username || "mich")}.</p>` : ticketTableHtml(dash.mine)}
-    </section>
-    ${dash.overdue.length > 0 ? `<section class="card" style="margin-top:var(--space-5);"><div class="card-head"><h2>Fälligkeitsdatum überschritten</h2><span class="muted">${dash.overdueCount}${listCap(dash.overdueCount, dash.overdue)}</span></div>${ticketTableHtml(dash.overdue)}</section>` : ""}
+    ${section("Mir zugewiesen", dash.mineCount, dash.mine, `Keine offenen Tickets für ${escapeHtml(me.name || me.username || "mich")}.`, " offen")}
+    ${section("SLA verletzt oder bald fällig", slaCount, dash.slaAttention, "✓ Keine Frist verletzt oder knapp.", "")}
+    ${section("Neu, nicht zugewiesen", dash.newUnassignedCount, dash.newUnassigned, "✓ Kein neues Ticket wartet auf einen Zuständigen.")}
   `;
   // Eine Kennzahl ist ein Filter: der Klick setzt genau den Filter, den die Kachel zählt, und
-  // öffnet damit die Liste. `open=1` heißt „alle offenen" (dasselbe Wort wie im Auswahlfeld).
-  view.querySelectorAll(".kpi").forEach((b) => b.addEventListener("click", () => {
-    const [hash, query] = b.dataset.hash.split("?");
-    ticketFilter = { ...EMPTY_FILTER };
-    if (query) {
-      const params = new URLSearchParams(query);
-      if (params.get("open") === "1") ticketFilter.status = "open";
-      for (const key of ["status", "sla", "unassigned", "dueToday", "unbilled"]) {
-        const v = params.get(key);
-        if (v) ticketFilter[key] = v;
-      }
-    }
-    navigate(hash);
+  // öffnet damit die Liste.
+  view.querySelectorAll(".kpi[data-filter]").forEach((b) => b.addEventListener("click", () => {
+    let filter = {};
+    try { filter = JSON.parse(b.dataset.filter); } catch { filter = {}; }
+    ticketFilter = { ...EMPTY_FILTER, ...filter };
+    navigate("#/tickets");
   }));
 }
 
@@ -768,6 +892,8 @@ const EMPTY_FILTER = {
   priority: "", tagId: "", category: "", contractId: "", source: "", from: "", to: "",
   // Von den gespeicherten Ansichten gesetzt, ohne eigenes Bedienelement in der Leiste.
   unassigned: "", sla: "", dueToday: "", unbilled: "",
+  // Ziel der Kachel „Heute erfasst": Tickets mit einer Tätigkeit an diesem Tag (von mir).
+  timeDay: "", timeAuthor: "",
   sort: "updated", dir: "desc", page: 1,
 };
 // Felder, die als Chip auftauchen, mit ihrer Beschriftung. Reihenfolge = Reihenfolge der Chips.
@@ -783,6 +909,7 @@ const EXTRA_FILTERS = [
   { key: "sla", label: "SLA", value: (v) => (v === "verletzt" ? "verletzt" : "bald fällig") },
   { key: "dueToday", label: "Fälligkeit", value: () => "heute" },
   { key: "unbilled", label: "Abrechnung", value: () => "gelöst, Zeit offen" },
+  { key: "timeDay", label: "Tätigkeit am", value: (v) => `${fmtDay(v)}${ticketFilter.timeAuthor === "me" ? " (von mir)" : ""}` },
 ];
 let ticketFilter = { ...EMPTY_FILTER };
 let filterPanelOpen = false;
@@ -890,39 +1017,43 @@ function activeExtraChips() {
   return EXTRA_FILTERS.filter((f) => ticketFilter[f.key]).map((f) => ({ ...f, raw: ticketFilter[f.key] }));
 }
 
+// Ist irgendein Filter gesetzt? (Sortierung und Seite zählen nicht.) „Zurücksetzen" erscheint nur
+// dann (Spec 1, Regel 3).
+function filterActive(filter) {
+  return Object.entries(filter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
+}
+
 async function renderTickets() {
   await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
-  for (const k of ["customerId", "assignee", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "q", "sort", "dir"]) {
+  for (const k of ["customerId", "assignee", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "timeDay", "timeAuthor", "q", "sort", "dir"]) {
     if (ticketFilter[k]) params.set(k, ticketFilter[k]);
   }
   params.set("page", ticketFilter.page);
   const data = await api(`/api/tickets?${params}`);
   const chips = activeExtraChips();
+  // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
+  if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
 
+  // Werkzeugleiste nach Spec 1, Regel 3: Suche zuerst, drei Filter, „Weitere Filter", und
+  // „Zurücksetzen" nur, wenn etwas gefiltert ist. Spalten & Dichte sitzen als Symbolknopf am Kopf
+  // der Tabelle.
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-3);">
-      <h2 style="margin:0;">Tickets <span class="muted">(${data.total})</span></h2>
-      <span class="spacer"></span>
-      ${tableMenuHtml()}
-      ${templatesCache.length > 0 ? `<button type="button" class="btn btn-ghost" id="new-from-template-btn">Neu aus Vorlage</button>` : ""}
-      <button type="button" class="btn btn-primary" id="new-ticket-btn">${PLUS_ICON} Ticket anlegen</button>
-    </div>
-    ${savedViewsHtml()}
-    <form class="filter-bar" id="filter-form" aria-label="Filter">
+    <form class="toolbar list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
+      <label class="sr-only" for="f-q">Suche</label>
+      <input id="f-q" class="list-search" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status"><option value="">Alle Status</option><option value="open" ${ticketFilter.status === "open" ? "selected" : ""}>Alle offenen</option>${meta.statuses.map((s) => `<option value="${s}" ${ticketFilter.status === s ? "selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}</select>
       <label class="sr-only" for="f-customer">Kunde</label>
       <select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>
       <label class="sr-only" for="f-assignee">Zuständig</label>
       <select id="f-assignee">${userOptionsHtml(ticketFilter.assignee, { empty: "Alle Zuständigen" })}</select>
-      <label class="sr-only" for="f-q">Suche</label>
-      <input id="f-q" type="search" placeholder="Suche: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
-      <button type="button" class="btn btn-ghost btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
+      ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
     </form>
+    ${savedViewsHtml()}
     <div class="filter-more${filterPanelOpen ? "" : " hidden"}" id="more-panel">
       <div class="field-row">
         ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
@@ -943,10 +1074,12 @@ async function renderTickets() {
       </div>
     </div>
     ${chips.length ? `<div class="chips active-chips" role="group" aria-label="Aktive weitere Filter">${chips.map((c) => `<button type="button" class="chip chip-remove" data-clear="${c.key}">${escapeHtml(c.label)}: ${escapeHtml(String(c.value(c.raw)))} <span aria-hidden="true">✕</span><span class="sr-only">Filter entfernen</span></button>`).join("")}</div>` : ""}
+    <div class="list-head">
+      <p class="list-count" role="status"><strong>${data.total}</strong> ${data.total === 1 ? "Ticket" : "Tickets"}</p>
+      ${tableMenuHtml()}
+    </div>
     <div id="tickets-body"></div>
   `;
-  document.getElementById("new-ticket-btn").addEventListener("click", () => openTicketDialog());
-  document.getElementById("new-from-template-btn")?.addEventListener("click", () => openTemplatePicker());
   wireTableMenu(() => renderTickets());
 
   const val = (id) => document.getElementById(id)?.value || "";
@@ -981,8 +1114,12 @@ async function renderTickets() {
     document.getElementById("more-panel").classList.toggle("hidden", !filterPanelOpen);
     document.getElementById("more-btn").setAttribute("aria-expanded", String(filterPanelOpen));
   });
-  document.getElementById("f-reset").addEventListener("click", () => { ticketFilter = { ...EMPTY_FILTER }; renderTickets(); });
-  view.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => { ticketFilter = { ...ticketFilter, [b.dataset.clear]: "", page: 1 }; renderTickets(); }));
+  document.getElementById("f-reset")?.addEventListener("click", () => { ticketFilter = { ...EMPTY_FILTER }; renderTickets(); });
+  view.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", () => {
+    ticketFilter = { ...ticketFilter, [b.dataset.clear]: "", page: 1 };
+    if (b.dataset.clear === "timeDay") ticketFilter.timeAuthor = "";
+    renderTickets();
+  }));
 
   // Gespeicherte Ansichten
   const allViews = [...builtinViews(), ...savedViews.map((v, i) => ({ key: `own-${i}`, name: v.name, filter: queryToFilter(v.query) }))];
@@ -998,8 +1135,8 @@ async function renderTickets() {
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
-    const filtered = Object.entries(ticketFilter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
-    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und Arbeitszeit."}</p>${filtered ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
+    const filtered = filterActive(ticketFilter);
+    body.innerHTML = `<div class="empty-state"><h2>${filtered ? "Keine Tickets für diesen Filter" : "Noch keine Tickets"}</h2><p>${filtered ? "Filter anpassen oder zurücksetzen." : "Ein Ticket hält eine Störung oder Anfrage eines Kunden fest, mit Priorität, SLA-Fristen, Kommentaren und den erfassten Tätigkeiten."}</p>${filtered ? "" : `<button type="button" class="btn btn-primary" id="empty-new-ticket">Erstes Ticket anlegen</button>`}</div>`;
     document.getElementById("empty-new-ticket")?.addEventListener("click", () => openTicketDialog());
     return;
   }
@@ -1190,25 +1327,24 @@ async function renderBoard() {
   );
   const totalAll = columns.reduce((s, c) => s + c.total, 0);
 
+  // Werkzeugleiste wie in der Liste (Spec 1, Regel 3): Suche, drei Filter, der Tag-Filter unter
+  // „Weitere Filter", „Zurücksetzen" nur bei aktivem Filter.
+  const boardFiltered = Object.values(boardFilter).some(Boolean);
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-3);">
-      <h2 style="margin:0;">Board <span class="muted">(${totalAll} Ticket(s))</span></h2>
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="board-new">${PLUS_ICON} Ticket anlegen</button>
-    </div>
-    <form class="filter-bar" id="board-filter" aria-label="Filter">
+    <form class="toolbar list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
+      <label class="sr-only" for="b-q">Suche</label>
+      <input id="b-q" class="list-search" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(boardFilter.q)}">
       <label class="sr-only" for="b-customer">Kunde</label>
       <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
       <label class="sr-only" for="b-assignee">Zuständig</label>
       <select id="b-assignee">${userOptionsHtml(boardFilter.assignee, { empty: "Alle Zuständigen" })}</select>
       <label class="sr-only" for="b-priority">Priorität</label>
       <select id="b-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${boardFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>
-      ${tagsCache.length ? `<label class="sr-only" for="b-tag">Tag</label>
-      <select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>` : ""}
-      <label class="sr-only" for="b-q">Suche</label>
-      <input id="b-q" type="search" placeholder="Suche: Titel, Text, Melder, T-1001" value="${escapeHtml(boardFilter.q)}">
-      <button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>
+      ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
+      ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
     </form>
+    ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
+    <p class="list-count" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
     <p class="hint" id="board-help">Karte anklicken und ziehen oder mit der Tastatur: Karte mit Tab ansteuern, mit Pfeil links/rechts die Zielspalte wählen, mit Enter verschieben, mit Escape abbrechen.</p>
     <p class="sr-only" id="board-live" role="status" aria-live="polite"></p>
     ${totalAll === 0
@@ -1222,7 +1358,6 @@ async function renderBoard() {
     </div>`}
   `;
 
-  document.getElementById("board-new").addEventListener("click", () => openTicketDialog());
   document.getElementById("board-empty-new")?.addEventListener("click", () => openTicketDialog());
   const apply = () => {
     boardFilter = {
@@ -1238,7 +1373,12 @@ async function renderBoard() {
   document.getElementById("board-filter").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("b-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
-  document.getElementById("b-reset").addEventListener("click", () => { boardFilter = { ...EMPTY_BOARD_FILTER }; renderBoard(); });
+  document.getElementById("b-reset")?.addEventListener("click", () => { boardFilter = { ...EMPTY_BOARD_FILTER }; renderBoard(); });
+  document.getElementById("b-more")?.addEventListener("click", (e) => {
+    const panel = document.getElementById("b-more-panel");
+    const open = panel.classList.toggle("hidden") === false;
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+  });
 
   wireBoard();
 }
@@ -1330,46 +1470,32 @@ function openMoveDialog(ticketId, fromStatus) {
   });
 }
 
-// Vorlage wählen: füllt danach denselben Anlegedialog vor und gibt die Vorlagen-Kennung mit,
-// damit der Server Tags und Checkliste übernimmt.
-async function openTemplatePicker() {
-  await loadTemplates();
-  if (templatesCache.length === 0) {
-    const overlay = openDialog(`<h2>Keine Vorlagen</h2><p>Vorlagen legt ein Administrator im Reiter „Verwaltung“ an.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button></div>`);
-    overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-    return;
-  }
-  const overlay = openDialog(`
-    <h2>Neu aus Vorlage</h2>
-    <p class="muted">Die Vorlage füllt Titel, Beschreibung, Priorität, Kategorie, Tags und die Checkliste vor. Alles lässt sich danach noch ändern.</p>
-    <ul class="pick-list">
-      ${templatesCache.map((t) => `<li><button type="button" class="pick-item" data-id="${t.id}">
-        <strong>${escapeHtml(t.name)}</strong>
-        <span class="muted">${escapeHtml(t.title)}</span>
-        <span class="muted">${PRIORITY_LABELS[t.priority] || t.priority}${t.category ? ` · ${escapeHtml(t.category)}` : ""} · ${t.checklist.length} Punkt(e)${t.tags.length ? ` · ${t.tags.map((x) => escapeHtml(x.name)).join(", ")}` : ""}</span>
-      </button></li>`).join("")}
-    </ul>
-    <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button></div>
-  `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-  overlay.querySelectorAll(".pick-item").forEach((b) =>
-    b.addEventListener("click", () => {
-      const template = templatesCache.find((t) => t.id === Number(b.dataset.id));
-      overlay.remove();
-      openTicketDialog(null, template);
-    })
-  );
-}
-
 // Woher ein über `#/new?source=…` vorbelegtes Ticket kommt. Die Liste ist offen (jeder Wert wird
 // angezeigt), diese hier bekommen nur eine deutsche Beschriftung und eine passende Kategorie.
 const NEW_SOURCE_LABELS = { monitoring: "Monitoring", manual: "manuell", status: "Monitoring", doku: "Dokumentation", runbooks: "Runbooks", know: "Wissen" };
 const NEW_SOURCE_CATEGORY = { monitoring: "Störung", status: "Störung" };
 
-// `prefill` = { customerId, title, source } aus der Adresse (#/new?…). Es belegt nur Felder vor;
-// angelegt wird erst beim Absenden, mit den Rechten des angemeldeten Nutzers.
+// Vorbelegung des Kunden im Anlegen-Dialog: ausdrücklich übergeben → aktiver Kunde der Shell
+// (Kundenchip) → Kundenfilter der Liste.
+function defaultCustomerId(prefillId) {
+  if (prefillId) return String(prefillId);
+  const shell = window.stackShell && window.stackShell.customer;
+  if (shell && shell.id) {
+    const hit = customersCache.find((c) => c.centralId === shell.id && c.active !== false);
+    if (hit) return String(hit.id);
+  }
+  return ticketFilter.customerId ? String(ticketFilter.customerId) : "";
+}
+
+// Anlegen (Spec 2.5): Kunde, Titel, Beschreibung, Priorität sichtbar; Kategorie, Vertrag,
+// Zuständig, Melder, Fälligkeit, Vorlage und Gerät unter „Erweitert". Dazu der Schalter
+// „Schon erledigt — Tätigkeit gleich erfassen": er blendet das Tätigkeitsformular ein, und das
+// Absenden legt Ticket + Tätigkeit an und setzt „Gelöst" — in einer Transaktion auf dem Server.
+//
+// Bearbeiten (`existing`) nutzt denselben Dialog ohne Schalter, Vorlage und Gerät.
+// `prefill` = { customerId, title, source } aus der Adresse (#/new?…) belegt nur Felder vor.
 async function openTicketDialog(existing, template, prefill) {
-  await Promise.all([loadCustomers(), loadUsers()]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTemplates().catch(() => []), loadActivityTypes().catch(() => ({}))]);
   if (customersCache.length === 0) {
     const overlay = openDialog(`<h2>Zuerst einen Kunden anlegen</h2><p>Jedes Ticket gehört zu einem Kunden. Es gibt noch keinen.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="dlg-customer">Kunden anlegen</button></div>`);
     overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
@@ -1379,41 +1505,70 @@ async function openTicketDialog(existing, template, prefill) {
   const p = prefill || {};
   const t = existing || (template ? { title: template.title, description: template.description, priority: template.priority, category: template.category } : {});
   if (!existing) {
-    if (p.customerId) t.customerId = p.customerId;
+    t.customerId = defaultCustomerId(p.customerId);
     if (p.title) t.title = p.title;
     if (!t.category && p.source && NEW_SOURCE_CATEGORY[p.source]) t.category = NEW_SOURCE_CATEGORY[p.source];
   }
   const sourceHint = !existing && p.source
     ? `<p class="callout" role="status">Vorbelegt aus <strong>${escapeHtml(NEW_SOURCE_LABELS[p.source] || p.source)}</strong>. Bitte prüfen und ergänzen — angelegt wird das Ticket erst mit „Ticket anlegen“.</p>`
     : "";
+  // „Erweitert" ist offen, wenn dort beim Bearbeiten schon etwas steht — sonst zu.
+  const extrasFilled = !!(existing && (t.category || t.reporterName || t.reporterEmail || t.dueAt));
   const overlay = openDialog(`
-    <h2>${existing ? "Ticket bearbeiten" : template ? `Ticket aus Vorlage „${escapeHtml(template.name)}“` : "Ticket anlegen"}</h2>
+    <h2>${existing ? "Ticket bearbeiten" : "Ticket anlegen"}</h2>
+    ${existing ? "" : `<p class="dialog-subtitle muted">Leistung für einen Kunden</p>`}
     ${sourceHint}
-    ${template ? `<p class="muted">Übernommen werden ${template.checklist.length} Checklistenpunkt(e)${template.tags.length ? ` und die Tags ${template.tags.map((x) => escapeHtml(x.name)).join(", ")}` : ""}.</p>` : ""}
-    <form id="ticket-form" class="stack">
+    <form id="ticket-form" class="stack" novalidate>
       ${field(`<label for="tf-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="tf-customer" required>${customerOptionsHtml(t.customerId)}</select>`)}
-      ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`, `<span class="hint">Bestimmt SLA-Fristen und Kontingent.</span>`)}
-      ${field(`<label for="tf-title">Titel <span aria-hidden="true">*</span></label>`, `<input id="tf-title" required maxlength="200" value="${escapeHtml(t.title || "")}" placeholder="Kurz: was ist das Problem?">`)}
-      ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="5" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
-      <div class="field-row">
-        ${existing ? "" : field(`<label for="tf-priority">Priorität</label>`, `<select id="tf-priority">${meta.priorities.map((p) => `<option value="${p}" ${(t.priority || "normal") === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-        ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
-      </div>
-      ${existing ? "" : field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || "")}</select>`)}
-      <div class="field-row">
-        ${field(`<label for="tf-reporter">Melder (Name)</label>`, `<input id="tf-reporter" maxlength="200" value="${escapeHtml(t.reporterName || "")}">`)}
-        ${field(`<label for="tf-reporter-email">Melder (E-Mail)</label>`, `<input id="tf-reporter-email" type="email" maxlength="254" value="${escapeHtml(t.reporterEmail || "")}">`)}
-      </div>
-      ${field(`<label for="tf-due">Fälligkeitsdatum (optional)</label>`, `<input id="tf-due" type="date" value="${t.dueAt ? localIsoDay(new Date(t.dueAt)) : ""}">`)}
+      ${field(`<label for="tf-title">Titel <span aria-hidden="true">*</span></label>`, `<input id="tf-title" required maxlength="200" value="${escapeHtml(t.title || "")}" placeholder="Kurz: worum geht es?">`)}
+      ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="4" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
+      ${existing ? "" : field(`<label for="tf-priority">Priorität</label>`, `<select id="tf-priority">${meta.priorities.map((pr) => `<option value="${pr}" ${(t.priority || "normal") === pr ? "selected" : ""}>${PRIORITY_LABELS[pr]}</option>`).join("")}</select>`)}
+      <details class="fold" id="tf-more"${extrasFilled ? " open" : ""}>
+        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, Zuständig, Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
+        <div class="fold-body stack">
+          ${existing ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${templatesCache.map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und bringt Tags und Checkliste mit.</span>`)}
+          <div class="field-row">
+            ${field(`<label for="tf-category">Kategorie</label>`, `<input id="tf-category" list="tf-categories" maxlength="60" value="${escapeHtml(t.category || "")}" placeholder="Störung"><datalist id="tf-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>`)}
+            ${field(`<label for="tf-contract">Vertrag</label>`, `<select id="tf-contract"><option value="">— automatisch (erster aktiver Vertrag) —</option></select>`)}
+          </div>
+          <div class="field-row">
+            ${existing ? "" : field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || "")}</select>`)}
+            ${field(`<label for="tf-due">Fälligkeitsdatum</label>`, `<input id="tf-due" type="date" value="${t.dueAt ? localIsoDay(new Date(t.dueAt)) : ""}">`)}
+          </div>
+          <div class="field-row">
+            ${field(`<label for="tf-reporter">Melder (Name)</label>`, `<input id="tf-reporter" maxlength="200" value="${escapeHtml(t.reporterName || "")}">`)}
+            ${field(`<label for="tf-reporter-email">Melder (E-Mail)</label>`, `<input id="tf-reporter-email" type="email" maxlength="254" value="${escapeHtml(t.reporterEmail || "")}">`)}
+          </div>
+          ${existing ? "" : field(`<label for="tf-device">Gerät</label>`, `<select id="tf-device" disabled><option value="">— keins —</option></select>`, `<span class="hint" id="tf-device-hint">Aus der IT-Dokumentation des Kunden.</span>`)}
+        </div>
+      </details>
+      ${existing ? "" : `<div class="done-toggle">
+        <label class="switch-line"><input type="checkbox" id="tf-done" role="switch" aria-controls="tf-activity"> <span><strong>Schon erledigt</strong> — Tätigkeit gleich erfassen</span></label>
+        <div class="stack hidden" id="tf-activity" role="group" aria-label="Tätigkeit">
+          <div class="field-row">
+            ${field(`<label for="tfa-type">Zeitart</label>`, `<select id="tfa-type">${activityOptionsHtml(lastActivityTypeChoice || "AZ0")}</select>`)}
+            ${durationFieldHtml("tfa", "")}
+          </div>
+          ${field(`<label for="tfa-desc">Beschreibung der Tätigkeit <span aria-hidden="true">*</span></label>`, `<textarea id="tfa-desc" rows="2" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>`)}
+          ${subjectControlHtml("tfa")}
+          <p class="hint">Das Ticket wird mit dieser Tätigkeit angelegt und gleich auf „Gelöst“ gesetzt.</p>
+        </div>
+      </div>`}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Ticket anlegen"}</button>
+        <button type="submit" class="btn btn-primary" id="tf-submit">${existing ? "Speichern" : "Ticket anlegen"}</button>
       </div>
     </form>
   `);
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
   const customerSel = overlay.querySelector("#tf-customer");
   const contractSel = overlay.querySelector("#tf-contract");
+  const deviceSel = overlay.querySelector("#tf-device");
+  const typeSel = overlay.querySelector("#tfa-type");
+  let typeTouched = false;
+  typeSel?.addEventListener("change", () => { typeTouched = true; });
+
   async function loadContractOptions() {
     const cid = customerSel.value;
     contractSel.innerHTML = `<option value="">— automatisch (erster aktiver Vertrag) —</option>`;
@@ -1427,11 +1582,98 @@ async function openTicketDialog(existing, template, prefill) {
         if (String(t.contractId) === String(c.id)) opt.selected = true;
         contractSel.appendChild(opt);
       }
-    } catch {}
+    } catch {
+      /* ohne Vertragsliste bleibt „automatisch" */
+    }
   }
-  customerSel.addEventListener("change", loadContractOptions);
+  // Vorgabe-Zeitart folgt dem Vertrag (gewählter oder erster aktiver), solange der Nutzer die
+  // Zeitart nicht selbst angefasst hat.
+  async function refreshDefaultType() {
+    if (!typeSel || typeTouched) return;
+    let contractId = contractSel.value;
+    if (!contractId && customerSel.value) {
+      try {
+        const first = (await api(`/api/contracts?customerId=${customerSel.value}`)).contracts.find((c) => c.active);
+        contractId = first ? first.id : "";
+      } catch { contractId = ""; }
+    }
+    try {
+      const r = await loadActivityTypes({ contractId: contractId || null });
+      if (!typeTouched && r.default) typeSel.innerHTML = activityOptionsHtml(r.default.code);
+    } catch { /* Vorgabe bleibt */ }
+  }
+  async function loadDevices() {
+    if (!deviceSel) return;
+    deviceSel.innerHTML = `<option value="">— keins —</option>`;
+    deviceSel.disabled = true;
+    const hint = overlay.querySelector("#tf-device-hint");
+    const customer = customersCache.find((c) => String(c.id) === String(customerSel.value));
+    if (!customer) return;
+    try {
+      const data = await api(`/api/customers/${customer.id}/devices`);
+      if (!data.available || data.devices.length === 0) {
+        hint.textContent = data.available ? "In der IT-Dokumentation ist für diesen Kunden kein Gerät hinterlegt." : "IT-Dokumentation nicht angebunden oder nicht erreichbar.";
+        return;
+      }
+      deviceSel.innerHTML += data.devices.map((d, i) => `<option value="${i}">${escapeHtml([d.name, d.type].filter(Boolean).join(" · "))}</option>`).join("");
+      deviceSel._devices = data.devices;
+      deviceSel.disabled = false;
+      hint.textContent = "Aus der IT-Dokumentation des Kunden.";
+    } catch {
+      hint.textContent = "IT-Dokumentation nicht erreichbar.";
+    }
+  }
+  function loadActivitySubjects() {
+    // Erst geladen, wenn „Schon erledigt" an ist (siehe unten) — dann bei jedem Kundenwechsel neu.
+    if (!overlay.querySelector("#tfa-subject") || !overlay.querySelector("#tf-done").checked) return;
+    const field2 = overlay.querySelector("#tfa-subject-field");
+    field2.outerHTML = subjectControlHtml("tfa");
+    wireSubjectControl(overlay, "tfa", customerSel.value ? `/api/customers/${customerSel.value}/subjects` : null, null);
+  }
+  customerSel.addEventListener("change", async () => {
+    await loadContractOptions();
+    loadDevices();
+    loadActivitySubjects();
+    refreshDefaultType();
+  });
+  contractSel.addEventListener("change", refreshDefaultType);
   await loadContractOptions();
+  loadDevices();
+
+  // Vorlage: füllt nur leere Felder, damit nichts Getipptes verloren geht.
+  overlay.querySelector("#tf-template")?.addEventListener("change", (e) => {
+    const tp = templatesCache.find((x) => String(x.id) === e.target.value);
+    if (!tp) return;
+    const setIfEmpty = (sel, value) => { const el = overlay.querySelector(sel); if (el && !el.value && value) el.value = value; };
+    setIfEmpty("#tf-title", tp.title);
+    setIfEmpty("#tf-description", tp.description);
+    setIfEmpty("#tf-category", tp.category);
+    const prio = overlay.querySelector("#tf-priority");
+    if (prio && prio.value === "normal" && tp.priority) prio.value = tp.priority;
+    overlay.querySelector("#tf-template-hint").textContent = `Übernommen werden ${tp.checklist.length} Checklistenpunkt(e)${tp.tags.length ? ` und die Tags ${tp.tags.map((x) => x.name).join(", ")}` : ""}.`;
+  });
+
+  // „Schon erledigt": Tätigkeitsfelder ein-/ausblenden, Knopf sagt, was passiert.
+  const doneBox = overlay.querySelector("#tf-done");
+  if (doneBox) {
+    wireActivityFields(overlay, "tfa");
+    let subjectsWired = false;
+    doneBox.addEventListener("change", () => {
+      const on = doneBox.checked;
+      overlay.querySelector("#tf-activity").classList.toggle("hidden", !on);
+      overlay.querySelector("#tf-submit").textContent = on ? "Anlegen und als gelöst erfassen" : "Ticket anlegen";
+      if (on && !subjectsWired) {
+        subjectsWired = true;
+        wireSubjectControl(overlay, "tfa", customerSel.value ? `/api/customers/${customerSel.value}/subjects` : null, null);
+        refreshDefaultType();
+      }
+      if (on) overlay.querySelector("#tfa-dur").focus();
+    });
+  }
+
   wireDialogForm(overlay, "#ticket-form", async () => {
+    if (!customerSel.value) { showFormError(overlay, "Bitte einen Kunden wählen."); customerSel.focus(); return; }
+    if (!overlay.querySelector("#tf-title").value.trim()) { showFormError(overlay, "Titel erforderlich."); overlay.querySelector("#tf-title").focus(); return; }
     const dueVal = overlay.querySelector("#tf-due").value;
     const body = {
       customerId: customerSel.value,
@@ -1443,23 +1685,34 @@ async function openTicketDialog(existing, template, prefill) {
       reporterEmail: overlay.querySelector("#tf-reporter-email").value,
       dueAt: dueVal ? new Date(dueVal + "T17:00:00").getTime() : null,
     };
-    if (!existing) {
-      body.priority = overlay.querySelector("#tf-priority").value;
-      body.assignee = overlay.querySelector("#tf-assignee").value;
-      if (template) body.templateId = template.id;
-    }
     if (existing) {
       await api(`/api/tickets/${existing.id}`, { method: "PUT", body });
       overlay.remove();
       render();
       return;
     }
+    body.priority = overlay.querySelector("#tf-priority").value;
+    body.assignee = overlay.querySelector("#tf-assignee").value;
+    const templateId = overlay.querySelector("#tf-template")?.value;
+    if (templateId) body.templateId = Number(templateId);
+    if (deviceSel && deviceSel.value !== "" && deviceSel._devices) {
+      const d = deviceSel._devices[Number(deviceSel.value)];
+      if (d) body.deviceRef = { deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name };
+    }
+    if (doneBox && doneBox.checked) {
+      const a = readActivity(overlay, "tfa", { withExtras: false });
+      if (a.error) { showFormError(overlay, a.error); return; }
+      body.activity = a.value;
+      lastActivityTypeChoice = a.value.activityType || lastActivityTypeChoice;
+    }
     // Ein frisch angelegtes Ticket wird direkt geöffnet — es ist der nächste Handgriff.
     const created = await api("/api/tickets", { method: "POST", body });
     overlay.remove();
+    if (body.activity) flash(`${created.label} angelegt, Tätigkeit erfasst und auf „Gelöst“ gesetzt.`);
     navigate(`#/tickets/${created.id}`);
   });
 }
+
 
 // --- Ticketdetail -------------------------------------------------------------------------------
 // Kunde als Link in die Kundenakte des Kundenstamms, sobald es eine zentrale Kennung gibt —
@@ -1513,159 +1766,168 @@ function timelineHtml(t, mode, eventText) {
     .join("");
 }
 
+// Ticketakte (Spec 2.4). Kopf: Brotkrume, H1 Titel, Status + Priorität; rechts „Tätigkeit
+// erfassen", „Zeit messen"/„Stoppen" und das Mehr-Menü. Darunter EINE Faktenzeile (inline
+// änderbar). Hauptspalte: Beschreibung → Tätigkeiten → Kommunikation → eingeklappt Checkliste,
+// Anhänge, Verknüpfte Tickets, Verlauf. Seitenspalte schmal: Melder/Details, SLA, Wissen, Runbook,
+// Statuslink.
+function eventTextFor(e) {
+  const p = e.payload || {};
+  if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
+  if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
+  if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
+  if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
+  if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
+  if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en))` : `In T-${p.other} zusammengeführt`;
+  if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
+  if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
+  if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
+  if (e.kind === "public_reply") return "Antwort des Melders über den Statuslink";
+  if (e.kind === "customer") return "Kunde geändert";
+  if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
+  if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
+  if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
+  if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
+  if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
+  if (e.kind === "time_deleted") return `Tätigkeit gelöscht: ${fmtHm(p.minutes)} vom ${fmtDay(p.workedOn)}`;
+  if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
+  if (e.kind === "assistant") return "Änderung über den Assistenten";
+  return e.kind;
+}
+
+// Zeilenmenü der Tätigkeiten (Bearbeiten, Löschen). EIN Zuhörer am dauerhaften #view, einmal beim
+// Start verdrahtet — die Akte wird bei jeder Änderung neu gebaut, ein Zuhörer je Aufbau würde sich
+// sonst vervielfachen. Er liest die gerade angezeigte Akte aus currentDetailTicket.
+let currentDetailTicket = null;
+async function onActivityRowAction(ev) {
+  const edit = ev.target.closest("[data-act-edit]");
+  const del = ev.target.closest("[data-act-del]");
+  const t = currentDetailTicket;
+  if ((!edit && !del) || !t || activeTicketId !== t.id) return;
+  const entry = t.timeEntries.find((e) => String(e.id) === (edit ? edit.dataset.actEdit : del.dataset.actDel));
+  if (!entry) return;
+  if (edit) {
+    openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, entry, onSaved: () => { flash("Tätigkeit gespeichert."); render(); } });
+    return;
+  }
+  // Abrechnungsrelevant und ohne Papierkorb: die Frage nennt Dauer, Tag, Zeitart und Mitarbeiter.
+  const what = `${fmtHm(entry.minutes)} ${entry.activityType} vom ${fmtDay(entry.workedOn)}${entry.authorName ? ` (${entry.authorName})` : ""}`;
+  if (!(await confirmDialog(`Tätigkeit ${what} endgültig löschen? Sie fällt aus dem Leistungsnachweis heraus; einen Papierkorb gibt es dafür nicht. Das Löschen steht danach im Verlauf des Tickets.`))) return;
+  try {
+    await api(`/api/time-entries/${entry.id}`, { method: "DELETE" });
+    flash("Tätigkeit gelöscht.");
+    render();
+  } catch (err) {
+    const form = document.getElementById("act-form");
+    if (form) showFormError(form, err.message);
+  }
+}
+
+// Ein eingeklappter Abschnitt mit Anzahl (Spec 1, Regel 4).
+function foldHtml(id, title, count, bodyHtml, { open = false } = {}) {
+  return `<details class="fold ticket-fold" id="${id}"${open ? " open" : ""}>
+    <summary>${escapeHtml(title)} <span class="fold-count">(${count})</span></summary>
+    <div class="fold-body">${bodyHtml}</div>
+  </details>`;
+}
+
+function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
+  const pdfUrl = `/api/reports/leistungsnachweis?${new URLSearchParams({ customerId: t.customerId, ticketId: t.id, from: "2000-01-01", to: todayIso(), format: "pdf" })}`;
+  return `
+    <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
+    <div class="menu-sep" role="separator"></div>
+    <button type="button" class="menu-item" role="menuitem" id="m-status-link"${t.statusUrl ? "" : " disabled"}>Statuslink kopieren</button>
+    <a class="menu-item" role="menuitem" href="${escapeHtml(pdfUrl)}" download>Leistungsnachweis dieses Tickets<span class="menu-hint">PDF, alle Tätigkeiten</span></a>
+    ${knowUrl || runbooksUrl ? '<div class="menu-sep" role="separator"></div>' : ""}
+    ${knowUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(knowUrl)}">Aus Ticket dokumentieren<span class="menu-hint">neuer Wissenseintrag</span></a>` : ""}
+    ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
+}
+
 async function renderTicketDetail(id) {
-  await Promise.all([loadCustomers(), loadUsers(), loadTags()]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadActivityTypes().catch(() => ({}))]);
   let t;
   try {
     t = await api(`/api/tickets/${id}`);
   } catch (err) {
+    setHeader({ crumb: `<a href="#/tickets">Tickets</a>`, title: "Ticket nicht gefunden" });
     view.innerHTML = `<div class="empty-state"><h2>Ticket nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
+  const customer = customersCache.find((c) => c.id === t.customerId) || null;
+  // Regel 1.7: die Akte gehört zu genau einem Kunden — der Kundenchip der Shell zeigt ihn.
+  if (customer) syncShellCustomer(customer);
   const isClosed = t.status === "geloest" || t.status === "geschlossen";
   // „An Melder senden" braucht beides: eine Adresse am Ticket und ein eingerichtetes SMTP.
   const canReply = !!t.reporterEmail && !!meta.mail.outbound;
   const replyHint = !t.reporterEmail ? "keine Melder-E-Mail hinterlegt" : "kein E-Mail-Versand eingerichtet";
+  const knowUrl = moduleUrl("know", "/", { customer: t.customerCentralId, title: t.title, fromTicket: t.number });
+  const runbooksUrl = moduleUrl("runbooks", "/#/runs", { customer: t.customerCentralId });
+  const timerRunning = !!(t.timer && t.timer.running);
+
+  setHeader({
+    crumb: `<a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}`,
+    title: t.title,
+    titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span>${escapeHtml(t.title)}`,
+    after: `${statusBadge(t.status)} ${priorityBadge(t.priority)}`,
+    primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
+    secondary: { id: "hdr-timer", label: timerRunning ? "Stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
+    menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),
+  });
+  document.title = `${t.label} ${t.title} · tickets`;
+
   const slaRow = (label, s) => {
     if (!s || !s.dueAt) return "";
     return `<div><dt>${label}</dt><dd><span class="badge ${SLA_BADGE[s.state] || ""}">${SLA_LABELS[s.state] || "—"}</span> <span class="muted">bis ${fmtDate(s.dueAt)}${s.doneAt ? `, erledigt ${fmtDate(s.doneAt)}` : ""}</span></dd></div>`;
   };
-  const knowUrl = moduleUrl("know", "/", { customer: t.customerCentralId, title: t.title, fromTicket: t.number });
-  const runbooksUrl = moduleUrl("runbooks", "/#/runs", { customer: t.customerCentralId });
-  const eventText = (e) => {
-    const p = e.payload || {};
-    if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
-    if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
-    if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
-    if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
-    if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
-    if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Zeiteintrag/-einträge)` : `In T-${p.other} zusammengeführt`;
-    if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
-    if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
-    if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
-    if (e.kind === "public_reply") return "Antwort des Melders über den Statuslink";
-    if (e.kind === "customer") return "Kunde geändert";
-    if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
-    if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
-    if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
-    return e.kind;
-  };
+  const quota = t.contract && t.contract.usage && t.contract.usage.remainingMinutes != null
+    ? ` <span class="muted">· ${t.contract.usage.remainingMinutes >= 0 ? `${fmtHm(t.contract.usage.remainingMinutes)} h übrig` : `${fmtHm(-t.contract.usage.remainingMinutes)} h über Kontingent`}</span>`
+    : "";
+  const eventCount = t.events.length + t.comments.length;
+
   view.innerHTML = `
-    <div class="view-header no-print">
-      <p class="crumb"><a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}</p>
-    </div>
-    <div class="ticket-head">
-      <span class="ticket-number">${escapeHtml(t.label)}</span>
-      <h2>${escapeHtml(t.title)}</h2>
-      ${statusBadge(t.status)} ${priorityBadge(t.priority)}
-      <span class="spacer"></span>
-      <!-- Genau eine primäre Aktion: der nächste Schritt im Lebenszyklus. Ist das Ticket schon
-           gelöst oder geschlossen, gibt es sie nicht — dann ist „Wieder öffnen" der ehrliche
-           Weg über die Statusknöpfe weiter unten. -->
-      ${isClosed ? "" : `<button type="button" class="btn btn-primary btn-sm no-print" id="resolve-btn">${CHECK_ICON} Lösen</button>`}
-      <button type="button" class="btn btn-ghost btn-sm no-print" id="ticket-timer-btn" aria-pressed="${!!(t.timer && t.timer.running)}">${CLOCK_ICON} ${t.timer && t.timer.running ? "Zeitmessung stoppen" : "Zeit messen"}</button>
-      <button type="button" class="btn btn-ghost btn-sm no-print" id="watch-btn" aria-pressed="${t.watching}">${EYE_ICON} ${t.watching ? "Beobachtet" : "Beobachten"}${t.watcherCount ? ` (${t.watcherCount})` : ""}</button>
-      <button type="button" class="btn btn-ghost btn-sm no-print" id="edit-ticket-btn">Bearbeiten</button>
-      <!-- Kritische Aktionen liegen hinter einem „⋯"-Menü, abgesetzt durch eine Trennlinie.
-           Löschen gibt es in diesem Modul bewusst nicht (kein Papierkorb für Tickets). -->
-      <div class="overflow-menu no-print">
-        <button type="button" class="icon-btn" id="more-actions-btn" aria-haspopup="true" aria-expanded="false" aria-controls="more-actions" aria-label="Weitere Aktionen für ${escapeHtml(t.label)}">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
-        </button>
-        <div class="overflow-panel hidden" id="more-actions" role="group" aria-label="Weitere Aktionen">
-          ${knowUrl ? `<a class="overflow-item" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
-          ${runbooksUrl ? `<a class="overflow-item" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
-          <hr>
-          <button type="button" class="overflow-item is-critical" id="merge-btn">Zusammenführen …</button>
+    <!-- Eine Faktenzeile: wessen Leistung, in welchem Zustand, bei wem, unter welchem Vertrag, an
+         welchem Gerät, wie viel SLA-Zeit bleibt. Status, Zuständig und Priorität sind direkt hier
+         änderbar und speichern sofort. -->
+    <div class="fact-row" aria-label="Fakten">
+      <div class="fact-item"><span class="fact-label">Kunde</span><span class="fact-value">${customerLinkHtml(t)}</span></div>
+      <div class="fact-item fact-status"><span class="fact-label" id="fact-status-label">Status</span>
+        <div class="segmented no-print" role="group" aria-labelledby="fact-status-label">
+          ${meta.statuses.map((s) => `<button type="button" class="seg-btn${s === t.status ? " is-active" : ""}" data-status="${s}" aria-pressed="${s === t.status}">${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</button>`).join("")}
         </div>
       </div>
+      <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select></div>
+      <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
+      <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
+      <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${t.deviceRef ? escapeHtml(t.deviceRef.name) : '<span class="muted">keins</span>'}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
+      <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}</span></div>
+      <div class="fact-item fact-tags"><span class="fact-label" id="tag-bar-label">Tags</span>
+        <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
+        ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
+      </div>
     </div>
-    <!-- Der Kopf beantwortet auf einen Blick: wessen Ticket, welches Gerät, welcher Vertrag,
-         wie viel SLA-Zeit bleibt. Vorher standen diese vier Angaben an drei Stellen verteilt. -->
-    <dl class="facts-grid ticket-facts">
-      <div><dt>Kunde</dt><dd>${customerLinkHtml(t)}</dd></div>
-      <div><dt>Gerät</dt><dd>${t.deviceRef ? escapeHtml(t.deviceRef.name) : '<span class="is-empty">keins zugeordnet</span>'}</dd></div>
-      <div><dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)}${t.contract.usage && t.contract.usage.remainingMinutes != null ? ` <span class="muted">(${fmtHours(t.contract.usage.remainingMinutes)} übrig)</span>` : ""}` : '<span class="is-empty">kein Vertrag, Standard-SLA</span>'}</dd></div>
-      <div><dt>SLA-Rest</dt><dd>${slaCell(t)}</dd></div>
-    </dl>
-    <div class="tag-bar" id="tag-bar">
-      <span class="chip-group-label" id="tag-bar-label">Tags</span>
-      <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
-      ${tagsCache.length > 0 ? `<span class="no-print tag-add">
-        <label class="sr-only" for="tag-select">Tag hinzufügen</label>
-        <select id="tag-select">${tagOptionsHtml("")}</select>
-        <button type="button" class="btn btn-ghost btn-sm" id="tag-add-btn">${PLUS_ICON} Hinzufügen</button>
-      </span>` : `<span class="muted no-print">Tags legt ein Administrator in der Verwaltung an.</span>`}
-      <span class="field-error" id="tag-error" hidden></span>
-    </div>
+    <p class="autosave-line"><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
+
     <div class="ticket-layout">
       <div class="stack">
-        <section class="card">
-          <h3>Beschreibung</h3>
-          <p class="ticket-description">${t.description ? escapeHtml(t.description) : '<span class="muted">Keine Beschreibung.</span>'}</p>
+        <section class="card" aria-labelledby="h-desc">
+          <h2 class="card-title" id="h-desc">Beschreibung</h2>
+          ${t.description
+            ? `<div class="ticket-description desc-clamp" id="desc-text">${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
+            : '<p class="muted">Keine Beschreibung.</p>'}
         </section>
-        <section class="card">
-          <div class="card-head"><h3>Status</h3><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span></div>
-          <div class="status-actions no-print" role="group" aria-label="Status setzen">
-            ${meta.statuses.map((s) => `<button type="button" class="btn ${s === t.status ? "btn-primary" : "btn-ghost"} btn-sm status-btn" data-status="${s}" aria-pressed="${s === t.status}" ${s === t.status ? "disabled" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</button>`).join("")}
-          </div>
-          <div class="field-row" style="margin-top:var(--space-3);">
-            ${field(`<label for="td-assignee">Zuständig</label>`, `<select id="td-assignee">${userOptionsHtml(t.assignee || "")}</select>`)}
-            ${field(`<label for="td-priority">Priorität</label>`, `<select id="td-priority">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-          </div>
-          <p class="field-error" id="status-error" hidden></p>
+
+        <section class="card" id="activities" aria-labelledby="h-act">
+          <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
+          ${activitySummaryHtml(t)}
+          ${quickActivityFormHtml(t)}
+          ${activityTableHtml(t.timeEntries)}
         </section>
-        <section class="card">
-          <div class="card-head"><h3>Checkliste</h3><span class="muted">${t.checklist.length === 0 ? "keine Punkte" : `${t.checklistDone} von ${t.checklist.length} erledigt`}</span></div>
-          ${t.checklist.length === 0
-            ? `<p class="muted">Noch keine Punkte. Eine Checkliste hält fest, was zu diesem Ticket alles erledigt sein muss — Vorlagen bringen sie fertig mit.</p>`
-            : `<ul class="checklist">${t.checklist.map((i) => `<li class="check-item${i.done ? " is-done" : ""}">
-                <input type="checkbox" id="chk-${i.id}" data-id="${i.id}" class="check-box"${i.done ? " checked" : ""}>
-                <label for="chk-${i.id}">${escapeHtml(i.text)}</label>
-                <span class="check-meta muted">${i.done ? `✓ ${escapeHtml(i.doneByName || "")}${i.doneAt ? `, ${fmtDate(i.doneAt)}` : ""}` : ""}</span>
-                <button type="button" class="btn-icon check-del no-print" data-id="${i.id}" title="Punkt löschen" aria-label="Punkt „${escapeHtml(i.text)}“ löschen">${TRASH_ICON}</button>
-              </li>`).join("")}</ul>`}
-          <form id="check-form" class="toolbar no-print" style="margin-top:var(--space-3);">
-            <label class="sr-only" for="check-text">Neuer Punkt</label>
-            <input id="check-text" maxlength="200" placeholder="Neuer Punkt, z. B. „Rückruf beim Kunden“" style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Punkt hinzufügen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>
-        </section>
-        <section class="card">
-          <div class="card-head"><h3>Verknüpfte Tickets</h3><span class="muted">${t.links.length === 0 ? "keine" : `${t.links.length}`}</span></div>
-          ${t.links.length === 0
-            ? `<p class="muted">Noch keine Verknüpfung. Verknüpfungen halten fest, dass zwei Tickets zusammengehören — als Bezug, als Duplikat oder weil eines das andere blockiert.</p>`
-            : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
-                <span class="badge">${escapeHtml(l.word)}</span>
-                <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
-                <span class="link-title">${escapeHtml(l.title)}</span>
-                ${statusBadge(l.status)}
-                <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
-              </li>`).join("")}</ul>`}
-          <form id="link-form" class="toolbar no-print" style="margin-top:var(--space-3);">
-            <label class="sr-only" for="link-kind">Art der Verknüpfung</label>
-            <select id="link-kind">${(meta.linkKinds || ["bezug", "duplikat", "blockiert"]).map((k) => `<option value="${k}">${LINK_KIND_LABELS[k] || k}</option>`).join("")}</select>
-            <label class="sr-only" for="link-other">Ticketnummer</label>
-            <input id="link-other" inputmode="numeric" maxlength="12" placeholder="Ticketnummer, z. B. 1001" style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${LINK_ICON} Verknüpfen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>
-        </section>
-        <section class="card">
-          <div class="card-head"><h3>Anhänge</h3><span class="muted">${t.attachments.length === 0 ? "keine" : `${t.attachments.length} Datei(en)`}</span></div>
-          ${t.attachments.length === 0
-            ? `<p class="muted">Noch keine Dateien. Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>`
-            : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>`}
-          <form id="attach-form" class="toolbar no-print" style="margin-top:var(--space-3);">
-            <label class="sr-only" for="attach-files">Dateien auswählen</label>
-            <input id="attach-files" type="file" multiple style="flex:1;">
-            <button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button>
-          </form>
-          <p class="field-error form-error" hidden></p>
-        </section>
-        <section class="card">
-          <div class="card-head"><h3>Kommentare</h3><span class="muted">${t.comments.length}</span></div>
+
+        <section class="card" aria-labelledby="h-comm">
+          <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
               <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>`}</div>
@@ -1676,10 +1938,10 @@ async function renderTicketDetail(id) {
           <form id="comment-form" class="stack no-print" style="margin-top:var(--space-4);">
             <p class="callout hidden" id="draft-note" role="status">Ein nicht abgeschickter Entwurf von diesem Rechner wurde wiederhergestellt. <button type="button" class="btn btn-ghost btn-sm" id="draft-discard">Entwurf verwerfen</button></p>
             ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
-            ${field(`<label for="cf-files">Dateien anhängen (optional)</label>`, `<input id="cf-files" type="file" multiple>`)}
-            <div class="stack stack-sm">
+            <div class="comment-options">
               <label class="check-line"><input type="checkbox" id="cf-internal"> Interne Notiz (zählt nicht als Reaktion, der Melder sieht sie nie)</label>
               <label class="check-line"${canReply ? "" : ' title="' + escapeHtml(replyHint) + '"'}><input type="checkbox" id="cf-send" ${canReply ? "" : "disabled"}> ${MAIL_ICON} An Melder senden${canReply ? ` (${escapeHtml(t.reporterEmail)})` : ` — ${escapeHtml(replyHint)}`}</label>
+              <label class="file-line"><span class="sr-only">Dateien anhängen</span><input id="cf-files" type="file" multiple aria-label="Dateien anhängen (optional)"></label>
             </div>
             <div class="toolbar">
               <span class="spacer"></span>
@@ -1688,86 +1950,92 @@ async function renderTicketDetail(id) {
             <p class="field-error form-error" hidden></p>
           </form>
         </section>
-        <section class="card">
-          <div class="card-head"><h3>Arbeitszeit</h3><span class="muted">${fmtMinutes(t.totalMinutes)} gesamt · ${fmtMinutes(t.billableMinutes)} abrechenbar</span></div>
-          ${t.timeEntries.length === 0 ? `<p class="muted">Noch keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Erfasste Arbeitszeit</caption>
-            <thead><tr><th scope="col">Datum</th><th scope="col">Mitarbeiter</th><th scope="col">Beschreibung</th><th scope="col" class="num">Minuten</th><th scope="col">Abrechenbar</th><th scope="col" class="no-print"><span class="sr-only">Aktionen</span></th></tr></thead>
-            <tbody>${t.timeEntries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td>${escapeHtml(e.authorName)}</td><td>${escapeHtml(e.description || "—")}</td><td class="num">${e.minutes}</td><td>${e.billable ? "✓ ja" : "– nein"}</td><td class="no-print">${e.author === me.username || me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm time-delete-btn" data-id="${e.id}">Löschen</button>` : ""}</td></tr>`).join("")}</tbody>
-          </table></div>`}
-          <form id="time-form" class="no-print" style="margin-top:var(--space-4);">
-            <div class="field-row">
-              ${field(`<label for="tm-minutes">Minuten <span aria-hidden="true">*</span></label>`, `<input id="tm-minutes" type="number" min="1" max="1440" step="1" required placeholder="30">`)}
-              ${field(`<label for="tm-date">Datum</label>`, `<input id="tm-date" type="date" value="${todayIso()}">`)}
-            </div>
-            ${field(`<label for="tm-desc">Beschreibung</label>`, `<input id="tm-desc" maxlength="200" placeholder="Fernwartung, Vor-Ort-Termin …">`)}
-            <div class="toolbar" style="margin-top:var(--space-3);">
-              <label style="display:flex;gap:8px;align-items:center;font-size:var(--fs-sm)"><input type="checkbox" id="tm-billable" checked> Abrechenbar</label>
-              <span class="spacer"></span>
-              <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Zeit erfassen</button>
-            </div>
-            <p class="field-error form-error" hidden></p>
+
+        ${foldHtml("fold-check", "Checkliste", t.checklist.length === 0 ? "0" : `${t.checklistDone} von ${t.checklist.length} erledigt`, `
+          ${t.checklist.length === 0 ? "" : `<ul class="checklist">${t.checklist.map((i) => `<li class="check-item${i.done ? " is-done" : ""}">
+            <input type="checkbox" id="chk-${i.id}" data-id="${i.id}" class="check-box"${i.done ? " checked" : ""}>
+            <label for="chk-${i.id}">${escapeHtml(i.text)}</label>
+            <span class="check-meta muted">${i.done ? `✓ ${escapeHtml(i.doneByName || "")}${i.doneAt ? `, ${fmtDate(i.doneAt)}` : ""}` : ""}</span>
+            <button type="button" class="btn-icon check-del no-print" data-id="${i.id}" title="Punkt löschen" aria-label="Punkt „${escapeHtml(i.text)}“ löschen">${TRASH_ICON}</button>
+          </li>`).join("")}</ul>`}
+          <form id="check-form" class="toolbar no-print">
+            <label class="sr-only" for="check-text">Neuer Punkt</label>
+            <input id="check-text" maxlength="200" placeholder="Neuer Punkt, z. B. „Rückruf beim Kunden“" style="flex:1;">
+            <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Punkt hinzufügen</button>
           </form>
-        </section>
+          <p class="field-error form-error" hidden></p>`, { open: t.checklist.length > 0 })}
+
+        ${foldHtml("fold-files", "Anhänge", t.attachments.length, `
+          ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>`}
+          <form id="attach-form" class="toolbar no-print">
+            <label class="sr-only" for="attach-files">Dateien auswählen</label>
+            <input id="attach-files" type="file" multiple style="flex:1;">
+            <button type="submit" class="btn btn-ghost btn-sm">${CLIP_ICON} Hochladen</button>
+          </form>
+          <p class="field-error form-error" hidden></p>`, { open: t.attachments.length > 0 })}
+
+        ${foldHtml("fold-links", "Verknüpfte Tickets", t.links.length, `
+          ${t.links.length === 0 ? "" : `<ul class="link-list">${t.links.map((l) => `<li class="link-item">
+            <span class="badge">${escapeHtml(l.word)}</span>
+            <a href="#/tickets/${l.otherId}" class="mono">${escapeHtml(l.label)}</a>
+            <span class="link-title">${escapeHtml(l.title)}</span>
+            ${statusBadge(l.status)}
+            <button type="button" class="btn-icon link-del no-print" data-id="${l.id}" title="Verknüpfung lösen" aria-label="Verknüpfung zu ${escapeHtml(l.label)} lösen">${TRASH_ICON}</button>
+          </li>`).join("")}</ul>`}
+          <form id="link-form" class="toolbar no-print">
+            <label class="sr-only" for="link-kind">Art der Verknüpfung</label>
+            <select id="link-kind">${(meta.linkKinds || ["bezug", "duplikat", "blockiert"]).map((k) => `<option value="${k}">${LINK_KIND_LABELS[k] || k}</option>`).join("")}</select>
+            <label class="sr-only" for="link-other">Ticketnummer</label>
+            <input id="link-other" inputmode="numeric" maxlength="12" placeholder="Ticketnummer, z. B. 1001" style="flex:1;">
+            <button type="submit" class="btn btn-ghost btn-sm">${LINK_ICON} Verknüpfen</button>
+          </form>
+          <p class="field-error form-error" hidden></p>`)}
+
+        ${foldHtml("fold-log", "Verlauf", eventCount, `
+          <div class="chips no-print" role="group" aria-label="Verlauf filtern">
+            <button type="button" class="chip log-chip" data-log="alle" aria-pressed="true">Alles</button>
+            <button type="button" class="chip log-chip" data-log="technik" aria-pressed="false">Technische Aktivität</button>
+            <button type="button" class="chip log-chip" data-log="kunde" aria-pressed="false">Kundenkommunikation</button>
+          </div>
+          <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventTextFor)}</ul>`)}
       </div>
-      <aside class="stack">
-        <section class="card card-sm">
-          <h3>Fakten</h3>
+
+      <aside class="stack side-col" aria-label="Weitere Angaben">
+        <section class="card card-sm side-card">
+          <h2 class="side-title">Melder &amp; Details</h2>
           <dl class="facts">
-            <div><dt>Kunde</dt><dd><a href="#/customers">${escapeHtml(t.customerName || "—")}</a></dd></div>
-            <div><dt>Vertrag</dt><dd>${t.contract ? `${escapeHtml(t.contract.name)} <span class="muted">(${KIND_LABELS[t.contract.kind]})</span>` : '<span class="is-empty">kein Vertrag, Standard-SLA</span>'}</dd></div>
-            ${t.contract && t.contract.usage ? `<div><dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd></div>` : ""}
+            <div><dt>Melder</dt><dd>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}${t.reporterEmail ? `<br><a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : ""}</dd></div>
             <div><dt>Kategorie</dt><dd>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</dd></div>
             <div><dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd></div>
-            <div><dt>Melder</dt><dd>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}${t.reporterEmail ? `<br><a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : ""}</dd></div>
             <div><dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd></div>
-            <div><dt>Aktualisiert</dt><dd>${fmtDate(t.updatedAt)}</dd></div>
             ${t.dueAt ? `<div><dt>Fällig</dt><dd class="${t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}">${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}</dd></div>` : ""}
             ${t.resolvedAt ? `<div><dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd></div>` : ""}
             ${t.closedAt ? `<div><dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd></div>` : ""}
+            ${t.contract && t.contract.usage ? `<div><dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd></div>` : ""}
           </dl>
         </section>
-        <section class="card card-sm">
-          <h3>SLA</h3>
+        <section class="card card-sm side-card">
+          <h2 class="side-title">SLA</h2>
           <dl class="facts">
             ${slaRow(`Reaktion (${t.slaHours.responseHours} h)`, t.sla.response)}
             ${slaRow(`Lösung (${t.slaHours.resolveHours} h)`, t.sla.resolve)}
             ${t.firstResponseAt ? `<div><dt>Erste Antwort</dt><dd>${fmtDate(t.firstResponseAt)}</dd></div>` : `<div><dt>Erste Antwort</dt><dd class="is-empty">noch keine öffentliche Antwort</dd></div>`}
           </dl>
         </section>
-        ${t.customerCentralId ? `<section class="card card-sm no-print" id="device-card">
-          <div class="card-head"><h3>Betroffenes Gerät</h3></div>
-          <p id="device-current">${t.deviceRef ? `${SERVER_ICON} <strong>${escapeHtml(t.deviceRef.name)}</strong>` : '<span class="muted">Kein Gerät zugeordnet.</span>'}</p>
-          <div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm" id="device-pick">${t.deviceRef ? "Anderes Gerät wählen" : "Gerät zuordnen"}</button>
-            ${t.deviceRef ? `<button type="button" class="btn btn-ghost btn-sm" id="device-clear">Zuordnung entfernen</button>` : ""}
-          </div>
-          <p class="field-error" id="device-error" hidden></p>
-        </section>` : ""}
-        <section class="card card-sm no-print" id="kb-card">
-          <div class="card-head"><h3>Passendes Wissen</h3></div>
+        <section class="card card-sm side-card no-print" id="kb-card">
+          <h2 class="side-title">Passendes Wissen</h2>
           <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
-          <div class="cluster" style="margin-top:var(--space-3);">
-            ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
-            ${runbooksUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}
-          </div>
+          ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
         </section>
-        <section class="card card-sm">
-          <h3>Statuslink für den Melder</h3>
-          <p class="muted">Diesen Link bekommt der Melder in der Eingangsbestätigung. Er zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
+        ${runbooksUrl ? `<section class="card card-sm side-card no-print">
+          <h2 class="side-title">Runbook</h2>
+          <p class="muted">Passenden Ablauf für diesen Kunden starten.</p>
+          <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>
+        </section>` : ""}
+        <section class="card card-sm side-card">
+          <h2 class="side-title">Statuslink für den Melder</h2>
+          <p class="muted side-hint">Zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
           ${maskedFieldHtml("status-link", t.statusUrl || "")}
-        </section>
-        <!-- Zwei Sichten auf denselben Verlauf: „Technische Aktivität" ist alles, was intern
-             passiert ist (Status, Zeit, Zuweisung, Verknüpfung); „Kundenkommunikation" sind die
-             Kommentare, die der Melder sieht, plus die Post in beide Richtungen. Vorher lief
-             beides ungetrennt durcheinander. -->
-        <section class="card card-sm">
-          <div class="card-head"><h3>Verlauf</h3></div>
-          <div class="chips no-print" role="group" aria-label="Verlauf filtern">
-            <button type="button" class="chip log-chip" data-log="alle" aria-pressed="true">Alles</button>
-            <button type="button" class="chip log-chip" data-log="technik" aria-pressed="false">Technische Aktivität</button>
-            <button type="button" class="chip log-chip" data-log="kunde" aria-pressed="false">Kundenkommunikation</button>
-          </div>
-          <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventText)}</ul>
         </section>
       </aside>
     </div>
@@ -1796,51 +2064,83 @@ async function renderTicketDetail(id) {
     }
   }
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
-  view.querySelectorAll(".status-btn").forEach((b) => b.addEventListener("click", () => patch({ status: b.dataset.status })));
-  document.getElementById("resolve-btn")?.addEventListener("click", () => patch({ status: "geloest" }));
+  view.querySelectorAll(".seg-btn[data-status]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.status !== t.status) patch({ status: b.dataset.status }); }));
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
-  document.getElementById("edit-ticket-btn").addEventListener("click", () => openTicketDialog(t));
 
-  // „⋯"-Menü: öffnet und schließt sich wie das Kontomenü, Escape gibt den Fokus zurück.
-  const moreBtn = document.getElementById("more-actions-btn");
-  const morePanel = document.getElementById("more-actions");
-  if (moreBtn && morePanel) {
-    const setOpen = (open) => { morePanel.classList.toggle("hidden", !open); moreBtn.setAttribute("aria-expanded", String(open)); };
-    moreBtn.addEventListener("click", () => setOpen(morePanel.classList.contains("hidden")));
-    // Wie beim Spaltenmenü: der Hörer am Dokument trägt sich aus, sobald seine Ansicht weg ist.
-    const onClickAway = (e) => {
-      if (!morePanel.isConnected) { document.removeEventListener("click", onClickAway); return; }
-      if (!e.target.closest(".overflow-menu")) setOpen(false);
-    };
-    document.addEventListener("click", onClickAway);
-    morePanel.addEventListener("keydown", (e) => { if (e.key === "Escape") { setOpen(false); moreBtn.focus(); } });
-  }
-
-  // Verlauf: „Alles" / „Technische Aktivität" / „Kundenkommunikation"
-  view.querySelectorAll(".log-chip").forEach((chip) =>
-    chip.addEventListener("click", () => {
-      view.querySelectorAll(".log-chip").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
-      document.getElementById("timeline").innerHTML = timelineHtml(t, chip.dataset.log, eventText);
-    })
-  );
-
-  // --- Beobachten ---
-  document.getElementById("watch-btn").addEventListener("click", async () => {
+  // --- Kopf: Tätigkeit erfassen, Zeit messen, Mehr-Menü ---
+  document.getElementById("hdr-activity").addEventListener("click", () => {
+    const form = document.getElementById("act-form");
+    form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    document.getElementById("act-desc").focus({ preventScroll: true });
+  });
+  document.getElementById("hdr-timer").addEventListener("click", async () => {
+    try {
+      if (timerRunning) await stopTimerAndLog();
+      else {
+        await api(`/api/tickets/${t.id}/timer/start`, { method: "POST" });
+        await refreshTimerBar();
+        render();
+      }
+    } catch (err) {
+      showStatusError(err.message);
+    }
+  });
+  document.getElementById("m-watch").addEventListener("click", async () => {
     try {
       await api(`/api/tickets/${t.id}/watch`, { method: "POST", body: { watch: !t.watching } });
+      flash(t.watching ? "Du beobachtest dieses Ticket nicht mehr." : "Du beobachtest dieses Ticket — Änderungen melden sich in der Glocke.");
       render();
     } catch (err) {
       showStatusError(err.message);
     }
   });
+  document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
+  document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
+  document.getElementById("m-link").addEventListener("click", () => {
+    const fold = document.getElementById("fold-links");
+    fold.open = true;
+    document.getElementById("link-other").focus();
+  });
+  document.getElementById("m-status-link").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(t.statusUrl || "");
+      setAutosave("saved", "Statuslink kopiert.");
+    } catch {
+      showStatusError("Kopieren nicht möglich — der Link steht in der Seitenspalte.");
+    }
+  });
+
+  // --- Beschreibung: gekürzt auf ~6 Zeilen, „mehr anzeigen" nur, wenn wirklich etwas fehlt ---
+  const descText = document.getElementById("desc-text");
+  const descMore = document.getElementById("desc-more");
+  if (descText && descMore) {
+    if (descText.scrollHeight > descText.clientHeight + 2) descMore.classList.remove("hidden");
+    descMore.addEventListener("click", () => {
+      const open = descText.classList.toggle("is-open");
+      descMore.setAttribute("aria-expanded", String(open));
+      descMore.textContent = open ? "weniger anzeigen" : "mehr anzeigen";
+    });
+  }
+
+  // --- Tätigkeiten ---
+  wireQuickActivityForm(t, { onSaved: () => render() });
+  currentDetailTicket = t;
+
+  // Verlauf: „Alles" / „Technische Aktivität" / „Kundenkommunikation"
+  view.querySelectorAll(".log-chip").forEach((chip) =>
+    chip.addEventListener("click", () => {
+      view.querySelectorAll(".log-chip").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+      document.getElementById("timeline").innerHTML = timelineHtml(t, chip.dataset.log, eventTextFor);
+    })
+  );
 
   // --- Tags ---
   const tagError = document.getElementById("tag-error");
   const showTagError = (msg) => { tagError.textContent = msg || ""; tagError.hidden = !msg; };
-  document.getElementById("tag-add-btn")?.addEventListener("click", async () => {
-    const tagId = document.getElementById("tag-select").value;
-    if (!tagId) { showTagError("Bitte einen Tag wählen."); return; }
+  document.getElementById("tag-select")?.addEventListener("change", async (e) => {
+    const tagId = e.target.value;
+    if (!tagId) return;
     showTagError("");
     try {
       await api(`/api/tickets/${t.id}/tags`, { method: "POST", body: { tagId: Number(tagId) } });
@@ -1860,15 +2160,16 @@ async function renderTicketDetail(id) {
 
   // --- Checkliste ---
   const checkForm = document.getElementById("check-form");
+  const checkBox = checkForm.parentElement;
   checkForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = document.getElementById("check-text").value.trim();
-    if (!text) { showFormError(checkForm.parentElement, "Text erforderlich."); return; }
+    if (!text) { showFormError(checkBox, "Text erforderlich."); return; }
     try {
       await api(`/api/tickets/${t.id}/checklist`, { method: "POST", body: { text } });
       render();
     } catch (err) {
-      showFormError(checkForm.parentElement, err.message);
+      showFormError(checkBox, err.message);
     }
   });
   view.querySelectorAll(".check-box").forEach((box) => box.addEventListener("change", async () => {
@@ -1877,7 +2178,7 @@ async function renderTicketDetail(id) {
       render();
     } catch (err) {
       box.checked = !box.checked;
-      showFormError(checkForm.parentElement, err.message);
+      showFormError(checkBox, err.message);
     }
   }));
   view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
@@ -1886,7 +2187,7 @@ async function renderTicketDetail(id) {
       await api(`/api/checklist/${b.dataset.id}`, { method: "DELETE" });
       render();
     } catch (err) {
-      showFormError(checkForm.parentElement, err.message);
+      showFormError(checkBox, err.message);
     }
   }));
 
@@ -1970,48 +2271,8 @@ async function renderTicketDetail(id) {
   commentForm.addEventListener("submit", (e) => { e.preventDefault(); submitComment(); });
   document.getElementById("cf-body").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitComment(); } });
 
-  const timeForm = document.getElementById("time-form");
-  timeForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const minutes = Number(document.getElementById("tm-minutes").value);
-    if (!Number.isInteger(minutes) || minutes <= 0) { showFormError(timeForm, "Minuten müssen eine ganze Zahl ab 1 sein."); return; }
-    try {
-      await api(`/api/tickets/${t.id}/time`, { method: "POST", body: { minutes, billable: document.getElementById("tm-billable").checked, description: document.getElementById("tm-desc").value, workedOn: document.getElementById("tm-date").value || null } });
-      render();
-    } catch (err) {
-      showFormError(timeForm, err.message);
-    }
-  });
-  // Eine Zeitbuchung ist abrechnungsrelevant und es gibt keinen Papierkorb für sie: die Frage
-  // nennt deshalb Minuten, Tag und Mitarbeiter, damit klar ist, WAS verschwindet.
-  view.querySelectorAll(".time-delete-btn").forEach((b) => b.addEventListener("click", async () => {
-    const entry = t.timeEntries.find((e) => String(e.id) === String(b.dataset.id)) || {};
-    const what = entry.minutes ? `${entry.minutes} Minuten vom ${fmtDay(entry.workedOn)}${entry.authorName ? ` (${entry.authorName})` : ""}` : "diesen Zeiteintrag";
-    if (!(await confirmDialog(`${what} endgültig löschen? Die Zeit fällt aus dem Leistungsnachweis heraus; einen Papierkorb gibt es dafür nicht. Das Löschen steht danach im Verlauf des Tickets.`))) return;
-    try {
-      await api(`/api/time-entries/${b.dataset.id}`, { method: "DELETE" });
-      render();
-    } catch (err) {
-      showFormError(timeForm, err.message);
-    }
-  }));
-
   // --- Statuslink (maskiert, mit Aufdecken und Kopieren) ---
   wireMaskedFields(view);
-
-  // --- Timer ---
-  document.getElementById("ticket-timer-btn").addEventListener("click", async () => {
-    try {
-      if (t.timer && t.timer.running) await stopTimerAndLog();
-      else {
-        await api(`/api/tickets/${t.id}/timer/start`, { method: "POST" });
-        await refreshTimerBar();
-        render();
-      }
-    } catch (err) {
-      showStatusError(err.message);
-    }
-  });
 
   // --- Verknüpfungen ---
   const linkForm = document.getElementById("link-form");
@@ -2039,7 +2300,6 @@ async function renderTicketDetail(id) {
       showFormError(linkForm.parentElement, err.message);
     }
   }));
-  document.getElementById("merge-btn").addEventListener("click", () => openMergeDialog(t));
 
   // --- Gerät und Wissenseinträge (beide optional, beide still bei Nichtverfügbarkeit) ---
   document.getElementById("device-pick")?.addEventListener("click", () => openDevicePicker(t));
@@ -2054,7 +2314,10 @@ async function renderTicketDetail(id) {
     }
   });
   loadKnowledge(t.id);
+  // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
+  applyPendingTimerPrefill(t.id);
 }
+
 
 // Wissensvorschläge werden nachgeladen. Die Karte bleibt jetzt stehen (sie trägt auch „Aus Ticket
 // dokumentieren" und „Runbook empfehlen"); nur die Liste sagt, ob etwas gefunden wurde.
@@ -2196,17 +2459,13 @@ async function renderCustomers() {
   const inactiveCount = customersCache.filter((c) => c.active === false).length;
   const rows = customersCache.filter((c) => customersShowInactive || c.active !== false);
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-3);">
-      <h2 style="margin:0;">Kunden <span class="muted">(${rows.length})</span></h2>
-      <span class="spacer"></span>
+    <div class="list-head">
+      <p class="list-count" role="status"><strong>${rows.length}</strong> ${rows.length === 1 ? "Kunde" : "Kunden"} <span class="muted">· Meldeformular je Kunde über „Meldeformular"</span></p>
       ${inactiveCount > 0 ? `<label class="check-line"><input type="checkbox" id="cust-show-inactive" ${customersShowInactive ? "checked" : ""}> Inaktive einblenden (${inactiveCount} im Papierkorb)</label>` : ""}
-      <button type="button" class="btn btn-primary" id="new-customer-btn">${PLUS_ICON} Kunde anlegen</button>
     </div>
     <div id="customers-body"></div>
   `;
-  document.getElementById("new-customer-btn").addEventListener("click", () => openCustomerDialog(null));
-  // Über renderVerwaltung(), damit die Pillenleiste des Sammelreiters nicht verloren geht.
-  document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; renderVerwaltung(); });
+  document.getElementById("cust-show-inactive")?.addEventListener("change", (e) => { customersShowInactive = e.target.checked; render(); });
   const body = document.getElementById("customers-body");
   if (customersCache.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Kunde bündelt Tickets, Verträge und den Leistungsnachweis. Jeder Kunde kann ein eigenes Meldeformular bekommen.</p><button type="button" class="btn btn-primary" id="empty-new-customer">Ersten Kunden anlegen</button></div>`;
@@ -2312,18 +2571,16 @@ let contractFilter = { customerId: "" };
 async function renderContracts() {
   await loadCustomers();
   const data = await api(`/api/contracts${contractFilter.customerId ? `?customerId=${contractFilter.customerId}` : ""}`);
+  await loadActivityTypes().catch(() => ({}));
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-3);">
-      <h2 style="margin:0;">Verträge <span class="muted">(${data.contracts.length})</span></h2>
+    <div class="toolbar list-toolbar">
       <label class="sr-only" for="cf-customer">Kunde</label>
-      <select id="cf-customer" style="max-width:220px;">${customerOptionsHtml(contractFilter.customerId, { empty: "Alle Kunden" })}</select>
-      <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="new-contract-btn">${PLUS_ICON} Vertrag anlegen</button>
+      <select id="cf-customer">${customerOptionsHtml(contractFilter.customerId, { empty: "Alle Kunden" })}</select>
+      <p class="list-count" role="status"><strong>${data.contracts.length}</strong> ${data.contracts.length === 1 ? "Vertrag" : "Verträge"}</p>
     </div>
     <div id="contracts-body"></div>
   `;
   document.getElementById("cf-customer").addEventListener("change", (e) => { contractFilter.customerId = e.target.value; renderContracts(); });
-  document.getElementById("new-contract-btn").addEventListener("click", () => openContractDialog(null));
   const body = document.getElementById("contracts-body");
   if (data.contracts.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Noch keine Verträge</h2><p>Ein Vertrag legt fest, wie Arbeitszeit abgerechnet wird (Stundenpaket, Flatrate, Einzelabrechnung) und welche SLA-Fristen für Tickets des Kunden gelten.</p><button type="button" class="btn btn-primary" id="empty-new-contract">Ersten Vertrag anlegen</button></div>`;
@@ -2342,7 +2599,7 @@ async function renderContracts() {
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr>
           <td><strong>${escapeHtml(c.name)}</strong>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
-          <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}</td>
+          <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted" style="font-size:var(--fs-xs)">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
@@ -2363,7 +2620,8 @@ async function renderContracts() {
   }));
 }
 
-function openContractDialog(existing) {
+async function openContractDialog(existing) {
+  await loadActivityTypes().catch(() => ({}));
   const c = existing || {};
   const slaInputs = (prefix, values) => `<div class="field-row">${meta.priorities.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" value="${values && values[p] != null ? values[p] : ""}" placeholder="Std.">`)).join("")}</div>`;
   const overlay = openDialog(`
@@ -2383,6 +2641,7 @@ function openContractDialog(existing) {
         ${field(`<label for="co-renews">Ablaufdatum</label>`, `<input id="co-renews" type="date" value="${c.renewsAt || ""}">`)}
         ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" type="number" min="0" step="0.01" value="${c.hourlyRate ?? ""}" placeholder="95">`)}
       </div>
+      ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine (zuletzt benutzte, sonst AZ0) —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
@@ -2417,6 +2676,7 @@ function openContractDialog(existing) {
       slaResolveHours: slaValues("co-res"),
       notes: overlay.querySelector("#co-notes").value,
       active: overlay.querySelector("#co-active").checked,
+      defaultActivityType: overlay.querySelector("#co-type").value || null,
     };
     await saveRecord("/api/contracts", existing, body);
     overlay.remove();
@@ -2428,15 +2688,15 @@ function openContractDialog(existing) {
 // --- Leistungsnachweis --------------------------------------------------------------------------
 let reportState = { customerId: "", from: "", to: "" };
 
-async function renderReport() {
-  await loadCustomers();
+async function renderReport({ focusInvoice = false } = {}) {
+  await Promise.all([loadCustomers(), loadActivityTypes().catch(() => ({}))]);
   const today = todayIso();
   if (!reportState.from) reportState.from = today.slice(0, 8) + "01";
   if (!reportState.to) reportState.to = today;
   view.innerHTML = `
     <form class="card report-form" id="report-form">
-      <h2>Leistungsnachweis</h2>
-      <p class="muted">Alle erfassten Arbeitszeiten eines Kunden im Zeitraum, je Ticket summiert, mit Kontingentstand.</p>
+      <p class="muted">Alle Tätigkeiten eines Kunden im Zeitraum — gruppiert nach Zeitart, mit erfasster und abgerechneter Dauer (Takt und Faktor der Zeitart) und dem Kontingentstand. Nicht abrechenbare Zeitarten stehen mit „ohne Berechnung" drin und zählen nicht in die Rechnungssumme.</p>
+      ${focusInvoice ? `<p class="callout" role="status">Rechnungs-Export: Kunde und Zeitraum wählen, dann „Rechnungs-CSV".</p>` : ""}
       <div class="field-row">
         ${field(`<label for="rp-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="rp-customer" required>${customerOptionsHtml(reportState.customerId)}</select>`)}
         ${field(`<label for="rp-from">Von</label>`, `<input id="rp-from" type="date" required value="${reportState.from}">`)}
@@ -2466,19 +2726,20 @@ async function renderReport() {
     reportState = { customerId: document.getElementById("rp-customer").value, from: document.getElementById("rp-from").value, to: document.getElementById("rp-to").value };
     if (!reportState.customerId) { showFormError(form, "Bitte einen Kunden wählen."); return; }
     showFormError(form, "");
-    await loadReport();
+    await loadReport({ focusInvoice });
   });
   if (reportState.customerId) {
-    await loadReport();
+    await loadReport({ focusInvoice });
     return;
   }
   document.getElementById("report-body").innerHTML = customersCache.length === 0
-    ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Leistungsnachweis braucht einen Kunden mit erfassten Arbeitszeiten.</p><button type="button" class="btn btn-primary" id="rp-new-customer">Ersten Kunden anlegen</button></div>`
-    : `<div class="empty-state"><h2>Kunde und Zeitraum wählen</h2><p>Dann erscheint hier die Aufstellung mit Summen, CSV-Export und Druckansicht.</p></div>`;
+    ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Leistungsnachweis braucht einen Kunden mit erfassten Tätigkeiten.</p><button type="button" class="btn btn-primary" id="rp-new-customer">Ersten Kunden anlegen</button></div>`
+    : `<div class="empty-state"><h2>Kunde und Zeitraum wählen</h2><p>Dann erscheint hier die Aufstellung je Zeitart mit Summen, CSV, Rechnungs-CSV, PDF und Druckansicht.</p></div>`;
   document.getElementById("rp-new-customer")?.addEventListener("click", () => openCustomerDialog(null));
+  if (focusInvoice) document.getElementById("rp-customer").focus();
 }
 
-async function loadReport() {
+async function loadReport({ focusInvoice = false } = {}) {
   const body = document.getElementById("report-body");
   body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Leistungsnachweis …</span><div class="skeleton-block"></div><div class="skeleton-line"></div></div>`;
   const qs = new URLSearchParams({ customerId: reportState.customerId, from: reportState.from, to: reportState.to }).toString();
@@ -2490,41 +2751,46 @@ async function loadReport() {
     return;
   }
   const period = `${fmtDay(r.from)} – ${fmtDay(r.to)}`;
+  const groups = r.activityTypes || [];
   body.innerHTML = `
     <div class="report-head">
       <h1>Leistungsnachweis ${escapeHtml(r.customer.name)}</h1>
       <p>Zeitraum ${period} · erstellt ${fmtDate(r.generatedAt)} · ${escapeHtml(me.brandName || "")}</p>
     </div>
-    <div class="toolbar no-print" style="margin-bottom:var(--space-3);">
+    <div class="toolbar no-print report-actions">
       <h2 style="margin:0;">${escapeHtml(r.customer.name)} <span class="muted">${period}</span></h2>
       <span class="spacer"></span>
       <a class="btn btn-ghost btn-sm" href="/api/reports/leistungsnachweis?${qs}&format=csv" download>${DOWNLOAD_ICON} CSV</a>
+      <a class="btn btn-ghost btn-sm" id="rp-invoice" href="/api/reports/leistungsnachweis?${qs}&format=invoice-csv" download>${DOWNLOAD_ICON} Rechnungs-CSV</a>
+      <a class="btn btn-ghost btn-sm" href="/api/reports/leistungsnachweis?${qs}&format=pdf" download>${DOWNLOAD_ICON} PDF</a>
       <button type="button" class="btn btn-ghost btn-sm" id="rp-print">${PRINT_ICON} Drucken</button>
     </div>
-    <ul class="kpi-grid" aria-label="Summen">
-      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHours(r.totals.minutes)}</span><span class="kpi-label">Gesamt (${r.totals.entries} Einträge)</span></div></li>
-      <li><div class="kpi is-ok"><span class="kpi-value">${fmtHours(r.totals.billableMinutes)}</span><span class="kpi-label">Abrechenbar</span></div></li>
-      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHours(r.totals.nonBillableMinutes)}</span><span class="kpi-label">Nicht abrechenbar</span></div></li>
+    <ul class="kpi-grid kpi-row" aria-label="Summen">
+      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
+      <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
+      <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
+      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
     ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
-      <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col" class="num">Abrechenbar im Zeitraum</th><th scope="col">Laufende Periode</th><th scope="col">Ablauf</th></tr></thead>
-      <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td class="num">${fmtHours(c.billableMinutesInRange)}${c.amountInRange != null ? `<br><span class="muted">${c.amountInRange.toLocaleString("de-DE", { style: "currency", currency: "EUR" })}</span>` : ""}</td><td>${quotaHtml(c.currentPeriod)}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
+      <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col" class="num">Abgerechnet im Zeitraum</th><th scope="col">Laufende Periode</th><th scope="col">Ablauf</th></tr></thead>
+      <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td class="num">${fmtHm(c.billedMinutesInRange)} h${c.amountInRange != null ? `<br><span class="muted">${c.amountInRange.toLocaleString("de-DE", { style: "currency", currency: "EUR" })}</span>` : ""}</td><td>${quotaHtml(c.currentPeriod)}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
     </table></div></section>` : ""}
     <section class="card" style="margin-top:var(--space-4);">
-      <h3>Leistungen je Ticket</h3>
-      ${r.tickets.length === 0 ? `<p class="muted">Keine Zeiteinträge im Zeitraum.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Zeiteinträge im Zeitraum</caption>
-        <thead><tr><th scope="col">Ticket</th><th scope="col">Datum</th><th scope="col">Mitarbeiter</th><th scope="col">Beschreibung</th><th scope="col" class="num">Minuten</th><th scope="col">Abrechenbar</th></tr></thead>
-        <tbody>${r.tickets.map((t) => `
-          <tr><td colspan="4"><strong>T-${t.number}</strong> ${escapeHtml(t.title)} ${statusBadge(t.status)}</td><td class="num"><strong>${t.minutes}</strong></td><td>${fmtMinutes(t.billableMinutes)} abr.</td></tr>
-          ${t.entries.map((e) => `<tr><td></td><td>${fmtDay(e.workedOn)}</td><td>${escapeHtml(e.authorName)}</td><td>${escapeHtml(e.description || "—")}</td><td class="num">${e.minutes}</td><td>${e.billable ? "✓ ja" : "– nein"}</td></tr>`).join("")}
-        `).join("")}
-        <tr><td colspan="4"><strong>Summe</strong></td><td class="num"><strong>${r.totals.minutes}</strong></td><td>${fmtMinutes(r.totals.billableMinutes)} abr.</td></tr>
-        </tbody>
+      <h3>Leistungen je Zeitart</h3>
+      ${groups.length === 0 ? `<p class="muted">Keine Tätigkeiten im Zeitraum.</p>` : `<div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Tätigkeiten im Zeitraum, nach Zeitart</caption>
+        <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col">Mitarbeiter</th><th scope="col">Betrifft</th><th scope="col">Ort</th><th scope="col">Beschreibung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
+        ${groups.map((g) => `<tbody>
+          <tr class="group-row"><th scope="rowgroup" colspan="6">${activityPillHtml(g.code, { label: g.label })} <span class="muted">${g.billable ? "abrechenbar" : "ohne Berechnung"}</span></th><td class="num"><strong>${fmtHm(g.minutes)}</strong></td><td class="num"><strong>${g.billable ? fmtHm(g.billedMinutes) : "—"}</strong></td></tr>
+          ${g.entries.map((e) => `<tr><td>${fmtDay(e.workedOn)}</td><td><a href="#/tickets/${e.ticketId || ""}" class="mono">T-${e.ticketNumber}</a></td><td>${escapeHtml(e.authorName)}</td><td>${e.subjectName ? escapeHtml(e.subjectName) : "—"}</td><td>${escapeHtml(LOCATION_LABELS[e.location] || e.location || "")}</td><td class="act-desc-cell">${escapeHtml(e.description || "—")}</td><td class="num">${fmtHm(e.minutes)}</td><td class="num">${g.billable ? fmtHm(e.billedMinutes) : '<span class="muted">ohne Berechnung</span>'}</td></tr>`).join("")}
+        </tbody>`).join("")}
+        <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
     </section>
   `;
   document.getElementById("rp-print").addEventListener("click", () => window.print());
+  if (focusInvoice) document.getElementById("rp-invoice").focus();
 }
+
 
 // --- Laufende Zeitmessung (Leiste am unteren Rand) ------------------------------------------------
 // Die Uhr zählt jede Sekunde sichtbar hoch, meldet sich aber nur alle 60 Sekunden bei
@@ -2578,49 +2844,41 @@ async function refreshTimerBar() {
   paintTimerBar();
 }
 
+// „Stoppen und erfassen" erfasst noch nichts (Spec 2.4): steht die Akte dieses Tickets offen,
+// landet die Dauer im Schnellformular und der Fokus in der Beschreibung; sonst öffnet der
+// Tätigkeitsdialog mit vorbelegter Dauer.
+let pendingTimerPrefill = null; // { ticketId, minutes }
+
 async function stopTimerAndLog() {
   const r = await api("/api/timer/stop", { method: "POST" });
   timerState = null;
   paintTimerBar();
-  openTimeEntryDialog(r.stopped);
+  const stopped = r.stopped;
+  if (activeTicketId === stopped.ticketId) {
+    pendingTimerPrefill = { ticketId: stopped.ticketId, minutes: stopped.minutes };
+    render();
+    return;
+  }
+  openActivityDialog({
+    ticketId: stopped.ticketId,
+    ticketLabel: `${stopped.label} · ${stopped.title}`,
+    prefill: { minutes: stopped.minutes, note: `gemessen ${fmtHm(stopped.minutes)} h` },
+    onSaved: () => { flash("Tätigkeit erfasst."); render(); },
+  });
 }
 
-// Der Stopp erfasst noch nichts — er öffnet den Zeiteintrag-Dialog mit den gelaufenen Minuten.
-function openTimeEntryDialog(stopped) {
-  const overlay = openDialog(`
-    <h2>Zeit erfassen</h2>
-    <p class="muted">Gemessen wurden ${stopped.minutes} Minute(n) auf ${escapeHtml(stopped.label)} — ${escapeHtml(stopped.title)}. Vor dem Speichern lässt sich alles noch ändern.</p>
-    <form id="timer-time-form" class="stack">
-      <div class="field-row">
-        ${field(`<label for="tt-minutes">Minuten <span aria-hidden="true">*</span></label>`, `<input id="tt-minutes" type="number" min="1" max="1440" step="1" required value="${stopped.minutes}">`)}
-        ${field(`<label for="tt-date">Datum</label>`, `<input id="tt-date" type="date" value="${todayIso()}">`)}
-      </div>
-      ${field(`<label for="tt-desc">Beschreibung</label>`, `<input id="tt-desc" maxlength="200" placeholder="Fernwartung, Vor-Ort-Termin …">`)}
-      <label class="check-line"><input type="checkbox" id="tt-billable" checked> Abrechenbar</label>
-      <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Zeit erfassen</button></div>
-    </form>
-  `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => { overlay.remove(); render(); });
-  overlay.querySelector("#timer-time-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      await api(`/api/tickets/${stopped.ticketId}/time`, {
-        method: "POST",
-        body: {
-          minutes: Number(overlay.querySelector("#tt-minutes").value),
-          billable: overlay.querySelector("#tt-billable").checked,
-          description: overlay.querySelector("#tt-desc").value,
-          workedOn: overlay.querySelector("#tt-date").value || null,
-        },
-      });
-      overlay.remove();
-      flash("Zeit erfasst.");
-      render();
-    } catch (err) {
-      showFormError(overlay, err.message);
-    }
-  });
+function applyPendingTimerPrefill(ticketId) {
+  if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return;
+  const { minutes } = pendingTimerPrefill;
+  pendingTimerPrefill = null;
+  const dur = document.getElementById("act-dur");
+  const desc = document.getElementById("act-desc");
+  if (!dur || !desc) return;
+  dur.value = fmtHm(minutes);
+  const status = document.getElementById("act-status");
+  if (status) { status.className = "autosave-status"; status.textContent = `Zeitmessung gestoppt: ${fmtHm(minutes)} h — Beschreibung ergänzen und erfassen.`; }
+  desc.scrollIntoView({ block: "center" });
+  desc.focus({ preventScroll: true });
 }
 
 function wireTimerBar() {
@@ -2661,7 +2919,6 @@ async function renderStats() {
   if (!statsState.to) statsState.to = today;
   view.innerHTML = `
     <form class="card report-form" id="stats-form">
-      <h2>Berichte</h2>
       <p class="muted">Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote, Auslastung je Techniker und die häufigsten Kategorien — für einen frei gewählten Zeitraum. Jede Tabelle lässt sich einzeln als CSV herunterladen.</p>
       <div class="field-row">
         ${field(`<label for="st-from">Von</label>`, `<input id="st-from" type="date" required value="${statsState.from}">`)}
@@ -2769,7 +3026,7 @@ async function loadStats() {
 }
 
 // --- Verwaltung ---------------------------------------------------------------------------------
-async function renderAdmin() {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "mail", "sig"]) {
   if (!me.isAdmin) {
     view.innerHTML = `<div class="empty-state"><h2>Nur für Administratoren</h2><p>Kategorien, Tags, Vorlagen, SLA-Standardwerte und das E-Mail-Konto pflegt die Administration.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
@@ -2785,7 +3042,7 @@ async function renderAdmin() {
     `<div class="field-row">${prios.map((p) => field(`<label for="${prefix}-${p}">${PRIORITY_LABELS[p]}</label>`, `<input id="${prefix}-${p}" type="number" min="0.25" step="0.25" required value="${values[p] != null ? values[p] : ""}">`)).join("")}</div>`;
 
   view.innerHTML = `
-    <section class="card">
+    <section class="card admin-sec" data-sec="cat">
       <div class="card-head"><h2>Kategorien</h2><span class="muted">${cats.categories.length}</span></div>
       <p class="muted">Kategorien ordnen Tickets grob ein (Störung, Anfrage …). Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kategorien</caption>
@@ -2811,7 +3068,7 @@ async function renderAdmin() {
       <p class="field-error form-error" hidden></p>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="tag">
       <div class="card-head"><h2>Tags</h2><span class="muted">${tags.tags.length}</span></div>
       <p class="muted">Tags sind frei vergebbare Etiketten für die Ticketliste (z. B. „Hardware“, „Rückruf“). Die Farbe ist nur Verstärkung — der Name steht immer dabei.</p>
       ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
@@ -2836,7 +3093,7 @@ async function renderAdmin() {
       <p class="field-error form-error" hidden></p>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="tpl">
       <div class="card-head"><h2>Ticket-Vorlagen</h2><span class="muted">${templates.templates.length}</span></div>
       <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste. In der Ticketliste steht dafür „Neu aus Vorlage“.</p>
       ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorlagen</caption>
@@ -2854,10 +3111,10 @@ async function renderAdmin() {
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="tpl-new">${PLUS_ICON} Vorlage anlegen</button></div>
+      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="tpl-new">${PLUS_ICON} Vorlage anlegen</button></div>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="rec">
       <div class="card-head"><h2>Wartungspläne</h2><span class="muted">${plans.recurring.length}</span></div>
       <p class="muted">Ein Wartungsplan legt in festem Takt ein Ticket an — etwa die monatliche Serverprüfung. Der Dienst sieht jede Minute nach, ob ein Plan fällig ist; ein verpasster Termin wird beim nächsten Start nachgeholt, aber nie mehrfach.</p>
       ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungspläne</caption>
@@ -2876,11 +3133,11 @@ async function renderAdmin() {
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wartungsplan anlegen</button></div>
+      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wartungsplan anlegen</button></div>
       <p class="field-error form-error" hidden></p>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="aut">
       <div class="card-head"><h2>Automatisierungsregeln</h2><span class="muted">${rules.automations.length}</span></div>
       <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket.</p>
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
@@ -2896,11 +3153,11 @@ async function renderAdmin() {
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="aut-new">${PLUS_ICON} Regel anlegen</button></div>
+      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="aut-new">${PLUS_ICON} Regel anlegen</button></div>
       <p class="field-error form-error" hidden></p>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="sla">
       <h2>SLA-Standardwerte</h2>
       <p class="muted">Gelten für Tickets ohne Vertrag und für Prioritäten, die ein Vertrag nicht regelt. Ab Werk: Reaktion ${prios.map((p) => `${cfg.builtinSla.response[p]} h`).join(" / ")}, Lösung ${prios.map((p) => `${cfg.builtinSla.resolve[p]} h`).join(" / ")}.</p>
       <form id="sla-form" class="stack">
@@ -2911,7 +3168,7 @@ async function renderAdmin() {
       </form>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
       <p class="muted">Zugangsdaten stehen ausschließlich in der Umgebung des Dienstes (Datei <code>.env</code>) und lassen sich hier bewusst nicht ändern oder anzeigen. Nach einer Änderung dort den Dienst neu starten.</p>
       <dl class="facts">
@@ -2922,7 +3179,7 @@ async function renderAdmin() {
       ${cfg.mail.inbound.configured ? "" : `<p class="callout" style="margin-top:var(--space-3);">Für den Eingang setzen: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Für den Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card admin-sec" data-sec="sig">
       <h2>Signatur</h2>
       <p class="muted">Steht unter jeder E-Mail an den Melder (Eingangsbestätigung, Antwort, Lösungsmeldung), abgetrennt durch eine Trennzeile.</p>
       <form id="sig-form" class="stack">
@@ -3032,6 +3289,10 @@ async function renderAdmin() {
       render();
     } catch (err) { showFormError(sigForm, err.message); }
   });
+  // Die Seiten aus dem Mehr-Menü zeigen je nur ihre Abschnitte (Kategorien/Tags/Vorlagen,
+  // Automationen, Wartungspläne, E-Mail, Einstellungen). Gebaut und verdrahtet wird alles wie
+  // bisher; was nicht zur Seite gehört, fällt danach wieder heraus.
+  view.querySelectorAll(".admin-sec[data-sec]").forEach((sec) => { if (!sections.includes(sec.dataset.sec)) sec.remove(); });
 }
 
 const TAG_COLOR_LABELS = { grau: "Grau", blau: "Blau", gruen: "Grün", gelb: "Gelb", rot: "Rot" };
@@ -3320,8 +3581,6 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     meta = { ...meta, ...mt };
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  // Der Sammelreiter „Verwaltung" ist für alle da — nur die Pille „Einstellungen" darin bleibt
-  // Administratoren vorbehalten (siehe ADMIN_SECTIONS).
   wireTabs();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
   // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
@@ -3335,6 +3594,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
   });
   wireNotifications();
   wireTimerBar();
+  view.addEventListener("click", onActivityRowAction);
   if (!location.hash) history.replaceState(null, "", "#/overview");
   render();
 })();

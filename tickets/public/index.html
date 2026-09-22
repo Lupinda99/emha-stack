@@ -11,8 +11,8 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/redesign.css?v=20260922-1">
+<link rel="stylesheet" href="/styles.css?v=20260922-3">
+<link rel="stylesheet" href="/redesign.css?v=20260922-3">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -51,19 +51,18 @@
   </header>
 
   <main id="main">
-    <div class="view-header">
-      <h1>Service Desk</h1>
+    <!-- Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1): Kopf mit Brotkrume,
+         H1, Hauptaktion und genau einem „Mehr"-Menü — app.js füllt ihn je Ansicht. -->
+    <div class="view-header" id="view-head">
+      <div class="view-title"><h1>Service Desk</h1></div>
     </div>
-    <!-- Vier tägliche Arbeitsansichten plus ein Sammelreiter. Was nicht täglich gebraucht wird
-         (Kunden, Leistungsnachweis, Berichte, Einstellungen), liegt unter „Verwaltung" in einer
-         Pillen-Unternavigation. Unter 640 px wird die Leiste zu einem waagerechten Scroller mit
-         sichtbarem Rand (styles.css), die alten Hash-Adressen bleiben gültig. -->
+    <!-- Nur die drei täglichen Ansichten. Verträge, Leistungsnachweis, Berichte, Stammdaten und
+         System liegen im Mehr-Menü; ihre alten Hash-Adressen (#/contracts, #/report, #/stats,
+         #/customers, #/admin, #/verwaltung) bleiben gültig. -->
     <div class="tabs tabs-scroll no-print" role="tablist" aria-label="Bereich">
       <button type="button" role="tab" id="tab-overview" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="overview">Übersicht</button>
       <button type="button" role="tab" id="tab-tickets" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="tickets">Tickets</button>
       <button type="button" role="tab" id="tab-board" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="board">Board</button>
-      <button type="button" role="tab" id="tab-contracts" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="contracts">Verträge</button>
-      <button type="button" role="tab" id="tab-verwaltung" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="verwaltung">Verwaltung</button>
     </div>
     <div id="view"></div>
     <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
@@ -82,6 +81,7 @@
   </main>
 
   <script src="/shared/account-menu.js"></script>
+  <script src="/shared/more-menu.js"></script>
   <script src="/shared/tablist.js"></script>
   <!-- Die Fokusfalle der eigenen Dialoge kommt aus der geteilten Datei statt aus einer siebten
        Kopie (Review 1 Frontend, B10). Die Shell lädt sie sonst selbst nach und findet sie hier
@@ -89,6 +89,7 @@
   <script src="/shared/dialog.js" data-stack-dialog></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js"></script>
+  <script src="/activities.js?v=20260922-3"></script>
+  <script src="/app.js?v=20260922-3"></script>
 </body>
 </html>

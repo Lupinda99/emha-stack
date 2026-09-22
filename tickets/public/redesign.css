@@ -17,4 +17,7 @@ body { background-color: color-mix(in srgb, var(--bg) 92%, var(--accent-wash)); 
 @media (max-width: 640px) {
   .view-header { align-items: flex-start; flex-direction: column; }
   .data-table { min-width: 760px; }
+  /* Kartenansicht (is-cards) stapelt die Zellen — dort wäre die Mindestbreite ein seitlicher
+     Überlauf, der Titel und Werte rechts abschneidet. */
+  .data-table.is-cards { min-width: 0; }
 }

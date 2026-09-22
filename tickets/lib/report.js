@@ -62,7 +62,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
       startedAt: e.started_at || null, endedAt: e.ended_at || null,
       location: e.location || "remote",
       subjectKind: e.subject_kind || null, subjectName: subject && subject.name ? subject.name : null,
-      ticketNumber: e.number, ticketTitle: e.title,
+      ticketId: e.ticket_id, ticketNumber: e.number, ticketTitle: e.title,
     };
     allEntries.push(entry);
 
