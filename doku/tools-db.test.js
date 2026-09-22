@@ -25,6 +25,10 @@ if (!enabled) {
   const express = require("express");
   const toolsRoutes = require("./tools-routes");
   const permissions = require("./permissions");
+  // Dieselbe Instanz, die tools-routes.js benutzt (Node-Modulcache) — nur so lässt sich der Zähler
+  // zwischen den Tests zurücksetzen. Ohne das wäre schon der vierte Notfallblatt-Test ein 429,
+  // weil die Grenze (3/Minute, Topf "export") über alle Tests derselben Minute zählt.
+  const rateLimit = require("./rate-limit");
   const { idParam } = require("./id-param");
   const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
@@ -159,7 +163,12 @@ if (!enabled) {
   };
   const html = async (path, headers) => {
     const res = await req("GET", path, undefined, headers);
-    return { status: res.status, type: res.headers.get("content-type") || "", body: await res.text() };
+    return {
+      status: res.status,
+      type: res.headers.get("content-type") || "",
+      cache: res.headers.get("cache-control") || "",
+      body: await res.text(),
+    };
   };
 
   function inTagen(n) {
@@ -334,16 +343,22 @@ if (!enabled) {
   // ===============================================================================================
 
   test("Notfallblatt: ohne Secret-Recht ist passwoerter=1 verboten (403)", async () => {
+    rateLimit._reset();
     const res = await html(`/api/customers/${fixture.kunde}/notfallblatt?passwoerter=1`, { "x-test-groups": "doku-no-secrets" });
     assert.equal(res.status, 403);
     assert.ok(!res.body.includes(DOMAIN_ADMIN_PW), "403-Antwort darf kein Passwort enthalten");
+    assert.equal(res.cache, "no-store", "auch die Ablehnung darf nicht zwischengespeichert werden");
   });
 
   test("Notfallblatt: passwoerter=0 liefert HTML ohne Klartext-Passwort, Verlauf 'exported'", async () => {
+    rateLimit._reset();
     audit.length = 0;
     const res = await html(`/api/customers/${fixture.kunde}/notfallblatt?passwoerter=0`);
     assert.equal(res.status, 200);
     assert.ok(res.type.startsWith("text/html"), `Content-Type: ${res.type}`);
+    // Ein Abzug echter Kundendaten gehört in keinen Zwischenspeicher — auch nicht in den des
+    // Zurück-Knopfs.
+    assert.equal(res.cache, "no-store", `Cache-Control: ${res.cache}`);
 
     assert.ok(res.body.includes("Kanzlei Werkzeug &amp; Partner"), "Kundenname fehlt (und muss escaped sein)");
     assert.ok(res.body.includes("Standort Stuttgart"));
@@ -370,9 +385,11 @@ if (!enabled) {
   });
 
   test("Notfallblatt: passwoerter=1 mit Secret-Recht zeigt die Passwörter und protokolliert das", async () => {
+    rateLimit._reset();
     audit.length = 0;
     const res = await html(`/api/customers/${fixture.kunde}/notfallblatt?passwoerter=1`, { "x-test-groups": "admins" });
     assert.equal(res.status, 200);
+    assert.equal(res.cache, "no-store", `Cache-Control: ${res.cache}`);
     assert.ok(res.body.includes(DOMAIN_ADMIN_PW), "Domänen-Admin-Passwort fehlt trotz Recht");
     assert.ok(res.body.includes(PROVIDER_PW), "Provider-Passwort fehlt trotz Recht");
 
@@ -383,8 +400,25 @@ if (!enabled) {
   });
 
   test("Notfallblatt: unbekannter Kunde 404", async () => {
+    rateLimit._reset();
     const res = await html(`/api/customers/999999/notfallblatt`);
     assert.equal(res.status, 404);
+  });
+
+  test("Notfallblatt: der vierte Abruf in einer Minute läuft in die Mengenbegrenzung (429)", async () => {
+    rateLimit._reset();
+    const kopf = { "x-test-user": "vielabrufer@example.org" };
+    for (let n = 1; n <= 3; n++) {
+      const ok = await html(`/api/customers/${fixture.kunde}/notfallblatt`, kopf);
+      assert.equal(ok.status, 200, `Abruf ${n} sollte durchgehen`);
+    }
+    const zuviel = await html(`/api/customers/${fixture.kunde}/notfallblatt`, kopf);
+    assert.equal(zuviel.status, 429);
+    assert.match(zuviel.body, /Zu viele Anfragen/);
+    // Derselbe Topf wie der Gesamt-Export ("export"): ein anderer Benutzer hat sein eigenes Budget.
+    const anderer = await html(`/api/customers/${fixture.kunde}/notfallblatt`, { "x-test-user": "jemand.anderes@example.org" });
+    assert.equal(anderer.status, 200);
+    rateLimit._reset();
   });
 
   // ===============================================================================================
@@ -400,7 +434,8 @@ if (!enabled) {
     const doc = rows[0];
     assert.ok(doc, "Dokument wurde nicht angelegt");
     assert.equal(doc.customer_id, fixture.kunde);
-    assert.equal(doc.folder, "Onboarding/Offboarding");
+    // EIN Ordner, kein Pfad: "Onboarding/Offboarding" hätte normalizeFolder in zwei Ebenen zerlegt.
+    assert.equal(doc.folder, "Onboarding und Offboarding");
     assert.deepEqual(doc.tags_json, ["Offboarding"]);
     assert.match(doc.title, /^Offboarding m\.muster \d{4}-\d{2}-\d{2}$/);
     assert.equal(doc.version, 1);

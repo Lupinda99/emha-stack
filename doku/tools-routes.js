@@ -25,6 +25,10 @@ const completeness = require("./lib/completeness");
 const docs = require("./documents");
 const assets = require("./assets");
 const assetsRoutes = require("./assets-routes");
+// Dasselbe Modul, das server.js benutzt — ein `require` liefert dieselbe Instanz und damit
+// DIESELBEN Zähler. Deshalb teilt sich das Notfallblatt den Topf "export" mit
+// GET /api/customers/:id/export-all, statt einen zweiten daneben aufzumachen.
+const rateLimit = require("./rate-limit");
 
 // Maske für das Notfallblatt ohne Passwörter. Bewusst ein fester Platzhalter gleicher Länge für
 // jedes Passwort: die Länge des echten Werts ist selbst eine Information.
@@ -96,7 +100,10 @@ const CHECKLIST_KINDS = {
   },
 };
 
-const CHECKLIST_FOLDER = "Onboarding/Offboarding";
+// EIN Ordner, kein Pfad: normalizeFolder() in documents.js zerlegt an "/" — aus
+// "Onboarding/Offboarding" würde ein Ordner „Onboarding" mit Unterordner „Offboarding", und die
+// beiden Checklistenarten lägen getrennt in zwei Ebenen statt nebeneinander.
+const CHECKLIST_FOLDER = "Onboarding und Offboarding";
 
 // Baut den Markdown-Text der Checkliste. Reine Funktion (kein I/O), damit sie ohne Datenbank
 // prüfbar bleibt und der Textaufbau nicht zwischen Abfragen versteckt ist.
@@ -465,8 +472,15 @@ table.liste thead th { background: var(--head); }
 </html>`;
   }
 
-  app.get("/api/customers/:id/notfallblatt", async (req, res) => {
+  // Grenze und Topf wie beim Gesamt-Export (server.js, GET /api/customers/:id/export-all): beides
+  // sind teure Vollabzüge eines Kundenbestands, und wer sie abwechselnd abruft, soll nicht das
+  // doppelte Budget bekommen — deshalb derselbe Name "export".
+  app.get("/api/customers/:id/notfallblatt", rateLimit.perUser(3, "export", currentUser), async (req, res) => {
     const customerId = Number(req.params.id);
+    // Ein Notfallblatt ist ein Abzug echter Kundendaten — und mit ?passwoerter=1 einer mit
+    // Passwörtern darin. Es gehört in keinen Browser-, Proxy- oder Zurück-Knopf-Zwischenspeicher.
+    // Bewusst für JEDE Antwort dieser Route gesetzt (auch 400/403/404), nicht nur für die HTML-Seite.
+    res.set("Cache-Control", "no-store");
 
     // Validierung als eigener, ablehnender Schritt VOR jeder Abfrage: ein unbekannter Wert in
     // `passwoerter` ist ein Fehler des Aufrufers und darf nicht stillschweigend als 0 durchgehen.
@@ -612,6 +626,10 @@ table.liste thead th { background: var(--head); }
     // u.passwort wird absichtlich nicht gelesen: in die Checkliste gehört nie ein Passwort.
 
     const userName = (user.benutzer || "").trim() || (user.email || "").trim() || `Benutzer ${user.id}`;
+    // Einmal ermitteln: `today()` zweimal aufzurufen könnte über Mitternacht zwei verschiedene Daten
+    // in Kopf und Titel desselben Dokuments schreiben.
+    const date = today();
+    const actor = currentUser(req);
 
     // Das direkt am Benutzer hinterlegte Gerät (linked_general_device_id, Textspalte seit 001) und
     // die Kanten aus `relations` sind zwei getrennte Quellen — beide gehören auf die Liste.
@@ -631,16 +649,15 @@ table.liste thead th { background: var(--head); }
     const body = checklistMarkdown({
       kind,
       user: { name: userName, email: user.email },
-      date: today(),
-      actor: currentUser(req),
+      date,
+      actor,
       devices,
       credentials: namesOf(["credential"]),
       licenses: namesOf(["license"]),
       other: namesOf(["asset", "document"]),
     });
 
-    const title = `${spec.titlePrefix} ${userName} ${today()}`;
-    const actor = currentUser(req);
+    const title = `${spec.titlePrefix} ${userName} ${date}`;
 
     const client = await pool.connect();
     let created;
