@@ -9,9 +9,11 @@
 // Alle URLs absolut und mit `?customer=<centralId>` (uuid), nie mit der lokalen Zahl — die Shell
 // hängt den Parameter an, und jede App löst ihn über `central_id` auf.
 //
-// Keine Geheimnisse, keine Beschreibungstexte, keine Melder-Adressen in diesen Antworten: sie
+// Keine Geheimnisse, keine Ticketbeschreibungen, keine Melder-Adressen in diesen Antworten: sie
 // landen im Cockpit eines Nutzers, dessen Rechte diese App nicht kennt. Sichtbar ist nur, was auf
-// einer Ticketliste ohnehin steht (Nummer, Titel, Status, Priorität, Kunde, Zuständiger).
+// einer Ticketliste ohnehin steht (Nummer, Titel, Status, Priorität, Kunde, Zuständiger) — plus
+// seit 2026-09-22 die Beschreibung der letzten Tätigkeiten (Text des Leistungsnachweises, nie
+// die interne Notiz).
 const { ticketSla } = require("./sla");
 const { activeCustomerSql } = require("./visibility");
 const { contractUsage, todayIso } = require("./contracts");
@@ -234,6 +236,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
 // verlor genau ihre Kernaussage (Review 1, Befund 10). Drei Zähler + drei Tickets lassen jetzt in
 // jedem Fall zwei Vertragszeilen übrig.
 const SUMMARY_TICKET_LIMIT = 3;
+const SUMMARY_ACTIVITY_LIMIT = 5;
 
 function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = SUMMARY_TICKET_LIMIT } = {}) {
   const centralId = customer.central_id || null;
@@ -283,7 +286,41 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
       meta: { minutesUsed: usage.minutesUsed, includedMinutes: usage.includedMinutes, percent: usage.percent },
     });
   }
+
+  // „Letzte Tätigkeiten" für das Cockpit (Übersicht-Runde 2026-09-22): bis zu fünf, neueste zuerst,
+  // bewusst am Ende — die Zähler und Verträge oben müssen die Acht-Elemente-Kappung überleben.
+  // Label ist die Beschreibung der Tätigkeit (derselbe Text, der im Leistungsnachweis beim Kunden
+  // landet, einzeilig und gekürzt); die interne Notiz geht NIE mit.
+  const activities = db
+    .prepare(
+      `SELECT e.id, e.minutes, e.description, e.worked_on, e.activity_type, e.billable, e.author, u.name AS author_name,
+              t.id AS ticket_id, t.number
+         FROM time_entries e
+         JOIN tickets t ON t.id = e.ticket_id
+         LEFT JOIN users_seen u ON u.username = e.author
+        WHERE e.customer_id = ?
+        ORDER BY e.worked_on DESC, e.created_at DESC, e.id DESC
+        LIMIT ?`
+    )
+    .all(customer.id, SUMMARY_ACTIVITY_LIMIT);
+  for (const a of activities) {
+    const code = a.activity_type || (a.billable ? "AZ0" : "AZOB");
+    const text = String(a.description || "Tätigkeit").replace(/\s+/g, " ").trim();
+    items.push({
+      kind: "activity",
+      label: text.length > 120 ? `${text.slice(0, 119)}…` : text,
+      value: `${code} · ${hmm(a.minutes)}`,
+      url: absUrl(baseUrl, ticketPath({ id: a.ticket_id }), centralId),
+      meta: { date: a.worked_on, author: a.author_name || a.author, ticket: ticketLabel(a.number) },
+    });
+  }
   return items;
 }
 
-module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, SUMMARY_TICKET_LIMIT, STATUS_WORDS, PRIORITY_WORDS };
+// Dauer als h:mm (90 → „1:30"), wie in der Summenzeile der Ticketakte.
+function hmm(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+}
+
+module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };

@@ -231,6 +231,29 @@ test("summary: die ersten acht Elemente tragen alle drei Zähler und mindestens 
   assert.equal(first8.filter((i) => i.kind === "count").length, 3);
 });
 
+test("summary: bis zu fünf letzte Tätigkeiten am Ende, neueste zuerst, ohne interne Notiz", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Tätigkeiten fürs Cockpit" } })).data.id;
+  const number = (await call("GET", `/api/tickets/${id}`)).data.number;
+  const days = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05", "2026-01-06"];
+  for (const [i, day] of days.entries()) {
+    await call("POST", `/api/tickets/${id}/time`, { body: { minutes: 30 + i * 15, activityType: i === 5 ? "AZN" : "AZ0", description: `Schritt ${i + 1}\nzweite Zeile`, workedOn: day, internalNote: "GEHEIM-NOTIZ" } });
+  }
+  const r = await call("GET", `/api/internal/customers/${CENTRAL}/summary`, { headers: CONSOLE_AUTH });
+  const acts = r.data.items.filter((i) => i.kind === "activity");
+  // Andere Tätigkeiten dieses Kunden aus früheren Tests sind älter (oder gleich alt) — die neueste
+  // steht vorn, höchstens fünf.
+  assert.equal(acts.length, 5);
+  assert.equal(acts[0].label, "Schritt 6 zweite Zeile");
+  assert.equal(acts[0].value, "AZN · 1:45");
+  assert.deepEqual(acts[0].meta, { date: "2026-01-06", author: "Anna Schmidt", ticket: `T-${number}` });
+  assert.equal(acts[0].url, `https://tickets.example.test/#/tickets/${id}?customer=${CENTRAL}`);
+  assert.equal(acts[1].value, "AZ0 · 1:30");
+  // Die Tätigkeiten kommen NACH Zählern, Tickets und Verträgen.
+  const firstActivity = r.data.items.findIndex((i) => i.kind === "activity");
+  assert.ok(r.data.items.slice(firstActivity).every((i) => i.kind === "activity"));
+  assert.equal(JSON.stringify(r.data).includes("GEHEIM-NOTIZ"), false);
+});
+
 // --- Assistent-Profil -------------------------------------------------------------------------------
 
 test("GET /api/assistant/profile liefert Titel, Beispiele und Fähigkeiten mit risk", async () => {

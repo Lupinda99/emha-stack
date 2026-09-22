@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Demo-Seed für tickets: die drei fiktiven Demo-Kunden mit je einem Vertrag (Stundenpaket,
-// Flatrate, Einzelabrechnung), zehn Tickets in verschiedenen Zuständen mit Kommentaren, Zeit-
-// einträgen und Verlauf, darunter ein SLA-verletztes Ticket; ein Kunde hat das Meldeformular
-// aktiv. Idempotent über den Kundennamen bzw. den Tickettitel je Kunde: ein zweiter Lauf legt
+// Flatrate mit Vorgabe-Zeitart MSP2, Einzelabrechnung), zwölf Tickets in verschiedenen Zuständen
+// mit Kommentaren, Tätigkeiten verschiedener Zeitarten (AZ0, AZN, MSP1/2, AZG, AZOB, ANF, mit
+// „Betrifft", Ort und Von–Bis) und Verlauf, darunter ein SLA-verletztes Ticket und zwei „schon
+// erledigte" kleine Leistungen; ein Kunde hat das Meldeformular aktiv. Idempotent über den Kundennamen bzw. den Tickettitel je Kunde: ein zweiter Lauf legt
 // nichts doppelt an. Läuft im Container per `node seed-demo.js`.
 "use strict";
 
@@ -15,8 +16,9 @@ const recurring = require("./lib/recurring");
 const HELP = `Demo-Seed für tickets
 
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
-Partner) mit je einem Wartungsvertrag, zehn Tickets mit Kommentaren, Zeiteinträgen und Verlauf
-sowie einem aktiven Meldeformular an. Dazu vier Tags an einigen Tickets und eine Ticket-Vorlage
+Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
+AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
+Meldeformular an. Dazu vier Tags an einigen Tickets und eine Ticket-Vorlage
 mit Checkliste. Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am
 Tickettitel und legt nichts doppelt an.
 
@@ -126,7 +128,8 @@ function demoCustomers(today) {
       contactEmail: "praxis@dr-beispiel.example",
       notes: "Praxis in Augsburg, Praxissoftware auf Terminalserver, Röntgen-PC.",
       formEnabled: false,
-      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
+      // MSP-Flatrate: Tätigkeiten laufen standardmäßig als MSP Level 2 (pauschal, zählt aufs Kontingent).
+      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, defaultActivityType: "MSP2", sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
     },
     {
       name: "Kanzlei Muster & Partner",
@@ -145,7 +148,7 @@ function demoTickets() {
     { customer: "Musterbau GmbH", title: "Drucker im Bauleiterbüro druckt nicht", priority: "normal", category: "Störung", status: "offen", assignee: "a.schmidt", ageHours: 5, responseAfterHours: 1,
       reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "formular",
       comments: [{ author: "a.schmidt", internal: 0, body: "Vielen Dank für die Meldung, wir schauen uns den Drucker heute noch an.", afterHours: 1 }, { author: "a.schmidt", internal: 1, body: "Vermutlich Treiber nach Windows-Update, Remote-Sitzung 14 Uhr.", afterHours: 1.5 }],
-      time: [{ author: "a.schmidt", minutes: 30, billable: 1, description: "Fehleranalyse per Fernwartung" }] },
+      time: [{ author: "a.schmidt", minutes: 30, type: "AZ0", description: "Fehleranalyse per Fernwartung", startedAt: "09:10", endedAt: "09:40", subject: { kind: "device", id: "demo-drucker-1", name: "Drucker Bauleiterbüro" } }] },
     { customer: "Musterbau GmbH", title: "VPN-Zugang für neuen Polier einrichten", priority: "niedrig", category: "Anfrage", status: "neu", assignee: null, ageHours: 3,
       reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "formular", comments: [], time: [] },
     // Bald fällig: hoch = 4 h Reaktion, 3,2 h alt, noch keine Antwort (unter 25 % Rest).
@@ -154,18 +157,21 @@ function demoTickets() {
     { customer: "Musterbau GmbH", title: "Office-Lizenzen verlängern", priority: "normal", category: "Änderung", status: "geloest", assignee: "b.keller", ageHours: 80, responseAfterHours: 2, resolvedAfterHours: 20,
       reporter: { name: "Petra Musterfrau", email: "it@musterbau.example" }, source: "intern",
       comments: [{ author: "b.keller", internal: 0, body: "Lizenzen sind verlängert und zugewiesen.", afterHours: 20 }],
-      time: [{ author: "b.keller", minutes: 45, billable: 1, description: "Lizenzverwaltung, Zuweisung" }, { author: "b.keller", minutes: 15, billable: 0, description: "Rückfrage Hersteller (Kulanz)" }] },
+      time: [{ author: "b.keller", minutes: 45, type: "AZ0", description: "Lizenzverwaltung, Zuweisung" }, { author: "b.keller", minutes: 15, type: "AZOB", description: "Rückfrage Hersteller (Kulanz)" }] },
     { customer: "Zahnarztpraxis Dr. Beispiel", title: "Praxissoftware startet auf Behandlungsplatz 2 nicht", priority: "kritisch", category: "Störung", status: "offen", assignee: "a.schmidt", ageHours: 2, responseAfterHours: 0.3,
       reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
       comments: [{ author: "a.schmidt", internal: 0, body: "Wir sind dran, Fernwartung läuft.", afterHours: 0.3 }],
-      time: [{ author: "a.schmidt", minutes: 60, billable: 1, description: "Fernwartung, Profilreparatur" }] },
+      time: [
+        { author: "a.schmidt", minutes: 60, type: "MSP2", description: "Fernwartung, Profilreparatur", subject: { kind: "device", id: "demo-bp2", name: "Behandlungsplatz 2" } },
+        { author: "a.schmidt", minutes: 25, type: "AZN", description: "Abends Nachkontrolle nach Praxisschluss" },
+      ] },
     { customer: "Zahnarztpraxis Dr. Beispiel", title: "Röntgen-PC: Windows-Update-Fenster verschieben", priority: "niedrig", category: "Anfrage", status: "wartet_kunde", assignee: "b.keller", ageHours: 50, responseAfterHours: 3,
       reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
-      comments: [{ author: "b.keller", internal: 0, body: "Welches Zeitfenster passt Ihnen? Vorschlag: Mittwoch 19 Uhr.", afterHours: 3 }], time: [{ author: "b.keller", minutes: 10, billable: 1, description: "Abstimmung" }] },
+      comments: [{ author: "b.keller", internal: 0, body: "Welches Zeitfenster passt Ihnen? Vorschlag: Mittwoch 19 Uhr.", afterHours: 3 }], time: [{ author: "b.keller", minutes: 10, type: "MSP1", description: "Abstimmung Update-Fenster per Telefon" }] },
     { customer: "Zahnarztpraxis Dr. Beispiel", title: "Neuer Mitarbeiter-Account Empfang", priority: "normal", category: "Änderung", status: "geschlossen", assignee: "a.schmidt", ageHours: 200, responseAfterHours: 1, resolvedAfterHours: 6, closedAfterHours: 30,
       reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern",
       comments: [{ author: "a.schmidt", internal: 0, body: "Account ist angelegt, Zugangsdaten per Telefon übermittelt.", afterHours: 6 }],
-      time: [{ author: "a.schmidt", minutes: 40, billable: 1, description: "Benutzer angelegt, Gruppen, Postfach" }] },
+      time: [{ author: "a.schmidt", minutes: 40, type: "MSP1", description: "Benutzer angelegt, Gruppen, Postfach", subject: { kind: "user", id: "demo-empfang", name: "Empfang (neu)" } }] },
     // SLA verletzt: Vertrag ohne eigene SLA-Tabelle → Standard-Reaktion 4 h bei "hoch"; 12 h alt,
     // noch keine Reaktion.
     { customer: "Kanzlei Muster & Partner", title: "beA-Anbindung: Signaturkarte wird nicht erkannt", priority: "hoch", category: "Störung", status: "neu", assignee: null, ageHours: 12, responseAfterHours: null,
@@ -173,11 +179,22 @@ function demoTickets() {
     { customer: "Kanzlei Muster & Partner", title: "DMS-Migration auf neuen Server planen", priority: "niedrig", category: "Projekt", status: "offen", assignee: "b.keller", ageHours: 120, responseAfterHours: 4,
       reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern",
       comments: [{ author: "b.keller", internal: 0, body: "Angebot für die Migration folgt bis Freitag.", afterHours: 4 }, { author: "b.keller", internal: 1, body: "Aufwand grob 16 h, Wochenende einplanen.", afterHours: 5 }],
-      time: [{ author: "b.keller", minutes: 90, billable: 1, description: "Bestandsaufnahme DMS, Serverkapazität" }, { author: "a.schmidt", minutes: 30, billable: 1, description: "Angebotsvorbereitung" }] },
+      time: [
+        { author: "b.keller", minutes: 90, type: "AZ0", description: "Bestandsaufnahme DMS, Serverkapazität", location: "vor_ort", startedAt: "08:30", endedAt: "10:00" },
+        { author: "b.keller", minutes: 35, type: "ANF", description: "Anfahrt Stuttgart", location: "vor_ort" },
+        { author: "a.schmidt", minutes: 30, type: "AZ0", description: "Angebotsvorbereitung" },
+      ] },
     { customer: "Kanzlei Muster & Partner", title: "Outlook-Regel für Fristenpostfach", priority: "niedrig", category: "Anfrage", status: "geloest", assignee: "a.schmidt", ageHours: 60, responseAfterHours: 5, resolvedAfterHours: 8,
       reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern",
       comments: [{ author: "a.schmidt", internal: 0, body: "Regel ist eingerichtet und getestet.", afterHours: 8 }],
-      time: [{ author: "a.schmidt", minutes: 20, billable: 1, description: "Regel angelegt, Test" }] },
+      time: [{ author: "a.schmidt", minutes: 20, type: "AZ0", description: "Regel angelegt, Test" }] },
+    // „Schon erledigt": kleine Leistungen, beim Anlegen gleich mit Tätigkeit und Status „Gelöst".
+    { customer: "Zahnarztpraxis Dr. Beispiel", title: "Passwort am Empfang zurückgesetzt", priority: "normal", category: "Anfrage", status: "geloest", assignee: "b.keller", ageHours: 26, responseAfterHours: 0, resolvedAfterHours: 0.2,
+      reporter: { name: "Dr. Beispiel", email: "praxis@dr-beispiel.example" }, source: "intern", comments: [],
+      time: [{ author: "b.keller", minutes: 10, type: "MSP1", description: "Passwort zurückgesetzt, Anmeldung mit der Kollegin getestet", subject: { kind: "user", id: "demo-empfang", name: "Empfang (neu)" } }] },
+    { customer: "Kanzlei Muster & Partner", title: "Garantiefall: Netzteil Scanner getauscht", priority: "normal", category: "Störung", status: "geloest", assignee: "a.schmidt", ageHours: 30, responseAfterHours: 1, resolvedAfterHours: 3,
+      reporter: { name: "RA Max Muster", email: "kanzlei@muster-partner.example" }, source: "intern", comments: [],
+      time: [{ author: "a.schmidt", minutes: 25, type: "AZG", description: "Netzteil im Rahmen der Herstellergarantie getauscht", location: "vor_ort", subject: { kind: "device", id: "demo-scanner", name: "Scanner Sekretariat" } }] },
   ];
 }
 
@@ -249,10 +266,10 @@ function run({ dryRun = false } = {}) {
         const c = def.contract;
         const info = db
           .prepare(
-            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?)`
+            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)`
           )
-          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, now);
+          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now);
         contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(info.lastInsertRowid);
       }
     }
@@ -265,7 +282,14 @@ function run({ dryRun = false } = {}) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertComment = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)");
-  const insertTime = db.prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  // Tätigkeiten mit Zeitart; `billable` folgt der Zeitart (wie im Server), „Betrifft" als
+  // Schnappschuss mit fiktiver doku-Kennung.
+  const typeBillable = new Map(db.prepare("SELECT code, billable FROM activity_types").all().map((r) => [r.code, r.billable]));
+  const insertTime = db.prepare(
+    `INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at,
+       activity_type, started_at, ended_at, location, internal_note, subject_kind, subject_ref_json, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+  );
   const insertEvent = db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)");
 
   const tx = db.transaction((defs) => {
@@ -303,7 +327,12 @@ function run({ dryRun = false } = {}) {
       for (const c of t.comments) insertComment.run(ticketId, c.author, c.body, c.internal, createdAt + c.afterHours * HOUR);
       for (const e of t.time) {
         const workedAt = resolvedAt || firstResponseAt || createdAt;
-        insertTime.run(ticketId, link.customerId, link.contract ? link.contract.id : null, e.author, e.minutes, e.billable, e.description, todayIso(workedAt), workedAt);
+        const subject = e.subject ? JSON.stringify({ app: "doku", customerCentralId: null, id: e.subject.id, name: e.subject.name }) : null;
+        insertTime.run(
+          ticketId, link.customerId, link.contract ? link.contract.id : null, e.author, e.minutes, typeBillable.get(e.type) ? 1 : 0, e.description, todayIso(workedAt), workedAt,
+          e.type, e.startedAt || null, e.endedAt || null, e.location || "remote", e.subject ? e.subject.kind : null, subject, e.author
+        );
+        insertEvent.run(ticketId, e.author, "time_added", JSON.stringify({ minutes: e.minutes, billable: !!typeBillable.get(e.type), zeitart: e.type }), workedAt);
       }
     }
   });

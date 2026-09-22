@@ -30,7 +30,7 @@ test("--dry-run schreibt nichts", () => {
   const db = getDb();
   const summary = run({ dryRun: true });
   assert.equal(summary.customersCreated, 3);
-  assert.equal(summary.ticketsCreated, 10);
+  assert.equal(summary.ticketsCreated, 12);
   assert.equal(counts(db).customers, BASE_CUSTOMERS);
 });
 
@@ -39,10 +39,10 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   const first = run();
   assert.equal(first.customersCreated, 3);
   assert.equal(first.contractsCreated, 3);
-  assert.equal(first.ticketsCreated, 10);
+  assert.equal(first.ticketsCreated, 12);
   const after1 = counts(db);
   assert.equal(after1.customers, BASE_CUSTOMERS + 3);
-  assert.equal(after1.tickets, 10);
+  assert.equal(after1.tickets, 12);
   assert.ok(after1.comments >= 8);
   assert.ok(after1.time >= 8);
   assert.ok(after1.events >= 10);
@@ -51,7 +51,7 @@ test("Seed ist idempotent: zweiter Lauf legt nichts doppelt an", () => {
   assert.equal(second.customersCreated, 0);
   assert.equal(second.contractsCreated, 0);
   assert.equal(second.ticketsCreated, 0);
-  assert.equal(second.ticketsExisting, 10);
+  assert.equal(second.ticketsExisting, 12);
   assert.deepEqual(counts(db), after1);
 });
 
@@ -82,7 +82,7 @@ test("Seed enthält ein SLA-verletztes Ticket, alle drei Vertragsarten und ein a
   assert.equal(withForm, 1);
   const numbers = db.prepare("SELECT number FROM tickets ORDER BY number").all().map((r) => r.number);
   assert.equal(numbers[0], 1001);
-  assert.equal(numbers[numbers.length - 1], 1010);
+  assert.equal(numbers[numbers.length - 1], 1012);
 });
 
 test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweiten Lauf nichts doppelt", () => {
@@ -94,11 +94,24 @@ test("Seed legt Wartungspläne, Regeln und je einen Statuslink an — beim zweit
   assert.equal(JSON.parse(plan.checklist_json).length, 4);
   // Jedes Ticket hat einen eigenen Statuslink, keiner doppelt.
   const tokens = db.prepare("SELECT public_token FROM tickets").all().map((r) => r.public_token);
-  assert.equal(tokens.filter(Boolean).length, 10);
-  assert.equal(new Set(tokens).size, 10);
+  assert.equal(tokens.filter(Boolean).length, 12);
+  assert.equal(new Set(tokens).size, 12);
   const again = run();
   assert.equal(again.recurringCreated, 0);
   assert.equal(again.recurringExisting, 2);
   assert.equal(again.automationsCreated, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM recurring_tickets").get().n, 2);
+});
+
+test("Seed-Tätigkeiten: mehrere Zeitarten, billable folgt der Zeitart, Betrifft und Ort gesetzt, Vertragsvorgabe MSP2", () => {
+  const db = getDb();
+  const types = db.prepare("SELECT DISTINCT activity_type AS t FROM time_entries").all().map((r) => r.t);
+  for (const code of ["AZ0", "AZG", "AZN", "AZOB", "ANF", "MSP1", "MSP2"]) assert.ok(types.includes(code), `Zeitart ${code} fehlt im Seed`);
+  const mismatched = db.prepare("SELECT COUNT(*) AS n FROM time_entries e JOIN activity_types a ON a.code = e.activity_type WHERE e.billable != a.billable").get().n;
+  assert.equal(mismatched, 0);
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM time_entries WHERE subject_kind = 'device'").get().n >= 1);
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM time_entries WHERE subject_kind = 'user'").get().n >= 1);
+  assert.ok(db.prepare("SELECT COUNT(*) AS n FROM time_entries WHERE location = 'vor_ort'").get().n >= 1);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries WHERE description IS NULL OR description = ''").get().n, 0);
+  assert.equal(db.prepare("SELECT default_activity_type AS d FROM contracts WHERE kind = 'flatrate'").get().d, "MSP2");
 });
