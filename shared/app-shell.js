@@ -910,7 +910,14 @@
     else if (narrowMq.addListener) narrowMq.addListener(onChange);
   }
 
+  // Zählt jedes setCustomer. refreshNav() merkt sich den Stand beim Start: hat eine App den Kunden
+  // gesetzt, während /api/console/nav noch unterwegs war, trägt die Antwort die ALTEN Prefs und darf
+  // den eben gesetzten Kunden nicht zurückdrehen (Befund: doku-Kundenseite per Direktaufruf zeigte
+  // oben weiter den vorigen Kunden).
+  let customerSeq = 0;
+
   async function setCustomer(next) {
+    customerSeq++;
     customer = next && next.id ? { id: next.id, name: next.name || "", number: next.number || "" } : null;
     customerSource = customer ? "prefs" : "none";
     writeCachedCustomer(customer);
@@ -1423,6 +1430,7 @@
   // Anreicherung über die Console-API
   // ==========================================================================
   async function refreshNav() {
+    const seqAtStart = customerSeq;
     try {
       const data = await api("/api/console/nav");
       if (!data || !Array.isArray(data.modules)) return false;
@@ -1439,7 +1447,9 @@
       // dauerhaft umstellen.
       const urlId = customerFromUrl();
       const pref = prefs.activeCustomer && prefs.activeCustomer.id ? prefs.activeCustomer : null;
-      if (urlId) {
+      if (customerSeq !== seqAtStart) {
+        // Eine App hat den Kunden inzwischen selbst gesetzt — der gilt.
+      } else if (urlId) {
         if (pref && pref.id === urlId) {
           customer = pref;
           customerSource = "prefs";
