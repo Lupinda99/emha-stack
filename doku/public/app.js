@@ -756,9 +756,11 @@ function toolsMenuHtml(items, options) {
       ${items
         .map(
           (it) =>
+            // `newTab: true` für Ziele, die keine Ansicht dieser App sind (Notfallblatt): eine
+            // serverseitig gerenderte Seite soll die Dokumentation nicht aus dem Fenster schieben.
             `<a class="account-item${it.danger ? " is-danger" : ""}" href="${it.href || "#"}"${
               it.id ? ` id="${it.id}"` : ""
-            }>${escapeHtml(it.label)}</a>`
+            }${it.newTab ? ` target="_blank" rel="noopener"` : ""}>${escapeHtml(it.label)}</a>`
         )
         .join("")}
     </div>
@@ -785,6 +787,23 @@ function wireToolsMenu(id) {
       btn.setAttribute("aria-expanded", "false");
     });
   });
+}
+
+// Notfallblatt (Spec §6.3) — dieselben ein bis zwei Einträge im Werkzeuge-Menü des
+// Kunden-Dashboards und der IT-Dokumentation, deshalb einmal hier.
+//
+// Das Blatt ist eine eigenständige, serverseitig gerenderte Seite (kein app.js), also ein echter
+// Link in einem neuen Tab und kein Dialog. Die zweite Fassung mit Klartext-Passwörtern erscheint
+// nur, wenn /api/me das Recht meldet — entscheiden tut die Route selbst (403 ohne Recht), das
+// Menü blendet nur aus, was ohnehin nicht ginge.
+function notfallblattMenuItems(customerId) {
+  const base = `/api/customers/${encodeURIComponent(customerId)}/notfallblatt`;
+  return [
+    { label: "Notfallblatt", href: `${base}?passwoerter=0`, newTab: true },
+    ...(meState.canViewSecrets
+      ? [{ label: "Notfallblatt mit Passwörtern", href: `${base}?passwoerter=1`, newTab: true }]
+      : []),
+  ];
 }
 
 // Same outside-click/Escape-close pattern for the row "⋯" popover — registered once, not inside
@@ -906,7 +925,8 @@ async function renderCustomerList() {
           <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
             <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</div>
             <div class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Risiken werden geprüft …</span></div>
-            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}</div>
+            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}
+              <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span></div>
           </a>
           <div class="actions">
             <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
@@ -979,6 +999,13 @@ async function renderCustomerList() {
         slot.innerHTML = `<span class="muted">– Risiken nicht abrufbar</span>`;
       });
     });
+
+  // Doku-Reifegrad je Karte (Spec §6.2, completeness-ui.js). Eine Anfrage pro Kunde — vertretbar
+  // bei der Größenordnung dieser Liste und bewusst NACH dem Zeichnen angestoßen, damit die Liste
+  // nicht auf sie wartet. Jede Karte füllt sich für sich; scheitert eine, steht dort ein Satz.
+  view.querySelectorAll("[data-completeness-for]").forEach((slot) => {
+    mountCompletenessBadge(slot, slot.dataset.completenessFor);
+  });
 
   // Ein Feld für beides: tippen filtert sofort die Kundenliste (lokal, ohne Anfrage), und ab
   // zwei Zeichen kommen zusätzlich die Volltexttreffer aus der ganzen Dokumentation dazu.
@@ -1577,8 +1604,9 @@ async function renderCustomerDashboard(customerId, opts = {}) {
             .join("")}
         </nav>
         ${
-          // Eigener <a target="_blank">, nicht Teil von toolsMenuHtml (das kennt kein target) —
-          // gleiches Muster wie tickets/lookup/status/emergency/runbooks' "Im Kundenstamm öffnen".
+          // Eigener <a target="_blank"> statt eines Menüeintrags: "Im Kundenstamm öffnen" ist ein
+          // täglicher Sprung und gehört sichtbar in die Kopfzeile — gleiches Muster wie in
+          // tickets/lookup/status/emergency/runbooks.
           customer.central_id
             ? `<a class="btn btn-ghost" href="${escapeHtml((window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`
             : ""
@@ -1587,6 +1615,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
           { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
           { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
+          ...notfallblattMenuItems(customerId),
           { label: "Daten importieren", id: "dash-import-btn" },
           { label: "Alles exportieren", id: "dash-export-all-btn" },
           ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "dash-new-location-btn" }] : []),
@@ -1656,6 +1685,9 @@ async function renderCustomerDashboard(customerId, opts = {}) {
     </div>
 
     <div class="dash-grid">
+      <!-- Doku-Reifegrad (Spec §6.2, completeness-ui.js). Lädt für sich nach, damit das Dashboard
+           nicht auf eine Handvoll Count-Abfragen wartet. -->
+      <section id="dash-completeness-mount"></section>
       <section class="dash-card dash-locations">
         <header class="dash-card-head">
           <h2>Standorte</h2>
@@ -1798,6 +1830,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   `;
 
   wireToolsMenu();
+  mountCompletenessCard(document.getElementById("dash-completeness-mount"), customerId);
   wireAgentCard(customerId, locations, () => renderCustomerDashboard(customerId, opts));
   // Der Weg von "Dieses Gerät meldet sich noch nicht" zur Installationsdatei: die Geräteansicht
   // verlinkt hierher mit ?agent=1, und dann soll die Karte auch im Blick sein und nicht irgendwo
@@ -2094,6 +2127,9 @@ function openRackPhotosDialog(rack) {
     urlPrefix: "racks",
     id: rack.id,
     canWrite: meState.canWrite,
+    // Hier ist wirklich ein Foto gemeint — nur an diesen beiden Stellen (Schrank und Rack-Gerät)
+    // wird das Auswahlfeld auf Bilder und PDF verengt, überall sonst gilt kein Filter.
+    accept: ATTACHMENT_ACCEPT_PHOTOS,
   });
 }
 
@@ -2679,6 +2715,8 @@ async function openEditDeviceDialog(device, rack) {
     urlPrefix: "devices",
     id: device.id,
     canWrite: meState.canWrite,
+    // Siehe openRackPhotosDialog: die zweite und letzte Stelle, an der nur ein Foto gemeint ist.
+    accept: ATTACHMENT_ACCEPT_PHOTOS,
   });
 }
 
@@ -3651,7 +3689,9 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
         <a class="btn btn-ghost" href="#/verlauf/${customerId}">Verlauf</a>
         <a class="btn btn-ghost" href="#/ablauf?tage=90&amp;kunde=${customerId}">Fristen</a>
         <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
-        ${toolsMenuHtml([{ label: "Papierkorb", id: "itdoku-trash-btn" }], { id: "itdoku-tools" })}
+        ${toolsMenuHtml([...notfallblattMenuItems(customerId), { label: "Papierkorb", id: "itdoku-trash-btn" }], {
+          id: "itdoku-tools",
+        })}
       </div>
     </div>
     <div class="no-print" id="itdoku-fristen"></div>
@@ -3876,13 +3916,16 @@ function drawItDoku(customerId, locations) {
       renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
       return;
     }
-    // Ein Reiter, drei Abschnitte: die Netzwerkübersicht dieses Standorts, der IP-Plan (kommt in
-    // einer eigenen Aufgabe und hängt sich an diesen Platzhalter) und die VLANs des Kunden.
+    // Ein Reiter, drei Abschnitte: die Netzwerkübersicht dieses Standorts, der IP-Plan (Spec §6.1,
+    // ip-plan-ui.js) und die VLANs des Kunden.
     contentEl.innerHTML = `
       <div id="netz-overview-mount"></div>
       <section id="ip-plan-mount"></section>
       <section class="doku-subsection" id="netz-vlan-mount"></section>`;
     renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
+    // Der IP-Plan lädt für sich und darf scheitern, ohne die beiden Abschnitte drumherum
+    // mitzunehmen — er sagt in seinem eigenen Kasten, was los ist.
+    mountIpPlan(document.getElementById("ip-plan-mount"), itDokuActiveLocationId);
     renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
   } else if (itDokuActiveTab === "documents") {
     renderDocumentsSection(contentEl, customerId).catch((err) => {
@@ -4552,6 +4595,23 @@ function recordSortValue(item, f) {
   return String(item[f.name] ?? "").trim();
 }
 
+// Off-/Onboarding-Checkliste zu einem Benutzer (Spec §6.4). Der Server baut das Dokument aus dem
+// verknüpften Gerät und den Kanten zusammen; hier wird nur angestoßen und danach dorthin
+// gesprungen — das fertige Dokument IST die Rückmeldung. Passwörter stehen nie darin.
+async function createItUserChecklist(item, kind) {
+  try {
+    const res = await api(`/api/it-users/${item.id}/checklist`, {
+      method: "POST",
+      body: JSON.stringify({ kind }),
+    });
+    const doc = res.document || {};
+    const cid = doc.customer_id || item.customer_id;
+    window.location.hash = `/kunden/${cid}/dokumente/${res.document_id}`;
+  } catch (err) {
+    alert(`Checkliste konnte nicht angelegt werden: ${err.message}`);
+  }
+}
+
 // `openId` (aus dem Deep-Link `?tab=<key>&open=<id>`) öffnet nach dem Zeichnen den
 // Bearbeiten-Dialog genau dieses Datensatzes — der Weg, auf dem ein Suchtreffer oder eine
 // Verknüpfung direkt in den Eintrag führt statt nur in die Liste.
@@ -4606,6 +4666,16 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       : []),
     { label: "Excel-Import", id: "rt-excel-import-btn" },
   ];
+  // Aktionen im "⋯"-Menü einer einzelnen Zeile (Spec §6.4). Seltene Handlungen, die genau EINEN
+  // Datensatz betreffen — sie gehören nicht als weiterer Knopf in jede Zeile. `run` bekommt den
+  // Datensatz und schließt das Menü selbst nicht: das erledigt closeRowMoreMenu im Aufrufer.
+  const rowActions =
+    rt.key === "users" && meState.canWrite
+      ? [
+          { label: "Offboarding-Checkliste", run: (item) => createItUserChecklist(item, "offboarding") },
+          { label: "Onboarding-Checkliste", run: (item) => createItUserChecklist(item, "onboarding") },
+        ]
+      : [];
   const state = listStateFor(rt.key);
   // Columns are the visible fields plus, for a taggable type, one synthetic "Tags" column. Sorting
   // is offered on everything except password columns (their displayed value is "••••••••" for
@@ -4793,7 +4863,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           ${meState.canWrite ? `<td><input type="checkbox" class="rt-select"></td>` : ""}
           ${columns.map((c) => cellHtml(c.field, item)).join("")}
           <td style="white-space:nowrap;">
-            ${compactFields.length > 0 ? `<button class="btn-icon row-more-btn" title="Weitere Details">⋯</button>` : ""}
+            ${
+              compactFields.length > 0 || rowActions.length > 0
+                ? `<button class="btn-icon row-more-btn" title="${
+                    rowActions.length > 0 ? "Weitere Details und Aktionen" : "Weitere Details"
+                  }">⋯</button>`
+                : ""
+            }
             ${
               meState.canWrite
                 ? `<button class="btn-icon rt-edit-btn" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
@@ -4976,7 +5052,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           // Detailseite, ihre Ansicht IST dieser Dialog — deshalb sitzt der Baustein hier, genau
           // wie die Geräte-Beziehungen darüber. Auch hier erst beim Bearbeiten: eine Kante braucht
           // an beiden Enden eine ID.
-          rt.key === "licenses" && isEdit
+          // Benutzer seit Runde 3 (Spec §6.4) aus demselben Grund: ein Benutzer hat keine eigene
+          // Seite, und „wer hat welches Gerät, welchen Zugang, welche Lizenz" ist genau die Frage,
+          // die beim Offboarding gestellt wird — dieselben Kanten speisen auch die Checkliste.
+          (rt.key === "licenses" || rt.key === "users") && isEdit
             ? `<fieldset class="field-group">
                  <legend>Verknüpfungen</legend>
                  <div id="rt-xrelations"></div>
@@ -5005,10 +5084,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     wirePasswordInputs(dialogContent);
     const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
     if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
-    if (rt.key === "licenses" && isEdit) {
+    if ((rt.key === "licenses" || rt.key === "users") && isEdit) {
       mountRelations(document.getElementById("rt-xrelations"), {
         customerId,
-        type: "license",
+        type: rt.key === "users" ? "it_user" : "license",
         id: item.id,
         canEdit: meState.canWrite,
       });
@@ -5208,18 +5287,31 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         if (!item) return;
         const menu = document.createElement("div");
         menu.className = "menu row-more-menu";
-        menu.innerHTML = compactFields
-          .map(
-            (f) => `
+        menu.innerHTML =
+          compactFields
+            .map(
+              (f) => `
           <div class="rmm-field">
             <div class="rmm-label">${escapeHtml(f.label)}</div>
             <div class="rmm-value">${compactFieldValueHtml(f, item, customerId)}</div>
           </div>
         `
-          )
-          .join("");
+            )
+            .join("") +
+          (rowActions.length === 0
+            ? ""
+            : `<div class="rmm-actions">${rowActions
+                .map((a, i) => `<button type="button" class="btn btn-ghost btn-sm rmm-action" data-action="${i}">${escapeHtml(a.label)}</button>`)
+                .join("")}</div>`);
         document.body.appendChild(menu);
         wireSensitiveDisplays(menu, (field) => item[field]);
+        menu.querySelectorAll(".rmm-action").forEach((b) => {
+          b.addEventListener("click", () => {
+            const action = rowActions[Number(b.dataset.action)];
+            closeRowMoreMenu();
+            if (action) action.run(item);
+          });
+        });
         const rect = btn.getBoundingClientRect();
         menu.style.top = `${rect.bottom + 4}px`;
         menu.style.left = `${Math.max(8, rect.right - menu.offsetWidth)}px`;

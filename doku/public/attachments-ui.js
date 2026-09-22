@@ -13,7 +13,13 @@
 // Benutzt aus app.js: `api`, `escapeHtml`, `loadingTextHtml`, `FILE_ICON`. Geladen wird die Datei
 // nach app.js; aufgerufen wird hier nichts beim Laden.
 
-const ATTACHMENT_ACCEPT_DEFAULT = "image/*,.pdf";
+// Ohne Filter als Vorgabe: an einer Lizenz hängt eine Rechnung als PDF, an einem Zugang aber auch
+// mal eine .csv, ein .txt oder ein Exportarchiv — ein auf Bilder und PDF verengtes Auswahlfeld hat
+// diese Dateien im Dialog schlicht unsichtbar gemacht. Wo wirklich nur ein Foto gemeint ist
+// (Schrank- und Rack-Gerätefotos), gibt der Aufrufer `accept` selbst mit. Was der Server annimmt,
+// entscheidet ohnehin der Server.
+const ATTACHMENT_ACCEPT_PHOTOS = "image/*,.pdf";
+const ATTACHMENT_ACCEPT_DEFAULT = "";
 // Laufende Nummer je Einhängung: auf einer Seite können mehrere Anhang-Abschnitte gleichzeitig
 // stehen (Dokumentansicht + Dialog), und jeder braucht eigene ids für label/for und aria-describedby.
 let attachmentMountSeq = 0;
@@ -40,7 +46,7 @@ function attachmentDateText(value) {
 //              "users", "access-credentials", "licenses", "vlans", "documents", "assets"
 //   id         Kennung des Datensatzes
 //   canWrite   Hochladen und Löschen anbieten (der Server prüft es ohnehin selbst)
-//   accept     Dateifilter des Auswahlfelds (Vorgabe: Bilder und PDF)
+//   accept     Dateifilter des Auswahlfelds (Vorgabe: keiner; ATTACHMENT_ACCEPT_PHOTOS für Fotos)
 //   emptyText  Text, wenn noch nichts dranhängt
 // Gibt `{ reload }` zurück, damit ein Aufrufer die Liste nach einer eigenen Änderung erneuern kann.
 function mountAttachments(el, options) {
@@ -49,7 +55,8 @@ function mountAttachments(el, options) {
   const urlPrefix = opts.urlPrefix;
   const entityId = opts.id;
   const canWrite = !!opts.canWrite;
-  const accept = opts.accept || ATTACHMENT_ACCEPT_DEFAULT;
+  // Leer heißt „kein Filter": das `accept`-Attribut wird dann gar nicht erst gesetzt.
+  const accept = typeof opts.accept === "string" ? opts.accept : ATTACHMENT_ACCEPT_DEFAULT;
   const emptyText = opts.emptyText || "Noch keine Dateien.";
   const uid = `att-${++attachmentMountSeq}`;
 
@@ -59,7 +66,7 @@ function mountAttachments(el, options) {
     <p class="attachments-status" id="${uid}-status" role="status"></p>
     ${
       canWrite
-        ? `<input type="file" id="${uid}-file" accept="${escapeHtml(accept)}" hidden>
+        ? `<input type="file" id="${uid}-file"${accept ? ` accept="${escapeHtml(accept)}"` : ""} hidden>
            <button type="button" class="btn btn-ghost btn-sm attachments-add" id="${uid}-add">Datei hinzufügen</button>`
         : ""
     }`;

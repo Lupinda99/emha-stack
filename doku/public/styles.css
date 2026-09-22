@@ -1613,6 +1613,90 @@ tr.is-disabled td { opacity: .55; }
   .kunden-risiko { gap: var(--space-1) var(--space-2); }
 }
 
+/* --- Runde 3, Paket C: IP-Plan, Reifegrad, Zeilenaktionen ------------------------------------ */
+
+/* Aktionen am Fuß des "⋯"-Zeilenmenüs (Off-/Onboarding-Checkliste). Abgesetzt von den
+   Detailfeldern darüber, damit ein Klick nicht versehentlich dort landet, wo sonst nur gelesen
+   wird. Die Trennlinie liefert die Unterkante des letzten Detailfelds — hier keine zweite. */
+.row-more-menu .rmm-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.row-more-menu .rmm-actions:first-child { margin-top: 0; }
+.row-more-menu .rmm-action { justify-content: flex-start; text-align: left; }
+
+/* IP-Plan (Spec §6.1). Die Zusammenfassung ist eine Zeile aus Zahlen mit Trennpunkten; bei 390 px
+   bricht sie um, statt die Seite breiter zu machen. */
+.ip-plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-sm);
+}
+.ip-plan-net { font-family: var(--font-mono, ui-monospace, monospace); font-weight: var(--fw-semibold); }
+.ip-plan-sep { color: var(--muted); }
+.ip-plan-h3 { font-size: var(--fs-sm); margin: var(--space-4) 0 var(--space-2); }
+.ip-plan-ranges {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+}
+.ip-plan-invalid { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.ip-plan-invalid li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+}
+.ip-plan-unavailable { margin: 0 0 var(--space-2); }
+.ip-plan-dhcp-note { margin: var(--space-2) 0 0; font-size: var(--fs-sm); max-width: 70ch; }
+/* Die Hinweisspalte trägt bis zu drei Kennzeichen nebeneinander. */
+.ip-plan-table td:last-child { white-space: normal; }
+.ip-plan-table .badge { margin-right: var(--space-1); }
+
+/* Doku-Reifegrad (Spec §6.2): Kachel auf dem Kunden-Dashboard.
+   `min-width: 0` und der umbrechende Kopf, damit diese Kachel bei 390 px nicht selbst zu einer
+   Mindestbreite wird: die Kopfzeile trägt "Doku-Reifegrad 90 %" und "✓ gut gepflegt"
+   nebeneinander, und beide brechen in sich nicht um. */
+.reifegrad-card { min-width: 0; }
+.reifegrad-card .dash-card-head { flex-wrap: wrap; }
+.reifegrad-sub { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
+.reifegrad-details > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  padding: var(--space-1) 0;
+}
+.reifegrad-details > summary:hover { color: var(--text); }
+.reifegrad-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.reifegrad-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.reifegrad-item:first-child { border-top: 0; }
+.reifegrad-mark { flex: 0 0 auto; font-weight: var(--fw-semibold); }
+.reifegrad-text { min-width: 0; }
+.reifegrad-hint { display: block; font-size: var(--fs-xs); margin-top: 1px; }
+
+/* Kurzform in der Kundenliste — sitzt in der Bestandszeile hinter Schränken und Notiz.
+   `nowrap`, damit Zeichen und Prozentwert am Ende einer langen Notiz nicht auseinandergerissen
+   werden ("✓" am Zeilenende, "Doku 90 %" in der nächsten Zeile). */
+.kunden-reifegrad-slot { display: inline-block; margin-left: var(--space-2); white-space: nowrap; }
+
 @media print {
   /* Gedruckt wird der Text, nicht die Bedienung. Der Rest traegt bereits no-print. */
   .doc-page { display: block; }

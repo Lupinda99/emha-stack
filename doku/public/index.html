@@ -104,5 +104,11 @@
   <script src="/rack-tools.js"></script>
   <!-- Papierkorb der IT-Dokumentation (Dialog, Zaehlung, Hinweis nach dem Loeschen). -->
   <script src="/trash-ui.js"></script>
+  <!-- IP-Plan je Standort (Abschnitt im Reiter Netzwerk). Nach app.js, weil er dessen Bausteine
+       benutzt (api, escapeHtml, loadingTextHtml); aufgerufen wird er erst aus drawItDoku. -->
+  <script src="/ip-plan-ui.js"></script>
+  <!-- Doku-Reifegrad: Kachel auf dem Kunden-Dashboard, Kurzform in der Kundenliste. Ebenfalls
+       nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
+  <script src="/completeness-ui.js"></script>
 </body>
 </html>
