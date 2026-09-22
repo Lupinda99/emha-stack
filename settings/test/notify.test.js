@@ -81,6 +81,29 @@ test("dedupeKey: innerhalb einer Stunde nur einmal je Empfänger", async () => {
   assert.equal(nm.sent.length, 2);
 });
 
+test("dedupeKey: gleichzeitige Aufrufe — nur einer versendet (Reservierung vor dem Versand)", async () => {
+  nm.sent.length = 0;
+  const body = payload({ event: "tickets.assigned", recipients: { users: ["ben"] }, dedupeKey: "T-8-race" });
+  const [a, b] = await Promise.all([
+    call("POST", "/api/internal/notify", { headers: H.INTERNAL, body }),
+    call("POST", "/api/internal/notify", { headers: H.INTERNAL, body }),
+  ]);
+  assert.equal(a.data.sent + b.data.sent, 1);
+  assert.equal(nm.sent.length, 1);
+});
+
+test("dedupeKey: gescheiterter Versand gibt die Reservierung wieder frei", async () => {
+  const notify = require("../lib/notify");
+  const n = { app: "tickets", event: "tickets.assigned", dedupeKey: "T-9", subject: "s", text: "t", url: null };
+  const u = users.anna;
+  const r1 = await notify.deliver(getDb(), n, [u], { sendFn: async () => ({ ok: false, error: "x" }) });
+  assert.deepEqual(r1.skipped, [{ username: "anna", reason: "versand-fehlgeschlagen" }]);
+  const r2 = await notify.deliver(getDb(), n, [u], { sendFn: async () => ({ ok: true }) });
+  assert.equal(r2.sent, 1);
+  const r3 = await notify.deliver(getDb(), n, [u], { sendFn: async () => ({ ok: true }) });
+  assert.deepEqual(r3.skipped, [{ username: "anna", reason: "dedupe" }]);
+});
+
 test("Mehr als 5 Empfänger: sofort 202, Versand im Hintergrund", async () => {
   nm.sent.length = 0;
   const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ event: "status.outage", app: "status", recipients: { groups: ["tool-status"] } }) });

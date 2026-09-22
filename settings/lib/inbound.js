@@ -3,11 +3,12 @@
 // Ist „Eingehende Mails als Tickets übernehmen" eingeschaltet (und nicht durch TICKETS_IMAP_* in
 // der Umgebung gesperrt), holt settings alle 60 s die ungelesenen Nachrichten ab — per IMAP oder
 // Microsoft Graph — und reicht jede geparst an tickets weiter:
-//   POST http://tickets:3000/api/internal/mail/inbound   X-Internal-Auth: SETTINGS_INTERNAL_SECRET
+//   POST http://tickets:3000/api/internal/mail/inbound   X-Internal-Auth: TICKETS_INBOUND_SECRET (nur settings + tickets)
 //   2xx → verarbeitet (auch „verworfen"): als gelesen markieren
 //   4xx → dauerhaft kaputt: als gelesen markieren und ins Protokoll
 //         (außer 401/403/404 = Secret/Einrichtung falsch → ungelesen, Durchlauf endet)
-//   5xx / nicht erreichbar → ungelesen lassen, Durchlauf endet, nächster Takt versucht es erneut
+//   5xx / nicht erreichbar → ungelesen lassen, Durchlauf endet, nächster Takt versucht es erneut;
+//         dieselbe Nachricht nach 3 Fehlversuchen (nicht 503) überspringen (siehe MAX_ATTEMPTS)
 // Vor jedem Durchlauf: GET tickets/api/internal/mail/inbound → { accepting, reason }; bei
 // accepting:false (z. B. TICKETS_IMAP_* gesetzt) wird nicht abgerufen.
 "use strict";
@@ -90,9 +91,36 @@ function pickHeaders(parsed) {
   return out;
 }
 
+// „Giftige" Mail (Sicherheitsreview): eine Nachricht, an der tickets jedes Mal mit 5xx scheitert,
+// würde sonst jeden Durchlauf abbrechen und alle nachfolgenden blockieren. Fehlversuche werden je
+// Nachricht gezählt (Schlüssel der Quelle: IMAP-Ordner+UID bzw. Graph-ID); nach MAX_ATTEMPTS bleibt
+// sie ungelesen im Postfach liegen (nie gelöscht), wird protokolliert und künftig übersprungen.
+const MAX_ATTEMPTS = 3;
+const FAILURE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+function failureStore(db) {
+  const get = db.prepare("SELECT attempts, skipped FROM inbound_failures WHERE key = ?");
+  return {
+    isSkipped: (key) => !!(key && (get.get(key) || {}).skipped),
+    skippedCount: () => db.prepare("SELECT COUNT(*) AS n FROM inbound_failures WHERE skipped = 1").get().n,
+    fail(key, error) {
+      const now = Date.now();
+      db.prepare(
+        "INSERT INTO inbound_failures (key, attempts, last_error, first_at, last_at) VALUES (?, 1, ?, ?, ?) " +
+          "ON CONFLICT(key) DO UPDATE SET attempts = attempts + 1, last_error = excluded.last_error, last_at = excluded.last_at"
+      ).run(key, String(error).slice(0, 300), now, now);
+      const row = get.get(key);
+      if (row.attempts >= MAX_ATTEMPTS && !row.skipped) db.prepare("UPDATE inbound_failures SET skipped = 1 WHERE key = ?").run(key);
+      return row.attempts;
+    },
+    clear: (key) => key && db.prepare("DELETE FROM inbound_failures WHERE key = ?").run(key),
+    prune: () => db.prepare("DELETE FROM inbound_failures WHERE last_at < ?").run(Date.now() - FAILURE_KEEP_MS),
+  };
+}
+
 // Ein Durchlauf. options: { deps, fetch, ticketsUrl, secret, audit(entry), parse }
 async function pollOnce(db, options = {}) {
-  const secret = options.secret !== undefined ? options.secret : process.env.SETTINGS_INTERNAL_SECRET || "";
+  const secret = options.secret !== undefined ? options.secret : process.env.TICKETS_INBOUND_SECRET || "";
   const ticketsUrl = options.ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000";
   const fetchImpl = options.fetch || ((...a) => globalThis.fetch(...a));
   // Erst fragen, ob tickets überhaupt annimmt (TICKETS_IMAP_* belegt → gesperrt). Das hält auch
@@ -107,6 +135,7 @@ async function pollOnce(db, options = {}) {
   const parse = options.parse || require("mailparser").simpleParser;
   const audit = options.audit || (() => {});
   const own = String(src.ownAddress || "").toLowerCase();
+  const failures = failureStore(db);
   const result = { forwarded: 0, rejected: 0, retry: 0, skipped: 0 };
 
   const handle = async (raw, meta = {}) => {
@@ -155,7 +184,7 @@ async function pollOnce(db, options = {}) {
     // vertauschten Secret alle Mails verloren.
     if (res.status === 401 || res.status === 403 || res.status === 404) {
       result.retry += 1;
-      throw new Error(`tickets lehnt ab (${res.status}) — SETTINGS_INTERNAL_SECRET bei tickets und settings gleich?`);
+      throw new Error(`tickets lehnt ab (${res.status}) — TICKETS_INBOUND_SECRET bei tickets und settings gleich?`);
     }
     if (res.status >= 400 && res.status < 500) {
       const body = await res.text().catch(() => "");
@@ -168,15 +197,39 @@ async function pollOnce(db, options = {}) {
       result.rejected += 1;
       return "done";
     }
-    // 5xx: Nachricht bleibt ungelesen. Den Durchlauf abbrechen statt jede weitere Mail gegen
-    // denselben Fehler zu schicken (503 = durch Umgebung belegt / nicht eingerichtet, 500 = später).
-    result.retry += 1;
+    // 5xx: Nachricht bleibt ungelesen. 503 heißt „tickets nimmt gerade nichts an" (Umgebung belegt,
+    // nicht eingerichtet) — das liegt nicht an dieser Mail: Durchlauf abbrechen, nichts zählen.
+    // Andere 5xx (500 = Verarbeitung scheitert) zählen als Fehlversuch DIESER Nachricht; nach
+    // MAX_ATTEMPTS wird sie übersprungen und der Durchlauf geht mit der nächsten weiter.
     const body = await res.json().catch(() => ({}));
-    throw new Error(`tickets antwortet ${res.status}${body && body.error ? ` (${body.error})` : ""} — später erneut`);
+    const reason = `tickets antwortet ${res.status}${body && body.error ? ` (${body.error})` : ""}`;
+    if (res.status !== 503 && meta.key) {
+      const attempts = failures.fail(meta.key, reason);
+      if (attempts >= MAX_ATTEMPTS) {
+        audit({
+          actor: "system",
+          action: "mail.inbound.poison",
+          target: "Mail-Eingang",
+          after: { versuche: attempts, fehler: reason, betreff: payload.subject.slice(0, 120), absender: payload.from.address, messageId: payload.messageId, verbleib: "ungelesen im Postfach, wird übersprungen" },
+        });
+        result.poisoned = (result.poisoned || 0) + 1;
+        return "skip";
+      }
+    }
+    result.retry += 1;
+    throw new Error(`${reason} — später erneut`);
+  };
+
+  // Erfolgreich verarbeitete Nachrichten vergessen ihre Fehlversuche.
+  const handleAndTrack = async (raw, meta = {}) => {
+    const outcome = await handle(raw, meta);
+    if (outcome === "done" && meta.key) failures.clear(meta.key);
+    return outcome;
   };
 
   try {
-    await src.source.fetchUnread(handle);
+    failures.prune();
+    await src.source.fetchUnread(handleAndTrack, { maxBytes: MAX_MAIL_BYTES, isSkipped: failures.isSkipped, skippedCount: failures.skippedCount() });
     connector.recordRuntime(db, { lastFetchAt: Date.now(), lastFetchError: null });
   } catch (err) {
     const msg = src.scrub(err && err.message);
@@ -206,4 +259,4 @@ function startPolling(db, options = {}) {
   return timer;
 }
 
-module.exports = { POLL_INTERVAL_MS, toPayload, pollOnce, startPolling };
+module.exports = { POLL_INTERVAL_MS, MAX_ATTEMPTS, toPayload, pollOnce, startPolling };

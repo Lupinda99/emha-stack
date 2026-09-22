@@ -14,6 +14,8 @@
 
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const LOGIN = "https://login.microsoftonline.com";
+// MAPI-Eigenschaft PR_MESSAGE_SIZE: Größe der Nachricht in Byte (message hat in v1.0 kein size-Feld).
+const PR_MESSAGE_SIZE = "Integer 0x0E08";
 // 4 MB Anfragegrenze von Graph; base64 bläht um 4/3 auf.
 const MAX_MIME_BYTES = Math.floor((4 * 1024 * 1024 * 3) / 4) - 16 * 1024;
 
@@ -144,18 +146,35 @@ function createGraph({ tenantId, clientId, clientSecret, mailbox }, deps = {}) {
       return { ok: true };
     },
 
+    // Ungelesene Nachrichten mit Größe. Die message-Ressource von Graph v1.0 hat kein Feld `size`;
+    // die Größe steht in der MAPI-Eigenschaft PR_MESSAGE_SIZE (Integer 0x0E08), die per
+    // singleValueExtendedProperties mitgeliefert wird — so wird eine Riesenmail gar nicht erst geladen.
     async listUnread(top = 25) {
-      const url = `${GRAPH}/users/${mb}/mailFolders/inbox/messages?$filter=isRead%20eq%20false&$select=id&$top=${Number(top) || 25}`;
+      const expand = encodeURIComponent(`singleValueExtendedProperties($filter=id eq '${PR_MESSAGE_SIZE}')`);
+      const url = `${GRAPH}/users/${mb}/mailFolders/inbox/messages?$filter=isRead%20eq%20false&$select=id&$expand=${expand}&$top=${Math.min(Number(top) || 25, 200)}`;
       const res = await authed(url);
       await expectOk(res, "Posteingang lesen");
       const data = await res.json();
-      return (data.value || []).map((m) => m.id).filter(Boolean);
+      return (data.value || [])
+        .filter((m) => m && m.id)
+        .map((m) => {
+          const p = (m.singleValueExtendedProperties || []).find((x) => String(x.id).toLowerCase() === PR_MESSAGE_SIZE.toLowerCase());
+          const size = p ? Number(p.value) : NaN;
+          return { id: m.id, size: Number.isFinite(size) ? size : null };
+        });
     },
 
-    async getMime(id) {
+    // Rohnachricht; über `maxBytes` (Content-Length oder tatsächliche Länge) → null statt Puffer.
+    async getMime(id, { maxBytes = Infinity } = {}) {
       const res = await authed(`${GRAPH}/users/${mb}/messages/${encodeURIComponent(id)}/$value`);
       await expectOk(res, "Nachricht abrufen");
-      return Buffer.from(await res.arrayBuffer());
+      const len = Number(res.headers && res.headers.get && res.headers.get("content-length"));
+      if (Number.isFinite(len) && len > maxBytes) {
+        if (res.body && typeof res.body.cancel === "function") await res.body.cancel().catch(() => {});
+        return null;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length > maxBytes ? null : buf;
     },
 
     async markRead(id) {
@@ -167,16 +186,27 @@ function createGraph({ tenantId, clientId, clientSecret, mailbox }, deps = {}) {
       await expectOk(res, "Als gelesen markieren");
     },
 
-    async fetchUnread(handle, { limit = 25 } = {}) {
-      const ids = await this.listUnread(limit);
-      const summary = { seen: 0, done: 0, retry: 0 };
-      for (const id of ids) {
+    // handle(raw|null, {size, tooLarge, key}) → "done" (als gelesen markieren) | "retry" | "skip".
+    // isSkipped(key): dauerhaft übersprungene („giftige") Nachrichten werden nicht erneut geladen;
+    // damit sie nicht die ganze Seite füllen, wird um ihre Zahl mehr abgefragt.
+    async fetchUnread(handle, { limit = 25, maxBytes = 25 * 1024 * 1024, isSkipped = () => false, skippedCount = 0 } = {}) {
+      const list = await this.listUnread(limit + skippedCount);
+      const summary = { seen: 0, done: 0, retry: 0, skip: 0 };
+      for (const m of list.filter((x) => !isSkipped(`graph:${x.id}`)).slice(0, limit)) {
         summary.seen += 1;
-        const mime = await this.getMime(id);
-        const outcome = await handle(mime, { size: mime.length });
+        const key = `graph:${m.id}`;
+        let outcome;
+        if (m.size != null && m.size > maxBytes) {
+          outcome = await handle(null, { tooLarge: true, size: m.size, key });
+        } else {
+          const mime = await this.getMime(m.id, { maxBytes });
+          outcome = mime ? await handle(mime, { size: mime.length, key }) : await handle(null, { tooLarge: true, size: m.size, key });
+        }
         if (outcome === "done") {
-          await this.markRead(id);
+          await this.markRead(m.id);
           summary.done += 1;
+        } else if (outcome === "skip") {
+          summary.skip += 1;
         } else {
           summary.retry += 1;
         }

@@ -676,10 +676,12 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
-      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js; dasselbe
-      # Secret prueft der zentrale Mail-Eingang POST /api/internal/mail/inbound.
+      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
+      # Zentraler Mail-Eingang (settings → POST /api/internal/mail/inbound): eigenes Secret, das NUR
+      # settings und tickets kennen — nicht SETTINGS_INTERNAL_SECRET (das kennen auch status/share/doku).
+      TICKETS_INBOUND_SECRET: ${TICKETS_INBOUND_SECRET}
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
@@ -773,6 +775,8 @@ services:
       # So kann kein Nachbarcontainer mit gefaelschten X-Authentik-Headern Admin spielen.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
+      # Weitergabe eingehender Mails an tickets (nur settings + tickets kennen es).
+      TICKETS_INBOUND_SECRET: ${TICKETS_INBOUND_SECRET}
       # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
       # Geheimnisse danach neu einzugeben — mit anderem Schluessel gilt der Konnektor als nicht eingerichtet.
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}

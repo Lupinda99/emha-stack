@@ -32,7 +32,7 @@ function fakeGraph({ roles = ["Mail.Send", "Mail.ReadWrite"], tokenStatus = 200,
       return json(401, { error: { code: "InvalidAuthenticationToken", message: "expired" } });
     }
     if (url.endsWith("/sendMail")) return sendStatus === 202 ? new Response(null, { status: 202 }) : json(sendStatus, { error: { code: "ErrorAccessDenied", message: "Access is denied." } });
-    if (url.includes("/mailFolders/inbox/messages")) return json(200, { value: unread.map((id) => ({ id })) });
+    if (url.includes("/mailFolders/inbox/messages")) return json(200, { value: unread.map((u) => (typeof u === "string" ? { id: u } : { id: u.id, singleValueExtendedProperties: [{ id: "Integer 0x0E08", value: String(u.size) }] })) });
     if (url.includes("/mailFolders/inbox")) return json(200, { totalItemCount: 3, unreadItemCount: 1 });
     if (url.endsWith("/$value")) return new Response("From: x@y.de\r\nSubject: Hallo\r\n\r\nText", { status: 200 });
     if (opts.method === "PATCH") return json(200, { isRead: true });
@@ -101,13 +101,30 @@ test("Eingang: ungelesene holen, MIME über $value, erst nach 'done' als gelesen
     seen.push(raw.toString());
     return seen.length === 1 ? "done" : "retry";
   });
-  assert.deepEqual(s, { seen: 2, done: 1, retry: 1 });
+  assert.deepEqual(s, { seen: 2, done: 1, retry: 1, skip: 0 });
   const patches = f.calls.filter((c) => c.opts.method === "PATCH");
   assert.equal(patches.length, 1);
   assert.match(patches[0].url, /\/messages\/m1$/);
   assert.equal(JSON.parse(patches[0].opts.body).isRead, true);
   const list = f.calls.find((c) => c.url.includes("/inbox/messages"));
   assert.match(list.url, /isRead%20eq%20false/);
+});
+
+test("Eingang: Größe per PR_MESSAGE_SIZE prüfen, Riesenmail nicht laden; übersprungene gar nicht anfassen", async () => {
+  const f = fakeGraph({ unread: [{ id: "gross", size: 30 * 1024 * 1024 }, { id: "klein", size: 500 }, { id: "gift", size: 500 }] });
+  const g = createGraph(cfg, { fetch: f.fetch });
+  const seen = [];
+  const s = await g.fetchUnread(async (raw, meta) => {
+    seen.push({ key: meta.key, tooLarge: !!meta.tooLarge, raw: !!raw });
+    return "done";
+  }, { maxBytes: 20 * 1024 * 1024, isSkipped: (k) => k === "graph:gift", skippedCount: 1 });
+  assert.deepEqual(seen, [{ key: "graph:gross", tooLarge: true, raw: false }, { key: "graph:klein", tooLarge: false, raw: true }]);
+  assert.equal(s.seen, 2);
+  assert.ok(!f.calls.some((c) => c.url.includes("/messages/gross/$value")), "Riesenmail nicht heruntergeladen");
+  assert.ok(!f.calls.some((c) => c.url.includes("/messages/gift/")), "übersprungene nicht angefasst");
+  const list = f.calls.find((c) => c.url.includes("/inbox/messages"));
+  assert.match(decodeURIComponent(list.url), /singleValueExtendedProperties\(\$filter=id eq 'Integer 0x0E08'\)/);
+  assert.match(list.url, /\$top=26/, "um die übersprungenen mehr abfragen");
 });
 
 test("Konnektor M365 Ende zu Ende: Nachricht mit In-Reply-To als MIME, Message-ID zurück", async () => {

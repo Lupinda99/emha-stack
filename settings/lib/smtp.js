@@ -64,9 +64,12 @@ function createImap(imap, password, deps = {}) {
         await client.logout().catch(() => {});
       }
     },
-    async fetchUnread(handle, { maxBytes = 25 * 1024 * 1024, limit = 50 } = {}) {
+    // handle(raw|null, {size, tooLarge, key}) → "done" (\Seen setzen) | "retry" | "skip".
+    // isSkipped(key): dauerhaft übersprungene („giftige") Nachrichten werden nicht erneut geladen
+    // und zählen nicht gegen `limit`, damit sie neue Mails nicht verdrängen.
+    async fetchUnread(handle, { maxBytes = 25 * 1024 * 1024, limit = 50, isSkipped = () => false } = {}) {
       const client = new ImapFlow(imapOptions(imap, password));
-      const summary = { seen: 0, done: 0, retry: 0 };
+      const summary = { seen: 0, done: 0, retry: 0, skip: 0 };
       await client.connect();
       try {
         const lock = await client.getMailboxLock(folder);
@@ -74,20 +77,24 @@ function createImap(imap, password, deps = {}) {
           // UIDs zuerst per SEARCH einsammeln, dann einzeln holen: während eines fetch-Iterators
           // darf imapflow keine weiteren Befehle (Flags setzen) absetzen.
           const found = (await client.search({ seen: false }, { uid: true })) || [];
-          for (const uid of found.slice(0, limit)) {
+          const keyOf = (uid) => `imap:${folder}:${uid}`;
+          for (const uid of found.filter((u) => !isSkipped(keyOf(u))).slice(0, limit)) {
             summary.seen += 1;
+            const key = keyOf(uid);
             const head = await client.fetchOne(String(uid), { size: true }, { uid: true });
             const size = Number(head && head.size) || 0;
             let outcome;
             if (size > maxBytes) {
-              outcome = await handle(null, { tooLarge: true, size });
+              outcome = await handle(null, { tooLarge: true, size, key });
             } else {
               const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
-              outcome = msg && msg.source ? await handle(msg.source, { size }) : "done";
+              outcome = msg && msg.source ? await handle(msg.source, { size, key }) : "done";
             }
             if (outcome === "done") {
               await client.messageFlagsAdd({ uid: String(uid) }, ["\\Seen"], { uid: true });
               summary.done += 1;
+            } else if (outcome === "skip") {
+              summary.skip += 1;
             } else {
               summary.retry += 1;
             }

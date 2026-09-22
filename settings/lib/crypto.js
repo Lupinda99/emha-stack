@@ -31,7 +31,7 @@ function encrypt(plaintext, field, key = currentKey()) {
   if (!key) throw new Error("SETTINGS_ENCRYPTION_KEY fehlt oder ist ungültig");
   if (!field) throw new Error("Feldname (AAD) fehlt");
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
   cipher.setAAD(Buffer.from(String(field), "utf8"));
   const ct = Buffer.concat([cipher.update(String(plaintext), "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
@@ -44,7 +44,9 @@ function decrypt(stored, field, key = currentKey()) {
   const parts = String(stored || "").split(":");
   if (parts.length !== 4 || parts[0] !== PREFIX) throw new Error("Unbekanntes Format");
   const [, ivHex, tagHex, ctB64] = parts;
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"));
+  // authTagLength fest auf 16: sonst nähme GCM auch einen gekürzten Tag an (Sicherheitsreview).
+  if (!/^[0-9a-f]{24}$/.test(ivHex) || !/^[0-9a-f]{32}$/.test(tagHex)) throw new Error("Ungültiges IV oder Tag");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(ivHex, "hex"), { authTagLength: 16 });
   decipher.setAAD(Buffer.from(String(field), "utf8"));
   decipher.setAuthTag(Buffer.from(tagHex, "hex"));
   return Buffer.concat([decipher.update(Buffer.from(ctB64, "base64")), decipher.final()]).toString("utf8");

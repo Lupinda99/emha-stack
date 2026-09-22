@@ -36,6 +36,13 @@ test("Manipulierter Chiffretext schlägt fehl", () => {
   assert.throws(() => decrypt(parts.join(":"), "f", key));
 });
 
+test("Gekürzter Auth-Tag wird abgelehnt (authTagLength 16)", () => {
+  const enc = encrypt("geheim", "f", key);
+  const parts = enc.split(":");
+  parts[2] = parts[2].slice(0, 8); // 4-Byte-Tag
+  assert.throws(() => decrypt(parts.join(":"), "f", key));
+});
+
 test("Schlüssel muss genau 64 Hex-Zeichen haben", () => {
   assert.equal(parseKey("abc"), null);
   assert.equal(parseKey("g".repeat(64)), null);

@@ -12,8 +12,8 @@
 // Warum getrennt: tickets/status/share/doku kennen SETTINGS_INTERNAL_SECRET. Öffnete es auch die
 // Oberflächen-Routen, könnte jeder dieser Container mit selbst gesetzten X-Authentik-Groups: admins
 // Nutzer und Rechte verwalten. Kein Geheimnis öffnet den Bereich des anderen.
-// Admin-Routen prüft der Server selbst: Gruppe `admins` im X-Authentik-Groups-Header ODER
-// Superuser laut Authentik-API (gecacht, lib/directory.js).
+// Admin-Routen prüft der Server selbst, ausschließlich über die frische Authentik-Auskunft
+// is_superuser (lib/directory.js → lib/authentik, Cache ≤ 60 s), nicht über X-Authentik-Groups.
 "use strict";
 const express = require("express");
 const crypto = require("crypto");
@@ -29,6 +29,7 @@ const inbound = require("./lib/inbound");
 const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
 const { getCompany, saveCompany, brandInfo } = require("./lib/company");
+const { createLimiter } = require("./lib/ratelimit");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -43,8 +44,23 @@ function authUser(req) {
     name: headerUtf8(req, "X-Authentik-Name"),
     email,
     groups,
-    isAdmin: groups.includes("admins"),
+    // Kein isAdmin aus dem Header — siehe isAdmin() in createApp (frische Authentik-Auskunft).
   };
+}
+
+// Same-Origin-Prüfung für ändernde Oberflächen-Anfragen. Sec-Fetch-Site kann eine Webseite nicht
+// fälschen (Forbidden Header); ohne ihn entscheidet Origin gegen den Host, den Caddy weiterreicht.
+function sameOrigin(req) {
+  const site = String(req.get("sec-fetch-site") || "").toLowerCase();
+  if (site) return site === "same-origin";
+  const origin = req.get("origin");
+  if (!origin) return false;
+  try {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    return !!host && new URL(origin).host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
 }
 
 function badRequest(res, errors) {
@@ -89,6 +105,18 @@ function createApp(options = {}) {
     next();
   });
   app.set("trust proxy", true);
+
+  // CSRF-Schutz der Oberfläche (Sicherheitsreview): jede ändernde Anfrage (nicht GET/HEAD/OPTIONS)
+  // außerhalb von /api/internal/* muss aus derselben Origin stammen. Moderne Browser senden
+  // Sec-Fetch-Site; fehlt es, muss Origin zum eigenen Host passen. Sonst 403. Gilt auch für den
+  // Router von Benutzer & Rechte, der dahinter hängt.
+  app.use((req, res, next) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    const p = req.path.toLowerCase();
+    if (p === "/api/internal" || p.startsWith("/api/internal/")) return next();
+    if (sameOrigin(req)) return next();
+    return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+  });
   // Versand mit Anhängen: 10 MB Nutzlast sind base64 gut 13 MB. Nur dieser Pfad bekommt die große
   // Grenze; alle anderen bleiben bei 256 kB (body-parser überspringt schon gelesene Anfragen).
   app.use("/api/internal/mail/send", express.json({ limit: "16mb" }));
@@ -102,9 +130,12 @@ function createApp(options = {}) {
   const audit = createAudit(db, { actorOf });
 
   // --- Admin-Prüfung -------------------------------------------------------------------------------
+  // Admin nur nach frischer Authentik-Auskunft (is_superuser, Cache ≤ 60 s in lib/authentik) —
+  // NICHT nach dem X-Authentik-Groups-Header: der stammt aus der Sitzung und bliebe nach einem
+  // Entzug der Admin-Rechte bis zum Sitzungsende gültig (Sicherheitsreview). Die Gruppe admins
+  // verleiht in diesem Stack Superuser-Status, fällt also hierunter.
   async function isAdmin(req) {
     const u = authUser(req);
-    if (u.isAdmin) return true;
     if (!u.username) return false;
     return directory.isSuperuser(u.username);
   }
@@ -146,7 +177,20 @@ function createApp(options = {}) {
   // --- Interne API (nur Docker-Netz) ----------------------------------------------------------------
   app.get("/api/internal/mail/status", (req, res) => res.json(connector.status(db)));
 
-  app.post("/api/internal/mail/send", async (req, res) => {
+  // Mengenbremse je App und gesamt (lib/ratelimit.js), vor der Validierung: auch kaputte Anfragen
+  // zählen, sonst ließe sich die Bremse mit Fehlversuchen umgehen.
+  const limiter = options.limiter || createLimiter();
+  function limit(route) {
+    return (req, res, next) => {
+      const app = String((req.body && req.body.app) || "?").toLowerCase().slice(0, 40);
+      const wait = limiter.check(route, app);
+      if (!wait) return next();
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Anfragen von „${app}“ — bitte in ${wait} s erneut versuchen.` });
+    };
+  }
+
+  app.post("/api/internal/mail/send", limit("send"), async (req, res) => {
     const v = V.validateSend(req.body);
     if (v.errors) return badRequest(res, v.errors);
     const r = await sendValidated(v.value);
@@ -154,7 +198,7 @@ function createApp(options = {}) {
     return res.status(r.status || 502).json({ error: r.error });
   });
 
-  app.post("/api/internal/notify", async (req, res) => {
+  app.post("/api/internal/notify", limit("notify"), async (req, res) => {
     const v = V.validateNotify(req.body, getEvent);
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;

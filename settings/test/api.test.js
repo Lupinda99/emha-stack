@@ -97,6 +97,20 @@ test("Konnektor: Geheimnisse nie an den Browser, nur {set:true}; verschlüsselt 
   assert.ok(audit.data.entries.some((e) => e.action === "mail.update" && e.actor === "a.schmidt"));
 });
 
+test("Sicherheitsreview 1: Serverwechsel ohne neues Passwort wird abgelehnt, das alte geht nie an den neuen Server", async () => {
+  const r = await call("PUT", "/api/mail", {
+    body: { kind: "smtp", smtp: { host: "angreifer.example.com", port: 587, security: "starttls", user: "it@firma.de", password: "", from: "it@firma.de" } },
+  });
+  assert.equal(r.status, 400);
+  assert.match(r.data.fields["smtp.password"], /neu eingeben/);
+  const g = await call("GET", "/api/mail");
+  assert.equal(g.data.config.smtp.host, "smtp.firma.de", "nichts gespeichert");
+  // Interner Dienst als Ziel: abgelehnt
+  const d = await call("PUT", "/api/mail", { body: { kind: "smtp", smtp: { host: "tickets", port: 3000, security: "none", allowPlain: true, from: "it@firma.de", password: "x" } } });
+  assert.equal(d.status, 400);
+  assert.ok(d.data.fields["smtp.host"]);
+});
+
 test("Testmail an mich über SMTP-Attrappe, mit Absendername und Signatur", async () => {
   const r = await call("POST", "/api/mail/test-send");
   assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -219,6 +233,52 @@ test("Getrennte Geheimnisse: das Proxy-Secret öffnet nie /api/internal/* (auch 
   assert.equal((await call("POST", "/api/internal/mail/send", { headers: proxy, body: {} })).status, 403);
   // Gegenprobe: mit dem richtigen Secret geht es.
   assert.equal((await call("GET", "/API/Internal/mail/status", { headers: H.INTERNAL })).status, 200);
+});
+
+test("Sicherheitsreview 4: Gruppe admins im Header allein macht nicht zum Admin", async () => {
+  // Header sagt admins, Authentik sagt: kein Superuser (z. B. Rechte gerade entzogen).
+  const headers = { ...H.USER, "X-Authentik-Groups": "admins|tool-tickets" };
+  assert.equal((await call("GET", "/api/me", { headers })).data.isAdmin, false);
+  assert.equal((await call("GET", "/api/company", { headers })).status, 403);
+  assert.equal((await call("GET", "/api/users", { headers })).status, 403);
+});
+
+test("Sicherheitsreview 3: CSRF — ändernde Oberflächen-Anfragen nur aus derselben Origin", async () => {
+  const { "Sec-Fetch-Site": _drop, ...noFetchSite } = H.ADMIN;
+  const body = { "tickets.assigned": true };
+  // fremde Seite
+  assert.equal((await call("PUT", "/api/me/notifications", { headers: { ...H.ADMIN, "Sec-Fetch-Site": "cross-site" }, body })).status, 403);
+  assert.equal((await call("PUT", "/api/me/notifications", { headers: { ...H.ADMIN, "Sec-Fetch-Site": "same-site" }, body })).status, 403);
+  // weder Sec-Fetch-Site noch Origin
+  assert.equal((await call("PUT", "/api/me/notifications", { headers: noFetchSite, body })).status, 403);
+  // Origin fremd / passend (ältere Browser ohne Sec-Fetch-Site)
+  assert.equal((await call("PUT", "/api/me/notifications", { headers: { ...noFetchSite, Origin: "https://boese.example" }, body })).status, 403);
+  const host = new URL(base).host;
+  assert.equal((await call("PUT", "/api/me/notifications", { headers: { ...noFetchSite, Origin: `http://${host}` }, body })).status, 200);
+  // gilt auch für Admin-Aktionen und den Router von Benutzer & Rechte
+  assert.equal((await call("POST", "/api/mail/test-send", { headers: { ...H.ADMIN, "Sec-Fetch-Site": "cross-site" }, body: {} })).status, 403);
+  assert.equal((await call("POST", "/api/users", { headers: { ...H.ADMIN, "Sec-Fetch-Site": "cross-site" }, body: {} })).status, 403);
+  // GET bleibt frei, die interne API braucht es nicht
+  assert.equal((await call("GET", "/api/me", { headers: noFetchSite })).status, 200);
+  assert.equal((await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: { app: "tickets" } })).status, 400);
+});
+
+test("Sicherheitsreview 2: Mengenbremse je App auf /mail/send und /notify → 429 mit Klartext", async () => {
+  const { createLimiter } = require("../lib/ratelimit");
+  const app = createApp({ directory, deps: { nodemailer: nm }, limiter: createLimiter({ perApp: 3, total: 5 }) });
+  const s = await H.listen(app);
+  const c = H.caller(() => `http://127.0.0.1:${s.address().port}`);
+  const send = (appName) => c("POST", "/api/internal/mail/send", { headers: H.INTERNAL, body: { app: appName, to: ["a@b.de"], subject: "x", text: "y" } });
+  for (let i = 0; i < 3; i++) assert.equal((await send("share")).status, 200);
+  const limited = await send("share");
+  assert.equal(limited.status, 429);
+  assert.match(limited.data.error, /Zu viele Anfragen von „share“/);
+  // andere App hat ihr eigenes Kontingent, aber die Gesamtgrenze (5) greift
+  assert.equal((await send("status")).status, 200);
+  assert.equal((await send("status")).status, 429, "Gesamtgrenze");
+  // notify hat ein eigenes Kontingent
+  assert.equal((await c("POST", "/api/internal/notify", { headers: H.INTERNAL, body: { app: "share" } })).status, 400);
+  s.close();
 });
 
 test("Ohne gesetztes Proxy-Secret ist die Oberfläche zu (kein leeres Secret als Schlüssel)", async () => {

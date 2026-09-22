@@ -106,7 +106,7 @@
       '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + ICON.eye + "</button>" +
       '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren">' + ICON.copy + "</button>" +
       "</div>" +
-      '<span class="hint">' + (isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt." : "– Noch nicht gespeichert.") + "</span>" +
+      '<span class="hint">' + (isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt und beim Ändern von Server, Port, Benutzer oder Verschlüsselung verworfen." : "– Noch nicht gespeichert.") + "</span>" +
       (isSet && clearName ? '<label class="check"><input type="checkbox" name="' + escapeHtml(clearName) + '"> Gespeicherten Wert entfernen</label>' : "") +
       "</div>"
     );
@@ -366,7 +366,8 @@
   // Antwort von tickets auf „nimmst du den zentralen Eingang an?" — nur zeigen, wenn es etwas zu
   // sagen gibt (tickets nicht eingerichtet oder nicht erreichbar).
   const TICKETS_REASONS = {
-    "nicht-eingerichtet": "tickets hat kein SETTINGS_INTERNAL_SECRET — Mails bleiben bis dahin ungelesen im Postfach.",
+    "nicht-eingerichtet": "tickets hat kein TICKETS_INBOUND_SECRET — Mails bleiben bis dahin ungelesen im Postfach.",
+    "tickets-http-404": "tickets lehnt settings ab — TICKETS_INBOUND_SECRET ist bei tickets und settings verschieden. Mails bleiben ungelesen.",
     "tickets-nicht-erreichbar": "tickets ist gerade nicht erreichbar — Mails bleiben ungelesen und werden später übernommen.",
   };
   function ticketsHint(t, on) {
@@ -406,6 +407,7 @@
       '<div class="stack imap-fields"' + (i.enabled ? "" : " hidden") + ">" +
       '<div class="field-row">' + textField("imap.host", "Server", i.host, { placeholder: "imap.firma.de" }) + textField("imap.port", "Port", i.port, { inputmode: "numeric", placeholder: "993" }) + "</div>" +
       '<label class="check"><input type="checkbox" name="imap.tls"' + (i.tls !== false ? " checked" : "") + "> TLS</label>" +
+      '<label class="check"><input type="checkbox" name="imap.allowPlain"' + (i.allowPlain ? " checked" : "") + "> internes Postfach ohne Verschlüsselung (nur wenn TLS aus ist, nur im eigenen Netz)</label>" +
       '<div class="field-row">' + textField("imap.user", "Benutzer", i.user) + textField("imap.folder", "Ordner", i.folder || "INBOX") + "</div>" +
       secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
       "</div></section>" +
@@ -512,7 +514,7 @@
       const body = { kind, inboundToTickets: chk("inboundToTickets") };
       if (kind === "smtp") {
         body.smtp = { host: val("smtp.host"), port: val("smtp.port"), security: val("smtp.security"), allowPlain: chk("smtp.allowPlain"), user: val("smtp.user"), password: val("smtp.password"), from: val("smtp.from"), clearPassword: chk("smtp.clearPassword") };
-        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), tls: chk("imap.tls"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
+        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), tls: chk("imap.tls"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
       }
       if (kind === "m365") {
         body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), clearSecret: chk("m365.clearSecret") };
@@ -569,6 +571,7 @@
     "mail.test_send": "Testmail gesendet",
     "mail.inbound.rejected": "Eingangsmail abgelehnt",
     "mail.inbound.skipped": "Eingangsmail übersprungen",
+    "mail.inbound.poison": "Eingangsmail nach 3 Fehlversuchen übersprungen",
     "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
   };
   const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"]];
