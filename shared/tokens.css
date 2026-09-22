@@ -774,6 +774,8 @@ select {
 
 .btn-ghost { background: var(--card); border-color: var(--border); color: var(--text); }
 .btn-ghost:hover { border-color: var(--accent-solid); }
+.btn-secondary { background: var(--card); border-color: var(--border); color: var(--text); }
+.btn-secondary:hover { border-color: var(--accent-solid); }
 
 .btn-danger { background: transparent; border-color: var(--border); color: var(--danger); }
 .btn-danger:hover { border-color: var(--danger); background: var(--danger); color: #fff; }
