@@ -13,6 +13,7 @@ const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo, MAX_LOGO_BYTES } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
 const { createCustomersProxy } = require("./lib/customers-proxy");
+const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("./lib/customer-trash");
 const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
 const archiver = require("archiver");
@@ -368,14 +369,30 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
 });
 
 // --- Gespeicherte Vorlagen (Typ + Format + Layout + Logo + Kundenname) -------
-app.get("/api/labels/templates", (req, res) => {
-  res.json(templateStore.list());
+// Vorlagen eines Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js); sie bleiben
+// gespeichert und kommen zurück, sobald der Kunde wiederhergestellt ist.
+app.get("/api/labels/templates", async (req, res) => {
+  res.json(withoutTrashed(templateStore.list(), await customersProxy.trashedIds()));
 });
 
-app.get("/api/labels/templates/:id", (req, res) => {
-  const tpl = templateStore.get(req.params.id);
-  if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
-  res.json(tpl);
+// Direktaufruf einer Vorlage (Laden, Duplizieren, Exportieren), deren Kunde im Papierkorb liegt:
+// 404 mit Hinweis statt Daten. Gibt die Vorlage zurück oder null (Antwort ist dann schon gesendet).
+async function liveTemplate(id, res) {
+  const tpl = templateStore.get(id);
+  if (!tpl) {
+    res.status(404).json({ error: "Vorlage nicht gefunden" });
+    return null;
+  }
+  if (isTrashed(tpl, await customersProxy.trashedIds())) {
+    res.status(404).json({ error: TRASH_MESSAGE });
+    return null;
+  }
+  return tpl;
+}
+
+app.get("/api/labels/templates/:id", async (req, res) => {
+  const tpl = await liveTemplate(req.params.id, res);
+  if (tpl) res.json(tpl);
 });
 
 app.post("/api/labels/templates", upload.single("logo"), (req, res) => {
@@ -411,7 +428,8 @@ app.delete("/api/labels/templates/:id", (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/labels/templates/:id/duplicate", (req, res) => {
+app.post("/api/labels/templates/:id/duplicate", async (req, res) => {
+  if (!(await liveTemplate(req.params.id, res))) return;
   const copy = templateStore.duplicate(req.params.id);
   if (!copy) return res.status(404).json({ error: "Vorlage nicht gefunden" });
   res.json({ id: copy.id });
@@ -419,9 +437,9 @@ app.post("/api/labels/templates/:id/duplicate", (req, res) => {
 
 // Export strips id/createdAt so importing the file elsewhere creates a genuinely new template
 // instead of colliding with (or overwriting) one that happens to share the same id.
-app.get("/api/labels/templates/:id/export", (req, res) => {
-  const tpl = templateStore.get(req.params.id);
-  if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+app.get("/api/labels/templates/:id/export", async (req, res) => {
+  const tpl = await liveTemplate(req.params.id, res);
+  if (!tpl) return;
   const { id, createdAt, ...portable } = tpl;
   const filename = (tpl.name || "vorlage").replace(/[^a-z0-9_-]+/gi, "_").slice(0, 60) || "vorlage";
   res.setHeader("Content-Type", "application/json");
