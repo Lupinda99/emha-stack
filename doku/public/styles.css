@@ -578,6 +578,12 @@ button.summary-row:hover { background: var(--accent-wash); }
    sind lange Wörter ohne Trennstellen und müssen umbrechen dürfen, statt aus dem Dialog zu laufen
    (Spec §5.3: Namen werden nicht mehr abgeschnitten). */
 .conn-peer { overflow-wrap: anywhere; }
+/* Rückmeldung unter dem Beschriftungsfeld eines Ports. Die Farbe und das Zeichen kommen je nach
+   Ausgang von `.status-ok` (✓, aus dem Markup) oder `.field-error` (! , aus tokens.css) — hier
+   steht nur, was für beide gilt. Leer heißt weg: sonst stünde unter jedem Feld eine leere Zeile
+   auf Vorrat. */
+.rack-field-status { font-size: var(--fs-xs); margin-top: var(--space-1); }
+.rack-field-status:empty { display: none; }
 
 
 /* ============================================================================

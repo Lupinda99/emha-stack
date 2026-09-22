@@ -111,12 +111,14 @@ function rackPeerText(portId) {
 // „Beschriftung eintragen" wäre dafür zu schwer. Das Popover hängt an <body> (nicht im Schrank,
 // dessen overflow:hidden es abschneiden würde) und liegt per position:fixed über dem Auslöser.
 let openRackPopoverEl = null;
+let openRackPopoverAnchor = null;
 let rackPopoverDismiss = null;
 
 function closeRackPopover() {
   if (!openRackPopoverEl) return;
   openRackPopoverEl.remove();
   openRackPopoverEl = null;
+  openRackPopoverAnchor = null;
   if (rackPopoverDismiss) {
     document.removeEventListener("mousedown", rackPopoverDismiss, true);
     document.removeEventListener("keydown", rackPopoverDismiss, true);
@@ -125,7 +127,15 @@ function closeRackPopover() {
   }
 }
 
+// Gibt das Popover zurück — oder `null`, wenn derselbe Auslöser gerade schon eines offen hatte:
+// ein zweiter Klick auf dasselbe ⋯ (oder denselben Port) schließt es wieder, statt es zu- und
+// sofort wieder aufzuklappen. Dafür lässt der Zuhörer unten einen Klick AUF den Auslöser
+// ausdrücklich stehen; das Zumachen übernimmt dann dieser Zweig hier.
 function openRackPopover(anchorEl, html, extraClass) {
+  if (openRackPopoverEl && openRackPopoverAnchor === anchorEl) {
+    closeRackPopover();
+    return null;
+  }
   closeRackPopover();
   const el = document.createElement("div");
   el.className = `port-popover${extraClass ? " " + extraClass : ""}`;
@@ -133,6 +143,7 @@ function openRackPopover(anchorEl, html, extraClass) {
   el.innerHTML = html;
   document.body.appendChild(el);
   openRackPopoverEl = el;
+  openRackPopoverAnchor = anchorEl;
 
   const rect = anchorEl.getBoundingClientRect();
   const width = el.offsetWidth;
@@ -152,7 +163,7 @@ function openRackPopover(anchorEl, html, extraClass) {
       }
       return;
     }
-    if (!el.contains(ev.target)) closeRackPopover();
+    if (!el.contains(ev.target) && !anchorEl.contains(ev.target)) closeRackPopover();
   };
   document.addEventListener("mousedown", rackPopoverDismiss, true);
   document.addEventListener("keydown", rackPopoverDismiss, true);
@@ -177,6 +188,7 @@ function openRackMenu(anchorEl, items) {
     )
     .join("")}</div>`;
   const el = openRackPopover(anchorEl, html, "rack-menu");
+  if (!el) return null;
   el.querySelectorAll("[data-rack-menu]").forEach((node) => {
     node.addEventListener("click", () => {
       const item = items[Number(node.dataset.rackMenu)];
@@ -216,7 +228,7 @@ function openRackPortPopover(anchorEl, opts) {
     }
   `;
   const el = openRackPopover(anchorEl, html);
-  if (!canWrite) return el;
+  if (!el || !canWrite) return el;
 
   el.querySelector("#pp-connect").addEventListener("click", () => {
     closeRackPopover();
@@ -251,7 +263,18 @@ function rackPortLabelFieldHtml(idPrefix, legend, label, canWrite) {
       <input id="${idPrefix}-input" type="text" maxlength="120" value="${escapeHtml(label || "")}" placeholder="z.B. Dose 1.12">
       <button type="button" class="btn btn-ghost btn-sm" id="${idPrefix}-save">Speichern</button>
     </div>
-    <div id="${idPrefix}-status" class="field-error" role="status"></div>`;
+    <div id="${idPrefix}-status" class="rack-field-status" role="status"></div>`;
+}
+
+// Rückmeldung unter dem Feld. Gelungen und schiefgegangen sehen verschieden aus UND tragen
+// verschiedene Zeichen: `.status-ok` mit „✓" aus dem Markup (so hält es tokens.css überall),
+// `.field-error` mit dem „! ", das die Marke selbst davorsetzt. Bis Runde 3 hing hier
+// durchgehend `.field-error` — ein geglücktes Speichern stand damit rot und mit Ausrufezeichen
+// da („! Gespeichert.").
+function setRackFieldStatus(el, text, ok) {
+  if (!el) return;
+  el.className = `rack-field-status ${ok ? "status-ok" : "field-error"}`;
+  el.textContent = ok ? `✓ ${text}` : text;
 }
 
 function wireRackPortLabelField(idPrefix, portId, onSaved) {
@@ -262,10 +285,10 @@ function wireRackPortLabelField(idPrefix, portId, onSaved) {
     const status = document.getElementById(`${idPrefix}-status`);
     try {
       await api(`/api/ports/${portId}`, { method: "PATCH", body: JSON.stringify({ label: input.value }) });
-      status.textContent = "Gespeichert.";
+      setRackFieldStatus(status, "Gespeichert.", true);
       if (onSaved) onSaved();
     } catch (err) {
-      status.textContent = err.message;
+      setRackFieldStatus(status, err.message, false);
     }
   });
 }

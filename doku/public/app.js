@@ -2173,36 +2173,16 @@ function openLocationDialog(customerId, loc, onSaved) {
 
 // Der Standort steht seit Runde 3 mit im Dialog (Spec §5.6). `GET /api/racks/:id` liefert ihn
 // nicht mit, deshalb kommen Standortliste UND die aktuelle Zuordnung dieses Schranks aus der
-// Kundenantwort — eine Abfrage, erst wenn der Dialog wirklich geöffnet wird.
-async function openEditRackDialog(rack) {
-  let locations = [];
-  let currentLocationId = null;
-  try {
-    const data = await api(`/api/customers/${rack.customer_id}`);
-    locations = data.locations || [];
-    const own = (data.racks || []).find((r) => r.id === rack.id);
-    currentLocationId = own ? own.location_id : null;
-  } catch {
-    // Ohne Standortliste bleibt der Dialog der von vorher — Name und Höhe sind das Wichtige.
-  }
+// Kundenantwort. Die wird NACHgeladen, nicht vorher abgewartet: Name und Höhe sind das, wofür
+// der Dialog meistens geöffnet wird, und die sollen nicht auf eine zweite Abfrage warten. Bis
+// die Liste da ist, steht an ihrer Stelle ein Hinweis; wird nichts daraus, sagt er das auch.
+function openEditRackDialog(rack) {
   openDialog(`
     <h2>Schrank bearbeiten</h2>
     <form id="rack-edit-form">
       <label for="re-name">Name / Standort im Gebäude</label>
       <input id="re-name" name="name" type="text" required autofocus value="${escapeHtml(rack.name)}">
-      ${
-        locations.length > 0
-          ? `<label for="re-location">Standort</label>
-             <select id="re-location" name="location_id">
-               ${locations
-                 .map(
-                   (l) =>
-                     `<option value="${l.id}" ${l.id === currentLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`
-                 )
-                 .join("")}
-             </select>`
-          : ""
-      }
+      <div id="re-location-slot"><p class="hint" role="status">Standorte werden geladen…</p></div>
       <label for="re-height">Höhe (HE)</label>
       <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
       <div id="re-error" class="field-error"></div>
@@ -2213,10 +2193,13 @@ async function openEditRackDialog(rack) {
     </form>
   `);
   document.getElementById("re-cancel").addEventListener("click", closeDialog);
+  fillRackLocationSelect(rack);
   document.getElementById("rack-edit-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     try {
+      // Ist die Liste noch nicht da (oder gab es keine), steht kein Auswahlfeld im Formular —
+      // dann wird `location_id` nicht mitgeschickt und der Server lässt den Standort, wie er ist.
       const body = { name: fd.get("name"), height_u: fd.get("height_u") };
       if (fd.get("location_id") !== null) body.location_id = fd.get("location_id");
       await api(`/api/racks/${rack.id}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -2226,6 +2209,36 @@ async function openEditRackDialog(rack) {
       document.getElementById("re-error").textContent = err.message;
     }
   });
+}
+
+// Zweiter Schritt von openEditRackDialog: Standortliste holen und an die Stelle des Hinweises
+// setzen. Nach dem `await` wird die Stelle neu gesucht — der Dialog kann inzwischen geschlossen
+// oder ein anderer geöffnet worden sein, und dann gehört das Ergebnis nicht mehr dorthin.
+async function fillRackLocationSelect(rack) {
+  let locations = [];
+  let currentLocationId = null;
+  try {
+    const data = await api(`/api/customers/${rack.customer_id}`);
+    locations = data.locations || [];
+    const own = (data.racks || []).find((r) => r.id === rack.id);
+    currentLocationId = own ? own.location_id : null;
+  } catch {
+    const failSlot = document.getElementById("re-location-slot");
+    if (failSlot) failSlot.innerHTML = `<div class="field-error">Standorte konnten nicht geladen werden.</div>`;
+    return;
+  }
+  const slot = document.getElementById("re-location-slot");
+  if (!slot) return;
+  if (locations.length === 0) {
+    slot.innerHTML = "";
+    return;
+  }
+  slot.innerHTML = `<label for="re-location">Standort</label>
+    <select id="re-location" name="location_id">
+      ${locations
+        .map((l) => `<option value="${l.id}" ${l.id === currentLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`)
+        .join("")}
+    </select>`;
 }
 
 async function renderRackEditor(rackId) {
@@ -3414,17 +3427,27 @@ async function renderConnections(customerId) {
   `;
   const search = document.getElementById("conn-search");
   const table = document.getElementById("data-table");
+  const csvBtn = document.getElementById("conn-csv-btn");
+  // Die Suche blendet Zeilen aus (display:none), und genau die fehlen dann auch auf dem Papier.
+  // Die CSV nimmt deshalb dieselben Zeilen: zwei Knöpfe nebeneinander dürfen nicht zwei
+  // verschiedene Datenmengen liefern. Solange gefiltert wird, sagt der Knopf das dazu.
+  function visibleConnections() {
+    if (!table) return connections;
+    const rows = Array.from(table.querySelectorAll("tbody tr"));
+    return connections.filter((c, i) => rows[i] && rows[i].style.display !== "none");
+  }
   if (search && table) {
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
       table.querySelectorAll("tbody tr").forEach((tr) => {
         tr.style.display = tr.textContent.toLowerCase().includes(q) ? "" : "none";
       });
+      csvBtn.textContent = q ? "CSV (gefilterte Zeilen)" : "CSV herunterladen";
     });
   }
   // CSV aus den schon geladenen Zeilen, Druck über das Druck-CSS der Tabelle (Spec §5.6).
-  document.getElementById("conn-csv-btn").addEventListener("click", () => {
-    downloadConnectionsCsv(customer.name, connections);
+  csvBtn.addEventListener("click", () => {
+    downloadConnectionsCsv(customer.name, visibleConnections());
   });
   document.getElementById("conn-print-btn").addEventListener("click", () => window.print());
   wireToolsMenu();
