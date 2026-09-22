@@ -3151,7 +3151,8 @@ async function renderConnections(customerId) {
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Verbindungen");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Verbindungen");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
       <div>
@@ -4325,11 +4326,12 @@ async function renderNetworkOverviewSection(container, locationId) {
 async function renderVlansPage(customerId) {
   view.innerHTML = loadingHtml("Lädt VLANs...");
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "VLANs");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "VLANs");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
         <h1>VLANs</h1>
       </div>
     </div>
@@ -6800,7 +6802,8 @@ async function renderDevicesView(customerId, deviceId) {
   deviceViewState = { customerId, items, total, filter: deviceViewState.filter || "" };
 
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Geräte");
+  setShellCustomer(customer);
 
   view.innerHTML = `
     <div class="view-header">
@@ -7567,7 +7570,8 @@ async function renderAgentsView(customerId) {
     api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })),
     api("/api/rmm/flags").catch(() => null),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Agenten");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Agenten");
+  setShellCustomer(customer);
 
   const agents = agentsRes.items;
   const uploads = uploadsRes.items;
@@ -8086,10 +8090,11 @@ async function renderCustomerAlerts(customerId) {
   const [{ customer }, live, done] = await Promise.all([
     api(`/api/customers/${customerId}`), api(`/api/customers/${customerId}/alerts`), api(`/api/customers/${customerId}/alerts?status=resolved&limit=20`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Alerts");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Alerts");
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
+      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
       <div class="cluster"><a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a><a class="btn btn-ghost" href="#/rmm">RMM</a></div>
     </div>
     <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>

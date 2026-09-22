@@ -127,11 +127,12 @@ function expiryBadgeHtml(entry) {
 async function renderAssetsView(customerId) {
   view.innerHTML = loadingHtml("Lädt Assets...");
   const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], ["Assets", `#/kunden/${customerId}/assets`]);
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], ["Assets", `#/kunden/${customerId}/assets`]);
+  setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
         <h1>Assets</h1>
       </div>
       <div class="cluster">
