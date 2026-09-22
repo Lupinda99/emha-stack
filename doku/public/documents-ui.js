@@ -170,7 +170,11 @@ async function renderDocumentsSection(container, customerId) {
   // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern die Knöpfe in den Seitenkopf.
   const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
   container.innerHTML = loadingTextHtml("Lädt Dokumente...");
+  const tabToken = itDokuHost && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   const data = await api(`/api/customers/${customerId}/documents${docQuery(state)}`);
+  // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
+  // hierher — weder ihr Inhalt noch ihre Menüeinträge (Review P3, siehe setItDokuTabActions).
+  if (tabToken !== null && tabToken !== itDokuTabToken()) return;
 
   container.innerHTML = `
     <div class="doc-layout">
@@ -244,6 +248,7 @@ async function renderDocumentsSection(container, customerId) {
   if (itDokuHost) {
     const writable = meState.canWrite && !state.showDeleted;
     setItDokuTabActions({
+      token: tabToken ?? undefined,
       primary: writable ? { label: "Dokument anlegen", run: () => openNewDocumentDialog(customerId, state.folder) } : null,
       key: "documents",
       groupLabel: "Dokumente",

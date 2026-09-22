@@ -3600,12 +3600,24 @@ const ITDOKU_ADD_LABELS = {
 // Abschnitt setzt seine eigene Gruppe (`key`), ohne die des anderen zu überschreiben.
 // setItDokuTabActions(null) räumt alles ab (Reiterwechsel). Ein Aufruf mit `primary` setzt die
 // Hauptaktion; ohne `primary` bleibt die vorhandene stehen.
+//
+// Generation (Review P3): jeder Reiterwechsel zählt itDokuTabGeneration hoch. Ein Abschnitt merkt
+// sich die Generation, BEVOR er lädt (itDokuTabToken()), und reicht sie als `token` mit. Kommt
+// seine Antwort erst nach einem Reiterwechsel an, passt die Generation nicht mehr, und seine
+// Aktionen landen NICHT im Menü des neuen Reiters. Ohne `token` (Aufrufer ausserhalb der
+// Kundenseite) gilt der Aufruf wie bisher.
 const itDokuTabGroups = new Map();
+let itDokuTabGeneration = 0;
+function itDokuTabToken() {
+  return itDokuTabGeneration;
+}
 function setItDokuTabActions(actions) {
   const primarySlot = document.getElementById("itdoku-primary");
   const menuSlot = document.getElementById("itdoku-tab-menu");
   if (!primarySlot || !menuSlot) return false;
+  if (actions && actions.token !== undefined && actions.token !== itDokuTabGeneration) return false;
   if (!actions) {
+    itDokuTabGeneration += 1;
     itDokuTabGroups.clear();
     primarySlot.textContent = "";
     menuSlot.textContent = "";
@@ -3981,9 +3993,11 @@ function setNetzFoldCount(key, text) {
 // der Kundenseite und sind hier deshalb nicht noch einmal.
 async function renderRacksSection(container, customerId) {
   container.innerHTML = loadingTextHtml("Lädt Schränke...");
+  const tabToken = itDokuTabToken();
   const { racks, locations } = await api(`/api/customers/${customerId}`);
+  if (tabToken !== itDokuTabToken()) return;
   const redraw = () => renderRacksSection(container, customerId);
-  setItDokuTabActions({ primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) } });
+  setItDokuTabActions({ token: tabToken, primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) } });
   const racksByLocation = new Map(locations.map((l) => [l.id, []]));
   const unassigned = [];
   racks.forEach((r) => {
@@ -4267,7 +4281,17 @@ async function renderWlanSection(container, locationId) {
 // ACHTUNG: PUT /api/locations/:id/network-overview ersetzt die ganze Zeile. Das Formular schickt
 // deshalb IMMER alle Felder (auch den Link der Telefonanlage) — nie nur die geänderten.
 async function renderNetworkOverviewSection(container, locationId, opts = {}) {
-  const { overview } = await api(`/api/locations/${locationId}/network-overview`);
+  // Scheitert das Laden (auch nach dem Speichern oder beim Öffnen von „Bearbeiten"), bleibt ein
+  // benannter Fehlerzustand mit „Erneut laden" stehen statt einer unbehandelten Ablehnung.
+  let overview;
+  try {
+    ({ overview } = await api(`/api/locations/${locationId}/network-overview`));
+  } catch (err) {
+    container.innerHTML = `<div class="callout callout-warn" role="alert"><p><span aria-hidden="true">!</span> Stammdaten konnten nicht geladen werden: ${escapeHtml(err.message)}</p>
+      <button type="button" class="btn btn-secondary btn-sm" id="netz-retry-btn">Erneut laden</button></div>`;
+    container.querySelector("#netz-retry-btn").addEventListener("click", () => renderNetworkOverviewSection(container, locationId, opts));
+    return;
+  }
   if (opts.edit && meState.canWrite) {
     drawNetworkOverviewForm(container, locationId, overview);
     return;
@@ -4309,8 +4333,10 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
     saved.hidden = false;
     setTimeout(() => (saved.hidden = true), 2500);
   }
+  // „Bearbeiten" lädt die Stammdaten FRISCH: PUT ersetzt die ganze Zeile, und eine lange offene
+  // Leseansicht würde sonst Änderungen eines Kollegen oder eines Imports überschreiben.
   container.querySelector("#netz-edit-btn")?.addEventListener("click", () => {
-    drawNetworkOverviewForm(container, locationId, overview);
+    renderNetworkOverviewSection(container, locationId, { edit: true });
   });
 }
 
@@ -4822,6 +4848,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   const compactFields = rt.fields.filter((f) => f.compact && !f.hidden);
   // Only used to prefix "Benutzername" as "DOMAIN\user" on the Geräte-Tab (see username rendering
   // below) — left empty/unused for every other record type.
+  const tabToken = container.closest("#itdoku-content") && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   let singleCustomerDomain = "";
   const needsLocations = rt.fields.some((f) => f.type === "location-select");
   const [{ items }] = await Promise.all([
@@ -4845,6 +4872,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         })
       : Promise.resolve(),
   ]);
+  // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
+  // hierher — weder ihr Inhalt noch ihre Menüeinträge (Review P3, siehe setItDokuTabActions).
+  if (tabToken !== null && tabToken !== itDokuTabToken()) return;
   function displayUsername(raw) {
     const v = (raw || "").trim();
     if (!v || !singleCustomerDomain || v.includes("\\") || v.includes("@")) return v;
@@ -5057,6 +5087,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   `;
   if (itDokuHost && meState.canWrite) {
     setItDokuTabActions({
+      token: tabToken ?? undefined,
       primary: { id: "rt-add-btn", label: ITDOKU_ADD_LABELS[rt.key] || "Eintrag anlegen" },
       groupLabel: rt.navLabel || rt.tabLabel,
       items: rtToolsItems,
