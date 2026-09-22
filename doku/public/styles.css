@@ -1670,3 +1670,37 @@ tr.is-disabled td { opacity: .55; }
   .md-body h2.md-h, .md-body h3.md-h { break-after: avoid; }
   .md-table { font-size: 9pt; }
 }
+
+/* ============================================================================
+   Übersicht-Runde 2026-09-22: Kundenliste, Kundenseite, Netzwerk-Abschnitte
+   ============================================================================ */
+/* Reiter als Links (Startansicht Kunden · RMM): ein <a> braucht dieselbe Fingerhöhe wie der Knopf. */
+a.tab-btn { display: inline-flex; align-items: center; }
+/* Kopf direkt über Reitern: nur EINE Linie (die der Reiterleiste), nicht zwei übereinander. */
+.view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
+.view-header + .tabs { margin-top: var(--space-4); }
+
+/* Kundenkarte: eine ganze, klickbare Karte in drei ruhigen Zeilen. */
+.kunde-karte { display: grid; gap: 2px; align-items: start; justify-content: stretch; }
+.kunde-karte-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
+.kunde-karte-nr { font-size: var(--fs-sm); }
+.kunde-karte .kunden-reifegrad-slot { margin-left: auto; }
+.kunde-karte-meta { display: flex; gap: var(--space-2); min-width: 0; }
+.kunde-karte-schraenke { flex: none; }
+/* Beschreibung höchstens eine Zeile — der volle Text steht im title und auf der Kundenseite. */
+.kunde-karte-notiz { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kunde-karte-notiz::before { content: "·"; margin-right: var(--space-2); }
+
+/* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
+   umbrochener Reihen, bei denen der aktive Reiter unten nicht mehr als Leiste erkennbar wäre. */
+@media (max-width: 720px) {
+  #itdoku-tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-3); scrollbar-width: thin; }
+  #itdoku-tabs .tab-btn { flex: none; white-space: nowrap; }
+}
+.kunde-kopf-nr { font-weight: 400; font-size: 0.6em; margin-left: var(--space-2); }
+
+/* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
+.netz-folds { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+
+/* Dokumente-Reiter: „Dokument anlegen" steht als Hauptaktion im Kopf der Kundenseite. */
+#itdoku-content #doc-new-btn { display: none; }

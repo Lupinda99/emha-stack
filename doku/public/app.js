@@ -752,7 +752,7 @@ function toolsMenuHtml(items, options) {
   }
   while (clean.length && (clean[clean.length - 1].sep || clean[clean.length - 1].group)) clean.pop();
   return `<div class="more-menu">
-    <button type="button" class="btn btn-secondary" id="${key}-btn" data-more-menu
+    <button type="button" class="btn btn-secondary btn-ghost" id="${key}-btn" data-more-menu
             aria-haspopup="true" aria-expanded="false" aria-controls="${key}-dropdown">${MORE_ICON} ${escapeHtml(label)}</button>
     <div class="menu more-menu-list" id="${key}-dropdown" role="menu" hidden>
       ${clean.map(moreMenuItemHtml).join("")}${slot}
@@ -821,10 +821,38 @@ function customerRiskHtml(risk) {
     .join('<span class="muted" aria-hidden="true"> · </span>')}</div>`;
 }
 
-function lastActivityHtml(risk) {
-  if (!risk || !risk.lastActivityAt) return `<span class="muted">keine Aktivität erfasst</span>`;
-  const ms = Date.now() - new Date(risk.lastActivityAt).getTime();
-  return `<span class="muted">zuletzt bearbeitet ${escapeHtml(relativeTimeDe(ms))}</span>`;
+// Reiter der Startansicht (Übersicht-Runde 2026-09-22): „Kunden · RMM". Echte Links statt eines
+// role=tablist — jeder Reiter ist eine eigene Route mit eigener Adresse, kein umschaltbares Feld.
+function dokuStartTabsHtml(active) {
+  const tabs = [
+    { key: "kunden", label: "Kunden", href: "#/kunden" },
+    { key: "rmm", label: "RMM", href: "#/rmm" },
+  ];
+  return `<nav class="tabs doku-start-tabs" aria-label="doku-Bereiche">${tabs
+    .map(
+      (t) =>
+        `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`
+    )
+    .join("")}</nav>`;
+}
+
+// Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
+function dokuStartMoreMenuHtml() {
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit");
+  return toolsMenuHtml([
+    { group: "Werkzeuge" },
+    { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
+    { label: "Geräte-Vorlagen", href: "#/vorlagen" },
+    { label: "Änderungsverlauf", href: "#/verlauf" },
+    { group: "Verwaltung" },
+    { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
+    { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
+    { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
+    ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
+    ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
+    ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
+    ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
+  ]);
 }
 
 async function renderCustomerList() {
@@ -833,34 +861,34 @@ async function renderCustomerList() {
   const { customers: allCustomers } = await api("/api/customers");
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
+  // Eine ruhige Karte je Kunde (Übersicht-Runde 2026-09-22): Name + Nummer, Befund, Reifegrad,
+  // Schränke, Beschreibung höchstens eine Zeile. Die ganze Karte führt auf die Kundenseite — vorher
+  // standen dort zwei Knöpfe („Doku", „Schränke"); die Schränke sind jetzt ein Reiter der Kundenseite.
   const customerRowHtml = (c) => `
-        <div class="list-row" data-customer-row data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
-          <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
-            <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</div>
-            <div class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Risiken werden geprüft …</span></div>
-            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}
-              <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span></div>
-          </a>
-          <div class="actions">
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/schraenke">Schränke</a>
-          </div>
-        </div>
+        <a class="list-row kunde-karte" data-customer-row href="#/kunden/${c.id}/it-doku"
+           data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
+          <span class="kunde-karte-kopf">
+            <span class="name">${escapeHtml(c.name)}</span>
+            ${c.number ? `<span class="muted kunde-karte-nr">${escapeHtml(c.number)}</span>` : ""}
+            ${c.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+            <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span>
+          </span>
+          <span class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Befund wird geprüft …</span></span>
+          <span class="meta kunde-karte-meta">
+            <span class="kunde-karte-schraenke">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}</span>
+            ${c.notes ? `<span class="kunde-karte-notiz" title="${escapeHtml(c.notes)}">${escapeHtml(c.notes)}</span>` : ""}
+          </span>
+        </a>
       `;
   view.innerHTML = `
     <div class="view-header">
       <h1>Kunden</h1>
-      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-        ${toolsMenuHtml([
-          { label: "Geräte-Vorlagen", href: "#/vorlagen" },
-          { label: "Änderungsverlauf", href: "#/verlauf" },
-          { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
-          { label: "Verwaltung", href: "#/verwaltung" },
-        ])}
-        <a class="btn btn-ghost" href="#/rmm">RMM</a>
-        ${meState.canWrite ? `<button class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+      <div class="cluster">
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+        ${dokuStartMoreMenuHtml()}
       </div>
     </div>
+    ${dokuStartTabsHtml("kunden")}
     <div class="kunden-search-wrap">
       <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
       <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
@@ -904,12 +932,12 @@ async function renderCustomerList() {
       const byId = new Map(risks.map((r) => [String(r.id), r]));
       view.querySelectorAll("[data-risk-for]").forEach((slot) => {
         const r = byId.get(slot.dataset.riskFor);
-        slot.innerHTML = `${customerRiskHtml(r)}<div class="meta">${lastActivityHtml(r)}</div>`;
+        slot.innerHTML = customerRiskHtml(r);
       });
     })
     .catch(() => {
       view.querySelectorAll("[data-risk-for]").forEach((slot) => {
-        slot.innerHTML = `<span class="muted">– Risiken nicht abrufbar</span>`;
+        slot.innerHTML = `<span class="muted">– Befund nicht abrufbar</span>`;
       });
     });
 
@@ -7664,13 +7692,10 @@ async function renderRmmOverview() {
   const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
-      <div class="cluster">
-        ${can("rmm.checks.edit") ? `<a class="btn btn-ghost" href="#/rmm/checks">Checks</a><a class="btn btn-ghost" href="#/rmm/gruppen">Gruppen</a>` : ""}
-        ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
-        ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
-      </div>
+      <h1>RMM</h1>
+      <div class="cluster">${dokuStartMoreMenuHtml()}</div>
     </div>
+    ${dokuStartTabsHtml("rmm")}
     ${notausBannerHtml(flagState)}
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
