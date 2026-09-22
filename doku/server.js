@@ -305,8 +305,15 @@ async function deleteAttachmentsFor(entityType, entityId) {
   await pool.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [entityType, entityId]);
 }
 
-function registerAttachmentRoutes(entityType, urlPrefix) {
+// urlPrefix/entityType: wie überall sonst (registerRecordType, TAGGABLE_TYPES) — Konstanten aus
+// unserer eigenen Konfiguration, nie aus der Anfrage. ownerLookup(id) prüft, ob der Datensatz
+// überhaupt existiert (404 sonst — ein Anhang lässt sich weder auflisten noch anlegen, wenn es die
+// Zeile nicht gibt) und liefert im Erfolgsfall die Besitzerzeile (mindestens { customer_id }), die
+// Aufrufer hier aktuell nur für die Existenzprüfung brauchen.
+function registerAttachmentRoutes(urlPrefix, entityType, ownerLookup) {
   app.get(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+    const owner = await ownerLookup(req.params.id);
+    if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
     const { rows } = await pool.query(
       `SELECT id, original_name, mime_type, size_bytes, created_at, created_by FROM attachments
        WHERE entity_type = $1 AND entity_id = $2 ORDER BY created_at`,
@@ -316,6 +323,8 @@ function registerAttachmentRoutes(entityType, urlPrefix) {
   });
 
   app.post(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+    const owner = await ownerLookup(req.params.id);
+    if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
     const declaredSize = Number(req.header("content-length")) || 0;
     const { rows } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
     if (Number(rows[0].total) + declaredSize > MAX_ATTACHMENTS_TOTAL || declaredSize > freeDiskBytesUploads() - MIN_FREE_DISK_ATTACH) {
@@ -362,8 +371,16 @@ function registerAttachmentRoutes(entityType, urlPrefix) {
     });
   });
 }
-registerAttachmentRoutes("device", "devices");
-registerAttachmentRoutes("rack", "racks");
+registerAttachmentRoutes(
+  "racks", "rack",
+  (id) => pool.query(`SELECT customer_id FROM racks WHERE id = $1`, [id]).then((r) => r.rows[0] || null)
+);
+registerAttachmentRoutes(
+  "devices", "device",
+  (id) => pool.query(
+    `SELECT r.customer_id FROM devices dv JOIN racks r ON r.id = dv.rack_id WHERE dv.id = $1`, [id]
+  ).then((r) => r.rows[0] || null)
+);
 
 app.get("/api/attachments/:id/download", async (req, res) => {
   const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
@@ -2771,6 +2788,15 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): enumFields "${f}" ist kein Feld dieses Datensatztyps`);
   }
   RECORD_TYPE_REGISTRY.push(rt);
+
+  // Anhänge (Spezifikation Runde 3 §4.2): dieselbe Registrierung wie bisher nur für Racks/
+  // Rack-Geräte, jetzt für jeden Datensatztyp — entity_type ist rt.entityType, exakt der Wert, den
+  // auch Tags (taggable) und der Papierkorb (trash.moveToTrash) für dieselbe Zeile benutzen.
+  registerAttachmentRoutes(
+    urlSegment, entityType,
+    (id) => pool.query(`SELECT customer_id FROM ${table} WHERE id = $1`, [id]).then((r) => r.rows[0] || null)
+  );
+
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
     const { rows } = await pool.query(`SELECT * FROM ${table} WHERE customer_id = $1 ORDER BY id`, [req.params.id]);
     const aad = fieldAad(table, encryptedField, req.params.id);
@@ -7091,6 +7117,7 @@ documentsRoutes.register(app, {
   isAdminReq,
   customerNameOf,
   viaAssistant,
+  registerAttachmentRoutes,
   pdf: {
     newDoc: pdfNewDoc,
     headerBand: pdfHeaderBand,
@@ -7112,6 +7139,7 @@ assetsRoutes.register(app, {
   isAdminReq,
   customerNameOf,
   viaAssistant,
+  registerAttachmentRoutes,
   expiringLicenses: expiringLicenseRows,
   expiringCredentials: expiringCredentialRows,
 });

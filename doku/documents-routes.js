@@ -53,8 +53,18 @@ const REVERSE_SEGMENTS = {
 const DOC_LIST_COLUMNS = `d.id, d.customer_id, d.title, d.slug, d.folder, d.tags_json, d.pinned, d.version,
                           d.created_by, d.updated_by, d.created_at, d.updated_at, d.deleted_at, d.deleted_by`;
 
-function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf, viaAssistant, pdf }) {
+function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf, viaAssistant, pdf, registerAttachmentRoutes }) {
   const via = typeof viaAssistant === "function" ? viaAssistant : (req, detail) => detail;
+
+  // Anhänge (Spezifikation Runde 3 §4.2): dieselbe Registrierung wie bei den fünf Datensatztypen in
+  // server.js, hier für Dokumente — entity_type 'document', OWNER_SQL.document prüft zugleich
+  // Existenz und Papierkorb-Status (ein gelöschtes Dokument nimmt keine neuen Anhänge mehr an).
+  if (typeof registerAttachmentRoutes === "function") {
+    registerAttachmentRoutes(
+      "documents", "document",
+      (id) => pool.query(OWNER_SQL.document, [id]).then((r) => r.rows[0] || null)
+    );
+  }
 
   // Wie requirePermission in server.js, nur für die eine Stelle, an der "admins" selbst das Recht
   // ist: die Vorlagen. Antwortet selbst und schreibt die Ablehnung in den Verlauf.

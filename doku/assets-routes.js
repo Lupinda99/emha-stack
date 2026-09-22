@@ -261,8 +261,18 @@ async function relatedFor(pool, type, id, customerId) {
   return items.sort((a, b) => a.typeLabel.localeCompare(b.typeLabel, "de") || a.name.localeCompare(b.name, "de"));
 }
 
-function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf, viaAssistant, expiringLicenses, expiringCredentials }) {
+function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf, viaAssistant, expiringLicenses, expiringCredentials, registerAttachmentRoutes }) {
   const via = typeof viaAssistant === "function" ? viaAssistant : (req, detail) => detail;
+
+  // Anhänge (Spezifikation Runde 3 §4.2): dieselbe Registrierung wie bei den fünf Datensatztypen in
+  // server.js, hier für Assets — entity_type 'asset', OWNER_SQL.asset prüft zugleich Existenz und
+  // Papierkorb-Status (ein gelöschtes Asset nimmt keine neuen Anhänge mehr an).
+  if (typeof registerAttachmentRoutes === "function") {
+    registerAttachmentRoutes(
+      "assets", "asset",
+      (id) => pool.query(OWNER_SQL.asset, [id]).then((r) => r.rows[0] || null)
+    );
+  }
 
   // Wie requireAdmin in documents-routes.js — dieselbe Begründung, andere Meldung.
   function requireAdmin(req, res) {
