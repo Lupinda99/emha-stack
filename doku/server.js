@@ -2689,6 +2689,11 @@ const ENUM_FIELD_SPECS = {
 function enumFieldValue(field, raw) {
   const spec = ENUM_FIELD_SPECS[field];
   const value = String(raw ?? "").trim().toLowerCase();
+  // Ein `enumFields`-Eintrag ohne Spezifikation ist ein Tippfehler in der Registrierung, kein
+  // Fehler des Aufrufers. registerRecordType wirft deswegen schon beim Start (siehe unten) — hier
+  // steht nur noch die Rückfalllinie, damit ein übersehener Pfad den Wert wie ein gewöhnliches
+  // Textfeld behandelt, statt jede Anfrage mit einem 500er zu beantworten.
+  if (!spec) return String(raw ?? "").trim();
   if (!value) return spec.fallback;
   if (!spec.values.includes(value)) {
     const err = new Error(spec.error);
@@ -2759,6 +2764,12 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // andere Record-Typ diese Spalte hätte.
     numberFields: numberFields || [], enumFields: enumFields || [], rotationTracking: !!rotationTracking,
   };
+  // Fail fast beim Start statt 500er im Betrieb: ein enumFields-Eintrag ohne Spezifikation wäre
+  // ein Tippfehler, der sonst erst beim ersten Anlegen eines Datensatzes auffiele.
+  for (const f of rt.enumFields) {
+    if (!ENUM_FIELD_SPECS[f]) throw new Error(`registerRecordType(${table}): enumFields "${f}" hat keinen Eintrag in ENUM_FIELD_SPECS`);
+    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): enumFields "${f}" ist kein Feld dieses Datensatztyps`);
+  }
   RECORD_TYPE_REGISTRY.push(rt);
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
     const { rows } = await pool.query(`SELECT * FROM ${table} WHERE customer_id = $1 ORDER BY id`, [req.params.id]);
@@ -5730,6 +5741,27 @@ function bulkImportTarget(urlSegment) {
   return { rt, defaults, fields: rt.fields.filter((f) => !(f in defaults)) };
 }
 
+// Meldungen für die Vorschau: je Zeile und Aufzählungsspalte ein Eintrag, wenn der Wert aus der
+// Datei nicht in der festen Werteliste steht. `value` ist der Zellwert, den die Vorschau ohnehin
+// schon in derselben Antwort mitschickt — hier kommt nichts dazu, was nicht ohnehin zurückginge.
+// `row` ist der Index in `rows` (0-basiert), also genau die Zeile, die die Oberfläche anzeigt.
+function enumPreviewErrors(target, rows) {
+  const felder = target.fields.filter((f) => target.rt.enumFields.includes(f));
+  if (felder.length === 0) return [];
+  const out = [];
+  rows.forEach((row, index) => {
+    for (const f of felder) {
+      try {
+        enumFieldValue(f, row[f]);
+      } catch (err) {
+        if (err.status !== 400) throw err;
+        out.push({ row: index, field: f, value: String(row[f] ?? ""), error: err.message });
+      }
+    }
+  });
+  return out;
+}
+
 app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single("file"), async (req, res) => {
   const target = bulkImportTarget(req.params.urlSegment);
   if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
@@ -5740,6 +5772,11 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single
     // insertRecordRow, same as a manually-typed entry; the preview just shows it in the clear
     // while the admin still has a chance to review/correct it before that happens.
     const result = await parseBulkImport(req.file.buffer, target.fields);
+    // Aufzählungsspalten schon in der Vorschau prüfen. Der Commit lehnt einen falschen Wert
+    // ohnehin ab (enumFieldValue, 400) — aber erst, nachdem die Zeilen davor schon geschrieben
+    // sind. Hier steht noch nichts in der Datenbank, und der Administrator sieht, WELCHE Zeile
+    // er korrigieren muss, statt nur „irgendwo war eine ungültige Kategorie".
+    result.fieldErrors = enumPreviewErrors(target, result.rows);
     res.json(result);
   } catch (err) {
     // Never log req.file.buffer or any parsed row/cell content here — only the error itself, which
@@ -5889,7 +5926,12 @@ async function globalSearch(q) {
     // intFields are real INTEGER columns (general_devices.location_id), and "col ILIKE $1" against
     // one is a Postgres type error that would take the whole search down — they carry no
     // searchable text anyway (the Standort's *name* is found via the Kunde/Standort itself).
-    const searchableFields = rt.fields.filter((f) => f !== rt.encryptedField && !rt.intFields.includes(f) && !rt.numberFields.includes(f));
+    // enumFields (access_credentials.kategorie) fliegen aus demselben Grund raus, aus dem sie eine
+    // feste Werteliste haben: sie sind Einordnung, kein Text. „portal" als Suchwort brächte sonst
+    // jeden Zugang dieser Kategorie als Treffer und verdeckte den einen, der wirklich gemeint war.
+    const searchableFields = rt.fields.filter(
+      (f) => f !== rt.encryptedField && !rt.intFields.includes(f) && !rt.numberFields.includes(f) && !rt.enumFields.includes(f)
+    );
     if (searchableFields.length === 0) continue;
     // Every field must stay qualified with "t." here — several of these tables have their own
     // "name"-ish column that collides with customers.name once joined (crashed the whole process
@@ -5906,6 +5948,12 @@ async function globalSearch(q) {
     rows.forEach((r) =>
       results.push({
         type: rt.entityLabel,
+        // Der stabile Bezeichner neben der (übersetzbaren, umbenennbaren) Beschriftung: die
+        // Redaktion für die Ops-Console sperrt danach, nicht nach `type` — eine Umbenennung des
+        // Reiters darf den Riegel aus Sicherheitsbericht 3.3 nicht öffnen. Er verlässt doku nie:
+        // consoleSearchResult() in central-customers.js baut die Antwort aus einer festen
+        // Feldliste, in der `entityType` nicht vorkommt.
+        entityType: rt.entityType,
         label: r.name,
         customerId: r.customer_id,
         customerName: r.customer_name,
@@ -7073,6 +7121,9 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 // SPA-Auffangpfad darunter auch GET /api/… mit index.html und HTTP 200 — eine entfallene Route
 // (seit Migration 021 etwa /api/customers/:id/providers) sähe für einen Aufrufer damit aus wie
 // eine erfolgreiche Antwort, und der Fehler fiele erst beim JSON-Auswerten auf.
+//
+// ACHTUNG: neue API-Routen gehören OBERHALB dieser Zeile. Alles, was danach registriert wird,
+// ist unerreichbar — diese Middleware beantwortet jeden /api-Pfad, der bis hierher durchkommt.
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "Unbekannter Endpunkt" });
 });

@@ -447,11 +447,16 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
 //
 // Baut NICHT auf einer zweiten Suchimplementierung auf: server.js reicht seine eigene
 // globalSearch()-Funktion herein (dieselbe, die GET /api/search bedient). Hier passiert nur die
-// Redaktion — und die ist eine Positivliste, keine Ausschlussliste mit Lücken.
-// Verglichen wird mit `entityLabel` des Datensatztyps aus server.js. Die Liste trägt deshalb JEDE
-// Beschriftung, die access_credentials je hatte: die Umbenennung zu „Zugang" (Migration 021, aus
-// Provider + Zugangsdaten wurde ein Typ) hätte den Riegel sonst still geöffnet. Ein Test hält
-// fest, dass die heutige Beschriftung hier drinsteht.
+// Redaktion, und die antwortet nur aus einer festen Feldliste (consoleSearchResult unten) — was
+// ein Treffer sonst noch mitbringt, kommt gar nicht erst in die Antwort.
+//
+// Gesperrt wird nach dem STABILEN Bezeichner `entityType` (`access_credential`), nicht nach der
+// deutschen Beschriftung: die hieß schon „Zugangsdaten" und heißt seit Migration 021 „Zugang",
+// und eine weitere Umbenennung des Reiters darf den Riegel aus Sicherheitsbericht 3.3 nicht still
+// öffnen. Die Beschriftungen bleiben als Rückfalllinie stehen, weil nicht jeder Treffer einen
+// entityType mitbringt: die Volltextsuchen in documents-routes.js und assets-routes.js bauen ihre
+// Sätze selbst und kennen die Registry nicht.
+const CONSOLE_SEARCH_DENY_ENTITY_TYPES = new Set(["access_credential"]);
 const CONSOLE_SEARCH_DENY_TYPES = new Set(["Zugangsdaten", "Zugang", "Zugänge", "Provider"]);
 // Felder, die in keiner Antwort auftauchen dürfen (Sicherheitsbericht 3.3). Sie stehen heute gar
 // nicht in den Suchergebnissen — der Filter ist der Riegel dagegen, dass sie durch eine spätere
@@ -477,6 +482,7 @@ function consoleSearchResult(domain, r, index) {
 function redactConsoleSearch(results, domain, limit, index) {
   const out = [];
   for (const r of results || []) {
+    if (CONSOLE_SEARCH_DENY_ENTITY_TYPES.has(r.entityType)) continue;
     if (CONSOLE_SEARCH_DENY_TYPES.has(r.type)) continue;
     // Letzte Bremse: ein Ergebnis, das eine verbotene Feldbezeichnung überhaupt mitbringt, fliegt
     // KOMPLETT raus statt „bereinigt" zu werden. Geprüft wird der Rohsatz, nicht das gemappte
@@ -855,4 +861,5 @@ module.exports = {
   rekeyEncryptedForTakeover,
   MERGE_COUNT_TABLES,
   CONSOLE_SEARCH_DENY_TYPES,
+  CONSOLE_SEARCH_DENY_ENTITY_TYPES,
 };

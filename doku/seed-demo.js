@@ -850,8 +850,9 @@ const KANZLEI = {
       text: [
         "# Homeoffice über den Terminalserver",
         "",
-        "> Zum Abhaken je Person gibt es diesen Ablauf im Modul **runbooks**. Hier steht, was bei",
-        "> dieser Kanzlei daran besonders ist.",
+        "> Zum Abhaken je Person gibt es im selben Ordner das Dokument",
+        "> **Runbook: Homeoffice-Zugang einrichten**. Hier steht, was bei dieser Kanzlei daran",
+        "> besonders ist.",
         "",
         "## Grundsatz",
         "",

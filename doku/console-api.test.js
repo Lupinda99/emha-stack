@@ -26,6 +26,7 @@ const {
   ownerFields,
   internalConsoleRouter,
   CONSOLE_SEARCH_DENY_TYPES,
+  CONSOLE_SEARCH_DENY_ENTITY_TYPES,
 } = require("./central-customers");
 
 function fakePool(rowsByPattern) {
@@ -89,26 +90,62 @@ test("Console-Suche liefert NIE Zugangsdaten", () => {
   assert.ok(!results.some((r) => r.type === "Zugangsdaten" || r.type === "access_credentials"));
 });
 
-// Migration 021 hat den Datensatztyp umbenannt (aus Provider + Zugangsdaten wurde „Zugang"). Die
-// Sperrliste vergleicht mit genau dieser Beschriftung — steht sie nicht drin, wäre der Riegel aus
-// Sicherheitsbericht 3.3 still offen, ohne dass ein Test darüber stolpert.
-test("die Sperrliste der Console-Suche trägt die heutige Beschriftung des Zugangs-Typs", () => {
-  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
-  const m = /table:\s*"access_credentials",[\s\S]{0,600}?entityLabel:\s*"([^"]+)"/.exec(src);
-  assert.ok(m, "registerRecordType(access_credentials) nicht gefunden");
-  assert.ok(
-    CONSOLE_SEARCH_DENY_TYPES.has(m[1]),
-    `entityLabel "${m[1]}" fehlt in CONSOLE_SEARCH_DENY_TYPES — die Console-Suche würde Zugänge ausliefern`
-  );
+// Migration 021 hat den Datensatztyp umbenannt (aus Provider + Zugangsdaten wurde „Zugang"). Eine
+// Sperre, die an der deutschen Beschriftung hängt, geht bei der nächsten Umbenennung still auf.
+// Gesperrt wird deshalb nach `entityType` — und zwar unabhängig davon, was in `type` steht.
+test("Console-Suche sperrt Zugänge nach entityType, egal wie die Beschriftung heißt", () => {
+  const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
+  const zugang = (type) => ({
+    type,
+    entityType: "access_credential",
+    label: "Online-Banking",
+    customerId: 1,
+    customerName: "Musterfirma",
+    link: "/kunden/1/it-doku?tab=access-credentials",
+  });
+  for (const beschriftung of ["Zugang", "Zugangsdaten", "Zugriffsdaten (umbenannt 2027)", ""]) {
+    const { results } = redactConsoleSearch([zugang(beschriftung)], "example.test", 20, index);
+    assert.equal(results.length, 0, `Beschriftung „${beschriftung}" kam durch`);
+  }
+  assert.ok(CONSOLE_SEARCH_DENY_ENTITY_TYPES.has("access_credential"));
+});
 
+// Rückfalllinie: die Volltextsuchen über Dokumente und Assets bauen ihre Sätze selbst und kennen
+// die Registry nicht — für sie bleibt die Beschriftung der einzige Anhaltspunkt.
+test("ein Treffer ohne entityType wird weiter über die Beschriftung gesperrt", () => {
+  const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
+  for (const type of CONSOLE_SEARCH_DENY_TYPES) {
+    const { results } = redactConsoleSearch(
+      [{ type, label: "Online-Banking", customerId: 1, customerName: "Musterfirma", link: "/kunden/1" }],
+      "example.test",
+      20,
+      index
+    );
+    assert.equal(results.length, 0, `Beschriftung „${type}" kam durch`);
+  }
+});
+
+// `entityType` ist ein internes Feld: es steuert die Sperre, darf die Antwort aber nie verlassen.
+test("entityType steht in keiner Console-Antwort", () => {
   const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
   const { results } = redactConsoleSearch(
-    [{ type: m[1], label: "Online-Banking", customerId: 1, customerName: "Musterfirma", link: "/kunden/1" }],
+    [{ type: "Gerät", entityType: "general_device", label: "sw-core-01", customerId: 1, customerName: "M", link: "/x" }],
     "example.test",
     20,
     index
   );
-  assert.equal(results.length, 0);
+  assert.equal(results.length, 1);
+  assert.ok(!("entityType" in results[0]), "entityType ist in die Console-Antwort durchgesickert");
+  assert.deepEqual(Object.keys(results[0]).sort(), ["customer", "label", "score", "sub", "type", "url"]);
+});
+
+// Die Sperre greift nur, wenn globalSearch() den Bezeichner überhaupt mitschickt. Ohne diese
+// Prüfung wäre der Umbau oben eine tote Zeile, und niemand würde es merken.
+test("globalSearch schickt entityType an der Redaktion vorbei mit", () => {
+  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  const fn = src.slice(src.indexOf("async function globalSearch("), src.indexOf('app.get("/api/search"'));
+  assert.ok(fn.length > 0, "globalSearch nicht gefunden");
+  assert.match(fn, /entityType:\s*rt\.entityType/);
 });
 
 test("Console-Suche wirft ein Ergebnis mit Hardware-Kennung komplett weg", () => {
