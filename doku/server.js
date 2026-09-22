@@ -34,6 +34,7 @@ const trash = require("./trash");
 const { idParam } = require("./id-param");
 const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
+const { computeAssetVersion, versionAssetUrls } = require("./lib/asset-version");
 const PDFDocument = require("pdfkit");
 const archiver = require("archiver");
 
@@ -6635,7 +6636,18 @@ toolsRoutes.register(app, {
   expiringLicenses: expiringLicenseRows,
 });
 
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// index.html nie ungeprüft aus dem Browser-Cache, alle eigenen Skripte mit Inhaltsversion
+// (lib/asset-version.js erklärt den Erstaufruf-Fehler nach einem Deploy, der das behebt). Die
+// Version wird einmal beim Start berechnet — public/ ändert sich nur mit einem neuen Image.
+const PUBLIC_DIR = path.join(__dirname, "public");
+const ASSET_VERSION = computeAssetVersion(PUBLIC_DIR);
+const INDEX_HTML = versionAssetUrls(fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8"), ASSET_VERSION);
+function sendIndexHtml(req, res) {
+  res.set("Cache-Control", "no-cache");
+  res.type("html").send(INDEX_HTML);
+}
+app.get(["/", "/index.html"], sendIndexHtml);
+app.use(express.static(PUBLIC_DIR, { maxAge: "5m", index: false }));
 // Ein unbekannter /api-Pfad ist ein Fehler, keine Oberfläche. Ohne diese Zeile beantwortete der
 // SPA-Auffangpfad darunter auch GET /api/… mit index.html und HTTP 200 — eine entfallene Route
 // (seit Migration 021 etwa /api/customers/:id/providers) sähe für einen Aufrufer damit aus wie
@@ -6646,9 +6658,7 @@ app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "Unbekannter Endpunkt" });
 });
-app.get("*", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
-});
+app.get("*", sendIndexHtml);
 
 // Centralized error handler — every async route's rejection now lands here (see the app.get/post/
 // patch/put/delete wrapping near the top of this file) instead of hanging the request. Registered
