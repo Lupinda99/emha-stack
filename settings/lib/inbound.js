@@ -92,7 +92,7 @@ function pickHeaders(parsed) {
 
 // Ein Durchlauf. options: { deps, fetch, ticketsUrl, secret, audit(entry), parse }
 async function pollOnce(db, options = {}) {
-  const secret = options.secret !== undefined ? options.secret : process.env.SETTINGS_INTERNAL_SECRET || process.env.INTERNAL_SECRET || "";
+  const secret = options.secret !== undefined ? options.secret : process.env.SETTINGS_INTERNAL_SECRET || "";
   const ticketsUrl = options.ticketsUrl || process.env.TICKETS_URL || "http://tickets:3000";
   const fetchImpl = options.fetch || ((...a) => globalThis.fetch(...a));
   // Erst fragen, ob tickets überhaupt annimmt (TICKETS_IMAP_* belegt → gesperrt). Das hält auch

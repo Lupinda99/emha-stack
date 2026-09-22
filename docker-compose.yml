@@ -99,7 +99,9 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
-      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      # settings: Caddy stempelt die Oberflaeche mit dem Proxy-Secret, NICHT mit dem internen
+      # (das kennen tickets/status/share/doku — siehe Kopf von settings/server.js).
+      SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
       # Ops-Console (2026-09-22): drittes Geheimnis fuer /api/console/*, das NUR Caddy und
       # customers kennen — siehe Snippet console_api in caddy/Caddyfile. Bewusst in keiner App.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
@@ -764,10 +766,13 @@ services:
       timeout: 5s
     environment:
       <<: *branding-env
-      # Eigene Internal-Auth (Caddy + App-Backends) und zugleich das Secret, mit dem settings den
-      # Mail-Eingang von tickets aufruft — dieselbe Variable, zwei Namen im Code.
-      INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      # Zwei getrennte Geheimnisse (siehe Kopf von settings/server.js):
+      #   SETTINGS_INTERNAL_SECRET oeffnet NUR /api/internal/* (App-Backends; zugleich das Secret,
+      #                            mit dem settings den Mail-Eingang von tickets aufruft),
+      #   SETTINGS_PROXY_SECRET    oeffnet NUR die Oberflaeche — kennt ausser settings nur Caddy.
+      # So kann kein Nachbarcontainer mit gefaelschten X-Authentik-Headern Admin spielen.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
       # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
       # Geheimnisse danach neu einzugeben — mit anderem Schluessel gilt der Konnektor als nicht eingerichtet.
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}

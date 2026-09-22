@@ -36,10 +36,12 @@ sind eingemergt und verdrahtet.
   eigener Umgebung sperrt zusätzlich (nicht gesetzt in Compose).
 - 401/403/404 von tickets beim Eingang = Secret-/Einrichtungsfehler → Mail bleibt ungelesen (sonst
   gingen bei vertauschtem Secret alle Mails verloren).
-- Bekannt, wie bei customers: wer `SETTINGS_INTERNAL_SECRET` kennt (tickets/status/share/doku),
-  könnte auch die UI-Routen mit gefälschten `X-Authentik-*`-Headern aufrufen. Admin-Prüfung über
-  Superuser-API mildert das nicht. Wenn gewünscht: eigenes Secret nur für Caddy→settings (Muster
-  CONSOLE_PROXY_SECRET).
+- **Zwei getrennte Geheimnisse** (Nachtrag auf Wunsch des Orchestrators): `SETTINGS_INTERNAL_SECRET`
+  öffnet ausschließlich `/api/internal/*` (App-Backends), `SETTINGS_PROXY_SECRET` ausschließlich die
+  Oberfläche (nur Caddy + settings kennen es). Jedes Secret wird im anderen Bereich abgelehnt, der
+  Pfadvergleich ist unabhängig von Groß-/Kleinschreibung (Express routet case-insensitiv). Damit kann
+  kein Nachbarcontainer mit gefälschten `X-Authentik-*`-Headern Admin spielen. Caddy kennt das interne
+  Secret nicht mehr. Tests für beide Richtungen in `test/api.test.js`.
 - Dashboard-Kachel für Einstellungen bewusst nicht angelegt (nicht in der Dateihoheit; erreichbar
   über Kontomenü und Werkzeugmenü).
 
@@ -76,7 +78,9 @@ sind eingemergt und verdrahtet.
 
 1. `.env` Staging **und** Produktion (nie lesen, nur anhängen), je eigene Werte:
    `grep -q '^SETTINGS_INTERNAL_SECRET=' .env || echo "SETTINGS_INTERNAL_SECRET=$(openssl rand -hex 32)" >> .env`,
-   ebenso `SETTINGS_ENCRYPTION_KEY` und `AUTHENTIK_SETTINGS_TOKEN`.
+   ebenso `SETTINGS_PROXY_SECRET`, `SETTINGS_ENCRYPTION_KEY` und `AUTHENTIK_SETTINGS_TOKEN`.
+   Lokal (dev-proxy): settings mit `SETTINGS_PROXY_SECRET=dev-secret` starten, der Proxy schickt
+   `INTERNAL_SECRET` (Vorgabe `dev-secret`).
 2. Deploy (baut `settings`, startet tickets/status/share/doku/caddy/authentik-server+worker mit neuer
    Umgebung neu). Caddy nach Caddyfile-Änderung **neu starten**, nicht nur reload (Bauregel 9);
    Staging-Kante (Prod-Caddy) ebenfalls.

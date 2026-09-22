@@ -4,10 +4,14 @@
 //
 // PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
 //
-// Zwei APIs hinter demselben Geheimnis (SETTINGS_INTERNAL_SECRET, hier INTERNAL_SECRET):
-//   /api/internal/*  für die App-Backends im Docker-Netz (Mail-Status, Versand, notify, Firmendaten).
-//                    Caddy beantwortet diesen Pfad von außen mit 404.
-//   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
+// Zwei APIs hinter ZWEI getrennten Geheimnissen (beide im Header X-Internal-Auth):
+//   /api/internal/*  nur mit SETTINGS_INTERNAL_SECRET — die App-Backends im Docker-Netz (Mail-Status,
+//                    Versand, notify, Firmendaten). Caddy beantwortet diesen Pfad von außen mit 404.
+//   alles andere     nur mit SETTINGS_PROXY_SECRET — die Oberfläche hinter Authentik; das kennen
+//                    ausschließlich Caddy und settings.
+// Warum getrennt: tickets/status/share/doku kennen SETTINGS_INTERNAL_SECRET. Öffnete es auch die
+// Oberflächen-Routen, könnte jeder dieser Container mit selbst gesetzten X-Authentik-Groups: admins
+// Nutzer und Rechte verwalten. Kein Geheimnis öffnet den Bereich des anderen.
 // Admin-Routen prüft der Server selbst: Gruppe `admins` im X-Authentik-Groups-Header ODER
 // Superuser laut Authentik-API (gecacht, lib/directory.js).
 "use strict";
@@ -53,7 +57,8 @@ function createApp(options = {}) {
   const deps = options.deps || {};
   // Adapter über lib/authentik (kein zweiter Client), siehe lib/directory.js.
   const directory = options.directory || createDirectory();
-  const secretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.INTERNAL_SECRET || "");
+  const internalSecretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.SETTINGS_INTERNAL_SECRET || "");
+  const proxySecretOf = () => (options.proxySecret !== undefined ? options.proxySecret : process.env.SETTINGS_PROXY_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -69,10 +74,15 @@ function createApp(options = {}) {
 
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
-  // Internal-Auth als erste Middleware (Bauregel 13).
+  // Internal-Auth als erste Middleware (Bauregel 13). Welches Geheimnis gilt, entscheidet allein
+  // der Pfad; das jeweils andere wird abgelehnt, auch wenn es gültig wäre.
   app.use((req, res, next) => {
+    // Kleingeschrieben vergleichen: Express routet ohne Rücksicht auf Groß-/Kleinschreibung, sonst
+    // erreichte /API/Internal/… die interne Route mit dem Proxy-Geheimnis.
+    const p = req.path.toLowerCase();
+    const internal = p === "/api/internal" || p.startsWith("/api/internal/");
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(secretOf());
+    const want = Buffer.from(internal ? internalSecretOf() : proxySecretOf());
     if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }

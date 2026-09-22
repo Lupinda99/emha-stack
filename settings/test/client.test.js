@@ -18,7 +18,7 @@ let server;
 before(async () => {
   server = await H.listen(createApp({ directory: H.fakeDirectory({ users: { ben: { username: "ben", email: "ben@x.de", isActive: true } } }), deps: { nodemailer: nm } }));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
-  process.env.SETTINGS_INTERNAL_SECRET = "test";
+  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
 });
 after(() => server && server.close());
 
@@ -26,7 +26,7 @@ test("Ohne Secret: { ok:false, reason:'kein-secret' }", async () => {
   process.env.SETTINGS_INTERNAL_SECRET = "";
   assert.deepEqual(await stackMail.sendMail({ to: "a@b.de", subject: "x", text: "y" }), { ok: false, reason: "kein-secret" });
   assert.equal((await stackMail.mailStatus()).ok, false);
-  process.env.SETTINGS_INTERNAL_SECRET = "test";
+  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
 });
 
 test("Nicht erreichbar: nicht-erreichbar statt Ausnahme", async () => {

@@ -201,6 +201,35 @@ test("/api/internal/* verlangt ebenfalls das Secret", async () => {
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: {} })).status, 403);
 });
 
+test("Getrennte Geheimnisse: das interne öffnet nie die Oberfläche (auch mit admins-Header)", async () => {
+  // Ein Nachbarcontainer (tickets, status …) kennt nur SETTINGS_INTERNAL_SECRET und fälscht Header.
+  const forged = { ...H.ADMIN, "X-Internal-Auth": "internal-test" };
+  for (const [m, url] of [["GET", "/api/me"], ["GET", "/api/mail"], ["PUT", "/api/company"], ["GET", "/api/users"], ["GET", "/api/audit"], ["GET", "/"], ["GET", "/app.js"]]) {
+    const r = await call(m, url, { headers: forged, body: m === "GET" ? undefined : {} });
+    assert.equal(r.status, 403, `${m} ${url}`);
+  }
+});
+
+test("Getrennte Geheimnisse: das Proxy-Secret öffnet nie /api/internal/* (auch nicht in anderer Schreibweise)", async () => {
+  const proxy = { "X-Internal-Auth": "proxy-test" };
+  for (const url of ["/api/internal/mail/status", "/api/internal/company", "/API/Internal/mail/status", "/api/INTERNAL/company"]) {
+    assert.equal((await call("GET", url, { headers: proxy })).status, 403, url);
+  }
+  assert.equal((await call("POST", "/api/internal/notify", { headers: proxy, body: {} })).status, 403);
+  assert.equal((await call("POST", "/api/internal/mail/send", { headers: proxy, body: {} })).status, 403);
+  // Gegenprobe: mit dem richtigen Secret geht es.
+  assert.equal((await call("GET", "/API/Internal/mail/status", { headers: H.INTERNAL })).status, 200);
+});
+
+test("Ohne gesetztes Proxy-Secret ist die Oberfläche zu (kein leeres Secret als Schlüssel)", async () => {
+  const app = createApp({ directory, deps: { nodemailer: nm }, proxySecret: "" });
+  const s = await H.listen(app);
+  const c = H.caller(() => `http://127.0.0.1:${s.address().port}`);
+  assert.equal((await c("GET", "/api/me", { headers: { ...H.ADMIN, "X-Internal-Auth": "" } })).status, 403);
+  assert.equal((await c("GET", "/api/internal/mail/status", { headers: H.INTERNAL })).status, 200);
+  s.close();
+});
+
 test("Unbekannte API-Pfade 404, sonst index.html", async () => {
   assert.equal((await call("GET", "/api/gibtsnicht")).status, 404);
   const page = await call("GET", "/konto");

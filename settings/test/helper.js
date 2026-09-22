@@ -10,7 +10,8 @@ const KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 function setup(prefix = "settings-test-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   process.env.SETTINGS_DATA_DIR = dir;
-  process.env.INTERNAL_SECRET = "test";
+  process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
+  process.env.SETTINGS_PROXY_SECRET = "proxy-test";
   process.env.SETTINGS_ENCRYPTION_KEY = KEY;
   process.env.DOMAIN = "example.test";
   process.env.BRAND_NAME = "Beispiel-Stack";
@@ -20,14 +21,14 @@ function setup(prefix = "settings-test-") {
 }
 
 const ADMIN = {
-  "X-Internal-Auth": "test",
+  "X-Internal-Auth": "proxy-test",
   "X-Authentik-Username": "a.schmidt",
   "X-Authentik-Name": "Anna Schmidt",
   "X-Authentik-Email": "a.schmidt@example.test",
   "X-Authentik-Groups": "admins|tool-tickets",
 };
 const USER = { ...ADMIN, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "b.keller@example.test", "X-Authentik-Groups": "tool-tickets" };
-const INTERNAL = { "X-Internal-Auth": "test" };
+const INTERNAL = { "X-Internal-Auth": "internal-test" };
 
 function caller(getBase) {
   return async function call(method, url, { body, headers = ADMIN } = {}) {
