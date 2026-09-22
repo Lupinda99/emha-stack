@@ -14,8 +14,8 @@ die Produktsicht aller Module steht in
 | runbooks | `runbooks.<domain>` | [runbooks.md](runbooks.md) | 2026-09-21 |
 | emergency | `emergency.<domain>` | [emergency.md](emergency.md) | 2026-09-21 |
 | doku | `doku.<domain>` | [doku.md](doku.md) (Rechte in [rechte.md](../betrieb/rechte.md), Agent-API in [agent-api.md](../agent-api.md)) | 2026-09-21 |
-| know | `know.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| status | `status.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
+| know | `know.<domain>` | [know.md](know.md) | 2026-09-22 |
+| status | `status.<domain>` | [status.md](status.md) | 2026-09-22 |
 | lookup | `lookup.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
 | share | `share.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
 | pass | `pass.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |

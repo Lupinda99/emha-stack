@@ -164,17 +164,115 @@ app.post("/api/customers", async (req, res) => {
 Für Postgres (doku) ist nur der Adapter ein anderer:
 `pgAdapter(pool, { table: "customers", refs: [["devices", "customer_id"]], activeType: "bool" })`.
 
+## Console-API
+
+Der Kundenstamm beherbergt seit dem 22.09.2026 die **Operations Console**: den Router
+`/api/console/*` (`customers/console-api.js` + `customers/lib/console/`). Caddy leitet diesen Pfad
+von **jedem** App-Host hierher weiter (Snippet `console_api`), damit die gemeinsame App-Shell auf
+`tickets.<domain>` genauso same-origin arbeitet wie hier — CSP bleibt `script-src 'self'`, kein
+CORS, kein fremder Hostname im Code. **Keine App darf `/api/console/*` selbst belegen.**
+
+Zwei Vertrauensmodelle auf einem Port, strikt getrennt:
+
+| Pfad | Ausweis | Identität |
+| --- | --- | --- |
+| `/api/internal/*` | `X-Internal-Auth` (= `INTERNAL_SECRET`) | wird **ignoriert** — hier spricht eine App |
+| `/api/console/*` | `X-Console-Auth` (= `CONSOLE_PROXY_SECRET`, kennt nur Caddy) | `X-Authentik-*` entscheidet über die Rechte |
+
+Es gibt **keine Oder-Verknüpfung**: eine Anfrage mit dem Kundenstamm-Secret, aber ohne das
+Console-Geheimnis wird abgewiesen (401). Ohne gesetztes `CONSOLE_PROXY_SECRET` antwortet der Router
+mit 503 „Console nicht konfiguriert" — er schließt, er öffnet nicht. Sonst könnte jeder Container
+im Docker-Netz, der das Kundenstamm-Secret kennt, sich selbst `X-Authentik-Groups: admins` setzen
+und wäre Administrator der ganzen Console.
+
+Endpunkte (alle JSON, Fehler `{ error }`, Nutzer = `X-Authentik-Username`):
+
+| Endpunkt | Inhalt | Cache |
+| --- | --- | --- |
+| `GET /api/console/nav` | Nutzer, alle Module mit `allowed`, Einstellungen | — |
+| `GET /api/console/attention?customer=&mine=1` | Fan-out `GET /api/internal/attention` + eigene Abgleich-Befunde | 30 s je Modul |
+| `GET /api/console/search?q=&limit=&customer=` | eigene Kundensuche + Fan-out `GET /api/internal/search` + Aktionen/Module | 10 s je `modul+q` |
+| `GET /api/console/customers/:id/quick` | Kunde, Hauptkontakt, Schnellaktionen | 15 s |
+| `GET`/`PUT /api/console/prefs` | Favoriten, Zuletzt, Filter, Startansicht, aktiver Kunde | — |
+| `POST /api/console/recent` | `{customer}` oder `{module}` nach vorn | — |
+| `GET /api/console/timeline?customer=&limit=` | Ereignisse, gefiltert auf die Module des Nutzers | — |
+
+**Rechte je Modul** stehen als Tabelle in `customers/lib/console/modules.js`: sichtbar, wenn
+`admins` ODER Policy `return True` ODER Gruppe `tool-<slug>`. Ein Modul, für das der Nutzer nicht
+berechtigt ist, wird **nie angefragt** — das ist nicht Anzeige-Hygiene, sondern verhindert, dass
+die Console die Authentik-Policy umgeht. Die Tabelle wird von
+`customers/test/console-modules.test.js` gegen `authentik/blueprints/access-control.yaml` geprüft:
+wer dort eine Anwendung hinzufügt und hier nicht, bricht die CI.
+
+Beim Fan-out reisen `X-Console-Actor` und `X-Console-Groups` mit, damit jede App ihre eigenen
+Sichtbarkeitsregeln anwenden kann. Antworten werden misstrauisch gelesen (Längen, nur
+`http:`/`https:`-URLs, `severity` nur aus der bekannten Menge, `module` erzwungen). Ein Modul, das
+nicht antwortet, erscheint in `degraded` mit `reason` — **„nicht erreichbar" und „kein Zugriff"
+sind ausdrücklich verschiedene Zustände**: das zweite taucht nirgends auf, das erste immer.
+Timeout 3 s, Negativ-Cache 5 min nach einem 404, Breaker nach drei Zeitüberschreitungen 60 s.
+
+**Der aktive Kunde** liegt serverseitig in den Prefs, nicht in einem Cookie auf der Basisdomain:
+`sites.<domain>` und `*.sites.<domain>` sind Subdomains derselben Basisdomain, ein Cookie dort ginge
+an jede Kundenwebsite mit. **Invariante: der aktive Kunde ist niemals eine Autorisierungsquelle.**
+Jede Prüfung leitet den Kunden aus dem eigenen Pfad- oder Query-Parameter ab; dafür gibt es einen
+Regressionstest.
+
+## Abgleich
+
+Reiter **Abgleich** (`#/abgleich`) zeigt, wo Kundenzuordnungen auseinanderlaufen. Befunde stehen in
+`reconcile_findings`, Arten: `dubletten-verdacht`, `sync-fehler`, `merge-nicht-nachgezogen`,
+`unadoptiert`, `waise`. Drei Quellen:
+
+- **Push**: jede App meldet am Ende ihres Abgleichs `POST /api/internal/sync-status`
+  (`{ app, lastPullAt, lastError, version, unadopted }`, aus `customers-sync.js`). Ein Fehler oder
+  nicht übernommene Zeilen werden zum Befund; verschwindet die Ursache, schließt er sich von selbst.
+- **Lokal**: stündlich Levenshtein ≤ 2 auf `name_norm` — fast gleiche Schreibweisen.
+- **Migration**: bereits vorhandene Namensdubletten beim Anlegen des UNIQUE-Index.
+
+**Dublettenschutz auf DB-Ebene**: partieller Index `ux_customers_norm_live` auf `name_norm` für
+`merged_into IS NULL AND purged_at IS NULL` — Tombstones und endgültig Gelöschte geben den Namen
+also wieder frei. Der Index wird bei jedem Start geprüft und angelegt; stehen schon Dubletten in
+der Datenbank, wird er **nicht** angelegt (ein Dienst, der wegen Altdaten nicht startet, ist bei
+echten Kundendaten das schlechtere Übel) und die Dubletten werden zum Befund. Sind sie
+zusammengeführt, entsteht der Index beim nächsten Start von selbst.
+
+**Kein Auto-Merge.** Jeder Befund ist ein Vorschlag. „Zusammenführen" führt in die bestehende
+Merge-Vorschau, die das einzige Tor bleibt; „Ignorieren" (nur Administratoren) schließt den Befund
+dauerhaft, ohne Daten zu ändern.
+
+## Ereignisse (keine Audit-Ebene)
+
+Tabelle `events` (Schema `stack.event/1`) ist die **Anzeige-Ebene** für Timeline und Attention
+Queue — **kein Audit-Ersatz**. Das Protokoll bleibt `customers.changes`, doku behält sein Audit v2,
+die RMM-Audits bleiben unberührt. Wer `events` löscht, verliert eine Ansicht, kein Protokoll. Die
+Aufbewahrung beträgt 180 Tage und läuft im selben Takt wie die Papierkorb-Aufräumung.
+
+`POST /api/internal/events` nimmt Batches bis 100 Ereignisse an. Die Prüfung ist eine **Allowlist**
+und ein eigener, ablehnender Schritt: unbekannte Felder → 400, `type` nur aus dem festen Katalog,
+`data` höchstens 4 KB und drei Ebenen tief, Schlüssel, die auf `password|secret|token|key|credential`
+passen → 400. `event_id` ist der Idempotenzschlüssel (`UNIQUE`, `INSERT OR IGNORE`): doppelte
+Zustellung ist ein No-Op, kein Fehler.
+
+customers schreibt seine eigenen Ereignisse direkt (Erzeuger und Speicher sind dieselbe Datenbank):
+`customer.created|updated|merged|deleted|restored|purged`. Andere Apps benutzen
+`customers/client/stack-events.js` — byte-identische Kopien unter `<app>/lib/stack-events.js`, mit
+lokaler Outbox-Tabelle `event_outbox`, Versand im Batch alle 15 s, Backoff 15 s → 1 min → 5 min →
+30 min, nach acht Versuchen `dead_at`. Tote Einträge werden nicht gelöscht; sie sind ein Befund des
+Abgleichs. Ein Ereignis darf eine Fachänderung nie scheitern lassen: `emit()` verwirft und
+protokolliert, statt zu werfen.
+
 ## Öffentliche Pfade
 
 **Keine.** Jeder Pfad außer `/healthz` verlangt den Header `X-Internal-Auth`; die Oberfläche liegt
-hinter Authentik, die interne API hinter demselben Geheimnis. Der Kundenstamm gibt nichts
-unauthentifiziert preis.
+hinter Authentik, die interne API hinter demselben Geheimnis, `/api/console/*` zusätzlich hinter
+`X-Console-Auth`. Der Kundenstamm gibt nichts unauthentifiziert preis.
 
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |
 | --- | --- | --- |
 | `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. |
+| `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `CUSTOMERS_DATA_DIR` | nein | Verzeichnis der SQLite-Datei, Vorgabe `/data`. |
 | `PUBLIC_BASE_URL` | nein | Absolute Basis-URL des Dienstes, Vorgabe `https://customers.<DOMAIN>`. |
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |
@@ -185,7 +283,13 @@ unauthentifiziert preis.
 
 SQLite (WAL) unter `CUSTOMERS_DATA_DIR`, Datei `customers.sqlite`. Volume **`customers_data` →
 `/data`** gehört in den Backup-Umfang. Tabellen: `customers`, `contacts`, `changes`, `tags`,
-`meta`, `schema_version`. Zeitstempel sind Unix-Millisekunden.
+`meta`, `schema_version` sowie seit dem 22.09.2026 `reconcile_findings`, `events` und
+`console_prefs`. Zeitstempel sind Unix-Millisekunden (Ausnahme: `events.ts` ist ISO-8601 UTC, weil
+es aus fremden Apps kommt; `events.received_at` ist wieder Millisekunden).
+
+Mit `events` laufen die Aktivitäten **aller** Kunden in einer SQLite-Datei zusammen — wer diesen
+Dienst kompromittiert, sieht sie alle. Das ist die neue Konzentration dieser Runde und gehört in
+die Betriebsdokumentation.
 
 Der Schlüssel der Synchronisation ist der globale Zähler `meta.version`: jede Änderung an einem
 Kunden oder Kontakt erhöht ihn und schreibt ihn in die Zeile. `GET /api/internal/customers?since=n`
