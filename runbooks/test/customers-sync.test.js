@@ -249,9 +249,14 @@ test("Cockpit-Summary: mit CUSTOMERS_INTERNAL_SECRET und bekannter central_id �
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.ok(Array.isArray(data.items) && data.items.length >= 2 && data.items.length <= 4);
-  const offen = data.items.find((i) => i.label === "Offene Durchläufe");
-  assert.ok(offen.value >= 1);
-  assert.ok(offen.url.includes(`customerId=${demo.id}`));
+  // Seit der Ops-Console-Runde: Kachel "Laufende Durchläufe" mit "offen/gesamt", kind:"runbook",
+  // Deep-Link mit der zentralen ID (?customer=<uuid>) statt der lokalen (customerId=).
+  const laufend = data.items.find((i) => i.label === "Laufende Durchläufe");
+  assert.ok(laufend, "Kachel 'Laufende Durchläufe' fehlt");
+  assert.equal(laufend.kind, "runbook");
+  assert.match(String(laufend.value), /^[1-9]\d*\/\d+$/);
+  assert.ok(laufend.url.includes(`customer=${demo.central_id}`));
+  assert.ok(!laufend.url.includes("customerId="));
 });
 
 // --- Endgültiges Löschen (Papierkorb-Frist abgelaufen) --------------------------------------------

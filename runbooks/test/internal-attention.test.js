@@ -110,7 +110,11 @@ test("search: unter 2 Zeichen leer, Treffer für Vorlagen und laufende Durchläu
   const res = await callInternal("/api/internal/search?q=onboarding");
   assert.equal(res.status, 200);
   assert.ok(res.data.results.some((r) => r.type === "runbook-template" && r.label === "Onboarding"));
-  assert.ok(res.data.results.some((r) => r.type === "runbook-run" && r.label.includes("Onboarding")));
+  // Der Onboarding-Durchlauf ist nach dem PATCH im Test davor abgeschlossen (sein einziger Schritt
+  // ist erledigt) und damit zu Recht nicht mehr in der Suche — der offene Wartungs-Durchlauf schon.
+  const runs = await callInternal("/api/internal/search?q=quartalswartung");
+  assert.ok(runs.data.results.some((r) => r.type === "runbook-run" && r.label.includes("Quartalswartung")));
+  assert.ok(runs.data.results.some((r) => r.type === "runbook-template" && r.label === "Quartalswartung"));
 });
 
 test("summary: kind:\"runbook\" auf jeder Kachel, URL mit ?customer=<centralId>", async () => {
