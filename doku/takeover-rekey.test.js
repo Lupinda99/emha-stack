@@ -65,6 +65,13 @@ function rekeyPool(tables) {
           .map((r) => ({ k: r[keyCol], v: r[valCol] }));
         return { rows };
       }
+      // Die Papierkorb-Zählung aus countEncryptedForTakeover (Review Runde 3, Befund I2) — sie
+      // zählt Zeilen, die NICHT umgeschlüsselt werden, und braucht deshalb kein Chiffrat.
+      const cnt = /SELECT count\(\*\)::int AS n FROM (\w+) WHERE customer_id = \$1/.exec(flat);
+      if (cnt) {
+        const rows = (tables[cnt[1]] || []).filter((r) => r.customer_id === params[0]);
+        return { rows: [{ n: rows.length }] };
+      }
       const upd = /UPDATE (\w+) SET (\w+) = \$1 WHERE (\w+) = \$2/.exec(flat);
       if (upd) {
         const [, table, col, keyCol] = upd;
@@ -178,9 +185,27 @@ test("countEncryptedForTakeover: zählt je Spalte und in Summe", async () => {
       ],
       wlans: [],
     });
-    const { total, perColumn } = await countEncryptedForTakeover(pool, SPECS, 7);
+    const { total, perColumn, trashRows } = await countEncryptedForTakeover(pool, SPECS, 7);
     assert.equal(total, 2);
     assert.deepEqual(perColumn, [{ column: "access_credentials.passwort", n: 2 }]);
+    assert.equal(trashRows, 0, "ohne Papierkorb-Zeilen eine 0, keine fehlende Eigenschaft");
+  });
+});
+
+// Befund I2: die Chiffrate in record_trash.payload.row hängen an der AAD des QUELLkunden und
+// werden bei der Übernahme NICHT umgeschlüsselt (siehe Kopf von trash.js). Sie dürfen deshalb
+// nicht in `total` landen — aber sie müssen als eigene Zahl sichtbar sein, sonst erfährt niemand
+// davon.
+test("countEncryptedForTakeover: Papierkorb-Zeilen als eigene Zahl, nicht in total", async () => {
+  await withKey(async () => {
+    const pool = rekeyPool({
+      access_credentials: [{ id: 1, customer_id: 7, passwort: enc("a", "access_credentials", "passwort", 7) }],
+      wlans: [],
+      record_trash: [{ id: 1, customer_id: 7 }, { id: 2, customer_id: 7 }, { id: 3, customer_id: 9 }],
+    });
+    const { total, trashRows } = await countEncryptedForTakeover(pool, SPECS, 7);
+    assert.equal(total, 1, "der Papierkorb zählt nicht als umgeschlüsseltes Feld mit");
+    assert.equal(trashRows, 2, "nur die Einträge des Quellkunden");
   });
 });
 

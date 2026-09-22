@@ -661,4 +661,44 @@ if (!enabled) {
     const frischBleibt = await db.pool.query(`SELECT 1 FROM record_trash WHERE table_name = 'general_devices' AND record_id = $1`, [geraetFrisch]);
     assert.equal(frischBleibt.rows.length, 1, "ein frischer Eintrag darf nicht geräumt werden");
   });
+
+  // Review Runde 3, Befund M4: ein unlink-Fehler jenseits von ENOENT flog bis Runde 3 aus
+  // purgeTrash heraus und riss den ganzen Lauf mit — alle noch nicht besuchten Einträge blieben
+  // über ihre 30 Tage hinaus liegen, und der nächste Lauf stolperte über dieselbe Datei wieder.
+  // Nachgestellt mit einem Verzeichnis anstelle der Anhang-Datei: unlink() darauf scheitert mit
+  // EISDIR/EPERM, und zwar auch als root (ein chmod täte das nicht).
+  test("purgeTrash: eine nicht löschbare Anhang-Datei stoppt den Lauf nicht", async () => {
+    const kunde3 = await customer("Kunde Klemmende Datei");
+
+    async function alterEintrag(name, dateiname) {
+      const geraet = await generalDevice(kunde3, name);
+      await attachment("general_device", geraet, dateiname);
+      const client = await db.pool.connect();
+      await client.query("BEGIN");
+      await trash.moveToTrash(client, {
+        table: "general_devices", id: geraet, customerId: kunde3, taggable: "general_device",
+        entityType: "general_device", actor: "tester",
+      });
+      await client.query("COMMIT");
+      client.release();
+      const { rows } = await db.pool.query(
+        `SELECT id FROM record_trash WHERE table_name = 'general_devices' AND record_id = $1`, [geraet]);
+      await db.pool.query(`UPDATE record_trash SET deleted_at = now() - interval '31 days' WHERE id = $1`, [rows[0].id]);
+      return rows[0].id;
+    }
+
+    fs.mkdirSync(path.join(uploadsDir, "klemmt.txt"));
+    const klemmend = await alterEintrag("KLEMMT-01", "klemmt.txt");
+    writeUploadFile("danach.txt", "muss trotzdem weg");
+    const danach = await alterEintrag("DANACH-01", "danach.txt");
+
+    const purged = await trash.purgeTrash(db.pool, 30, uploadsDir);
+    assert.equal(purged, 2, "beide Einträge müssen geräumt sein, trotz der klemmenden Datei");
+
+    const { rows } = await db.pool.query(`SELECT id FROM record_trash WHERE id = ANY($1::int[])`, [[klemmend, danach]]);
+    assert.equal(rows.length, 0, "auch der Eintrag mit der klemmenden Datei verschwindet — die Zeile ist das Datenschutz-Problem");
+    assert.ok(!fs.existsSync(path.join(uploadsDir, "danach.txt")), "der Eintrag nach dem Fehler wurde übersprungen");
+
+    fs.rmSync(path.join(uploadsDir, "klemmt.txt"), { recursive: true, force: true });
+  });
 }

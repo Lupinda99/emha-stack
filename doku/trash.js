@@ -26,6 +26,18 @@
 // Fremdschlüssel am Gerät (teils ON DELETE CASCADE, teils SET NULL) und verschwinden beim Löschen
 // automatisch mit — beim Wiederherstellen kommen sie bewusst NICHT zurück (ein Agent muss sich neu
 // zuordnen, Checks/Alerts fangen frisch an). Das steht kurz auch im Restore-Audit des Geräts.
+//
+// KUNDENÜBERNAHME (Review Runde 3, Befund I2): `payload.row` trägt das Chiffrat der gelöschten
+// Zeile — und dessen AAD ist an den QUELLkunden gebunden (fieldAad(tabelle, feld, kunde) in
+// crypto-fields.js). Die Umschlüsselung bei `POST /api/customers/:id/uebernehmen`
+// (rekeyEncryptedForTakeover in central-customers.js) läuft über die Fachtabellen, nicht über
+// record_trash; ein Papierkorb-Eintrag zieht per ON DELETE CASCADE/customer_id zwar mit um, sein
+// Chiffrat bleibt aber auf den alten Kunden geschlüsselt. Wiederhergestellt wird er danach zwar
+// ordentlich als Zeile, das Passwortfeld ist aber nicht mehr lesbar. Das ist bewusst so: ein
+// Papierkorb-Eintrag ist ein Ablaufdatum, kein Bestand, und ihn mitzuschlüsseln hieße, Chiffrate
+// anzufassen, die niemand mehr ansieht. Damit niemand davon überrascht wird, zählt
+// countEncryptedForTakeover() die Papierkorb-Zeilen des Quellkunden als eigene Zahl (`trashRows`)
+// mit, und die Übernahme-Vorschau nennt sie ausdrücklich.
 "use strict";
 
 const fs = require("fs");
@@ -355,8 +367,10 @@ async function listTrash(pool, customerId) {
 }
 
 // Räumt Papierkorb-Einträge älter als `days` weg und entfernt dabei die im Payload mitgeführten
-// Anhang-Dateien aus `uploadsDir` (ENOENT wird ignoriert — die Zeile ist trotzdem weg, eine bereits
-// fehlende Datei ist kein Fehler dieses Laufs). `path.basename()` auf dem gespeicherten Dateinamen,
+// Anhang-Dateien aus `uploadsDir`. Jede Datei für sich: ENOENT wird stillschweigend übergangen (die
+// Zeile ist trotzdem weg, eine bereits fehlende Datei ist kein Fehler dieses Laufs), jeder andere
+// Fehler wird protokolliert und der Lauf geht weiter — eine einzige klemmende Datei darf nicht
+// verhindern, dass die übrigen abgelaufenen Einträge verschwinden. `path.basename()` auf dem gespeicherten Dateinamen,
 // bevor er mit `uploadsDir` verbunden wird — der Name kommt aus einer eigenen Datenbankzeile, nie
 // direkt aus einer Anfrage, aber ein "../"-Anteil darf trotzdem nie aus dem Anhangsverzeichnis
 // hinausführen. Gibt die Zahl der entfernten Papierkorb-Zeilen zurück.
@@ -373,7 +387,15 @@ async function purgeTrash(pool, days = 30, uploadsDir) {
       try {
         fs.unlinkSync(path.join(uploadsDir, path.basename(att.filename)));
       } catch (err) {
-        if (err.code !== "ENOENT") throw err;
+        // Kein Wurf mehr (Review Runde 3): ein EACCES/EBUSY an EINER Datei ließ den ganzen Lauf
+        // abbrechen — alle noch nicht besuchten Papierkorb-Einträge blieben dann über ihre 30 Tage
+        // hinaus liegen, und beim nächsten Lauf stolperte er über dieselbe Datei wieder. Der
+        // Eintrag wird trotzdem gelöscht: die Datei ohne Zeile ist ein Restmüll-Problem, die Zeile
+        // ohne Ablauf ein Datenschutz-Problem. Geloggt wird der Fehlercode und der Eintrag, nie
+        // der Dateiname und nie ein Feldwert.
+        if (err.code !== "ENOENT") {
+          console.warn(`Papierkorb aufräumen: Anhang von Eintrag ${r.id} nicht löschbar (${err.code || "Fehler"}).`);
+        }
       }
     }
     await pool.query(`DELETE FROM record_trash WHERE id = $1`, [r.id]);

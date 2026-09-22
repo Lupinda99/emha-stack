@@ -1365,6 +1365,19 @@ async function openTakeoverDialog(sourceId, targetId) {
         : ""
     }
     ${
+      data.encrypted && data.encrypted.trashRows > 0
+        ? `<p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+             <strong>Achtung: ${data.encrypted.trashRows} ${
+               data.encrypted.trashRows === 1 ? "Eintrag im Papierkorb wird" : "Einträge im Papierkorb werden"
+             } nicht umgeschlüsselt.</strong>
+             Sie wechseln mit zum Zielkunden, ihre Passwortfelder bleiben aber auf den alten Kunden
+             verschlüsselt — ein daraus wiederhergestellter Datensatz hat danach ein unlesbares
+             Passwort. Wer einen dieser Einträge noch braucht, stellt ihn <em>vor</em> der Übernahme
+             wieder her.
+           </p>`
+        : ""
+    }
+    ${
       data.counts.length === 0
         ? `<p class="muted">Es gibt nichts zu übernehmen.</p>`
         : `<div class="table-wrap"><table class="data-table" data-caption="Betroffene Datensätze je Tabelle">

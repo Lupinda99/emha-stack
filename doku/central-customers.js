@@ -624,6 +624,12 @@ async function encryptedRowsForCustomer(db, spec, sourceId) {
 
 // Für die Vorschau: wie viele Chiffrate werden angefasst. Eine eigene Zahl, weil sie etwas
 // anderes bedeutet als „n Datensätze umgehängt" — hier wird der Inhalt neu verschlüsselt.
+//
+// `trashRows` ist die dritte Zahl und bedeutet das GEGENTEIL: so viele Papierkorb-Einträge des
+// Quellkunden ziehen mit um, OHNE umgeschlüsselt zu werden. Ihr Chiffrat steckt in
+// `record_trash.payload.row` und ist damit für encryptedColumnsFor() unsichtbar (dort stehen
+// Tabelle+Spalte, kein JSON-Pfad). Begründung und Absicht stehen im Kopf von trash.js; hier steht
+// die Zahl, damit die Vorschau sie nennen kann statt sie zu verschweigen.
 async function countEncryptedForTakeover(db, specs, sourceId) {
   const perColumn = [];
   let total = 0;
@@ -634,7 +640,10 @@ async function countEncryptedForTakeover(db, specs, sourceId) {
       total += rows.length;
     }
   }
-  return { total, perColumn };
+  const { rows: trash } = await db.query(`SELECT count(*)::int AS n FROM record_trash WHERE customer_id = $1`, [
+    sourceId,
+  ]);
+  return { total, perColumn, trashRows: trash[0].n };
 }
 
 // Die eigentliche Umschlüsselung. Läuft als ERSTER Schritt der Transaktion, solange die Zeilen
