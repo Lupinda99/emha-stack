@@ -113,7 +113,11 @@ function createApp(options = {}) {
   });
   app.set("trust proxy", true);
   app.use(express.json({ limit: "256kb" }));
-  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+  app.use(express.static(path.join(__dirname, "public"), {
+    maxAge: "5m",
+    // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+    setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); },
+  }));
 
   // --- Operations Console -------------------------------------------------------------------------
   // `/api/internal/events` und `/api/internal/sync-status` hängen am Kundenstamm-Secret wie alle
