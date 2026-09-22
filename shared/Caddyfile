@@ -9,5 +9,7 @@
 		mime text/javascript application/javascript
 	}
 	file_server
-	header Cache-Control "public, max-age=300"
+	# Immer per ETag nachfragen (304, wenige Byte): sonst laufen nach einem Deploy bis zu 5 min
+	# neue App-Skripte (mit ?v=) gegen alte geteilte Dateien (tokens.css, app-shell.js ohne ?v=).
+	header Cache-Control "public, no-cache"
 }
