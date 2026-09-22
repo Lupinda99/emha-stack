@@ -16,6 +16,14 @@ const RETENTION = [
   // mindestens drei Generationen), und kurz genug, dass daraus kein Datenfriedhof wird.
   // valid_until IS NOT NULL ist Pflicht: das aktuelle Credential darf NIE gelöscht werden.
   { table: "rmm_agent_credentials",  days: 90,  sql: `DELETE FROM rmm_agent_credentials WHERE valid_until IS NOT NULL AND valid_until < now() - interval '90 days'` },
+  // Papierkorb (Migration 021, Spezifikation Runde 3 §4.2). Die eigentliche Aufräumarbeit macht
+  // trash.purgeTrash() im selben stündlichen Lauf VOR diesem (server.js) — sie muss die im Payload
+  // mitgeführten Anhang-Dateien einzeln entfernen, bevor die Zeile verschwindet, was eine reine
+  // SQL-Anweisung nicht kann. Diese Zeile hier ist die Absicherung fürs reine Datenbankaufräumen:
+  // trifft nach einem erfolgreichen purgeTrash()-Lauf nichts mehr an (0 Zeilen), greift aber, wenn
+  // purgeTrash() einmal fehlschlägt — dann bleiben zwar Anhang-Dateien liegen, aber record_trash
+  // wächst nicht unbegrenzt weiter.
+  { table: "record_trash",           days: 30,  sql: `DELETE FROM record_trash WHERE deleted_at < now() - interval '30 days'` },
 ];
 
 // Stundenwerte aus den Rohwerten der letzten zwei Tage (idempotent: ON CONFLICT DO NOTHING).

@@ -27,6 +27,7 @@ const centralCustomers = require("./central-customers");
 const { runDataMigrations } = require("./data-migrations");
 const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const requestContext = require("./request-context");
+const trash = require("./trash");
 const { idParam } = require("./id-param");
 const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
@@ -2866,13 +2867,24 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     if (existingRes.rows.length === 0) return res.status(204).end();
     const existing = existingRes.rows[0];
     const customerName = await customerNameOf(existing.customer_id);
-    // tag_assignments has no FK to the tagged row (entity_type varies — same tradeoff as
-    // `attachments`), so its rows would otherwise outlive the record and, worse, re-attach
-    // themselves to whatever row a future SERIAL reuse hands the same id to.
-    if (rt.taggable) {
-      await pool.query(`DELETE FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2`, [rt.taggable, req.params.id]);
+    // Papierkorb (Migration 021, Spezifikation Runde 3 §4.2): die Zeile samt Tag-Zuweisungen,
+    // relations-Kanten und Anhang-Metadaten landet in record_trash, statt einfach zu verschwinden —
+    // moveToTrash() übernimmt das (inklusive des DELETE der Hauptzeile), alles in derselben
+    // Transaktion, damit nie eine Zeile ohne ihren Papierkorb-Eintrag verschwindet.
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await trash.moveToTrash(client, {
+        table, id: req.params.id, customerId: existing.customer_id,
+        taggable: rt.taggable, entityType, actor: currentUser(req),
+      });
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
-    await pool.query(`DELETE FROM ${table} WHERE id = $1`, [req.params.id]);
     await logAudit(pool, {
       customerId: existing.customer_id,
       customerName,
@@ -4501,9 +4513,14 @@ setInterval(async () => {
 }, CHECK_INTERVAL_MS).unref();
 setInterval(async () => {
   try {
+    // Zuerst der dateibewusste Papierkorb-Lauf (räumt seine record_trash-Zeilen samt Anhang-Dateien
+    // selbst weg) — retention.js führt für record_trash zusätzlich eine reine SQL-Absicherung mit
+    // (siehe dort), die danach nichts mehr vorfindet und nur als Netz dient, falls dieser Aufruf
+    // einmal fehlschlägt.
+    const trashPurged = await trash.purgeTrash(pool, 30, UPLOAD_DIR);
     const out = await rmmMonitor.runRetention(pool);
     const purged = await purgeDeletedCustomers();
-    if (out) console.log(`Aufräumen: ${out.join(", ")}${purged ? `, Kunden endgültig ${purged}` : ""}`);
+    if (out) console.log(`Aufräumen: ${out.join(", ")}${purged ? `, Kunden endgültig ${purged}` : ""}${trashPurged ? `, Papierkorb ${trashPurged}` : ""}`);
   } catch (err) {
     console.error("Aufräumen fehlgeschlagen:", err.message);
   }
@@ -5666,6 +5683,24 @@ registerRecordType(app, {
   nameField: "produkt",
   secret: true,
   taggable: "license",
+});
+
+// Papierkorb-Routen (Migration 021, Spezifikation Runde 3 §4.2): einmal registriert, nachdem alle
+// fünf registerRecordType()-Aufrufe RECORD_TYPE_REGISTRY gefüllt haben — die relationType-Zuordnung
+// (a_type/b_type-Wert aus relations, z. B. access_credentials→"credential") lebt in trash.js selbst
+// und wird hier nur je Tabelle angehängt.
+trash.registerTrashRoutes(app, {
+  pool,
+  logAudit,
+  currentUser,
+  registry: RECORD_TYPE_REGISTRY.map((rt) => ({
+    table: rt.table,
+    entityType: rt.entityType,
+    entityLabel: rt.entityLabel,
+    nameField: rt.nameField,
+    taggable: rt.taggable,
+    relationType: trash.RELATION_TYPE_BY_TABLE[rt.table] || null,
+  })),
 });
 
 // --- Bulk-Import aus alten Excel-Vorlagen ---
