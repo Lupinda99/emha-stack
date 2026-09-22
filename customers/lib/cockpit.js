@@ -13,10 +13,17 @@ const { COCKPIT_APPS, summaryPath } = require("./apps");
 const { callModule, sanitizeSummaryItems, TIMEOUT_MS } = require("./console/fanout");
 
 const MAX_ITEMS = 8;
+// Tätigkeiten (kind "activity", „Letzte Tätigkeiten") zählen NICHT gegen die acht Kachelzeilen:
+// sonst verdrängten fünf Tätigkeiten die Vertragszeilen, deren Reihenfolge tickets extra so gelegt
+// hat, dass sie unter die Kappung passen. Sie bekommen eine eigene Obergrenze.
+const MAX_ACTIVITIES = 5;
 const UNREACHABLE = "nicht erreichbar";
 
 function sanitizeItems(raw) {
-  return sanitizeSummaryItems(raw, { maxItems: MAX_ITEMS });
+  const all = sanitizeSummaryItems(raw, { maxItems: MAX_ITEMS + MAX_ACTIVITIES });
+  const items = all.filter((i) => i.kind !== "activity").slice(0, MAX_ITEMS);
+  const activities = all.filter((i) => i.kind === "activity").slice(0, MAX_ACTIVITIES);
+  return items.concat(activities);
 }
 
 const CACHE_TTL_MS = 15000;
@@ -61,4 +68,4 @@ async function cockpit(centralId, { apps = COCKPIT_APPS, secret, timeoutMs = TIM
   return { apps: results, checkedAt: Date.now() };
 }
 
-module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, CACHE_TTL_MS };
+module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, MAX_ACTIVITIES, CACHE_TTL_MS };
