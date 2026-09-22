@@ -65,6 +65,17 @@ if (!enabled) {
       },
     });
 
+    // Spec §5.4 will used_u in der Antwort von GET /api/customers/:id. Diese Route steht in
+    // server.js, das sich nicht laden lässt — hier steht deshalb ein Stellvertreter, der genau das
+    // tut, was server.js an der Stelle tut: die Schrankliste kommt aus racksForCustomer(). Damit er
+    // nicht unbemerkt abdriftet, prüft ein eigener Test weiter unten, dass server.js den Helfer
+    // tatsächlich benutzt.
+    app.get("/api/customers/:id", async (req, res) => {
+      const { rows } = await db.pool.query(`SELECT id, name FROM customers WHERE id = $1`, [req.params.id]);
+      if (rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+      res.json({ customer: rows[0], racks: await helpers.racksForCustomer(req.params.id), locations: [] });
+    });
+
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
 
@@ -417,27 +428,38 @@ if (!enabled) {
     assert.equal(ok.status, 200);
   });
 
-  test("die Schrankliste des Kunden nennt belegte HE (used_u) und Gerätezahl", async () => {
-    const racks = await helpers.racksForCustomer(fixture.kunde);
-    const serverraum = racks.find((r) => r.name === "Serverraum");
-    // SW-01 (1 HE) + PP-01 (1 HE) + SRV-01 (2 HE) = 4 HE von 12.
+  test("GET /api/customers/:id nennt je Schrank belegte HE (used_u) und Gerätezahl", async () => {
+    const { status, body } = await json("GET", `/api/customers/${fixture.kunde}`);
+    assert.equal(status, 200);
+    const serverraum = body.racks.find((r) => r.name === "Serverraum");
+    // SW-01 (1 HE) + PP-01 (1 HE) + SRV-01 (2 HE) = 4 HE von 12 — used_u ist die Summe der
+    // Gerätehöhen, nicht die Zahl der Geräte.
     assert.equal(serverraum.used_u, 4);
     assert.equal(serverraum.device_count, 3);
     assert.equal(serverraum.height_u, 12);
 
-    const leer = await helpers.racksForCustomer(fixture.fremd);
-    assert.equal(leer[0].used_u, 1);
+    const fremd = await json("GET", `/api/customers/${fixture.fremd}`);
+    assert.equal(fremd.body.racks[0].used_u, 1);
+  });
+
+  test("server.js holt die Schrankliste über racksForCustomer, nicht über eine eigene Abfrage", () => {
+    // Der Stellvertreter in before() ist nur so viel wert, wie server.js wirklich denselben Weg
+    // geht. Absichtlich lose geprüft (nur: der Helfer wird benutzt), damit ein Umbau an server.js
+    // durch eine andere Aufgabe diesen Test nicht grundlos rot macht.
+    const src = require("fs").readFileSync(require("path").join(__dirname, "server.js"), "utf8");
+    assert.match(src, /racksForCustomer\(/, "server.js baut die Schrankliste wieder selbst — used_u fehlt dann dort");
   });
 
   // --- Inventar-Verknüpfung (Spec §5.5) -------------------------------------------------------------
 
   test("GET /api/racks/:id liefert je Gerät das verknüpfte Inventargerät — ohne Passwort", async () => {
     const standort = await db.pool.query(`SELECT id FROM locations WHERE customer_id = $1 LIMIT 1`, [fixture.kunde]);
-    await db.pool.query(
+    const { rows } = await db.pool.query(
       `INSERT INTO general_devices (customer_id, name, ip_adresse, mac_adresse, os, passwort, linked_device_id, location_id)
-       VALUES ($1, 'srv01.kunde.local', '192.0.2.10', 'aa:bb:cc:dd:ee:ff', 'Windows Server 2022', 'geheim', $2, $3)`,
+       VALUES ($1, 'srv01.kunde.local', '192.0.2.10', 'aa:bb:cc:dd:ee:ff', 'Windows Server 2022', 'geheim', $2, $3) RETURNING id`,
       [fixture.kunde, String(fixture.server), standort.rows[0].id]
     );
+    fixture.inventarA = rows[0].id;
 
     const { status, body } = await json("GET", `/api/racks/${fixture.rack}`);
     assert.equal(status, 200);
@@ -454,6 +476,65 @@ if (!enabled) {
     assert.equal(ohne.inventory, null);
 
     assert.equal((await json("GET", `/api/racks/999999`)).status, 404);
+  });
+
+  test("PATCH /api/devices/:id/inventory verknüpft, hängt um und löst wieder — und fasst nur diese eine Spalte an", async () => {
+    const standort = await db.pool.query(`SELECT id FROM locations WHERE customer_id = $1 LIMIT 1`, [fixture.kunde]);
+    const zweites = await db.pool.query(
+      `INSERT INTO general_devices (customer_id, name, ip_adresse, mac_adresse, os, passwort, bemerkungen, location_id)
+       VALUES ($1, 'sw01.kunde.local', '192.0.2.11', '11:22:33:44:55:66', 'UniFi 8.0', 'auch geheim', 'Etagenverteiler', $2) RETURNING id`,
+      [fixture.kunde, standort.rows[0].id]
+    );
+    fixture.inventarB = zweites.rows[0].id;
+
+    // Verknüpfen: das Schrank-Gerät kennt jetzt sein Inventargerät.
+    const verknuepft = await json("PATCH", `/api/devices/${fixture.switch}/inventory`, { general_device_id: fixture.inventarB });
+    assert.equal(verknuepft.status, 200);
+    assert.deepEqual(Object.keys(verknuepft.body.inventory).sort(), ["id", "ip_adresse", "location_name", "mac_adresse", "name", "os"]);
+    assert.equal(verknuepft.body.inventory.name, "sw01.kunde.local");
+    assert.ok(!/auch geheim/.test(JSON.stringify(verknuepft.body)), "das Inventar-Passwort steht in der Antwort");
+    const eintrag = audit.filter((a) => a.entityType === "device" && a.action === "updated").pop();
+    assert.match(eintrag.detail, /Inventargerät verknüpft: sw01\.kunde\.local/);
+
+    // Keine andere Spalte darf sich bewegt haben — insbesondere nicht das Passwort (die generische
+    // Route PATCH /api/general-devices/:id ist ein Voll-Ersatz und würde genau das leeren).
+    const nachher = await db.pool.query(`SELECT * FROM general_devices WHERE id = $1`, [fixture.inventarB]);
+    assert.equal(nachher.rows[0].passwort, "auch geheim");
+    assert.equal(nachher.rows[0].ip_adresse, "192.0.2.11");
+    assert.equal(nachher.rows[0].bemerkungen, "Etagenverteiler");
+    assert.equal(nachher.rows[0].os, "UniFi 8.0");
+
+    // Umhängen: das vorher verknüpfte Inventargerät ist danach frei, nicht doppelt verknüpft.
+    const umgehaengt = await json("PATCH", `/api/devices/${fixture.server}/inventory`, { general_device_id: fixture.inventarB });
+    assert.equal(umgehaengt.status, 200);
+    const alt = await db.pool.query(`SELECT linked_device_id FROM general_devices WHERE id = $1`, [fixture.inventarA]);
+    assert.equal(alt.rows[0].linked_device_id, "", "die alte Verknüpfung auf dasselbe Gerät wurde nicht gelöst");
+    const rack = await json("GET", `/api/racks/${fixture.rack}`);
+    const mitInventar = rack.body.devices.filter((d) => d.inventory);
+    assert.equal(mitInventar.length, 1);
+    assert.equal(mitInventar[0].id, fixture.server);
+
+    // Lösen: null trennt, ohne irgendetwas anderes anzufassen.
+    const geloest = await json("PATCH", `/api/devices/${fixture.server}/inventory`, { general_device_id: null });
+    assert.equal(geloest.status, 200);
+    assert.equal(geloest.body.inventory, null);
+    const leer = await db.pool.query(`SELECT linked_device_id, passwort FROM general_devices WHERE id = $1`, [fixture.inventarB]);
+    assert.equal(leer.rows[0].linked_device_id, "");
+    assert.equal(leer.rows[0].passwort, "auch geheim");
+    assert.match(audit.filter((a) => a.entityType === "device" && a.action === "updated").pop().detail, /Inventar-Verknüpfung entfernt/);
+  });
+
+  test("ein Inventargerät eines anderen Kunden und unbekannte Kennungen werden abgelehnt", async () => {
+    const fremdesInventar = await db.pool.query(
+      `INSERT INTO general_devices (customer_id, name) VALUES ($1, 'fremd.local') RETURNING id`, [fixture.fremd]);
+    const fremd = await json("PATCH", `/api/devices/${fixture.switch}/inventory`, { general_device_id: fremdesInventar.rows[0].id });
+    assert.equal(fremd.status, 404);
+    const unverknuepft = await db.pool.query(`SELECT linked_device_id FROM general_devices WHERE id = $1`, [fremdesInventar.rows[0].id]);
+    assert.equal(unverknuepft.rows[0].linked_device_id, "", "trotz Ablehnung wurde verknüpft");
+
+    assert.equal((await json("PATCH", `/api/devices/999999/inventory`, { general_device_id: fixture.inventarB })).status, 404);
+    assert.equal((await json("PATCH", `/api/devices/${fixture.switch}/inventory`, { general_device_id: 999999 })).status, 404);
+    assert.equal((await json("PATCH", `/api/devices/${fixture.switch}/inventory`, { general_device_id: "keine Zahl" })).status, 400);
   });
 
   // --- Löschen --------------------------------------------------------------------------------------

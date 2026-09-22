@@ -7,6 +7,11 @@
 // Wegwerf-Datenbank prüfbar. Die gemeinsamen Helfer (Audit, Benutzer, Rechte, Standortauflösung,
 // Anhang-Aufräumen) kommen unverändert aus server.js herein; es gibt weiterhin genau ein Audit und
 // genau eine Rechteprüfung.
+//
+// Bewusste Änderung am Verlauf (Review Runde 1): PATCH /api/devices/:id schrieb bisher nur bei
+// Name, Anleitung oder Stromquelle einen Eintrag — ein Gerät im Schrank zu VERSCHIEBEN hinterließ
+// keine Spur. Jetzt wird jede tatsächliche Änderung protokolliert, Umzüge also als
+// „Geändert: Position". Das ist mehr Verlauf als vorher, und genau so gewollt.
 "use strict";
 
 const QRCode = require("qrcode");
@@ -67,6 +72,22 @@ module.exports = function registerRackRoutes(app, deps) {
         [deviceId, sfpFrom, sfpTo]
       );
     }
+  }
+
+  // Die EINE Gestalt, in der ein verknüpftes Inventargerät die Schrank-Welt verlässt — von
+  // GET /api/racks/:id und von PATCH /api/devices/:id/inventory. Bewusst eine feste Feldliste
+  // statt {...row}: `general_devices` trägt unter anderem `passwort`, und ein neues Feld dort darf
+  // hier nie von selbst mit herausfallen.
+  function inventoryShape(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      ip_adresse: row.ip_adresse,
+      mac_adresse: row.mac_adresse,
+      os: row.os,
+      location_name: row.location_name,
+    };
   }
 
   async function overlaps(rackId, positionU, heightU, excludeDeviceId) {
@@ -158,11 +179,17 @@ module.exports = function registerRackRoutes(app, deps) {
       // Spec §5.5: das Inventar kennt die Verknüpfung (general_devices.linked_device_id, TEXT),
       // der Schrank bisher nicht — hier wird sie in die Gegenrichtung sichtbar. Bewusst OHNE die
       // Passwortspalte: diese Antwort geht an jeden, der den Schrank sehen darf.
+      //
+      // ORDER BY g.id: die Spalte ist ein Textfeld ohne Eindeutigkeitsbedingung, Altbestand kann
+      // also zwei Inventargeräte auf dasselbe Schrank-Gerät zeigen lassen. Dann gewinnt hier
+      // immer dasselbe (das ältere) statt eines zufälligen — PATCH /api/devices/:id/inventory
+      // hält die Verknüpfung für alles, was ab jetzt darüber läuft, ohnehin eindeutig.
       const invRes = await pool.query(
         `SELECT g.id, g.name, g.ip_adresse, g.mac_adresse, g.os, COALESCE(l.name, '') AS location_name,
                 g.linked_device_id
            FROM general_devices g LEFT JOIN locations l ON l.id = g.location_id
-          WHERE g.customer_id = $1 AND g.linked_device_id <> '' AND g.linked_device_id = ANY($2::text[])`,
+          WHERE g.customer_id = $1 AND g.linked_device_id <> '' AND g.linked_device_id = ANY($2::text[])
+          ORDER BY g.id`,
         [rackRes.rows[0].customer_id, deviceIds.map(String)]
       );
       inventory = invRes.rows;
@@ -172,9 +199,7 @@ module.exports = function registerRackRoutes(app, deps) {
       return {
         ...d,
         ports: ports.filter((p) => p.device_id === d.id),
-        inventory: inv
-          ? { id: inv.id, name: inv.name, ip_adresse: inv.ip_adresse, mac_adresse: inv.mac_adresse, os: inv.os, location_name: inv.location_name }
-          : null,
+        inventory: inventoryShape(inv),
       };
     });
 
@@ -543,6 +568,83 @@ module.exports = function registerRackRoutes(app, deps) {
     res.status(204).end();
   });
 
+  // Inventar-Verknüpfung vom Schrank aus setzen (Spec §5.5, Review Runde 1).
+  //
+  // Bis hierher ging das nur über PATCH /api/general-devices/:id — und die generische
+  // Datensatz-Route ist ein VOLL-Ersatz: ein PATCH, der nur `linked_device_id` mitschickt, leert
+  // jedes andere Feld des Inventardatensatzes. Diese Route fasst deshalb ausschließlich
+  // `general_devices.linked_device_id` an, nie `passwort` und nie irgendeine andere Spalte.
+  //
+  // Die Verknüpfung ist 1:1 gedacht, hat aber keine Eindeutigkeitsbedingung in der Datenbank
+  // (TEXT-Spalte, kein Fremdschlüssel). Deshalb wird in derselben Transaktion zuerst jede andere
+  // Verknüpfung auf dieses Schrank-Gerät gelöst und danach die gewünschte gesetzt — sonst zeigten
+  // nach einem Umhängen zwei Inventargeräte auf dasselbe Gerät.
+  //
+  // `linked_device_id` ist NOT NULL DEFAULT '' (Migration 001): „nicht verknüpft" ist der leere
+  // Text, nicht NULL — ein NULL würde die Spaltenbedingung verletzen.
+  app.patch("/api/devices/:id/inventory", async (req, res) => {
+    const raw = req.body.general_device_id;
+    const wanted = raw === null || raw === undefined || raw === "" ? null : parseInt(raw, 10);
+    if (wanted !== null && (!Number.isInteger(wanted) || wanted <= 0)) {
+      return res.status(400).json({ error: "Ungültiges Inventargerät" });
+    }
+
+    const devRes = await pool.query(
+      `SELECT d.id, d.name, r.customer_id, c.name AS customer_name
+         FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+        WHERE d.id = $1`,
+      [req.params.id]
+    );
+    if (devRes.rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+    const device = devRes.rows[0];
+
+    // Ein Inventargerät eines ANDEREN Kunden ist aus dieser Sicht schlicht nicht vorhanden —
+    // dieselbe Antwort wie für eine unbekannte Kennung, damit die Route nicht verrät, welche IDs
+    // es anderswo gibt.
+    let target = null;
+    if (wanted !== null) {
+      const { rows } = await pool.query(
+        `SELECT g.id, g.name, g.ip_adresse, g.mac_adresse, g.os, COALESCE(l.name, '') AS location_name
+           FROM general_devices g LEFT JOIN locations l ON l.id = g.location_id
+          WHERE g.id = $1 AND g.customer_id = $2`,
+        [wanted, device.customer_id]
+      );
+      if (rows.length === 0) return res.status(404).json({ error: "Inventargerät nicht gefunden" });
+      target = rows[0];
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `UPDATE general_devices SET linked_device_id = ''
+          WHERE customer_id = $1 AND linked_device_id = $2 AND id <> COALESCE($3::int, 0)`,
+        [device.customer_id, String(device.id), wanted]
+      );
+      if (wanted !== null) {
+        await client.query(`UPDATE general_devices SET linked_device_id = $1 WHERE id = $2`, [String(device.id), wanted]);
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      console.error("device inventory link error", err);
+      return res.status(500).json({ error: "Verknüpfung konnte nicht gespeichert werden" });
+    } finally {
+      client.release();
+    }
+
+    await logAudit(pool, {
+      customerId: device.customer_id,
+      customerName: device.customer_name,
+      entityType: "device",
+      entityName: device.name,
+      action: "updated",
+      detail: viaAssistant(req, target ? `Inventargerät verknüpft: ${target.name}` : "Inventar-Verknüpfung entfernt"),
+      actor: currentUser(req),
+    });
+    res.json({ inventory: inventoryShape(target) });
+  });
+
   // Patchliste (Spec §5.2): ein Druckblatt je Gerät — jeder Port mit Beschriftung und Gegenstelle,
   // die Gegenstelle mit Schrank, damit ein Uplink in einen anderen Schrank auf dem Papier
   // auffindbar bleibt.
@@ -757,9 +859,7 @@ module.exports = function registerRackRoutes(app, deps) {
     res.json({ connections: rows });
   });
 
-  return { getRackFullData, racksForCustomer, createPorts, portCountError };
+  // Nur, was server.js wirklich braucht: getRackFullData für den PDF-Export,
+  // racksForCustomer für GET /api/customers/:id.
+  return { getRackFullData, racksForCustomer };
 };
-
-module.exports.MAX_PORT_COUNT = MAX_PORT_COUNT;
-module.exports.MAX_SFP_PORT_COUNT = MAX_SFP_PORT_COUNT;
-module.exports.portCountError = portCountError;
