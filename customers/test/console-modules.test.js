@@ -124,7 +124,7 @@ test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
     }
     return [
       /\/customers\/:[^/"'`]+\/summary/, // tickets, status, runbooks, emergency, know, go, speak
-      /\(summary\|devices\)/,            // doku: Weiche per regulärem Ausdruck
+      /\(summary\|/,                     // doku: Weiche per regulärem Ausdruck (summary|devices|users)
       /["'`][^"'`]*\/summary["'`]/,
     ];
   };
