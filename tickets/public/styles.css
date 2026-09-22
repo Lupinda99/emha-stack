@@ -261,8 +261,13 @@ button.kpi:hover { background: var(--accent-wash); }
 .board-card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .board-card-hint { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--accent); }
 
-/* Auswahl für Massenaktionen: 24 px Ziel, eigene Zelle. */
-.data-table .select-cell { width: 40px; }
+/* Auswahl für Massenaktionen: 24 px Ziel, eigene Zelle.
+   Die GANZE Zelle liegt über der Zeilenfläche von `.row-link::after`, nicht nur das Kästchen
+   darin: die Anhebung in tokens.css fasst `:where(button, input, select, a:not(.row-link))` —
+   also das Kästchen —, das Zellenpolster ringsum bliebe darunter und öffnete beim Danebentippen
+   das Ticket, statt es auszuwählen (Review 2, E3). Auf dem Telefon wird die Zelle zu einem
+   eigenen Block, dort ist der Rand entsprechend breiter. */
+.data-table .select-cell { width: 40px; position: relative; z-index: 1; }
 .data-table .select-cell input[type="checkbox"] { width: 24px; height: 24px; margin: 0; cursor: pointer; }
 .bulk-bar {
   display: flex;

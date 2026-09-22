@@ -400,17 +400,24 @@ function createEventEmitter({
         signal: controller.signal,
       });
       if (res.ok) {
-        // Der Kundenstamm nimmt je Ereignis an oder ab (`rejected`). Abgewiesene Ereignisse sind
-        // auf dieser Seite nicht zu reparieren — sie werden mit dem Batch entfernt, aber laut
-        // protokolliert, damit ein Versionsversatz zwischen App und Kundenstamm auffällt.
+        // Der Kundenstamm nimmt je Ereignis an oder ab (`rejected`) und nennt die Kennungen der
+        // abgewiesenen. Die werden NICHT gelöscht, sondern bleiben mit `dead_at` liegen — sonst
+        // verschwände genau der Versionsversatz spurlos, für den die Einzelprüfung gebaut wurde
+        // (ein `console.warn` im Containerprotokoll sieht das Abgleich-Dashboard nicht).
         let body = null;
         try {
           body = await res.json();
         } catch { /* leerer Rumpf ist in Ordnung */ }
+        const rejectedIds = body && Array.isArray(body.rejectedIds) ? body.rejectedIds.filter((id) => typeof id === "string") : [];
         if (body && Number(body.rejected) > 0 && log && typeof log.warn === "function") {
           log.warn(`stack-events (${app}): ${body.rejected} Ereignis(se) vom Kundenstamm abgewiesen${body.errors ? ` — ${JSON.stringify(body.errors).slice(0, 300)}` : ""}`);
         }
-        return { ok: true, sent: events.length, deadIds };
+        if (rejectedIds.length) {
+          const ts = now();
+          await adapter.fail(rejectedIds, { attempts: MAX_ATTEMPTS, next_try_at: ts, dead_at: ts, last_error: String((body && body.errors && body.errors[0]) || "vom Kundenstamm abgewiesen").slice(0, 300) });
+          deadIds.push(...rejectedIds);
+        }
+        return { ok: true, sent: Math.max(0, events.length - rejectedIds.length), deadIds };
       }
       // 4xx außer 408/429 heißt: der Kundenstamm wird diesen Batch nie annehmen (falsches Secret,
       // unbekannte Herkunfts-App, kaputter Rumpf). Erneutes Senden würde nur die Schlange

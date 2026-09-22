@@ -601,6 +601,71 @@ if (!enabled) {
       agentApi.sha256(second.credential));
   });
 
+  // Befund D5 (Review 2): die Nachreichung darf nicht ewig laufen. Ein Agent, der sein Credential
+  // dauerhaft nicht speichern kann, erzeugte sonst alle 10 min eine Credential- UND eine
+  // Audit-Zeile und hebelte CREDENTIAL_MAX_AGE_DAYS still aus — die Frist des vorgelegten
+  // Credentials wurde ja jedes Mal erneuert.
+  test("nach fünf Nachreichungen in 24 h wird nicht weiter rotiert und der Zustand ist sichtbar", async () => {
+    const c = await customer("RO5");
+    const a = await enroll(c);
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = now() - interval '31 days' WHERE agent_id = $1`, [a.agentId]);
+
+    // Fünf Runden „Angebot kommt nie an": jedes Mal die Wiederholungssperre vorziehen.
+    const offers = [];
+    for (let i = 0; i < 5; i++) {
+      const rot = (await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate;
+      assert.equal(typeof rot?.credential, "string", `Runde ${i + 1}`);
+      offers.push(rot.credential);
+      await db.pool.query(
+        `UPDATE rmm_agent_credentials SET valid_from = valid_from - interval '15 minutes' WHERE agent_id = $1`, [a.agentId]);
+    }
+    // Die erste war planmäßig, die vier danach nachgereicht.
+    const reasons = (await db.pool.query(
+      `SELECT reason, count(*)::int AS n FROM rmm_agent_credentials WHERE agent_id = $1 GROUP BY reason`, [a.agentId])).rows;
+    assert.equal(reasons.find((r) => r.reason === "nachgereicht").n, 4);
+
+    // Sechste Runde: die Obergrenze greift nicht, weil erst vier Nachreichungen gezählt sind.
+    const fifth = (await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate;
+    assert.equal(typeof fifth?.credential, "string");
+    offers.push(fifth.credential);
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = valid_from - interval '15 minutes' WHERE agent_id = $1`, [a.agentId]);
+
+    // Jetzt sind es fünf — Schluss.
+    audit.length = 0;
+    const before = (await db.pool.query(
+      `SELECT valid_until FROM rmm_agent_credentials WHERE agent_id = $1 AND credential_hash = $2`,
+      [a.agentId, agentApi.sha256(a.credential)])).rows[0].valid_until;
+
+    const hb = await json("POST", "/api/agent/v1/heartbeat", a.credential, {});
+    assert.equal(hb.status, 200);                       // melden darf er weiter
+    assert.equal((await hb.json()).rotate, null);       // aber kein Angebot mehr
+
+    // Die Frist des vorgelegten Credentials wird NICHT mehr verlängert — genau das macht den
+    // Ausfall sichtbar, statt ihn unbegrenzt zu vertagen.
+    const after = (await db.pool.query(
+      `SELECT valid_until FROM rmm_agent_credentials WHERE agent_id = $1 AND credential_hash = $2`,
+      [a.agentId, agentApi.sha256(a.credential)])).rows[0].valid_until;
+    assert.equal(new Date(after).getTime(), new Date(before).getTime());
+
+    // Sichtbar: Spalte am Agenten + genau EIN Audit-Eintrag, kein Minutentakt.
+    const stalledAt = (await db.pool.query(
+      `SELECT credential_rotation_stalled_at FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].credential_rotation_stalled_at;
+    assert.notEqual(stalledAt, null);
+    assert.equal(audit.filter((e) => e.action === "rotation-stalled").length, 1);
+
+    audit.length = 0;
+    await json("POST", "/api/agent/v1/heartbeat", a.credential, {});
+    assert.equal(audit.filter((e) => e.action === "rotation-stalled").length, 0);
+
+    // Erholt sich der Agent (er übernimmt eines der Angebote), verschwindet der Zustand wieder.
+    const ok = await json("POST", "/api/agent/v1/heartbeat", offers[offers.length - 1], {});
+    assert.equal(ok.status, 200);
+    assert.equal((await db.pool.query(
+      `SELECT credential_rotation_stalled_at FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].credential_rotation_stalled_at, null);
+  });
+
   test("Rückfall: ein Credential ohne Zeile (server.js-Freigabe) kommt herein und wird nachgetragen", async () => {
     const c = await customer("RO3");
     const a = await enroll(c);

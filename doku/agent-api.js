@@ -70,6 +70,13 @@ const CREDENTIAL_OVERLAP_HOURS = 48;
 // gesperrt), erzeugte sonst bei jedem Heartbeat eine Zeile und einen Audit-Eintrag: 1440 am Tag,
 // für immer, in einer Tabelle, die nie aufgeräumt wird.
 const CREDENTIAL_ROTATE_RETRY_MINUTES = 10;
+// … und nicht unbegrenzt oft (Befund D5, Review 2). Die Wiederholung rettet den Regelfall „Antwort
+// einmal verloren". Für den Dauerfehler — Platte voll, Datei gesperrt, DPAPI kaputt — hatte sie
+// keinen Ausstieg: alle zehn Minuten eine neue Credential- und Audit-Zeile (144 am Tag, für immer),
+// und weil die Frist des vorgelegten Credentials dabei jedes Mal neu begann, galt
+// CREDENTIAL_MAX_AGE_DAYS faktisch nicht mehr. Fünf Versuche in 24 Stunden decken jede
+// Netzstörung ab; danach hat der Rechner ein Problem, das kein Rotationsversuch löst.
+const CREDENTIAL_RETRY_MAX_PER_DAY = 5;
 
 function sha256(value) {
   return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -259,7 +266,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   // Das vorgelegte Credential bekommt IMMER neue 48 Stunden, auch wenn es schon in einem
   // Überlappungsfenster lief: solange sich ein Agent meldet, darf er nicht an einer Uhr sterben,
   // die er nicht beeinflussen kann.
-  async function rotateCredential(agent) {
+  async function rotateCredential(agent, reason) {
     const fresh = newToken();
     const hash = sha256(fresh);
     const client = await pool.connect();
@@ -273,10 +280,14 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
       // Nach dem UPDATE trägt keine Zeile mehr valid_until IS NULL — erst dadurch verträgt sich
       // der Insert mit dem partiellen eindeutigen Index aus Migration 018.
+      //
+      // reason unterscheidet 'rotate' (planmäßig) von 'nachgereicht': nur Letztere werden für die
+      // Obergrenze gezählt, und im Verlauf eines Agenten sieht man dadurch sofort, ob er seine
+      // Credentials je übernommen hat.
       const { rows } = await client.query(
         `INSERT INTO rmm_agent_credentials (agent_id, credential_hash, reason)
-         VALUES ($1, $2, 'rotate') RETURNING id`,
-        [agent.id, hash]
+         VALUES ($1, $2, $3) RETURNING id`,
+        [agent.id, hash, reason]
       );
       await client.query(`UPDATE rmm_agent_credentials SET replaced_by = $2 WHERE id = $1`, [agent.credential_id, rows[0].id]);
       await client.query(`UPDATE rmm_agents SET credential_hash = $2 WHERE id = $1`, [agent.id, hash]);
@@ -762,30 +773,64 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         ? (Date.now() - new Date(agent.credential_valid_from).getTime()) / 86400000
         : 0;
       let rotateReason = "";
+      let stalled = false;
       if (agent.credential_id) {
         if (agent.credential_valid_until === null) {
-          if (ageDays >= CREDENTIAL_MAX_AGE_DAYS) rotateReason = "planmaessig";
+          if (ageDays >= CREDENTIAL_MAX_AGE_DAYS) rotateReason = "rotate";
+          // Der Agent hat ein aktuelles Credential vorgelegt — er kann also speichern. Ein
+          // früherer Hängezustand ist damit erledigt und verschwindet aus der Oberfläche.
+          if (agent.credential_rotation_stalled_at) {
+            await pool.query(
+              `UPDATE rmm_agents SET credential_rotation_stalled_at = NULL WHERE id = $1`, [agent.id]);
+          }
         } else {
-          // Nicht bei jedem Heartbeat neu: ein Agent, der dauerhaft nicht speichern kann, würde
-          // sonst im Minutentakt Zeilen und Audit-Einträge erzeugen.
-          const last = await pool.query(
-            `SELECT valid_from FROM rmm_agent_credentials WHERE agent_id = $1 ORDER BY id DESC LIMIT 1`,
+          // Nicht bei jedem Heartbeat neu (Wiederholungssperre) und nicht beliebig oft
+          // (Obergrenze, Befund D5). Beides in einer Abfrage: der jüngste Eintrag für die Sperre,
+          // die Zahl der Nachreichungen der letzten 24 h für die Obergrenze.
+          const state = await pool.query(
+            `SELECT max(valid_from) AS last_at,
+                    count(*) FILTER (WHERE reason = 'nachgereicht' AND valid_from > now() - interval '24 hours')::int AS retries
+               FROM rmm_agent_credentials WHERE agent_id = $1`,
             [agent.id]
           );
-          const sinceMin = last.rows[0]
-            ? (Date.now() - new Date(last.rows[0].valid_from).getTime()) / 60000
+          const sinceMin = state.rows[0].last_at
+            ? (Date.now() - new Date(state.rows[0].last_at).getTime()) / 60000
             : Infinity;
-          if (sinceMin >= CREDENTIAL_ROTATE_RETRY_MINUTES) rotateReason = "nachgereicht";
+          if (state.rows[0].retries >= CREDENTIAL_RETRY_MAX_PER_DAY) {
+            // Schluss. Ab hier wird weder rotiert noch die Frist des vorgelegten Credentials
+            // verlängert: es läuft in seinem bestehenden Fenster aus (bis zu 48 h Vorlauf), und
+            // der Agent fällt sichtbar aus, statt unsichtbar auf einem beliebig alten Credential
+            // weiterzulaufen. Melden darf er bis dahin weiter.
+            stalled = true;
+          } else if (sinceMin >= CREDENTIAL_ROTATE_RETRY_MINUTES) {
+            rotateReason = "nachgereicht";
+          }
         }
       }
-      if (rotateReason) {
+      if (stalled) {
+        // Einmalig setzen und einmalig auditieren — der Zustand ist ein Zustand, kein Ereignis
+        // im Minutentakt. RETURNING id ist leer, wenn die Spalte schon stand.
+        const first = await pool.query(
+          `UPDATE rmm_agents SET credential_rotation_stalled_at = now()
+            WHERE id = $1 AND credential_rotation_stalled_at IS NULL RETURNING id`,
+          [agent.id]
+        );
+        if (first.rowCount > 0) {
+          await logAudit(pool, {
+            customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
+            action: "rotation-stalled", agentId: agent.id, deviceId: agent.general_device_id || undefined,
+            detail: `Der Agent hat ${CREDENTIAL_RETRY_MAX_PER_DAY} angebotene Credentials in 24 h nicht übernommen — vermutlich kann er credential.bin nicht schreiben (Platte voll, Datei gesperrt, DPAPI defekt). Es wird nicht weiter rotiert und die Frist nicht mehr verlängert; das bisherige Credential läuft jetzt aus, danach meldet sich der Agent nicht mehr. Auf dem Gerät nachsehen oder neu registrieren.`,
+            actor: "system", result: "error",
+          });
+        }
+      } else if (rotateReason) {
         try {
-          const fresh = await rotateCredential(agent);
+          const fresh = await rotateCredential(agent, rotateReason);
           rotate = { credential: fresh, previousValidHours: CREDENTIAL_OVERLAP_HOURS };
           await logAudit(pool, {
             customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
             action: "credential-rotated", agentId: agent.id, deviceId: agent.general_device_id || undefined,
-            detail: rotateReason === "planmaessig"
+            detail: rotateReason === "rotate"
               ? `Planmäßige Rotation nach ${Math.round(ageDays)} Tagen; das bisherige Credential gilt noch ${CREDENTIAL_OVERLAP_HOURS} h`
               : `Rotation erneut angeboten — der Agent meldet sich weiterhin mit dem bisherigen Credential; dessen Frist läuft wieder ${CREDENTIAL_OVERLAP_HOURS} h`,
             actor: "system",

@@ -87,6 +87,11 @@ test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
     t.skip("Repo liegt nicht daneben (Image-Kontext)");
     return;
   }
+  // NICHT mitlesen: die kanonischen Client-Kopien und Testdateien außerhalb von test/.
+  // `lib/customers-sync.js` liegt in JEDER App und enthält den AUSGEHENDEN Aufruf
+  // `/api/internal/customers/match` — damit war die summary-Zusicherung überall erfüllt, ohne
+  // dass irgendwo eine Route registriert sein musste (Review 2, D2: an speak nachgewiesen).
+  const IGNORED_FILES = new Set(["customers-sync.js", "stack-events.js"]);
   const sources = (slug) => {
     const dir = path.join(REPO, slug);
     if (!fs.existsSync(dir)) return null;
@@ -97,34 +102,48 @@ test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
         if (entry.name === "node_modules" || entry.name === "test" || entry.name === "public") continue;
         const full = path.join(d, entry.name);
         if (entry.isDirectory()) walk(full, depth + 1);
-        else if (entry.name.endsWith(".js")) files.push(fs.readFileSync(full, "utf8"));
+        else if (entry.name.endsWith(".js") && !entry.name.endsWith(".test.js") && !IGNORED_FILES.has(entry.name)) {
+          files.push(fs.readFileSync(full, "utf8"));
+        }
       }
     };
     walk(dir, 0);
     return files.join("\n");
   };
 
+  // Gesucht wird ein PFAD-LITERAL, das auf das erwartete Segment ENDET — nicht irgendein
+  // Vorkommen der Zeichenkette. Die Apps hängen ihre Routen in drei Formen ein, alle drei
+  // schreiben den Pfad als Literal hin: direkt (`app.get("/api/internal/attention")`), über
+  // einen Unter-Router (speak: `router.get("/search")` + `app.use("/api/internal", router)`)
+  // oder über eine Weiche (doku: `path === "/attention"`).
+  const patterns = (mod, cap) => {
+    if (cap === "attention") return [/["'`][^"'`]*\/attention["'`]/];
+    if (cap === "search") {
+      const segment = (mod.searchPath || "/api/internal/search").split("/").pop();
+      return [new RegExp("[\"'`][^\"'`]*/" + segment + "[\"'`]")];
+    }
+    return [
+      /\/customers\/:[^/"'`]+\/summary/, // tickets, status, runbooks, emergency, know, go, speak
+      /\(summary\|devices\)/,            // doku: Weiche per regulärem Ausdruck
+      /["'`][^"'`]*\/summary["'`]/,
+    ];
+  };
+
+  let geprueft = 0;
   for (const mod of MODULES) {
     if (mod.slug === "customers" || !mod.capabilities.length) continue;
     const code = sources(mod.slug);
     if (code === null) continue; // App liegt nicht daneben
     for (const cap of mod.capabilities) {
-      const route = cap === "summary"
-        ? "/api/internal/customers/"
-        : cap === "search"
-        ? (mod.searchPath || "/api/internal/search")
-        : "/api/internal/attention";
-      // speak haengt einen Router unter "/api/internal" ein und definiert darin "/search" —
-      // dieselbe Route, nur ohne den vollstaendigen Pfad als ein Literal im Quelltext.
-      const viaRouter = cap !== "summary"
-        && code.includes('"/api/internal"')
-        && code.includes(`"/${cap}"`);
+      geprueft++;
       assert.ok(
-        code.includes(route) || viaRouter,
-        `${mod.slug} deklariert "${cap}", aber in ${mod.slug}/ steht keine Route ${route}`
+        patterns(mod, cap).some((re) => re.test(code)),
+        `${mod.slug} deklariert "${cap}", aber in ${mod.slug}/ ist keine passende Route zu finden`
       );
     }
   }
+  // Fängt den Fall ab, dass der Wächter gar nichts mehr einsammelt und deshalb still grün wird.
+  assert.ok(geprueft >= 15, `nur ${geprueft} Fähigkeiten geprüft — sammelt der Wächter noch Quelltext ein?`);
 });
 
 test("Die Tabelle selbst ist in sich stimmig", () => {

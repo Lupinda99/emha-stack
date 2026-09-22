@@ -357,6 +357,15 @@ außer den erwarteten `/api/console/*`-404 ohne laufenden Kundenstamm.
 
 ---
 
+## Fix-Pass 2 (nach Review 2)
+
+**Tests: 244 von 244 grün** (243 + 1 neuer).
+
+| Befund | Umsetzung |
+|---|---|
+| **D7** (`…-review2-backend.md`) | `runAnlageAutomations(ticketId, now)` läuft jetzt **innerhalb** der Anlage-Transaktion, der Emit steht danach ganz am Ende. Vorher trug `ticket.created` Priorität und Status von **vor** der Regel. Die Regeln sind rein synchron (nur Schreibzugriffe auf dieselbe Datenbank, eigenes try/catch, Benachrichtigungen werden als `notices` zurückgegeben und erst danach versendet) — das Hineinziehen ändert weder Reihenfolge noch Fehlerverhalten. Neuer Test: eine `anlage`-Regel hebt die Priorität auf „kritisch", das Ereignis muss „kritisch" melden. |
+| **E3** (`…-review2-frontend.md`) | `.data-table .select-cell` bekommt `position: relative; z-index: 1` (`tickets/public/styles.css`). Die Anhebung in `shared/tokens.css` fasst nur `:where(button, input, select, a:not(.row-link))`, also das Kästchen — das Zellenpolster ringsum lag nach dem Wegfall des Zeilen-Zuhörers (B20) unter `.row-link::after` und navigierte beim Danebentippen. Live geprüft bei 1366 und 390 px: Klick ins Zellenpolster liefert `elementFromPoint` = `select-cell` und navigiert nicht, das Kästchen wählt weiterhin aus, eine normale Zelle öffnet weiterhin das Ticket. |
+
 ## Wünsche an andere Bereiche
 
 **1. Shell/Design — Kontrast der Zustands-Badges im hellen Thema** (`shared/tokens.css`).
@@ -413,7 +422,13 @@ und muss dieselbe Umstellung machen, sonst bleibt „Meine Arbeit" dort leer.
 `:803`, Aufruf in `fitNav()` bei `:819`). Beim Nachmessen kurz darauf war er weg — vermutlich ein
 Zwischenstand der Datei. Nur zur Sicherheit vermerkt, damit es jemand gegenprüft.
 
-**9. QA — Prüfumgebung.** Der geteilte Playwright-MCP-Browser ist bei parallel laufenden Agenten
+**9. Shell/Design — E3 besser zentral lösen.** Der Fix liegt bei mir in `tickets/public/styles.css`,
+weil `shared/*` nicht meine Dateihoheit ist. Der Vorschlag aus Review 2 deckt jede Liste mit
+Auswahlspalte auf einmal ab und wäre der bessere Ort — `shared/tokens.css:1800`:
+`… :where(.select-cell, button, input, select, a:not(.row-link)) { position: relative; z-index: 1; }`.
+Kommt er, kann die lokale Regel in tickets wieder entfallen.
+
+**10. QA — Prüfumgebung.** Der geteilte Playwright-MCP-Browser ist bei parallel laufenden Agenten
 nicht verlässlich (Registerkarten werden gegenseitig übernommen). Ein isolierter Browser je Agent
 (puppeteer-core + Chromium aus dem Playwright-Cache) hat hier zuverlässig funktioniert; das Skript
 liegt unter dem Scratchpad und kann bei Bedarf in `scripts/dev/` wandern.

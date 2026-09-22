@@ -318,6 +318,55 @@ test("INVARIANTE: der aktive Kunde ist niemals Autorisierungsquelle", async () =
   assert.ok(!quick.data.actions.some((a) => a.key === "credentials"));
 });
 
+test("Die Kundensuche behandelt %, _ und \\ als Zeichen, nicht als Platzhalter", async () => {
+  // Sonst liefert die Eingabe „%" in der Befehlspalette die gesamte Kundenliste.
+  const r = await call("GET", "/api/console/search?q=%25", { headers: CONSOLE });
+  const kunden = r.data.groups.find((g) => g.key === "customers");
+  assert.equal(kunden, undefined, "ein Prozentzeichen ist kein Treffer");
+  const unterstrich = await call("GET", "/api/console/search?q=M_sterbau", { headers: CONSOLE });
+  assert.equal(unterstrich.data.groups.find((g) => g.key === "customers"), undefined, "_ trifft nicht jedes Zeichen");
+  // Die normale Suche funktioniert weiterhin.
+  const normal = await call("GET", "/api/console/search?q=Musterbau", { headers: CONSOLE });
+  assert.ok(normal.data.groups.find((g) => g.key === "customers").results.length >= 1);
+});
+
+test("Die Kundenakte fragt nur Module, die der Nutzer sehen darf", async () => {
+  // Derselbe Rechtefilter wie in der Console: sonst bekäme ein Nutzer ohne tool-doku über die
+  // Kundenakte genau die Zusammenfassungen, die ihm die Console verweigert.
+  asked.length = 0;
+  const admin = await call("GET", `/api/customers/${customerId}/cockpit`);
+  assert.equal(admin.status, 200);
+  assert.ok(asked.some((u) => u.includes("//doku:")), "der Admin bekommt doku gefragt");
+
+  asked.length = 0;
+  const azubi = await call("GET", `/api/customers/${customerId}/cockpit`, { headers: AZUBI });
+  assert.equal(azubi.status, 200);
+  assert.ok(!asked.some((u) => u.includes("//doku:")), `doku wurde trotzdem angefragt: ${asked.join(", ")}`);
+  assert.ok(!asked.some((u) => u.includes("//know:")));
+  assert.ok(!azubi.data.apps.some((a) => a.slug === "doku"), "und taucht auch nicht als Kachel auf");
+  assert.ok(azubi.data.apps.some((a) => a.slug === "tickets"), "offene Module bleiben");
+});
+
+test("Die Kundenakte cacht je Modul und Kunde und hat eine Bremse", async () => {
+  const leise = { ...AUTH, "X-Authentik-Username": "k.klicker" };
+  // Eigener Kunde: der Cache-Schlüssel enthält den Kunden, ein bereits geladener wäre warm.
+  const frisch = (await call("POST", "/api/customers", { body: { name: "Cache Test GmbH" } })).data.customer.id;
+  asked.length = 0;
+  await call("GET", `/api/customers/${frisch}/cockpit`, { headers: leise });
+  const ersterLauf = asked.filter((u) => u.includes("/summary")).length;
+  assert.ok(ersterLauf > 0, "erster Aufruf fragt die Module");
+  await call("GET", `/api/customers/${frisch}/cockpit`, { headers: leise });
+  assert.equal(asked.filter((u) => u.includes("/summary")).length, ersterLauf, "zweiter Aufruf kommt aus dem Cache");
+
+  let letzte = null;
+  for (let i = 0; i < 40; i++) {
+    letzte = await call("GET", `/api/customers/${frisch}/cockpit`, { headers: leise });
+    if (letzte.status === 429) break;
+  }
+  assert.equal(letzte.status, 429, "eine Schleife auf die Kundenakte wird gebremst");
+  assert.ok(Number(letzte.headers.get("retry-after")) > 0);
+});
+
 test("Unbekannte Console-Pfade antworten mit JSON-404, nicht mit der Oberfläche", async () => {
   const r = await call("GET", "/api/console/gibtsnicht", { headers: CONSOLE });
   assert.equal(r.status, 404);

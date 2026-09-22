@@ -384,10 +384,33 @@ Kein weiterer Fehltreffer.
   Anmeldenamen mitschreibt** (`rmm-routes.js` + Migration — Dateihoheit RMM-Agent, hier bewusst
   nicht angefasst).
 
+### D4 (Review 2, Backend) — zwei handgepflegte Listen verschlüsselter Spalten
+
+Die Stichprobe des Startselbsttests (`probes` in `encryptionSelfTest`) und die
+Umschlüsselungsliste der Übernahme waren zwei getrennte, von Hand gepflegte Aufzählungen — und
+sie wichen bereits ab: `wlans` stand nur in einer. Eine künftige neue verschlüsselte Spalte wäre
+still an der Übernahme vorbeigegangen und hätte ihre Werte beim ersten Merge verloren.
+
+- **Eine Quelle**: `encryptedColumnsFor(recordTypes)` in `central-customers.js` leitet die
+  Registry-Typen ab und hängt `ENCRYPTED_SPECIAL_COLUMNS` an (`network_overview` mit
+  `key: "location_id"`, `rmm_enrollment_profiles`, `wlans` mit `via: "location"`). Jeder Eintrag
+  trägt seinen Schlüsselweg mit.
+- **Alle drei Verwender in `server.js`** gehen über `takeoverEncryptedColumns()`, das nur noch
+  eine Zeile ist: der Startselbsttest, die Vorschau und die Umschlüsselung. Die alte
+  `probes`-Liste ist weg; der Selbsttest liest seine Stichprobe über
+  `encryptedSampleRows(pool, spec, 3)`, das für `wlans` über den Standort joint (mit der alten
+  Abfrage wäre sie an der fehlenden Spalte `customer_id` gescheitert).
+- **Regressionstests** (`takeover-rekey.test.js`, +4): Ableitung aus der Registry inkl.
+  Aussortieren unbrauchbarer Einträge, Vollständigkeit und Schlüsselweg der Sonderfälle,
+  `encryptedSampleRows` für beide Wege samt Zahl-Limit — und ein Quelltext-Test über `server.js`,
+  der festhält, dass `takeoverEncryptedColumns()` genau einmal definiert ist, an die gemeinsame
+  Quelle delegiert, von allen drei Stellen benutzt wird und **keine** zweite handgepflegte
+  `{table, field}`- oder `{table, column}`-Liste zurückkehrt.
+
 ### Tests nach der Korrekturrunde
 
-`node --test` im doku-Verzeichnis: **248 Tests, 241 bestanden, 0 Fehler, 7 übersprungen**
-(+12 gegenüber der ersten Abgabe).
+`node --test` im doku-Verzeichnis: **252 Tests, 245 bestanden, 0 Fehler, 7 übersprungen**
+(+16 gegenüber der ersten Abgabe).
 
 ---
 

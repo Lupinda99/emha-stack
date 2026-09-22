@@ -19,21 +19,46 @@ function sanitizeItems(raw) {
   return sanitizeSummaryItems(raw, { maxItems: MAX_ITEMS });
 }
 
-async function appSummary(app, centralId, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "" } = {}) {
+const CACHE_TTL_MS = 15000;
+
+async function appSummary(app, centralId, { secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null } = {}) {
+  // Der Schlüssel enthält den Kunden: eine 404 heißt hier „diese App kennt DIESEN Kunden nicht"
+  // und darf deshalb nie im modulweiten Negativ-Cache landen.
+  const key = `summary:${app.slug}:${centralId}`;
+  if (cache) {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    // Der Breaker gilt modulweit: drei Zeitüberschreitungen hintereinander sind kein Kundenthema.
+    if (cache.isOpen(app.slug)) return { slug: app.slug, label: app.label, ok: false, items: [], error: UNREACHABLE };
+  }
   // `?name=`: Apps ohne eigenen Kunden-Cache (know, go, lookup) zaehlen Alteintraege nur ueber
   // den Freitext-Kundennamen — der Name reist deshalb als optionaler Parameter mit.
   const pathname = summaryPath(centralId) + (name ? "?name=" + encodeURIComponent(name) : "");
   const r = await callModule(app.slug, pathname, { secret, timeoutMs, fetchImpl });
-  if (r.ok) return { slug: app.slug, label: app.label, ok: true, items: sanitizeItems(r.data), known: true };
-  // 404 heißt: die App kennt diesen Kunden nicht (oder hat den Endpunkt nicht) — das ist kein
-  // Ausfall, sondern eine leere Kachel.
-  if (r.reason === "unavailable") return { slug: app.slug, label: app.label, ok: true, items: [], known: false };
-  return { slug: app.slug, label: app.label, ok: false, items: [], error: UNREACHABLE };
+  let out;
+  if (r.ok) {
+    out = { slug: app.slug, label: app.label, ok: true, items: sanitizeItems(r.data), known: true };
+  } else if (r.reason === "unavailable") {
+    // 404 heißt: die App kennt diesen Kunden nicht (oder hat den Endpunkt nicht) — das ist kein
+    // Ausfall, sondern eine leere Kachel.
+    out = { slug: app.slug, label: app.label, ok: true, items: [], known: false };
+  } else {
+    out = { slug: app.slug, label: app.label, ok: false, items: [], error: UNREACHABLE };
+  }
+  if (cache) {
+    if (r.reason === "timeout") cache.noteTimeout(app.slug);
+    else cache.noteSuccess(app.slug);
+    cache.set(key, out, CACHE_TTL_MS);
+  }
+  return out;
 }
 
-async function cockpit(centralId, { apps = COCKPIT_APPS, secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "" } = {}) {
-  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { secret, timeoutMs, fetchImpl, name })));
+// `apps` ist bereits auf die Rechte des Aufrufers gefiltert (server.js) — was hier ankommt, darf
+// gefragt werden. Dieselbe Regel wie in der Console: ein Modul, für das der Nutzer keine Gruppe
+// hat, wird nicht angefragt, sonst wäre die Kundenakte die Umgehung der Authentik-Policy.
+async function cockpit(centralId, { apps = COCKPIT_APPS, secret, timeoutMs = TIMEOUT_MS, fetchImpl = fetch, name = "", cache = null } = {}) {
+  const results = await Promise.all(apps.map((app) => appSummary(app, centralId, { secret, timeoutMs, fetchImpl, name, cache })));
   return { apps: results, checkedAt: Date.now() };
 }
 
-module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS };
+module.exports = { cockpit, appSummary, sanitizeItems, TIMEOUT_MS, UNREACHABLE, MAX_ITEMS, CACHE_TTL_MS };

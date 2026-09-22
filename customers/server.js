@@ -22,8 +22,13 @@ const { mergeCustomers, mergePreview, parseTags } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const V = require("./lib/validate");
-const { createConsoleRouter, createInternalConsoleRouter } = require("./console-api");
+const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
 const { createCache } = require("./lib/console/cache");
+const { allowedWithCapability } = require("./lib/console/modules");
+
+// Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
+// mehrere Kunden), aber nicht in einer Schleife.
+const COCKPIT_LIMIT_PER_MIN = 30;
 const { recordEvent, purgeOldEvents } = require("./lib/console/events");
 const reconcile = require("./lib/reconcile");
 
@@ -115,6 +120,14 @@ function createApp(options = {}) {
   // internen Routen. `/api/console/*` verlangt ZUSÄTZLICH das Console-Geheimnis, das nur Caddy
   // kennt — die Router dürfen deshalb nicht vertauscht werden (siehe Kopf von console-api.js).
   const consoleCache = options.consoleCache || createCache();
+  // Dieselbe Bremse wie auf /api/console/attention: die Kundenakte fächert genauso breit aus.
+  const cockpitLimiter = createRateLimiter({ limit: COCKPIT_LIMIT_PER_MIN });
+  const limitCockpit = (req, res, next) => {
+    const r = cockpitLimiter(authUser(req).username || "(anonym)");
+    if (r.ok) return next();
+    res.setHeader("Retry-After", String(r.retryAfter));
+    return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
+  };
   app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8 }));
   app.use("/api/console", createConsoleRouter({
     db,
@@ -801,10 +814,17 @@ function createApp(options = {}) {
   });
 
   // --- Cockpit und Zusammenführen -------------------------------------------------------------------
-  app.get("/api/customers/:id/cockpit", async (req, res) => {
+  // Die Kundenakte fächert an dieselben Module aus wie die Console und gehorcht deshalb denselben
+  // Regeln (Review 2, D1): nur Module, die dieser Nutzer sehen darf, werden gefragt — sonst wäre
+  // die Akte die Umgehung der Rechtetabelle, die die Console gerade aufbaut (tickets liefert
+  // Ticket-Titel, doku die Zahl der Zugangsdaten). Dazu 15 s Cache je Modul+Kunde und eine
+  // Mengenbegrenzung, damit eine Schleife auf diese Route nicht zum Fan-out-Verstärker wird.
+  app.get("/api/customers/:id/cockpit", limitCockpit, async (req, res) => {
     const row = liveCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const result = await cockpit(row.id, { apps: cockpitApps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name });
+    const allowed = new Set(allowedWithCapability("summary", authUser(req).groups).map((m) => m.slug));
+    const apps = cockpitApps.filter((a) => allowed.has(a.slug));
+    const result = await cockpit(row.id, { apps, secret: INTERNAL_SECRET, fetchImpl, timeoutMs: cockpitTimeoutMs, name: row.name, cache: consoleCache });
     res.json(result);
   });
 

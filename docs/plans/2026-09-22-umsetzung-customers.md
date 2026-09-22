@@ -221,8 +221,9 @@ ein Modul liefert 27 harmlose Einträge **vor** dem kritischen — der kritische
 
 ## P2
 
-- **speak**: `search` aus den Fähigkeiten entfernt (die Route existiert dort nicht → 403/404 auf
-  Staging, Negativ-Cache, dauerhaft „Ansagen nicht erreichbar").
+- **speak**: `search` zwischenzeitlich aus den Fähigkeiten entfernt, weil die Route fehlte.
+  **Korrigiert im Fix-Pass** (siehe unten, D3): der Agent der kleinen Module hat sie inzwischen
+  gebaut, die Fähigkeit steht wieder drin.
 - **emergency und go**: `attention` ergänzt, beide haben den Endpunkt in dieser Runde gebaut.
 - **Neuer Wächter** `console-modules.test.js`: jede deklarierte Fähigkeit muss im Quelltext des
   Zielmoduls eine passende Route haben. Gegengeprüft — setzt man `search` bei speak zurück,
@@ -283,6 +284,62 @@ ein Modul liefert 27 harmlose Einträge **vor** dem kritischen — der kritische
 - LIKE-Wildcards in der Kundensuche (Fachlogik 17), Score-Normierung über Modulgrenzen
   (Fachlogik 19), Prüfung von `activeCustomer` gegen die Kundenzeile (Fachlogik 23): P3, nicht im
   Auftrag der Korrekturrunde. Vorschläge stehen im Review.
+
+---
+
+# Fix-Pass (2026-09-22, nach Review 2)
+
+Begrenzter Durchgang auf die zugewiesenen Befunde aus `docs/plans/2026-09-22-review2-backend.md`.
+Tests danach: **customers 181/181 grün** (vorher 177), tickets 244/244, status 193/193, Kopien
+byteidentisch.
+
+**D1 · Die Kundenakte umging die Rechtetabelle.** `GET /api/customers/:id/cockpit` fragte
+bedingungslos alle acht Cockpit-Apps — ein Nutzer ohne `tool-doku` bekam über die Akte genau die
+Zusammenfassungen (Ticket-Titel, Zahl der Zugangsdaten), die ihm die Console verweigert. Die Route
+filtert jetzt mit derselben Funktion wie der Console-Fan-out
+(`allowedWithCapability("summary", groups)`), cacht je Modul **und Kunde** 15 s im gemeinsamen
+Console-Cache und hängt an einer Mengenbegrenzung von 30/min je Nutzer. Der Cache-Schlüssel
+enthält den Kunden, weil eine 404 hier „diese App kennt DIESEN Kunden nicht" heißt und nie im
+modulweiten Negativ-Cache landen darf; der Breaker bleibt modulweit. Zwei Tests: doku wird für
+einen Nutzer ohne Recht **nicht angefragt** (Fake-fetch zählt) und taucht auch nicht als Kachel
+auf; der zweite Aufruf kommt aus dem Cache, die Schleife läuft in 429 mit `Retry-After`.
+
+**D2 · Der Capability-Wächter war ein Falschpositiv.** Er las `lib/customers-sync.js` mit, und
+dort steht in jeder App der **ausgehende** Aufruf `/api/internal/customers/match` — damit war die
+`summary`-Zusicherung überall erfüllt, ohne dass eine Route existierte. Jetzt: beide Kopien-Dateien
+und alle `*.test.js` außerhalb von `test/` (doku hat eine) fliegen aus dem Einsammeln, und gesucht
+wird ein **Pfad-Literal, das auf das erwartete Segment endet**, statt eines `includes`. Das trägt
+alle drei Einhängeformen im Stack: direkt (`app.get("/api/internal/attention")`), über einen
+Unter-Router (speak: `router.get("/search")` + `app.use("/api/internal", router)`) und über eine
+Weiche (doku: `path === "/attention"`, Summary über `/^\/([^/]+)\/(summary|devices)$/`). Dazu eine
+Untergrenze auf die Zahl der geprüften Fähigkeiten, damit der Wächter nicht still grün wird, wenn
+er nichts mehr findet. Gegengeprüft: trägt man `sites` eine `summary`-Fähigkeit ein, schlägt er
+mit Modul und Fähigkeit fehl — vorher war genau das grün.
+
+**D3 · Der Kommentar bei speak widersprach dem Code daneben.** speak **hat** seit dem 22.09. eine
+`/api/internal/search`-Route (als Unter-Router eingehängt); die Fähigkeit steht wieder in der
+Tabelle. Kommentar in `modules.js` und der Satz oben in diesem Bericht sind korrigiert. Der
+Wächter aus D2 bindet Tabelle und Route jetzt aneinander, damit sich das nicht wiederholt.
+
+**D6 · Abgewiesene Ereignisse verschwanden spurlos.** `ingest()` gibt die `event_id`s der
+abgewiesenen Ereignisse als `rejectedIds` zurück (nur brauchbare Kennungen, die Eingabe ist
+fremd); der Client markiert sie mit `dead_at` und nimmt sie aus der Löschliste. Damit greift der
+Mechanismus, der eine Zeile weiter für unlesbare Rümpfe schon gebaut war: die Zeilen bleiben
+liegen und sind ein Befund fürs Abgleich-Dashboard statt einer `console.warn`-Zeile im
+Containerprotokoll. Genau dieser Fall — Versionsversatz nach einem Teil-Rollout — ist der
+betrieblich wahrscheinliche. Kopien in tickets/status/doku nachgezogen. Test prüft: ein
+angenommenes Ereignis verschwindet, das abgewiesene liegt als Dead-Letter mit Fehlertext und wird
+nicht erneut gesendet.
+
+**C17/D10 · LIKE-Maskierung in der Kundensuche.** `%`, `_` und `\` werden maskiert, an jeder
+LIKE-Klausel steht `ESCAPE '\'` (gleiche Fassung wie `tickets/lib/console.js`). Vorher lieferte
+die Eingabe `%` in der Befehlspalette die gesamte Kundenliste. Test deckt `%`, `_` und den
+Normalfall ab.
+
+**Nicht in diesem Pass** (nicht beauftragt, Befunde stehen im Review): D11 (Kappung vor Sortierung
+in `sanitizeSearchResults` und die unvereinbaren Score-Skalen), D12, D13, D14 sowie A3 — der
+Caddy-Befund aus Runde 1 bleibt der schwerste offene Punkt an diesem Code und gehört in
+`caddy/Caddyfile`.
 
 ## Wünsche an andere Bereiche
 

@@ -364,3 +364,35 @@ echte Console-API hinter dem Dev-Proxy.
    Zeigerform jetzt selbst auf `tr:has(> :is(td, th) > .row-link)`.
 10. **B22** — die beiden verbliebenen Emojis als Zeichen in `doku` (`app.js:249`,
     `documents-ui.js:613`) durch Inline-SVG ersetzen.
+
+
+---
+
+# Korrektur-Nachlauf (Review 2, 2026-09-22)
+
+**E4 — Favoritenstern verliert beim Umschalten den Fokus** (`shared/app-shell.js`). `renderToolbox()`
+und `renderSheetBody()` leeren ihren Container; der gerade gedrückte Knopf flog dabei aus dem
+Dokument, der Fokus fiel auf `<body>`, der Wechsel `aria-pressed` wurde nie angesagt und der nächste
+Tabulatorschritt begann oben auf der Seite. Auf dem Telefon ist das Sheet der einzige Weg zu den
+Favoriten, dort wog es am schwersten.
+
+Korrektur: jeder Stern trägt `data-fav="<slug>"`; `toggleFavorite()` merkt sich vor dem Neuaufbau,
+ob der Fokus auf diesem Stern stand und ob er im Sheet oder im Menü lag, und fokussiert danach
+gezielt das neue Exemplar im selben Container. (Nicht „an Ort und Stelle aktualisieren": Menü und
+Sheet sortieren Favoriten in einen eigenen Abschnitt um, die Zeile wechselt also ohnehin ihren
+Platz.)
+
+Geprüft (CDP, Prüfstand mit Console-API-Attrappe):
+
+| Pfad | Vorher | Nachher | Fokus gehalten |
+|---|---|---|---|
+| Werkzeugmenü, 1366 px | `pass`, `aria-pressed="true"` | `pass`, `aria-pressed="false"` | ja, auf demselben Stern |
+| Sheet, 390 px | `convert`, `aria-pressed="false"` | `convert`, `aria-pressed="true"` | ja, im Sheet; Fokusfalle bleibt aktiv |
+
+Alle Sterne tragen die Marke (`alleSterneMarkiert: true`).
+
+**E1 — `customerAware` für `lookup` und `sites`**: vom Orchestrator in `shared/app-shell.js` bereits
+auf `false` gesetzt; hier nur nachgezogen, dass der Kommentar über der Liste die Abweichung von der
+Servertabelle jetzt benennt statt Gleichstand zu behaupten. Der Server meldet beide weiterhin als
+kundenbezogen und gewinnt im angereicherten Modus — die Angleichung dort bleibt offen (Review 1, B9,
+Wunsch 4).

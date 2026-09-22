@@ -7,6 +7,15 @@ const RETENTION = [
   { table: "rmm_inventory_uploads",  days: 90,  sql: `DELETE FROM rmm_inventory_uploads WHERE status IN ('reviewed','discarded') AND received_at < now() - interval '90 days'` },
   { table: "rmm_sync_suggestions",   days: 180, sql: `DELETE FROM rmm_sync_suggestions WHERE status <> 'pending' AND detected_at < now() - interval '180 days'` },
   { table: "rmm_alerts",             days: 365, sql: `DELETE FROM rmm_alerts WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'` },
+  // Abgelaufene Credential-Zeilen (Migration 018, Review 2 Befund D5). Je Agent entsteht bei
+  // jeder Rotation eine Zeile; ohne Aufbewahrung wächst die Tabelle monoton — und ein Agent, der
+  // sein Credential eine Weile nicht speichern konnte, hinterlässt gleich mehrere.
+  //
+  // 90 Tage nach dem Ablauf: lange genug, um nach einem Vorfall noch nachzusehen, seit wann ein
+  // Gerät welches Credential hatte (Rotationen liegen 30 Tage auseinander, es bleiben also
+  // mindestens drei Generationen), und kurz genug, dass daraus kein Datenfriedhof wird.
+  // valid_until IS NOT NULL ist Pflicht: das aktuelle Credential darf NIE gelöscht werden.
+  { table: "rmm_agent_credentials",  days: 90,  sql: `DELETE FROM rmm_agent_credentials WHERE valid_until IS NOT NULL AND valid_until < now() - interval '90 days'` },
 ];
 
 // Stundenwerte aus den Rohwerten der letzten zwei Tage (idempotent: ON CONFLICT DO NOTHING).

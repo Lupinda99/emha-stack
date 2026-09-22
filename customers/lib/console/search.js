@@ -54,15 +54,22 @@ function normalizeLimit(raw) {
 
 // Eigene Kundensuche. Kein LIKE auf Notizen und keine Chiffrate — hier steht nur, was auch in
 // der Kundenliste steht.
+// `%` und `_` sind LIKE-Platzhalter. Ohne Maskierung liefert die Eingabe `%` in der
+// Befehlspalette die gesamte Kundenliste und `_` trifft jedes einzelne Zeichen. Maskiert wird mit
+// `\`, deshalb steht an jeder LIKE-Klausel ein ESCAPE (gleiche Fassung wie tickets/lib/console.js).
+function escapeLike(value) {
+  return String(value).replace(/[\\%_]/g, "\\$&");
+}
+
 function searchCustomers(db, q, { limit, env = process.env }) {
-  const like = `%${q}%`;
+  const like = `%${escapeLike(q)}%`;
   const rows = db
     .prepare(
       `SELECT c.id, c.name, c.short_name, c.number, c.city, c.status
          FROM customers c
         WHERE c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL
-          AND (c.name LIKE ? OR c.short_name LIKE ? OR c.number LIKE ? OR c.city LIKE ?
-               OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? OR email LIKE ?)))
+          AND (c.name LIKE ? ESCAPE '\\' OR c.short_name LIKE ? ESCAPE '\\' OR c.number LIKE ? ESCAPE '\\' OR c.city LIKE ? ESCAPE '\\'
+               OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')))
         ORDER BY c.name COLLATE NOCASE ASC LIMIT ?`
     )
     .all(like, like, like, like, like, like, limit);
@@ -162,4 +169,4 @@ async function search(db, { q: rawQ, limit: rawLimit, groups = [], actor = "", c
   return { groups: out, degraded, query: q };
 }
 
-module.exports = { search, searchCustomers, actionResults, moduleResults, normalizeQuery, normalizeLimit, GROUP_ORDER, GROUP_LABELS, MIN_QUERY, TTL_MS };
+module.exports = { search, searchCustomers, actionResults, moduleResults, normalizeQuery, normalizeLimit, escapeLike, GROUP_ORDER, GROUP_LABELS, MIN_QUERY, TTL_MS };

@@ -149,6 +149,33 @@ test("Vor Ablauf des Backoffs wird nicht erneut gesendet", async () => {
   assert.equal(calls, 2);
 });
 
+test("Vom Kundenstamm abgewiesene Ereignisse bleiben als Dead-Letter liegen", async () => {
+  // Sonst verschwände der Versionsversatz, für den die Einzelprüfung gebaut wurde, spurlos:
+  // der Batch ist erfolgreich, das abgewiesene Ereignis wäre mitgelöscht.
+  let gesehen = null;
+  const { emitter, adapter } = makeEmitter(async (url, opts) => {
+    gesehen = JSON.parse(opts.body).events;
+    return new Response(JSON.stringify({
+      accepted: 1, ignored: 0, rejected: 1,
+      errors: ["Ereignis 2: Unbekannter Ereignistyp: ticket.neu"],
+      rejectedIds: [gesehen[1].event_id],
+    }), { headers: { "content-type": "application/json" } });
+  });
+  emitter.emit(baseEvent());
+  emitter.emit(baseEvent({ type: "ticket.closed" }));
+  const r = await emitter.flush();
+  assert.equal(r.sent, 1);
+  assert.equal(adapter.counts().pending, 0, "das angenommene Ereignis ist weg");
+  assert.equal(adapter.counts().dead, 1, "das abgewiesene liegt als Dead-Letter");
+  const dead = adapter.deadLetters();
+  assert.equal(dead[0].event_id, gesehen[1].event_id);
+  assert.match(dead[0].last_error, /Unbekannter Ereignistyp/);
+
+  // Und es wird nicht erneut gesendet.
+  const zweiter = await emitter.flush();
+  assert.equal(zweiter.sent, 0);
+});
+
 test("Eine fachliche Absage (400) wandert sofort ins Dead-Letter statt endlos zu kreisen", async () => {
   const { emitter, adapter } = makeEmitter(async () => new Response(JSON.stringify({ error: "nein" }), { status: 400 }));
   emitter.emit(baseEvent());

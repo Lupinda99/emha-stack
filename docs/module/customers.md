@@ -198,8 +198,10 @@ Endpunkte (alle JSON, Fehler `{ error }`, Nutzer = `X-Authentik-Username`):
 | `GET /api/console/timeline?customer=&limit=` | Ereignisse, gefiltert auf die Module des Nutzers | — |
 
 **Rechte je Modul** stehen als Tabelle in `customers/lib/console/modules.js`: sichtbar, wenn
-`admins` ODER Policy `return True` ODER Gruppe `tool-<slug>`. Ein Modul, für das der Nutzer nicht
-berechtigt ist, wird **nie angefragt** — das ist nicht Anzeige-Hygiene, sondern verhindert, dass
+`admins` ODER Policy `return True` ODER Gruppe `tool-<slug>`. Dieselbe Regel gilt für den
+Fan-out der Kundenakte (`GET /api/customers/:id/cockpit`, 15 s Cache je Modul und Kunde,
+30 Anfragen je Minute und Nutzer) — sonst wäre die Akte die Umgehung genau dieser Tabelle.
+Ein Modul, für das der Nutzer nicht berechtigt ist, wird **nie angefragt** — das ist nicht Anzeige-Hygiene, sondern verhindert, dass
 die Console die Authentik-Policy umgeht. Die Tabelle wird von
 `customers/test/console-modules.test.js` gegen `authentik/blueprints/access-control.yaml` geprüft:
 wer dort eine Anwendung hinzufügt und hier nicht, bricht die CI.
@@ -261,8 +263,10 @@ Aufbewahrung beträgt 180 Tage und läuft im selben Takt wie die Papierkorb-Aufr
 und läuft **je Ereignis**: unbekannte Felder, ein Typ außerhalb des Katalogs, `data` über 4 KB oder
 tiefer als drei Ebenen und Schlüssel, die auf `password|secret|token|key|credential` passen, führen
 zur Abweisung genau dieses Ereignisses — die gültigen daneben werden angenommen. Die Antwort ist
-`{ accepted, ignored, rejected, errors }`; 400 gibt es nur für formale Fehler des Rumpfes (keine
-Liste, mehr als 100, unbekannte Herkunfts-App). `event_id` ist der Idempotenzschlüssel (`UNIQUE`,
+`{ accepted, ignored, rejected, errors, rejectedIds }`; 400 gibt es nur für formale Fehler des
+Rumpfes (keine Liste, mehr als 100, unbekannte Herkunfts-App). Über `rejectedIds` behält die
+sendende App die abgewiesenen Zeilen als Dead-Letter — ein Versionsversatz zwischen App und
+Kundenstamm wird so im Abgleich sichtbar statt nur im Containerprotokoll. `event_id` ist der Idempotenzschlüssel (`UNIQUE`,
 `INSERT OR IGNORE`): doppelte Zustellung ist ein No-Op, kein Fehler.
 
 Beim endgültigen Löschen eines Kunden verschwinden seine Ereignisse mit ihm — bis auf

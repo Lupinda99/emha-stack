@@ -550,6 +550,50 @@ async function countRowsFor(pool, localId) {
 //
 // Tabellen- und Spaltennamen stammen ausschließlich aus dieser Liste, nie aus einer Anfrage;
 // der Kunde bleibt Platzhalter.
+// DIE Quelle für „welche Spalten sind AAD-gebunden verschlüsselt" (Review 2, Befund D4). Vorher
+// gab es zwei handgepflegte Listen — die Stichprobe des Startselbsttests und die Umschlüsselung
+// bei der Kundenübernahme — und sie wichen bereits auseinander (`wlans` fehlte in der
+// Stichprobe). Eine neue verschlüsselte Spalte wäre still an der Übernahme vorbeigegangen und
+// hätte ihre Werte beim ersten Merge verloren. Ab hier gibt es genau eine Liste, und beide
+// Verwender in server.js holen sie hier ab.
+//
+// Die Registry-Typen kommen als Parameter herein (RECORD_TYPE_REGISTRY gibt es nur in
+// server.js); die Sonderfälle stehen hier, weil sie nicht über die Registry laufen:
+//  - network_overview: kein `id`, Primärschlüssel ist location_id (Migration 001).
+//  - rmm_enrollment_profiles: die verschlüsselte Token-Kopie (Migration 004).
+//  - wlans: KEIN eigenes customer_id — die AAD hängt am Kunden des STANDORTS. Genau dieser
+//    Eintrag fehlte in der Stichprobe und wäre bei der Übernahme unbemerkt zerstört worden.
+const ENCRYPTED_SPECIAL_COLUMNS = [
+  { table: "network_overview", column: "domaenen_admin_passwort", key: "location_id", via: "customer" },
+  { table: "rmm_enrollment_profiles", column: "token_enc", key: "id", via: "customer" },
+  { table: "wlans", column: "passwort", key: "id", via: "location" },
+];
+
+function encryptedColumnsFor(recordTypes) {
+  return [
+    ...(recordTypes || [])
+      .filter((rt) => rt && rt.table && rt.encryptedField)
+      .map((rt) => ({ table: rt.table, column: rt.encryptedField, key: "id", via: "customer" })),
+    ...ENCRYPTED_SPECIAL_COLUMNS,
+  ];
+}
+
+// Stichprobe für den Selbsttest beim Start: bis zu `limit` gefüllte Chiffrate je Spalte, jeweils
+// mit dem Kunden, an den die AAD gebunden ist (bei `via: "location"` über den Standort — ohne das
+// hätte die Abfrage auf wlans an der fehlenden Spalte `customer_id` scheitern müssen).
+async function encryptedSampleRows(db, spec, limit = 3) {
+  const n = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 3));
+  const sql =
+    spec.via === "location"
+      ? `SELECT l.customer_id AS customer_id, t.${spec.column} AS v
+           FROM ${spec.table} t JOIN locations l ON l.id = t.location_id
+          WHERE t.${spec.column} <> '' LIMIT ${n}`
+      : `SELECT customer_id, ${spec.column} AS v
+           FROM ${spec.table} WHERE ${spec.column} <> '' LIMIT ${n}`;
+  const { rows } = await db.query(sql);
+  return rows;
+}
+
 async function encryptedRowsForCustomer(db, spec, sourceId) {
   const sql =
     spec.via === "location"
@@ -794,6 +838,9 @@ module.exports = {
   sortAttentionItems,
   ownerFields,
   encryptedRowsForCustomer,
+  encryptedColumnsFor,
+  encryptedSampleRows,
+  ENCRYPTED_SPECIAL_COLUMNS,
   countEncryptedForTakeover,
   rekeyEncryptedForTakeover,
   MERGE_COUNT_TABLES,

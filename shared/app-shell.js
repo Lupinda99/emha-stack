@@ -73,17 +73,22 @@
   // beim nächsten neuen Modul wieder eine ganze App aus der Oberfläche — so
   // geschehen mit `emergency`, der Notfallkarte, die ausgerechnet im Notfall
   // in Sekunden erreichbar sein muss.
-  // Die customerAware-Werte hier sind an der Servertabelle ausgerichtet.
+  // Die customerAware-Werte sind an der Servertabelle ausgerichtet, mit zwei
+  // bewussten Ausnahmen: `lookup` und `sites` stehen dort auf true, werten
+  // ?customer= in der Oberfläche aber nicht aus und tragen im Markup
+  // data-shell-customer="off". Hier false zu führen hält wenigstens den
+  // statischen Modus ehrlich; im angereicherten Modus gewinnt weiterhin der
+  // Server, die Angleichung dort ist ein eigener Punkt (Review 1, B9).
   const TOOLBOX = [
     { slug: "emergency", label: "Notfallkarte", customerAware: true },
-    { slug: "lookup", label: "Netzabfrage", customerAware: true },
+    { slug: "lookup", label: "Netzabfrage", customerAware: false },
     { slug: "pass", label: "Passwörter", customerAware: false },
     { slug: "share", label: "Dateiübergabe", customerAware: false },
     { slug: "speak", label: "Ansagen", customerAware: true },
     { slug: "convert", label: "Umwandeln", customerAware: false },
     { slug: "labels", label: "Etiketten", customerAware: true },
     { slug: "go", label: "Kampagnen", customerAware: true },
-    { slug: "sites", label: "Websites", customerAware: true },
+    { slug: "sites", label: "Websites", customerAware: false },
     { slug: "profile", label: "Mein Profil", customerAware: false },
   ];
 
@@ -588,6 +593,8 @@
     const btn = el('<button type="button" class="shell-fav-btn" aria-pressed="false">' + icon("star", 16, isFav) + "</button>");
     btn.setAttribute("aria-pressed", isFav ? "true" : "false");
     btn.setAttribute("aria-label", (isFav ? "Favorit entfernen: " : "Als Favorit merken: ") + label);
+    // Marke zum Wiederfinden nach dem Neuaufbau (siehe toggleFavorite).
+    btn.dataset.fav = mod.slug;
     btn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -614,10 +621,28 @@
     if (i >= 0) favs.splice(i, 1);
     else favs.push(slug);
     prefs.favorites = favs;
+    // Wo stand der Fokus? Menü und Sheet werden gleich neu gebaut, der gedrückte
+    // Knopf fliegt dabei aus dem Dokument und der Fokus fiele auf <body>: der
+    // Wechsel aria-pressed false→true würde nie angesagt, und der nächste
+    // Tabulatorschritt begänne wieder oben auf der Seite. Auf dem Telefon ist
+    // das Sheet der einzige Weg zu den Favoriten — dort wiegt es am schwersten.
+    const hatteFokus = document.activeElement && document.activeElement.dataset
+      ? document.activeElement.dataset.fav === slug
+      : false;
+    const imSheet = hatteFokus && !!document.activeElement.closest(".sheet");
+
     renderToolbox();
     // Das Sheet zeigt dieselben Sterne. Ist es offen, muss es mitziehen —
     // sonst bleibt der gerade gedrückte Stern dort im alten Zustand stehen.
-    if (sheetEl && !sheetEl.classList.contains("hidden")) renderSheetBody();
+    const sheetOffen = sheetEl && !sheetEl.classList.contains("hidden");
+    if (sheetOffen) renderSheetBody();
+
+    // Denselben Stern in seinem neuen Exemplar wieder fokussieren.
+    if (hatteFokus) {
+      const wo = imSheet && sheetOffen ? sheetEl : toolboxMenu;
+      const neu = wo && wo.querySelector('[data-fav="' + slug + '"]');
+      if (neu) neu.focus();
+    }
     try {
       await api("/api/console/prefs", {
         method: "PUT",

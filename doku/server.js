@@ -568,24 +568,18 @@ async function encryptionSelfTest() {
     return;
   }
 
-  const probes = [
-    ...RECORD_TYPE_REGISTRY.map((rt) => ({ table: rt.table, field: rt.encryptedField })),
-    { table: "network_overview", field: "domaenen_admin_passwort" },
-    // Auch die verschluesselte Kopie der Enrollment-Token gehoert dazu: sie ist haeufig das
-    // einzige verschluesselte Feld, das in einer jungen Installation ueberhaupt gefuellt ist.
-    { table: "rmm_enrollment_profiles", field: "token_enc" },
-  ];
+  // Dieselbe Liste, die auch die Übernahme umschlüsselt (takeoverEncryptedColumns unten) —
+  // seit Review 2, Befund D4 gibt es nur noch eine. Die beiden handgepflegten Listen waren
+  // bereits auseinandergelaufen: `wlans` stand nur in einer von beiden.
   let tried = 0;
   let failed = 0;
   try {
-    for (const pr of probes) {
+    for (const spec of takeoverEncryptedColumns()) {
       // Tabellen- und Spaltenname stammen aus der Registry in dieser Datei, nie aus einer Anfrage.
-      const { rows } = await pool.query(
-        `SELECT customer_id, ${pr.field} AS v FROM ${pr.table} WHERE ${pr.field} <> '' LIMIT 3`
-      );
+      const rows = await centralCustomers.encryptedSampleRows(pool, spec, 3);
       for (const row of rows) {
         tried++;
-        if (isDecryptFailure(decryptField(row.v, fieldAad(pr.table, pr.field, row.customer_id)))) failed++;
+        if (isDecryptFailure(decryptField(row.v, fieldAad(spec.table, spec.column, row.customer_id)))) failed++;
       }
     }
   } catch (err) {
@@ -979,27 +973,17 @@ async function takeoverTables(db) {
 // mit echten Chiffraten prüfbar); hier steht nur, WELCHE Spalten betroffen sind — dafür braucht
 // es die RECORD_TYPE_REGISTRY, die es nur in dieser Datei gibt.
 //
-// Die Liste ist dieselbe, die auch die Selbstprüfung beim Start benutzt (`probes` in initDb),
-// plus `wlans`: die Tabelle hat kein eigenes `customer_id`, ihre AAD hängt am Kunden des
-// STANDORTS (`fieldAad("wlans", "passwort", loc.customer_id)`) — sie zieht mit der Location um
-// und ändert damit ihren Schlüsselkontext, ohne je in `takeoverTables()` aufzutauchen. Genau
-// diese Zeile wäre sonst unbemerkt zerstört worden.
+// DIE eine Stelle, an der diese Datei sagt, welche Spalten AAD-gebunden verschlüsselt sind
+// (Review 2, Befund D4). Beide Verwender in server.js — die Stichprobe des Startselbsttests
+// (`encryptionSelfTest`) und die Umschlüsselung bei der Übernahme — rufen genau diese Funktion.
+// Vorher waren es zwei handgepflegte Listen, und sie wichen bereits ab: `wlans` fehlte in der
+// Stichprobe. Eine künftige neue verschlüsselte Spalte gehört ausschließlich in
+// `ENCRYPTED_SPECIAL_COLUMNS` (central-customers.js) bzw. in die RECORD_TYPE_REGISTRY.
 //
 // Lazy als Funktion und nicht als Modulkonstante: RECORD_TYPE_REGISTRY wird erst weiter unten von
 // den registerRecordType()-Aufrufen gefüllt; zur Ladezeit wäre die Liste leer.
 function takeoverEncryptedColumns() {
-  return [
-    ...RECORD_TYPE_REGISTRY.filter((rt) => rt.encryptedField).map((rt) => ({
-      table: rt.table,
-      column: rt.encryptedField,
-      key: "id",
-      via: "customer",
-    })),
-    // network_overview hat kein `id` — der Primärschlüssel ist location_id (Migration 001).
-    { table: "network_overview", column: "domaenen_admin_passwort", key: "location_id", via: "customer" },
-    { table: "rmm_enrollment_profiles", column: "token_enc", key: "id", via: "customer" },
-    { table: "wlans", column: "passwort", key: "id", via: "location" },
-  ];
+  return centralCustomers.encryptedColumnsFor(RECORD_TYPE_REGISTRY);
 }
 
 async function takeoverPreview(db, sourceId, targetId) {

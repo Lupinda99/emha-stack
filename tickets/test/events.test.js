@@ -142,6 +142,29 @@ test("created und closed werden innerhalb der Transaktion abgelegt", async () =>
   assert.equal(closed.inTransaction, true, "ticket.closed lag außerhalb der Transaktion");
 });
 
+// Eine Anlage-Regel läuft INNERHALB der Transaktion und damit vor dem Emit: das Ereignis muss den
+// Zustand NACH der Regel tragen, nicht davor (Review 2, D7).
+test("ticket.created trägt den Stand nach den Anlage-Automatisierungen", async () => {
+  const rule = await call("POST", "/api/automations", {
+    body: {
+      name: "Notfälle sind kritisch",
+      trigger: "anlage",
+      active: true,
+      conditions: { category: "Notfall" },
+      actions: { priority: "kritisch" },
+    },
+  });
+  assert.equal(rule.status, 201, JSON.stringify(rule.data));
+  const r = await call("POST", "/api/tickets", { body: { customerId, title: "Totalausfall Serverraum", category: "Notfall", priority: "niedrig" } });
+  assert.equal(r.status, 201);
+  const e = outbox().filter((x) => x.type === "ticket.created").pop();
+  assert.equal(e.subject.id, String(r.data.id));
+  assert.equal(e.data.priority, "kritisch", "das Ereignis meldet die Priorität von vor der Regel");
+  // Gegenprobe: am Ticket selbst steht dasselbe.
+  const detail = await call("GET", `/api/tickets/${r.data.id}`);
+  assert.equal(detail.data.priority, "kritisch");
+});
+
 test("Ohne erreichbaren Kundenstamm bleiben die Ereignisse in der Outbox und blockieren nichts", async () => {
   const status = await app.stackEvents.status();
   assert.ok(status.pending > 0, "die Ereignisse müssen auf den Versand warten");

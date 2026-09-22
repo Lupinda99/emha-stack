@@ -15,6 +15,16 @@ test("jede Löschanweisung hat ein WHERE mit Zeitbezug — nie ein nacktes DELET
   }
 });
 
+// Review 2, Befund D5: die Tabelle aus Migration 018 hatte keine Aufbewahrungsregel.
+test("abgelaufene Credential-Zeilen werden nach 90 Tagen entfernt — das aktuelle nie", () => {
+  const rule = r.RETENTION.find((x) => x.table === "rmm_agent_credentials");
+  assert.notEqual(rule, undefined);
+  assert.equal(rule.days, 90);
+  // Ohne diese Bedingung löschte die Regel das gültige Credential jedes Agenten, der sich seit
+  // 90 Tagen nicht gemeldet hat — und sperrte ihn damit endgültig aus.
+  assert.match(rule.sql, /valid_until IS NOT NULL/);
+});
+
 test("offene Vorschläge, wartende Befehle und ungeprüfte Eingänge bleiben", () => {
   assert.match(r.RETENTION.find((x) => x.table === "rmm_sync_suggestions").sql, /status <> 'pending'/);
   assert.match(r.RETENTION.find((x) => x.table === "rmm_commands").sql, /status IN \('success','failed','expired','cancelled'\)/);

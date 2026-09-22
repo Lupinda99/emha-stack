@@ -47,9 +47,10 @@ const MODULES = [
   { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: false, capabilities: [] },
   { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
   { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: [] },
-  // speak hat nur `summary` (speak/server.js kennt keine Such- oder Attention-Route). Eine
-  // Fähigkeit zu deklarieren, die es nicht gibt, hieße: bei JEDER Suche ein 404 und damit
-  // dauerhaft „Ansagen nicht erreichbar" in der Oberfläche.
+  // speak hat `summary` und seit dem 22.09.2026 auch `/api/internal/search` (als Unter-Router
+  // unter `/api/internal` eingehängt, speak/server.js). Die Fähigkeit stand hier zwischenzeitlich
+  // nicht drin, weil die Route noch fehlte — beides ist jetzt vorhanden und vom Wächter in
+  // console-modules.test.js aneinander gebunden. Eine Attention-Route gibt es dort nicht.
   { slug: "speak", label: "Ansagen", group: "toolbox", authGroup: "tool-speak", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
   { slug: "convert", label: "Umwandeln", group: "toolbox", authGroup: "tool-convert", policy: "group", customerAware: false, capabilities: [] },
   { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: [] },

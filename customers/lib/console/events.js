@@ -86,12 +86,18 @@ function ingest(db, body, { app } = {}) {
 
   const rows = [];
   const errors = [];
+  const rejectedIds = [];
   let rejected = 0;
   for (let i = 0; i < list.length; i++) {
     const v = validateEvent(list[i]);
     if (v.error) {
       rejected += 1;
       if (errors.length < MAX_REPORTED_ERRORS) errors.push(`Ereignis ${i + 1}: ${v.error}`);
+      // Die event_id zurückmelden, damit die sendende App die Zeile als Dead-Letter behalten
+      // kann statt sie zu löschen (Review 2, D6). Sie kommt aus fremder Eingabe, also nur
+      // brauchbare Kennungen weiterreichen.
+      const id = list[i] && typeof list[i].event_id === "string" ? list[i].event_id.trim() : "";
+      if (id && id.length <= 64 && /^[A-Za-z0-9_.:-]+$/.test(id)) rejectedIds.push(id);
       continue;
     }
     rows.push(rowOf(v.value, slug, Date.now()));
@@ -106,6 +112,7 @@ function ingest(db, body, { app } = {}) {
     : 0;
   const value = { accepted: written, ignored: rows.length - written, rejected };
   if (errors.length) value.errors = errors;
+  if (rejectedIds.length) value.rejectedIds = rejectedIds;
   return { value };
 }
 

@@ -1,0 +1,34 @@
+{
+  "know.skipLink": {
+    "isFirst": true,
+    "href": "#main"
+  },
+  "know.composerButtonFound": null,
+  "know.consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "know.mobile.tagChipSize": {
+    "w": 0,
+    "h": 0,
+    "cls": "tag-chip"
+  },
+  "status.ohneBefundText": null,
+  "status.consoleErrors": [],
+  "status.tabs": [
+    "Übersicht",
+    "Monitore",
+    "Heartbeats",
+    "Alarme",
+    "Wartung & Störungen",
+    "Kunden-Seiten",
+    "Berichte"
+  ],
+  "status.tabBtnSize": {
+    "w": 65,
+    "h": 44
+  },
+  "runbooks.mobileStep.overflow": {
+    "scrollWidth": 390,
+    "innerWidth": 390
+  }
+}

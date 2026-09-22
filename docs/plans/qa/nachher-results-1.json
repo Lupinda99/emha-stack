@@ -1,0 +1,149 @@
+{
+  "shell.skipLink.tickets": {
+    "exists": true,
+    "isFirst": true,
+    "href": "#main",
+    "text": "Zum Hauptinhalt"
+  },
+  "shell.skipLink.focusVisible": {
+    "tag": "A",
+    "cls": "skip-link",
+    "visible": true,
+    "text": "Zum Hauptinhalt"
+  },
+  "shell.skipLink.jumpTargetId": "main",
+  "shell.nav.tickets": {
+    "exists": true,
+    "ariaLabel": "Hauptnavigation",
+    "links": [
+      {
+        "text": "Übersicht",
+        "current": null,
+        "href": "https://localhost"
+      },
+      {
+        "text": "Kunden",
+        "current": null,
+        "href": "https://customers.localhost/"
+      },
+      {
+        "text": "Service Desk",
+        "current": "page",
+        "href": "https://tickets.localhost/"
+      },
+      {
+        "text": "Dokumentation",
+        "current": null,
+        "href": "https://doku.localhost/"
+      },
+      {
+        "text": "Monitoring",
+        "current": null,
+        "href": "https://status.localhost/"
+      },
+      {
+        "text": "Runbooks",
+        "current": null,
+        "href": "https://runbooks.localhost/"
+      },
+      {
+        "text": "Wissen",
+        "current": null,
+        "href": "https://know.localhost/"
+      },
+      {
+        "text": "Notfallkarte",
+        "current": null,
+        "href": "https://emergency.localhost/"
+      },
+      {
+        "text": "Netzwerkanalyse",
+        "current": null,
+        "href": "https://lookup.localhost/"
+      },
+      {
+        "text": "Passwörter",
+        "current": null,
+        "href": "https://pass.localhost/"
+      },
+      {
+        "text": "Dateiversand",
+        "current": null,
+        "href": "https://share.localhost/"
+      },
+      {
+        "text": "Ansagen",
+        "current": null,
+        "href": "https://speak.localhost/"
+      },
+      {
+        "text": "Umwandeln",
+        "current": null,
+        "href": "https://convert.localhost/"
+      },
+      {
+        "text": "Etiketten",
+        "current": null,
+        "href": "https://labels.localhost/"
+      },
+      {
+        "text": "Kampagnen",
+        "current": null,
+        "href": "https://go.localhost/"
+      },
+      {
+        "text": "Websites",
+        "current": null,
+        "href": "https://sites.localhost/"
+      },
+      {
+        "text": "Profil",
+        "current": null,
+        "href": "https://profile.localhost/"
+      }
+    ]
+  },
+  "shell.chip.beforeSelect": "Kunde wählen",
+  "shell.palette.open": {
+    "open": true,
+    "role": "dialog",
+    "focusIsInput": true
+  },
+  "shell.palette.searchResultsText": "Sucht …",
+  "shell.palette.firstResultClicked": null,
+  "shell.palette.escapeReturnsFocus": {
+    "paletteGone": false,
+    "focusBackOnSearchBtn": false
+  },
+  "shell.chip.afterSelect.tickets": "Kunde wählen",
+  "shell.chip.menuHrefs": [],
+  "shell.tickets.consoleErrors": [],
+  "shell.chip.crossApp.status": "Kunde wählen",
+  "shell.crossApp.consoleErrors": [],
+  "shell.mobile.burgerPresent": true,
+  "shell.mobile.sheetOpen": {
+    "open": true,
+    "role": "dialog",
+    "linkCount": 17
+  },
+  "shell.mobile.sheetFocusablesCount": {
+    "count": 29
+  },
+  "shell.mobile.escapeCloses": true,
+  "shell.mobile.touchTargets": {
+    "burger": {
+      "w": 44,
+      "h": 44
+    },
+    "chip": {
+      "w": 366,
+      "h": 44
+    },
+    "brand": null
+  },
+  "shell.mobile.overflow": {
+    "scrollWidth": 390,
+    "innerWidth": 390
+  },
+  "shell.mobile.consoleErrors": []
+}

@@ -1,0 +1,148 @@
+{
+  "dashboard.hell": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "dashboard.dunkel": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "cockpit.hell": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "cockpit.dunkel": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "abgleich.hell": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticketliste.hell": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticketliste.dunkel": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticketdetail.hell": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticketdetail.dunkel": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticket-xss.checks": {
+    "titleText": "Service Desk",
+    "titleHtmlHasImgRaw": false
+  },
+  "ticket-xss.detail": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "monitoring.hell": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "monitoring.dunkel": {
+    "consoleErrors": [],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "runbooks.hell": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "runbook-durchlauf.hell": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "runbook-durchlauf.dunkel": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "runbook-durchlauf-schritt.hell": {
+    "consoleErrors": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "overflow": {
+      "scrollWidth": 1366,
+      "innerWidth": 1366
+    }
+  },
+  "ticketliste.table": {
+    "exists": true,
+    "caption": "Ticketliste",
+    "thCount": 9,
+    "thWithScope": 9,
+    "thScopes": [
+      "col",
+      "col",
+      "col",
+      "col",
+      "col",
+      "col",
+      "col",
+      "col",
+      "col"
+    ]
+  },
+  "ticketliste.rowLinkPresent": true
+}

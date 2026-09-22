@@ -248,6 +248,42 @@ globalen Notaus nicht auf" und der A2-Test oben.
 
 ---
 
+## 1b. Korrekturrunde 2 (`docs/plans/2026-09-22-review2-backend.md`, Befund D5)
+
+Der Befund stimmt und ist eine Folge meiner eigenen Korrektur aus Runde 1: die „nachgereichte"
+Rotation hatte keinen Ausstieg. Ein Agent, der sein Credential dauerhaft nicht speichern kann,
+erzeugte alle zehn Minuten eine Credential- **und** eine Audit-Zeile (144 je Tag, für immer) — und
+weil die Frist des vorgelegten Credentials dabei jedes Mal neu begann, galt
+`CREDENTIAL_MAX_AGE_DAYS = 30` faktisch nicht mehr.
+
+- **Obergrenze `CREDENTIAL_RETRY_MAX_PER_DAY = 5`** (`doku/agent-api.js`). Gezählt werden die Zeilen
+  mit `reason = 'nachgereicht'` der letzten 24 h — dafür trägt `rotateCredential(agent, reason)` den
+  Grund jetzt durch (`'rotate'` planmäßig, `'nachgereicht'` bei Wiederholung), statt alles `'rotate'`
+  zu nennen. Wiederholungssperre und Obergrenze kommen aus **einer** Abfrage.
+- **Danach: Schluss.** Kein weiteres Angebot **und keine Verlängerung** der Frist des vorgelegten
+  Credentials. Es läuft in seinem bestehenden Fenster aus (bis zu 48 h Vorlauf), der Agent fällt
+  sichtbar aus — statt unsichtbar auf einem beliebig alten Credential weiterzulaufen. Melden darf
+  er bis dahin weiter.
+- **Sichtbarer Zustand**: Migration `020_agent_rotation_stalled.sql` — Spalte
+  `rmm_agents.credential_rotation_stalled_at` + Teilindex, dazu **ein** Audit-Eintrag
+  `rotation-stalled` mit `result: "error"` (einmalig, nicht im Minutentakt: `UPDATE … WHERE
+  credential_rotation_stalled_at IS NULL RETURNING id`). Meldet sich der Agent wieder mit einem
+  aktuellen Credential, wird die Spalte geleert. Bewusst eine Spalte statt `rmm_alerts`: Alerts
+  hängen an Check **und** `general_device_id`, ein nicht zugeordneter Agent hätte keinen.
+- **Aufbewahrung**: `doku/retention.js` bekommt `rmm_agent_credentials`, 90 Tage nach `valid_until`.
+  `valid_until IS NOT NULL` ist Pflicht — ohne diese Bedingung löschte die Regel das **gültige**
+  Credential jedes Agenten, der sich seit 90 Tagen nicht gemeldet hat, und sperrte ihn endgültig
+  aus. Ein Test hält das fest.
+- **Tests:** DB-Test „nach fünf Nachreichungen in 24 h wird nicht weiter rotiert und der Zustand ist
+  sichtbar" (Angebote 1–5 kommen, das sechste nicht; `valid_until` unverändert; Spalte gesetzt;
+  genau ein Audit-Eintrag, beim nächsten Heartbeat keiner mehr; Erholung leert die Spalte) sowie
+  ein Unit-Test in `doku/retention.test.js`. Lokal: **31 Tests, 30 grün, 1 übersprungen** (DB-Block).
+- **Wunsch an die doku-Oberfläche/Attention:** `credential_rotation_stalled_at` in der Agentenliste
+  anzeigen („Agent kann sein Credential nicht speichern — fällt in Kürze aus") und als
+  Attention-Item aufnehmen. Die Abfrage steht in `docs/betrieb/agent-sicherheit.md` Abschnitt 3.
+
+---
+
 ## 2. Was getestet wurde — und was nicht laufen konnte
 
 ### Gelaufen (lokal, Node 24, ohne Datenbank)

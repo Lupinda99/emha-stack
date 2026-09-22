@@ -102,6 +102,9 @@ test("Ein ungültiges Ereignis reißt die gültigen daneben nicht mit", async ()
   assert.equal(r.data.rejected, 1);
   assert.equal(r.data.errors.length, 1);
   assert.match(r.data.errors[0], /Ereignis 2/);
+  // Die Kennung des abgewiesenen Ereignisses kommt zurück, damit die sendende App die Zeile als
+  // Dead-Letter behalten kann statt sie zu löschen.
+  assert.deepEqual(r.data.rejectedIds, [schlecht.event_id]);
 });
 
 test("Ein Batch über 100 Ereignisse und eine unbekannte Herkunfts-App werden abgelehnt", async () => {

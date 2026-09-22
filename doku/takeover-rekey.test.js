@@ -15,8 +15,17 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
 const cryptoFields = require("./crypto-fields");
-const { rekeyEncryptedForTakeover, countEncryptedForTakeover, encryptedRowsForCustomer } = require("./central-customers");
+const {
+  rekeyEncryptedForTakeover,
+  countEncryptedForTakeover,
+  encryptedRowsForCustomer,
+  encryptedColumnsFor,
+  encryptedSampleRows,
+  ENCRYPTED_SPECIAL_COLUMNS,
+} = require("./central-customers");
 
 const TEST_KEY = "c".repeat(64);
 
@@ -192,4 +201,94 @@ test("encryptedRowsForCustomer baut für wlans einen JOIN auf locations", async 
 
   await encryptedRowsForCustomer(pool, SPECS[0], 7);
   assert.match(seen[1].sql, /FROM access_credentials WHERE customer_id = \$1/);
+});
+
+// --- Eine Quelle für die verschlüsselten Spalten (Review 2, Befund D4) -------------------------
+//
+// Vorher gab es zwei handgepflegte Listen — die Stichprobe des Startselbsttests und die
+// Umschlüsselung bei der Übernahme — und sie wichen bereits auseinander: `wlans` stand nur in
+// einer. Eine künftige neue verschlüsselte Spalte wäre still an der Übernahme vorbeigegangen und
+// hätte ihre Werte beim ersten Merge verloren. Die Tests hier halten fest, dass es genau eine
+// Liste gibt und beide Verwender sie benutzen.
+
+test("encryptedColumnsFor: leitet aus der Registry ab und hängt die Sonderfälle an", () => {
+  const registry = [
+    { table: "access_credentials", encryptedField: "passwort" },
+    { table: "licenses", encryptedField: "bemerkung_user_passwort" },
+    { table: "ohne_geheimnis", encryptedField: "" },
+    null,
+  ];
+  const specs = encryptedColumnsFor(registry);
+  assert.deepEqual(specs.slice(0, 2), [
+    { table: "access_credentials", column: "passwort", key: "id", via: "customer" },
+    { table: "licenses", column: "bemerkung_user_passwort", key: "id", via: "customer" },
+  ]);
+  // Ein Registry-Eintrag ohne verschlüsseltes Feld und eine kaputte Zeile fallen weg, statt eine
+  // Abfrage auf eine Spalte "" zu bauen.
+  assert.ok(!specs.some((s) => s.table === "ohne_geheimnis"));
+  assert.deepEqual(specs.slice(2), ENCRYPTED_SPECIAL_COLUMNS);
+  assert.deepEqual(encryptedColumnsFor(undefined), ENCRYPTED_SPECIAL_COLUMNS);
+});
+
+test("die Sonderfälle sind vollständig und tragen ihren Schlüsselweg", () => {
+  const byTable = new Map(ENCRYPTED_SPECIAL_COLUMNS.map((s) => [s.table, s]));
+  // network_overview hat kein `id` — der Primärschlüssel ist location_id (Migration 001).
+  assert.deepEqual(byTable.get("network_overview"), {
+    table: "network_overview", column: "domaenen_admin_passwort", key: "location_id", via: "customer",
+  });
+  assert.deepEqual(byTable.get("rmm_enrollment_profiles"), {
+    table: "rmm_enrollment_profiles", column: "token_enc", key: "id", via: "customer",
+  });
+  // wlans hat KEIN customer_id — genau der Eintrag, der in der alten Stichprobe fehlte.
+  assert.deepEqual(byTable.get("wlans"), { table: "wlans", column: "passwort", key: "id", via: "location" });
+  for (const spec of ENCRYPTED_SPECIAL_COLUMNS) {
+    assert.ok(spec.table && spec.column && spec.key, `unvollständiger Eintrag: ${JSON.stringify(spec)}`);
+    assert.ok(["customer", "location"].includes(spec.via), `unbekannter Schlüsselweg in ${spec.table}`);
+  }
+});
+
+test("encryptedSampleRows: wlans wird über den Standort gelesen, nie über customer_id", async () => {
+  const seen = [];
+  const pool = {
+    async query(sql) {
+      seen.push(sql.replace(/\s+/g, " ").trim());
+      return { rows: [] };
+    },
+  };
+  await encryptedSampleRows(pool, ENCRYPTED_SPECIAL_COLUMNS.find((s) => s.table === "wlans"), 3);
+  assert.match(seen[0], /JOIN locations l ON l\.id = t\.location_id/);
+  assert.match(seen[0], /SELECT l\.customer_id AS customer_id/);
+  // Ohne den eigenen Zweig hätte die Stichprobe auf wlans an der fehlenden Spalte scheitern müssen.
+  assert.ok(!/FROM wlans WHERE/.test(seen[0]));
+
+  await encryptedSampleRows(pool, { table: "licenses", column: "bemerkung_user_passwort", key: "id", via: "customer" }, 3);
+  assert.match(seen[1], /SELECT customer_id, bemerkung_user_passwort AS v FROM licenses/);
+
+  // Das Limit ist immer eine Zahl, nie durchgereichter Text.
+  await encryptedSampleRows(pool, ENCRYPTED_SPECIAL_COLUMNS[1], "3; DROP TABLE customers");
+  assert.match(seen[2], /LIMIT 3$/);
+});
+
+test("beide Verwender in server.js holen die Liste an genau einer Stelle", () => {
+  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+
+  // Genau eine Definition, und sie delegiert an die gemeinsame Quelle.
+  const defs = src.match(/function takeoverEncryptedColumns\(\)/g) || [];
+  assert.equal(defs.length, 1, "takeoverEncryptedColumns darf es nur einmal geben");
+  assert.match(src, /function takeoverEncryptedColumns\(\)\s*\{\s*return centralCustomers\.encryptedColumnsFor\(RECORD_TYPE_REGISTRY\);\s*\}/);
+
+  // Verwender 1: der Selbsttest beim Start (frueher eine eigene `probes`-Liste).
+  const selfTest = src.slice(src.indexOf("async function encryptionSelfTest()"), src.indexOf("async function initDb()"));
+  assert.ok(selfTest.length > 0, "encryptionSelfTest nicht gefunden");
+  assert.match(selfTest, /for \(const spec of takeoverEncryptedColumns\(\)\)/);
+  assert.ok(!/const probes = \[/.test(selfTest), "die alte handgepflegte probes-Liste ist wieder da");
+
+  // Verwender 2 und 3: Vorschau und Umschlüsselung der Übernahme.
+  assert.match(src, /countEncryptedForTakeover\(db, takeoverEncryptedColumns\(\), sourceId\)/);
+  assert.match(src, /rekeyEncryptedForTakeover\(client, takeoverEncryptedColumns\(\), sourceId, targetId\)/);
+
+  // Keine zweite handgepflegte Liste: ein Paar {table, field} war die Form der alten probes,
+  // {table, column} die der Spaltenliste. Beide gehoeren ausschliesslich nach central-customers.js.
+  assert.ok(!/\{\s*table:\s*"[a-z_]+",\s*field:\s*"/.test(src), "handgepflegtes {table, field}-Paar in server.js");
+  assert.ok(!/\{\s*table:\s*"[a-z_]+",\s*column:\s*"/.test(src), "handgepflegtes {table, column}-Paar in server.js");
 });

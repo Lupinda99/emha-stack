@@ -397,7 +397,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .port.pending {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-contrast);
+  color: var(--on-accent);
   outline: 2px solid var(--accent-solid);
   outline-offset: 1px;
 }

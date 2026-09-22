@@ -74,6 +74,30 @@ vorgelegten Credentials von vorn beginnt. Ein Agent, der überhaupt sprechen kan
 nicht selbst aus — nur ein Agent, der 48 Stunden gar nichts mehr sagt, braucht danach eine
 Neuregistrierung.
 
+**Aber nicht unbegrenzt.** Nach **fünf** nicht übernommenen Angeboten in 24 Stunden hört der Server
+auf: keine weitere Rotation, und die Frist des vorgelegten Credentials wird **nicht** mehr
+verlängert. Es läuft in seinem bestehenden Fenster aus (bis zu 48 h Vorlauf), der Agent fällt
+sichtbar aus. Das ist Absicht: sonst liefe ein Rechner, der `credential.bin` nicht schreiben kann
+(Platte voll, Datei gesperrt, DPAPI defekt), unbegrenzt auf einem beliebig alten Credential weiter
+— das 30-Tage-Höchstalter wäre still außer Kraft.
+
+Sichtbar wird das an zwei Stellen: `rmm_agents.credential_rotation_stalled_at` (gesetzt, sobald die
+Grenze erreicht ist; geleert, sobald sich der Agent wieder mit dem aktuellen Credential meldet) und
+**ein** Audit-Eintrag `rotation-stalled`. Wer betroffen ist:
+
+```bash
+docker compose exec -T postgresql psql -U authentik -d doku -c \
+  "SELECT a.id, a.hostname, c.name, a.credential_rotation_stalled_at
+     FROM rmm_agents a JOIN customers c ON c.id = a.customer_id
+    WHERE a.credential_rotation_stalled_at IS NOT NULL ORDER BY 4"
+```
+
+Auf dem Gerät nachsehen (Platte, Rechte auf `C:\ProgramData\EMHA\Collector`) oder neu registrieren.
+
+Abgelaufene Credential-Zeilen räumt der stündliche Aufräumjob **90 Tage nach ihrem Ablauf** weg
+(`retention.js`). Das aktuelle Credential eines Agenten wird dabei nie gelöscht — sonst sperrte
+die Aufbewahrung Geräte aus, die sich länger nicht gemeldet haben.
+
 **Sofortmaßnahme bei Verdacht:** Agent sperren — doku → Kunde → Agenten → *Sperren*
 (`POST /api/agents/:id/revoke`, Recht `rmm.agent.revoke`). Das ist endgültig; ein gesperrtes Gerät
 kommt auch über eine Wiederanmeldung nie wieder herein, es muss in doku bewusst neu angelegt

@@ -510,17 +510,21 @@ function createApp() {
       attachTags(ticketId, [...tagIds], now);
       if (actor) N.addWatcher(db, ticketId, actor, now);
       if (value.assignee) N.addWatcher(db, ticketId, value.assignee, now);
+      // Automatisierungsregeln mit Auslöser „anlage" laufen synchron und noch VOR der Antwort: das
+      // fertige Ticket soll seinen Zuständigen schon tragen, wenn der Anleger es öffnet. Sie
+      // laufen INNERHALB der Transaktion, weil das Ereignis darunter ihren Stand tragen muss
+      // (Review 2, D7) — vorher meldete die Timeline für automatisierte Tickets Priorität und
+      // Status von vor der Regel. Der Aufruf schreibt nur in dieselbe Datenbank, ist in sich
+      // gekapselt und wirft nie; eine kaputte Regel darf keine Anlage verhindern.
+      runAnlageAutomations(ticketId, now);
       // Das Ereignis gehört in DIESELBE Transaktion wie die Anlage (Vertrag 2.3, Kopf von
       // lib/stack-events.js). Außerhalb konnte ein Absturz zwischen Commit und Emit ein Ticket
-      // ohne Ereignis zurücklassen (Review 1, Befund 7). `emit` schreibt nur in die Outbox-Tabelle
-      // derselben Datei — es fängt seine Fehler selbst ab und kann die Anlage nicht sprengen.
+      // ohne Ereignis zurücklassen (Review 1, Befund 7). Es steht ganz am Ende, damit `data` den
+      // endgültigen Zustand trägt. `emit` schreibt nur in die Outbox-Tabelle derselben Datei — es
+      // fängt seine Fehler selbst ab und kann die Anlage nicht sprengen.
       emitTicketEvent("ticket.created", q.ticket.get(ticketId), { actor, now });
       return ticketId;
     })();
-    // Automatisierungsregeln mit Auslöser „anlage" laufen synchron und noch VOR der Antwort: das
-    // fertige Ticket soll seinen Zuständigen schon tragen, wenn der Anleger es öffnet. Der Aufruf
-    // ist in sich gekapselt und wirft nie — eine kaputte Regel darf keine Anlage verhindern.
-    runAnlageAutomations(id, now);
     return { ticket: q.ticket.get(id), template };
   }
 
