@@ -95,6 +95,14 @@ if (!enabled) {
       [fixture.c2]
     );
     fixture.n3 = n3.rows[0].id;
+    // 22:30 UTC Ende Juni ist in Mitteleuropa bereits der Folgetag (Sommerzeit, +2). Ohne
+    // AT TIME ZONE stünde hier der 30.06. — und auf einer anders gestellten Maschine wieder etwas
+    // anderes.
+    const n4 = await q(
+      `INSERT INTO notes_legacy (customer_id, titel, inhalt, created_by, created_at) VALUES ($1, '', 'Späte Notiz.', 'MOH', '2026-06-30T22:30:00Z') RETURNING id`,
+      [fixture.c1]
+    );
+    fixture.n4 = n4.rows[0].id;
 
     fixture.firstRun = await runDataMigrations(db.pool, deps());
   });
@@ -197,6 +205,14 @@ if (!enabled) {
     assert.equal(rows[0].slug, "notiz-vom-05-03-2026");
   });
 
+  test("Das Datum im Titel ist das mitteleuropäische, nicht das der Serverzeitzone", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT title FROM documents WHERE customer_id = $1 AND body_md = 'Späte Notiz.'`, [fixture.c1]
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].title, "Notiz vom 01.07.2026");
+  });
+
   // --- (e) Bookkeeping ---------------------------------------------------------------------------
 
   test("schema_migrations enthält beide JS-Versionen", async () => {
@@ -222,5 +238,46 @@ if (!enabled) {
     );
     assert.deepEqual(after.rows[0], before.rows[0]);
     assert.equal(audit.length, auditVorher, "kein zweiter Verlaufseintrag");
+  });
+
+  // --- Ein Schritt, der mittendrin wirft ----------------------------------------------------------
+
+  // Der Fall, auf den es ankommt: ein Datenschritt hat schon Zeilen geschrieben und scheitert dann.
+  // Es darf danach weder die halbe Überführung in der Tabelle stehen noch ein Eintrag in
+  // schema_migrations — sonst hielte der nächste Start den Schritt für erledigt und der
+  // Zwischenstand bliebe für immer stehen. Der Schritt wird über den Testparameter eingeschleust;
+  // die App ruft immer mit den echten STEPS auf.
+  test("ein Schritt, der mitten in der Transaktion wirft, hinterlässt nichts", async () => {
+    const vorher = await db.pool.query(`SELECT count(*)::int AS n FROM access_credentials`);
+    const kaputt = [{
+      version: "999_absichtlich_kaputt.js",
+      run: async (client) => {
+        await client.query(
+          `INSERT INTO access_credentials (customer_id, anwendung, kategorie) VALUES ($1, 'Halber Zwischenstand', 'sonstiges')`,
+          [fixture.c1]
+        );
+        throw new Error("absichtlicher Fehler im Datenschritt");
+      },
+    }];
+
+    await assert.rejects(
+      () => runDataMigrations(db.pool, deps(), kaputt),
+      /999_absichtlich_kaputt\.js fehlgeschlagen: absichtlicher Fehler im Datenschritt/
+    );
+
+    const nachher = await db.pool.query(`SELECT count(*)::int AS n FROM access_credentials`);
+    assert.equal(nachher.rows[0].n, vorher.rows[0].n, "die Zeile des gescheiterten Schritts steht noch da");
+    const buch = await db.pool.query(`SELECT 1 FROM schema_migrations WHERE version = '999_absichtlich_kaputt.js'`);
+    assert.equal(buch.rows.length, 0, "ein gescheiterter Schritt darf nicht als angewendet gelten");
+    const halb = await db.pool.query(`SELECT 1 FROM access_credentials WHERE anwendung = 'Halber Zwischenstand'`);
+    assert.equal(halb.rows.length, 0);
+  });
+
+  test("Die Prüfsumme gehört zum Schritt, nicht zur Datei", async () => {
+    const { rows } = await db.pool.query(
+      `SELECT version, checksum FROM schema_migrations WHERE version LIKE '021%.js' ORDER BY version`
+    );
+    assert.equal(rows.length, 2);
+    assert.notEqual(rows[0].checksum, rows[1].checksum, "zwei Schritte mit derselben Prüfsumme wären die Dateiprüfsumme");
   });
 }

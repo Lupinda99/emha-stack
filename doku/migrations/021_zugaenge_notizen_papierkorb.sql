@@ -68,5 +68,14 @@ CREATE TABLE IF NOT EXISTS record_trash (
   UNIQUE (table_name, record_id)
 );
 CREATE INDEX IF NOT EXISTS idx_record_trash_customer ON record_trash (customer_id, deleted_at DESC);
+
+-- 014 und 015 schreiben, dass Migrationen hier keine GRANTs vergeben: runMigrations() läuft mit der
+-- App-Rolle "doku", die damit Eigentümerin jeder angelegten Tabelle ist und ohnehin alles darf.
+-- Das stimmt für den normalen Weg — es stimmt NICHT, wenn das Schema einmal von Hand oder aus einer
+-- Sicherung als Superuser eingespielt wird: dann gehört die Tabelle jemand anderem und "doku"
+-- käme nicht an den Papierkorb, also an gelöschte Kundendaten, die niemand mehr wiederherstellen
+-- könnte. Für die eine Tabelle, an der das wirklich weh täte, wird das hier ausgeschlossen;
+-- Präzedenz für ein GRANT in einer Migration ist 008_audit_setnull_grant.sql. Im Test-Cluster legt
+-- test-db.js die Rolle vorher an, der GRANT greift also auch dort nicht ins Leere.
 GRANT SELECT, INSERT, UPDATE, DELETE ON record_trash TO doku;
 GRANT USAGE, SELECT ON SEQUENCE record_trash_id_seq TO doku;
