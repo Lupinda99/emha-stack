@@ -10,6 +10,21 @@
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;
 
+// Kennungen der Kunden im zentralen Papierkorb. Eine Zusammenführung setzt bei der Quelle
+// `mergedInto` UND `deletedAt` (customers/lib/merge.js) -- das ist KEIN Papierkorb: die Daten
+// gehören jetzt dem Zielkunden. Deshalb wird jede Kennung über `mergedInto` bis zum Endkunden
+// aufgelöst; im Papierkorb ist sie nur, wenn DER gelöscht und selbst nicht zusammengeführt ist.
+function trashedIdsOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const out = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (cur && cur.deletedAt && !cur.mergedInto) out.add(id);
+  }
+  return out;
+}
+
 function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_CACHE_MS, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, now = () => Date.now() } = {}) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -60,7 +75,8 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
   //   - 60 s Cache, und ein Fehlschlag wird als LEERE Menge ebenfalls 60 s gemerkt (ein nicht
   //     erreichbarer Kundenstamm kostet höchstens einen langsamen Aufruf pro Minute, nicht jeden),
   //   - nach Ablauf wird der alte Stand sofort geliefert und im Hintergrund erneuert,
-  //   - leere Menge heißt: nichts ausblenden. Ein Ausfall darf nie alles verschwinden lassen.
+  //   - ein Fehlschlag behält den letzten bekannten Stand; nie geladen = leere Menge = nichts
+  //     ausblenden. Ein Ausfall darf nie alles verschwinden lassen.
   let trash = { loaded: false, at: 0, ids: new Set(), pending: null };
 
   function refreshTrash() {
@@ -75,9 +91,11 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const rows = Array.isArray(data.customers) ? data.customers : [];
-        ids = new Set(rows.filter((c) => c && c.id && c.deletedAt).map((c) => String(c.id)));
+        ids = trashedIdsOf(rows);
       } catch {
-        ids = new Set();
+        // Fehlschlag: der letzte bekannte Stand bleibt (leer nur, wenn noch nie geladen); der
+        // Zeitstempel verhindert, dass jeder Aufruf erneut bis zum Timeout wartet.
+        ids = trash.ids;
       }
       trash = { loaded: true, at: now(), ids, pending: null };
       return ids;
@@ -112,4 +130,4 @@ function sharedCustomersProxy() {
   return shared;
 }
 
-module.exports = { createCustomersProxy, sharedCustomersProxy };
+module.exports = { createCustomersProxy, sharedCustomersProxy, trashedIdsOf };

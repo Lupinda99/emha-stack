@@ -19,6 +19,21 @@
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 3000;
 
+// Kennungen der Kunden im zentralen Papierkorb. Eine Zusammenführung setzt bei der Quelle
+// `mergedInto` UND `deletedAt` (customers/lib/merge.js) -- das ist KEIN Papierkorb: die Daten
+// gehören jetzt dem Zielkunden. Deshalb wird jede Kennung über `mergedInto` bis zum Endkunden
+// aufgelöst; im Papierkorb ist sie nur, wenn DER gelöscht und selbst nicht zusammengeführt ist.
+function trashedIdsOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const out = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (cur && cur.deletedAt && !cur.mergedInto) out.add(id);
+  }
+  return out;
+}
+
 function createCustomersProxy({
   app,
   baseUrl = "http://customers:3000",
@@ -31,38 +46,24 @@ function createCustomersProxy({
 } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
-  let cache = null; // { at, data, trashed }
-  let trashFailedAt = null;
+  let cache = null; // letzter ERFOLGREICHER Abruf: { at, data, trashed }
+  let pending = null; // laufender Abruf -- gleichzeitige Aufrufer teilen ihn
+  let failedAt = null; // letzter Fehlschlag (nur für trashedIds, siehe unten)
 
+  // AbortSignal.timeout gilt für die ganze Antwort einschließlich Body.
   async function fetchFresh() {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await doFetch(`${root}/api/internal/customers?since=0`, {
-        headers: { "X-Internal-Auth": secret || "", "X-Origin-App": app, accept: "application/json" },
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const rows = Array.isArray(data.customers) ? data.customers : [];
-      // Kunden im zentralen Papierkorb (deletedAt, auch nach dem endgültigen Löschen): ihre
-      // Datensätze blendet die App aus (lib/customer-trash.js). Zusammengeführte zählen nicht dazu.
-      const trashed = new Set(rows.filter((c) => c && c.id && c.deletedAt).map((c) => String(c.id)));
-      const customers = rows
-        .filter((c) => c && c.id && c.name && !c.deletedAt && !c.mergedInto)
-        .map((c) => ({ id: c.id, number: c.number || null, name: c.name, active: true }))
-        .sort((a, b) => a.name.localeCompare(b.name, "de"));
-      return { data: { customers, available: true }, trashed };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function load() {
-    if (cache && now() - cache.at < cacheMs) return cache;
-    const fresh = await fetchFresh();
-    cache = { at: now(), ...fresh };
-    return cache;
+    const res = await doFetch(`${root}/api/internal/customers?since=0`, {
+      headers: { "X-Internal-Auth": secret || "", "X-Origin-App": app, accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const rows = Array.isArray(data.customers) ? data.customers : [];
+    const customers = rows
+      .filter((c) => c && c.id && c.name && !c.deletedAt && !c.mergedInto)
+      .map((c) => ({ id: c.id, number: c.number || null, name: c.name, active: true }))
+      .sort((a, b) => a.name.localeCompare(b.name, "de"));
+    return { data: { customers, available: true }, trashed: trashedIdsOf(rows) };
   }
 
   function warn(err) {
@@ -71,37 +72,64 @@ function createCustomersProxy({
     }
   }
 
+  function refresh() {
+    if (!pending) {
+      const startedAt = now();
+      pending = fetchFresh()
+        .then((fresh) => {
+          cache = { at: startedAt, ...fresh };
+          failedAt = null;
+          return cache;
+        })
+        .catch((err) => {
+          failedAt = startedAt;
+          warn(err);
+          throw err;
+        })
+        .finally(() => {
+          pending = null;
+        });
+    }
+    return pending;
+  }
+
+  const isFresh = () => cache && now() - cache.at < cacheMs;
+
   return {
     // Liefert { customers:[{id,number,name,active}], available } — Fehler werden geschluckt
-    // (die App läuft ohne Kundenstamm weiter, das Auswahlfeld degradiert zu Freitext).
+    // (die App läuft ohne Kundenstamm weiter, das Auswahlfeld degradiert zu Freitext). Ein
+    // Fehlschlag wird hier nicht gecacht: der nächste Aufruf versucht es erneut.
     async list() {
       if (!secret) return { customers: [], available: false };
       try {
-        return (await load()).data;
-      } catch (err) {
-        warn(err);
+        return (isFresh() ? cache : await refresh()).data;
+      } catch {
         return { customers: [], available: false };
       }
     },
 
-    // Kennungen der Kunden im zentralen Papierkorb, derselbe Abruf/Cache wie list(). Ohne Secret
-    // oder wenn der Kundenstamm nicht antwortet: leere Menge -- dann wird NICHTS ausgeblendet.
-    // Ein Fehlschlag wird ebenfalls cacheMs lang gemerkt: sonst wartete bei totem Kundenstamm jeder
-    // Listenaufruf erneut bis zum Timeout.
+    // Kennungen der Kunden im zentralen Papierkorb (lib/customer-trash.js):
+    //   - frisch (60 s): aus dem Cache;
+    //   - abgelaufen: sofort der letzte bekannte Stand, Erneuerung im Hintergrund;
+    //   - Abruf scheitert: der letzte bekannte Stand bleibt; leer nur, wenn noch nie erfolgreich
+    //     geladen (dann wird nichts ausgeblendet, statt alles). Nach einem Fehlschlag wird cacheMs
+    //     lang nicht erneut gefragt.
     async trashedIds() {
       if (!secret) return new Set();
-      if (trashFailedAt !== null && now() - trashFailedAt < cacheMs) return new Set();
+      if (isFresh()) return cache.trashed;
+      const recentFailure = failedAt !== null && now() - failedAt < cacheMs;
+      if (cache) {
+        if (!recentFailure) refresh().catch(() => {});
+        return cache.trashed;
+      }
+      if (recentFailure) return new Set();
       try {
-        const ids = (await load()).trashed;
-        trashFailedAt = null;
-        return ids;
-      } catch (err) {
-        warn(err);
-        trashFailedAt = now();
+        return (await refresh()).trashed;
+      } catch {
         return new Set();
       }
     },
   };
 }
 
-module.exports = { createCustomersProxy };
+module.exports = { createCustomersProxy, trashedIdsOf };

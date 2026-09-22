@@ -78,7 +78,10 @@ test("trashedIds(): nach Ablauf des Caches neu abgefragt (Wiederherstellen wird 
   assert.equal((await proxy.trashedIds(0)).has("c2"), true);
   rows = [{ id: "c2", name: "P" }];
   assert.equal((await proxy.trashedIds(30000)).has("c2"), true); // noch Cache
-  assert.equal((await proxy.trashedIds(61000)).has("c2"), false);
+  // Abgelaufen: sofort der alte Stand, die Erneuerung läuft im Hintergrund.
+  assert.equal((await proxy.trashedIds(61000)).has("c2"), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await proxy.trashedIds(61001)).has("c2"), false);
   assert.equal(calls, 2);
 });
 
@@ -94,4 +97,47 @@ test("trashedIds(): ein Fehlschlag wird gemerkt, kein erneuter Abruf innerhalb v
   assert.equal(calls, 1);
   await proxy.trashedIds(61000);
   assert.equal(calls, 2);
+});
+
+test("Zusammengeführte Kunden sind kein Papierkorb; Ziel im Papierkorb nimmt die Quelle mit", async () => {
+  const { trashedIdsOf } = require("../lib/customersProxy");
+  const ids = trashedIdsOf([
+    { id: "A", deletedAt: 5, mergedInto: "B" }, // Quelle einer Zusammenführung -> Daten gehören B
+    { id: "B" },
+    { id: "C", deletedAt: 5, mergedInto: "D" },
+    { id: "D", deletedAt: 9 }, // Ziel liegt im Papierkorb -> C auch
+    { id: "E", deletedAt: 5 },
+    { id: "F", deletedAt: 5, mergedInto: "unbekannt" },
+  ]);
+  assert.deepEqual([...ids].sort(), ["C", "D", "E"]);
+});
+
+test("trashedIds(): Fehlschlag behält den letzten bekannten Stand", async () => {
+  let fail = false;
+  const fetchImpl = async () => {
+    if (fail) throw new Error("down");
+    return { ok: true, status: 200, json: async () => ({ customers: [{ id: "c1", name: "X", deletedAt: 1 }] }) };
+  };
+  const proxy = createCustomersProxy({ secret: "s", fetchImpl, cacheMs: 60000 });
+  assert.equal((await proxy.trashedIds(0)).has("c1"), true);
+  fail = true;
+  assert.equal((await proxy.trashedIds(61000)).has("c1"), true);
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await proxy.trashedIds(62000)).has("c1"), true, "nach dem Fehlschlag weiter der bekannte Stand");
+});
+
+test("gleichzeitige Aufrufe teilen einen Abruf", async () => {
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const fetchImpl = async () => {
+    calls++;
+    await gate;
+    return { ok: true, status: 200, json: async () => ({ customers: [{ id: "c1", name: "X" }] }) };
+  };
+  const proxy = createCustomersProxy({ secret: "s", fetchImpl });
+  const all = Promise.all([proxy.trashedIds(0), proxy.list(0), proxy.trashedIds(0)]);
+  release();
+  await all;
+  assert.equal(calls, 1);
 });

@@ -7,8 +7,12 @@ Regel wie in den Variante-A-Apps tickets/status (`tickets/lib/visibility.js`).
 Branch `feat/uebersicht-customers-know` (nach `git merge fix/offene-punkte`).
 
 ## Regel
-- **Papierkorb** = `deletedAt` im Kundenstamm gesetzt (auch nach dem endgültigen Löschen).
-  Zusammengeführte Kunden (`mergedInto`) zählen **nicht** dazu.
+- **Papierkorb** = `deletedAt` im Kundenstamm gesetzt (auch nach dem endgültigen Löschen), **und
+  nicht zusammengeführt**. Eine Zusammenführung setzt bei der Quelle `mergedInto` UND `deletedAt`
+  (`customers/lib/merge.js`). Deshalb wird jede Kennung über `mergedInto` bis zum Endkunden
+  aufgelöst (`trashedIdsOf()`, in allen vier Proxys gleich):
+  - Die Quelle eines aktiven Ziels wird nie ausgeblendet.
+  - Liegt das Ziel im Papierkorb, verschwindet auch die Quelle.
 - **Betroffen** sind nur Datensätze mit `customer_central_id`/`customerCentralId`. Freitext-Kunden
   ohne Kennung bleiben sichtbar, weil ein Name allein keine sichere Zuordnung ist.
 - **Listen, Kennzahlen, Suchen, Hintergrundjobs:** Die Datensätze fehlen. Sie bleiben gespeichert
@@ -16,10 +20,14 @@ Branch `feat/uebersicht-customers-know` (nach `git merge fix/offene-punkte`).
 - **Direktaufruf per Kennung:** 404 `{ error: "Kunde im Papierkorb" }`, also ein Hinweis statt Daten.
 - **Öffentliche Pfade:** 404 mit Hinweis; go erfasst dabei keinen Treffer.
 - **Quelle der Kennungen** ist der bestehende Server-Proxy `GET /api/internal/customers?since=0`.
-  - `trashedIds()` teilt den Abruf und den 60-s-Cache mit `list()`.
-  - Ist der Kundenstamm nicht erreichbar oder fehlt das Secret, entsteht eine **leere Menge**: Es
-    wird nichts ausgeblendet, statt alles.
-  - Der Fehlschlag wird 60 s gemerkt, damit nicht jede Liste bis zum Timeout wartet.
+  - `trashedIds()` teilt den Abruf und den 60-s-Cache mit `list()`; gleichzeitige Aufrufe teilen
+    einen laufenden Abruf.
+  - Nach Ablauf des Caches kommt sofort der letzte bekannte Stand, die Erneuerung läuft im
+    Hintergrund.
+  - Scheitert ein Abruf, **bleibt der letzte bekannte Stand**. Eine leere Menge (nichts
+    ausblenden) gibt es nur, wenn noch nie erfolgreich geladen wurde.
+  - Nach einem Fehlschlag wird 60 s nicht erneut gefragt.
+  - `AbortSignal.timeout` begrenzt die ganze Antwort einschließlich Body.
 
 ## know (`129938a`, `c98c1ec`)
 - Neue Datei `lib/customerTrash.js` mit `trashFilterClause()` (SQL `customer_central_id IS NULL OR
@@ -72,7 +80,21 @@ Branch `feat/uebersicht-customers-know` (nach `git merge fix/offene-punkte`).
 - Laden, Duplizieren und Exportieren einer Vorlage antworten mit 404.
 - **Tests:** `tests/customer-trash.test.js` (2). labels 106 grün.
 
+## Review-Nachbesserung (nach dem Merge von fix/offene-punkte)
+- **P1:** Zusammengeführte Kunden galten als Papierkorb. Behoben mit `trashedIdsOf()` (siehe
+  Regel), Tests mit `{ id: "A", deletedAt, mergedInto: "B" }` in allen vier Apps.
+- **P2a/P2b:** Der letzte bekannte Stand bleibt bei Fehlschlag erhalten. know, lookup und labels
+  haben jetzt wie go Stale-while-revalidate, ein gemeinsames `pending` und einen Timeout, der auch
+  den Body abdeckt.
+- **P3:**
+  - go: Empfängerliste, Empfängerdetail und Empfänger-Import eines Mailings prüfen den Papierkorb.
+  - labels: Beim Erzeugen (PDF/Export) mit einer Vorlage im Papierkorb kommt 404
+    „Kunde im Papierkorb" statt einer Ausgabe mit deren Logo.
+
 ## Nicht umgesetzt / Hinweise
+- Der angezeigte Kundenname einer zusammengeführten Quelle bleibt der Namensschnappschuss des
+  Datensatzes. Er wird nicht auf den Zielkunden umgeschrieben; der Filter per central_id bleibt die
+  alte Kennung.
 - Datensätze mit **Freitext-Kunde ohne central_id** werden nicht ausgeblendet (siehe Regel).
 - **go:** Folgeaufrufe auf einen schon erfassten Treffer (`/api/hits/:token/client|gps`,
   Engagement, Conversions) prüfen den Papierkorb nicht. Sie setzen einen Treffer voraus, und den

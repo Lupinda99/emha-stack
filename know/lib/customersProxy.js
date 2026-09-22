@@ -17,6 +17,21 @@
 const DEFAULT_CACHE_MS = 60000;
 const DEFAULT_TIMEOUT_MS = 5000;
 
+// Kennungen der Kunden im zentralen Papierkorb. Eine Zusammenführung setzt bei der Quelle
+// `mergedInto` UND `deletedAt` (customers/lib/merge.js) -- das ist KEIN Papierkorb: die Daten
+// gehören jetzt dem Zielkunden. Deshalb wird jede Kennung über `mergedInto` bis zum Endkunden
+// aufgelöst; im Papierkorb ist sie nur, wenn DER gelöscht und selbst nicht zusammengeführt ist.
+function trashedIdsOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const out = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (cur && cur.deletedAt && !cur.mergedInto) out.add(id);
+  }
+  return out;
+}
+
 function createCustomersProxy({
   baseUrl = "http://customers:3000",
   secret,
@@ -26,24 +41,18 @@ function createCustomersProxy({
 } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
-  let cache = null; // { at, customers, trashed }
-  let trashFailedAt = null;
+  let cache = null; // letzter ERFOLGREICHER Abruf: { at, customers, trashed }
+  let pending = null; // laufender Abruf -- gleichzeitige Aufrufer teilen ihn
+  let failedAt = null; // letzter Fehlschlag (nur für trashedIds, siehe unten)
 
   // Ein Abruf liefert beides: die aktiven Kunden fürs Auswahlfeld und die Kennungen der Kunden im
-  // Papierkorb (deletedAt gesetzt, auch nach dem endgültigen Löschen), deren Einträge know in
-  // Listen, Suchen und Kennzahlen ausblendet (lib/customerTrash.js).
+  // Papierkorb, deren Einträge know ausblendet (lib/customerTrash.js). AbortSignal.timeout gilt
+  // für die ganze Antwort einschließlich Body -- ein hängender Body blockiert nicht ewig.
   async function fetchCustomers() {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let res;
-    try {
-      res = await doFetch(`${root}/api/internal/customers?since=0`, {
-        headers: { "X-Internal-Auth": secret, accept: "application/json" },
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const res = await doFetch(`${root}/api/internal/customers?since=0`, {
+      headers: { "X-Internal-Auth": secret, accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);
     const data = await res.json();
     const rows = Array.isArray(data.customers) ? data.customers : [];
@@ -59,23 +68,33 @@ function createCustomersProxy({
       .sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
 
-  function trashedIdsOf(rows) {
-    return new Set(rows.filter((c) => c && c.id && c.deletedAt).map((c) => String(c.id)));
+  function refresh(now) {
+    if (!pending) {
+      pending = fetchCustomers()
+        .then((fresh) => {
+          cache = { at: now, ...fresh };
+          failedAt = null;
+          return cache;
+        })
+        .catch((err) => {
+          failedAt = now;
+          throw err;
+        })
+        .finally(() => {
+          pending = null;
+        });
+    }
+    return pending;
   }
 
-  async function load(now) {
-    if (cache && now - cache.at < cacheMs) return cache;
-    const fresh = await fetchCustomers();
-    cache = { at: now, ...fresh };
-    return cache;
-  }
+  const isFresh = (now) => cache && now - cache.at < cacheMs;
 
   return {
     // `now` ist injizierbar für Tests (deterministische Cache-Prüfung ohne echten Timer).
     async list(now = Date.now()) {
       if (!secret) return { customers: [], available: false };
       try {
-        const { customers } = await load(now);
+        const { customers } = isFresh(now) ? cache : await refresh(now);
         return { customers, available: true };
       } catch {
         // Nicht erreichbar/Fehler: wie "ohne Secret" behandeln, damit das Frontend einheitlich auf
@@ -84,20 +103,24 @@ function createCustomersProxy({
       }
     },
 
-    // Kennungen der Kunden im zentralen Papierkorb. Ohne Secret oder wenn der Kundenstamm nicht
-    // antwortet: leere Menge -- dann wird NICHTS ausgeblendet (ein Ausfall darf nicht die ganze
-    // Wissensdatenbank leer erscheinen lassen). Derselbe 60-s-Cache wie list().
-    // Ein Fehlschlag wird ebenfalls cacheMs lang gemerkt: sonst wartete bei totem Kundenstamm jeder
-    // Listenaufruf erneut bis zum Timeout.
+    // Kennungen der Kunden im zentralen Papierkorb (für Listen, Suchen, Direktaufrufe):
+    //   - frisch (60 s): aus dem Cache;
+    //   - abgelaufen: sofort der letzte bekannte Stand, Erneuerung im Hintergrund;
+    //   - Abruf scheitert: der letzte bekannte Stand bleibt; leer nur, wenn noch nie erfolgreich
+    //     geladen (dann wird nichts ausgeblendet, statt alles). Nach einem Fehlschlag wird cacheMs
+    //     lang nicht erneut gefragt, damit ein toter Kundenstamm nicht jede Liste bremst.
     async trashedIds(now = Date.now()) {
       if (!secret) return new Set();
-      if (trashFailedAt !== null && now - trashFailedAt < cacheMs) return new Set();
+      if (isFresh(now)) return cache.trashed;
+      const recentFailure = failedAt !== null && now - failedAt < cacheMs;
+      if (cache) {
+        if (!recentFailure) refresh(now).catch(() => {});
+        return cache.trashed;
+      }
+      if (recentFailure) return new Set();
       try {
-        const ids = (await load(now)).trashed;
-        trashFailedAt = null;
-        return ids;
+        return (await refresh(now)).trashed;
       } catch {
-        trashFailedAt = now;
         return new Set();
       }
     },
@@ -108,4 +131,4 @@ function createCustomersProxy({
   };
 }
 
-module.exports = { createCustomersProxy };
+module.exports = { createCustomersProxy, trashedIdsOf };

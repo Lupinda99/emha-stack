@@ -46,7 +46,7 @@ test("isTrashed/withoutTrashed/guardRow: nur verknüpfte Datensätze, 404 mit Hi
   assert.deepEqual(res.body, { error: TRASH_MESSAGE });
 });
 
-test("trashedIds(): Cache, Fehlschlag = leere Menge (auch gecacht), abgelaufen = alter Stand + Erneuerung", async () => {
+test("trashedIds(): Cache, Fehlschlag behält den bekannten Stand (auch gecacht), abgelaufen = alter Stand + Erneuerung", async () => {
   let t = 0;
   let mode = "ok";
   let calls = 0;
@@ -66,7 +66,7 @@ test("trashedIds(): Cache, Fehlschlag = leere Menge (auch gecacht), abgelaufen =
   const stale = await proxy.trashedIds(); // sofort der alte Stand, Erneuerung läuft im Hintergrund
   assert.deepEqual([...stale], ["c1"]);
   await new Promise((r) => setImmediate(r));
-  assert.equal((await proxy.trashedIds()).size, 0, "Kundenstamm weg: nichts ausblenden");
+  assert.deepEqual([...(await proxy.trashedIds())], ["c1"], "Kundenstamm weg: letzter bekannter Stand bleibt");
   const before = calls;
   t = 90000;
   await proxy.trashedIds();
@@ -90,4 +90,17 @@ test("buildAttention/buildSearch lassen Zeilen von Papierkorb-Kunden weg", async
   assert.deepEqual(att.items.map((i) => i.id), ["go:link-expired-7"]);
   const found = await buildSearch(fakeDb, "sommer", 20, "https://go.example.test", trashed);
   assert.deepEqual(found.results.map((r) => r.label), ["sommer da"]);
+});
+
+test("trashedIds(): nie geladen + Kundenstamm weg -> leere Menge; Zusammenführung ist kein Papierkorb", async () => {
+  const down = createCustomersProxy({ secret: "s", fetchImpl: async () => { throw new Error("x"); } });
+  assert.equal((await down.trashedIds()).size, 0);
+  const { trashedIdsOf } = require("../../lib/customers");
+  const ids = trashedIdsOf([
+    { id: "A", deletedAt: 5, mergedInto: "B" },
+    { id: "B" },
+    { id: "C", deletedAt: 5, mergedInto: "D" },
+    { id: "D", deletedAt: 9 },
+  ]);
+  assert.deepEqual([...ids].sort(), ["C", "D"]);
 });
