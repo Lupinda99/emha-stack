@@ -15,6 +15,21 @@ function announceError(message) {
   liveRegion.textContent = "";
   setTimeout(() => { liveRegion.textContent = `Fehler: ${message}`; }, 50);
 }
+
+// Zweite Live-Region, ausschließlich für Zustandswechsel der Übersicht (neuer Alarm, Alarm weg,
+// Quittierung). Bewusst getrennt von den Fehlern und bewusst NICHT bei jedem Neuzeichnen: eine
+// Ansage, die sich alle 30 Sekunden wiederholt, obwohl sich nichts geändert hat, macht die Seite
+// für Screenreader unbenutzbar. Deshalb vergleicht renderOverview() eine Signatur.
+const statusRegion = document.createElement("div");
+statusRegion.id = "live-status";
+statusRegion.className = "sr-only";
+statusRegion.setAttribute("aria-live", "polite");
+statusRegion.setAttribute("aria-atomic", "true");
+document.body.appendChild(statusRegion);
+function announceStatus(message) {
+  statusRegion.textContent = "";
+  setTimeout(() => { statusRegion.textContent = message; }, 50);
+}
 let customersCache = [];
 
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
@@ -52,9 +67,12 @@ const CHECK_ICON =
 
 // Masked-by-default field with reveal + copy — standing pattern for anything secret-shaped
 // (heartbeat URLs, webhook URLs) across the stack, same markup/behavior as doku's password fields.
-function maskedFieldHtml(id, value) {
+// `label` ist keine Kür: das Feld hat keine sichtbare Beschriftung (es steht in einer
+// Tabellenzelle oder unter einer Überschrift), und ohne Namen liest ein Screenreader nur
+// „Eingabefeld" vor — axe meldet das als kritischen Verstoß („label").
+function maskedFieldHtml(id, value, label = "Verborgener Wert") {
   return `<div class="input-with-actions">
-    <input id="${id}" type="password" class="mono" readonly value="${escapeHtml(value || "")}">
+    <input id="${id}" type="password" class="mono" readonly aria-label="${escapeHtml(label)}" value="${escapeHtml(value || "")}">
     <button type="button" class="btn-icon reveal-btn" data-target="${id}" title="Anzeigen">${EYE_ICON}</button>
     <button type="button" class="btn-icon copy-btn" data-target="${id}" title="Kopieren">${COPY_ICON}</button>
   </div>`;
@@ -85,8 +103,23 @@ function wireMaskedFields(scopeEl) {
 
 const STATE_LABELS = { up: "Betriebsbereit", down: "Gestört", flapping: "Instabil", unknown: "Unbekannt", paused: "Pausiert" };
 const STATE_BADGE = { up: "badge-ok", down: "badge-danger", flapping: "badge-warn", unknown: "", paused: "" };
+// Zeichen vor dem Wort: der Zustand darf nie allein an der Farbe hängen (Bauregel „Status nie nur
+// per Farbe"). ✓ / ✕ / ! / – sind Schriftzeichen, keine Emojis, und werden vom Screenreader
+// übersprungen (aria-hidden) — der liest das Wort daneben.
+const STATE_SIGN = { up: "✓", down: "✕", flapping: "!", unknown: "–", paused: "–" };
+const SEVERITY_SIGN = { critical: "✕", warning: "!", info: "i" };
+// „Kritisch" statt „Störung": derselbe Schweregrad trägt hier sowohl einen Ausfall als auch ein
+// Zertifikat, das in zwei Tagen abläuft — „Störung" wäre für das zweite schlicht falsch.
+const SEVERITY_WORDS = { critical: "Kritisch", warning: "Warnung", info: "Hinweis" };
+const SEVERITY_BADGE = { critical: "badge-danger", warning: "badge-warn", info: "badge-info" };
+function signed(sign, word, badgeClass) {
+  return `<span class="badge ${badgeClass || ""}"><span aria-hidden="true">${sign}</span> ${escapeHtml(word)}</span>`;
+}
 function stateBadge(state) {
-  return `<span class="badge ${STATE_BADGE[state] || ""}">${STATE_LABELS[state] || state}</span>`;
+  return signed(STATE_SIGN[state] || "–", STATE_LABELS[state] || state, STATE_BADGE[state]);
+}
+function severityBadge(severity) {
+  return signed(SEVERITY_SIGN[severity] || "–", SEVERITY_WORDS[severity] || severity, SEVERITY_BADGE[severity]);
 }
 
 const KIND_LABELS = {
@@ -197,23 +230,47 @@ let activeTab = "overview";
 // touches aria-selected, the .active class or tabIndex itself (see shared/tablist.js) — so a
 // static bar like this one has to update those by hand on every activation, or the underline
 // would freeze on whichever tab was current at page load.
+let syncTabAttrs = () => {};
 function wireTabs() {
   const tablist = document.querySelector('[role="tablist"]');
   const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
-  function syncTabAttrs() {
+  syncTabAttrs = () => {
     tabs.forEach((btn) => {
       const selected = btn.dataset.tab === activeTab;
       btn.setAttribute("aria-selected", String(selected));
       btn.classList.toggle("active", selected);
       btn.tabIndex = selected ? 0 : -1;
     });
-  }
+  };
   syncTabAttrs();
   wireTablist(tablist, (tab) => {
     activeTab = tab.dataset.tab;
     syncTabAttrs();
     render();
     document.getElementById(tab.id)?.focus();
+  });
+}
+
+// Reiterwechsel aus dem Code heraus (Alarmkarte „Zu den Störungsmeldungen", Deep-Link, Kunden-
+// wechsel der Shell) — muss dieselben ARIA-Attribute mitziehen wie ein Klick.
+function setActiveTab(tab) {
+  if (!TABS.includes(tab)) return;
+  activeTab = tab;
+  syncTabAttrs();
+  render();
+}
+
+// Ein waagerecht schiebbarer Bereich muss per Tastatur erreichbar sein und einen Namen haben —
+// sonst kommt niemand ohne Maus an die rechten Spalten (axe: „scrollable-region-focusable").
+// Einmal zentral nach jedem Zeichnen, statt an zwanzig Aufrufstellen.
+function wireTableRegions(scopeEl) {
+  scopeEl.querySelectorAll(".table-wrap").forEach((wrap) => {
+    const table = wrap.querySelector("table");
+    if (!table || wrap.hasAttribute("tabindex")) return;
+    const caption = table.querySelector("caption");
+    wrap.setAttribute("tabindex", "0");
+    wrap.setAttribute("role", "region");
+    wrap.setAttribute("aria-label", caption ? caption.textContent.trim() : "Tabelle");
   });
 }
 
@@ -231,71 +288,361 @@ async function render() {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
     announceError(`Ansicht konnte nicht geladen werden: ${err.message}`);
   }
+  wireTableRegions(view);
 }
 
 // --- Übersicht -----------------------------------------------------------------------------------
+// Reihenfolge nach UX-Konzept Abschnitt 7: erst was jetzt weh tut (Alarmkarten), dann wen es
+// trifft (Kunden), dann Backup/Heartbeat, dann Fristen, dann das Gesunde zusammengefasst, zuletzt
+// die Details. Die Daten kommen aus /api/attention (dieselbe Bewertung wie der Fan-out an die
+// Operations Console) — die Übersicht erfindet keine eigene Alarmlogik mehr.
+
+function fmtAge(ts) {
+  if (!ts) return "unbekannt";
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 1) return "gerade eben";
+  if (min < 60) return `seit ${min} Min.`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `seit ${hours} Std.`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "seit 1 Tag" : `seit ${days} Tagen`;
+}
+
+// „Ticket anlegen" ist ein Deep-Link ins Service-Desk-Modul mit vorbelegtem Formular — status
+// legt selbst kein Ticket an. Parameterschreibweise ist mit dem Tickets-Modul vereinbart
+// (docs/superpowers/plans/2026-09-22-auftrag-umsetzung-status.md, Punkt 4).
+function ticketDraftUrl(alert) {
+  if (!(window.stack && typeof window.stack.url === "function")) return null;
+  const params = new URLSearchParams();
+  if (alert.customer && alert.customer.id) params.set("customer", alert.customer.id);
+  params.set("title", alert.label);
+  params.set("source", "monitoring");
+  return `${window.stack.url("tickets")}/#/new?${params.toString()}`;
+}
+
+function factRowHtml(label, valueHtml) {
+  return `<div><dt>${escapeHtml(label)}</dt><dd>${valueHtml}</dd></div>`;
+}
+
+function alertCardHtml(alert) {
+  const facts = [
+    factRowHtml("Alter", `${escapeHtml(fmtAge(alert.since))}${alert.since ? ` <span class="muted">(${escapeHtml(fmtDate(alert.since))})</span>` : ""}`),
+    factRowHtml("Letzte erfolgreiche Prüfung", alert.lastOkAt ? escapeHtml(fmtDate(alert.lastOkAt)) : `<span class="muted">nicht bekannt</span>`),
+    factRowHtml("Kunde", alert.customer ? escapeHtml(alert.customer.number ? `${alert.customer.number} – ${alert.customer.name}` : alert.customer.name) : `<span class="muted">stackintern</span>`),
+  ];
+  // Abhängigkeiten nur, wenn der Monitor sie wirklich gepflegt hat — nichts erfinden.
+  if (alert.dependsOn) facts.push(factRowHtml("Abhängig von", escapeHtml(alert.dependsOn)));
+  facts.push(factRowHtml("Wartungsfenster", alert.maintenanceActive ? `${signed("!", "aktiv", "badge-info")}` : `<span class="muted">keins aktiv</span>`));
+  facts.push(factRowHtml("Zuständig", alert.owner ? escapeHtml(alert.owner) : `<span class="muted">nicht zugewiesen</span>`));
+  if (alert.ack) {
+    facts.push(
+      factRowHtml(
+        "Quittiert",
+        `${escapeHtml(alert.ack.by)} <span class="muted">${escapeHtml(fmtDate(alert.ack.at))}${alert.ack.until ? ` · bis ${fmtDate(alert.ack.until)}` : ""}</span>${alert.ack.note ? `<br><span class="muted">${escapeHtml(alert.ack.note)}</span>` : ""}`
+      )
+    );
+  }
+  if (alert.escalatedAt) facts.push(factRowHtml("Eskaliert", `${escapeHtml(alert.escalatedTo || "—")} <span class="muted">${escapeHtml(fmtDate(alert.escalatedAt))}</span>`));
+  if (alert.ticketRef) facts.push(factRowHtml("Ticket", escapeHtml(alert.ticketRef)));
+
+  const ticketUrl = ticketDraftUrl(alert);
+  const actions = alert.monitorId
+    ? `<div class="actions">
+        ${me.isAdmin ? (alert.ack
+          ? `<button type="button" class="btn btn-ghost" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
+          : `<button type="button" class="btn btn-primary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
+        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="assign" data-monitor="${alert.monitorId}">${alert.owner === me.name ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
+        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
+        ${ticketUrl ? `<a class="btn btn-ghost" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>` : ""}
+        <button type="button" class="btn btn-ghost" data-alert-action="open" data-monitor="${alert.monitorId}">Monitor öffnen</button>
+      </div>`
+    : `<div class="actions"><button type="button" class="btn btn-ghost" data-alert-action="incidents">Zu den Störungsmeldungen</button></div>`;
+
+  const others = alert.others && alert.others.length
+    ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
+    : "";
+
+  return `<article class="alert-card alert-${escapeHtml(alert.severity)}">
+    <h3>${severityBadge(alert.severity)} ${escapeHtml(alert.label)}</h3>
+    <p class="alert-problem">${escapeHtml(alert.problem)}</p>
+    <dl class="facts">${facts.join("")}</dl>
+    ${others}
+    ${actions}
+  </article>`;
+}
+
+// Signatur aller Alarme — nur wenn sie sich ändert, sagt die Live-Region etwas an.
+let lastAlertSignature = null;
+function announceAlertChange(groups) {
+  const signature = groups.map((g) => `${g.id}:${g.severity}:${g.ack ? "ack" : ""}`).sort().join("|");
+  if (lastAlertSignature !== null && signature !== lastAlertSignature) {
+    const critical = groups.filter((g) => g.severity === "critical").length;
+    const warning = groups.filter((g) => g.severity === "warning").length;
+    announceStatus(groups.length === 0 ? "Keine offenen Befunde mehr." : `Lage geändert: ${critical} Störungen, ${warning} Warnungen.`);
+  }
+  lastAlertSignature = signature;
+}
+
 async function renderOverview() {
-  const [monData, extra, incidents] = await Promise.all([api("/api/monitors?locked=true"), api("/api/stack-extra"), api("/api/incidents/manual")]);
-  const internal = monData.monitors.filter((m) => m.kind === "internal");
-  const certs = monData.monitors.filter((m) => m.kind === "tls");
-  const backup = monData.monitors.find((m) => m.kind === "heartbeat");
-  const openIncidents = incidents.incidents.filter((i) => i.status !== "resolved");
+  await loadCustomers(); // Kundennamen für Heartbeat-Tabelle und Alarmkarten
+  const [attention, monData, extra] = await Promise.all([api("/api/attention"), api("/api/monitors"), api("/api/stack-extra")]);
+  const groups = attention.groups || [];
+  const monitors = monData.monitors;
+  const internal = monitors.filter((m) => m.kind === "internal");
+  const heartbeats = monitors.filter((m) => m.kind === "heartbeat");
+  // „Bald ablaufend zuerst": ohne Restlaufzeit ans Ende, sonst wandert ein Monitor ohne
+  // Prüfergebnis vor das Zertifikat, das in zwei Tagen abläuft.
+  const expiring = monitors
+    .filter((m) => m.kind === "tls" || m.kind === "domain")
+    .map((m) => ({ m, days: typeof m.state.lastMeta?.daysRemaining === "number" ? m.state.lastMeta.daysRemaining : null }))
+    .sort((a, b) => (a.days == null ? Infinity : a.days) - (b.days == null ? Infinity : b.days));
+
+  const alerted = new Set();
+  for (const g of groups) {
+    if (g.monitorId) alerted.add(g.monitorId);
+    for (const o of g.others || []) if (o.monitorId) alerted.add(o.monitorId);
+  }
+  const healthy = monitors.filter((m) => m.active && !alerted.has(m.id));
+
+  // Betroffene Kunden: jeder Alarm mit Kundenbezug, gezählt je Kunde (auch die in „n weitere"
+  // zusammengefassten — sonst zählt eine Gruppierung Kunden weg).
+  const byCustomer = new Map();
+  for (const g of groups) {
+    for (const alert of [g, ...(g.others || [])]) {
+      if (!alert.customer) continue;
+      const key = alert.customer.localId;
+      if (!byCustomer.has(key)) byCustomer.set(key, { customer: alert.customer, critical: 0, warning: 0, info: 0, labels: [] });
+      const entry = byCustomer.get(key);
+      entry[alert.severity] = (entry[alert.severity] || 0) + 1;
+      entry.labels.push(alert.label);
+    }
+  }
 
   const disk = extra.disk;
   const diskHtml = disk
-    ? `<div class="fact"><span>Festplatte (Host)</span><span class="${disk.usedPercent >= 90 ? "status-fail" : disk.usedPercent >= 75 ? "status-warn" : ""}">${disk.usedPercent.toFixed(1)}% belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</span></div>`
-    : `<p class="muted">Festplattenbelegung nicht verfügbar (kein Host-Mount konfiguriert).</p>`;
+    ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "status-fail" : disk.usedPercent >= 75 ? "status-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${disk.usedPercent.toFixed(1)} % belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
+    : `<div><dt>Festplatte (Host)</dt><dd class="is-empty">nicht verfügbar (kein Host-Mount konfiguriert)</dd></div>`;
+
+  const criticalCount = groups.filter((g) => g.severity === "critical").length;
+  const warningCount = groups.filter((g) => g.severity === "warning").length;
 
   view.innerHTML = `
-    ${openIncidents.length > 0 ? `<div class="callout callout-danger" style="margin-bottom:var(--space-4);"><strong>${openIncidents.length} offene Störung(en)</strong> — siehe Reiter „Wartung &amp; Störungen“.</div>` : ""}
-    <section class="card">
-      <h2>Stack-Dienste</h2>
+    <section class="card" aria-labelledby="ov-alerts">
+      <div class="card-head">
+        <h2 id="ov-alerts">Störungen und Warnungen</h2>
+        <span class="muted">${criticalCount} Störungen · ${warningCount} Warnungen</span>
+      </div>
+      ${groups.length === 0
+        ? `<div class="empty-state"><h3><span aria-hidden="true">✓</span> Keine offenen Befunde</h3><p>Alle überwachten Dienste, Zertifikate und Domains sind unauffällig.</p></div>`
+        : `<div class="alert-list">${groups.map(alertCardHtml).join("")}</div>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-customers">
+      <h2 id="ov-customers">Betroffene Kunden</h2>
+      ${byCustomer.size === 0
+        ? `<p class="muted">Kein Kunde ist von einem offenen Befund betroffen.</p>`
+        : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Kunden mit offenen Befunden</caption>
+            <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Störungen</th><th scope="col" class="num">Warnungen</th><th scope="col">Betroffen</th></tr></thead>
+            <tbody>${[...byCustomer.values()]
+              .sort((a, b) => b.critical - a.critical || b.warning - a.warning)
+              .map(
+                (e) => `<tr>
+                  <th scope="row" data-label="Kunde">${escapeHtml(e.customer.number ? `${e.customer.number} – ${e.customer.name}` : e.customer.name)}</th>
+                  <td class="num" data-label="Störungen">${e.critical || 0}</td>
+                  <td class="num" data-label="Warnungen">${e.warning || 0}</td>
+                  <td data-label="Betroffen">${escapeHtml(e.labels.join(", "))}</td>
+                </tr>`
+              )
+              .join("")}</tbody>
+          </table></div>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-backup">
+      <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
+      ${heartbeats.length === 0
+        ? `<p class="muted">Kein Heartbeat eingerichtet.</p>`
+        : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Heartbeat-Monitore mit Zustand und letztem Signal</caption>
+            <thead><tr><th scope="col">Signalgeber</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Letztes Signal</th></tr></thead>
+            <tbody>${heartbeats
+              .map(
+                (m) => `<tr>
+                  <th scope="row" data-label="Signalgeber">${escapeHtml(m.name)}</th>
+                  <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "stackintern")}</td>
+                  <td data-label="Zustand">${stateBadge(m.state.state)}</td>
+                  <td data-label="Letztes Signal">${escapeHtml(m.state.lastDetail || "noch kein Signal")}</td>
+                </tr>`
+              )
+              .join("")}</tbody>
+          </table></div>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-expiry">
+      <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
+      ${expiring.length === 0
+        ? `<p class="muted">Keine Zertifikats- oder Domainüberwachung eingerichtet.</p>`
+        : `<div class="table-wrap"><table class="data-table is-cards">
+            <caption class="sr-only">Zertifikate und Domains, am kürzesten laufende zuerst</caption>
+            <thead><tr><th scope="col">Host</th><th scope="col">Art</th><th scope="col">Zustand</th><th scope="col" class="num">Restlaufzeit</th><th scope="col">Gültig bis</th></tr></thead>
+            <tbody>${expiring
+              .map(({ m, days }) => {
+                const warn = m.state.lastMeta?.warn;
+                const badge = m.state.state !== "up"
+                  ? stateBadge(m.state.state)
+                  : warn
+                    ? signed("!", days != null && days <= 3 ? "Läuft sehr bald ab" : "Läuft bald ab", days != null && days <= 3 ? "badge-danger" : "badge-warn")
+                    : stateBadge("up");
+                return `<tr>
+                  <th scope="row" data-label="Host">${escapeHtml(m.name.replace("Zertifikat ", ""))}</th>
+                  <td data-label="Art">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
+                  <td data-label="Zustand">${badge}</td>
+                  <td class="num" data-label="Restlaufzeit">${days == null ? "—" : `${days} Tage`}</td>
+                  <td data-label="Gültig bis">${escapeHtml(m.state.lastDetail || "—")}</td>
+                </tr>`;
+              })
+              .join("")}</tbody>
+          </table></div>`}
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-healthy">
+      <h2 id="ov-healthy">Ohne Befund</h2>
+      <details class="healthy-details">
+        <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
+        <ul class="healthy-list">
+          ${healthy.map((m) => `<li><span aria-hidden="true">✓</span> ${escapeHtml(m.name)} <span class="muted">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</span></li>`).join("")}
+        </ul>
+      </details>
+    </section>
+
+    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-details">
+      <h2 id="ov-details">Details</h2>
+      <h3>Stack-Dienste</h3>
       <ul class="status-grid" aria-busy="false">
         ${internal
           .map(
             (m) => `<li class="status-tile ${m.state.state === "up" ? "status-up" : "status-down"}">
           <span class="dot ${m.state.state === "up" ? "is-ok" : "is-fail"}" aria-hidden="true"></span>
           <span class="status-name">${escapeHtml(m.name)}</span>
-          <span class="status-state">${STATE_LABELS[m.state.state] || m.state.state}</span>
+          <span class="status-state"><span aria-hidden="true">${STATE_SIGN[m.state.state] || "–"}</span> ${escapeHtml(STATE_LABELS[m.state.state] || m.state.state)}</span>
           <span class="status-detail">${escapeHtml(m.state.lastDetail || "")}</span>
         </li>`
           )
           .join("")}
       </ul>
-    </section>
-
-    <section class="card" style="margin-top:var(--space-5);">
-      <h2>Zertifikate</h2>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Host</th><th>Zustand</th><th>Gültig bis</th></tr></thead>
-        <tbody>
-          ${certs
-            .map((m) => {
-              const days = m.state.lastMeta?.daysRemaining;
-              const warn = m.state.lastMeta?.warn;
-              return `<tr><td>${escapeHtml(m.name.replace("Zertifikat ", ""))}</td><td>${warn ? `<span class="badge badge-warn">Läuft bald ab</span>` : stateBadge(m.state.state)}</td><td>${escapeHtml(m.state.lastDetail || "—")}</td></tr>`;
-            })
-            .join("")}
-        </tbody>
-      </table></div>
-    </section>
-
-    <section class="card" style="margin-top:var(--space-5);">
-      <h2>Backup &amp; Speicher</h2>
-      <div class="facts">
-        ${backup ? `<div class="fact"><span>Tägliches Backup</span><span>${stateBadge(backup.state.state)} <span class="muted">${escapeHtml(backup.state.lastDetail || "noch kein Signal")}</span></span></div>` : ""}
-        ${diskHtml}
-      </div>
-    </section>
-
-    <section class="card" style="margin-top:var(--space-5);">
-      <h2>Verfügbarkeit (7 Tage)</h2>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Dienst</th><th class="num">24 h</th><th class="num">7 d</th><th class="num">30 d</th></tr></thead>
-        <tbody>${internal.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td class="num">${fmtPct(m.availability.h24)}</td><td class="num">${fmtPct(m.availability.d7)}</td><td class="num">${fmtPct(m.availability.d30)}</td></tr>`).join("")}</tbody>
+      <h3 style="margin-top:var(--space-5);">Speicher</h3>
+      <dl class="facts">${diskHtml}</dl>
+      <h3 style="margin-top:var(--space-5);">Verfügbarkeit (7 Tage)</h3>
+      <div class="table-wrap"><table class="data-table is-cards">
+        <caption class="sr-only">Verfügbarkeit der Stack-Dienste über 24 Stunden, 7 und 30 Tage</caption>
+        <thead><tr><th scope="col">Dienst</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
+        <tbody>${internal.map((m) => `<tr><th scope="row" data-label="Dienst">${escapeHtml(m.name)}</th><td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td><td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td><td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td></tr>`).join("")}</tbody>
       </table></div>
     </section>
   `;
+  announceAlertChange(groups);
+}
+
+// Aktionen der Alarmkarten. Einmal am Container registriert (kein `onclick=`, CSP-konform), der
+// Container selbst wird beim Neuzeichnen nicht ersetzt — nur sein Inhalt.
+function wireAlertActions() {
+  view.addEventListener("click", async (ev) => {
+    const trigger = ev.target.closest("[data-alert-action]");
+    if (!trigger) return;
+    ev.preventDefault();
+    const action = trigger.dataset.alertAction;
+    const monitorId = Number(trigger.dataset.monitor);
+    if (action === "incidents") {
+      setActiveTab("maintenance");
+      return;
+    }
+    if (action === "open") {
+      openMonitorDetail(monitorId);
+      return;
+    }
+    if (action === "ack") {
+      openAckDialog(monitorId);
+      return;
+    }
+    if (action === "escalate") {
+      openEscalateDialog(monitorId);
+      return;
+    }
+    try {
+      if (action === "unack") {
+        await api(`/api/monitors/${monitorId}/unack`, { method: "POST", body: {} });
+      } else if (action === "assign") {
+        const giveBack = trigger.textContent.trim().startsWith("Zuständigkeit");
+        await api(`/api/monitors/${monitorId}/assign`, { method: "POST", body: { owner: giveBack ? "" : me.name } });
+      }
+      render();
+    } catch (err) {
+      announceError(err.message);
+      trigger.insertAdjacentHTML("afterend", `<span class="field-error">${escapeHtml(err.message)}</span>`);
+    }
+  });
+}
+
+function openAckDialog(monitorId) {
+  const overlay = openDialog(`
+    <h2>Alarm quittieren</h2>
+    <form id="ack-form" class="field-group">
+      ${field(`<label for="ack-note">Notiz (optional)</label>`, `<input id="ack-note" maxlength="500" placeholder="Ursache bekannt, Techniker unterwegs">`)}
+      ${field(`<label for="ack-until">Ruhig stellen für</label>`, `<select id="ack-until">
+        <option value="">bis der Monitor sich erholt</option>
+        <option value="60">1 Stunde</option>
+        <option value="240">4 Stunden</option>
+        <option value="1440">24 Stunden</option>
+      </select>`)}
+      <p id="ack-error" class="field-error"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="ack-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Quittieren</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#ack-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#ack-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const minutes = overlay.querySelector("#ack-until").value;
+    try {
+      await api(`/api/monitors/${monitorId}/ack`, {
+        method: "POST",
+        body: { note: overlay.querySelector("#ack-note").value, untilMinutes: minutes ? Number(minutes) : null },
+      });
+      overlay.remove();
+      render();
+    } catch (err) {
+      overlay.querySelector("#ack-error").textContent = err.message;
+      announceError(err.message);
+    }
+  });
+}
+
+function openEscalateDialog(monitorId) {
+  const overlay = openDialog(`
+    <h2>Alarm eskalieren</h2>
+    <form id="escalate-form" class="field-group">
+      ${field(`<label for="escalate-to">An wen</label>`, `<input id="escalate-to" required maxlength="120" placeholder="Rufbereitschaft / Name">`)}
+      <p id="escalate-error" class="field-error"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="escalate-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Eskalieren</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#escalate-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#escalate-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/monitors/${monitorId}/escalate`, { method: "POST", body: { to: overlay.querySelector("#escalate-to").value } });
+      overlay.remove();
+      render();
+    } catch (err) {
+      overlay.querySelector("#escalate-error").textContent = err.message;
+      announceError(err.message);
+    }
+  });
 }
 
 // --- Monitore -------------------------------------------------------------------------------------
@@ -303,6 +650,7 @@ let monitorsFilter = { customerId: "" };
 
 async function renderMonitors() {
   await loadCustomers();
+  consumePendingCustomerParam(); // uuid aus dem Deep-Link jetzt auflösbar
   await loadKindIntervals();
   const data = await api("/api/monitors?locked=false");
   const monitors = data.monitors.filter((m) => m.kind !== "heartbeat");
@@ -310,7 +658,7 @@ async function renderMonitors() {
 
   view.innerHTML = `
     <div class="toolbar" style="margin-bottom:var(--space-4);">
-      <select id="filter-customer" style="max-width:220px;">
+      <select id="filter-customer" aria-label="Monitore nach Kunde filtern" style="max-width:220px;">
         <option value="">Alle Kunden</option>
         ${customersCache
           .filter((c) => c.active)
@@ -336,26 +684,35 @@ async function renderMonitors() {
     body.innerHTML = `<div class="empty-state"><h2>Keine Monitore</h2><p>Noch kein externer Monitor angelegt.</p></div>`;
     return;
   }
-  body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Name</th><th>Kunde</th><th>Typ</th><th>Zustand</th><th class="num">24 h</th><th class="num">7 d</th><th class="num">30 d</th><th class="num">90 d</th><th>Letzte Prüfung</th><th></th></tr></thead>
+  // Der Name ist ein echter Link, nicht nur eine klickbare Zeile: damit hat der Eintrag für
+  // Screenreader einen Namen, ist per Tastatur erreichbar und lässt sich mit Strg-Klick in einem
+  // neuen Tab öffnen (Befund Frontend/A11y, Abschnitt 5). Die Zeile bleibt klickbar und delegiert
+  // an genau diesen Link.
+  body.innerHTML = `<div class="table-wrap"><table class="data-table is-cards">
+    <caption class="sr-only">Monitore mit Zustand und Verfügbarkeit</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Typ</th><th scope="col">Zustand</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th><th scope="col" class="num">90 d</th><th scope="col">Letzte Prüfung</th></tr></thead>
     <tbody>${filtered
       .map(
         (m) => `<tr data-id="${m.id}" class="monitor-row" style="cursor:pointer;">
-      <td>${escapeHtml(m.name)}${m.active ? "" : ` <span class="badge">Pausiert</span>`}</td>
-      <td>${escapeHtml(customerName(m.customerId) || "—")}</td>
-      <td>${KIND_LABELS[m.kind] || m.kind}</td>
-      <td>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""}</td>
-      <td class="num">${fmtPct(m.availability.h24)}</td>
-      <td class="num">${fmtPct(m.availability.d7)}</td>
-      <td class="num">${fmtPct(m.availability.d30)}</td>
-      <td class="num">${fmtPct(m.availability.d90)}</td>
-      <td class="mono">${fmtDate(m.state.lastCheckAt)}</td>
-      <td></td>
+      <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
+      <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
+      <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
+      <td data-label="Zustand">${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` ${signed("!", "Warnung", "badge-warn")}` : ""}</td>
+      <td class="num" data-label="24 h">${fmtPct(m.availability.h24)}</td>
+      <td class="num" data-label="7 d">${fmtPct(m.availability.d7)}</td>
+      <td class="num" data-label="30 d">${fmtPct(m.availability.d30)}</td>
+      <td class="num" data-label="90 d">${fmtPct(m.availability.d90)}</td>
+      <td class="mono" data-label="Letzte Prüfung">${fmtDate(m.state.lastCheckAt)}</td>
     </tr>`
       )
       .join("")}</tbody>
   </table></div>`;
-  body.querySelectorAll(".monitor-row").forEach((row) => row.addEventListener("click", () => openMonitorDetail(Number(row.dataset.id))));
+  body.querySelectorAll(".monitor-row").forEach((row) =>
+    row.addEventListener("click", (ev) => {
+      if (ev.target.closest("a")) return; // der Link erledigt es selbst (inkl. Strg-Klick)
+      row.querySelector(".row-link")?.click();
+    })
+  );
 }
 
 // Every dialog form in this file builds its fields with this helper — shared/tokens.css's .field
@@ -515,12 +872,82 @@ function collectMonitorConfig(kind) {
   return {};
 }
 
-function openDialog(html) {
+// Jeder Dialog dieser App geht durch diese eine Funktion — Monitor, Heartbeat, Kunden,
+// Wartungsfenster, Störung, Kunden-Seite, Bestätigung. Deshalb reicht es, ARIA und Fokusfalle
+// genau hier zu ergänzen, statt an vierzehn Aufrufstellen.
+//
+// Die Fokusfalle selbst kommt aus /shared/dialog.js (`window.stackDialog.trap/release`). Fehlt
+// die Datei — etwa weil die Seite älter ausgeliefert wird —, greift die eigene Fassung darunter,
+// damit ein Dialog nie ohne Falle auskommt. Zurück kommt in beiden Fällen das Overlay-Element;
+// sein `.remove()` schließt den Dialog und gibt den Fokus an den Öffner zurück.
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+let dialogCounter = 0;
+
+function openDialog(html, options = {}) {
+  const labelId = `dialog-title-${++dialogCounter}`;
   const overlay = document.createElement("div");
   overlay.className = "overlay";
-  overlay.innerHTML = `<div class="dialog-card">${html}</div>`;
+  overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+  const card = overlay.firstElementChild;
+  const heading = card.querySelector("h2, h3");
+  if (heading) {
+    heading.id = labelId;
+    card.setAttribute("aria-labelledby", labelId);
+  } else {
+    card.setAttribute("aria-label", options.label || "Dialog");
+  }
+
+  const previouslyFocused = document.activeElement;
+  const shared = window.stackDialog;
+  const focusables = () => Array.from(card.querySelectorAll(FOCUSABLE));
+
+  // Eigene Falle nur, wenn /shared/dialog.js fehlt.
+  function ownKeydown(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      overlay.remove();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const items = focusables();
+    if (items.length === 0) {
+      e.preventDefault();
+      card.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === card)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+  if (!shared) overlay.addEventListener("keydown", ownKeydown);
   overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+
+  // Die Aufrufer schließen mit overlay.remove() — deshalb hängt das Aufräumen genau daran und
+  // nicht an einem eigenen close(), das niemand riefe.
+  const nativeRemove = Element.prototype.remove.bind(overlay);
+  overlay.remove = () => {
+    if (shared) shared.release();
+    else {
+      overlay.removeEventListener("keydown", ownKeydown);
+      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
+    }
+    nativeRemove();
+  };
+
   document.body.appendChild(overlay);
+  wireTableRegions(card);
+  // Fokus ins Panel setzt der Aufrufer (also hier), nicht die Bibliothek: nur hier ist bekannt,
+  // was das sinnvolle erste Element ist. `returnFocusTo` ist deshalb Pflicht — ohne die Angabe
+  // merkte sich die Falle ein Element IM Dialog.
+  (focusables()[0] || card).focus();
+  if (shared) shared.trap(card, { onClose: () => overlay.remove(), returnFocusTo: previouslyFocused });
   return overlay;
 }
 
@@ -754,7 +1181,7 @@ function blacklistMetaHtml(meta) {
     ${
       rows.length === 0
         ? `<p class="muted">Alle geprüften Listen haben geantwortet, keine Listung.</p>`
-        : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Liste</th><th>Ergebnis</th><th>Hinweis</th></tr></thead><tbody>
+        : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Abgefragte Blacklists und ihr Ergebnis</caption><thead><tr><th scope="col">Liste</th><th scope="col">Ergebnis</th><th scope="col">Hinweis</th></tr></thead><tbody>
           ${rows.map((r) => `<tr><td>${escapeHtml(r.label)}</td><td><span class="badge ${r.badge}">${r.word}</span></td><td class="mono">${escapeHtml(r.note)}</td></tr>`).join("")}
         </tbody></table></div>`
     }`;
@@ -796,7 +1223,7 @@ function dnsdriftMetaHtml(meta, isAdmin) {
     ${
       diff.length === 0
         ? `<p class="muted">Keine Abweichung zur Basis.</p>`
-        : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Typ</th><th>Neu (+)</th><th>Entfallen (−)</th></tr></thead><tbody>
+        : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Abweichungen gegenüber der erfassten DNS-Basis</caption><thead><tr><th scope="col">Typ</th><th scope="col">Neu (+)</th><th scope="col">Entfallen (−)</th></tr></thead><tbody>
           ${diff
             .map(
               (d) =>
@@ -837,27 +1264,35 @@ async function openMonitorDetail(id) {
     <h2>${escapeHtml(m.name)}</h2>
     <p>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
     <div class="table-wrap" style="margin:var(--space-3) 0;">${sparklineSvg(m.recentChecks)}</div>
-    <div class="facts">
-      <div class="fact"><span>Verfügbarkeit 24 h</span><span>${fmtPct(m.availability.h24)}</span></div>
-      <div class="fact"><span>Verfügbarkeit 7 Tage</span><span>${fmtPct(m.availability.d7)}</span></div>
-      <div class="fact"><span>Verfügbarkeit 30 Tage</span><span>${fmtPct(m.availability.d30)}</span></div>
-      <div class="fact"><span>Verfügbarkeit 90 Tage</span><span>${fmtPct(m.availability.d90)}</span></div>
-    </div>
+    <dl class="facts">
+      <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
+      <div><dt>Zuständig</dt><dd${m.owner ? "" : ' class="is-empty"'}>${m.owner ? escapeHtml(m.owner) : "nicht zugewiesen"}</dd></div>
+      <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? escapeHtml(m.ticketRef) : "nicht verknüpft"}</dd></div>
+      <div><dt>Verfügbarkeit 24 h</dt><dd>${fmtPct(m.availability.h24)}</dd></div>
+      <div><dt>Verfügbarkeit 7 Tage</dt><dd>${fmtPct(m.availability.d7)}</dd></div>
+      <div><dt>Verfügbarkeit 30 Tage</dt><dd>${fmtPct(m.availability.d30)}</dd></div>
+      <div><dt>Verfügbarkeit 90 Tage</dt><dd>${fmtPct(m.availability.d90)}</dd></div>
+    </dl>
     ${monitorMetaHtml(m, me.isAdmin)}
     <h3 style="margin-top:var(--space-4);">Letzte Vorfälle</h3>
     ${
       m.incidents.length === 0
         ? `<p class="muted">Keine bekannten Ausfälle.</p>`
-        : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Beginn</th><th>Ende</th><th>Ursache</th></tr></thead><tbody>
+        : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorfälle dieses Monitors</caption><thead><tr><th scope="col">Beginn</th><th scope="col">Ende</th><th scope="col">Ursache</th></tr></thead><tbody>
         ${m.incidents.map((i) => `<tr><td class="mono">${fmtDate(i.startedAt)}</td><td class="mono">${i.resolvedAt ? fmtDate(i.resolvedAt) : "andauernd"}</td><td>${escapeHtml(i.cause || "—")}</td></tr>`).join("")}
       </tbody></table></div>`
     }
     <div class="actions">
+      ${me.isAdmin ? `<button type="button" class="btn" id="md-ticket">Ticket verknüpfen</button>` : ""}
       ${m.locked ? "" : `<button type="button" class="btn btn-danger" id="md-delete">Löschen</button><button type="button" class="btn" id="md-toggle">${m.active ? "Pausieren" : "Fortsetzen"}</button><button type="button" class="btn" id="md-edit">Bearbeiten</button>`}
       <button type="button" class="btn btn-ghost" id="md-close">Schließen</button>
     </div>
   `);
   overlay.querySelector("#md-close").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#md-ticket")?.addEventListener("click", () => {
+    overlay.remove();
+    openTicketRefDialog(m);
+  });
   const rebaselineBtn = overlay.querySelector("#md-rebaseline");
   if (rebaselineBtn) {
     rebaselineBtn.addEventListener("click", async () => {
@@ -895,6 +1330,36 @@ async function openMonitorDetail(id) {
   }
 }
 
+// Ticketbezug ist bewusst Handarbeit: „Ticket anlegen" öffnet das Service-Desk-Formular in einem
+// neuen Tab, und die dort entstandene Nummer bzw. URL wird hier eingetragen. status legt kein
+// Ticket an und rät auch keine Nummer.
+function openTicketRefDialog(m) {
+  const overlay = openDialog(`
+    <h2>Ticket verknüpfen</h2>
+    <p class="muted">Nummer oder Adresse des Tickets zu „${escapeHtml(m.name)}".</p>
+    <form id="ticket-form" class="field-group">
+      ${field(`<label for="ticket-ref">Ticket</label>`, `<input id="ticket-ref" maxlength="200" value="${escapeHtml(m.ticketRef || "")}" placeholder="T-1042">`)}
+      <p id="ticket-error" class="field-error"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="ticket-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#ticket-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#ticket-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try {
+      await api(`/api/monitors/${m.id}/link-ticket`, { method: "POST", body: { ticketRef: overlay.querySelector("#ticket-ref").value } });
+      overlay.remove();
+      render();
+    } catch (err) {
+      overlay.querySelector("#ticket-error").textContent = err.message;
+      announceError(err.message);
+    }
+  });
+}
+
 // --- Heartbeats ------------------------------------------------------------------------------
 async function renderHeartbeats() {
   await loadCustomers();
@@ -910,7 +1375,8 @@ async function renderHeartbeats() {
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Name</th><th>Kunde</th><th>Zustand</th><th>Erwartet alle</th><th>Kulanz</th><th></th></tr></thead>
+    <caption class="sr-only">Heartbeat-Monitore</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Erwartet alle</th><th scope="col">Kulanz</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${data.monitors
       .map(
         (m) => `<tr>
@@ -969,7 +1435,7 @@ async function openHeartbeatUrlDialog(id) {
   const overlay = openDialog(`
     <h2>Heartbeat-Adresse</h2>
     <p class="muted">Diese Adresse muss der Job/Cron/Agent regelmäßig aufrufen. Das Token ist geheim — wie ein Passwort behandeln.</p>
-    ${maskedFieldHtml("hb-url-field", data.url)}
+    ${maskedFieldHtml("hb-url-field", data.url, "Heartbeat-Adresse")}
     <label style="margin-top:var(--space-3);">bash / cron</label>
     <pre class="mono" style="white-space:pre-wrap; background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:var(--space-2);">${escapeHtml(data.snippets.bash)}</pre>
     <label>PowerShell</label>
@@ -982,6 +1448,20 @@ async function openHeartbeatUrlDialog(id) {
 
 // --- Alarme ----------------------------------------------------------------------------------
 const CHANNEL_TYPE_LABELS = { webhook_teams: "Microsoft Teams", webhook_slack: "Slack", webhook_discord: "Discord", webhook_generic: "Webhook (allgemein)", email: "E-Mail" };
+// `alert_log.kind` trägt seit der Ops-Console-Runde nicht mehr nur gesendete Alarme, sondern auch
+// die Bedienhandlungen an einer Alarmkarte — deshalb hier Klartext statt der rohen Schlüssel.
+const LOG_KIND_LABELS = {
+  down: "Störung gemeldet",
+  up: "Entwarnung gemeldet",
+  warn: "Warnung gemeldet",
+  escalation: "Eskalationserinnerung",
+  test: "Testalarm",
+  ack: "Quittiert",
+  unack: "Quittierung aufgehoben",
+  assign: "Zuständigkeit geändert",
+  escalate: "Eskaliert",
+  ticket: "Ticketbezug geändert",
+};
 
 async function renderAlerts() {
   const [channels, rules, log, emailInfo, monitorsData] = await Promise.all([
@@ -994,13 +1474,13 @@ async function renderAlerts() {
       ${
         channels.channels.length === 0
           ? `<p class="muted">Noch kein Alarmkanal eingerichtet.</p>`
-          : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Ziel</th><th></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Alarmkanäle</caption><thead><tr><th scope="col">Name</th><th scope="col">Typ</th><th scope="col">Ziel</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${channels.channels
           .map(
             (c) => `<tr>
           <td>${escapeHtml(c.name)}${c.active ? "" : ` <span class="badge">inaktiv</span>`}</td>
           <td>${CHANNEL_TYPE_LABELS[c.type] || c.type}</td>
-          <td>${c.config.url ? maskedFieldHtml(`ch-url-${c.id}`, c.config.url) : escapeHtml(c.config.to || "—")}</td>
+          <td data-label="Ziel">${c.config.url ? maskedFieldHtml(`ch-url-${c.id}`, c.config.url, `Webhook-Adresse von ${c.name}`) : escapeHtml(c.config.to || "—")}</td>
           <td><button class="btn btn-sm ch-test-btn" data-id="${c.id}">Test</button> ${me.isAdmin ? `<button class="btn btn-sm ch-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</td>
         </tr>`
           )
@@ -1013,7 +1493,7 @@ async function renderAlerts() {
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
-          : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Monitor</th><th>Kanal</th><th>Eskalation</th><th>Wiederholung</th><th></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Alarmregeln</caption><thead><tr><th scope="col">Monitor</th><th scope="col">Kanal</th><th scope="col">Eskalation</th><th scope="col">Wiederholung</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${rules.rules
           .map((r) => {
             const monitor = monitors.find((m) => m.id === r.monitorId);
@@ -1025,14 +1505,17 @@ async function renderAlerts() {
       }
     </section>
     <section class="card" style="margin-top:var(--space-5);">
-      <h2>Alarm-Verlauf</h2>
+      <h2>Änderungslog</h2>
+      <p class="muted">Gesendete Alarme und Bedienhandlungen an Alarmen (Quittieren, Zuweisen, Eskalieren, Ticketbezug).</p>
       ${
         log.log.length === 0
-          ? `<p class="muted">Noch keine Alarme ausgelöst.</p>`
-          : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Zeit</th><th>Art</th><th>Erfolg</th><th>Details</th></tr></thead><tbody>
+          ? `<p class="muted">Noch keine Alarme ausgelöst und nichts bearbeitet.</p>`
+          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Änderungslog: gesendete Alarme und Bedienhandlungen</caption><thead><tr><th scope="col">Zeit</th><th scope="col">Art</th><th scope="col">Erfolg</th><th scope="col">Details</th></tr></thead><tbody>
         ${log.log
           .slice(0, 50)
-          .map((l) => `<tr><td class="mono">${fmtDate(l.ts)}</td><td>${l.kind}</td><td>${l.success ? "✓" : "✗"}</td><td>${escapeHtml(l.detail || "")}</td></tr>`)
+          .map(
+            (l) => `<tr><td class="mono">${fmtDate(l.ts)}</td><td>${escapeHtml(LOG_KIND_LABELS[l.kind] || l.kind)}</td><td>${l.success ? signed("✓", "erfolgreich", "badge-ok") : signed("✕", "fehlgeschlagen", "badge-danger")}</td><td>${escapeHtml(l.detail || "")}</td></tr>`
+          )
           .join("")}
       </tbody></table></div>`
       }
@@ -1143,7 +1626,7 @@ async function renderMaintenance() {
       ${
         windows.windows.length === 0
           ? `<p class="muted">Keine Wartungsfenster eingerichtet.</p>`
-          : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Titel</th><th>Art</th><th>Wann</th><th>Aktiv jetzt</th><th></th></tr></thead><tbody>
+          : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungsfenster</caption><thead><tr><th scope="col">Titel</th><th scope="col">Art</th><th scope="col">Wann</th><th scope="col">Aktiv jetzt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>
         ${windows.windows
           .map(
             (w) => `<tr>
@@ -1311,7 +1794,7 @@ async function renderPublicPages() {
       <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge badge-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
         ${me.isAdmin ? `<button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
       </div>
-      <div style="margin-top:var(--space-2); max-width:420px;">${maskedFieldHtml(`page-url-${p.id}`, p.url)}</div>
+      <div style="margin-top:var(--space-2); max-width:420px;">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
       <p class="muted" style="margin-top:var(--space-2);">${p.monitors.length} Monitor(e) sichtbar</p>
     </div>`
     )
@@ -1424,7 +1907,7 @@ async function renderReports() {
     try {
       const report = await api(`/api/sla?customerId=${customerId}&from=${from}&to=${to}`);
       previewEl.innerHTML = `<h3 style="margin-top:var(--space-4);">${escapeHtml(report.periodLabel)}</h3>
-        <div class="table-wrap"><table class="data-table"><thead><tr><th>Monitor</th><th class="num">Verfügbarkeit</th><th>Vorfälle</th></tr></thead><tbody>
+        <div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorschau des Leistungsnachweises</caption><thead><tr><th scope="col">Monitor</th><th scope="col" class="num">Verfügbarkeit</th><th scope="col">Vorfälle</th></tr></thead><tbody>
         ${report.monitors.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td class="num">${fmtPct(m.availabilityPercent)}</td><td>${m.incidents.length}</td></tr>`).join("")}
         </tbody></table></div>`;
     } catch (err) {
@@ -1434,22 +1917,102 @@ async function renderReports() {
   });
 }
 
-// --- Boot ----------------------------------------------------------------------------------------
-// Deep-Link vom Kundenstamm-Cockpit: #/monitors?customer=<lokale Kunden-ID> öffnet die Monitore
-// direkt gefiltert auf diesen Kunden (siehe GET /api/internal/customers/:centralId/summary).
-function applyDeepLinkFromHash() {
-  const m = /^#\/monitors\?customer=(\d+)$/.exec(location.hash);
-  if (!m) return;
-  activeTab = "monitors";
-  monitorsFilter.customerId = m[1];
+// --- Deep-Links ------------------------------------------------------------------------------
+// Konvention der Operations Console (Vertrag Punkt 4): `?customer=<centralId>` als uuid. Die alte
+// Fassung ließ im Hash ausschließlich reine Ziffern zu — jede uuid fiel still durch und der
+// Deep-Link aus dem Cockpit tat einfach nichts.
+// Jetzt gilt: sieht der Wert wie eine uuid aus, wird er über `central_id` aufgelöst; ist es eine
+// reine Zahl, bleibt es die lokale ID. Der Parameter wird in BEIDEN Quellen gesucht, im Hash und
+// in `location.search` — die Shell hängt ihn an Navigationslinks, also vor dem `#`.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function deepLinkParams() {
+  const params = new URLSearchParams(location.search);
+  const hash = location.hash || "";
+  const qIndex = hash.indexOf("?");
+  const hashParams = new URLSearchParams(qIndex >= 0 ? hash.slice(qIndex + 1) : "");
+  // Der Hash gewinnt: er ist der explizitere, vom Cockpit gesetzte Teil des Links.
+  for (const [key, value] of hashParams) params.set(key, value);
+  const path = (qIndex >= 0 ? hash.slice(0, qIndex) : hash).replace(/^#\/?/, "");
+  return { path, params };
 }
 
+// Auflösung uuid → lokale ID. Braucht den Kundencache; ist er noch leer oder die uuid dort
+// unbekannt, gibt es keinen Filter statt eines falschen.
+function resolveCustomerParam(raw) {
+  if (!raw) return "";
+  const value = String(raw).trim();
+  if (/^\d+$/.test(value)) return value;
+  if (!UUID_RE.test(value)) return "";
+  const hit = customersCache.find((c) => c.centralId === value);
+  return hit ? String(hit.id) : "";
+}
+
+let pendingCustomerParam = "";
+let pendingMonitorId = null;
+
+function applyDeepLink() {
+  const { path, params } = deepLinkParams();
+  const tab = path.split("/")[0];
+  if (TABS.includes(tab)) activeTab = tab;
+  else if (tab === "kunden" || tab === "monitore") activeTab = "monitors";
+  pendingCustomerParam = params.get("customer") || "";
+  const monitor = params.get("monitor");
+  pendingMonitorId = monitor && /^\d+$/.test(monitor) ? Number(monitor) : null;
+  if (pendingCustomerParam) activeTab = activeTab === "overview" ? "monitors" : activeTab;
+}
+
+// Nach dem Laden des Kundencaches: uuid auflösen und den Filter setzen. Wird von renderMonitors()
+// aufgerufen, weil erst dort `customersCache` sicher gefüllt ist.
+function consumePendingCustomerParam() {
+  if (!pendingCustomerParam) return false;
+  const local = resolveCustomerParam(pendingCustomerParam);
+  pendingCustomerParam = "";
+  if (!local) return false;
+  monitorsFilter.customerId = local;
+  return true;
+}
+
+// Ein Klick auf einen Monitor-Link ändert nur den Hash — ohne diesen Zuhörer passiert nichts.
+// Der `monitor`-Parameter wird sofort wieder aus der Adresse genommen (replaceState, löst kein
+// zweites hashchange aus), damit derselbe Link ein zweites Mal wieder greift.
+function handleHashNavigation() {
+  const { path, params } = deepLinkParams();
+  const monitor = params.get("monitor");
+  const customer = params.get("customer");
+  if (customer) pendingCustomerParam = customer;
+  const targetTab = TABS.includes(path) ? path : activeTab;
+  if (monitor && /^\d+$/.test(monitor)) {
+    history.replaceState(null, "", `#/${targetTab}${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`);
+  }
+  if (targetTab !== activeTab) setActiveTab(targetTab);
+  else if (customer && activeTab === "monitors") renderMonitors();
+  if (monitor && /^\d+$/.test(monitor)) openMonitorDetail(Number(monitor));
+}
+
+// --- Boot ----------------------------------------------------------------------------------------
 (async function init() {
-  applyDeepLinkFromHash();
+  applyDeepLink();
   wireTabs();
+  wireAlertActions();
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  render();
+  // Kundenwechsel in der App-Shell setzt den Kundenfilter der Monitorliste (Vertrag 2.5).
+  window.addEventListener("hashchange", handleHashNavigation);
+  document.addEventListener("stack:customer", (ev) => {
+    const centralId = ev.detail && ev.detail.id ? ev.detail.id : (window.stack && window.stack.customer && window.stack.customer.id) || null;
+    monitorsFilter.customerId = centralId ? resolveCustomerParam(centralId) : "";
+    if (activeTab === "monitors") renderMonitors();
+    else setActiveTab("monitors");
+  });
+  await render();
+  // Ein Deep-Link auf einen einzelnen Monitor öffnet dessen Detailansicht direkt — das ist das
+  // Ziel, auf das `attention`/`search`/`summary` zeigen.
+  if (pendingMonitorId != null) {
+    const id = pendingMonitorId;
+    pendingMonitorId = null;
+    openMonitorDetail(id);
+  }
 })();

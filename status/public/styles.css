@@ -47,3 +47,118 @@
    ganzen Inhalt; kein eigenes Layout nötig über das hinaus, was das
    Designsystem schon mitbringt. */
 #view { margin-top: var(--space-5); }
+
+/* --- Reiterleiste auf schmalen Geräten ------------------------------------
+   Sieben Reiter passen auf 390 px nicht nebeneinander. Statt sie umbrechen zu
+   lassen (die Unterstrich-Linie bricht mit) wandert die Leiste waagerecht.
+   Der Scrollbereich ist fokussierbar, damit er auch per Tastatur erreichbar
+   bleibt — ohne das meldet axe „scrollable-region-focusable". */
+.tabs-scroller {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.tabs-scroller > .tabs {
+  flex-wrap: nowrap;
+  min-width: max-content;
+}
+
+/* --- Alarmkarten ------------------------------------------------------------
+   Die Übersicht führt mit dem, was gerade weh tut (UX-Konzept Abschnitt 7).
+   Aufbau: .card als Grundform, .facts für die Wertepaare, eine Aktionsreihe.
+   Die Farbe am linken Rand verstärkt den Schweregrad — das Zeichen und das
+   Wort im Etikett der Überschrift tragen ihn, nicht die Farbe. */
+.alert-list {
+  display: grid;
+  gap: var(--space-4);
+}
+.alert-card {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--neutral);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  padding: var(--space-4);
+}
+.alert-card.alert-critical { border-left-color: var(--danger); }
+.alert-card.alert-warning { border-left-color: var(--warn); }
+.alert-card.alert-info { border-left-color: var(--accent-solid); }
+.alert-card > h3 {
+  margin: 0 0 var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-md);
+}
+.alert-problem {
+  margin: 0 0 var(--space-3);
+  max-width: var(--measure);
+}
+.alert-others {
+  margin: var(--space-3) 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.alert-card .actions {
+  margin-top: var(--space-4);
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* „n Dienste ohne Befund" — zugeklappt eine Zeile, aufgeklappt die Liste. */
+.healthy-details > summary {
+  cursor: pointer;
+  font-weight: var(--fw-semibold);
+  padding: var(--space-2) 0;
+}
+.healthy-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-1) var(--space-4);
+}
+.healthy-list li { font-size: var(--fs-sm); }
+
+/* --- Tabellen auf dem Telefon ----------------------------------------------
+   Waagerechtes Schieben ist auf 390 px keine Lesehilfe. Tabellen mit
+   `is-cards` (die Lese-Tabellen: Übersicht, Monitore, Heartbeats) werden
+   deshalb zu Karten — jede Zelle mit ihrer Spaltenüberschrift davor, die aus
+   `data-label` kommt. Die Verwaltungstabellen (Kanäle, Regeln, Protokoll)
+   behalten den Schiebebereich; er ist fokussierbar (siehe app.js). */
+@media (max-width: 720px) {
+  .data-table.is-cards thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .data-table.is-cards tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
+    padding: var(--space-3);
+    margin-bottom: var(--space-3);
+  }
+  .data-table.is-cards :is(td, th) {
+    display: flex;
+    gap: var(--space-3);
+    align-items: baseline;
+    justify-content: space-between;
+    border: 0;
+    padding: 2px 0;
+    text-align: left;
+  }
+  .data-table.is-cards :is(td, th)::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    flex: 0 0 auto;
+  }
+  .data-table.is-cards th[scope="row"] { font-weight: var(--fw-semibold); }
+}

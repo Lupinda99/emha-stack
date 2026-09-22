@@ -90,7 +90,7 @@ test("Migration ist idempotent: central_id/number/active/central_version stehen 
   assert.doesNotThrow(() => migrate(db));
   assert.doesNotThrow(() => migrate(db));
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.deepEqual(versions, [1, 2, 3], "schema_version bekommt jede Migration nur einmal");
+  assert.deepEqual(versions, [1, 2, 3, 4], "schema_version bekommt jede Migration nur einmal");
   // customers.created_at bekam per Rebuild ein DEFAULT (siehe lib/db.js) — ein Insert wie
   // sqliteAdapter.insert() ihn ausführt (ohne created_at) darf nicht mehr scheitern.
   assert.doesNotThrow(() => db.prepare("INSERT INTO customers (name, central_id, number, active, central_version) VALUES (?, ?, ?, ?, ?)").run("Migrationstest GmbH", null, null, 1, null));
@@ -148,7 +148,9 @@ test("Cockpit-Summary: 403-frei, aber nur mit korrektem CUSTOMERS_INTERNAL_SECRE
   }
 });
 
-test("Cockpit-Summary: bekannte central_id liefert 2-4 Kennzahlen mit Deep-Link in die App", async () => {
+// Seit der Ops-Console-Runde trägt jede Kachel ein `kind` (Vertrag 2.2) und der Deep-Link die
+// zentrale uuid statt der lokalen Zahl; „Gestört: n" ist durch eine Kachel JE Alarm ersetzt.
+test("Cockpit-Summary: bekannte central_id liefert Kennzahlen mit kind und uuid-Deep-Link", async () => {
   process.env.CUSTOMERS_INTERNAL_SECRET = "cust-secret";
   process.env.CUSTOMERS_URL = "http://127.0.0.1:1";
   const db = getDb();
@@ -169,12 +171,22 @@ test("Cockpit-Summary: bekannte central_id liefert 2-4 Kennzahlen mit Deep-Link 
     const r = await fetch(`${base}/api/internal/customers/central-summary-1/summary`, { headers: { "X-Internal-Auth": "cust-secret" } });
     assert.equal(r.status, 200);
     const data = await r.json();
-    assert.ok(data.items.length >= 2 && data.items.length <= 4, "2-4 aussagekräftige Zahlen");
     const byLabel = Object.fromEntries(data.items.map((i) => [i.label, i]));
     assert.equal(byLabel["Überwachte Dienste"].value, 1);
-    assert.equal(byLabel["Gestört"].value, 1);
+    assert.equal(byLabel["Überwachte Dienste"].kind, "count");
     assert.equal(byLabel["Offene Störungsmeldungen"].value, 1);
-    assert.ok(byLabel["Überwachte Dienste"].url.includes(`#/monitors?customer=${customerId}`), "Deep-Link filtert auf den lokalen Kunden");
+    assert.ok(
+      byLabel["Überwachte Dienste"].url.includes("#/monitors?customer=central-summary-1"),
+      "Deep-Link trägt die zentrale uuid, nicht die lokale Zahl"
+    );
+    assert.ok(!byLabel["Überwachte Dienste"].url.includes(`customer=${customerId}`), "keine lokale ID mehr im Link");
+    // Der gestörte Monitor erscheint als eigene Alarm-Kachel, nicht mehr als Zahl „Gestört".
+    const alarm = data.items.find((i) => i.kind === "alarm");
+    assert.ok(alarm, "gestörter Monitor kommt als eigene Kachel");
+    assert.equal(alarm.label, "Website");
+    assert.equal(alarm.severity, "critical");
+    assert.ok(alarm.url.includes("monitor="), "die Alarm-Kachel öffnet den Monitor direkt");
+    assert.ok(data.items.every((i) => typeof i.kind === "string"), "jede Kachel hat ein kind");
   } finally {
     app.locals.sync.stop();
     server.close();

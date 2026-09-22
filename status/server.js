@@ -19,6 +19,8 @@ const { diskUsage } = require("./lib/disk");
 const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
+const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
+const { search: searchStatus } = require("./lib/search");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -63,30 +65,81 @@ function createApp() {
   // durch, weil er dieses Geheimnis nicht kennt. Ohne CUSTOMERS_INTERNAL_SECRET in der Umgebung
   // oder mit unbekannter central_id: 404, nie 403 — die Route soll nicht verraten, ob es sie gibt.
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+  function consoleSecretOk(req) {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
     const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-      return res.status(404).json({ error: "Nicht gefunden" });
-    }
-    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
+    return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  // Fehlersemantik einheitlich (Vertrag 2.2): falsches/fehlendes Geheimnis und unbekannter Kunde
+  // sind beide 404 — die Routen verraten weder ihre Existenz noch den Kundenbestand.
+  function requireConsoleSecret(req, res, next) {
+    if (!consoleSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    next();
+  }
+
+  // Der Fan-out der Operations Console. Ohne Kundenfilter — die Console filtert selbst (2.2).
+  // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
+  // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es
+  // in dieser App nicht (anders als in know). Kunden im Papierkorb bleiben überall ausgeblendet.
+  app.get("/api/internal/attention", requireConsoleSecret, (req, res) => {
+    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL });
+    res.json({ items: toAttentionItems(alerts) });
+  });
+
+  app.get("/api/internal/search", requireConsoleSecret, (req, res) => {
+    res.json(searchStatus(db, req.query.q, req.query.limit, { baseUrl: PUBLIC_BASE_URL }));
+  });
+
+  app.get("/api/internal/customers/:centralId/summary", requireConsoleSecret, (req, res) => {
+    const customer = db.prepare("SELECT id, central_id, name FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
     const monitorCount = db.prepare("SELECT COUNT(*) AS n FROM monitors WHERE customer_id = ? AND active = 1").get(customer.id).n;
-    const downCount = db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id
-         WHERE m.customer_id = ? AND m.active = 1 AND s.state = 'down'`
-      )
-      .get(customer.id).n;
     const openIncidents = db.prepare("SELECT COUNT(*) AS n FROM manual_incidents WHERE customer_id = ? AND status != 'resolved'").get(customer.id).n;
-    const deepLink = `${PUBLIC_BASE_URL}/#/monitors?customer=${customer.id}`;
-    const items = [
-      { label: "Überwachte Dienste", value: monitorCount, url: deepLink },
-      { label: "Gestört", value: downCount, url: deepLink },
-      { label: "Offene Störungsmeldungen", value: openIncidents, url: deepLink },
-    ];
+    // Deep-Links tragen ab jetzt die zentrale uuid, nicht die lokale Zahl (Vertrag 1, Punkt 4).
+    const deepLink = `${PUBLIC_BASE_URL}/#/monitors?customer=${encodeURIComponent(customer.central_id)}`;
+    const items = [{ kind: "count", label: "Überwachte Dienste", value: monitorCount, url: deepLink }];
+
+    // Je aktivem Alarm eine eigene Kachel statt einer nackten Zahl „Gestört: 3" — das Cockpit
+    // soll sagen, WAS gestört ist (Wunsch aus dem UX-Konzept, Abschnitt 7).
+    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL }).filter(
+      (a) => a.customer && a.customer.localId === customer.id
+    );
+    for (const alert of alerts) {
+      items.push({
+        kind: alert.objectType === "backup" ? "backup" : "alarm",
+        label: alert.label,
+        value: alert.problem,
+        url: alert.url,
+        severity: alert.severity,
+        meta: { since: alert.since ? new Date(alert.since).toISOString() : null },
+      });
+    }
+
+    // Backup/Heartbeat immer als eigene Kachel, auch wenn er gerade läuft: „wann kam das letzte
+    // Signal" ist die Frage, die man im Cockpit stellt, nicht „gibt es einen Alarm".
+    const heartbeats = db
+      .prepare(
+        `SELECT m.id, m.name, s.state, s.last_detail, h.last_beat_at
+           FROM monitors m
+           LEFT JOIN monitor_state s ON s.monitor_id = m.id
+           LEFT JOIN heartbeat_state h ON h.monitor_id = m.id
+          WHERE m.customer_id = ? AND m.kind = 'heartbeat' AND m.active = 1`
+      )
+      .all(customer.id);
+    for (const hb of heartbeats) {
+      if (alerts.some((a) => a.monitorId === hb.id)) continue; // schon als Alarm oben drin
+      items.push({
+        kind: "backup",
+        label: hb.name,
+        value: hb.last_beat_at ? `letztes Signal ${new Date(hb.last_beat_at).toLocaleString("de-DE")}` : "noch kein Signal",
+        url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${hb.id}&customer=${encodeURIComponent(customer.central_id)}`,
+        severity: hb.state === "down" ? "critical" : undefined,
+      });
+    }
+
+    items.push({ kind: "count", label: "Offene Störungsmeldungen", value: openIncidents, url: deepLink });
     const publicPage = db.prepare("SELECT token FROM public_pages WHERE customer_id = ? AND revoked_at IS NULL LIMIT 1").get(customer.id);
-    if (publicPage) items.push({ label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
+    if (publicPage) items.push({ kind: "count", label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
     res.json({ items });
   });
 
@@ -118,6 +171,39 @@ function createApp() {
 
   app.get("/api/me", (req, res) => res.json(authUser(req)));
 
+  // Profil für das Assistent-Widget (Vertrag 2.4). status hat KEIN Assistent-Backend: es gibt
+  // kein `/api/assistant/interpret`, und `OPTIONS` darauf wird bewusst nicht beantwortet — das
+  // Widget blendet seinen Knopf dann aus (shared/assistant-widget.js prüft `Allow: POST`).
+  // Das Profil steht trotzdem hier, damit die Console die Beispiele kennt, sobald ein Backend
+  // dazukommt.
+  app.get("/api/assistant/profile", (req, res) => {
+    res.json({
+      title: "Monitoring-Assistent",
+      intro: "Fragen zur aktuellen Lage: welche Alarme zusammengehören, wen sie betreffen und was als Nächstes zu tun ist.",
+      placeholder: "Was ist gerade gestört?",
+      examples: [
+        "Gruppiere die aktuellen Alarme nach Ursache",
+        "Was ist die wahrscheinliche Ursache für <Monitor>?",
+        "Welche Kunden sind von <Host> betroffen?",
+        "Erstelle einen Ticketentwurf für den Backup-Ausfall",
+      ],
+      capabilities: [
+        { key: "alerts.list", label: "Aktuelle Alarme lesen", risk: "read" },
+        { key: "alerts.group", label: "Alarme nach Ursache gruppieren", risk: "read" },
+        { key: "customers.affected", label: "Betroffene Kunden ermitteln", risk: "read" },
+        { key: "ticket.draft", label: "Ticketentwurf vorschlagen (nur Vorschlag, kein Anlegen)", risk: "read" },
+      ],
+    });
+  });
+
+  // Dieselben Alarme wie der Fan-out, nur reicher und für die eigene Oberfläche: die Übersicht
+  // braucht Quittierung, Wartungsfenster, letzte erfolgreiche Prüfung und die Gruppierung.
+  app.get("/api/attention", (req, res) => {
+    const now = Date.now();
+    const alerts = collectAlerts(db, { now, baseUrl: PUBLIC_BASE_URL });
+    res.json({ groups: groupAlerts(alerts), generatedAt: now });
+  });
+
   // --- Monitors ------------------------------------------------------------------------------
   function monitorRow(row) {
     return {
@@ -132,13 +218,18 @@ function createApp() {
       active: !!row.active,
       locked: !!row.locked,
       sortOrder: row.sort_order,
+      owner: row.owner || null,
+      escalatedAt: row.escalated_at ?? null,
+      escalatedTo: row.escalated_to || null,
+      ticketRef: row.ticket_ref || null,
     };
   }
   function stateRow(row) {
-    if (!row) return { state: "unknown", lastCheckAt: null, lastUp: null, lastLatencyMs: null, lastDetail: null, lastMeta: null };
+    if (!row) return { state: "unknown", lastCheckAt: null, lastOkAt: null, lastUp: null, lastLatencyMs: null, lastDetail: null, lastMeta: null };
     return {
       state: row.state,
       lastCheckAt: row.last_check_at,
+      lastOkAt: row.last_ok_at ?? null,
       lastUp: row.last_up == null ? null : !!row.last_up,
       lastLatencyMs: row.last_latency_ms,
       lastDetail: row.last_detail,
@@ -448,6 +539,93 @@ function createApp() {
         curl: `curl "${base}"`,
       },
     });
+  });
+
+  // --- Alarmbearbeitung: quittieren, zuweisen, eskalieren, Ticket verknüpfen -------------------
+  // Jede dieser Aktionen landet im vorhandenen Änderungslog (`alert_log`, Reiter „Alarme"), damit
+  // nachvollziehbar bleibt, wer eine Störung leise gestellt oder übernommen hat. `channel_id`
+  // bleibt NULL — es ging kein Kanal raus, es war eine Bedienhandlung.
+  function logAlertAction(monitorId, kind, detail) {
+    db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, NULL, ?, ?, 1, ?)").run(monitorId, kind, Date.now(), detail);
+  }
+  function actorName(req) {
+    const user = authUser(req);
+    return user.name || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+  }
+  // Freitext aus dem Formular: Länge begrenzen, leer heißt null. Ablehnender Schritt vor dem
+  // Schreiben, nicht „so gut es geht" beim Lesen (Bauregel 16).
+  function optionalText(value, max, field, res) {
+    if (value == null || value === "") return null;
+    const text = String(value).trim();
+    if (!text) return null;
+    if (text.length > max) {
+      res.status(400).json({ error: `${field} darf höchstens ${max} Zeichen lang sein` });
+      return undefined;
+    }
+    return text;
+  }
+
+  app.post("/api/monitors/:id/ack", requireAdmin, (req, res) => {
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
+    const note = optionalText(req.body?.note, 500, "Notiz", res);
+    if (note === undefined) return;
+    const minutes = req.body?.untilMinutes == null ? null : Number(req.body.untilMinutes);
+    if (minutes != null && (!Number.isFinite(minutes) || minutes <= 0 || minutes > 7 * 24 * 60)) {
+      return res.status(400).json({ error: "Dauer muss zwischen 1 Minute und 7 Tagen liegen" });
+    }
+    const now = Date.now();
+    const until = minutes == null ? null : now + minutes * 60000;
+    const by = actorName(req);
+    db.prepare(
+      `INSERT INTO alert_acks (monitor_id, acked_by, acked_at, note, until) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(monitor_id) DO UPDATE SET acked_by = excluded.acked_by, acked_at = excluded.acked_at, note = excluded.note, until = excluded.until`
+    ).run(row.id, by, now, note, until);
+    logAlertAction(row.id, "ack", `quittiert von ${by}${until ? ` bis ${new Date(until).toISOString()}` : ""}${note ? ` — ${note}` : ""}`);
+    res.json({ ok: true, ackedBy: by, ackedAt: now, until });
+  });
+
+  app.post("/api/monitors/:id/unack", requireAdmin, (req, res) => {
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
+    const info = db.prepare("DELETE FROM alert_acks WHERE monitor_id = ?").run(row.id);
+    if (info.changes > 0) logAlertAction(row.id, "unack", `Quittierung aufgehoben von ${actorName(req)}`);
+    res.json({ ok: true });
+  });
+
+  // Zuständigkeit. Leerer Wert = wieder niemand zuständig; „Übernehmen" schickt den eigenen Namen.
+  app.post("/api/monitors/:id/assign", requireAdmin, (req, res) => {
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
+    const owner = optionalText(req.body?.owner, 120, "Zuständiger", res);
+    if (owner === undefined) return;
+    db.prepare("UPDATE monitors SET owner = ?, updated_at = ? WHERE id = ?").run(owner, Date.now(), row.id);
+    logAlertAction(row.id, "assign", owner ? `${owner} ist zuständig (gesetzt von ${actorName(req)})` : `Zuständigkeit aufgehoben von ${actorName(req)}`);
+    res.json({ ok: true, owner });
+  });
+
+  app.post("/api/monitors/:id/escalate", requireAdmin, (req, res) => {
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
+    const to = optionalText(req.body?.to, 120, "Eskalationsziel", res);
+    if (to === undefined) return;
+    if (!to) return res.status(400).json({ error: "An wen eskaliert wird, muss angegeben werden" });
+    const now = Date.now();
+    db.prepare("UPDATE monitors SET escalated_at = ?, escalated_to = ?, updated_at = ? WHERE id = ?").run(now, to, now, row.id);
+    logAlertAction(row.id, "escalate", `eskaliert an ${to} von ${actorName(req)}`);
+    res.json({ ok: true, escalatedAt: now, escalatedTo: to });
+  });
+
+  // Ticketbezug ist bewusst manuell: status legt kein Ticket an, es merkt sich nur die Nummer
+  // bzw. die URL, die beim Anlegen in `tickets` herauskam.
+  app.post("/api/monitors/:id/link-ticket", requireAdmin, (req, res) => {
+    const row = findVisibleMonitor(req, res);
+    if (!row) return;
+    const ref = optionalText(req.body?.ticketRef, 200, "Ticketbezug", res);
+    if (ref === undefined) return;
+    db.prepare("UPDATE monitors SET ticket_ref = ?, updated_at = ? WHERE id = ?").run(ref, Date.now(), row.id);
+    logAlertAction(row.id, "ticket", ref ? `Ticket verknüpft: ${ref} (${actorName(req)})` : `Ticketbezug entfernt von ${actorName(req)}`);
+    res.json({ ok: true, ticketRef: ref });
   });
 
   // --- Customers ------------------------------------------------------------------------------
