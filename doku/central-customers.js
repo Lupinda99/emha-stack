@@ -10,7 +10,7 @@
 // KEIN `require("express")` hier (bewusst kein express.Router()): central-customers.test.js läuft
 // ungated bei jedem `node --test`, auch im nackten node:20-alpine ohne node_modules (siehe
 // scripts/ci.sh) — ein Modul, das node_modules braucht, wäre dort nicht ladbar. Eine gewöhnliche
-// `(req, res, next) => …`-Funktion tut es für zwei Routen genauso gut; server.js hat express
+// `(req, res, next) => …`-Funktion tut es für drei Routen genauso gut; server.js hat express
 // längst geladen, wenn es diese Funktion per `app.use(pfad, fn)` einhängt.
 "use strict";
 
@@ -141,6 +141,47 @@ async function buildDevices(pool, centralId) {
     ),
   ]);
   return { devices: [...rackRes.rows, ...generalRes.rows] };
+}
+
+// Benutzer eines Kunden für das „Betrifft"-Feld einer Tätigkeit in tickets (Übersicht-Runde
+// 2026-09-22, Vertrag 2.6). Geliefert werden AUSSCHLIESSLICH die fünf Felder aus USER_FIELDS —
+// kein Passwort, keine Notiz („sonstiges" steht in der Praxis voller Zugangshinweise), kein
+// verknüpftes Gerät. Doppelt abgesichert: die Abfrage liest die Geheimspalten gar nicht erst, und
+// toInternalUser baut jede Zeile aus der Positivliste neu auf, statt Spalten wegzulassen — eine
+// später in das SELECT gerutschte Spalte käme so trotzdem nicht heraus.
+//
+// doku hat keine eigenen Spalten für Anmeldenamen und Abteilung: `benutzer` ist ein Freitext,
+// der je nach Import „Max Mustermann" oder „mmustermann" enthält. `username` wird deshalb nur
+// gesetzt, wenn der Wert wie ein Anmeldename aussieht (keine Leerzeichen), `department` bleibt
+// leer — lieber ein leeres Feld als eine geratene Abteilung.
+// Gelöschte Benutzer stehen nicht mehr in it_users (sie liegen in record_trash, Migration 021),
+// ein eigener deleted_at-Filter ist deshalb nicht nötig.
+const USER_FIELDS = ["id", "name", "username", "email", "department"];
+const USERS_LIMIT = 500;
+
+function toInternalUser(row) {
+  const name = String(row.benutzer || "").trim();
+  const email = String(row.email || "").trim();
+  return {
+    id: row.id,
+    name: name || email || `Benutzer ${row.id}`,
+    username: name && !/\s/.test(name) ? name : "",
+    email,
+    department: "",
+  };
+}
+
+async function buildUsers(pool, centralId) {
+  const customerId = await findLocalId(pool, centralId);
+  if (!customerId) return null;
+  const { rows } = await pool.query(
+    `SELECT id, benutzer, email FROM it_users
+      WHERE customer_id = $1
+      ORDER BY lower(benutzer), id
+      LIMIT ${USERS_LIMIT}`,
+    [customerId]
+  );
+  return { users: rows.slice(0, USERS_LIMIT).map(toInternalUser) };
 }
 
 // --- Console-Fan-out: /api/internal/attention, /api/internal/search, /api/internal/reconcile -----
@@ -769,10 +810,10 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // `/api/internal/customers` eingehängt zu sein (server.js) — `req.path` ist dann bereits relativ
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
-// die zwei bekannten Pfade werden von dieser Funktion überhaupt beantwortet.
+// die drei bekannten Pfade (summary, devices, users) werden von dieser Funktion überhaupt beantwortet.
 function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials }) {
   return function internalCustomersMiddleware(req, res, next) {
-    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices)$/.exec(req.path);
+    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users)$/.exec(req.path);
     if (!m) return next();
     if (!secretMatches(req, secret)) return res.status(404).end();
     const centralId = decodeURIComponent(m[1]);
@@ -780,7 +821,9 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const work =
       m[2] === "summary"
         ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials })
-        : buildDevices(pool, centralId);
+        : m[2] === "users"
+          ? buildUsers(pool, centralId)
+          : buildDevices(pool, centralId);
     // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
     // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
     // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
@@ -849,6 +892,8 @@ module.exports = {
   findLocalId,
   buildSummary,
   buildDevices,
+  buildUsers,
+  USER_FIELDS,
   internalCustomersRouter,
   reactivateCentral,
   // Console-Fan-out (Ops-Console 2026-09-22)

@@ -15,7 +15,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 const { enabled } = require("./test-db");
-const { secretMatches, findLocalId, buildSummary, buildDevices, internalCustomersRouter } = require("./central-customers");
+const { secretMatches, findLocalId, buildSummary, buildDevices, buildUsers, USER_FIELDS, internalCustomersRouter } = require("./central-customers");
 
 // Ein Pool-Double, das nur die Query-Texte mitschreibt und feste Zeilen zurückgibt — kein
 // echtes SQL, central-customers.js entscheidet nur "welche Abfrage mit welchen Parametern",
@@ -136,6 +136,63 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
 });
 
+// --- Benutzer für das „Betrifft"-Feld in tickets (Übersicht-Runde, Vertrag 2.6) ---------------
+
+test("buildUsers: unbekannte central_id liefert null (404-Fall)", async () => {
+  const pool = fakePool([[/FROM customers/, []]]);
+  assert.equal(await buildUsers(pool, "central-x"), null);
+});
+
+test("buildUsers: liefert nur id, name, username, email, department — nie Passwort oder Notiz", async () => {
+  // Das Pool-Double gibt absichtlich MEHR Spalten zurück, als die Abfrage verlangt (so, als wäre
+  // jemand später ein `SELECT *` hineingerutscht) — herauskommen dürfen trotzdem nur die fünf.
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [
+      /FROM it_users/,
+      [
+        { id: 1, benutzer: "mmustermann", email: "m@example.test", passwort: "enc:v1:geheim", sonstiges: "PIN 1234", geraet: "PC-01", linked_general_device_id: "3" },
+        { id: 2, benutzer: "Erika Muster", email: "", passwort: "Klartext!", sonstiges: "" },
+      ],
+    ],
+  ]);
+  const { users } = await buildUsers(pool, "central-x");
+  assert.equal(users.length, 2);
+  for (const u of users) {
+    assert.deepEqual(Object.keys(u).sort(), [...USER_FIELDS].sort());
+    const json = JSON.stringify(u);
+    assert.ok(!/passwort|geheim|Klartext|PIN|sonstiges|linked|geraet/i.test(json), `Geheimfeld in ${json}`);
+  }
+  assert.deepEqual(users[0], { id: 1, name: "mmustermann", username: "mmustermann", email: "m@example.test", department: "" });
+  // Ein Name mit Leerzeichen ist kein Anmeldename — lieber leer als geraten.
+  assert.equal(users[1].username, "");
+  assert.equal(users[1].name, "Erika Muster");
+});
+
+test("buildUsers: die Abfrage liest keine Geheimspalten und ist auf 500 begrenzt", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM it_users/, []],
+  ]);
+  await buildUsers(pool, "central-x");
+  const q = pool.calls.find((c) => /FROM it_users/.test(c.sql));
+  assert.ok(q, "keine Abfrage auf it_users");
+  const selectList = /SELECT([\s\S]*?)FROM/.exec(q.sql)[1];
+  assert.ok(!/passwort|sonstiges|\*/.test(selectList), `SELECT-Liste enthält Geheimspalten: ${selectList}`);
+  assert.match(q.sql, /LIMIT 500/);
+  assert.deepEqual(q.params, [7]);
+});
+
+test("buildUsers: schneidet auch eine zu lange Antwort auf 500 ab", async () => {
+  const many = Array.from({ length: 600 }, (_, i) => ({ id: i + 1, benutzer: `u${i}`, email: "" }));
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM it_users/, many],
+  ]);
+  const { users } = await buildUsers(pool, "central-x");
+  assert.equal(users.length, 500);
+});
+
 // --- Middleware: gegen einen echten (aber leichten) HTTP-Server, kein Mock von req/res für die
 // Statuscodes — ein 404 muss wirklich als HTTP-404 rausgehen, nicht nur als Rückgabewert. Braucht
 // express (siehe Dateikopf) und läuft deshalb nur, wenn node_modules da ist.
@@ -238,6 +295,30 @@ if (!enabled) {
     });
   });
 
+  test("internalCustomersRouter: /users mit bekannter central_id -> 200, nur die fünf Felder", async () => {
+    const pool = fakePool([
+      [/FROM customers/, [{ id: 7 }]],
+      [/FROM it_users/, [{ id: 1, benutzer: "mmustermann", email: "m@example.test", passwort: "geheim" }]],
+    ]);
+    const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
+    await withRouter(middleware, async (base) => {
+      const res = await getJson(`${base}/central-x/users`, { "X-Internal-Auth": "richtig" });
+      assert.equal(res.status, 200);
+      assert.equal(res.json.users.length, 1);
+      assert.deepEqual(Object.keys(res.json.users[0]).sort(), [...USER_FIELDS].sort());
+      assert.ok(!JSON.stringify(res.json).includes("geheim"));
+    });
+  });
+
+  test("internalCustomersRouter: /users mit unbekannter central_id -> 404, falsches Secret -> 404", async () => {
+    const pool = fakePool([[/FROM customers/, []]]);
+    const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
+    await withRouter(middleware, async (base) => {
+      assert.equal((await getJson(`${base}/unbekannt/users`, { "X-Internal-Auth": "richtig" })).status, 404);
+      assert.equal((await getJson(`${base}/central-x/users`, { "X-Internal-Auth": "falsch" })).status, 404);
+    });
+  });
+
   test("internalCustomersRouter: unbekannter Pfad unter dem Präfix geht per next() weiter (404 der Test-App, nicht 404 der Middleware)", async () => {
     const pool = fakePool([]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
@@ -245,7 +326,7 @@ if (!enabled) {
       const res = await getJson(`${base}/central-x/unbekannt`, { "X-Internal-Auth": "richtig" });
       // Kein next()-Handler in dieser Mini-Test-App -> Express' eigenes "Cannot GET" — der Punkt
       // ist nur: die Middleware selbst antwortet hier NICHT mit ihrem eigenen 404 (das täte sie
-      // nur für /summary und /devices), sie lässt die Anfrage durch.
+      // nur für /summary, /devices und /users), sie lässt die Anfrage durch.
       assert.equal(res.status, 404);
     });
   });
