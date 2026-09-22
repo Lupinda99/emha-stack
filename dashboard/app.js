@@ -1,562 +1,354 @@
-// Dashboard = Operations Console (Umbau 2026-09-22, Auftrag
-// docs/superpowers/plans/2026-09-22-auftrag-umsetzung-dashboard.md, Vertrag
-// docs/superpowers/specs/2026-09-22-ops-console-design.md Abschnitt 2.1/2.5).
-//
-// Zwei Datenquellen, beide optional (die Seite ist statisch, `/api/console/*` kommt erst mit dem
-// Kundenstamm-Ausbau parallel dieser Runde — bis dahin läuft alles im "statischen Modus" weiter,
-// genau wie die Seite heute schon ohne Backend auskommt):
-//   GET /api/console/nav        -> Rechte je Modul, Favoriten, zuletzt geöffnete Kunden
-//   GET /api/console/attention  -> Attention Queue (Fan-out über alle Module im Kundenstamm)
-// Beides `same-origin`, kein Secret hier — die Console-API prüft `X-Console-Auth`/`X-Internal-Auth`
-// serverseitig, dieser Client schickt nur `credentials: "same-origin"` (Standard) mit.
+// Dashboard controller. Existing console endpoints, customer context and SSO are retained.
 (function () {
   "use strict";
-
-  const stack = window.stack || null; // aus /shared/links.js — liefert stack.url(app), stack.domain
-
-  // ---------------------------------------------------------------------
-  // Modul-Register: jede Kachel/jeder Toolbox-Chip trägt data-slug. Eine Stelle, die beide Formen
-  // gleich behandelt, statt Kacheln und Chips getrennt zu verdrahten.
-  // ---------------------------------------------------------------------
-  const moduleEls = Array.from(document.querySelectorAll("[data-slug]"));
-  const moduleBySlug = new Map(moduleEls.map((el) => [el.dataset.slug, el]));
-
-  function moduleLabel(el) {
-    const name = el.querySelector(".name");
-    if (name) return name.textContent.trim();
-    const span = el.querySelector("span");
-    return span ? span.textContent.trim() : el.dataset.slug;
+  const $ = (id) => document.getElementById(id);
+  const cards = Array.from(document.querySelectorAll(".app-card[data-slug]"));
+  const bySlug = new Map(cards.map(card => [card.dataset.slug, card]));
+  const filters = Array.from(document.querySelectorAll("[data-filter]"));
+  const titles = { all: "Alle Apps", favorites: "Favoriten", kunden: "Kunden & Dokumentation", service: "Service & Prozesse", infra: "Infrastruktur", tools: "Werkzeuge" };
+  const dialog = $("attention-dialog");
+  // Move the actual section, so keyboard order matches the mobile layout.
+  const mobileLayout = window.matchMedia("(max-width: 640px)");
+  function placeRecentCustomers() {
+    const anchor = mobileLayout.matches ? document.querySelector(".app-catalog") : $("attention-section");
+    anchor.after($("recent-customers-section"));
   }
-  function moduleIcon(el) {
-    const svg = el.querySelector("svg");
-    return svg ? svg.cloneNode(true) : null;
+  mobileLayout.addEventListener("change", placeRecentCustomers);
+  placeRecentCustomers();
+  const PAGE_SIZE = 6;
+  const severityNames = { critical: "Kritisch", warning: "Warnung", info: "Hinweis" };
+  const rank = { critical: 0, warning: 1, info: 2 };
+  let category = "all", favorites = [], navAvailable = false, saving = false;
+  let activeCustomer = window.stackShell?.customer || null;
+  const initialCustomerId = new URLSearchParams(location.search).get("customer");
+  if (!activeCustomer && initialCustomerId) activeCustomer = { id: initialCustomerId };
+  let queue = { items: [], mine: [], degraded: [], available: false, mineAvailable: false, mineOn: false, page: 0, severity: "all", loaded: false };
+  let requestNumber = 0, currentRequest = null;
+  let dialogOpener = null;
+  const nameOf = (card) => card.querySelector(".name").textContent.trim();
+  const allowed = (card) => card.dataset.allowed !== "false";
+  const customerUrl = (id) => (window.stack?.url("customers") || "https://customers." + location.hostname) + "/#/kunden/" + encodeURIComponent(id);
+  function node(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
   }
-
-  function customersUrl() {
-    return stack ? stack.url("customers") : `https://customers.${location.hostname.split(".").slice(1).join(".") || location.hostname}`;
+  function safeUrl(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    try { const url = new URL(raw, location.origin); return ["http:", "https:"].includes(url.protocol) ? url.href : null; }
+    catch { return null; }
   }
-  function customerRecordUrl(id) {
-    return `${customersUrl()}/#/kunden/${encodeURIComponent(id)}`;
+  async function json(url, options = {}) {
+    const response = await fetch(url, { ...options, headers: { Accept: "application/json", ...options.headers } });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    return response.json();
   }
-
-  // ---------------------------------------------------------------------
-  // Live-Region — dasselbe Muster wie know/public/app.js (announce() an #live-status): leeren und
-  // kurz warten erzwingt die Ansage auch bei zweimal derselben Meldung. Hier zusätzlich nur bei
-  // tatsächlicher Änderung aufgerufen (Auftrag 2: "nur bei Änderung").
-  // ---------------------------------------------------------------------
-  const liveStatus = document.getElementById("live-status");
-  let lastAnnounced = "";
-  function announce(message) {
-    if (!liveStatus || message === lastAnnounced) return;
-    lastAnnounced = message;
-    liveStatus.textContent = "";
-    setTimeout(() => {
-      liveStatus.textContent = message;
-    }, 50);
-  }
-
-  // ---------------------------------------------------------------------
-  // Zeitformat: "seit 4 Min." / "seit 26 h" / "seit 3 Tage" (Auftrag 1b, wörtliche Beispiele).
-  // ---------------------------------------------------------------------
-  function formatAge(iso) {
-    const then = new Date(iso).getTime();
-    if (Number.isNaN(then)) return "seit unbekannt";
-    const minutes = Math.max(0, Math.round((Date.now() - then) / 60000));
-    if (minutes < 60) return `seit ${minutes} Min.`;
-    const hours = Math.round(minutes / 60);
-    if (hours < 48) return `seit ${hours} h`;
-    const days = Math.round(hours / 24);
-    return days === 1 ? "seit 1 Tag" : `seit ${days} Tage`;
-  }
-
-  // ---------------------------------------------------------------------
-  // "Zuletzt verwendet" (lokal, localStorage) — bestehende Funktion, unverändert im Prinzip,
-  // jetzt slug-basiert statt href-basiert, damit sie Kacheln UND Toolbox-Chips gleich behandelt.
-  // Bleibt aktiv als Fallback: ohne Console-API ist das die einzige Wiedereinstiegshilfe.
-  // ---------------------------------------------------------------------
-  const RECENT_KEY = "emha_dashboard_recent";
-  const MAX_RECENT = 5;
-  function getRecentSlugs() {
-    try {
-      return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
-    } catch {
-      return [];
-    }
+  function announce(text) { $("live-status").textContent = text; }
+  function recentSlugs() {
+    try { const value = JSON.parse(localStorage.getItem("emha_dashboard_recent") || "[]"); return Array.isArray(value) ? value.filter(s => typeof s === "string").slice(0, 5) : []; }
+    catch { return []; }
   }
   function recordVisit(slug) {
-    try {
-      const list = getRecentSlugs().filter((s) => s !== slug);
-      list.unshift(slug);
-      localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, MAX_RECENT)));
-    } catch {
-      // localStorage unavailable (private mode etc.) — reine Konvenienz, fine to skip.
-    }
+    try { localStorage.setItem("emha_dashboard_recent", JSON.stringify([slug, ...recentSlugs().filter(s => s !== slug)].slice(0, 5))); } catch {}
   }
-  moduleEls.forEach((el) => {
-    el.addEventListener("click", () => recordVisit(el.dataset.slug));
-  });
-
-  function renderChipList(containerId, sectionId, entries) {
-    const section = document.getElementById(sectionId);
-    const list = document.getElementById(containerId);
-    if (!section || !list) return;
-    if (entries.length === 0) {
-      section.classList.add("hidden");
-      list.innerHTML = "";
-      return;
-    }
-    section.classList.remove("hidden");
-    list.innerHTML = "";
-    entries.forEach((entry) => list.appendChild(entry));
+  function renderRecent() {
+    const list = $("recent-modules-list");
+    list.replaceChildren();
+    recentSlugs().forEach(slug => {
+      const card = bySlug.get(slug);
+      if (!card || !allowed(card)) return;
+      const link = node("a", "recent-customer", nameOf(card));
+      link.href = card.querySelector(".app-link").href;
+      link.addEventListener("click", () => recordVisit(slug));
+      list.append(link);
+    });
+    $("recent-modules-section").classList.toggle("hidden", !list.children.length);
   }
+  cards.forEach(card => card.querySelector(".app-link").addEventListener("click", () => recordVisit(card.dataset.slug)));
 
-  function moduleChip(slug, labelOverride) {
-    const source = moduleBySlug.get(slug);
-    if (!source) return null;
-    const link = document.createElement("a");
-    link.className = "chip";
-    link.href = source.getAttribute("href");
-    const icon = moduleIcon(source);
-    if (icon) link.appendChild(icon);
-    const label = document.createElement("span");
-    label.textContent = labelOverride || moduleLabel(source);
-    link.appendChild(label);
-    link.addEventListener("click", () => recordVisit(slug));
-    return link;
-  }
-
-  function renderRecentModulesLocal() {
-    const entries = getRecentSlugs()
-      .map((slug) => moduleChip(slug))
-      .filter(Boolean);
-    renderChipList("recent-modules-list", "recent-modules-section", entries);
-  }
-
-  // ---------------------------------------------------------------------
-  // Modulsuche (bestehend, jetzt sekundär unter der Queue) — durchsucht Kacheln (Name+Beschreibung)
-  // und Toolbox-Chips (Name), unabhängig von der Rechtefilterung der Console-API.
-  // ---------------------------------------------------------------------
-  const searchInput = document.getElementById("module-search");
-  const searchStatus = document.getElementById("module-search-status");
   function applyFilter() {
-    const q = searchInput.value.trim().toLowerCase();
+    const q = $("module-search").value.trim().toLocaleLowerCase("de");
     let visible = 0;
-    let total = 0;
-    moduleEls.forEach((el) => {
-      if (el.dataset.allowed === "false") return; // nicht berechtigt: zählt nicht mit, bleibt versteckt
-      total++;
-      const name = moduleLabel(el).toLowerCase();
-      const descEl = el.querySelector(".desc");
-      const desc = descEl ? descEl.textContent.toLowerCase() : "";
-      const match = !q || name.includes(q) || desc.includes(q);
-      // .hidden (tokens.css, !important) — nicht das native `hidden`-Attribut, das mit der
-      // eigenen `.module { display: flex }`/`.chip { display: inline-flex }`-Regel (gleiche
-      // Spezifität, eigenes Stylesheet) je nach Quellreihenfolge überschrieben werden kann.
-      el.classList.toggle("hidden", !match);
-      if (match) visible++;
+    cards.forEach(card => {
+      const slug = card.dataset.slug;
+      const inCategory = category === "all" || category === "favorites" && favorites.includes(slug) || card.dataset.group === category;
+      const matches = (nameOf(card) + " " + slug + " " + card.querySelector(".desc").textContent).toLocaleLowerCase("de").includes(q);
+      const show = allowed(card) && inCategory && matches;
+      card.classList.toggle("hidden", !show);
+      if (show) visible++;
     });
-    searchStatus.textContent = q ? `${visible} von ${total} Modulen passend zu „${q}“` : "";
+    $("catalog-heading").textContent = titles[category];
+    $("module-count").textContent = visible;
+    $("module-search-status").textContent = visible + (visible === 1 ? " App" : " Apps") + (q ? " gefunden für „" + q + "“." : " in " + titles[category] + ".");
+    $("module-empty").classList.toggle("hidden", visible !== 0);
+    const noFavorites = category === "favorites" && !favorites.some(slug => bySlug.has(slug) && allowed(bySlug.get(slug)));
+    $("module-empty-heading").textContent = noFavorites ? "Deine wichtigsten Apps, direkt zur Hand." : "Keine Apps gefunden";
+    $("module-empty-description").textContent = noFavorites ? "Markiere Apps mit dem Stern. Sie erscheinen dann hier." : "Versuche einen anderen Suchbegriff oder wähle einen anderen Bereich.";
+    filters.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.filter === category)));
+    document.querySelectorAll("[data-count]").forEach(el => {
+      const group = el.dataset.count;
+      el.textContent = cards.filter(card => allowed(card) && (group === "all" || group === "favorites" && favorites.includes(card.dataset.slug) || group === card.dataset.group)).length;
+    });
+    $("module-count-footer").textContent = cards.filter(allowed).length + " Apps verfügbar";
   }
-  searchInput.addEventListener("input", applyFilter);
-
-  // "/" fokussiert die Suche von überall, außer man tippt schon woanders (Command Palette bekommt
-  // Ctrl+K von der Shell — dieses Kürzel bleibt für die sekundäre Modulsuche, Auftrag 1e).
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key !== "/") return;
-    const active = document.activeElement;
-    if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable)) return;
+  filters.forEach(button => button.addEventListener("click", () => {
+    category = button.dataset.filter;
+    $("module-search").value = "";
+    applyFilter();
+  }));
+  $("module-search").addEventListener("input", applyFilter);
+  $("module-reset").addEventListener("click", () => { category = "all"; $("module-search").value = ""; applyFilter(); $("module-search").focus(); });
+  document.querySelector(".global-search-trigger").addEventListener("click", () => window.stackShell?.openPalette());
+  document.addEventListener("keydown", ev => {
+    if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey || dialog.open || window.stackDialog?.isOpen()) return;
+    if (document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
     ev.preventDefault();
-    searchInput.focus();
+    $("module-search").focus();
   });
 
-  function updateFooterCount() {
-    const count = moduleEls.filter((el) => el.dataset.allowed !== "false").length;
-    const el = document.getElementById("module-count-footer");
-    if (el) el.textContent = `${count} Module aktiv`;
-  }
-
-  // ---------------------------------------------------------------------
-  // GET /api/console/nav — Rechte, Favoriten, zuletzt geöffnete Kunden. 404/Netzwerkfehler heißt:
-  // Console noch nicht aktiv, statischer Modus — alle Module zeigen, lokale "Zuletzt verwendet"
-  // als Fallback.
-  // ---------------------------------------------------------------------
-  async function loadNav() {
-    let res;
-    try {
-      res = await fetch("/api/console/nav", { headers: { Accept: "application/json" } });
-    } catch {
-      res = null;
-    }
-    if (!res || !res.ok) {
-      updateFooterCount();
-      renderRecentModulesLocal();
-      return null;
-    }
-    let data;
-    try {
-      data = await res.json();
-    } catch {
-      updateFooterCount();
-      renderRecentModulesLocal();
-      return null;
-    }
-
-    (data.modules || []).forEach((mod) => {
-      const el = moduleBySlug.get(mod.slug);
-      if (!el) return;
-      const allowed = mod.allowed !== false;
-      el.dataset.allowed = allowed ? "true" : "false";
-      el.classList.toggle("hidden", !allowed);
+  function renderFavorites() {
+    document.querySelectorAll("[data-favorite]").forEach(button => {
+      const slug = button.dataset.favorite, isFavorite = favorites.includes(slug), name = nameOf(bySlug.get(slug));
+      button.setAttribute("aria-pressed", String(isFavorite));
+      button.setAttribute("aria-label", name + (isFavorite ? " aus Favoriten entfernen" : " als Favorit speichern"));
+      button.title = isFavorite ? "Aus Favoriten entfernen" : "Als Favorit speichern";
+      button.firstElementChild.textContent = isFavorite ? "★" : "☆";
+      button.disabled = saving;
     });
-    updateFooterCount();
-    applyFilter(); // Suchstatus/Sichtbarkeit neu bewerten, falls schon getippt wurde
-
-    const prefs = data.prefs || {};
-    const recentCustomers = Array.isArray(prefs.recentCustomers) ? prefs.recentCustomers : [];
-    renderChipList(
-      "recent-customers-list",
-      "recent-customers-section",
-      recentCustomers.map((c) => {
-        const link = document.createElement("a");
-        link.className = "chip";
-        link.href = customerRecordUrl(c.id);
-        const label = document.createElement("span");
-        label.textContent = c.number ? `${c.name} · ${c.number}` : c.name;
-        link.appendChild(label);
-        link.addEventListener("click", () => setCustomerContext({ id: c.id, name: c.name, number: c.number }));
-        return link;
-      })
-    );
-
-    const favorites = Array.isArray(prefs.favorites) ? prefs.favorites : [];
-    renderChipList(
-      "favorites-list",
-      "favorites-section",
-      favorites.map((slug) => moduleChip(slug)).filter(Boolean)
-    );
-
-    return data;
   }
-
-  // ---------------------------------------------------------------------
-  // Kundenkontext: window.stackShell (shared/app-shell.js) ist die verbindliche Adresse — window.stack
-  // ist von links.js eingefroren (Object.freeze), app-shell.js kann .customer/.setCustomer deshalb
-  // nicht dort anhängen und veröffentlicht sie stattdessen unter window.stackShell (siehe dessen
-  // Kopfkommentar: "window.stack ist von links.js eingefroren, also ist window.stackShell die
-  // verbindliche Adresse"). Ereignis "stack:customer" auf document bleibt wie im Vertrag 2.1.
-  // Defensiv gelesen, falls app-shell.js (noch) nicht geladen ist — dann trägt ?customer= in der
-  // Adresse die Vorbelegung, ganz ohne Shell.
-  // ---------------------------------------------------------------------
-  let activeCustomer = null;
-  (function initCustomerFromUrl() {
-    const shell = window.stackShell;
-    if (shell && shell.customer) activeCustomer = shell.customer;
-    else {
-      const fromUrl = new URLSearchParams(location.search).get("customer");
-      if (fromUrl) activeCustomer = { id: fromUrl, name: null, number: null };
-    }
-  })();
-
-  function setCustomerContext(customer) {
-    activeCustomer = customer;
-    try {
-      if (window.stackShell && typeof window.stackShell.setCustomer === "function") {
-        window.stackShell.setCustomer(customer);
-      }
-    } catch {
-      // Shell (noch) nicht geladen — Klick navigiert trotzdem zur Kundenakte.
-    }
-  }
-
-  document.addEventListener("stack:customer", (ev) => {
-    activeCustomer = (ev && ev.detail) || null;
-    loadAttention();
-  });
-
-  function renderCustomerContextRow() {
-    const row = document.getElementById("attention-context");
-    const text = document.getElementById("attention-context-text");
-    const clear = document.getElementById("attention-context-clear");
-    if (!row || !text || !clear) return;
-    if (!activeCustomer) {
-      row.classList.add("hidden");
+  document.querySelectorAll("[data-favorite]").forEach(button => button.addEventListener("click", async () => {
+    if (saving) return;
+    const message = $("favorite-status");
+    if (!navAvailable) {
+      message.textContent = "Favoriten sind gerade nicht verfügbar. Bitte versuche es später erneut.";
+      message.classList.remove("hidden");
       return;
     }
-    row.classList.remove("hidden");
-    text.textContent = `Nur ${activeCustomer.name || "diesen Kunden"}`;
-    clear.onclick = () => {
-      activeCustomer = null;
-      const url = new URL(location.href);
-      url.searchParams.delete("customer");
-      history.replaceState(null, "", url.toString());
-      loadAttention();
-    };
-  }
-
-  // Review-Korrektur B11 (docs/plans/2026-09-22-review1-frontend.md): URLs aus dem Fan-out über die
-  // 15 Module (Attention Queue) ungeprüft in href/location.assign zu übernehmen, erlaubt einer
-  // kompromittierten oder fehlerhaften Quelle ein `javascript:`-Ziel — die CSP (script-src 'self')
-  // hält das nicht auf, weil kein externes Skript geladen wird. Nur http(s) durchlassen.
-  function safeUrl(raw) {
+    const slug = button.dataset.favorite;
+    const next = favorites.includes(slug) ? favorites.filter(s => s !== slug) : [...favorites, slug];
+    const nextFocus = category === "favorites" ? button.closest(".app-card").nextElementSibling?.querySelector(".favorite-button") : null;
+    saving = true;
+    renderFavorites();
     try {
-      const u = new URL(raw, location.origin);
-      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-      return u.href;
+      const result = await json("/api/console/prefs", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorites: next }) });
+      favorites = Array.isArray(result.prefs?.favorites) ? result.prefs.favorites : next;
+      message.classList.add("hidden");
+      applyFilter();
+      if (button.closest(".app-card").classList.contains("hidden")) (nextFocus && !nextFocus.closest(".hidden") ? nextFocus : $("module-search")).focus();
+      announce("Favoriten gespeichert.");
+      window.stackShell?.refreshNav();
     } catch {
-      return null;
-    }
+      message.textContent = "Favorit konnte nicht gespeichert werden. Bitte versuche es erneut.";
+      message.classList.remove("hidden");
+    } finally { saving = false; renderFavorites(); }
+  }));
+
+  async function loadNav() {
+    try {
+      const data = await json("/api/console/nav");
+      if (!Array.isArray(data.modules)) throw new Error("Invalid navigation");
+      navAvailable = true;
+      data.modules.forEach(mod => { const card = bySlug.get(mod.slug); if (card) card.dataset.allowed = String(mod.allowed !== false); });
+      if (!saving) favorites = Array.isArray(data.prefs?.favorites) ? data.prefs.favorites : [];
+      const list = $("recent-customers-list");
+      list.replaceChildren();
+      const recent = Array.isArray(data.prefs?.recentCustomers) ? data.prefs.recentCustomers : [];
+      recent.slice(0, 3).forEach(customer => {
+        if (!customer.id || bySlug.get("customers")?.dataset.allowed === "false") return;
+        const link = node("a", "recent-customer");
+        link.href = customerUrl(customer.id);
+        link.title = [customer.name, customer.number].filter(Boolean).join(" · ");
+        link.append(node("span", "", customer.name));
+        link.addEventListener("click", () => window.stackShell?.setCustomer({ id: customer.id, name: customer.name, number: customer.number }));
+        list.append(link);
+      });
+      $("recent-customers-section").classList.toggle("hidden", !list.children.length);
+    } catch { navAvailable = false; }
+    renderFavorites();
+    applyFilter();
+    renderRecent();
   }
 
-  // ---------------------------------------------------------------------
-  // Attention Queue
-  // ---------------------------------------------------------------------
-  const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
-  // Wortlaut aus shared/tokens.css (Kommentar bei .attention-row: "● kritisch, ! Warnung, i Info" —
-  // das Zeichen ist aria-hidden, das Wort trägt die Aussage für alle, die die Farbe nicht sehen).
-  const SEVERITY_SIGN = { critical: "●", warning: "!", info: "i" };
-  const SEVERITY_WORD = { critical: "kritisch", warning: "Warnung", info: "Info" };
-
-  let queueState = { items: [], mineItems: [], degraded: [], healthy: null, mineOn: false, available: false };
-
-  function metaField(labelText, valueText) {
-    const span = document.createElement("span");
-    span.textContent = `${labelText}: ${valueText}`;
-    return span;
+  function formatAge(iso) {
+    const time = new Date(iso).getTime();
+    if (!Number.isFinite(time)) return "Zeitpunkt unbekannt";
+    const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+    if (minutes < 60) return "Seit " + minutes + " Min.";
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return "Seit " + hours + " Std.";
+    return "Seit " + Math.floor(hours / 24) + " Tagen";
   }
-
-  // Markup laut Review-Korrektur B7 (docs/plans/2026-09-22-review1-frontend.md): geteilte Klassen
-  // aus shared/tokens.css (.attention-row/-severity/-sign/-main/-object/-problem/-meta/-action),
-  // Schwere über row.classList.add("is-" + item.severity) statt eines lokalen data-Attributs —
-  // die vorherige dashboard-eigene .attention-row-Kopie kollidierte mit der geteilten Regel
-  // (align-items/flex-wrap gingen verloren, rechtsbündige Elemente rutschten nach links).
-  function buildAttentionRow(item) {
-    const row = document.createElement("div");
-    row.className = `attention-row is-${item.severity}`;
-
-    const severity = document.createElement("span");
-    severity.className = "attention-severity";
-    const sign = document.createElement("span");
-    sign.className = "attention-sign";
-    sign.setAttribute("aria-hidden", "true");
-    sign.textContent = SEVERITY_SIGN[item.severity] || "";
-    severity.appendChild(sign);
-    severity.appendChild(document.createTextNode(SEVERITY_WORD[item.severity] || item.severity));
-    row.appendChild(severity);
-
-    const main = document.createElement("div");
-    main.className = "attention-main";
-
-    if (item.customer && item.customer.id) {
-      const custLink = document.createElement("a");
-      custLink.href = customerRecordUrl(item.customer.id);
-      custLink.textContent = item.customer.name;
-      main.appendChild(custLink);
-      main.appendChild(document.createTextNode(" "));
+  function renderSummary() {
+    const count = queue.items.length;
+    $("attention-total").textContent = queue.available ? count : queue.loaded ? "?" : "…";
+    $("attention-summary").textContent = !queue.loaded ? "Übersicht wird geladen."
+      : !queue.available ? "Daten momentan nicht verfügbar."
+      : queue.degraded.length ? queue.degraded.length + " Quellen nicht erreichbar."
+      : count === 0 ? "Keine offenen Meldungen."
+      : "Nach Dringlichkeit sortiert.";
+    $("severity-counts").classList.toggle("hidden", !queue.available || count === 0);
+    for (const severity of ["critical", "warning", "info"]) {
+      $(severity + "-count").textContent = queue.items.filter(item => item.severity === severity).length;
     }
-
-    if (item.object) {
-      const safeObjUrl = item.object.url ? safeUrl(item.object.url) : null;
-      const objEl = document.createElement(safeObjUrl ? "a" : "span");
-      objEl.className = "attention-object";
-      if (safeObjUrl) objEl.href = safeObjUrl;
-      objEl.textContent = item.object.label;
-      main.appendChild(objEl);
+    const open = $("attention-open");
+    open.firstChild.textContent = !queue.available && queue.loaded ? "Details & erneut laden " : "Probleme ansehen ";
+    open.setAttribute("aria-label", queue.available ? count + " offene Probleme ansehen" : "Problemübersicht öffnen");
+  }
+  function buildRow(item) {
+    const row = node("article", "problem-row is-" + (severityNames[item.severity] ? item.severity : "info"));
+    const top = node("div", "problem-top");
+    top.append(node("span", "problem-severity", severityNames[item.severity] || "Hinweis"));
+    if (item.customer?.id) {
+      const customer = node("a", "problem-customer", item.customer.name || "Kunde öffnen");
+      customer.href = customerUrl(item.customer.id);
+      top.append(customer);
     }
-
-    const problem = document.createElement("p");
-    problem.className = "attention-problem";
-    problem.textContent = item.problem || "";
-    main.appendChild(problem);
-
-    const meta = document.createElement("div");
-    meta.className = "attention-meta";
-    meta.appendChild(metaField("Alter", formatAge(item.since)));
-    meta.appendChild(metaField("Auswirkung", item.impact || "—"));
-    // Vertrag (Korrekturrunde): owner = Username (nur für mine=1-Filterung), ownerName = Anzeige.
-    // Die Queue zeigt immer den Anzeigenamen, nie den rohen Username.
-    meta.appendChild(metaField("Zuständig", item.ownerName || item.owner || "nicht zugewiesen"));
-    main.appendChild(meta);
-
-    row.appendChild(main);
-
-    if (item.action && item.action.url) {
-      const safeActionUrl = safeUrl(item.action.url);
-      if (safeActionUrl) {
-        const actionWrap = document.createElement("div");
-        actionWrap.className = "attention-action";
-        const btn = document.createElement("a");
-        btn.className = "btn btn-primary btn-sm";
-        btn.href = safeActionUrl;
-        btn.textContent = item.action.label;
-        actionWrap.appendChild(btn);
-        row.appendChild(actionWrap);
+    row.append(top);
+    const main = node("div", "problem-main"), content = node("div");
+    content.append(node("h3", "", item.problem || "Offene Meldung"));
+    if (item.object?.label) {
+      const url = safeUrl(item.object.url);
+      const object = node(url ? "a" : "span", "problem-object", item.object.label);
+      if (url) object.href = url;
+      content.append(object);
+    }
+    const meta = node("div", "problem-meta");
+    meta.append(node("span", "", formatAge(item.since)));
+    meta.append(node("span", "", "Zuständig: " + (item.ownerName || item.owner || "nicht zugewiesen")));
+    if (item.impact) meta.append(node("span", "", "Auswirkung: " + item.impact));
+    content.append(meta);
+    main.append(content);
+    if (item.action?.url) {
+      const url = safeUrl(item.action.url);
+      if (url) {
+        const action = node("a", "overview-button", item.action.label || "Öffnen");
+        action.href = url;
+        main.append(action);
       }
     }
-
+    row.append(main);
     return row;
   }
-
-  function sortItems(items) {
-    return items.slice().sort((a, b) => {
-      const rank = (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3);
-      if (rank !== 0) return rank;
-      return new Date(a.since).getTime() - new Date(b.since).getTime();
-    });
+  function empty(title, description) {
+    const el = node("div", "problem-empty");
+    el.append(node("h3", "", title), node("p", "", description));
+    return el;
   }
-
-  function renderDegraded() {
-    const container = document.getElementById("attention-degraded");
-    container.innerHTML = "";
-    queueState.degraded.forEach((d) => {
-      const source = moduleBySlug.get(d.module);
-      const label = source ? moduleLabel(source) : d.module;
-      const banner = document.createElement("div");
-      banner.className = "degraded-banner";
-      banner.setAttribute("role", "status");
-      const icon = document.createElement("span");
-      icon.className = "degraded-banner-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.textContent = "!";
-      banner.appendChild(icon);
-      const text = document.createElement("span");
-      text.textContent = `${label} nicht erreichbar — Ergebnisse können unvollständig sein`;
-      banner.appendChild(text);
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.className = "btn btn-ghost btn-sm";
-      retry.textContent = "erneut versuchen";
-      retry.addEventListener("click", () => loadAttention());
-      banner.appendChild(retry);
-      container.appendChild(banner);
-    });
+  function selectedItems() {
+    return (queue.mineOn ? queue.mine : queue.items)
+      .filter(item => queue.severity === "all" || item.severity === queue.severity)
+      .slice().sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3) || new Date(a.since).getTime() - new Date(b.since).getTime());
   }
-
-  function renderSummary() {
-    const summaryEl = document.getElementById("attention-summary");
-    if (!queueState.available) {
-      summaryEl.textContent = "";
-      return;
+  function renderProblems() {
+    const body = $("attention-body"), mine = $("mine-toggle");
+    body.replaceChildren();
+    mine.classList.toggle("hidden", !queue.available);
+    mine.disabled = !queue.mineAvailable;
+    mine.textContent = queue.mineAvailable ? "Meine Arbeit (" + queue.mine.length + ")" : "Meine Arbeit nicht verfügbar";
+    mine.setAttribute("aria-pressed", String(queue.mineOn));
+    $("attention-context").classList.toggle("hidden", !activeCustomer);
+    $("attention-context-text").textContent = activeCustomer ? "Kunde: " + (activeCustomer.name || activeCustomer.id) : "";
+    const degraded = $("attention-degraded");
+    degraded.replaceChildren();
+    if (queue.degraded.length) {
+      const names = queue.degraded.map(d => bySlug.has(d.module) ? nameOf(bySlug.get(d.module)) : d.module).filter(Boolean);
+      const note = node("details", "degraded-note");
+      note.append(node("summary", "", queue.degraded.length + " Quellen nicht erreichbar. Ergebnisse sind unvollständig."));
+      note.append(node("p", "", names.join(", ")));
+      degraded.append(note);
     }
-    const n = queueState.items.length;
-    const m = queueState.healthy ? queueState.healthy.modules : null;
-    summaryEl.textContent = m === null ? `${n} brauchen Aufmerksamkeit` : `${n} brauchen Aufmerksamkeit · ${m} Module ohne Befund`;
-    announce(`${n} Einträge, davon ${queueState.items.filter((i) => i.severity === "critical").length} kritisch`);
+    const all = selectedItems(), pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
+    queue.page = Math.min(queue.page, pages - 1);
+    if (!queue.loaded) {
+      for (let i = 0; i < 3; i++) { const skeleton = node("div", "problem-loading"); skeleton.setAttribute("aria-hidden", "true"); body.append(skeleton); }
+    } else if (!queue.available) {
+      body.append(empty("Probleme konnten nicht geladen werden", "Bitte erneut aktualisieren. Deine Apps bleiben erreichbar."));
+    } else if (!all.length) {
+      const filtered = queue.mineOn || queue.severity !== "all";
+      body.append(empty(filtered ? "Keine passenden Probleme" : queue.degraded.length ? "Keine Meldungen aus den erreichbaren Quellen" : "Alles erledigt.",
+        filtered ? "Ändere die Dringlichkeit oder deaktiviere „Meine Arbeit“." : queue.degraded.length ? "Die Übersicht ist unvollständig. Aktualisiere sie später erneut." : "Aktuell liegen keine offenen Meldungen vor."));
+    } else {
+      all.slice(queue.page * PAGE_SIZE, (queue.page + 1) * PAGE_SIZE).forEach(item => body.append(buildRow(item)));
+    }
+    $("attention-page-status").textContent = !queue.loaded ? "Wird geladen …" : !queue.available ? "Nicht verfügbar" : all.length
+      ? (queue.page * PAGE_SIZE + 1) + "–" + Math.min((queue.page + 1) * PAGE_SIZE, all.length) + " von " + all.length + " Problemen"
+      : "0 Probleme";
+    $("attention-prev").disabled = queue.page === 0 || !queue.available;
+    $("attention-next").disabled = queue.page >= pages - 1 || !queue.available;
   }
-
-  function renderBody() {
-    const body = document.getElementById("attention-body");
-    const mineToggle = document.getElementById("mine-toggle");
-    body.innerHTML = "";
-
-    if (!queueState.available) {
-      const p = document.createElement("p");
-      p.id = "attention-unavailable";
-      p.textContent = "Übersicht nicht verfügbar.";
-      body.appendChild(p);
-      mineToggle.classList.add("hidden");
-      return;
-    }
-
-    mineToggle.classList.remove("hidden");
-    mineToggle.textContent = `Meine Arbeit (${queueState.mineItems.length})`;
-    mineToggle.setAttribute("aria-pressed", String(queueState.mineOn));
-
-    const shown = queueState.mineOn ? queueState.mineItems : queueState.items;
-
-    if (shown.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-state";
-      const h = document.createElement("h2");
-      h.textContent = queueState.mineOn ? "Keine Einträge für „Meine Arbeit“" : "Nichts wartet.";
-      empty.appendChild(h);
-      const p = document.createElement("p");
-      p.textContent = queueState.mineOn
-        ? "Filter anpassen oder zurücksetzen."
-        : "Alle Module melden sich ohne Befund.";
-      empty.appendChild(p);
-      body.appendChild(empty);
-      return;
-    }
-
-    sortItems(shown).forEach((item) => body.appendChild(buildAttentionRow(item)));
-  }
-
-  function renderSkeleton() {
-    const body = document.getElementById("attention-body");
-    body.innerHTML = "";
-    const loading = document.createElement("div");
-    loading.className = "loading-state";
-    loading.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 3; i++) {
-      const line = document.createElement("div");
-      line.className = "skeleton-line";
-      loading.appendChild(line);
-    }
-    body.appendChild(loading);
-    document.getElementById("mine-toggle").classList.add("hidden");
-  }
-
-  async function fetchAttention(params) {
-    const qs = params.toString();
-    let res;
-    try {
-      res = await fetch(`/api/console/attention${qs ? "?" + qs : ""}`, { headers: { Accept: "application/json" } });
-    } catch {
-      return null;
-    }
-    if (!res.ok) return null;
-    try {
-      return await res.json();
-    } catch {
-      return null;
-    }
-  }
-
   async function loadAttention() {
-    renderCustomerContextRow();
-    renderSkeleton();
-
-    const baseParams = new URLSearchParams();
-    if (activeCustomer && activeCustomer.id) baseParams.set("customer", activeCustomer.id);
-    const mineParams = new URLSearchParams(baseParams);
+    const id = ++requestNumber;
+    currentRequest?.abort();
+    const controller = new AbortController();
+    currentRequest = controller;
+    const timer = setTimeout(() => controller.abort(), 12000);
+    $("attention-section").setAttribute("aria-busy", "true");
+    $("attention-body").setAttribute("aria-busy", "true");
+    $("attention-refresh").disabled = true;
+    if (!queue.loaded) { renderSummary(); renderProblems(); }
+    const params = new URLSearchParams();
+    if (activeCustomer?.id) params.set("customer", activeCustomer.id);
+    const mineParams = new URLSearchParams(params);
     mineParams.set("mine", "1");
-
-    const [base, mine] = await Promise.all([fetchAttention(baseParams), fetchAttention(mineParams)]);
-
-    if (!base) {
-      queueState.available = false;
-      renderSummary();
-      renderBody();
-      document.getElementById("attention-degraded").innerHTML = "";
-      return;
+    try {
+      const [base, mine] = await Promise.allSettled([
+        json("/api/console/attention?" + params, { signal: controller.signal }),
+        json("/api/console/attention?" + mineParams, { signal: controller.signal })
+      ]);
+      if (id !== requestNumber) return;
+      queue.loaded = true;
+      queue.available = base.status === "fulfilled" && Array.isArray(base.value.items);
+      queue.mineAvailable = mine.status === "fulfilled" && Array.isArray(mine.value.items);
+      queue.items = queue.available ? base.value.items : [];
+      queue.mine = queue.mineAvailable ? mine.value.items : [];
+      queue.degraded = queue.available && Array.isArray(base.value.degraded) ? base.value.degraded : [];
+      if (!queue.mineAvailable) queue.mineOn = false;
+      renderSummary(); renderProblems();
+      announce(queue.available ? queue.items.length + " offene Probleme, davon " + queue.items.filter(i => i.severity === "critical").length + " kritisch." : "Problemübersicht momentan nicht verfügbar.");
+    } finally {
+      clearTimeout(timer);
+      if (id === requestNumber) {
+        $("attention-section").setAttribute("aria-busy", "false");
+        $("attention-body").setAttribute("aria-busy", "false");
+        $("attention-refresh").disabled = false;
+      }
     }
-
-    queueState.available = true;
-    queueState.items = Array.isArray(base.items) ? base.items : [];
-    queueState.degraded = Array.isArray(base.degraded) ? base.degraded : [];
-    queueState.healthy = base.healthy || null;
-    queueState.mineItems = mine && Array.isArray(mine.items) ? mine.items : [];
-
-    renderDegraded();
-    renderSummary();
-    renderBody();
   }
-
-  document.getElementById("mine-toggle").addEventListener("click", () => {
-    queueState.mineOn = !queueState.mineOn;
-    renderBody();
+  $("attention-open").addEventListener("click", () => {
+    dialogOpener = document.activeElement;
+    queue.page = 0;
+    renderProblems();
+    dialog.showModal();
+    window.stackDialog?.trap(dialog, { onClose: () => dialog.close(), returnFocusTo: dialogOpener });
+    $("attention-close").focus();
   });
-
-  // Auto-Refresh alle 60 s, nur wenn der Tab sichtbar ist (Auftrag 2) — kein Intervall-Reset bei
-  // Sichtbarkeitswechsel nötig: der Tick prüft `visibilityState` bei jedem Durchlauf selbst.
-  setInterval(() => {
-    if (document.visibilityState === "visible") loadAttention();
-  }, 60000);
-
-  // ---------------------------------------------------------------------
-  // Start
-  // ---------------------------------------------------------------------
-  applyFilter(); // initialer Suchstatus (leer)
-  loadNav();
-  loadAttention();
+  $("attention-close").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => { window.stackDialog?.release(); dialogOpener?.focus(); });
+  dialog.addEventListener("click", ev => {
+    if (ev.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) dialog.close();
+  });
+  function changeProblemPage() { renderProblems(); $("attention-body").scrollTop = 0; }
+  $("severity-filter").addEventListener("change", ev => { queue.severity = ev.target.value; queue.page = 0; changeProblemPage(); });
+  $("mine-toggle").addEventListener("click", () => { queue.mineOn = !queue.mineOn; queue.page = 0; changeProblemPage(); });
+  $("attention-prev").addEventListener("click", () => { queue.page = Math.max(0, queue.page - 1); changeProblemPage(); });
+  $("attention-next").addEventListener("click", () => { queue.page++; changeProblemPage(); });
+  $("attention-refresh").addEventListener("click", loadAttention);
+  $("attention-context-clear").addEventListener("click", () => {
+    if (window.stackShell) window.stackShell.setCustomer(null);
+    else { activeCustomer = null; const url = new URL(location.href); url.searchParams.delete("customer"); history.replaceState(null, "", url); queue.page = 0; loadAttention(); }
+  });
+  document.addEventListener("stack:customer", ev => {
+    const next = ev.detail || null;
+    const changed = String(next?.id || "") !== String(activeCustomer?.id || "");
+    activeCustomer = next;
+    if (changed) { queue.page = 0; loadAttention(); }
+    else if (dialog.open) renderProblems();
+  });
+  // Preserve dialog focus, page and scroll during reading. Refresh on demand there.
+  setInterval(() => { if (document.visibilityState === "visible" && !dialog.open) loadAttention(); }, 60000);
+  window.addEventListener("focus", () => { if (!dialog.open && !saving) loadNav(); });
+  applyFilter(); renderRecent(); loadNav(); loadAttention();
 })();

@@ -1,157 +1,17 @@
 <!doctype html>
 <html lang="de" data-apex data-app="dashboard">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-<!-- Domain und Marke setzt Caddy serverseitig ein (templates-Direktive in dashboard/Caddyfile,
-     Werte aus .env ueber docker-compose.yml x-branding-env). Das Designsystem kommt relativ von
-     der eigenen Origin (/shared/*, siehe caddy/Caddyfile shared_assets). -->
-<title>{{env "BRAND_NAME" | html}}</title>
-<link rel="stylesheet" href="/shared/tokens.css">
-<link rel="stylesheet" href="/shared/branding/brand.css">
-<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
-<script src="/shared/brand.js"></script>
-<script src="/shared/theme.js"></script>
-<script src="/shared/links.js"></script>
-<!-- app-shell.css liefert die Shell/Design-Runde (2026-09-22-ops-console-design.md, Vertrag 2.5). -->
-<link rel="stylesheet" href="/shared/app-shell.css">
-<style>
-  /* Startseite — nur was es ausschließlich hier gibt.
-     Kopfleiste, Kontomenü, Karten, Felder, .chip, .badge, .skip-link, .attention-row/-severity/
-     -main/-object/-problem/-meta/-action und .degraded-banner kommen aus shared/tokens.css (seit
-     der Korrekturrunde 2026-09-22, Review docs/plans/2026-09-22-review1-frontend.md B7/B17/B24 —
-     die vorherigen lokalen Kopien dieser drei Bausteine sind entfernt, sie kollidierten teilweise
-     mit den geteilten Regeln). Siehe /shared/design.html auf dem auth-Host. */
-
-  :root { --page-max: var(--w-page); }
-
-  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
-  main { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: var(--page-max); padding-inline: var(--space-4); }
-
-  .lede { text-align: center; margin-bottom: var(--space-4); width: 100%; }
-  .lede h1 { font-size: var(--fs-2xl); margin: 0 0 var(--space-1); }
-
-  /* --- Kopfzeile: eine Aussage statt KPI-Kacheln (Auftrag Abschnitt 1a) --- */
-  .attention-summary {
-    width: 100%;
-    text-align: center;
-    font-size: var(--fs-md);
-    font-weight: var(--fw-semibold);
-    margin: 0 0 var(--space-5);
-    min-height: 1.4em;
-  }
-  .attention-summary .muted-part { color: var(--muted); font-weight: var(--fw-normal); }
-
-  .section-headrow {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    flex-wrap: wrap;
-    margin-bottom: var(--space-2);
-  }
-  .section-headrow .section-label { margin: 0; }
-
-  #attention-section { width: 100%; margin-bottom: var(--space-6); }
-
-  .attention-context {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex-wrap: wrap;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    padding: var(--space-2) var(--space-3);
-    margin-bottom: var(--space-3);
-    font-size: var(--fs-sm);
-  }
-
-  #attention-unavailable {
-    color: var(--muted);
-    font-size: var(--fs-sm);
-    padding: var(--space-3) 0;
-  }
-
-  .quick-lists {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: var(--space-5);
-    width: 100%;
-    margin-bottom: var(--space-6);
-  }
-  @media (max-width: 720px) { .quick-lists { grid-template-columns: 1fr; } }
-  .recent-list { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-  .recent-list .chip { padding: 0.45rem 0.8rem; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
-  .recent-list .chip svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
-
-  .module-groups { width: 100%; display: flex; flex-direction: column; gap: var(--space-6); margin-bottom: var(--space-6); }
-
-  /* --- Das Patchfeld -------------------------------------------------------
-     Die Kachelwand ist die eine Stelle, an der die Metapher wörtlich werden
-     darf: jedes Werkzeug ist ein Port, nummeriert wie auf einem echten
-     Patchfeld. Die Nummer ist keine Rangfolge und kein Schritt in einer
-     Abfolge — sie ist eine Platzangabe, so wie man am Schrank "auf 07" sagt.
-     Deshalb steht sie klein und monospaced in der Ecke und nicht groß
-     daneben. Die Nummern bleiben unverändert, auch wenn die Kacheln jetzt in
-     vier Gruppen stehen statt in einem einzigen Raster (Bauregel: Grid nie
-     nach Nutzung umsortieren). */
-  .module-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: var(--space-3);
-    width: 100%;
-  }
-  .module {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-sm);
-    padding: var(--space-4);
-    text-decoration: none;
-    color: var(--text);
-    transition: border-color var(--dur-1) var(--ease-out),
-                box-shadow var(--dur-1) var(--ease-out),
-                transform var(--dur-1) var(--ease-out);
-  }
-  .module:hover {
-    border-color: var(--accent-solid);
-    box-shadow: var(--shadow-md);
-    transform: translateY(-1px);
-  }
-  .module .icon { width: 26px; height: 26px; color: var(--accent); margin-bottom: var(--space-1); }
-  .module .port {
-    position: absolute;
-    top: var(--space-3);
-    right: var(--space-3);
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .module .name { font-weight: var(--fw-semibold); }
-  .module .desc { color: var(--muted); font-size: var(--fs-sm); }
-
-  .module.placeholder { border-style: dashed; color: var(--muted); box-shadow: none; }
-  .module.placeholder .icon { color: var(--muted); }
-  .module.placeholder:hover { border-color: var(--border); box-shadow: none; transform: none; }
-
-  /* Toolbox & Marketing: kompakte Chip-Reihe statt vollwertiger Kacheln (Auftrag 1d, Begründung
-     UX-Konzept Abschnitt 3: diese Werkzeuge sind selten der Einstiegspunkt, die Kachelgröße trägt
-     hier keine Zusatzinformation). */
-  .toolbox-chips .chip svg { width: 16px; height: 16px; color: var(--accent); flex-shrink: 0; }
-
-  #search-section { width: 100%; margin-bottom: var(--space-5); }
-  .dashboard-controls { width: 100%; max-width: 420px; margin: 0 auto; }
-  #module-search { width: 100%; min-height: 44px; }
-
-  footer { margin-top: var(--space-3); margin-bottom: var(--space-7); color: var(--muted); font-size: var(--fs-xs); text-align: center; }
-  footer a { color: var(--muted); }
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>{{env "BRAND_NAME" | html}}</title>
+  <link rel="stylesheet" href="/shared/tokens.css">
+  <link rel="stylesheet" href="/shared/branding/brand.css">
+  <link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+  <script src="/shared/brand.js"></script>
+  <script src="/shared/theme.js"></script>
+  <script src="/shared/links.js"></script>
+  <link rel="stylesheet" href="/shared/app-shell.css">
+  <link rel="stylesheet" href="/dashboard.css?v=20260922-2">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -177,190 +37,238 @@
       </div>
     </nav>
   </header>
-
-  <main id="main">
-    <div class="lede">
-      <h1>{{env "BRAND_NAME" | html}}</h1>
-    </div>
-
-    <p id="attention-summary" class="attention-summary"></p>
-    <p id="live-status" class="sr-only" role="status" aria-live="polite"></p>
-
-    <section id="attention-section" aria-labelledby="attention-heading">
-      <div class="section-headrow">
-        <h2 id="attention-heading" class="section-label">Achtung erforderlich</h2>
-        <button type="button" class="chip hidden" id="mine-toggle" aria-pressed="false">Meine Arbeit (0)</button>
+  <div class="dashboard-layout">
+    <aside class="workspace-sidebar" aria-label="Arbeitsbereiche">
+      <p class="sidebar-caption">Arbeitsplatz</p>
+      <nav class="workspace-nav" aria-label="Apps filtern">
+        <button type="button" class="workspace-filter" data-filter="all" aria-pressed="true"><span>Alle Apps</span><span class="nav-count" data-count="all">16</span></button>
+        <button type="button" class="workspace-filter" data-filter="favorites" aria-pressed="false"><span>Favoriten</span><span class="nav-count" data-count="favorites">0</span></button>
+        <span class="sidebar-caption group-caption">Arbeitsbereiche</span>
+        <button type="button" class="workspace-filter" data-filter="kunden" aria-pressed="false"><span>Kunden &amp; Doku</span><span class="nav-count" data-count="kunden">2</span></button>
+        <button type="button" class="workspace-filter" data-filter="service" aria-pressed="false"><span>Service &amp; Prozesse</span><span class="nav-count" data-count="service">4</span></button>
+        <button type="button" class="workspace-filter" data-filter="infra" aria-pressed="false"><span>Infrastruktur</span><span class="nav-count" data-count="infra">3</span></button>
+        <button type="button" class="workspace-filter" data-filter="tools" aria-pressed="false"><span>Werkzeuge</span><span class="nav-count" data-count="tools">7</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <span class="sidebar-caption">Schneller finden</span>
+        <button type="button" class="global-search-trigger">Globale Suche <kbd>Strg K</kbd></button>
+        <p>Kunden, Tickets und Wissen direkt durchsuchen.</p>
       </div>
-      <div id="attention-context" class="attention-context hidden">
-        <span id="attention-context-text"></span>
-        <button type="button" class="btn btn-ghost btn-sm" id="attention-context-clear">Alle Kunden anzeigen</button>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="page-heading">
+        <div><h1>Dein Arbeitsplatz.</h1><p>Alles für deinen IT-Alltag an einem Ort.</p></div>
+        <span class="workspace-label">Übersicht</span>
       </div>
+      <section id="attention-section" class="status-overview" aria-labelledby="attention-heading" aria-busy="true">
+        <div class="status-title">
+          <span id="attention-total" class="status-number">…</span>
+          <div><h2 id="attention-heading">Offene Probleme</h2><p id="attention-summary">Übersicht wird geladen.</p></div>
+        </div>
+        <div id="severity-counts" class="severity-counts hidden" aria-label="Dringlichkeit">
+          <span class="severity-count is-critical"><strong id="critical-count">0</strong> kritisch</span>
+          <span class="severity-count is-warning"><strong id="warning-count">0</strong> Warnungen</span>
+          <span class="severity-count"><strong id="info-count">0</strong> Hinweise</span>
+        </div>
+        <button type="button" class="overview-button" id="attention-open" aria-haspopup="dialog">Probleme ansehen <span aria-hidden="true">↗</span></button>
+      </section>
+      <section id="recent-customers-section" class="recent-customers hidden" aria-labelledby="recent-customers-heading">
+        <h2 id="recent-customers-heading">Zuletzt geöffnet</h2>
+        <div id="recent-customers-list"></div>
+      </section>
+      <section class="app-catalog" aria-labelledby="catalog-heading">
+        <div class="catalog-toolbar">
+          <div class="catalog-title"><h2 id="catalog-heading">Alle Apps</h2><span id="module-count" class="catalog-count">16</span></div>
+          <div class="search-control">
+            <label class="sr-only" for="module-search">Apps durchsuchen</label>
+            <input type="search" id="module-search" placeholder="Apps durchsuchen" autocomplete="off">
+            <kbd aria-hidden="true">/</kbd>
+          </div>
+        </div>
+        <p id="module-search-status" class="sr-only" role="status" aria-live="polite"></p>
+        <p id="favorite-status" class="inline-message hidden" role="status"></p>
+        <div id="module-grid" class="module-grid">
+          <article class="app-card" data-slug="customers" data-group="kunden">
+            <a class="app-link" href="https://customers.{{env "DOMAIN" | html}}" aria-labelledby="app-customers-name" aria-describedby="app-customers-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg></span>
+              <h3 class="name" id="app-customers-name">Kunden</h3>
+              <p class="desc" id="app-customers-desc">Kunden, Kontakte und alle Informationen an einem Ort.</p>
+              <span class="app-card-foot"><span>customers</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="customers" aria-label="Kunden als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="tickets" data-group="service">
+            <a class="app-link" href="https://tickets.{{env "DOMAIN" | html}}" aria-labelledby="app-tickets-name" aria-describedby="app-tickets-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg></span>
+              <h3 class="name" id="app-tickets-name">Tickets</h3>
+              <p class="desc" id="app-tickets-desc">Anfragen bearbeiten, Zeiten erfassen und Fristen im Blick behalten.</p>
+              <span class="app-card-foot"><span>tickets</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="tickets" aria-label="Tickets als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="doku" data-group="kunden">
+            <a class="app-link" href="https://doku.{{env "DOMAIN" | html}}" aria-labelledby="app-doku-name" aria-describedby="app-doku-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg></span>
+              <h3 class="name" id="app-doku-name">Dokumentation</h3>
+              <p class="desc" id="app-doku-desc">Standorte, Hardware und Netzwerkverbindungen dokumentieren.</p>
+              <span class="app-card-foot"><span>doku</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="doku" aria-label="Dokumentation als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="know" data-group="service">
+            <a class="app-link" href="https://know.{{env "DOMAIN" | html}}" aria-labelledby="app-know-name" aria-describedby="app-know-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg></span>
+              <h3 class="name" id="app-know-name">Wissensdatenbank</h3>
+              <p class="desc" id="app-know-desc">Lösungen finden und Wissen für das Team festhalten.</p>
+              <span class="app-card-foot"><span>know</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="know" aria-label="Wissensdatenbank als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="runbooks" data-group="service">
+            <a class="app-link" href="https://runbooks.{{env "DOMAIN" | html}}" aria-labelledby="app-runbooks-name" aria-describedby="app-runbooks-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg></span>
+              <h3 class="name" id="app-runbooks-name">Checklisten</h3>
+              <p class="desc" id="app-runbooks-desc">Wartung, Onboarding und wiederkehrende Abläufe durchführen.</p>
+              <span class="app-card-foot"><span>runbooks</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="runbooks" aria-label="Checklisten als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="status" data-group="infra">
+            <a class="app-link" href="https://status.{{env "DOMAIN" | html}}" aria-labelledby="app-status-name" aria-describedby="app-status-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg></span>
+              <h3 class="name" id="app-status-name">Monitoring</h3>
+              <p class="desc" id="app-status-desc">Dienste, Erreichbarkeit und Störungen überwachen.</p>
+              <span class="app-card-foot"><span>status</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="status" aria-label="Monitoring als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="emergency" data-group="service">
+            <a class="app-link" href="https://emergency.{{env "DOMAIN" | html}}" aria-labelledby="app-emergency-name" aria-describedby="app-emergency-desc">
+              <span class="app-icon-box"><svg class="app-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></span>
+              <h3 class="name" id="app-emergency-name">Notfallhandbücher</h3>
+              <p class="desc" id="app-emergency-desc">Notfallpläne und wichtige Kontakte je Kunde bereithalten.</p>
+              <span class="app-card-foot"><span>emergency</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="emergency" aria-label="Notfallhandbücher als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="pass" data-group="infra">
+            <a class="app-link" href="https://pass.{{env "DOMAIN" | html}}" aria-labelledby="app-pass-name" aria-describedby="app-pass-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg></span>
+              <h3 class="name" id="app-pass-name">Passwörter</h3>
+              <p class="desc" id="app-pass-desc">Sichere Passwörter und Passphrasen generieren.</p>
+              <span class="app-card-foot"><span>pass</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="pass" aria-label="Passwörter als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="share" data-group="tools">
+            <a class="app-link" href="https://share.{{env "DOMAIN" | html}}" aria-labelledby="app-share-name" aria-describedby="app-share-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg></span>
+              <h3 class="name" id="app-share-name">Dateien teilen</h3>
+              <p class="desc" id="app-share-desc">Dateien sicher per Link bereitstellen.</p>
+              <span class="app-card-foot"><span>share</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="share" aria-label="Dateien teilen als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="convert" data-group="tools">
+            <a class="app-link" href="https://convert.{{env "DOMAIN" | html}}" aria-labelledby="app-convert-name" aria-describedby="app-convert-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg></span>
+              <h3 class="name" id="app-convert-name">Dateien umwandeln</h3>
+              <p class="desc" id="app-convert-desc">Dokumente und Medien in das passende Format konvertieren.</p>
+              <span class="app-card-foot"><span>convert</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="convert" aria-label="Dateien umwandeln als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="lookup" data-group="infra">
+            <a class="app-link" href="https://lookup.{{env "DOMAIN" | html}}" aria-labelledby="app-lookup-name" aria-describedby="app-lookup-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg></span>
+              <h3 class="name" id="app-lookup-name">Netzwerkabfragen</h3>
+              <p class="desc" id="app-lookup-desc">DNS, IP-Adressen und Domains prüfen.</p>
+              <span class="app-card-foot"><span>lookup</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="lookup" aria-label="Netzwerkabfragen als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="speak" data-group="tools">
+            <a class="app-link" href="https://speak.{{env "DOMAIN" | html}}" aria-labelledby="app-speak-name" aria-describedby="app-speak-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg></span>
+              <h3 class="name" id="app-speak-name">Sprachausgabe</h3>
+              <p class="desc" id="app-speak-desc">Texte in gesprochene Audiodateien umwandeln.</p>
+              <span class="app-card-foot"><span>speak</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="speak" aria-label="Sprachausgabe als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="go" data-group="tools">
+            <a class="app-link" href="https://go.{{env "DOMAIN" | html}}" aria-labelledby="app-go-name" aria-describedby="app-go-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg></span>
+              <h3 class="name" id="app-go-name">Kurzlinks</h3>
+              <p class="desc" id="app-go-desc">Kurze Links erstellen und verwalten.</p>
+              <span class="app-card-foot"><span>go</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="go" aria-label="Kurzlinks als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="labels" data-group="tools">
+            <a class="app-link" href="https://labels.{{env "DOMAIN" | html}}" aria-labelledby="app-labels-name" aria-describedby="app-labels-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line></svg></span>
+              <h3 class="name" id="app-labels-name">Etiketten</h3>
+              <p class="desc" id="app-labels-desc">Beschriftungen und QR-Codes erstellen.</p>
+              <span class="app-card-foot"><span>labels</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="labels" aria-label="Etiketten als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="sites" data-group="tools">
+            <a class="app-link" href="https://sites.{{env "DOMAIN" | html}}" aria-labelledby="app-sites-name" aria-describedby="app-sites-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><circle cx="6.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle><circle cx="9" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle></svg></span>
+              <h3 class="name" id="app-sites-name">Websites</h3>
+              <p class="desc" id="app-sites-desc">Kunden-Websites bereitstellen und verwalten.</p>
+              <span class="app-card-foot"><span>sites</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="sites" aria-label="Websites als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+          <article class="app-card" data-slug="profile" data-group="tools">
+            <a class="app-link" href="https://profile.{{env "DOMAIN" | html}}" aria-labelledby="app-profile-name" aria-describedby="app-profile-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></span>
+              <h3 class="name" id="app-profile-name">Mein Profil</h3>
+              <p class="desc" id="app-profile-desc">Persönliche Angaben und Kontoeinstellungen bearbeiten.</p>
+              <span class="app-card-foot"><span>profile</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="profile" aria-label="Mein Profil als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true">☆</span></button>
+          </article>
+        </div>
+        <div id="module-empty" class="catalog-empty hidden">
+          <h3 id="module-empty-heading">Keine Apps gefunden</h3>
+          <p id="module-empty-description">Versuche einen anderen Suchbegriff oder wähle einen anderen Bereich.</p>
+          <button type="button" class="overview-button" id="module-reset">Alle Apps anzeigen</button>
+        </div>
+      </section>
+      <section id="recent-modules-section" class="recent-modules hidden" aria-labelledby="recent-modules-heading">
+        <h2 id="recent-modules-heading">Zuletzt verwendet</h2>
+        <div id="recent-modules-list"></div>
+      </section>
+      <footer class="workspace-footer"><span data-brand="name">{{env "BRAND_NAME" | html}}</span><span id="module-count-footer"></span></footer>
+    </main>
+  </div>
+  <dialog id="attention-dialog" class="problems-dialog" aria-labelledby="problems-title">
+    <div class="problems-layout">
+      <header class="problems-header"><div><p class="dialog-eyebrow">Arbeitsübersicht</p><h2 id="problems-title">Offene Probleme</h2></div><button type="button" class="overview-button" id="attention-close" autofocus>Schließen <span aria-hidden="true">×</span></button></header>
+      <div class="problems-controls">
+        <label for="severity-filter">Dringlichkeit<select id="severity-filter"><option value="all">Alle Probleme</option><option value="critical">Nur kritisch</option><option value="warning">Nur Warnungen</option><option value="info">Nur Hinweise</option></select></label>
+        <button type="button" class="overview-button hidden" id="mine-toggle" aria-pressed="false">Meine Arbeit</button>
+        <button type="button" class="overview-button" id="attention-refresh">Aktualisieren</button>
+      </div>
+      <div id="attention-context" class="attention-context hidden"><span id="attention-context-text"></span><button type="button" class="text-button" id="attention-context-clear">Alle Kunden anzeigen</button></div>
       <div id="attention-degraded"></div>
-      <div id="attention-body">
-        <div class="loading-state" aria-hidden="true">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </div>
-    </section>
-
-    <div class="quick-lists">
-      <section id="recent-customers-section" class="hidden" aria-labelledby="recent-customers-heading">
-        <h2 id="recent-customers-heading" class="section-label">Zuletzt geöffnete Kunden</h2>
-        <div id="recent-customers-list" class="recent-list"></div>
-      </section>
-
-      <section id="favorites-section" class="hidden" aria-labelledby="favorites-heading">
-        <h2 id="favorites-heading" class="section-label">Favoriten</h2>
-        <div id="favorites-list" class="recent-list"></div>
-      </section>
-
-      <!-- Bestehende Funktion (lokal, nie gesendet — dieselbe per-viewer-Konvenienz wie der
-           Theme-Schalter): bleibt erhalten, auch wenn die Console-API "Zuletzt geöffnete Kunden"
-           und "Favoriten" liefert. Ohne API ist das hier die einzige Wiedereinstiegshilfe. -->
-      <section id="recent-modules-section" class="hidden" aria-labelledby="recent-modules-heading">
-        <h2 id="recent-modules-heading" class="section-label">Zuletzt verwendet</h2>
-        <div id="recent-modules-list" class="recent-list"></div>
-      </section>
+      <div id="attention-body" class="problems-body" aria-busy="true"></div>
+      <footer class="problems-pagination"><span id="attention-page-status" role="status"></span><div><button type="button" class="overview-button" id="attention-prev">Zurück</button><button type="button" class="overview-button" id="attention-next">Weiter</button></div></footer>
     </div>
-
-    <div class="module-groups">
-      <section aria-labelledby="group-kunden-heading">
-        <h2 id="group-kunden-heading" class="section-label">Kunden &amp; Dokumentation</h2>
-        <div class="module-grid" data-group="kunden">
-          <a class="module" data-slug="customers" href="https://customers.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-            <span class="port">00</span>
-            <span class="name">customers</span>
-            <span class="desc">Zentraler Kundenstamm: Kunden, Ansprechpartner, Tags, Cockpit über alle Module</span>
-          </a>
-
-          <a class="module" data-slug="doku" href="https://doku.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
-            <span class="port">02</span>
-            <span class="name">doku</span>
-            <span class="desc">Kunden-Schränke, Hardware &amp; Patch-Verbindungen dokumentieren</span>
-          </a>
-        </div>
-      </section>
-
-      <section aria-labelledby="group-service-heading">
-        <h2 id="group-service-heading" class="section-label">Service &amp; Prozesse</h2>
-        <div class="module-grid" data-group="service">
-          <a class="module" data-slug="know" href="https://know.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
-            <span class="port">01</span>
-            <span class="name">know</span>
-            <span class="desc">Probleme &amp; Lösungen erfassen, KI-strukturiert durchsuchbar</span>
-          </a>
-
-          <a class="module" data-slug="tickets" href="https://tickets.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>
-            <span class="port">12</span>
-            <span class="name">tickets</span>
-            <span class="desc">Service Desk mit SLA, Zeiterfassung, Verträgen und Leistungsnachweis</span>
-          </a>
-
-          <a class="module" data-slug="runbooks" href="https://runbooks.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
-            <span class="port">13</span>
-            <span class="name">runbooks</span>
-            <span class="desc">Abläufe als Checkliste: Onboarding, Offboarding, Wartung – mit Nachweis</span>
-          </a>
-
-          <a class="module" data-slug="emergency" href="https://emergency.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-            <span class="port">14</span>
-            <span class="name">emergency</span>
-            <span class="desc">IT-Notfallhandbuch und Notfallkarte je Kunde, druckfertig</span>
-          </a>
-        </div>
-      </section>
-
-      <section aria-labelledby="group-infra-heading">
-        <h2 id="group-infra-heading" class="section-label">Infrastruktur &amp; Sicherheit</h2>
-        <div class="module-grid" data-group="infra">
-          <a class="module" data-slug="status" href="https://status.{{env "DOMAIN" | html}}">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
-            <span class="port">09</span>
-            <span class="name">status</span>
-            <span class="desc">Live-Status aller internen Dienste auf einen Blick</span>
-          </a>
-        </div>
-      </section>
-
-      <section aria-labelledby="group-toolbox-heading">
-        <h2 id="group-toolbox-heading" class="section-label">Toolbox &amp; Marketing</h2>
-        <div class="chips toolbox-chips" data-group="toolbox">
-          <a class="chip" data-slug="convert" href="https://convert.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
-            <span>convert</span>
-          </a>
-          <a class="chip" data-slug="lookup" href="https://lookup.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <span>lookup</span>
-          </a>
-          <a class="chip" data-slug="speak" href="https://speak.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-            <span>speak</span>
-          </a>
-          <a class="chip" data-slug="pass" href="https://pass.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path></svg>
-            <span>pass</span>
-          </a>
-          <a class="chip" data-slug="share" href="https://share.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-            <span>share</span>
-          </a>
-          <a class="chip" data-slug="go" href="https://go.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
-            <span>go</span>
-          </a>
-          <a class="chip" data-slug="labels" href="https://labels.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line></svg>
-            <span>labels</span>
-          </a>
-          <a class="chip" data-slug="sites" href="https://sites.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><circle cx="6.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle><circle cx="9" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle></svg>
-            <span>sites</span>
-          </a>
-          <a class="chip" data-slug="profile" href="https://profile.{{env "DOMAIN" | html}}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-            <span>profile</span>
-          </a>
-        </div>
-      </section>
-    </div>
-
-    <section id="search-section" aria-labelledby="search-heading">
-      <h2 id="search-heading" class="section-label">Module durchsuchen</h2>
-      <div class="dashboard-controls">
-        <label for="module-search" class="sr-only">Module durchsuchen</label>
-        <input type="search" id="module-search" placeholder="Module durchsuchen…" autocomplete="off">
-      </div>
-      <p id="module-search-status" class="sr-only" role="status" aria-live="polite"></p>
-    </section>
-
-    <footer>
-      <span data-brand="name">{{env "BRAND_NAME" | html}}</span> · <span id="module-count-footer"></span>
-    </footer>
-  </main>
-
-  <!-- Header values injected server-side by Caddy's `templates` directive and read by
-       account-menu.js, so the rendering logic lives in exactly one place. `html` escapes them for
-       an attribute context — without it a display name containing a quote or `</script>` could
-       break out and execute (these used to be written straight into a JS string). -->
+  </dialog>
+  <p id="live-status" class="sr-only" role="status" aria-live="polite"></p>
   <div id="user-data" hidden
        data-name="{{html (placeholder "http.request.header.X-Authentik-Name")}}"
        data-email="{{html (placeholder "http.request.header.X-Authentik-Email")}}"
        data-groups="{{html (placeholder "http.request.header.X-Authentik-Groups")}}"></div>
   <script src="/shared/account-menu.js"></script>
-  <!-- dialog.js + app-shell.js liefert die Shell/Design-Runde (Vertrag 2.5, Einbindung laut
-       shared/app-shell.js Kopfkommentar), beide vor assistant-widget.js. -->
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20260922-2"></script>
 </body>
 </html>
