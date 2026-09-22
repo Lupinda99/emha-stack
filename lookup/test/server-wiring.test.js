@@ -20,10 +20,17 @@ test("teure Einzelchecks laufen durch expensiveLimit (10/min je Nutzer)", () => 
 });
 
 test("Watchlist-Läufe ersetzen die Liste nicht mehr, sondern mergen je ID", () => {
-  assert.match(src, /watchlistMerge\.runRefreshPass\(sslRefresh\)/);
-  assert.match(src, /watchlistMerge\.runRefreshPass\(digestRefresh\)/);
+  // Seit 2026-09-22 mit `skip` für Kunden im zentralen Papierkorb (lib/customer-trash.js).
+  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.sslRefresh, skip: await skipTrashed\(\) \}\)/);
+  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.digestRefresh, skip: await skipTrashed\(\) \}\)/);
   assert.match(src, /watchlistMerge\.refreshOne\(\{ \.\.\.sslRefresh, id: req\.params\.id \}\)/);
   assert.match(src, /watchlistMerge\.refreshOne\(\{ \.\.\.digestRefresh, id: req\.params\.id \}\)/);
   // Das alte Muster (Momentaufnahme nach dem await komplett zurückschreiben) darf nicht mehr vorkommen.
   assert.doesNotMatch(src, /for \(const entry of list\) \{\s*await refresh(Watchlist|Digest)Entry\(entry\);\s*\}\s*saveWatchlist\(list\);/);
+});
+
+test("Kunden im Papierkorb: Liste gefiltert, Direktaufruf 404, Läufe überspringen", () => {
+  assert.match(src, /entries: withoutTrashed\(readWatchlist\(\), await customersProxy\.trashedIds\(\)\)/);
+  assert.match(src, /app\.post\("\/api\/watchlist\/:id\/recheck", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
+  assert.match(src, /app\.post\("\/api\/watchlist\/:id\/digest", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
 });
