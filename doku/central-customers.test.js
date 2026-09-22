@@ -119,6 +119,52 @@ test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kac
   assert.equal(summary.items.find((i) => i.label === "Abläufe (90 Tage)").value, 0);
 });
 
+// Kachel „Doku-Reifegrad" fürs Cockpit (Übersicht-Runde 2026-09-22).
+function summaryPool() {
+  return fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 3 }]],
+    [/FROM locations/, [{ n: 1 }]],
+    [/FROM rmm_alerts/, [{ n: 0 }]],
+    [/FROM documents/, [{ n: 0 }]],
+  ]);
+}
+
+test("buildSummary: mit completenessScore eine Kachel „Doku-Reifegrad\" mit Prozentwert und Link auf die Kundenseite", async () => {
+  const seen = [];
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    completenessScore: async (id) => {
+      seen.push(id);
+      return 89.6;
+    },
+  });
+  // Mit der LOKALEN id gefragt — lib/completeness.js arbeitet auf dokus eigener Kundenzeile.
+  assert.deepEqual(seen, [7]);
+  const item = summary.items.find((i) => /Reifegrad/.test(i.label));
+  assert.ok(item, "keine Reifegrad-Kachel");
+  assert.equal(item.value, "90 %");
+  assert.equal(item.url, "https://doku.example.test/?customer=c-1#/it-doku");
+  assert.equal(summary.items.length, 6);
+});
+
+test("buildSummary: scheitert der Reifegrad, fehlt nur diese Kachel", async () => {
+  const summary = await buildSummary(summaryPool(), "c-1", {
+    domain: "example.test",
+    completenessScore: async () => {
+      throw new Error("kaputt");
+    },
+  });
+  assert.equal(summary.items.length, 5);
+  assert.ok(!summary.items.some((i) => /Reifegrad/.test(i.label)));
+});
+
+test("buildSummary: ohne completenessScore bleibt es bei den fünf Kacheln", async () => {
+  const summary = await buildSummary(summaryPool(), "c-1", { domain: "example.test" });
+  assert.equal(summary.items.length, 5);
+});
+
 test("buildDevices: unbekannte central_id liefert null", async () => {
   const pool = fakePool([[/FROM customers/, []]]);
   assert.equal(await buildDevices(pool, "central-x"), null);

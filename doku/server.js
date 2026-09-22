@@ -131,6 +131,9 @@ app.use(
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
+    // Kachel Doku-Reifegrad (Uebersicht-Runde 2026-09-22). toolsApi entsteht erst weiter unten
+    // (toolsRoutes.register) - die Pfeilfunktion wird aber erst beim Request ausgewertet.
+    completenessScore: (customerId) => toolsApi.completenessScore(customerId),
   })
 );
 
@@ -6623,7 +6626,7 @@ assetsRoutes.register(app, {
 // Wie die beiden Router darüber: Rechte, Verlauf und Entschlüsselung kommen von hier herein, damit
 // es genau eine Rechteprüfung und genau ein Audit gibt. expiringLicenses ist dieselbe Funktion,
 // die assetsRoutes bekommt — die Ablauflogik existiert nur einmal.
-toolsRoutes.register(app, {
+const toolsApi = toolsRoutes.register(app, {
   pool,
   logAudit,
   currentUser,

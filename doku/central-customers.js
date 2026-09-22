@@ -44,7 +44,7 @@ async function findLocalId(pool, centralId) {
 // assetsRoutes.expiringAssets bzw. expiringLicenseRows durch) statt hier ein drittes Mal
 // geschrieben zu werden — dieselbe Begründung wie beim Ablauf-Dashboard selbst
 // (assets-routes.js, GET /api/ablauf).
-async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials } = {}) {
+async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore } = {}) {
   const customerId = await findLocalId(pool, centralId);
   if (!customerId) return null;
   // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
@@ -71,6 +71,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     typeof expiringCredentials === "function" ? expiringCredentials(90, customerId) : Promise.resolve([]),
   ]);
   const alerts = alertsRes.rows[0].n;
+  const reifegrad = await completenessItem(completenessScore, customerId, deep);
   return {
     items: [
       { kind: "count", label: "Geräte", value: devicesRes.rows[0].n, url: deep("/geraete") },
@@ -89,6 +90,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
         value: assetItems.length + licenseRows.length + credentialRows.length,
         url: deep("/ablauf"),
       },
+      ...(reifegrad ? [reifegrad] : []),
       ...offlineRes.rows.map((a) => ({
         kind: "device",
         label: a.hostname || `Agent ${a.id}`,
@@ -99,6 +101,23 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
       })),
     ],
   };
+}
+
+// Kachel „Doku-Reifegrad" fürs Cockpit des Kundenstamms (Übersicht-Runde 2026-09-22). Der Wert
+// kommt aus lib/completeness.js über tools-routes.js (completenessScore, von server.js
+// hereingereicht) — derselbe Prozentwert wie auf der Kundenliste und der Übersicht in doku.
+// Scheitert die Berechnung, fehlt nur diese Kachel; die übrigen Kacheln sollen davon nichts merken.
+async function completenessItem(completenessScore, customerId, deep) {
+  if (typeof completenessScore !== "function") return null;
+  let score;
+  try {
+    score = await completenessScore(customerId);
+  } catch {
+    return null;
+  }
+  const n = Math.round(Number(score));
+  if (!Number.isFinite(n)) return null;
+  return { kind: "count", label: "Doku-Reifegrad", value: `${n} %`, url: deep("/it-doku") };
 }
 
 // Derselbe Ausdruck, den rmm-routes.js für „zuletzt gesehen" benutzt (Dienstmodus meldet sich per
@@ -811,7 +830,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die drei bekannten Pfade (summary, devices, users) werden von dieser Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users)$/.exec(req.path);
     if (!m) return next();
@@ -820,7 +839,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const pool = getPool();
     const work =
       m[2] === "summary"
-        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials })
+        ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
           : buildDevices(pool, centralId);
