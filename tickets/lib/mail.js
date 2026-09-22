@@ -12,6 +12,11 @@ function smtpConfig() {
     port: Number(TICKETS_SMTP_PORT),
     secure: Number(TICKETS_SMTP_PORT) === 465,
     auth: TICKETS_SMTP_USER ? { user: TICKETS_SMTP_USER, pass: TICKETS_SMTP_PASS || "" } : undefined,
+    // Ohne Grenzen wartet nodemailer bei einem hängenden Server minutenlang (Vorgabe bis 10 min).
+    // Ein Mailserver, der nach 20 s nicht grüßt oder 30 s schweigt, ist für uns nicht erreichbar.
+    connectionTimeout: 20000,
+    greetingTimeout: 20000,
+    socketTimeout: 30000,
     from: TICKETS_SMTP_FROM,
   };
 }

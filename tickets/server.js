@@ -1607,10 +1607,8 @@ function createApp() {
       throw err;
     }
     if (result.error) return res.status(result.status).json({ error: result.error });
-    if (resolvedNow) {
-      await afterTicketChange(result.ticket, { resolvedNow, notices: [statusNotice("geloest")], actor: u.username, now });
-    }
     res.status(201).json({ id: result.ticket.id, number: result.ticket.number, label: ticketLabel(result.ticket.number), status: result.ticket.status });
+    if (resolvedNow) afterTicketChangeInBackground(result.ticket, { resolvedNow, notices: [statusNotice("geloest")], actor: u.username, now });
   });
 
   app.get("/api/tickets/:id", (req, res) => {
@@ -1707,6 +1705,18 @@ function createApp() {
       await N.notifyTicket(db, { ticket, kind: n.kind, text: n.text, actor, url: ticketUrl(ticket), now });
     }
   }
+  // Die Folgen laufen NACH der Antwort im Hintergrund: ein langsamer oder hängender Mailserver darf
+  // den Dialog nicht blockieren — sonst klickt der Nutzer erneut und legt Ticket und Tätigkeit
+  // doppelt an. Fehler landen im Log, die Änderung selbst ist da längst gespeichert.
+  // `app.settleFollowUps()` wartet auf alle laufenden Folgen (für Tests und geordnetes Beenden).
+  const followUps = new Set();
+  function afterTicketChangeInBackground(ticket, opts) {
+    const p = afterTicketChange(ticket, opts)
+      .catch((err) => console.error(`tickets: Folgen der Änderung an ${ticketLabel(ticket.number)} fehlgeschlagen:`, (err && err.message) || err))
+      .finally(() => followUps.delete(p));
+    followUps.add(p);
+  }
+  app.settleFollowUps = () => Promise.all([...followUps]);
 
   app.patch("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
@@ -1745,8 +1755,8 @@ function createApp() {
       }
     })();
     const updated = q.ticket.get(row.id);
-    await afterTicketChange(updated, { resolvedNow, notices, actor: u.username, now });
     res.json(ticketRow(updated, now, userDisplayNames()));
+    afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });
   });
 
   app.post("/api/tickets/:id/comments", async (req, res) => {

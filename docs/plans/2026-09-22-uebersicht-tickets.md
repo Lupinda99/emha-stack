@@ -146,6 +146,14 @@ Screenshots (lokal, nicht im Repo; Scratchpad der Sitzung
 
 Tests: 266 von 266 grün (Node 22). `?v=` auf `20260922-8`.
 
+**Nachbesserung (Review P2):** Die Folgen von „Schon erledigt" und PATCH (Gelöst-Mail,
+Beobachter) laufen jetzt NACH der Antwort im Hintergrund (`afterTicketChangeInBackground`,
+Fehler ins Log); ein hängender Mailserver kann den Dialog nicht mehr aufhalten und so keine
+Doppelanlage provozieren. `app.settleFollowUps()` wartet in Tests darauf. Der SMTP-Transport
+hat jetzt Zeitgrenzen (Verbindung 20 s, Begrüßung 20 s, Socket 30 s). Bewusst unverändert: der
+Kommentar mit „An Melder senden" wartet weiter auf den Versand, weil die Oberfläche das Ergebnis
+(gesendet / nicht gesendet) meldet — durch die Zeitgrenzen jetzt höchstens ~30 s. Tests: 268/268.
+
 ## Offene Punkte
 
 - Ticket-Papierkorb (siehe Entscheidung 1) — braucht eine Entscheidung und eine eigene Runde.

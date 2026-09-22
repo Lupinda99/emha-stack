@@ -175,6 +175,8 @@ test("Statusmail bei „gelöst“ geht weiterhin an den Melder", async () => {
   sent.length = 0;
   const r = await call("PATCH", `/api/tickets/${ticketId}`, { body: { status: "geloest" } });
   assert.equal(r.status, 200);
+  // Die Lösungsmeldung geht nach der Antwort im Hintergrund raus.
+  await app.settleFollowUps();
   const solved = sent.find((m) => /Gelöst/.test(m.subject));
   assert.ok(solved, "Lösungsmeldung wurde versendet");
   assert.equal(solved.to, "petra@musterbau.example");

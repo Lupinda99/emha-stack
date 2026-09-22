@@ -26,6 +26,7 @@ mail.setTransportFactory(() => ({
 }));
 
 let server;
+let app;
 let base;
 const ANNA = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "anna@example", "X-Authentik-Groups": "admins|tool-tickets" };
 const BEN = { ...ANNA, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "ben@example", "X-Authentik-Groups": "tool-tickets" };
@@ -40,6 +41,9 @@ async function call(method, url, { body, headers = ANNA } = {}) {
   const text = await res.text();
   let data = {};
   try { data = JSON.parse(text); } catch { data = { text }; }
+  // Gelöst-Mail und Beobachter-Meldungen laufen nach der Antwort im Hintergrund — die Prüfungen
+  // unten sehen den Stand danach.
+  if (app) await app.settleFollowUps();
   return { status: res.status, data };
 }
 
@@ -47,7 +51,8 @@ let customerId;
 let ticketId;
 
 before(async () => {
-  server = createApp().listen(0);
+  app = createApp();
+  server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${server.address().port}`;
   await call("GET", "/api/me");
@@ -187,6 +192,56 @@ test("„Schon erledigt“ beim Anlegen hat dieselben Folgen wie Gelöst per PAT
   const quiet = await call("POST", "/api/tickets", { body: { customerId, title: "Ohne Melder", activity: { minutes: 5, description: "Kurz erledigt" } } });
   assert.equal(quiet.data.status, "geloest");
   assert.equal(sent.slice(sentQuiet).filter((m) => /gelöst|geloest/i.test(m.subject || "")).length, 0);
+});
+
+test("Hängender Mailserver blockiert weder „Schon erledigt“ noch PATCH: erst Antwort, dann Mail", async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = [];
+  mail.setTransportFactory(() => ({ sendMail: async (message) => { slow.push(message); await gate; return { messageId: "<slow@example>" }; } }));
+  try {
+    const body = { customerId, title: "Langsamer SMTP", reporterEmail: "petra@musterbau.example", activity: { minutes: 5, description: "erledigt" } };
+    // Direkt per fetch, ohne auf die Folgen zu warten: die Antwort muss vor der Mail da sein.
+    const started = Date.now();
+    const res = await fetch(`${base}/api/tickets`, { method: "POST", headers: { ...ANNA, "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(res.status, 201);
+    const created = await res.json();
+    assert.equal(created.status, "geloest");
+    assert.ok(Date.now() - started < 2000, "Antwort darf nicht auf den Mailserver warten");
+    const patch = await fetch(`${base}/api/tickets/${created.id}`, { method: "PATCH", headers: { ...ANNA, "content-type": "application/json" }, body: JSON.stringify({ status: "offen" }) });
+    assert.equal(patch.status, 200);
+    // Die Mail ist unterwegs, aber noch nicht fertig — genau eine, nicht doppelt.
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(slow.filter((m) => m.to === "petra@musterbau.example").length, 1);
+  } finally {
+    release();
+    await app.settleFollowUps();
+    mail.setTransportFactory(() => ({
+      sendMail: async (message) => {
+        sent.push(message);
+        return { messageId: `<n-${sent.length}@example>` };
+      },
+    }));
+  }
+});
+
+test("SMTP-Transport hat Zeitgrenzen (kein minutenlanges Hängen)", async () => {
+  let cfg;
+  mail.setTransportFactory((c) => { cfg = c; return { sendMail: async () => ({ messageId: "<x@example>" }) }; });
+  try {
+    await mail.notify("resolved", { number: 1, title: "T", reporter_email: "a@b.example", public_token: "x" }, {});
+    assert.ok(cfg, "Transport wurde nicht angelegt");
+    assert.ok(cfg.connectionTimeout > 0 && cfg.connectionTimeout <= 30000);
+    assert.ok(cfg.greetingTimeout > 0 && cfg.greetingTimeout <= 30000);
+    assert.ok(cfg.socketTimeout > 0 && cfg.socketTimeout <= 30000);
+  } finally {
+    mail.setTransportFactory(() => ({
+      sendMail: async (message) => {
+        sent.push(message);
+        return { messageId: `<n-${sent.length}@example>` };
+      },
+    }));
+  }
 });
 
 test("Eine Mail in ein beobachtetes Ticket meldet sich bei den Beobachtern", async () => {
