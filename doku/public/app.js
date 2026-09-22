@@ -757,7 +757,7 @@ function toolsMenuHtml(items, options) {
   }
   while (clean.length && (clean[clean.length - 1].sep || clean[clean.length - 1].group)) clean.pop();
   return `<div class="more-menu">
-    <button type="button" class="btn btn-secondary btn-ghost" id="${key}-btn" data-more-menu
+    <button type="button" class="btn btn-secondary" id="${key}-btn" data-more-menu
             aria-haspopup="true" aria-expanded="false" aria-controls="${key}-dropdown">${MORE_ICON} ${escapeHtml(label)}</button>
     <div class="menu more-menu-list" id="${key}-dropdown" role="menu" hidden>
       ${slot}${clean.map(moreMenuItemHtml).join("")}

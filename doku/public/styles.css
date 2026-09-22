@@ -1694,13 +1694,16 @@ a.tab-btn { display: inline-flex; align-items: center; }
 /* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
    umbrochener Reihen, bei denen der aktive Reiter unten nicht mehr als Leiste erkennbar wäre. */
 @media (max-width: 720px) {
-  #itdoku-tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-3); scrollbar-width: thin; }
+  #itdoku-tabs { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-3); scrollbar-width: none; }
   #itdoku-tabs .tab-btn { flex: none; white-space: nowrap; }
 }
 .kunde-kopf-nr { font-weight: 400; font-size: 0.6em; margin-left: var(--space-2); }
 
 /* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
-.netz-folds { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.netz-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
+.netz-folds > .fold { min-width: 0; }
+/* Reiter ohne Hauptaktion (Netzwerk): der leere Platzhalter soll keine Lücke vor „Mehr" lassen. */
+#itdoku-primary:empty { display: none; }
 
 /* Das Mehr-Menü der Kundenseite ist lang (Reiter-Werkzeuge + Kunde + Ausgeben + Werkzeuge): es
    rollt in sich, statt unten aus dem Fenster zu laufen. */
