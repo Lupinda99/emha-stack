@@ -691,7 +691,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
-    return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location")));
+    return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open")));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") return dispatchRoute(renderCustomerDetail(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "verbindungen") return dispatchRoute(renderConnections(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "vlans") return dispatchRoute(renderVlansPage(parts[1]));
@@ -1802,7 +1802,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   document.getElementById("dash-delete-customer-btn")?.addEventListener("click", async () => {
     if (
       !confirm(
-        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugangsdaten, Provider, Lizenzen und die Netzwerk-Übersicht dieses Kunden.`
+        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
       )
     )
       return;
@@ -1924,7 +1924,7 @@ async function renderCustomerDetail(id) {
   document.getElementById("delete-customer-btn")?.addEventListener("click", async () => {
     if (
       !confirm(
-        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugangsdaten, Provider, Lizenzen und die Netzwerk-Übersicht dieses Kunden.`
+        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
       )
     )
       return;
@@ -3189,6 +3189,17 @@ const VLAN_RECORD_TYPE = {
   ],
 };
 
+// Kategorie eines Zugangs (Migration 021). Die gespeicherten Werte sind englisch/klein — die
+// Beschriftung daneben ist das, was auf dem Bildschirm steht, in der Spalte wie im Filter wie im
+// Dialog. Reihenfolge ist die des Auswahlfelds.
+const ACCESS_KATEGORIE_OPTIONS = [
+  { value: "provider", label: "Provider" },
+  { value: "anwendung", label: "Anwendung" },
+  { value: "portal", label: "Portal" },
+  { value: "sonstiges", label: "Sonstiges" },
+];
+const ACCESS_KATEGORIE_LABELS = Object.fromEntries(ACCESS_KATEGORIE_OPTIONS.map((o) => [o.value, o.label]));
+
 const RECORD_TYPES = [
   {
     key: "general-devices",
@@ -3251,29 +3262,28 @@ const RECORD_TYPES = [
     ],
   },
   {
-    key: "providers",
-    tabLabel: "Provider",
-    entityLabel: "Provider",
-    nameField: "anbieter",
-    fields: [
-      { name: "anbieter", label: "Anbieter" },
-      { name: "benutzername", label: "Benutzername" },
-      { name: "passwort", label: "Passwort", sensitive: true },
-      { name: "kundennummer", label: "Kundennummer" },
-      { name: "link", label: "Link", type: "url" },
-      { name: "sonstiges", label: "Sonstiges" },
-    ],
-  },
-  {
     key: "access-credentials",
-    tabLabel: "Zugangsdaten",
-    entityLabel: "Zugangsdaten",
+    // Seit Runde 3 (Migration 021) ist das der EINE Ort für alles, wofür es Zugangsdaten gibt —
+    // der frühere Reiter „Provider" ist darin aufgegangen und steckt jetzt in der Kategorie.
+    tabLabel: "Zugänge",
+    entityLabel: "Zugang",
     nameField: "anwendung",
+    chipFilters: [{ key: "kategorie", kind: "field", field: "kategorie", label: "Kategorie", labels: ACCESS_KATEGORIE_LABELS }],
     fields: [
       { name: "anwendung", label: "Anwendung" },
+      {
+        name: "kategorie",
+        label: "Kategorie",
+        type: "select",
+        options: ACCESS_KATEGORIE_OPTIONS,
+        // Die Datenbank hat denselben Standardwert (CHECK-Bedingung in 021) — hier steht er, damit
+        // ein neuer Eintrag schon im Dialog auf „Anwendung" steht statt auf einem leeren Feld.
+        default: "anwendung",
+      },
       { name: "portal", label: "Portal / URL" },
       { name: "benutzer", label: "Benutzer" },
       { name: "passwort", label: "Passwort", sensitive: true },
+      { name: "kundennummer", label: "Kundennummer", compact: true },
       // Erneuerungs-Erinnerung (2026-09-21): server.js setzt last_rotated_at automatisch, sobald
       // dieses Speichern ein neues Passwort enthält — GET /api/ablauf sammelt die Fälligkeit
       // (letzte Rotation bzw. Anlage + dieses Intervall) für #/ablauf ein.
@@ -3284,6 +3294,10 @@ const RECORD_TYPES = [
   {
     key: "licenses",
     tabLabel: "Lizenzen",
+    // Der Reiter heißt „Lizenzen & Verträge", weil unter der Lizenztabelle der Abschnitt
+    // „Verträge & Dienste" (die Assets) steht. Überall sonst — Suchfeld, Leerzustand, Druckansicht
+    // — bleibt es bei „Lizenzen": dort geht es nur um diese eine Tabelle.
+    navLabel: "Lizenzen & Verträge",
     entityLabel: "Lizenz",
     nameField: "produkt",
     taggable: "license",
@@ -3335,14 +3349,32 @@ let itDokuActiveTab = "network-overview";
 // Reset in renderItDoku on every navigation to the page, from the ?location= query param or the
 // customer's first location.
 let itDokuActiveLocationId = null;
+// Ein `?tab=licenses`-Link aus der Zeit vor Runde 3 meinte den Assets-Reiter — der ist jetzt der
+// untere Abschnitt des Lizenz-Reiters, also wird nach dem Zeichnen dorthin gesprungen. Einmalig,
+// deshalb ein Merker statt eines Zustands: der nächste Reiterwechsel springt nicht mehr.
+let itDokuScrollToVertraege = false;
+// `?open=<id>` aus einem Suchtreffer oder einer Verknüpfung: nach dem Zeichnen der Liste geht der
+// Bearbeiten-Dialog genau dieses Datensatzes auf. Ebenfalls einmalig.
+let itDokuOpenRecordId = null;
 
-async function renderItDoku(customerId, initialTab, initialLocationId) {
+// Alte Reiterschlüssel (vor Migration 021) auf die heutigen sechs. Ein Lesezeichen, ein
+// Suchergebnis und jede gespeicherte URL aus der Zeit davor sollen weiter dort landen, wo der
+// Inhalt heute steht — siehe Spec §4.1.
+const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", assets: "licenses" };
+function itDokuTabKeys() {
+  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "documents"];
+}
+
+async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId) {
   view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
-  // for — e.g. a search result landing straight on "Zugangsdaten" instead of Netzwerk-Übersicht.
-  if (initialTab && (initialTab === "network-overview" || initialTab === "notes" || initialTab === "documents" || initialTab === "assets" || RECORD_TYPES.some((rt) => rt.key === initialTab))) {
-    itDokuActiveTab = initialTab;
+  // for — e.g. a search result landing straight on "Zugänge" instead of Netzwerk-Übersicht.
+  const wantedTab = IT_DOKU_TAB_ALIASES[initialTab] || initialTab;
+  if (wantedTab && itDokuTabKeys().includes(wantedTab)) {
+    itDokuActiveTab = wantedTab;
+    itDokuScrollToVertraege = initialTab === "assets";
+    itDokuOpenRecordId = initialOpenId || null;
   }
   const wantedLocationId = initialLocationId ? Number(initialLocationId) : null;
   if (wantedLocationId && locations.some((l) => l.id === wantedLocationId)) {
@@ -3360,15 +3392,21 @@ async function renderItDoku(customerId, initialTab, initialLocationId) {
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
+        <a class="btn btn-ghost" href="#/verlauf/${customerId}">Verlauf</a>
+        <a class="btn btn-ghost" href="#/ablauf?tage=90&amp;kunde=${customerId}">Fristen</a>
         <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
       </div>
     </div>
+    <div class="no-print" id="itdoku-fristen"></div>
     <div class="tabs no-print" id="itdoku-tabs"></div>
     <div class="no-print" id="itdoku-location-bar"></div>
     <div class="no-print" id="itdoku-content"></div>
     <div id="itdoku-print-area"></div>
   `;
   document.getElementById("itdoku-print-btn").addEventListener("click", () => printItDoku(customerId, customer.name, locations));
+  // Die Fristen-Leiste lädt ihre eigene Zahl nach und darf dabei scheitern, ohne die Seite
+  // mitzunehmen — sie ist ein Hinweis, keine Voraussetzung (fristen-ui.js).
+  mountFristenBar(document.getElementById("itdoku-fristen"), customerId);
   drawItDoku(customerId, locations);
 }
 
@@ -3419,40 +3457,52 @@ async function printItDoku(customerId, customerName, locations) {
     })
     .join("");
 
+  function printCellHtml(f, item) {
+    if (f.type === "date") return `<td>${escapeHtml(formatDateDe(item[f.name]))}</td>`;
+    if (f.type === "select") {
+      const o = (f.options || []).find((x) => x.value === item[f.name]);
+      return `<td>${escapeHtml(o ? o.label : item[f.name] || "")}</td>`;
+    }
+    if (f.type === "device-select") {
+      const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
+      return `<td>${d ? escapeHtml(d.rack_name + " · " + d.name) : "—"}</td>`;
+    }
+    if (f.type === "general-device-select") {
+      const d = generalDevicesCache.find((gd) => String(gd.id) === String(item[f.name]));
+      return `<td>${d ? escapeHtml(d.name) : "—"}</td>`;
+    }
+    if (f.type === "location-select") {
+      const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
+      return `<td>${l ? escapeHtml(l.name) : "—"}</td>`;
+    }
+    return `<td>${escapeHtml(item[f.name] || "")}</td>`;
+  }
+  function printTableHtml(fields, items) {
+    return `
+      <table class="print-table">
+        <thead><tr>${fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
+        <tbody>
+          ${items.map((item) => `<tr>${fields.map((f) => printCellHtml(f, item)).join("")}</tr>`).join("")}
+        </tbody>
+      </table>`;
+  }
+
   const recordsHtml = RECORD_TYPES.map((rt, i) => {
     const items = recordResults[i].items;
     if (items.length === 0) return `<h3>${escapeHtml(rt.tabLabel)}</h3><p class="muted">Keine Einträge.</p>`;
-    return `
-      <h3>${escapeHtml(rt.tabLabel)}</h3>
-      <table class="print-table">
-        <thead><tr>${rt.fields.map((f) => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead>
-        <tbody>
-          ${items
-            .map(
-              (item) =>
-                `<tr>${rt.fields
-                  .map((f) => {
-                    if (f.type === "date") return `<td>${escapeHtml(formatDateDe(item[f.name]))}</td>`;
-                    if (f.type === "device-select") {
-                      const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
-                      return `<td>${d ? escapeHtml(d.rack_name + " · " + d.name) : "—"}</td>`;
-                    }
-                    if (f.type === "general-device-select") {
-                      const d = generalDevicesCache.find((gd) => String(gd.id) === String(item[f.name]));
-                      return `<td>${d ? escapeHtml(d.name) : "—"}</td>`;
-                    }
-                    if (f.type === "location-select") {
-                      const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
-                      return `<td>${l ? escapeHtml(l.name) : "—"}</td>`;
-                    }
-                    return `<td>${escapeHtml(item[f.name] || "")}</td>`;
-                  })
-                  .join("")}</tr>`
-            )
-            .join("")}
-        </tbody>
-      </table>
-    `;
+    // Zugänge nach Kategorie gruppiert (Spec §4.3): der frühere Abschnitt „Provider" ist damit in
+    // der Druckfassung als eigene Gruppe erhalten geblieben, ohne einen zweiten Reiter zu brauchen.
+    if (rt.key === "access-credentials") {
+      const fields = rt.fields.filter((f) => f.name !== "kategorie");
+      const groups = ACCESS_KATEGORIE_OPTIONS.map((o) => ({
+        label: o.label,
+        rows: items.filter((it) => (it.kategorie || "anwendung") === o.value),
+      })).filter((g) => g.rows.length > 0);
+      return `<h3>${escapeHtml(rt.tabLabel)}</h3>${groups
+        .map((g) => `<h4>${escapeHtml(g.label)} (${g.rows.length})</h4>${printTableHtml(fields, g.rows)}`)
+        .join("")}`;
+    }
+    return `<h3>${escapeHtml(rt.tabLabel)}</h3>${printTableHtml(rt.fields, items)}`;
   }).join("");
 
   document.getElementById("itdoku-print-area").innerHTML = `
@@ -3470,16 +3520,13 @@ function drawItDoku(customerId, locations) {
   const tabsEl = document.getElementById("itdoku-tabs");
   const locationBarEl = document.getElementById("itdoku-location-bar");
   const contentEl = document.getElementById("itdoku-content");
+  // Sechs Reiter (Runde 3, Spec §4.1). „Provider" ist in „Zugänge" aufgegangen, „Notizen" in
+  // „Dokumente", und der frühere Assets-Reiter steht als zweiter Abschnitt unter den Lizenzen —
+  // die alten Schlüssel leiten weiter (IT_DOKU_TAB_ALIASES).
   const tabs = [
-    { key: "network-overview", label: "Netzwerk-Übersicht" },
-    ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.tabLabel })),
-    { key: "notes", label: "Notizen" },
-    // Dokumente (2026-09-21): Fließtext mit Historie — der Unterschied zu "Notizen" steht in
-    // Migration 014. Eigene Seite unter #/kunden/:id/dokumente, hier derselbe Inhalt als Reiter.
+    { key: "network-overview", label: "Netzwerk" },
+    ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.navLabel || rt.tabLabel })),
     { key: "documents", label: "Dokumente" },
-    // Assets (2026-09-21): alles, was keine eigene feste Tabelle hat — Drucker, Firewalls,
-    // Domänen, Wartungsverträge. Felder je Art, siehe Migration 015.
-    { key: "assets", label: "Assets" },
   ];
   tabsEl.innerHTML = tabs
     .map(
@@ -3492,6 +3539,9 @@ function drawItDoku(customerId, locations) {
   tabsEl.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       itDokuActiveTab = btn.dataset.tab;
+      // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
+      itDokuScrollToVertraege = false;
+      itDokuOpenRecordId = null;
       drawItDoku(customerId, locations);
     });
   });
@@ -3513,26 +3563,104 @@ function drawItDoku(customerId, locations) {
     locationBarEl.innerHTML = "";
   }
   contentEl.innerHTML = loadingTextHtml("Lädt...");
+  // Einmal abgeholt, egal welcher Reiter: sonst bliebe ein `?open=` an einem Reiter ohne
+  // Datensatzliste liegen und ginge beim nächsten Reiterwechsel unerwartet auf.
+  const openId = takeItDokuOpenId();
   if (itDokuActiveTab === "network-overview") {
     if (!itDokuActiveLocationId) {
-      contentEl.innerHTML = `<p class="muted">Noch kein Standort angelegt — auf der Schränke-Seite einen anlegen.</p>`;
+      // Ohne Standort gibt es keine Netzwerkübersicht — die VLANs hängen am Kunden und stehen
+      // trotzdem da, sonst wäre der Reiter hier komplett leer.
+      contentEl.innerHTML = `
+        <p class="muted">Noch kein Standort angelegt — auf der Schränke-Seite einen anlegen.</p>
+        <section class="doku-subsection" id="netz-vlan-mount"></section>`;
+      renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
       return;
     }
-    renderNetworkOverviewSection(contentEl, itDokuActiveLocationId);
-  } else if (itDokuActiveTab === "notes") {
-    renderNotesSection(contentEl, customerId);
+    // Ein Reiter, drei Abschnitte: die Netzwerkübersicht dieses Standorts, der IP-Plan (kommt in
+    // einer eigenen Aufgabe und hängt sich an diesen Platzhalter) und die VLANs des Kunden.
+    contentEl.innerHTML = `
+      <div id="netz-overview-mount"></div>
+      <section id="ip-plan-mount"></section>
+      <section class="doku-subsection" id="netz-vlan-mount"></section>`;
+    renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
+    renderVlanSummarySection(document.getElementById("netz-vlan-mount"), customerId);
   } else if (itDokuActiveTab === "documents") {
     renderDocumentsSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
-  } else if (itDokuActiveTab === "assets") {
-    renderAssetsSection(contentEl, customerId).catch((err) => {
-      contentEl.innerHTML = `<div class="empty-state"><h2>Assets konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
-    });
+  } else if (itDokuActiveTab === "licenses") {
+    // „Lizenzen & Verträge": oben die Lizenztabelle, darunter der frühere Assets-Reiter unverändert
+    // als zweiter Abschnitt (Spec §4.1). Der Anker #vertraege ist das Ziel von ?tab=assets.
+    const rt = RECORD_TYPES.find((r) => r.key === "licenses");
+    contentEl.innerHTML = `
+      <section class="doku-subsection">
+        <h2 class="doku-subsection-title">Lizenzen</h2>
+        <div id="lic-records-mount"></div>
+      </section>
+      <section class="doku-subsection" id="vertraege">
+        <h2 class="doku-subsection-title">Verträge &amp; Dienste</h2>
+        <p class="muted doku-subsection-hint">Domains, Zertifikate, Microsoft-365-Tenants, Backup-Jobs und Wartungsverträge.</p>
+        <div id="lic-assets-mount"></div>
+      </section>`;
+    renderRecordListSection(document.getElementById("lic-records-mount"), customerId, rt, openId);
+    const assetsMount = document.getElementById("lic-assets-mount");
+    renderAssetsSection(assetsMount, customerId)
+      .then(() => {
+        if (!itDokuScrollToVertraege) return;
+        itDokuScrollToVertraege = false;
+        document.getElementById("vertraege")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      })
+      .catch((err) => {
+        assetsMount.innerHTML = `<div class="empty-state"><h2>Verträge &amp; Dienste konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+      });
   } else {
     const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
-    renderRecordListSection(contentEl, customerId, rt);
+    renderRecordListSection(contentEl, customerId, rt, openId);
   }
+}
+
+// Der Deep-Link `?tab=<key>&open=<id>` gilt genau einmal — die nächste Neuzeichnung derselben
+// Liste (nach dem Speichern, nach einem Filterklick) soll den Dialog nicht erneut aufreißen.
+function takeItDokuOpenId() {
+  const id = itDokuOpenRecordId;
+  itDokuOpenRecordId = null;
+  return id;
+}
+
+// Kurzliste der VLANs im Netzwerk-Reiter: welche es gibt, mehr nicht — gepflegt werden sie auf
+// ihrer eigenen Seite, die von hier verlinkt ist (Spec §4.1).
+async function renderVlanSummarySection(container, customerId) {
+  if (!container) return;
+  container.innerHTML = `
+    <h2 class="doku-subsection-title">VLANs</h2>
+    <div id="vlan-summary-body">${loadingTextHtml("Lädt VLANs...")}</div>`;
+  const body = document.getElementById("vlan-summary-body");
+  let items = [];
+  try {
+    ({ items } = await api(`/api/customers/${customerId}/vlans`));
+  } catch (err) {
+    body.innerHTML = `<p class="muted">VLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  const link = `<a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/vlans">VLANs bearbeiten</a>`;
+  if (items.length === 0) {
+    body.innerHTML = `<p class="muted">Noch keine VLANs hinterlegt. ${link}</p>`;
+    return;
+  }
+  const sorted = [...items].sort((a, b) => Number(a.vlan_id || 0) - Number(b.vlan_id || 0));
+  body.innerHTML = `
+    <ul class="vlan-summary">
+      ${sorted
+        .map(
+          (v) => `<li class="vlan-summary-item">
+            <span class="vlan-summary-id">VLAN ${escapeHtml(String(v.vlan_id ?? "—"))}</span>
+            <span class="vlan-summary-name">${escapeHtml(v.name || "ohne Namen")}</span>
+            ${v.bemerkung ? `<span class="muted vlan-summary-note">${escapeHtml(v.bemerkung)}</span>` : ""}
+          </li>`
+        )
+        .join("")}
+    </ul>
+    <p class="doku-subsection-foot">${link}</p>`;
 }
 
 async function renderWlanSection(container, locationId) {
@@ -3741,171 +3869,6 @@ async function renderVlansPage(customerId) {
     <div id="vlans-content"></div>
   `;
   renderRecordListSection(document.getElementById("vlans-content"), customerId, VLAN_RECORD_TYPE);
-}
-
-// --- Notizen / Runbooks ---
-// Plain text with optional checkable steps (see the notes/note_steps tables). Rendered, not
-// edited, as HTML: line breaks are preserved via CSS and URLs become links, but nothing else is
-// interpreted — no Markdown, matching every other free-text field in this app.
-function linkifyText(text) {
-  return escapeHtml(text || "").replace(
-    /(https?:\/\/[^\s<]+[^\s<.,;:!?)"'])/g,
-    (url) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="device-know-link">${url}</a>`
-  );
-}
-
-async function renderNotesSection(container, customerId) {
-  const { items } = await api(`/api/customers/${customerId}/notes`);
-  container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
-      <div></div>
-      <div>${meState.canWrite ? `<button class="btn btn-primary" id="note-add-btn">+ Neue Notiz</button>` : ""}</div>
-    </div>
-    ${
-      items.length === 0
-        ? `<div class="empty-state">
-             <h2>Noch keine Notizen</h2>
-             <p>Für wiederkehrende Abläufe und Besonderheiten dieses Kunden — z.B. „Backup zurückspielen" oder „Neuer Mitarbeiter".</p>
-           </div>`
-        : `<div class="note-list">
-        ${items
-          .map(
-            (n) => `
-          <article class="note-card" data-id="${n.id}">
-            <header class="note-head">
-              <h3>${escapeHtml(n.titel)}</h3>
-              <div class="note-actions">
-                ${
-                  meState.canWrite
-                    ? `<button type="button" class="btn btn-ghost btn-sm note-edit-btn" data-id="${n.id}">Bearbeiten</button>
-                       <button type="button" class="btn btn-danger btn-sm note-delete-btn" data-id="${n.id}">Löschen</button>`
-                    : ""
-                }
-              </div>
-            </header>
-            ${n.inhalt ? `<div class="note-body">${linkifyText(n.inhalt)}</div>` : ""}
-            ${
-              n.steps.length === 0
-                ? ""
-                : `<ul class="note-steps">
-                ${n.steps
-                  .map(
-                    (s) => `
-                  <li class="note-step ${s.done ? "done" : ""}">
-                    <label>
-                      <input type="checkbox" class="note-step-box" data-id="${s.id}" ${s.done ? "checked" : ""} ${
-                      meState.canWrite ? "" : "disabled"
-                    }>
-                      <span class="note-step-text">${escapeHtml(s.text)}</span>
-                    </label>
-                    <span class="note-step-meta muted">${
-                      s.done && s.done_by ? `${escapeHtml(s.done_by)} · ${formatDateDe(s.done_at)}` : ""
-                    }</span>
-                  </li>`
-                  )
-                  .join("")}
-              </ul>
-              <p class="muted note-step-hint">Häkchen gelten für alle — sie dokumentieren den Stand, nicht einen einzelnen Durchlauf.</p>`
-            }
-            <footer class="note-foot muted">${escapeHtml(n.created_by || "")}${
-              n.created_by ? " · " : ""
-            }zuletzt geändert ${formatDateDe(n.updated_at)}</footer>
-          </article>`
-          )
-          .join("")}
-      </div>`
-    }
-  `;
-  document.getElementById("note-add-btn")?.addEventListener("click", () => openNoteDialog(container, customerId, null));
-  container.querySelectorAll(".note-edit-btn").forEach((btn) => {
-    btn.addEventListener("click", () => openNoteDialog(container, customerId, items.find((n) => String(n.id) === btn.dataset.id)));
-  });
-  container.querySelectorAll(".note-delete-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const note = items.find((n) => String(n.id) === btn.dataset.id);
-      if (!confirm(`Notiz "${note.titel}" wirklich löschen?`)) return;
-      await api(`/api/notes/${btn.dataset.id}`, { method: "DELETE" });
-      renderNotesSection(container, customerId);
-    });
-  });
-  container.querySelectorAll(".note-step-box").forEach((box) => {
-    box.addEventListener("change", async () => {
-      // Optimistic: the row is already struck through by the click, so a failed save must put it
-      // back rather than leave the screen claiming something that isn't stored.
-      const li = box.closest(".note-step");
-      li.classList.toggle("done", box.checked);
-      try {
-        await api(`/api/note-steps/${box.dataset.id}`, { method: "PATCH", body: JSON.stringify({ done: box.checked }) });
-      } catch (err) {
-        box.checked = !box.checked;
-        li.classList.toggle("done", box.checked);
-        alert(err.message);
-      }
-    });
-  });
-}
-
-function openNoteDialog(container, customerId, note) {
-  const isEdit = !!note;
-  openDialog(`
-    <h2>${isEdit ? "Notiz bearbeiten" : "Neue Notiz"}</h2>
-    <form id="note-form">
-      <label for="note-titel">Titel</label>
-      <input id="note-titel" name="titel" type="text" required autofocus maxlength="200" value="${escapeHtml(note?.titel || "")}"
-             placeholder="z.B. Backup zurückspielen">
-      <label for="note-inhalt">Text</label>
-      <textarea id="note-inhalt" name="inhalt" rows="8" placeholder="Zeilenumbrüche bleiben erhalten, Links werden anklickbar.">${escapeHtml(
-        note?.inhalt || ""
-      )}</textarea>
-      <label>Schritte zum Abhaken (optional)</label>
-      <div id="note-steps-rows"></div>
-      <button type="button" class="btn btn-ghost btn-sm" id="note-add-step">+ Schritt hinzufügen</button>
-      <div class="field-error" id="note-error"></div>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="note-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
-      </div>
-    </form>
-  `);
-  const rowsEl = document.getElementById("note-steps-rows");
-  // `focusIt` only for a row the user just asked for — focus must land in the new input, not stay
-  // on the button: typing straight after clicking otherwise sends every space keystroke back to
-  // the still-focused button, which adds yet another empty row (seen live before this fix).
-  function addStepRow(text, done, focusIt) {
-    const row = document.createElement("div");
-    row.className = "note-step-row";
-    row.innerHTML = `
-      <input type="text" class="note-step-input" maxlength="300" placeholder="Schritt beschreiben">
-      <button type="button" class="btn-icon note-step-remove" aria-label="Schritt entfernen">×</button>`;
-    // Set through .value, never interpolated into the markup above — a step's text is free input.
-    row.querySelector(".note-step-input").value = text || "";
-    row.dataset.done = done ? "true" : "false";
-    rowsEl.appendChild(row);
-    row.querySelector(".note-step-remove").addEventListener("click", () => row.remove());
-    if (focusIt) row.querySelector(".note-step-input").focus();
-  }
-  (note?.steps || []).forEach((s) => addStepRow(s.text, s.done, false));
-  document.getElementById("note-add-step").addEventListener("click", () => addStepRow("", false, true));
-  document.getElementById("note-cancel").addEventListener("click", closeDialog);
-  document.getElementById("note-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const steps = [...rowsEl.querySelectorAll(".note-step-row")]
-      .map((row) => ({ text: row.querySelector(".note-step-input").value.trim(), done: row.dataset.done === "true" }))
-      .filter((s) => s.text);
-    const body = JSON.stringify({
-      titel: document.getElementById("note-titel").value,
-      inhalt: document.getElementById("note-inhalt").value,
-      steps,
-    });
-    try {
-      if (isEdit) await api(`/api/notes/${note.id}`, { method: "PATCH", body });
-      else await api(`/api/customers/${customerId}/notes`, { method: "POST", body });
-      closeDialog();
-      renderNotesSection(container, customerId);
-    } catch (err) {
-      document.getElementById("note-error").textContent = err.message;
-    }
-  });
 }
 
 // Populated per customer whenever the "Geräte"-Tab (general-devices) needs its
@@ -4230,6 +4193,12 @@ function rowSearchText(item, rt) {
         const l = locationsCache.find((x) => String(x.id) === String(item[f.name]));
         return l ? l.name : "";
       }
+      // Beschriftung UND Schlüssel: die Suche nach „Provider" soll die Zugänge dieser Kategorie
+      // finden, und ein getippter Rohwert aus einem Import ebenso.
+      if (f.type === "select") {
+        const o = (f.options || []).find((x) => x.value === item[f.name]);
+        return o ? `${o.label} ${o.value}` : item[f.name] || "";
+      }
       return item[f.name] || "";
     })
     .join(" ")
@@ -4241,6 +4210,7 @@ function rowSearchText(item, rt) {
 function compactFieldValueHtml(f, item, customerId) {
   if (f.sensitive) return sensitiveWrapHtml(f.name, !!item[f.name]);
   if (f.type === "date") return escapeHtml(formatDateDe(item[f.name]));
+  if (f.type === "select") return escapeHtml((f.options || []).find((o) => o.value === item[f.name])?.label || item[f.name] || "—");
   if (f.type === "location-select") return locationBadge(item[f.name]);
   if (f.type === "device-select") return linkedDeviceBadge(item[f.name]);
   if (f.type === "general-device-select") return linkedGeneralDeviceBadge(item[f.name], customerId);
@@ -4269,6 +4239,9 @@ function listStateFor(key) {
 function recordSortValue(item, f) {
   if (!f) return "";
   if (f.type === "date") return item[f.name] || "";
+  // Sortiert nach dem, was in der Spalte steht (der deutschen Beschriftung), nicht nach dem
+  // gespeicherten Schlüssel — sonst käme „Anwendung" hinter „Provider" heraus.
+  if (f.type === "select") return (f.options || []).find((o) => o.value === item[f.name])?.label || String(item[f.name] || "");
   if (f.type === "location-select") return locationsCache.find((l) => String(l.id) === String(item[f.name]))?.name || "";
   if (f.type === "device-select") return rackDevicesCache.find((d) => String(d.id) === String(item[f.name]))?.name || "";
   if (f.type === "general-device-select") return generalDevicesCache.find((d) => String(d.id) === String(item[f.name]))?.name || "";
@@ -4276,7 +4249,10 @@ function recordSortValue(item, f) {
   return String(item[f.name] ?? "").trim();
 }
 
-async function renderRecordListSection(container, customerId, rt) {
+// `openId` (aus dem Deep-Link `?tab=<key>&open=<id>`) öffnet nach dem Zeichnen den
+// Bearbeiten-Dialog genau dieses Datensatzes — der Weg, auf dem ein Suchtreffer oder eine
+// Verknüpfung direkt in den Eintrag führt statt nur in die Liste.
+async function renderRecordListSection(container, customerId, rt, openId) {
   // `hidden` heißt: existiert in der Datenbank, aber nirgends auf dem Bildschirm (siehe users.geraet).
   const visibleFields = rt.fields.filter((f) => !f.compact && !f.hidden);
   const compactFields = rt.fields.filter((f) => f.compact && !f.hidden);
@@ -4406,6 +4382,9 @@ async function renderRecordListSection(container, customerId, rt) {
     if (f.name === "__tags") return `<td>${tagBadgesHtml(item.tags)}</td>`;
     if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item[f.name])}</td>`;
     if (f.type === "date") return `<td class="${expiryClass(item[f.name])}">${escapeHtml(formatDateDe(item[f.name]))}</td>`;
+    // Gespeichert wird der Schlüssel, in der Spalte steht die Beschriftung (Kategorie eines Zugangs).
+    if (f.type === "select")
+      return `<td>${escapeHtml((f.options || []).find((o) => o.value === item[f.name])?.label || item[f.name] || "")}</td>`;
     if (f.type === "device-select") return `<td>${linkedDeviceBadge(item[f.name])}</td>`;
     if (f.type === "general-device-select") return `<td>${linkedGeneralDeviceBadge(item[f.name], customerId)}</td>`;
     if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
@@ -4454,7 +4433,11 @@ async function renderRecordListSection(container, customerId, rt) {
           ${cf.options
             .map(
               (o) => `<button type="button" class="chip" data-chip-key="${escapeHtml(cf.key)}" data-chip-value="${escapeHtml(o.key)}"
-                       aria-pressed="${state.chips[cf.key].has(o.key) ? "true" : "false"}">${escapeHtml(o.label)}<span class="chip-count">${o.n}</span></button>`
+                       aria-pressed="${state.chips[cf.key].has(o.key) ? "true" : "false"}">${escapeHtml(
+                         // `labels` übersetzt gespeicherte Schlüssel in die Beschriftung auf dem
+                         // Bildschirm (Kategorie eines Zugangs); ohne die Karte bleibt der Wert stehen.
+                         (cf.labels && cf.labels[o.key]) || o.label
+                       )}<span class="chip-count">${o.n}</span></button>`
             )
             .join("")}
         </div>`
@@ -4608,6 +4591,17 @@ async function renderRecordListSection(container, customerId, rt) {
                           item && String(item[f.name]) === String(d.id) ? "selected" : ""
                         }>${escapeHtml(d.rack_name)} · ${escapeHtml(d.name)}</option>`
                     )
+                    .join("")}
+                </select>`
+              : f.type === "select"
+              ? `<select id="rt-${f.name}" name="${f.name}">
+                  ${(f.options || [])
+                    .map((o) => {
+                      const current = item ? item[f.name] : f.default;
+                      return `<option value="${escapeHtml(o.value)}" ${String(current) === String(o.value) ? "selected" : ""}>${escapeHtml(
+                        o.label
+                      )}</option>`;
+                    })
                     .join("")}
                 </select>`
               : f.type === "general-device-select"
@@ -4910,6 +4904,14 @@ async function renderRecordListSection(container, customerId, rt) {
   }
 
   drawRows();
+
+  // Deep-Link `?open=<id>`: der Datensatz steht in der eben geladenen Liste, also braucht es keine
+  // zweite Abfrage. Ist die id fremd oder gelöscht, passiert schlicht nichts — ein Fehlerdialog
+  // wäre hier nur im Weg, die Liste dahinter ist ja trotzdem die richtige.
+  if (openId) {
+    const wanted = items.find((it) => String(it.id) === String(openId));
+    if (wanted) openRecordDialog(wanted);
+  }
 
   if (pendingCombinedImport && rt.key === "general-devices") {
     const { locationId } = pendingCombinedImport;

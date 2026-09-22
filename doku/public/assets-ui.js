@@ -60,7 +60,7 @@ const RELATION_SOURCES = {
 
 // Zustand der Asset-Liste. Bewusst außerhalb der Render-Funktion: wer aus einem Asset zurückkommt,
 // soll seinen Typ und seine Suche wiederfinden.
-const assetListState = { customerId: null, typeId: "", tag: "", q: "", showDeleted: false };
+const assetListState = { customerId: null, typeId: "", tag: "", q: "", showDeleted: false, sort: "", sortDir: "asc" };
 
 function assetListStateFor(customerId) {
   if (String(assetListState.customerId) !== String(customerId)) {
@@ -69,8 +69,25 @@ function assetListStateFor(customerId) {
     assetListState.tag = "";
     assetListState.q = "";
     assetListState.showDeleted = false;
+    assetListState.sort = "";
+    assetListState.sortDir = "asc";
   }
   return assetListState;
+}
+
+// Name, Art, Ablauf (Spec §4.2). Gleiche Bedienung wie bei den Dokumenten — die Bausteine dafür
+// stehen in documents-ui.js, das vor dieser Datei geladen wird.
+const ASSET_SORT_OPTIONS = [
+  { key: "name", label: "Name" },
+  { key: "type_name", label: "Art" },
+  { key: "expiry", label: "Ablauf" },
+];
+function assetSortValue(a, key) {
+  // Sortiert nach dem nächsten Ablaufdatum eines Assets — das ist die Frist, die zuerst kommt,
+  // und genau die zeigt die Spalte auch an erster Stelle.
+  // `expiries` kommt vom Server bereits nach Datum sortiert (assets.js expiryEntries).
+  if (key === "expiry") return (a.expiries || [])[0]?.date || "";
+  return String(a[key] || "").trim();
 }
 
 function assetQuery(state) {
@@ -164,12 +181,14 @@ async function renderAssetsSection(container, customerId) {
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="asset-new-btn">+ Neues Asset</button>` : ""}
           </span>
         </div>
+        ${data.items.length > 1 ? listSortControlHtml(ASSET_SORT_OPTIONS, state) : ""}
         <p class="hint doc-hint">${escapeHtml(ASSET_SECRET_HINT)}</p>
-        ${assetListHtml(data, customerId, state, activeType)}
+        ${assetListHtml({ ...data, items: sortListItems(data.items, state, assetSortValue) }, customerId, state, activeType)}
       </div>
     </div>`;
 
   const reload = () => renderAssetsSection(container, customerId);
+  wireListSortControl(container, state, reload);
 
   const search = container.querySelector("#asset-search");
   let searchTimer = null;
@@ -813,7 +832,10 @@ async function renderAblaufView(query) {
   view.innerHTML = loadingHtml("Lädt Abläufe...");
 
   const days = ABLAUF_RANGES.includes(Number(query.get("tage"))) ? Number(query.get("tage")) : 90;
-  const customerId = /^\d+$/.test(String(query.get("kunde") || "")) ? query.get("kunde") : "";
+  // `kunde` ist der Parameter dieser Ansicht; `customerId` heißt er in der API und steht so in
+  // Spec §4.1 — beide gelten, damit ein Link aus der Spezifikation nicht auf „Alle Kunden" landet.
+  const rawCustomer = String(query.get("kunde") || query.get("customerId") || "");
+  const customerId = /^\d+$/.test(rawCustomer) ? rawCustomer : "";
   const art = ["asset", "license", "credential"].includes(String(query.get("art") || "")) ? String(query.get("art")) : "";
 
   const params = new URLSearchParams({ days: String(days) });

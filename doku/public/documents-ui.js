@@ -22,7 +22,7 @@ const DOC_ICON_FOLDER =
 
 // Filterzustand der Liste. Bewusst außerhalb der Render-Funktion: wer aus einem Dokument
 // zurückkommt, soll seinen Ordner und seine Suche wiederfinden.
-const docListState = { customerId: null, folder: "", tag: "", q: "", showDeleted: false };
+const docListState = { customerId: null, folder: "", tag: "", q: "", showDeleted: false, sort: "", sortDir: "asc" };
 
 function docListStateFor(customerId) {
   if (String(docListState.customerId) !== String(customerId)) {
@@ -31,8 +31,22 @@ function docListStateFor(customerId) {
     docListState.tag = "";
     docListState.q = "";
     docListState.showDeleted = false;
+    docListState.sort = "";
+    docListState.sortDir = "asc";
   }
   return docListState;
+}
+
+// Titel, Ordner, geändert am (Spec §4.2). Ohne Sortierung bleibt die Reihenfolge des Servers —
+// angepinnte Dokumente zuerst, danach das zuletzt Geänderte.
+const DOC_SORT_OPTIONS = [
+  { key: "title", label: "Titel" },
+  { key: "folder", label: "Ordner" },
+  { key: "updated_at", label: "geändert am" },
+];
+function docSortValue(d, key) {
+  if (key === "updated_at") return d.updated_at || "";
+  return String(d[key] || "").trim();
 }
 
 function docDateTime(value) {
@@ -51,6 +65,70 @@ function docQuery(state) {
   if (state.showDeleted) p.set("deleted", "1");
   const s = p.toString();
   return s ? `?${s}` : "";
+}
+
+// ============================================================================
+// Sortierung für die beiden Listen, die keine Datensatztabelle sind
+// ============================================================================
+//
+// Dokumente und Assets sind Karten-/Listenansichten, keine `data-table` — die Sortier-Köpfe der
+// Datensatzlisten (renderRecordListSection) haben hier also keine Spalte, an der sie hängen
+// könnten. Dieselbe Bedienung trotzdem: ein Klick wählt das Feld, der nächste dreht die Richtung
+// um, der Pfeil sagt welche — nur als Leiste über der Liste statt als Tabellenkopf.
+//
+// Steht in dieser Datei, weil sie vor assets-ui.js geladen wird; beide teilen sich den globalen
+// Namensraum wie alles andere in dieser App auch.
+function listSortControlHtml(options, state) {
+  return `
+    <div class="sort-control" role="group" aria-label="Liste sortieren">
+      <span class="chip-group-label">Sortieren</span>
+      ${options
+        .map((o) => {
+          const active = state.sort === o.key;
+          const dirWord = state.sortDir === "desc" ? "absteigend" : "aufsteigend";
+          return `<button type="button" class="chip list-sort-btn" data-sort="${escapeHtml(o.key)}"
+                    aria-pressed="${active}"
+                    aria-label="${escapeHtml(o.label)}${active ? `, ${dirWord} sortiert` : ""}">${escapeHtml(o.label)}<span
+                    class="sort-arrow" aria-hidden="true">${active ? (state.sortDir === "desc" ? "↓" : "↑") : ""}</span></button>`;
+        })
+        .join("")}
+    </div>`;
+}
+
+function wireListSortControl(container, state, redraw) {
+  container.querySelectorAll(".list-sort-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.sort;
+      if (state.sort === key) {
+        // Dritter Klick auf dasselbe Feld hebt die Sortierung wieder auf — zurück zur Reihenfolge,
+        // die der Server liefert (bei Dokumenten: angepinnte zuerst).
+        if (state.sortDir === "desc") {
+          state.sort = "";
+          state.sortDir = "asc";
+        } else {
+          state.sortDir = "desc";
+        }
+      } else {
+        state.sort = key;
+        state.sortDir = "asc";
+      }
+      redraw();
+    });
+  });
+}
+
+// Sortiert eine Kopie; `valueOf` liefert Text oder "" (Unbesetztes sinkt immer nach unten, in
+// beide Richtungen — dieselbe Regel wie in recordSortValue/currentRows der Datensatzlisten).
+function sortListItems(items, state, valueOf) {
+  if (!state.sort) return items;
+  const dir = state.sortDir === "desc" ? -1 : 1;
+  return [...items].sort((a, b) => {
+    const av = valueOf(a, state.sort);
+    const bv = valueOf(b, state.sort);
+    if (!av !== !bv) return av ? -1 : 1;
+    if (!av && !bv) return 0;
+    return dir * String(av).localeCompare(String(bv), "de", { numeric: true, sensitivity: "base" });
+  });
 }
 
 // ============================================================================
@@ -106,12 +184,14 @@ async function renderDocumentsSection(container, customerId) {
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="doc-new-btn">+ Neues Dokument</button>` : ""}
           </span>
         </div>
+        ${data.items.length > 1 ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
         <p class="hint doc-hint">${escapeHtml(DOC_SECRET_HINT)}</p>
-        ${docListHtml(data.items, customerId, state)}
+        ${docListHtml(sortListItems(data.items, state, docSortValue), customerId, state)}
       </div>
     </div>`;
 
   const reload = () => renderDocumentsSection(container, customerId);
+  wireListSortControl(container, state, reload);
 
   const search = container.querySelector("#doc-search");
   let searchTimer = null;
@@ -600,6 +680,66 @@ function drawDocumentBody(container, doc) {
   // Einzige Stelle, an der gerenderter Dokumenttext ins DOM geht. window.DokuMarkdown.render
   // erzeugt ausschließlich selbst geschriebenes Markup und escapet jeden Textknoten.
   container.innerHTML = `<article class="md-body">${window.DokuMarkdown.render(doc.body_md)}</article>`;
+  wireDocumentTasks(container, doc);
+}
+
+// Aufgabenlisten (`- [ ]` / `- [x]`) im Lesemodus abhakbar machen. Der Renderer liefert die
+// Kästchen absichtlich `disabled` — er wird auch für Vorschau, Druck und Versionsvergleich
+// benutzt, wo ein Klick nichts speichern könnte. Erst hier, auf der echten Dokumentseite und nur
+// mit Schreibrecht, werden sie freigeschaltet.
+//
+// Häkchen gelten für alle: ein Klick ändert `body_md` des Dokuments, zählt die Fassung hoch und
+// steht im Verlauf — genau wie bei den früheren Notiz-Schritten. Der Hinweis unter der Liste sagt
+// das, weil man es einem Kästchen sonst nicht ansieht.
+function wireDocumentTasks(container, doc) {
+  const boxes = [...container.querySelectorAll("li.task > input[type=checkbox][data-task-index]")];
+  if (boxes.length === 0) return;
+  const canToggle = meState.canWrite && !doc.deleted_at;
+  // Ein Hinweis je Dokument, unter der LETZTEN Aufgabenliste — bei mehreren Listen stünde er
+  // sonst mitten im Text und der Rest der Aufgaben darunter sähe aus wie etwas anderes.
+  const list = boxes[boxes.length - 1].closest("ul, ol") || container.querySelector(".md-body");
+  const hint = document.createElement("p");
+  hint.className = "muted md-task-hint";
+  hint.textContent = canToggle
+    ? "Häkchen gelten für alle — jeder Klick wird als neue Fassung gespeichert."
+    : "Häkchen gelten für alle. Zum Abhaken fehlt dir das Schreibrecht.";
+  list.insertAdjacentElement("afterend", hint);
+  if (!canToggle) return;
+
+  let busy = false;
+  for (const box of boxes) {
+    box.disabled = false;
+    box.setAttribute("aria-label", `Aufgabe: ${box.parentElement.textContent.trim()}`);
+    box.addEventListener("change", async () => {
+      // Ein Klick nach dem anderen: die Antwort trägt das ganze Dokument, zwei gleichzeitige
+      // Änderungen würden sich gegenseitig überschreiben.
+      if (busy) {
+        box.checked = !box.checked;
+        return;
+      }
+      busy = true;
+      const index = Number(box.dataset.taskIndex);
+      const checked = box.checked;
+      try {
+        const data = await api(`/api/documents/${doc.id}/task`, {
+          method: "POST",
+          body: JSON.stringify({ index, checked }),
+        });
+        // Aus der Antwort neu zeichnen, nicht aus dem eigenen Zustand: Fassung, „zuletzt geändert"
+        // und die Anzahl der Versionen in der Kopfzeile stimmen sonst nicht mehr. Die Antwort ist
+        // die reine documents-Zeile — der Kundenname steckt nur im GET, deshalb hier darübergelegt.
+        docPageMode = "ansicht";
+        drawDocumentPage({ customer_name: doc.customer_name, ...data.document }, data.versionCount);
+      } catch (err) {
+        // Der Haken ist schon gesetzt — ein gescheitertes Speichern muss ihn zurücknehmen, sonst
+        // behauptet der Bildschirm etwas, das nirgends steht.
+        box.checked = !checked;
+        alert(err.message);
+      } finally {
+        busy = false;
+      }
+    });
+  }
 }
 
 // --- Editor -----------------------------------------------------------------------------------

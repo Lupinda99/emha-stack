@@ -712,31 +712,66 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .dialog-card .relation-add input { flex: 1 1 10rem; margin: 0; }
 .dialog-card .relation-add select { flex: 2 1 12rem; margin: 0; }
 
-.note-list { display: flex; flex-direction: column; gap: var(--space-3); }
-.note-card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-4) var(--space-5);
+/* ============================================================================
+   IT-Dokumentation: Fristen-Leiste, Reiter-Abschnitte, Sortierleiste
+   ----------------------------------------------------------------------------
+   Seit Runde 3 trägt ein Reiter mehrere Abschnitte (Netzwerk: Übersicht, IP-Plan,
+   VLANs; Lizenzen & Verträge: Lizenztabelle und Assets). Die Abschnitte brauchen
+   eine sichtbare Fuge, sonst liest sich das als eine einzige lange Liste.
+   ========================================================================= */
+
+/* Eine Zeile über den Reitern: Zahl, Zustand in Worten, Weg zur Liste. Der
+   Streifen links kommt von .callout aus tokens.css. */
+.fristen-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
-.note-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.note-head h3 { margin: 0; font-size: var(--fs-base); }
-.note-actions { display: flex; gap: var(--space-2); }
-/* Zeilenumbrüche sind hier das ganze Formatierungsmodell (siehe linkifyText) —
-   kein Markdown. pre-wrap ist das, was ein eingefügtes Runbook wie das Runbook
-   aussehen lässt, das es war. */
-.note-body { white-space: pre-wrap; margin-top: var(--space-2); font-size: var(--fs-base); max-width: 75ch; }
-.note-steps { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
-.note-step { display: flex; align-items: baseline; gap: var(--space-3); padding: 3px 0; }
-.note-step label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
-.note-step input { width: auto; }
-.note-step.done .note-step-text { text-decoration: line-through; color: var(--muted); }
-.note-step-meta { font-size: var(--fs-xs); color: var(--muted); margin-left: auto; white-space: nowrap; }
-.note-step-hint { font-size: var(--fs-xs); color: var(--muted); margin: var(--space-2) 0 0; }
-.note-foot { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-3); }
-.note-step-row { display: flex; gap: var(--space-2); align-items: center; margin-bottom: 6px; }
-.dialog-card .note-step-row input { margin: 0; }
+.fristen-bar-icon { display: inline-flex; color: var(--muted); }
+.fristen-bar-text { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fristen-bar-sep { color: var(--muted); }
+.fristen-bar-link { margin-left: auto; }
+
+.doku-subsection + .doku-subsection,
+#ip-plan-mount:not(:empty) + .doku-subsection {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border);
+}
+.doku-subsection-title { font-size: var(--fs-md); margin: 0 0 var(--space-2); }
+.doku-subsection-hint { margin: 0 0 var(--space-3); max-width: 70ch; }
+.doku-subsection-foot { margin: var(--space-3) 0 0; }
+
+/* Kurzliste der VLANs im Netzwerk-Reiter. Gepflegt werden sie auf ihrer eigenen
+   Seite — hier steht nur, welche es gibt. */
+.vlan-summary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.vlan-summary-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+.vlan-summary-item:last-child { border-bottom: 0; }
+.vlan-summary-id { font-family: var(--font-mono); font-size: var(--fs-sm); min-width: 6.5rem; }
+.vlan-summary-name { font-weight: var(--fw-semibold); }
+.vlan-summary-note { font-size: var(--fs-sm); }
+
+/* Sortierleiste für Dokumente und Assets — dieselbe Bedienung wie die
+   Sortier-Köpfe der Datensatztabellen, nur ohne Tabelle darunter. Der Pfeil
+   ist Zugabe: die Richtung steht zusätzlich im aria-label. */
+.sort-control { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.sort-control .sort-arrow { font-size: var(--fs-xs); margin-left: 4px; }
+
+/* Aufgabenlisten in Dokumenten (- [ ] / - [x]). Im Lesemodus sind die Kästchen
+   anklickbar (documents-ui.js), in Vorschau und Druck bleiben sie gesperrt. */
+.md-body li.task { list-style: none; margin-left: -1.2em; display: flex; align-items: baseline; gap: 8px; }
+.md-body li.task > input[type="checkbox"] { width: auto; margin: 0; flex: none; }
+.md-body li.task > input[type="checkbox"]:not(:disabled) { cursor: pointer; }
+.md-body li.task > input[type="checkbox"]:checked + span { color: var(--muted); text-decoration: line-through; }
+.md-task-hint { font-size: var(--fs-xs); margin: var(--space-2) 0 var(--space-4); }
 
 
 /* ============================================================================
@@ -1105,6 +1140,9 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   #import-summary-print { display: block; padding: 10mm; }
   .itdoku-print h1 { font-size: 16pt; margin: 0 0 2mm; }
   .itdoku-print h3 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+  /* Zwischenüberschrift einer Gruppe innerhalb eines Abschnitts — die Kategorien der Zugänge
+     (Provider, Anwendung, Portal, Sonstiges), seit die Provider dort aufgegangen sind. */
+  .itdoku-print h4 { font-size: 10pt; margin: 4mm 0 1.5mm; break-after: avoid; }
   .print-row { display: flex; justify-content: space-between; gap: 4mm; font-size: 9pt; padding: 0.5mm 0; }
   .print-table { width: 100%; border-collapse: collapse; font-size: 8.5pt; break-inside: auto; }
   .print-table th, .print-table td { border: 1px solid #ccc; padding: 1mm 2mm; text-align: left; }
