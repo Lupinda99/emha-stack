@@ -32,6 +32,7 @@ function createCustomersProxy({
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   let cache = null; // { at, data, trashed }
+  let trashFailedAt = null;
 
   async function fetchFresh() {
     const controller = new AbortController();
@@ -85,12 +86,18 @@ function createCustomersProxy({
 
     // Kennungen der Kunden im zentralen Papierkorb, derselbe Abruf/Cache wie list(). Ohne Secret
     // oder wenn der Kundenstamm nicht antwortet: leere Menge -- dann wird NICHTS ausgeblendet.
+    // Ein Fehlschlag wird ebenfalls cacheMs lang gemerkt: sonst wartete bei totem Kundenstamm jeder
+    // Listenaufruf erneut bis zum Timeout.
     async trashedIds() {
       if (!secret) return new Set();
+      if (trashFailedAt !== null && now() - trashFailedAt < cacheMs) return new Set();
       try {
-        return (await load()).trashed;
+        const ids = (await load()).trashed;
+        trashFailedAt = null;
+        return ids;
       } catch (err) {
         warn(err);
+        trashFailedAt = now();
         return new Set();
       }
     },

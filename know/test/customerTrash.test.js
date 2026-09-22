@@ -81,3 +81,17 @@ test("trashedIds(): nach Ablauf des Caches neu abgefragt (Wiederherstellen wird 
   assert.equal((await proxy.trashedIds(61000)).has("c2"), false);
   assert.equal(calls, 2);
 });
+
+test("trashedIds(): ein Fehlschlag wird gemerkt, kein erneuter Abruf innerhalb von cacheMs", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    throw new Error("ECONNREFUSED");
+  };
+  const proxy = createCustomersProxy({ secret: "s", fetchImpl, cacheMs: 60000 });
+  assert.equal((await proxy.trashedIds(0)).size, 0);
+  assert.equal((await proxy.trashedIds(30000)).size, 0);
+  assert.equal(calls, 1);
+  await proxy.trashedIds(61000);
+  assert.equal(calls, 2);
+});

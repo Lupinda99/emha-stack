@@ -27,6 +27,7 @@ function createCustomersProxy({
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
   let cache = null; // { at, customers, trashed }
+  let trashFailedAt = null;
 
   // Ein Abruf liefert beides: die aktiven Kunden fürs Auswahlfeld und die Kennungen der Kunden im
   // Papierkorb (deletedAt gesetzt, auch nach dem endgültigen Löschen), deren Einträge know in
@@ -86,11 +87,17 @@ function createCustomersProxy({
     // Kennungen der Kunden im zentralen Papierkorb. Ohne Secret oder wenn der Kundenstamm nicht
     // antwortet: leere Menge -- dann wird NICHTS ausgeblendet (ein Ausfall darf nicht die ganze
     // Wissensdatenbank leer erscheinen lassen). Derselbe 60-s-Cache wie list().
+    // Ein Fehlschlag wird ebenfalls cacheMs lang gemerkt: sonst wartete bei totem Kundenstamm jeder
+    // Listenaufruf erneut bis zum Timeout.
     async trashedIds(now = Date.now()) {
       if (!secret) return new Set();
+      if (trashFailedAt !== null && now - trashFailedAt < cacheMs) return new Set();
       try {
-        return (await load(now)).trashed;
+        const ids = (await load(now)).trashed;
+        trashFailedAt = null;
+        return ids;
       } catch {
+        trashFailedAt = now;
         return new Set();
       }
     },
