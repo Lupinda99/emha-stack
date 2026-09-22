@@ -1,7 +1,7 @@
-// Alert channel senders. Webhook types need no extra configuration; email only becomes usable
-// once every STATUS_SMTP_* variable is set (see server.js env-var line for the operator) — with
-// any of them missing this module simply reports email as unavailable rather than throwing, so
-// the app starts fine either way and the feature is just hidden in the UI.
+// Alert channel senders. Webhook types need no extra configuration; email becomes usable once
+// every STATUS_SMTP_* variable is set OR the central connector in `settings` is configured (see
+// mailRoute() below) — with neither this module simply reports email as unavailable rather than
+// throwing, so the app starts fine either way and the feature is just hidden in the UI.
 //
 // Errors thrown here fall into two classes: UserError / BlockedTargetError carry a self-written
 // German message a route may show to the admin; everything else (nodemailer, socket, DNS
@@ -11,6 +11,7 @@ const nodemailer = require("nodemailer");
 const { Agent, fetch: undiciFetch } = require("undici");
 const { resolveGuardedTarget, isBlockedIp, isBlockedHostname, BlockedTargetError } = require("./ssrf");
 const { UserError } = require("./errors");
+const stackMail = require("./stack-mail");
 
 // STATUS_SMTP_ALLOW_PLAIN=true: opt-out for an internal relay that offers no STARTTLS at all.
 // Without it a non-465 port with credentials refuses to send unless the server upgrades to TLS —
@@ -32,15 +33,60 @@ function smtpConfig() {
   };
 }
 
+// Versandweg für E-Mail-Kanäle in fester Reihenfolge (Vertrag Einstellungen, Abschnitt 5):
+// eigener Umgebungs-SMTP (STATUS_SMTP_*) → zentraler Konnektor in `settings`
+// (SETTINGS_INTERNAL_SECRET, lib/stack-mail.js) → kein Versand. Ob der Konnektor eingerichtet ist,
+// merkt sich refreshCentralStatus() (Minutentakt aus server.js), weil emailAvailable() synchron
+// gefragt wird.
+let centralConfigured = false;
+
+async function refreshCentralStatus() {
+  const r = await stackMail.mailStatus();
+  centralConfigured = !!(r.ok && r.configured);
+  return centralConfigured;
+}
+
+function setCentralConfigured(value) {
+  centralConfigured = !!value;
+}
+
+function startCentralStatusPolling(intervalMs = 60 * 1000) {
+  if (!process.env.SETTINGS_INTERNAL_SECRET || smtpConfig()) return null;
+  const tick = () => refreshCentralStatus().catch(() => {});
+  tick();
+  const timer = setInterval(tick, intervalMs);
+  if (typeof timer.unref === "function") timer.unref();
+  return timer;
+}
+
+// "umgebung" | "zentral" | null
+function mailRoute() {
+  if (smtpConfig()) return "umgebung";
+  if (process.env.SETTINGS_INTERNAL_SECRET && centralConfigured) return "zentral";
+  return null;
+}
+
 function emailAvailable() {
-  return smtpConfig() !== null;
+  return mailRoute() !== null;
 }
 
 async function sendEmail(to, subject, text) {
   const cfg = smtpConfig();
-  if (!cfg) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt)");
-  const transporter = nodemailer.createTransport(cfg);
-  await transporter.sendMail({ from: cfg.from, to, subject, text });
+  if (cfg) {
+    const transporter = nodemailer.createTransport(cfg);
+    await transporter.sendMail({ from: cfg.from, to, subject, text });
+    return;
+  }
+  if (!process.env.SETTINGS_INTERNAL_SECRET) throw new UserError("E-Mail-Versand ist nicht eingerichtet (STATUS_SMTP_* fehlt, kein zentraler Konnektor)");
+  const r = await stackMail.sendMail({ app: "status", to: [to], subject, text });
+  if (r.ok) return;
+  if (r.reason === "kein-konnektor") {
+    centralConfigured = false;
+    throw new UserError("E-Mail-Versand ist nicht eingerichtet (kein zentraler Konnektor in den Einstellungen)");
+  }
+  // Der Grund aus settings ist ein Kurzwort ohne Geheimnisse (Vertrag 5.2) und darf in das
+  // Alarmprotokoll bzw. an den Admin.
+  throw new UserError(`E-Mail-Versand über den zentralen Konnektor fehlgeschlagen (${r.reason})`, 502);
 }
 
 function teamsPayload(title, text, color) {
@@ -185,4 +231,7 @@ async function sendToChannel(channel, event, deps = {}) {
   }
 }
 
-module.exports = { sendToChannel, emailAvailable, buildMessage, smtpConfig, validateWebhookTarget, postWebhook, WEBHOOK_TIMEOUT_MS };
+module.exports = {
+  sendToChannel, emailAvailable, buildMessage, smtpConfig, validateWebhookTarget, postWebhook, WEBHOOK_TIMEOUT_MS,
+  mailRoute, sendEmail, refreshCentralStatus, setCentralConfigured, startCentralStatusPolling,
+};
