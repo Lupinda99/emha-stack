@@ -1522,7 +1522,8 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       api(`/api/agent/info`).catch(() => null),
       api(`/api/customers/${customerId}/enrollment-profiles`).catch(() => ({ items: [] })),
     ]);
-  setHeaderPath(customer.name);
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Übersicht");
+  setShellCustomer(customer);
   const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
   // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
   // a long tail of one-device types — the point of this block is "woraus besteht dieser Kunde", and
@@ -1535,52 +1536,46 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a></div>
-        <h1>${escapeHtml(customer.name)}${customer.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail">inaktiv</span>` : ""}</h1>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
+        <h1>Übersicht${customer.number ? ` <span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</h1>
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div class="cluster">
-        <!-- Bereiche der Kundenakte als eine Gruppe mit Zählern (Auftrag Punkt 6): vorher waren
-             es fünf gleich aussehende Knöpfe ohne Anhaltspunkt, wo überhaupt etwas drinsteht. -->
-        <nav class="akte-bereiche" aria-label="Bereiche dieses Kunden">
-          ${[
-            { label: "Geräte", n: counts.devices, href: `#/kunden/${customerId}/geraete` },
-            { label: "Standorte", n: counts.locations, href: `#/kunden/${customerId}/schraenke` },
-            { label: "Schränke", n: counts.racks, href: `#/kunden/${customerId}/schraenke` },
-            { label: "Assets", n: counts.assets, href: `#/kunden/${customerId}/assets` },
-            { label: "Dokumente", n: counts.documents, href: `#/kunden/${customerId}/dokumente` },
-            { label: "Verbindungen", n: null, href: `#/kunden/${customerId}/verbindungen` },
-          ]
-            .map(
-              (b) =>
-                `<a class="btn btn-ghost" href="${b.href}">${escapeHtml(b.label)}${
-                  b.n === null || b.n === undefined ? "" : ` <span class="bereich-zahl">${b.n}</span>`
-                }</a>`
-            )
-            .join("")}
-        </nav>
-        ${
-          // Eigener <a target="_blank"> statt eines Menüeintrags: "Im Kundenstamm öffnen" ist ein
-          // täglicher Sprung und gehört sichtbar in die Kopfzeile — gleiches Muster wie in
-          // tickets/lookup/status/emergency/runbooks.
-          customer.central_id
-            ? `<a class="btn btn-ghost" href="${escapeHtml((window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id))}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>`
-            : ""
-        }
+        <!-- Übersicht-Runde 2026-09-22: eine Hauptaktion (zur Kundenseite) und ein Mehr-Menü. Die
+             Bereichsknöpfe (Geräte, Standorte, Schränke, Assets, Dokumente, Verbindungen) stehen
+             jetzt im Menü — die Kennzahlkacheln darunter führen ohnehin in dieselben Bereiche. -->
+        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">Zur Kundenseite</a>
         ${toolsMenuHtml([
+          { group: "Bereiche" },
+          { label: `Geräte (${counts.devices})`, href: `#/kunden/${customerId}/geraete` },
+          { label: `Schränke und Standorte (${counts.racks} / ${counts.locations})`, href: `#/kunden/${customerId}/it-doku?tab=racks` },
+          { label: `Assets (${counts.assets})`, href: `#/kunden/${customerId}/assets` },
+          { label: `Dokumente (${counts.documents})`, href: `#/kunden/${customerId}/dokumente` },
+          { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
           { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
+          { group: "Kunde" },
           { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
           { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
           ...notfallblattMenuItems(customerId),
+          ...(customer.central_id
+            ? [
+                {
+                  label: "Im Kundenstamm öffnen",
+                  href: (window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id),
+                  newTab: true,
+                },
+              ]
+            : []),
+          { group: "Werkzeuge" },
           { label: "Daten importieren", id: "dash-import-btn" },
           { label: "Alles exportieren", id: "dash-export-all-btn" },
-          ...(meState.canWrite ? [{ label: "+ Neuer Standort", id: "dash-new-location-btn" }] : []),
+          ...(meState.canWrite ? [{ label: "Standort anlegen", id: "dash-new-location-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
         ])}
-        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
       </div>
     </div>
+
 
     <div class="kpi-row">
       ${kpiTileHtml({
@@ -1622,7 +1617,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       ${kpiTileHtml({
         label: "Schränke",
         value: counts.racks,
-        href: `#/kunden/${customerId}/schraenke`,
+        href: `#/kunden/${customerId}/it-doku?tab=racks`,
         sub: `${counts.rack_devices} eingebaute Geräte`,
       })}
       ${(() => {
