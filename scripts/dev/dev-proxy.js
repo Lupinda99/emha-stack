@@ -28,6 +28,15 @@ const APP = arg("app", "app");
 const UPSTREAM = Number(arg("upstream", "3000"));
 const PORT = Number(arg("port", "8080"));
 const SECRET = process.env.INTERNAL_SECRET || "dev-secret";
+// Console-API (Ops-Console, seit 2026-09-22): im Stack leitet Caddy /api/console/* auf JEDEM Host
+// an den Kundenstamm weiter (Snippet console_api). Lokal uebernimmt das --console <port> — der Port
+// einer lokal laufenden customers-Instanz; ohne Angabe geht /api/console/* wie alles andere an die
+// App (die dann 404 liefert, die Shell laeuft trotzdem im statischen Modus).
+const CONSOLE = Number(arg("console", "0"));
+const CONSOLE_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || SECRET;
+// Zweites Console-Geheimnis (X-Console-Auth, nur Caddy + customers): die customers-Instanz muss
+// mit demselben CONSOLE_PROXY_SECRET laufen (Vorgabe "dev-secret").
+const CONSOLE_PROXY_SECRET = process.env.CONSOLE_PROXY_SECRET || "dev-secret";
 const SHARED_DIR = path.resolve(__dirname, "../../shared");
 const USER = {
   "X-Authentik-Username": process.env.DEV_USERNAME || "mmustermann",
@@ -63,9 +72,11 @@ http
       res.end(body);
       return;
     }
-    const headers = { ...req.headers, "x-internal-auth": SECRET, "x-forwarded-proto": "http", "x-forwarded-host": `localhost:${PORT}` };
+    const toConsole = CONSOLE > 0 && url.pathname.startsWith("/api/console/");
+    const headers = { ...req.headers, "x-internal-auth": toConsole ? CONSOLE_SECRET : SECRET, "x-forwarded-proto": "http", "x-forwarded-host": `localhost:${PORT}` };
     for (const [k, v] of Object.entries(USER)) headers[k.toLowerCase()] = Buffer.from(v, "utf8").toString("latin1");
-    const up = http.request({ host: "127.0.0.1", port: UPSTREAM, method: req.method, path: req.url, headers }, (ur) => {
+    if (toConsole) headers["x-console-auth"] = CONSOLE_PROXY_SECRET;
+    const up = http.request({ host: "127.0.0.1", port: toConsole ? CONSOLE : UPSTREAM, method: req.method, path: req.url, headers }, (ur) => {
       res.writeHead(ur.statusCode, ur.headers);
       ur.pipe(res);
     });

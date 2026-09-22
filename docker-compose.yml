@@ -97,6 +97,9 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      # Ops-Console (2026-09-22): drittes Geheimnis fuer /api/console/*, das NUR Caddy und
+      # customers kennen — siehe Snippet console_api in caddy/Caddyfile. Bewusst in keiner App.
+      CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
     ports:
       - "80:80"
       - "443:443"
@@ -627,6 +630,9 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Console-API (/api/console/*, Ops-Console 2026-09-22): Caddy stempelt jede Anfrage mit
+      # diesem Secret; ohne den Header lehnt customers/console-api.js ab.
+      CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
     volumes:
       - customers_data:/data

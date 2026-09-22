@@ -153,6 +153,39 @@
 	}
 }
 
+# Console-API der Operations Console (docs/superpowers/specs/2026-09-22-ops-console-design.md):
+# die App-Shell laeuft auf JEDEM Host und ruft /api/console/* same-origin auf (CSP bleibt 'self',
+# kein CORS, kein fremder Hostname im Code). Die Anfrage geht nicht an die App dieses Hosts,
+# sondern an den Kundenstamm (customers), der sie mit zwei Geheimnissen stempelt: dem Kundenstamm-
+# Secret (seine allgemeine Internal-Auth) und CONSOLE_PROXY_SECRET, das NUR Caddy und customers
+# kennen — damit kann kein Nachbarcontainer mit dem geteilten Kundenstamm-Secret und selbst
+# gesetzten X-Authentik-Gruppen zur Console werden. Keine App darf /api/console/* selbst belegen.
+#
+# route {} ist Pflicht, nicht Geschmack (Bauregel 8): ohne route liefe strip_client_identity NACH
+# forward_auth und loeschte genau die X-Authentik-*-Header, die forward_auth gerade gesetzt hat —
+# derselbe Fehler, der 2026-09-16 auf status live auftrat. Der Import muss auf jedem Host VOR dem
+# breiten handle-Zweig (sso_app bzw. handle {}) stehen.
+(console_api) {
+	@console_api path /api/console/*
+	handle @console_api {
+		route {
+			import strip_client_identity
+			reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+			forward_auth authentik-server:9000 {
+				uri /outpost.goauthentik.io/auth/caddy
+				copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+				trusted_proxies private_ranges
+			}
+
+			reverse_proxy customers:3000 {
+				header_up X-Internal-Auth {env.CUSTOMERS_INTERNAL_SECRET}
+				header_up X-Console-Auth {env.CONSOLE_PROXY_SECRET}
+			}
+		}
+	}
+}
+
 www.{$DOMAIN} {
 	import security_headers
 	import hardening
@@ -197,6 +230,7 @@ auth.{$DOMAIN} {
 	import accesslog
 
 	import shared_assets
+	import console_api
 	import sso_app dashboard:80 {env.INTERNAL_SECRET}
 }
 
@@ -208,6 +242,7 @@ know.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# Read-only-Freigabelinks (server.js /share/:token): bewusst öffentlich ohne SSO, für
 	# Kunden ohne eigenen Login. Muss vor forward_auth stehen, sonst leitet Caddy anonyme
@@ -232,6 +267,7 @@ doku.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# Die Agent-API. Ein Collector auf einem Kundenserver kann sich nicht per SSO anmelden, also
 	# muss dieser eine Pfad an forward_auth vorbei — er bringt seine eigene Authentifizierung mit
@@ -282,6 +318,7 @@ convert.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app convert:3000 {env.CONVERT_INTERNAL_SECRET}
 }
 
@@ -293,6 +330,7 @@ lookup.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app lookup:3000 {env.LOOKUP_INTERNAL_SECRET}
 }
 
@@ -305,6 +343,7 @@ pass.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# The /s/:id confirmation page and its reveal POST must work for a recipient with no account
 	# at all -- deliberately routed around forward_auth, same split pattern as share's /d/*.
@@ -341,6 +380,7 @@ speak.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app speak:3000 {env.SPEAK_INTERNAL_SECRET}
 }
 
@@ -353,6 +393,7 @@ share.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# The download landing page (/d/*) and the file-request upload page (/u/*) must both work for
 	# a customer with no account at all — deliberately routed around forward_auth, same split
@@ -397,6 +438,7 @@ profile.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app profile:3000 {env.PROFILE_INTERNAL_SECRET}
 }
 
@@ -409,6 +451,7 @@ status.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# Heartbeat pings (/h/<token>) and customer-facing status pages (/p/<token>, its JSON API
 	# and its two static assets) have to work for callers with no account at all — a cron job,
@@ -454,6 +497,7 @@ labels.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app labels:3000 {env.LABELS_INTERNAL_SECRET}
 }
 
@@ -466,6 +510,8 @@ go.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	# Vor @admin (/api/*): sonst ginge /api/console/* an go statt an den Kundenstamm.
+	import console_api
 
 	# Three-way split, same reasoning as share's @public/handle pair, extended by one more branch
 	# because this app has two different kinds of anonymous-by-design surface:
@@ -543,6 +589,7 @@ sites.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app sites-admin:3000 {env.SITES_ADMIN_INTERNAL_SECRET}
 }
 
@@ -556,6 +603,8 @@ customers.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	# Auch hier ueber das Snippet (statt direkt), damit die Shell auf allen Hosts denselben Weg nimmt.
+	import console_api
 	import sso_app customers:3000 {env.CUSTOMERS_INTERNAL_SECRET}
 }
 
@@ -571,6 +620,7 @@ tickets.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 
 	# /t/<token>: Statuslink fuer Melder (tickets Stufe 2), /f/<token>: Meldeformular.
 	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
@@ -603,6 +653,7 @@ runbooks.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app runbooks:3000 {env.RUNBOOKS_INTERNAL_SECRET}
 }
 
@@ -614,6 +665,7 @@ emergency.{$DOMAIN} {
 	import perf
 
 	import shared_assets
+	import console_api
 	import sso_app emergency:3000 {env.EMERGENCY_INTERNAL_SECRET}
 }
 
