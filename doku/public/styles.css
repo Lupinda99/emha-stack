@@ -245,7 +245,9 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .trash-item { flex-wrap: wrap; }
 .trash-name { overflow-wrap: anywhere; }
 .trash-meta { font-size: var(--fs-xs); }
-.trash-item .trash-restore-btn { margin-left: auto; }
+.trash-item .trash-restore-btn,
+.trash-item .trash-readonly { margin-left: auto; }
+.trash-readonly { font-size: var(--fs-xs); }
 .trash-row-error { flex-basis: 100%; margin: 0; }
 
 

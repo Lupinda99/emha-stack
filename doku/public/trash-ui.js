@@ -92,7 +92,13 @@ async function drawTrashList(customerId, onRestored) {
         <span class="muted trash-meta">gelöscht ${escapeHtml(trashDateTime(t.deleted_at))}${
         t.deleted_by ? ` von ${escapeHtml(t.deleted_by)}` : ""
       }</span>
-        <button type="button" class="btn btn-ghost btn-sm trash-restore-btn" data-id="${t.id}">Wiederherstellen</button>
+        ${
+          // Ohne Schreibrecht steht da kein Knopf, der ohnehin nur eine 403 einfangen würde,
+          // sondern das Wort — sehen darf den Papierkorb jeder, zurückholen nicht.
+          meState.canWrite
+            ? `<button type="button" class="btn btn-ghost btn-sm trash-restore-btn" data-id="${t.id}">Wiederherstellen</button>`
+            : `<span class="muted trash-readonly">nur lesbar</span>`
+        }
         <p class="field-error trash-row-error" id="trash-error-${t.id}"></p>
       </li>`
     )
