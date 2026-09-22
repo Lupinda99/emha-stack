@@ -449,6 +449,10 @@ function drawAssetPage(data) {
           }
         </section>
         <section class="doc-links" id="asset-relations"></section>
+        <section class="doc-links">
+          <p class="section-label">Anhänge</p>
+          <div id="asset-attachments"></div>
+        </section>
       </aside>
       <div class="doc-content">
         <section class="dash-card">
@@ -510,6 +514,14 @@ function drawAssetPage(data) {
     id: asset.id,
     canEdit,
     preloaded: data.related,
+  });
+  // Anhänge (Runde 3, Spec §4.2) — Vertrag zum Wartungsvertrag, Zertifikatsdatei zum Zertifikat.
+  // Sie hängen am Asset, nicht am Bearbeiten-Dialog: dort steht das, was in die Felder gehört,
+  // hier das, was die Ansicht ausmacht — dieselbe Aufteilung wie bei den Verknüpfungen.
+  mountAttachments(document.getElementById("asset-attachments"), {
+    urlPrefix: "assets",
+    id: asset.id,
+    canWrite: canEdit,
   });
 }
 

@@ -195,36 +195,58 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .btn-icon.reveal-btn.active,
 .btn-icon.pw-reveal-btn.active { color: var(--accent-solid); }
 
-.attachment-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: var(--space-3);
-  margin-top: var(--space-2);
+/* Anhänge (attachments-ui.js). Seit Runde 3 eine Liste statt der früheren Kachelwand: Name, Größe
+   und Datum stehen da, wo sie zu lesen sind, und ein Bild bringt trotzdem seine Vorschau mit. Die
+   Zeile bricht um, statt waagerecht zu rollen — die Liste steht auch in einer schmalen Seitenspalte
+   (Dokument, Asset) und in einem Dialog. */
+.attachment-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.attachment-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
 }
-.attachment-tile { position: relative; }
+.attachment-item:first-child { border-top: 0; }
+.attachment-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 12rem;
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.attachment-label { overflow-wrap: anywhere; }
 .attachment-thumb {
-  width: 100%;
-  height: 90px;
+  width: 40px;
+  height: 40px;
   object-fit: cover;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   display: block;
+  flex: none;
 }
-.attachment-file-link {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 90px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
-  text-align: center;
-  padding: var(--space-1);
-  word-break: break-word;
-  color: var(--text);
-  text-decoration: none;
-}
-.attachment-delete { position: absolute; top: 2px; right: 2px; background: var(--card); border: 1px solid var(--border); }
+.attachment-icon { display: inline-flex; color: var(--muted); flex: none; }
+.attachment-meta { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.attachment-delete { margin-left: auto; flex: none; }
+/* Die Statuszeile ist eine Live-Region (role="status") und bleibt deshalb immer im Baum — ein
+   `display: none` im Leerzustand hat in manchen Screenreadern zur Folge, dass die erste Meldung
+   darin gar nicht angesagt wird. Ein leerer Absatz ist von sich aus 0 Pixel hoch; nur sein
+   Außenabstand muss weg, damit der Leerzustand keine Lücke hinterlässt. */
+.attachments-status { margin: var(--space-2) 0 0; font-size: var(--fs-xs); }
+.attachments-status:empty { margin: 0; }
+.attachments-add { margin-top: var(--space-2); }
+
+/* Papierkorb-Liste (trash-ui.js). Der Fehlertext einer Zeile (409 „Kennung neu vergeben", 404)
+   bekommt eine eigene Zeile im umbrechenden Flex-Kasten, statt sich zwischen Name und Knopf zu
+   quetschen. */
+.trash-item { flex-wrap: wrap; }
+.trash-name { overflow-wrap: anywhere; }
+.trash-meta { font-size: var(--fs-xs); }
+.trash-item .trash-restore-btn { margin-left: auto; }
+.trash-row-error { flex-basis: 100%; margin: 0; }
 
 
 /* ============================================================================

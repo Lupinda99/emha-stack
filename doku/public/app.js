@@ -714,14 +714,21 @@ window.addEventListener("hashchange", route);
 // an outside click or Escape. Registered once here, looked up live by id each time, rather than
 // inside each render function — every page using toolsMenuHtml recreates the dropdown's DOM from
 // scratch on its own navigation, so attaching this per-render would stack a new document-level
-// listener on every visit instead of just one. Only one page's Werkzeuge menu is ever on screen at
-// a time (each route fully replaces the view), so the shared "tools-dropdown" id is safe to reuse.
-document.addEventListener("click", () => {
-  document.getElementById("tools-dropdown")?.classList.add("hidden");
-});
+// listener on every visit instead of just one.
+// Bis Runde 3 trug jede Seite höchstens EIN Werkzeuge-Menü, und die feste id "tools-dropdown"
+// reichte. Die IT-Dokumentation hat jetzt zwei (Kopfzeile mit dem Papierkorb + das der
+// Datensatzliste darunter), deshalb wird hier jedes vorhandene Menü über sein Datenattribut
+// geschlossen statt eine feste id.
+function closeAllToolsMenus() {
+  document.querySelectorAll("[data-tools-dropdown]").forEach((dd) => {
+    dd.classList.add("hidden");
+    document.getElementById(dd.dataset.toolsDropdown)?.setAttribute("aria-expanded", "false");
+  });
+}
+document.addEventListener("click", closeAllToolsMenus);
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  document.getElementById("tools-dropdown")?.classList.add("hidden");
+  closeAllToolsMenus();
 });
 
 // Reusable overflow menu for a page's rarely-used actions (import/export/history/delete, ...) —
@@ -732,12 +739,18 @@ document.addEventListener("keydown", (ev) => {
 // {label, id} for an action wired separately by the caller via document.getElementById(id) — see
 // wireToolsMenu, which auto-preventDefaults and closes the menu for any href="#" item so callers
 // never have to remember to do that themselves. `danger: true` colors an item like a delete action.
-function toolsMenuHtml(items) {
+// `options.id` gibt dem Menü eigene Kennungen ("<id>-btn"/"<id>-dropdown") — nötig, seit die
+// IT-Dokumentation neben dem Menü ihrer Datensatzliste ein zweites in der Kopfzeile trägt. Ohne
+// Angabe bleibt es bei den bisherigen festen ids, also bei genau dem Verhalten von vorher.
+function toolsMenuHtml(items, options) {
+  const key = (options && options.id) || "tools";
+  const btnId = `${key}-btn`;
+  const ddId = `${key}-dropdown`;
   return `<div class="account-menu">
-    <button type="button" class="btn btn-ghost" id="tools-btn" aria-haspopup="true" aria-expanded="false">
+    <button type="button" class="btn btn-ghost" id="${btnId}" aria-haspopup="true" aria-expanded="false">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
     </button>
-    <div class="account-dropdown hidden" id="tools-dropdown">
+    <div class="account-dropdown hidden" id="${ddId}" data-tools-dropdown="${btnId}">
       ${items
         .map(
           (it) =>
@@ -749,19 +762,25 @@ function toolsMenuHtml(items) {
     </div>
   </div>`;
 }
-function wireToolsMenu() {
-  const btn = document.getElementById("tools-btn");
-  const dd = document.getElementById("tools-dropdown");
+function wireToolsMenu(id) {
+  const key = id || "tools";
+  const btn = document.getElementById(`${key}-btn`);
+  const dd = document.getElementById(`${key}-dropdown`);
   if (!btn || !dd) return;
   btn.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    dd.classList.toggle("hidden");
-    btn.setAttribute("aria-expanded", String(!dd.classList.contains("hidden")));
+    // Erst alles zu, dann dieses eine auf: der Klick auf Menü B soll Menü A schließen, und
+    // ev.stopPropagation() verhindert genau dafür den Dokument-Zuhörer oben.
+    const willOpen = dd.classList.contains("hidden");
+    closeAllToolsMenus();
+    if (willOpen) dd.classList.remove("hidden");
+    btn.setAttribute("aria-expanded", String(willOpen));
   });
   dd.querySelectorAll(".account-item").forEach((a) => {
     a.addEventListener("click", (ev) => {
       if (a.getAttribute("href") === "#") ev.preventDefault();
       dd.classList.add("hidden");
+      btn.setAttribute("aria-expanded", "false");
     });
   });
 }
@@ -2060,22 +2079,18 @@ function openQrDialog(rack) {
   document.getElementById("qr-close").addEventListener("click", closeDialog);
 }
 
-async function openRackPhotosDialog(rack) {
+function openRackPhotosDialog(rack) {
   openDialog(`
     <h2>Fotos &amp; Dateien · ${escapeHtml(rack.name)}</h2>
     <p class="muted">Für Übersichtsfotos des ganzen Schranks — für einzelne Geräte "Gerät bearbeiten" verwenden.</p>
-    <div id="rack-attachments">${loadingTextHtml("Lädt Anhänge...")}</div>
-    <label class="btn btn-ghost import-label" style="margin-top:8px;">
-      Datei hinzufügen
-      <input type="file" id="rack-attachment-file" accept="image/*,.pdf">
-    </label>
+    <div id="rack-attachments"></div>
     <div class="actions"><button type="button" class="btn btn-ghost" id="rack-photos-close">Schließen</button></div>
   `);
   document.getElementById("rack-photos-close").addEventListener("click", closeDialog);
-  await loadAttachments("racks", rack.id, "rack-attachments");
-  document.getElementById("rack-attachment-file").addEventListener("change", async (ev) => {
-    await uploadAttachment("racks", rack.id, ev.target.files[0], "rack-attachments");
-    ev.target.value = "";
+  mountAttachments(document.getElementById("rack-attachments"), {
+    urlPrefix: "racks",
+    id: rack.id,
+    canWrite: meState.canWrite,
   });
 }
 
@@ -2463,11 +2478,7 @@ async function openEditDeviceDialog(device, rack) {
     </form>
     <hr>
     <h3>Fotos &amp; Dateien</h3>
-    <div id="device-attachments">${loadingTextHtml("Lädt Anhänge...")}</div>
-    <label class="btn btn-ghost import-label" style="margin-top:8px;">
-      Datei hinzufügen
-      <input type="file" id="device-attachment-file" accept="image/*,.pdf">
-    </label>
+    <div id="device-attachments"></div>
   `);
   const nameInput = document.getElementById("rn-name");
   nameInput.select();
@@ -2490,59 +2501,13 @@ async function openEditDeviceDialog(device, rack) {
       document.getElementById("rn-error").textContent = err.message;
     }
   });
-  await loadAttachments("devices", device.id, "device-attachments");
-  document.getElementById("device-attachment-file").addEventListener("change", async (ev) => {
-    await uploadAttachment("devices", device.id, ev.target.files[0], "device-attachments");
-    ev.target.value = "";
+  // Liste/Hochladen/Löschen kommen seit Runde 3 aus attachments-ui.js — dieselbe Komponente wie im
+  // Schrank-Dialog, in jedem Datensatz-Dialog, an Dokumenten und an Assets.
+  mountAttachments(document.getElementById("device-attachments"), {
+    urlPrefix: "devices",
+    id: device.id,
+    canWrite: meState.canWrite,
   });
-}
-
-// Shared by the device-edit dialog and the rack-level "Fotos" dialog — same upload/list/delete
-// shape either way, only the URL prefix ("devices" vs "racks") differs.
-async function loadAttachments(urlPrefix, entityId, containerId) {
-  const el = document.getElementById(containerId);
-  const { items } = await api(`/api/${urlPrefix}/${entityId}/attachments`);
-  if (items.length === 0) {
-    el.innerHTML = `<p class="muted">Noch keine Dateien.</p>`;
-    return;
-  }
-  el.innerHTML = `<div class="attachment-grid">${items
-    .map((a) => {
-      const isImage = (a.mime_type || "").startsWith("image/");
-      return `
-      <div class="attachment-tile" data-id="${a.id}">
-        ${
-          isImage
-            ? `<a href="/api/attachments/${a.id}/download" target="_blank"><img src="/api/attachments/${a.id}/download" alt="${escapeHtml(
-                a.original_name
-              )}" class="attachment-thumb"></a>`
-            : `<a href="/api/attachments/${a.id}/download" target="_blank" class="attachment-file-link">${FILE_ICON} ${escapeHtml(
-                a.original_name
-              )}</a>`
-        }
-        <button type="button" class="btn-icon attachment-delete" data-id="${a.id}" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-      </div>`;
-    })
-    .join("")}</div>`;
-  el.querySelectorAll(".attachment-delete").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      await api(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });
-      await loadAttachments(urlPrefix, entityId, containerId);
-    });
-  });
-}
-
-async function uploadAttachment(urlPrefix, entityId, file, containerId) {
-  if (!file) return;
-  const fd = new FormData();
-  fd.append("file", file);
-  const res = await fetch(`/api/${urlPrefix}/${entityId}/attachments`, { method: "POST", body: fd });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    alert(data.error || "Upload fehlgeschlagen");
-    return;
-  }
-  await loadAttachments(urlPrefix, entityId, containerId);
 }
 
 function setupDragAndDrop(rack, devices) {
@@ -3252,6 +3217,10 @@ const RECORD_TYPES = [
     // nicht mehr. In der Datenbank bleibt er stehen und wird von den Importen weiter befüllt, weil
     // die automatische Verknüpfung (autoLinkGeneralDevice) genau diesen Text braucht, um ein
     // importiertes "PC-Buero1" dem dokumentierten Gerät zuzuordnen.
+    // Tags seit Runde 3 (Spec §4.2): derselbe entity_type wie in TAGGABLE_TYPES (server.js), damit
+    // Spalte, Filter-Chip, Dialogfeld und Sammel-Vergabe automatisch dieselben sind wie bei Geräten.
+    taggable: "it_user",
+    chipFilters: [{ key: "tags", kind: "tags", label: "Tags" }],
     fields: [
       { name: "benutzer", label: "Benutzer" },
       { name: "passwort", label: "Passwort", sensitive: true },
@@ -3268,7 +3237,12 @@ const RECORD_TYPES = [
     tabLabel: "Zugänge",
     entityLabel: "Zugang",
     nameField: "anwendung",
-    chipFilters: [{ key: "kategorie", kind: "field", field: "kategorie", label: "Kategorie", labels: ACCESS_KATEGORIE_LABELS }],
+    // Tags seit Runde 3 (Spec §4.2), siehe Benutzer oben.
+    taggable: "access_credential",
+    chipFilters: [
+      { key: "kategorie", kind: "field", field: "kategorie", label: "Kategorie", labels: ACCESS_KATEGORIE_LABELS },
+      { key: "tags", kind: "tags", label: "Tags" },
+    ],
     fields: [
       { name: "anwendung", label: "Anwendung" },
       {
@@ -3395,6 +3369,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
         <a class="btn btn-ghost" href="#/verlauf/${customerId}">Verlauf</a>
         <a class="btn btn-ghost" href="#/ablauf?tage=90&amp;kunde=${customerId}">Fristen</a>
         <button type="button" class="btn btn-ghost" id="itdoku-print-btn">Drucken / Exportieren</button>
+        ${toolsMenuHtml([{ label: "Papierkorb", id: "itdoku-trash-btn" }], { id: "itdoku-tools" })}
       </div>
     </div>
     <div class="no-print" id="itdoku-fristen"></div>
@@ -3404,10 +3379,42 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
     <div id="itdoku-print-area"></div>
   `;
   document.getElementById("itdoku-print-btn").addEventListener("click", () => printItDoku(customerId, customer.name, locations));
+  wireToolsMenu("itdoku-tools");
+  wireItDokuTrashMenu(customerId, locations);
   // Die Fristen-Leiste lädt ihre eigene Zahl nach und darf dabei scheitern, ohne die Seite
   // mitzunehmen — sie ist ein Hinweis, keine Voraussetzung (fristen-ui.js).
   mountFristenBar(document.getElementById("itdoku-fristen"), customerId);
   drawItDoku(customerId, locations);
+}
+
+// „Papierkorb (n)" im Werkzeuge-Menü (Spec §4.2). Die Zahl wird beim Aufbau der Seite einmal geholt
+// und danach bei JEDEM Öffnen des Menüs erneut: zwischendurch wird gelöscht und wiederhergestellt,
+// ohne dass die Kopfzeile neu gezeichnet würde — eine nur einmal geholte Zahl wäre nach dem ersten
+// Löschen falsch. Scheitert die Abfrage, bleibt schlicht „Papierkorb" stehen; der Eintrag selbst
+// funktioniert weiter (der Dialog sagt dann selbst, was los ist).
+function wireItDokuTrashMenu(customerId, locations) {
+  const entry = document.getElementById("itdoku-trash-btn");
+  if (!entry) return;
+  async function refreshCount() {
+    try {
+      const n = await loadTrashCount(customerId);
+      entry.textContent = `Papierkorb (${n})`;
+    } catch {
+      entry.textContent = "Papierkorb";
+    }
+  }
+  document.getElementById("itdoku-tools-btn")?.addEventListener("click", () => {
+    refreshCount();
+  });
+  entry.addEventListener("click", () => {
+    openTrashDialog(customerId, {
+      onRestored: () => {
+        refreshCount();
+        drawItDoku(customerId, locations);
+      },
+    });
+  });
+  refreshCount();
 }
 
 // Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
@@ -4694,6 +4701,18 @@ async function renderRecordListSection(container, customerId, rt, openId) {
                </fieldset>`
             : ""
         }
+        ${
+          // Anhänge (Runde 3, Spec §4.2) an JEDEM Datensatztyp — Rechnung zur Lizenz, Foto vom
+          // Typenschild, Kündigungsschreiben zum Zugang. Erst beim Bearbeiten: eine Datei braucht
+          // eine Zeile, an der sie hängen kann. Das Auswahlfeld darin trägt bewusst kein `name`,
+          // damit das Absenden des Formulars es nicht mit in den Rumpf nimmt.
+          isEdit
+            ? `<fieldset class="field-group">
+                 <legend>Anhänge</legend>
+                 <div id="rt-attachments"></div>
+               </fieldset>`
+            : ""
+        }
         <div class="field-error" id="rt-error"></div>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
@@ -4710,6 +4729,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         type: "license",
         id: item.id,
         canEdit: meState.canWrite,
+      });
+    }
+    if (isEdit) {
+      mountAttachments(document.getElementById("rt-attachments"), {
+        urlPrefix: rt.key,
+        id: item.id,
+        canWrite: meState.canWrite,
       });
     }
     // Users only: picking a device in "Server/Gerät" also fills the plain-text "Gerät" field with
@@ -4824,10 +4850,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     bulkDeleteBtn.addEventListener("click", async () => {
       const ids = selectedIds();
       if (ids.length === 0) return;
-      if (!confirm(`${ids.length} Einträge wirklich unwiderruflich löschen?`)) return;
+      // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
+      // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2). Die Rückfrage sagt das jetzt auch.
+      if (!confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
       bulkDeleteBtn.disabled = true;
       try {
         await Promise.all(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
+        showTrashToast(`${ids.length} Einträge in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
         renderRecordListSection(container, customerId, rt);
       } finally {
         bulkDeleteBtn.disabled = false;
@@ -4868,8 +4897,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       btn.addEventListener("click", async () => {
         const id = btn.closest("tr").dataset.id;
         const item = items.find((i) => String(i.id) === id);
-        if (!confirm(`"${item[rt.nameField] || rt.entityLabel}" wirklich löschen?`)) return;
+        const label = item[rt.nameField] || rt.entityLabel;
+        if (!confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`)) return;
         await api(`/api/${rt.key}/${id}`, { method: "DELETE" });
+        showTrashToast();
         renderRecordListSection(container, customerId, rt);
       });
     });

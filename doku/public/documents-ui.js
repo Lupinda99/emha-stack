@@ -613,7 +613,11 @@ function drawDocumentAside(doc) {
               .join("")}</ul>`
       }
     </section>
-    <section class="doc-links" id="doc-relations"></section>`;
+    <section class="doc-links" id="doc-relations"></section>
+    <section class="doc-links">
+      <p class="section-label">Anhänge</p>
+      <div id="doc-attachments"></div>
+    </section>`;
 
   // Der Hash gehört dem Router — ein normaler Ankerlink würde die Seite neu routen. Deshalb
   // selbst scrollen.
@@ -634,6 +638,14 @@ function drawDocumentAside(doc) {
     type: "document",
     id: doc.id,
     canEdit: meState.canWrite && !doc.deleted_at,
+  });
+  // Anhänge (Runde 3, Spec §4.2): Dateien, die zum Dokument gehören, aber nicht in seinen Text
+  // passen — Vertrags-PDF, Screenshot, Ausdruck. Im Papierkorb liegende Dokumente zeigen die Liste,
+  // lassen aber nichts hinzufügen oder löschen (gleiche Regel wie bei den Verknüpfungen darüber).
+  mountAttachments(document.getElementById("doc-attachments"), {
+    urlPrefix: "documents",
+    id: doc.id,
+    canWrite: meState.canWrite && !doc.deleted_at,
   });
 }
 
