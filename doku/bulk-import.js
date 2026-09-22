@@ -1,6 +1,7 @@
 // Bulk-imports the user's existing filled Excel templates (the "neueVorlage...xlsx" style
-// customer-IT-documentation spreadsheets) into one of doku's 5 flat record types
-// (general_devices/users/providers/access_credentials/licenses). Deliberately does NOT try to
+// customer-IT-documentation spreadsheets) into one of doku's flat record types
+// (general_devices/users/access_credentials/licenses; the old "Provider" template is an alias for
+// access_credentials with kategorie='provider', see BULK_IMPORT_ALIASES in server.js). Does NOT try to
 // auto-detect which worksheet/columns map to which record type — the admin picks the record type
 // and worksheet explicitly, this module only does the tedious part (fuzzy header matching + row
 // extraction), same "admin reviews every row before anything is written" philosophy as
@@ -108,7 +109,6 @@ const FIELD_ALIASES = {
   standort: ["standort", "ort", "location", "raum"],
   username: ["benutzer", "benutzername", "username", "user", "login"],
   benutzer: ["benutzer", "benutzername", "username", "user", "login"],
-  benutzername: ["benutzer", "benutzername", "username", "user", "login"],
   passwort: ["passwort", "password", "pw", "kennwort"],
   os: ["betriebssystem", "os", "system"],
   mac_adresse: ["mac", "macadresse", "macaddress"],
@@ -117,10 +117,14 @@ const FIELD_ALIASES = {
   bemerkung: ["bemerkung", "bemerkungen", "notiz", "notizen", "kommentar", "sonstiges"],
   email: ["email", "emailadresse", "mail"],
   geraet: ["geraet", "gerät", "device"],
-  anbieter: ["anbieter", "provider", "dienstleister"],
   kundennummer: ["kundennummer", "kundennr", "vertragsnummer", "kdnr"],
-  anwendung: ["anwendung", "applikation", "app", "dienst"],
+  // „Anbieter"/„Provider" stehen hier, weil die alte Provider-Vorlage seit Migration 021 nach
+  // access_credentials importiert wird (Alias-Segment `providers`, siehe server.js): ihre Spalte
+  // „Anbieter" ist die heutige „Anwendung", genauso wie Benutzername→benutzer, Link→portal und
+  // Sonstiges→bemerkung über die Listen darüber laufen.
+  anwendung: ["anwendung", "applikation", "app", "dienst", "anbieter", "provider", "dienstleister"],
   portal: ["portal", "url", "link", "webseite", "website"],
+  kategorie: ["kategorie", "art"],
   produkt: ["produkt", "software", "programm"],
   lizenz: ["lizenz", "license", "lizenzkey", "key", "seriennummer"],
   ablaufdatum: ["ablaufdatum", "ablauf", "gueltigbis", "gültigbis", "expiry", "ablaufdatumder"],

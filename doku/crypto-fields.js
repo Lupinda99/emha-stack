@@ -1,5 +1,5 @@
-// Field-level encryption for password columns (network_overview, general_devices, it_users,
-// providers, access_credentials, licenses). Orthogonal to who can SEE a password in the app —
+// Field-level encryption for password columns (network_overview, wlans, general_devices, it_users,
+// access_credentials, licenses, rmm_enrollment_profiles). Orthogonal to who can SEE a password —
 // that stays exactly as open as every other field in doku, per the user's explicit choice — this
 // is defense-in-depth against the database or a backup leaking on its own: today's Excel-based
 // documentation has neither problem solved, so at minimum a DB/backup compromise shouldn't hand

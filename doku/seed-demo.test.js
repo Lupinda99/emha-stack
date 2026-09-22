@@ -62,8 +62,55 @@ test("die Demo-Kunden sind vollständig und eindeutig benannt", () => {
     assert.ok(n.general_devices >= 10, `${c.name}: zu wenige Geräte`);
     assert.ok(n.it_users >= 6, `${c.name}: zu wenige Benutzer`);
     assert.ok(n.licenses >= 4, `${c.name}: zu wenige Lizenzen`);
-    assert.ok(n.notes >= 2, `${c.name}: zu wenige Notizen`);
-    assert.ok(n.note_steps > n.notes, `${c.name}: Notizen ohne Schritte`);
+    assert.ok(n.access_credentials >= 6, `${c.name}: zu wenige Zugänge`);
+    // Seit Migration 021 sind die Abläufe Dokumente mit Aufgabenzeilen statt Notizen mit Schritten.
+    assert.ok(n.documents >= 4, `${c.name}: zu wenige Dokumente`);
+    assert.ok(n.document_tasks >= 6, `${c.name}: zu wenige abhakbare Aufgaben in den Dokumenten`);
+  }
+});
+
+// --- Zugänge und Abläufe nach Migration 021 -----------------------------------------------------
+
+test("jeder Demo-Kunde bringt Provider als Zugänge der Kategorie provider mit", () => {
+  const erlaubt = ["provider", "anwendung", "portal", "sonstiges"];
+  for (const c of seed.DEMO_CUSTOMERS) {
+    assert.ok(c.providers.length >= 2, `${c.name}: zu wenige Provider`);
+    for (const p of c.providers) {
+      assert.ok(p.anbieter && p.benutzername, `${c.name}: Provider ohne Anbieter oder Benutzer`);
+      assert.ok(p.kundennummer, `${c.name}/${p.anbieter}: Provider ohne Kundennummer`);
+    }
+    for (const a of c.credentials) {
+      assert.ok(
+        a.kategorie === undefined || erlaubt.includes(a.kategorie),
+        `${c.name}/${a.anwendung}: Kategorie außerhalb des CHECK aus Migration 021`
+      );
+      assert.notEqual(a.kategorie, "provider", `${c.name}/${a.anwendung}: Provider gehören in c.providers`);
+    }
+  }
+});
+
+test("die Abläufe sind Dokumente mit Markdown-Aufgabenzeilen, nicht mehr Notizen", () => {
+  for (const c of seed.DEMO_CUSTOMERS) {
+    assert.equal(c.runbooks, undefined, `${c.name}: runbooks sind nicht in Dokumente überführt`);
+    // Über den Tag, nicht über den Ordner: im Ordner „Abläufe" steht auch reine Prosa.
+    const ablaeufe = c.documents.filter((d) => (d.tags || []).includes("Ablauf"));
+    assert.ok(ablaeufe.length >= 2, `${c.name}: zu wenige Abläufe`);
+    for (const d of ablaeufe) {
+      const aufgaben = d.text.match(/^- \[ \] .+$/gm) || [];
+      assert.ok(aufgaben.length >= 3, `${c.name}/${d.titel}: zu wenige Aufgabenzeilen`);
+      assert.deepEqual(d.tags, ["Ablauf"]);
+    }
+  }
+});
+
+// Migration 021 löscht die Asset-Arten Drucker/MFP, Firewall und Telefonanlage. Ein Demo-Asset
+// einer dieser Arten würde den Seed auf einer frisch migrierten Datenbank abbrechen lassen.
+test("die Demo-Assets benutzen nur die fünf verbliebenen Arten", () => {
+  const erlaubt = new Set(["Domain", "SSL-Zertifikat", "Microsoft-365-Tenant", "Backup-Job", "Wartungsvertrag"]);
+  for (const c of seed.DEMO_CUSTOMERS) {
+    for (const a of c.assets || []) {
+      assert.ok(erlaubt.has(a.typ), `${c.name}/${a.name}: entfallene Asset-Art ${a.typ}`);
+    }
   }
 });
 
@@ -76,6 +123,9 @@ test("Demo-Daten bleiben erkennbar fiktiv: .example-Domains, Demo-Passwörter", 
     }
     for (const a of c.credentials) {
       assert.match(a.pw, /^Demo-2026!/, `${c.name}: Zugangsdaten ohne Demo-Kennzeichnung: ${a.anwendung}`);
+    }
+    for (const p of c.providers) {
+      assert.match(p.pw, /^Demo-2026!/, `${c.name}: Provider ohne Demo-Kennzeichnung: ${p.anbieter}`);
     }
   }
 });

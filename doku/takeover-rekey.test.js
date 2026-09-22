@@ -292,3 +292,19 @@ test("beide Verwender in server.js holen die Liste an genau einer Stelle", () =>
   assert.ok(!/\{\s*table:\s*"[a-z_]+",\s*field:\s*"/.test(src), "handgepflegtes {table, field}-Paar in server.js");
   assert.ok(!/\{\s*table:\s*"[a-z_]+",\s*column:\s*"/.test(src), "handgepflegtes {table, column}-Paar in server.js");
 });
+
+// Migration 021: `providers` heisst jetzt `providers_legacy` und ist Archiv. Stuende der
+// Datensatztyp weiter in der Registry, liefe der Startselbsttest gegen eine Tabelle, die es nicht
+// mehr gibt (genau die Warnung "relation providers does not exist" aus dem ersten Rollout), und
+// die Uebernahme wuerde ein Archiv umschluesseln, das niemand mehr entschluesselt.
+test("weder die Registry noch die Umschluesselung fassen die Legacy-Tabellen an", () => {
+  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  assert.ok(!/table:\s*"providers"/.test(src), "registerRecordType(providers) ist wieder da");
+  // Nur echte Abfragen, nicht die Kommentare, die erklaeren WARUM die Tabellen noch da sind.
+  assert.ok(
+    !/(FROM|INTO|UPDATE|JOIN|TABLE)\s+(providers|providers_legacy|notes|notes_legacy|note_steps|note_steps_legacy)\b/.test(src),
+    "server.js fragt eine entfallene oder archivierte Tabelle ab"
+  );
+  // Die eine verbliebene Zugangs-Registrierung traegt die beiden neuen Felder.
+  assert.match(src, /table:\s*"access_credentials",[\s\S]{0,400}?"kategorie",\s*"kundennummer"/);
+});

@@ -185,6 +185,11 @@ const MUSTERBAU = {
     { benutzer: "admin.it", email: "admin.it@musterbau.example", geraet: "", pw: "Demo-2026!Musterbau", sonstiges: "Dienstkonto Domänen-Administrator, nur für Wartung" },
     { benutzer: "scan.dienst", email: "scan@musterbau.example", geraet: "DRU-BUERO-01", pw: "Demo-2026!Scan", sonstiges: "Dienstkonto Scan-to-Mail am Multifunktionsgerät" },
   ],
+  // Provider und Zugangsdaten landen beide in `access_credentials` (Migration 021), unterschieden
+  // durch `kategorie`. Die Provider-Liste bleibt als eigene Liste stehen, weil sie in der Quelle
+  // anders aussieht (Anbieter, Kundennummer) — die Abbildung auf die Zugangsfelder macht
+  // seedCustomer() an genau einer Stelle. `kategorie` an einem Zugang ist optional, Vorgabe
+  // "anwendung".
   providers: [
     { anbieter: "Telekom Deutschland (Internet Zentrale)", benutzername: "mb-zentrale@t-online.example", pw: "Demo-2026!Telekom", kundennummer: "MB-100-4711", link: "https://kundencenter.telekom.example", sonstiges: "VDSL 250/40, feste IP 198.51.100.14, Vertrag bis 31.08.2027" },
     { anbieter: "sipgate team (Telefonie)", benutzername: "musterbau-sip", pw: "Demo-2026!Sipgate", kundennummer: "SG-88213", link: "https://app.sipgate.example", sonstiges: "SIP-Trunk mit 8 Kanälen, Rufnummernblock 0731/xxxx" },
@@ -192,7 +197,7 @@ const MUSTERBAU = {
   ],
   credentials: [
     { anwendung: "Firewall FW-01 (pfSense)", portal: "https://10.10.0.1", benutzer: "admin", pw: "Demo-2026!Firewall", bemerkung: "Nur aus VLAN 10 erreichbar, Zwei-Faktor über TOTP" },
-    { anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@musterbau.example", pw: "Demo-2026!M365-Admin", bemerkung: "Globaler Administrator, MFA per App" },
+    { kategorie: "portal", anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@musterbau.example", pw: "Demo-2026!M365-Admin", bemerkung: "Globaler Administrator, MFA per App" },
     { anwendung: "FRITZ!Box Bauhof", portal: "http://10.11.0.1", benutzer: "fritzadmin", pw: "Demo-2026!Bauhof-Router", bemerkung: "Nur vor Ort oder über den IPsec-Tunnel erreichbar" },
     { anwendung: "Synology DSM (NAS-01)", portal: "https://10.10.0.20:5001", benutzer: "dokuadmin", pw: "Demo-2026!Nas01", bemerkung: "Backup-Ziel, kein Zugriff aus dem Internet" },
   ],
@@ -373,17 +378,17 @@ const MUSTERBAU = {
   // ohne IDs auskommen.
   assets: [
     {
-      typ: "Firewall",
-      name: "FW-01 — Zentrale Ulm",
+      typ: "SSL-Zertifikat",
+      name: "SSL — vpn.musterbau.example",
       tags: ["Kritisch", "Ulm"],
       werte: {
-        hersteller: "Sophos", modell: "XGS 2100", firmware: "20.0 MR1",
-        oeffentliche_ip: "203.0.113.10",
-        vpn: "SSL-VPN für die Bauleitung, IPsec-Tunnel zum Bauhof Neu-Ulm",
-        verwaltung_url: "https://fw-01.musterbau.example",
-        support_bis: datumInTagen(180),
+        common_name: "vpn.musterbau.example",
+        san: "vpn.musterbau.example\nfw-01.musterbau.example",
+        aussteller: "Let's Encrypt R11",
+        erneuerung: "Automatisch (ACME)",
+        eingesetzt_auf: "Firewall FW-01 (SSL-VPN-Portal der Bauleitung)",
+        gueltig_bis: datumInTagen(55),
       },
-      refs: { geraet: { art: "general_device", name: "FW-01" } },
       bemerkung: "Nach einem Stromausfall braucht der Tunnel zum Bauhof bis zu fünf Minuten.",
     },
     {
@@ -432,7 +437,7 @@ const MUSTERBAU = {
   // Lizenz, eine zwischen Asset und Gerät.
   relations: [
     { a: { art: "asset", name: "Tägliche Sicherung Zentrale" }, b: { art: "license", name: "Veeam Backup Essentials" }, label: "gesichert mit" },
-    { a: { art: "asset", name: "FW-01 — Zentrale Ulm" }, b: { art: "general_device", name: "SW-CORE-01" }, label: "hängt am Core-Switch" },
+    { a: { art: "asset", name: "SSL — vpn.musterbau.example" }, b: { art: "general_device", name: "FW-01" }, label: "liegt auf" },
   ],
 };
 
@@ -500,7 +505,7 @@ const PRAXIS = {
   ],
   credentials: [
     { anwendung: "Securepoint UTM", portal: "https://10.20.0.1:11115", benutzer: "admin", pw: "Demo-2026!FwPraxis", bemerkung: "Fernwartungszugang nur über VPN" },
-    { anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@praxis-beispiel.example", pw: "Demo-2026!M365-Praxis", bemerkung: "Globaler Administrator, MFA per App" },
+    { kategorie: "portal", anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@praxis-beispiel.example", pw: "Demo-2026!M365-Praxis", bemerkung: "Globaler Administrator, MFA per App" },
     { anwendung: "Praxissoftware (Verwaltung)", portal: "auf SRV-PRAXIS01", benutzer: "praxisadmin", pw: "Demo-2026!Praxissoftware", bemerkung: "Wartungszugang des Herstellers separat, Ticket anfordern" },
   ],
   licenses: [
@@ -607,17 +612,17 @@ const PRAXIS = {
   ],
   assets: [
     {
-      typ: "Firewall",
-      name: "FW-PRAXIS",
+      typ: "SSL-Zertifikat",
+      name: "SSL — praxis-beispiel.example",
       tags: ["Kritisch"],
       werte: {
-        hersteller: "Securepoint", modell: "UTM RC200 G5", firmware: "12.6.1",
-        oeffentliche_ip: "198.51.100.24",
-        vpn: "IPsec für die Fernwartung der Praxisverwaltung",
-        verwaltung_url: "https://fw.praxis-beispiel.example",
-        support_bis: datumInTagen(220),
+        common_name: "praxis-beispiel.example",
+        san: "praxis-beispiel.example\nwww.praxis-beispiel.example",
+        aussteller: "Sectigo RSA DV",
+        erneuerung: "Manuell",
+        eingesetzt_auf: "Website und Terminbuchung beim Hoster",
+        gueltig_bis: datumInTagen(140),
       },
-      refs: { geraet: { art: "general_device", name: "FW-PRAXIS" } },
     },
     {
       typ: "Microsoft-365-Tenant",
@@ -783,7 +788,7 @@ const KANZLEI = {
   ],
   credentials: [
     { anwendung: "Sophos XGS (Firewall)", portal: "https://10.30.0.1:4444", benutzer: "admin", pw: "Demo-2026!FwKanzlei", bemerkung: "Zugriff nur aus VLAN 10 oder über SSL-VPN" },
-    { anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@kanzlei-muster.example", pw: "Demo-2026!M365-Kanzlei", bemerkung: "Globaler Administrator, MFA per App" },
+    { kategorie: "portal", anwendung: "Microsoft 365 Admin Center", portal: "https://admin.microsoft.com", benutzer: "admin@kanzlei-muster.example", pw: "Demo-2026!M365-Kanzlei", bemerkung: "Globaler Administrator, MFA per App" },
     { anwendung: "Synology DSM (NAS-KANZLEI)", portal: "https://10.30.0.20:5001", benutzer: "dokuadmin", pw: "Demo-2026!NasKanzlei", bemerkung: "Backup-Ziel, kein Zugriff aus dem Internet" },
   ],
   licenses: [
@@ -897,17 +902,16 @@ const KANZLEI = {
   ],
   assets: [
     {
-      typ: "Firewall",
-      name: "FW-KANZLEI",
+      typ: "SSL-Zertifikat",
+      name: "SSL — vpn.kanzlei-muster.example",
       tags: ["Kritisch"],
       werte: {
-        hersteller: "LANCOM", modell: "R&S UF-360", firmware: "10.13",
-        oeffentliche_ip: "198.51.100.77",
-        vpn: "SSL-VPN für Homeoffice auf den Terminalserver",
-        verwaltung_url: "https://fw.kanzlei-muster.example",
-        support_bis: datumInTagen(95),
+        common_name: "vpn.kanzlei-muster.example",
+        aussteller: "Let's Encrypt R11",
+        erneuerung: "Automatisch (ACME)",
+        eingesetzt_auf: "Sophos XGS, SSL-VPN-Portal für das Homeoffice",
+        gueltig_bis: datumInTagen(25),
       },
-      refs: { geraet: { art: "general_device", name: "FW-KANZLEI" } },
     },
     {
       typ: "Microsoft-365-Tenant",
@@ -964,11 +968,42 @@ const KANZLEI = {
   ],
   relations: [
     { a: { art: "asset", name: "Kanzleidaten täglich" }, b: { art: "general_device", name: "NAS-KANZLEI" }, label: "sichert auf" },
-    { a: { art: "asset", name: "Wartungsvertrag Kanzlei Muster & Partner" }, b: { art: "asset", name: "FW-KANZLEI" }, label: "deckt ab" },
+    { a: { art: "asset", name: "Wartungsvertrag Kanzlei Muster & Partner" }, b: { art: "asset", name: "Kanzleidaten täglich" }, label: "deckt ab" },
   ],
 };
 
-const DEMO_CUSTOMERS = [MUSTERBAU, PRAXIS, KANZLEI];
+// Runbooks sind seit Migration 021 keine eigene Gattung mehr: die Notizen mit Schritten sind
+// Kundendokumente mit Markdown-Aufgabenzeilen geworden (`- [ ]`, abhakbar über
+// POST /api/documents/:id/task). Die Demo-Daten behalten oben die lesbare Runbook-Form (Titel,
+// Einleitung, Schritte) und werden genau hier, an einer Stelle, in Dokumente übersetzt — sonst
+// stünde in der Quelldatei eine handgeschriebene Markdown-Wand statt eines Ablaufs.
+const RUNBOOK_ORDNER = "Abläufe";
+
+function runbookAlsDokument(r) {
+  return {
+    titel: r.titel,
+    ordner: RUNBOOK_ORDNER,
+    tags: ["Ablauf"],
+    text: [
+      `# ${r.titel}`,
+      "",
+      r.inhalt,
+      "",
+      "## Schritte",
+      "",
+      ...r.steps.map((s) => `- [ ] ${s}`),
+      "",
+      "Die Häkchen gelten für alle: wer eine Aufgabe abhakt, hakt sie für das ganze Team ab.",
+    ].join("\n"),
+  };
+}
+
+function mitAblaufDokumenten(c) {
+  const { runbooks = [], documents = [], ...rest } = c;
+  return { ...rest, documents: [...documents, ...runbooks.map(runbookAlsDokument)] };
+}
+
+const DEMO_CUSTOMERS = [MUSTERBAU, PRAXIS, KANZLEI].map(mitAblaufDokumenten);
 
 // --- Zählwerk für Zusammenfassung und --dry-run -------------------------------------------------
 
@@ -990,14 +1025,16 @@ function countCustomer(c) {
     connections,
     general_devices: c.devices.length,
     it_users: c.users.length,
-    providers: c.providers.length,
-    access_credentials: c.credentials.length,
+    // Ein Datensatztyp seit Migration 021: die Provider-Liste sind Zugänge der Kategorie
+    // "provider", die Zugangsdaten-Liste die übrigen Kategorien.
+    access_credentials: c.credentials.length + c.providers.length,
     licenses: c.licenses.length,
     tags: c.tags.length,
     tag_assignments: c.tags.reduce((n, t) => n + t.general_devices.length + t.licenses.length, 0),
-    notes: c.runbooks.length,
-    note_steps: c.runbooks.reduce((n, t) => n + t.steps.length, 0),
     documents: (c.documents || []).length,
+    // Die abhakbaren Zeilen in den Dokumenten (früher: Notiz-Schritte). Gezählt wie der Renderer
+    // sie erkennt — Zeilenanfang, Strich, Klammerpaar.
+    document_tasks: (c.documents || []).reduce((n, d) => n + (d.text.match(/^- \[[ x]\] /gm) || []).length, 0),
     // Jedes Dokument bekommt beim Anlegen seine Fassung 1 in der Historie — genau wie über die
     // Oberfläche angelegt, damit ein Demo-Dokument von einem echten nicht zu unterscheiden ist.
     document_versions: (c.documents || []).length,
@@ -1026,14 +1063,12 @@ const COUNT_LABELS = {
   connections: "Verbindungen",
   general_devices: "Geräte (IT-Dokumentation)",
   it_users: "Benutzer",
-  providers: "Provider",
-  access_credentials: "Zugangsdaten",
+  access_credentials: "Zugänge",
   licenses: "Lizenzen",
   tags: "Tags",
   tag_assignments: "Tag-Zuordnungen",
-  notes: "Notizen",
-  note_steps: "Notiz-Schritte",
   documents: "Dokumente",
+  document_tasks: "Aufgaben in Dokumenten",
   document_versions: "Dokument-Fassungen",
   document_links: "Dokument-Verknüpfungen",
   assets: "Assets",
@@ -1070,9 +1105,10 @@ function dryRunReport(customers) {
 const HELP = `doku Demo-Seed
 
 Legt drei frei erfundene Demo-Kunden mit Standorten, Netzwerk-Übersicht, WLANs, Geräten,
-Benutzern, Providern, Zugangsdaten, Lizenzen, Tags, Notizen, Kundendokumenten (mit Fassung 1
-in der Historie und Verknüpfungen auf Geräte und Standorte), flexiblen Assets (Firewall,
-Microsoft-365-Tenant, Domain, Backup-Job) samt beidseitigen Verknüpfungen und (bei zwei Kunden)
+Benutzern, Zugängen (Kategorien Provider/Anwendung/Portal), Lizenzen, Tags, Kundendokumenten
+(mit Fassung 1 in der Historie, Verknüpfungen auf Geräte und Standorte sowie Abläufen mit
+abhakbaren Aufgaben), flexiblen Assets (SSL-Zertifikat, Microsoft-365-Tenant, Domain,
+Backup-Job, Wartungsvertrag) samt beidseitigen Verknüpfungen und (bei zwei Kunden)
 einem Serverschrank samt Ports und Verbindungen an.
 
 Aufruf:
@@ -1204,20 +1240,46 @@ async function insertCustomer(client, c) {
     );
   }
 
-  for (const p of c.providers) {
+  // Zugänge (Migration 021): Provider und Zugangsdaten sind eine Tabelle, unterschieden nur durch
+  // `kategorie`. Die Feldabbildung ist dieselbe, die der Datenschritt für die echten Bestände
+  // benutzt (data-migrations.js): anbieter→anwendung, benutzername→benutzer, link→portal,
+  // sonstiges→bemerkung.
+  const zugaenge = [
+    ...c.providers.map((p) => ({
+      kategorie: "provider",
+      anwendung: p.anbieter,
+      portal: p.link || "",
+      benutzer: p.benutzername,
+      pw: p.pw,
+      bemerkung: p.sonstiges || "",
+      kundennummer: p.kundennummer || "",
+    })),
+    ...c.credentials.map((a) => ({
+      kategorie: a.kategorie || "anwendung",
+      anwendung: a.anwendung,
+      portal: a.portal,
+      benutzer: a.benutzer,
+      pw: a.pw,
+      bemerkung: a.bemerkung || "",
+      kundennummer: a.kundennummer || "",
+    })),
+  ];
+  for (const z of zugaenge) {
     await client.query(
-      `INSERT INTO providers (customer_id, anbieter, benutzername, passwort, kundennummer, link,
-                              sonstiges, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [customerId, p.anbieter, p.benutzername, enc("providers", "passwort", customerId, p.pw), p.kundennummer, p.link || "", p.sonstiges || "", ACTOR]
-    );
-  }
-
-  for (const a of c.credentials) {
-    await client.query(
-      `INSERT INTO access_credentials (customer_id, anwendung, portal, benutzer, passwort, bemerkung, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [customerId, a.anwendung, a.portal, a.benutzer, enc("access_credentials", "passwort", customerId, a.pw), a.bemerkung || "", ACTOR]
+      `INSERT INTO access_credentials (customer_id, kategorie, anwendung, portal, benutzer, passwort,
+                                       bemerkung, kundennummer, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        customerId,
+        z.kategorie,
+        z.anwendung,
+        z.portal,
+        z.benutzer,
+        enc("access_credentials", "passwort", customerId, z.pw),
+        z.bemerkung,
+        z.kundennummer,
+        ACTOR,
+      ]
     );
   }
 
@@ -1260,21 +1322,7 @@ async function insertCustomer(client, c) {
     }
   }
 
-  for (const n of c.runbooks) {
-    const res = await client.query(
-      `INSERT INTO notes (customer_id, titel, inhalt, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
-      [customerId, n.titel, n.inhalt, ACTOR]
-    );
-    const noteId = res.rows[0].id;
-    for (let i = 0; i < n.steps.length; i++) {
-      await client.query(
-        `INSERT INTO note_steps (note_id, position, text, done, done_by) VALUES ($1, $2, $3, false, '')`,
-        [noteId, i, n.steps[i]]
-      );
-    }
-  }
-
-  // Kundendokumente (2026-09-21). Derselbe Schreibweg wie die App: Slug aus dem Titel, Fassung 1
+  // Kundendokumente (2026-09-21; seit Migration 021 sind auch die Abläufe/Runbooks welche). Derselbe Schreibweg wie die App: Slug aus dem Titel, Fassung 1
   // in document_versions, Verknüpfungen über die oben gemerkten Ids. Ein Ziel, das es nicht gibt,
   // ist ein Tippfehler in den Demo-Daten und soll auffallen — deshalb ein Fehler, kein stilles
   // Überspringen (dasselbe Vorgehen wie bei den Verbindungen weiter unten).

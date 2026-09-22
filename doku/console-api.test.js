@@ -10,6 +10,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
+const fs = require("node:fs");
+const path = require("node:path");
 const { enabled } = require("./test-db");
 const {
   buildAttention,
@@ -23,6 +25,7 @@ const {
   sortAttentionItems,
   ownerFields,
   internalConsoleRouter,
+  CONSOLE_SEARCH_DENY_TYPES,
 } = require("./central-customers");
 
 function fakePool(rowsByPattern) {
@@ -84,6 +87,28 @@ test("Console-Suche liefert NIE Zugangsdaten", () => {
   // Regressionstest laut Auftrag Punkt 7: das Ergebnis enthält nie `type: "access_credentials"`
   // bzw. dessen Anzeigenamen.
   assert.ok(!results.some((r) => r.type === "Zugangsdaten" || r.type === "access_credentials"));
+});
+
+// Migration 021 hat den Datensatztyp umbenannt (aus Provider + Zugangsdaten wurde „Zugang"). Die
+// Sperrliste vergleicht mit genau dieser Beschriftung — steht sie nicht drin, wäre der Riegel aus
+// Sicherheitsbericht 3.3 still offen, ohne dass ein Test darüber stolpert.
+test("die Sperrliste der Console-Suche trägt die heutige Beschriftung des Zugangs-Typs", () => {
+  const src = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  const m = /table:\s*"access_credentials",[\s\S]{0,600}?entityLabel:\s*"([^"]+)"/.exec(src);
+  assert.ok(m, "registerRecordType(access_credentials) nicht gefunden");
+  assert.ok(
+    CONSOLE_SEARCH_DENY_TYPES.has(m[1]),
+    `entityLabel "${m[1]}" fehlt in CONSOLE_SEARCH_DENY_TYPES — die Console-Suche würde Zugänge ausliefern`
+  );
+
+  const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
+  const { results } = redactConsoleSearch(
+    [{ type: m[1], label: "Online-Banking", customerId: 1, customerName: "Musterfirma", link: "/kunden/1" }],
+    "example.test",
+    20,
+    index
+  );
+  assert.equal(results.length, 0);
 });
 
 test("Console-Suche wirft ein Ergebnis mit Hardware-Kennung komplett weg", () => {
@@ -307,12 +332,45 @@ test("die Vorschlags-Abfrage liest detected_at — nicht created_at (Staging-500
 
 // --- Reconcile ------------------------------------------------------------------------------------
 
-test("countRowsFor: zählt je Tabelle und summiert", async () => {
+test("countRowsFor: zählt je Eintrag und summiert", async () => {
   const pool = fakePool([[/SELECT \(SELECT count/, [{ general_devices: 3, locations: 1, racks: 0, documents: 2, assets: 0, access_credentials: 0, licenses: 0, it_users: 0, providers: 0, vlans: 0 }]]]);
   const { counts, total } = await countRowsFor(pool, 7);
   assert.equal(total, 6);
   assert.equal(counts.general_devices.n, 3);
   assert.equal(counts.documents.label, "Dokumente");
+});
+
+// Migration 021: den Datensatztyp `providers` gibt es nicht mehr, den Schlüssel `providers` im
+// Reconcile-Ergebnis schon — die Ops-Console liest ihn. Er kommt jetzt aus access_credentials,
+// und beide Zugangs-Zeilen zusammen dürfen keine Zeile doppelt zählen.
+test("countRowsFor: Provider kommen aus access_credentials, ohne Doppelzählung", async () => {
+  const seen = [];
+  const pool = {
+    async query(sql) {
+      seen.push(sql.replace(/\s+/g, " ").trim());
+      return { rows: [{ general_devices: 0, locations: 0, racks: 0, documents: 0, assets: 0, access_credentials: 2, licenses: 0, it_users: 0, providers: 3, vlans: 0 }] };
+    },
+  };
+  const { counts, total } = await countRowsFor(pool, 7);
+  assert.ok(!/FROM providers\b/.test(seen[0]), `die Tabelle providers gibt es nicht mehr: ${seen[0]}`);
+  assert.match(seen[0], /FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'\) AS providers/);
+  assert.match(seen[0], /FROM access_credentials WHERE customer_id = \$1 AND kategorie <> 'provider'\) AS access_credentials/);
+  assert.equal(counts.providers.label, "Provider");
+  assert.equal(counts.access_credentials.label, "Zugänge");
+  assert.equal(total, 5, "Provider und übrige Zugänge dürfen sich nicht überschneiden");
+});
+
+test("countRowsFor: der Papierkorb-Filter bleibt an Dokumenten und Assets", async () => {
+  const seen = [];
+  const pool = {
+    async query(sql) {
+      seen.push(sql.replace(/\s+/g, " ").trim());
+      return { rows: [{}] };
+    },
+  };
+  await countRowsFor(pool, 7);
+  assert.match(seen[0], /FROM documents WHERE customer_id = \$1 AND deleted_at IS NULL\) AS documents/);
+  assert.match(seen[0], /FROM assets WHERE customer_id = \$1 AND deleted_at IS NULL\) AS assets/);
 });
 
 test("buildReconcile: meldet nicht übernommene Kunden und nur Merge-Quellen MIT Daten", async () => {

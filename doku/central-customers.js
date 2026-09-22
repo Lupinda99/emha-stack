@@ -448,7 +448,11 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
 // Baut NICHT auf einer zweiten Suchimplementierung auf: server.js reicht seine eigene
 // globalSearch()-Funktion herein (dieselbe, die GET /api/search bedient). Hier passiert nur die
 // Redaktion — und die ist eine Positivliste, keine Ausschlussliste mit Lücken.
-const CONSOLE_SEARCH_DENY_TYPES = new Set(["Zugangsdaten"]);
+// Verglichen wird mit `entityLabel` des Datensatztyps aus server.js. Die Liste trägt deshalb JEDE
+// Beschriftung, die access_credentials je hatte: die Umbenennung zu „Zugang" (Migration 021, aus
+// Provider + Zugangsdaten wurde ein Typ) hätte den Riegel sonst still geöffnet. Ein Test hält
+// fest, dass die heutige Beschriftung hier drinsteht.
+const CONSOLE_SEARCH_DENY_TYPES = new Set(["Zugangsdaten", "Zugang", "Zugänge", "Provider"]);
 // Felder, die in keiner Antwort auftauchen dürfen (Sicherheitsbericht 3.3). Sie stehen heute gar
 // nicht in den Suchergebnissen — der Filter ist der Riegel dagegen, dass sie durch eine spätere
 // Erweiterung von globalSearch() unbemerkt hineinrutschen.
@@ -494,37 +498,43 @@ function redactConsoleSearch(results, domain, limit, index) {
 // Antwort auf `refs: []` (Architektur Z2/Z4): welche lokalen Kunden hat doku noch nicht übernommen,
 // und welche Zeilen sind Quelle eines Merges im Kundenstamm und tragen trotzdem noch Datensätze.
 // Reine Auskunft — das Umhängen bleibt eine bewusste Handlung in dokus Oberfläche.
+// [Schlüssel, Beschriftung, Tabelle?, Zusatzbedingung?]. Schlüssel und Tabelle sind fast immer
+// dasselbe — Ausnahme sind die Zugänge: den eigenen Datensatztyp `providers` gibt es seit
+// Migration 021 nicht mehr, der Schlüssel bleibt aber Vertrag mit der Ops-Console (Runde
+// 2026-09-22). Er wird deshalb aus `access_credentials` mit kategorie='provider' gefüllt, und die
+// Zeile darunter zählt genau den Rest — sonst stünde jeder Provider zweimal in `total`.
 const MERGE_COUNT_TABLES = [
   ["general_devices", "Geräte"],
   ["locations", "Standorte"],
   ["racks", "Schränke"],
   ["documents", "Dokumente"],
   ["assets", "Assets"],
-  ["access_credentials", "Zugangsdaten"],
+  ["access_credentials", "Zugänge", "access_credentials", "kategorie <> 'provider'"],
   ["licenses", "Lizenzen"],
   ["it_users", "Benutzer"],
-  ["providers", "Provider"],
+  ["providers", "Provider", "access_credentials", "kategorie = 'provider'"],
   ["vlans", "VLANs"],
 ];
 // Tabellen mit eigenem Papierkorb — dort zählt nur, was nicht schon gelöscht ist.
 const MERGE_SOFT_DELETE_TABLES = new Set(["documents", "assets"]);
 
-// Zählt je Tabelle die Datensätze eines lokalen Kunden. Die Tabellennamen kommen ausschließlich
-// aus der Konstante oben (nie aus einer Anfrage) und werden deshalb als Text eingesetzt; der
-// Kunde selbst bleibt ein Platzhalter.
+// Zählt je Eintrag die Datensätze eines lokalen Kunden. Tabellennamen, Schlüssel und die feste
+// Zusatzbedingung kommen ausschließlich aus der Konstante oben (nie aus einer Anfrage) und werden
+// deshalb als Text eingesetzt; der Kunde selbst bleibt ein Platzhalter.
 async function countRowsFor(pool, localId) {
-  const parts = MERGE_COUNT_TABLES.map(
-    ([table]) =>
-      `(SELECT count(*)::int FROM ${table} WHERE customer_id = $1${
-        MERGE_SOFT_DELETE_TABLES.has(table) ? " AND deleted_at IS NULL" : ""
-      }) AS ${table}`
-  );
+  const parts = MERGE_COUNT_TABLES.map(([key, , table, extra]) => {
+    const from = table || key;
+    const filters = [MERGE_SOFT_DELETE_TABLES.has(from) ? "deleted_at IS NULL" : "", extra || ""].filter(Boolean);
+    return `(SELECT count(*)::int FROM ${from} WHERE customer_id = $1${
+      filters.length > 0 ? ` AND ${filters.join(" AND ")}` : ""
+    }) AS ${key}`;
+  });
   const { rows } = await pool.query(`SELECT ${parts.join(", ")}`, [localId]);
   const counts = {};
   let total = 0;
-  for (const [table, label] of MERGE_COUNT_TABLES) {
-    const n = rows[0][table] || 0;
-    counts[table] = { label, n };
+  for (const [key, label] of MERGE_COUNT_TABLES) {
+    const n = rows[0][key] || 0;
+    counts[key] = { label, n };
     total += n;
   }
   return { counts, total };
@@ -844,4 +854,5 @@ module.exports = {
   countEncryptedForTakeover,
   rekeyEncryptedForTakeover,
   MERGE_COUNT_TABLES,
+  CONSOLE_SEARCH_DENY_TYPES,
 };

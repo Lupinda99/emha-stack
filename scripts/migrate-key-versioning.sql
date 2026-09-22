@@ -10,7 +10,9 @@ UPDATE general_devices SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
 UPDATE it_users SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
-UPDATE providers SET passwort = 'v1:' || passwort
+-- providers heißt seit Migration 021 providers_legacy (Archiv, nicht mehr in Benutzung). Die Zeile
+-- bleibt nur stehen, damit dieses Skript auf einem alten Bestand weiterhin vollständig durchläuft.
+UPDATE providers_legacy SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
 UPDATE access_credentials SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';

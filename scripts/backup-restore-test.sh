@@ -162,7 +162,7 @@ done
 # "<keyId>:<base64>" dastehen (siehe doku/crypto-fields.js). Stünde dort Klartext, enthielte
 # jedes Backup die Kundenpasswörter offen — genau das, was die Feldverschlüsselung verhindern soll.
 CHIFFRAT=""
-for tabelle in it_users general_devices access_credentials providers; do
+for tabelle in it_users general_devices access_credentials; do
   CHIFFRAT="$(psql_exec -d "${PREFIX}doku" -Atc \
     "SELECT passwort FROM $tabelle WHERE passwort IS NOT NULL AND passwort <> '' LIMIT 1" 2>/dev/null || true)"
   [ -n "$CHIFFRAT" ] && break

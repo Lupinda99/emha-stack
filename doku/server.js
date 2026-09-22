@@ -1225,7 +1225,7 @@ app.patch("/api/customers/:id", async (req, res) => {
 });
 
 // The one truly irreversible, catastrophic action in doku (wipes a customer's entire IT
-// documentation — racks, devices, credentials, providers, licenses — in one shot with no
+// documentation — racks, devices, credentials, access credentials, licenses — in one shot with no
 // recovery path), so it's the one delete restricted to admins; every other delete here stays open
 // to any staff member since it's individually recoverable and already fully audit-logged.
 // Seit A5 (Kap. 34) wird hier nur markiert. Alles bleibt in der Datenbank, verschwindet aber aus
@@ -2142,8 +2142,8 @@ app.get("/api/wlans/:id/qrcode.svg", async (req, res) => {
   res.type("image/svg+xml").send(svg);
 });
 
-// Shared shape for the five flat, customer-scoped record lists (general_devices, it_users,
-// providers, access_credentials, licenses) — structurally identical (a handful of text columns,
+// Shared shape for the flat, customer-scoped record lists (vlans, general_devices, it_users,
+// access_credentials, licenses) — structurally identical (a handful of text columns,
 // exactly one of them encrypted, scoped to a customer, full audit trail), so one parameterized
 // route-registration function instead of five near-duplicate copies. Column names are always our
 // own hardcoded config (never request input) before they ever reach a SQL string; every actual
@@ -2232,9 +2232,13 @@ async function autoLinkGeneralDevice(customerId, body) {
 // Gerätetyp alone is too coarse. Deliberately per customer (see schema.sql) and deliberately
 // created-on-use: typing a new name in the tag field creates the tag, there is no separate
 // "tag management" screen to keep in sync.
+// Seit Runde 3 (2026-09-22) auch Benutzer und Zugänge: beides sind Listen, die bei einem größeren
+// Kunden dieselbe Grenze erreichen wie die Geräte („welche dieser 40 Zugänge gehören zur Kasse").
 const TAGGABLE_TYPES = {
   general_device: { table: "general_devices", label: "Gerät" },
   license: { table: "licenses", label: "Lizenz" },
+  it_user: { table: "it_users", label: "Benutzer" },
+  access_credential: { table: "access_credentials", label: "Zugang" },
 };
 const MAX_TAGS_PER_ENTITY = 25;
 const MAX_TAG_LENGTH = 40;
@@ -2515,138 +2519,10 @@ app.delete("/api/device-relations/:id", async (req, res) => {
   res.status(204).end();
 });
 
-// --- Notizen / Runbooks (2026-09-15) ---
-// Plain text plus optional checkable steps. Not run through registerRecordType: the steps are a
-// child collection (that machinery is strictly one flat row of trimmed strings), and nothing here
-// is encrypted — a runbook is prose, and putting a password in one would be a misuse of the field
-// the Zugangsdaten tab exists for.
-const MAX_NOTE_STEPS = 60;
-
-function normalizeSteps(input) {
-  if (!Array.isArray(input)) return [];
-  return input
-    .slice(0, MAX_NOTE_STEPS)
-    .map((s) => ({ text: String((s && s.text) || "").trim().slice(0, 300), done: !!(s && s.done) }))
-    .filter((s) => s.text);
-}
-
-async function loadNotes(customerId, noteId) {
-  const notesRes = await pool.query(
-    noteId
-      ? `SELECT * FROM notes WHERE id = $1`
-      : `SELECT * FROM notes WHERE customer_id = $1 ORDER BY updated_at DESC, id DESC`,
-    [noteId || customerId]
-  );
-  if (notesRes.rows.length === 0) return [];
-  const stepsRes = await pool.query(
-    `SELECT id, note_id, position, text, done, done_by, done_at FROM note_steps WHERE note_id = ANY($1::int[])
-     ORDER BY position, id`,
-    [notesRes.rows.map((n) => n.id)]
-  );
-  const byNote = new Map();
-  for (const s of stepsRes.rows) {
-    if (!byNote.has(s.note_id)) byNote.set(s.note_id, []);
-    byNote.get(s.note_id).push(s);
-  }
-  return notesRes.rows.map((n) => ({ ...n, steps: byNote.get(n.id) || [] }));
-}
-
-// Replaces a note's steps with exactly what was submitted, preserving the done-state of any step
-// whose text is unchanged — editing a runbook's wording must not silently un-tick everything that
-// was already done, which a naive delete-and-reinsert would do.
-async function replaceNoteSteps(noteId, steps, actor) {
-  const existing = await pool.query(`SELECT id, text, done, done_by, done_at FROM note_steps WHERE note_id = $1`, [noteId]);
-  const byText = new Map(existing.rows.map((s) => [s.text, s]));
-  await pool.query(`DELETE FROM note_steps WHERE note_id = $1`, [noteId]);
-  for (let i = 0; i < steps.length; i++) {
-    const prev = byText.get(steps[i].text);
-    const done = prev ? prev.done : steps[i].done;
-    await pool.query(
-      `INSERT INTO note_steps (note_id, position, text, done, done_by, done_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-      [noteId, i, steps[i].text, done, done ? (prev ? prev.done_by : actor) : "", done ? (prev ? prev.done_at : new Date()) : null]
-    );
-  }
-}
-
-app.get("/api/customers/:id/notes", async (req, res) => {
-  res.json({ items: await loadNotes(req.params.id) });
-});
-
-app.post("/api/customers/:id/notes", async (req, res) => {
-  const customerName = await customerNameOf(req.params.id);
-  if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
-  const titel = String(req.body.titel || "").trim().slice(0, 200);
-  if (!titel) return res.status(400).json({ error: "Titel fehlt." });
-  const actor = currentUser(req);
-  const { rows } = await pool.query(
-    `INSERT INTO notes (customer_id, titel, inhalt, created_by) VALUES ($1, $2, $3, $4) RETURNING id`,
-    [req.params.id, titel, String(req.body.inhalt || "").slice(0, 20000), actor]
-  );
-  await replaceNoteSteps(rows[0].id, normalizeSteps(req.body.steps), actor);
-  await logAudit(pool, {
-    customerId: req.params.id,
-    customerName,
-    entityType: "note",
-    entityName: titel,
-    action: "created",
-    actor,
-  });
-  res.status(201).json({ item: (await loadNotes(req.params.id, rows[0].id))[0] });
-});
-
-app.patch("/api/notes/:id", async (req, res) => {
-  const existing = await pool.query(`SELECT * FROM notes WHERE id = $1`, [req.params.id]);
-  if (existing.rows.length === 0) return res.status(404).json({ error: "Notiz nicht gefunden" });
-  const titel = String(req.body.titel || "").trim().slice(0, 200);
-  if (!titel) return res.status(400).json({ error: "Titel fehlt." });
-  const actor = currentUser(req);
-  await pool.query(`UPDATE notes SET titel = $1, inhalt = $2, updated_at = now() WHERE id = $3`, [
-    titel,
-    String(req.body.inhalt || "").slice(0, 20000),
-    req.params.id,
-  ]);
-  await replaceNoteSteps(req.params.id, normalizeSteps(req.body.steps), actor);
-  await logAudit(pool, {
-    customerId: existing.rows[0].customer_id,
-    customerName: await customerNameOf(existing.rows[0].customer_id),
-    entityType: "note",
-    entityName: titel,
-    action: "updated",
-    actor,
-  });
-  res.json({ item: (await loadNotes(existing.rows[0].customer_id, req.params.id))[0] });
-});
-
-app.delete("/api/notes/:id", async (req, res) => {
-  const existing = await pool.query(`SELECT * FROM notes WHERE id = $1`, [req.params.id]);
-  if (existing.rows.length === 0) return res.status(204).end();
-  await pool.query(`DELETE FROM notes WHERE id = $1`, [req.params.id]);
-  await logAudit(pool, {
-    customerId: existing.rows[0].customer_id,
-    customerName: await customerNameOf(existing.rows[0].customer_id),
-    entityType: "note",
-    entityName: existing.rows[0].titel,
-    action: "deleted",
-    actor: currentUser(req),
-  });
-  res.status(204).end();
-});
-
-// Ticking a single step — its own tiny route rather than a full note PATCH, so a checkbox click
-// can't race a concurrent text edit into overwriting it. Not audit-logged per tick: a runbook's
-// checkboxes get toggled constantly and would drown out the actual documentation changes in the
-// Verlauf; who ticked it and when is recorded on the step row itself instead.
-app.patch("/api/note-steps/:id", async (req, res) => {
-  const done = !!req.body.done;
-  const actor = currentUser(req);
-  const { rows } = await pool.query(
-    `UPDATE note_steps SET done = $1, done_by = $2, done_at = $3 WHERE id = $4 RETURNING id, note_id, text, done, done_by, done_at`,
-    [done, done ? actor : "", done ? new Date() : null, req.params.id]
-  );
-  if (rows.length === 0) return res.status(404).json({ error: "Schritt nicht gefunden" });
-  await pool.query(`UPDATE notes SET updated_at = now() WHERE id = $1`, [rows[0].note_id]);
-  res.json({ step: rows[0] });
-});
+// Die Notizen-Routen (/api/customers/:id/notes, /api/notes/:id, /api/note-steps/:id) sind mit
+// Migration 021 entfallen (Spezifikation 2026-09-22-doku-runde3 §4.2): Notizen sind Kundendokumente
+// geworden, ihre Schritte Markdown-Aufgabenzeilen (`- [ ]`) mit POST /api/documents/:id/task zum
+// Abhaken. Die alten Zeilen stehen als notes_legacy/note_steps_legacy weiter in der Datenbank.
 
 // --- Kunden-Dashboard (2026-09-15) ---
 // Everything the customer landing page shows, in one request — the alternative (the page firing
@@ -2677,10 +2553,12 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
             ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END LIMIT 1) AS worst_alert,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1) AS users,
          (SELECT count(*)::int FROM licenses WHERE customer_id = $1) AS licenses,
-         (SELECT count(*)::int FROM providers WHERE customer_id = $1) AS providers,
+         -- Provider sind seit Migration 021 Zugänge der Kategorie "provider". Der Schlüssel heißt
+         -- weiter providers: die Reifegrad-Bewertung (lib/completeness.js) und die Kacheln lesen
+         -- ihn, und "wie viele Anbieter sind hinterlegt" bleibt genau dieselbe Aussage.
+         (SELECT count(*)::int FROM access_credentials WHERE customer_id = $1 AND kategorie = 'provider') AS providers,
          (SELECT count(*)::int FROM access_credentials WHERE customer_id = $1) AS credentials,
          (SELECT count(*)::int FROM vlans WHERE customer_id = $1) AS vlans,
-         (SELECT count(*)::int FROM notes WHERE customer_id = $1) AS notes,
          (SELECT count(*)::int FROM racks WHERE customer_id = $1) AS racks,
          (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1) AS rack_devices,
          (SELECT count(*)::int FROM it_users WHERE customer_id = $1 AND linked_general_device_id <> '') AS linked_users,
@@ -2792,16 +2670,47 @@ function parseNullableInt(raw) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+// Aufzählungsfelder: der Wert muss aus einer festen Liste kommen. Bisher genau eines —
+// access_credentials.kategorie, das den CHECK aus Migration 021 spiegelt. Bewusst ein eigener,
+// ABLEHNENDER Schritt vor dem Schreiben (400 mit eigener deutscher Meldung, wie bei fkFieldValue)
+// und keine stille Korrektur auf die Vorgabe: ein Tippfehler in einem Import oder einem
+// selbstgebauten Aufruf soll auffallen, statt lautlos in der falschen Kategorie zu landen. Leer
+// bleibt erlaubt und wird zur Vorgabe — die Spalte ist NOT NULL, ein leerer String verstieße
+// gegen den CHECK und gäbe sonst einen 500er aus der Datenbank statt einer Antwort.
+const ENUM_FIELD_SPECS = {
+  kategorie: {
+    values: ["provider", "anwendung", "portal", "sonstiges"],
+    fallback: "anwendung",
+    error: "Ungültige Kategorie. Erlaubt sind: Provider, Anwendung, Portal, Sonstiges.",
+  },
+};
+
+function enumFieldValue(field, raw) {
+  const spec = ENUM_FIELD_SPECS[field];
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) return spec.fallback;
+  if (!spec.values.includes(value)) {
+    const err = new Error(spec.error);
+    err.status = 400;
+    throw err;
+  }
+  return value;
+}
+
 // Shared by the normal single-row POST route below and the Excel bulk-importer's commit step —
 // same INSERT + audit-log shape either way, only the audit `detail` text differs.
 async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail) {
   if (rt.table === "it_users") body = await autoLinkGeneralDevice(customerId, body);
   const fkValues = {};
   for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId);
+  // Vor dem INSERT, nicht mittendrin: wirft enumFieldValue, ist noch nichts geschrieben.
+  const enumValues = {};
+  for (const f of rt.enumFields || []) enumValues[f] = enumFieldValue(f, body[f]);
   const values = rt.fields.map((f) => {
     if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
     if (f === rt.urlField) return safeUrl(body[f]);
     if (f in fkValues) return fkValues[f];
+    if (f in enumValues) return enumValues[f];
     if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
     return String(body[f] || "").trim();
   });
@@ -2839,14 +2748,15 @@ function sendFieldError(res, err) {
   return false;
 }
 
-function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, rotationTracking }) {
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, rotationTracking }) {
   const rt = {
     table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
     intFields: intFields || [], taggable: taggable || null,
-    // numberFields: reine optionale Ganzzahlfelder (siehe parseNullableInt). rotationTracking:
-    // access_credentials only — stempelt last_rotated_at, wenn ein neues Passwort ankommt (Auftrag
-    // Punkt 2), ohne dass jeder andere Record-Typ diese Spalte hätte.
-    numberFields: numberFields || [], rotationTracking: !!rotationTracking,
+    // numberFields: reine optionale Ganzzahlfelder (siehe parseNullableInt). enumFields: Felder mit
+    // fester Werteliste (siehe ENUM_FIELD_SPECS). rotationTracking: access_credentials only —
+    // stempelt last_rotated_at, wenn ein neues Passwort ankommt (Auftrag Punkt 2), ohne dass jeder
+    // andere Record-Typ diese Spalte hätte.
+    numberFields: numberFields || [], enumFields: enumFields || [], rotationTracking: !!rotationTracking,
   };
   RECORD_TYPE_REGISTRY.push(rt);
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
@@ -2895,8 +2805,16 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // every other field on the same submit still updates normally.
     const secretHidden = rt.secret && !getPermissions(req).canViewSecrets;
     const fkValues = {};
+    const enumValues = {};
     try {
       for (const f of rt.intFields) fkValues[f] = await fkFieldValue(f, body[f], existing.customer_id);
+      // Ein PATCH, der das Feld gar nicht mitschickt (der Assistent, ein älteres Frontend), lässt
+      // die Kategorie stehen, statt sie stillschweigend auf die Vorgabe zurückzusetzen — dasselbe
+      // Zugeständnis wie bei `tags` weiter unten. Ein ausdrücklich mitgeschickter falscher Wert
+      // ist dagegen ein 400, bevor irgendetwas geschrieben wird.
+      for (const f of rt.enumFields) {
+        enumValues[f] = body[f] === undefined ? existing[f] : enumFieldValue(f, body[f]);
+      }
     } catch (err) {
       if (sendFieldError(res, err)) return;
       throw err;
@@ -2910,6 +2828,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     const values = fields.map((f) => {
       if (f === rt.urlField) return safeUrl(body[f]);
       if (f in fkValues) return fkValues[f];
+      if (f in enumValues) return enumValues[f];
       if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
       if (f !== encryptedField) return String(body[f] || "").trim();
       if (secretHidden && !newPasswordValue) return existing[encryptedField];
@@ -5671,6 +5590,7 @@ registerRecordType(app, {
   entityLabel: "Benutzer",
   nameField: "benutzer",
   secret: true,
+  taggable: "it_user",
 });
 
 // Retroactive bulk version of autoLinkGeneralDevice — a "Geräte automatisch verknüpfen" button on
@@ -5717,29 +5637,23 @@ app.post("/api/customers/:id/users/auto-link-devices", async (req, res) => {
   res.json({ linked, checked: usersRes.rows.length });
 });
 
-registerRecordType(app, {
-  table: "providers",
-  urlSegment: "providers",
-  fields: ["anbieter", "benutzername", "passwort", "kundennummer", "link", "sonstiges"],
-  encryptedField: "passwort",
-  entityType: "provider",
-  entityLabel: "Provider",
-  nameField: "anbieter",
-  secret: true,
-  urlField: "link",
-});
-
+// Zugänge (Migration 021, Spezifikation 2026-09-22-doku-runde3 §4.2). Den früheren eigenen
+// Datensatztyp `providers` gibt es nicht mehr: ein Provider ist ein Zugang der Kategorie
+// "provider", mit `kundennummer` als eigenem Feld. Die Routen /api/customers/:id/providers und
+// /api/providers/:id sind damit weg (404) — der Alias im Excel-Import unten bleibt.
 registerRecordType(app, {
   table: "access_credentials",
   urlSegment: "access-credentials",
-  fields: ["anwendung", "portal", "benutzer", "passwort", "bemerkung", "rotation_interval_days"],
+  fields: ["anwendung", "portal", "benutzer", "passwort", "bemerkung", "rotation_interval_days", "kategorie", "kundennummer"],
   encryptedField: "passwort",
   entityType: "access_credential",
-  entityLabel: "Zugangsdaten",
+  entityLabel: "Zugang",
   nameField: "anwendung",
   secret: true,
   numberFields: ["rotation_interval_days"],
+  enumFields: ["kategorie"],
   rotationTracking: true,
+  taggable: "access_credential",
 });
 
 registerRecordType(app, {
@@ -5755,23 +5669,42 @@ registerRecordType(app, {
 });
 
 // --- Bulk-Import aus alten Excel-Vorlagen ---
-// Scope decision: only the 5 flat record-list types (general_devices/users/providers/
-// access_credentials/licenses), NOT network_overview — that's a single per-customer form, already
+// Scope decision: only the flat record-list types (general_devices/users/access-credentials/
+// licenses), NOT network_overview — that's a single per-customer form, already
 // fast to fill by hand, so a bulk importer adds no real value there. The admin explicitly picks
 // which record type + which uploaded file map together (no auto-detection of "which sheet is
 // which") — see bulk-import.js's header comment for why, and expect FIELD_ALIASES there to need
 // real-world tweaking the first time this runs against an actual filled template, the same way
 // import-scan.js needed adjustment after its first real Advanced IP Scanner export.
+// Alias-Segmente: ein Datentyp, den es als Reiter nicht mehr gibt, dessen Excel-Vorlage aber noch
+// in Umlauf ist. `providers` ist der einzige (Migration 021) — die Vorlage „Provider" wird zu
+// Zugängen der Kategorie `provider`, die Spaltennamen der alten Vorlage (Anbieter, Benutzername,
+// Link, Sonstiges) fängt FIELD_ALIASES in bulk-import.js ab. `defaults` gewinnt gegen den
+// Dateiinhalt: eine Provider-Vorlage bringt ausschließlich Provider mit.
+const BULK_IMPORT_ALIASES = {
+  providers: { urlSegment: "access-credentials", defaults: { kategorie: "provider" } },
+};
+
+function bulkImportTarget(urlSegment) {
+  const alias = BULK_IMPORT_ALIASES[urlSegment];
+  const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === (alias ? alias.urlSegment : urlSegment));
+  if (!rt) return null;
+  const defaults = alias ? alias.defaults : {};
+  // Ein vorbelegtes Feld taucht in der Vorschau nicht als Spalte auf — es ist keine Entscheidung,
+  // die der Administrator in der Tabelle noch treffen könnte.
+  return { rt, defaults, fields: rt.fields.filter((f) => !(f in defaults)) };
+}
+
 app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single("file"), async (req, res) => {
-  const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === req.params.urlSegment);
-  if (!rt) return res.status(404).json({ error: "Unbekannter Datentyp" });
+  const target = bulkImportTarget(req.params.urlSegment);
+  if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
   if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
   try {
     // Unlike the global-search endpoint, the encrypted field IS included here — we're populating
     // it (e.g. a password column), not searching ciphertext. It gets encrypted at commit time by
     // insertRecordRow, same as a manually-typed entry; the preview just shows it in the clear
     // while the admin still has a chance to review/correct it before that happens.
-    const result = await parseBulkImport(req.file.buffer, rt.fields);
+    const result = await parseBulkImport(req.file.buffer, target.fields);
     res.json(result);
   } catch (err) {
     // Never log req.file.buffer or any parsed row/cell content here — only the error itself, which
@@ -5787,16 +5720,27 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single
 });
 
 app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) => {
-  const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === req.params.urlSegment);
-  if (!rt) return res.status(404).json({ error: "Unbekannter Datentyp" });
+  const target = bulkImportTarget(req.params.urlSegment);
+  if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
   const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
   if (rows.length === 0) return res.status(400).json({ error: "Keine Zeilen zum Importieren" });
   const customerName = await customerNameOf(req.params.id);
   if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const actor = currentUser(req);
   const items = [];
-  for (const row of rows) {
-    items.push(await insertRecordRow(req, rt, req.params.id, customerName, row, actor, "Import via Excel-Vorlage"));
+  try {
+    for (const row of rows) {
+      items.push(
+        await insertRecordRow(req, target.rt, req.params.id, customerName, { ...row, ...target.defaults }, actor, "Import via Excel-Vorlage")
+      );
+    }
+  } catch (err) {
+    // Ein abgelehntes Feld (z. B. eine unbekannte Kategorie) ist eine 400 mit eigener Meldung,
+    // kein 500er — die schon geschriebenen Zeilen bleiben stehen, genau wie bisher bei jedem
+    // anderen Fehler mitten im Import (der Import ist bewusst keine Transaktion: der
+    // Administrator sieht in der Antwort, wie weit er gekommen ist).
+    if (sendFieldError(res, err)) return;
+    throw err;
   }
   res.status(201).json({ items });
 });
@@ -6566,6 +6510,16 @@ function pdfSectionHeading(doc, label) {
   doc.moveDown(0.25);
 }
 
+// Zwischenüberschrift innerhalb eines Abschnitts (die Kategorien im Abschnitt „Zugänge", siehe
+// EXPORT_RECORD_TYPES.groupBy). Bewusst kleiner und gedeckt statt in Akzentfarbe, damit auf einen
+// Blick erkennbar bleibt, was Abschnitt und was Unterteilung ist.
+function pdfSubHeading(doc, label) {
+  if (doc.y > doc.page.height - doc.page.margins.bottom - 50) doc.addPage();
+  doc.moveDown(0.45);
+  doc.font("Body-Bold").fontSize(8).fillColor(PDF_MUTED).text(label, { characterSpacing: 0.4 });
+  doc.moveDown(0.2);
+}
+
 // Minimal manually-paginated table — pdfkit has no table primitive of its own. `columns` is
 // [{ label, weight }], each column's pixel width is its share of `weight` out of the total. A
 // row is `{ cells: string[], extra?: string }` — `extra`, when given, prints as one small muted
@@ -6709,33 +6663,32 @@ const EXPORT_RECORD_TYPES = [
       { name: "linked_general_device_id", label: "Gerät", resolve: "generalDevice", weight: 1.4 },
       { name: "email", label: "E-Mail", compact: true },
       { name: "sonstiges", label: "Sonstiges", compact: true },
+      { name: "id", label: "Tags", resolve: "tags", tagType: "it_user", compact: true },
     ],
   },
-  {
-    table: "providers",
-    label: "Provider",
-    encryptedField: "passwort",
-    secret: true,
-    fields: [
-      { name: "anbieter", label: "Anbieter", weight: 1.2 },
-      { name: "benutzername", label: "Benutzer", weight: 1 },
-      { name: "passwort", label: "Passwort", weight: 1 },
-      { name: "kundennummer", label: "Kundennr.", weight: 1 },
-      { name: "link", label: "Link", compact: true },
-      { name: "sonstiges", label: "Sonstiges", weight: 1.6 },
-    ],
-  },
+  // Zugänge (Migration 021): ein Abschnitt statt der früheren zwei („Provider" und
+  // „Zugangsdaten"), innerhalb davon eine eigene Tabelle je Kategorie. Ohne die Gruppierung stünden
+  // Internetanbieter und Firewall-Konto in derselben Liste — genau die Übersicht, die die
+  // Zusammenlegung sonst kostet. `kundennummer` ist die Spalte, die vom Provider-Datensatz
+  // übriggeblieben ist; für die anderen Kategorien bleibt sie meist leer.
   {
     table: "access_credentials",
-    label: "Zugangsdaten",
+    label: "Zugänge",
     encryptedField: "passwort",
     secret: true,
+    groupBy: {
+      field: "kategorie",
+      order: ["provider", "anwendung", "portal", "sonstiges"],
+      labels: { provider: "Provider", anwendung: "Anwendung", portal: "Portal", sonstiges: "Sonstiges" },
+    },
     fields: [
-      { name: "anwendung", label: "Anwendung", weight: 1.2 },
+      { name: "anwendung", label: "Anwendung / Anbieter", weight: 1.2 },
       { name: "portal", label: "Portal / URL", weight: 1.4 },
       { name: "benutzer", label: "Benutzer", weight: 1 },
       { name: "passwort", label: "Passwort", weight: 1 },
+      { name: "kundennummer", label: "Kundennr.", weight: 0.9 },
       { name: "bemerkung", label: "Bemerkung", weight: 1.6 },
+      { name: "id", label: "Tags", resolve: "tags", tagType: "access_credential", compact: true },
     ],
   },
   {
@@ -6876,21 +6829,43 @@ async function buildItDokuPdfBuffer(req, customerId, customerName) {
     }));
     const mainFields = rt.fields.filter((f) => !f.compact);
     const extraFields = rt.fields.filter((f) => f.compact);
+    const renderTable = (items) =>
+      pdfTable(doc, {
+        x: PDF_MARGIN,
+        width: contentWidth,
+        columns: mainFields.map((f) => ({ label: f.label, weight: f.weight || 1 })),
+        rows: items.map((item) => ({
+          cells: mainFields.map((f) => exportFieldValue(item, f, maps)),
+          extra:
+            extraFields.length > 0
+              ? extraFields
+                  .map((f) => `${f.label}: ${exportFieldValue(item, f, maps) || "—"}`)
+                  .join("   ·   ")
+              : undefined,
+        })),
+      });
+
     pdfSectionHeading(doc, rt.label);
-    pdfTable(doc, {
-      x: PDF_MARGIN,
-      width: contentWidth,
-      columns: mainFields.map((f) => ({ label: f.label, weight: f.weight || 1 })),
-      rows: decrypted.map((item) => ({
-        cells: mainFields.map((f) => exportFieldValue(item, f, maps)),
-        extra:
-          extraFields.length > 0
-            ? extraFields
-                .map((f) => `${f.label}: ${exportFieldValue(item, f, maps) || "—"}`)
-                .join("   ·   ")
-            : undefined,
-      })),
-    });
+    if (!rt.groupBy) {
+      renderTable(decrypted);
+      continue;
+    }
+    // Eine Tabelle je Kategorie, in fester Reihenfolge; leere Kategorien bleiben ganz weg, statt
+    // eine Überschrift über eine leere Tabelle zu setzen. Ein Wert außerhalb der Liste kann es
+    // wegen des CHECK aus Migration 021 nicht geben — sollte er doch einmal auftauchen, landet er
+    // unter „Sonstiges" und fällt damit nicht aus dem Export heraus.
+    const groups = new Map(rt.groupBy.order.map((k) => [k, []]));
+    const fallbackKey = rt.groupBy.order[rt.groupBy.order.length - 1];
+    for (const item of decrypted) {
+      const key = String(item[rt.groupBy.field] || "");
+      (groups.get(key) || groups.get(fallbackKey)).push(item);
+    }
+    for (const key of rt.groupBy.order) {
+      const items = groups.get(key);
+      if (items.length === 0) continue;
+      pdfSubHeading(doc, `${rt.groupBy.labels[key]} (${items.length})`);
+      renderTable(items);
+    }
   }
 
   pdfFooter(doc);
@@ -7059,6 +7034,13 @@ assetsRoutes.register(app, {
 });
 
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// Ein unbekannter /api-Pfad ist ein Fehler, keine Oberfläche. Ohne diese Zeile beantwortete der
+// SPA-Auffangpfad darunter auch GET /api/… mit index.html und HTTP 200 — eine entfallene Route
+// (seit Migration 021 etwa /api/customers/:id/providers) sähe für einen Aufrufer damit aus wie
+// eine erfolgreiche Antwort, und der Fehler fiele erst beim JSON-Auswerten auf.
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "Unbekannter Endpunkt" });
+});
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });

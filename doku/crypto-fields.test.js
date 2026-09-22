@@ -81,7 +81,7 @@ test("ein gewöhnliches Passwort wird nicht fälschlich als Sentinel erkannt", (
 });
 
 test("ein zurückgezogener Schlüssel entschlüsselt weiter, ein unbekannter nicht", () => {
-  const aad = crypto.fieldAad("providers", "passwort", 1);
+  const aad = crypto.fieldAad("access_credentials", "passwort", 1);
   // Eine Rotation würde CURRENT_KEY_ID auf "v2" heben; hier wird stattdessen die Key-ID des
   // fertigen Blobs umgeschrieben — dasselbe Ergebnis, ohne das Modul anfassen zu müssen.
   const v1 = withKey(KEY_A, undefined, () => crypto.encryptField("rotiert", aad));
