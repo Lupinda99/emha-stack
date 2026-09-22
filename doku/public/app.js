@@ -3349,9 +3349,9 @@ let itDokuActiveTab = "network-overview";
 // Reset in renderItDoku on every navigation to the page, from the ?location= query param or the
 // customer's first location.
 let itDokuActiveLocationId = null;
-// Ein `?tab=licenses`-Link aus der Zeit vor Runde 3 meinte den Assets-Reiter — der ist jetzt der
-// untere Abschnitt des Lizenz-Reiters, also wird nach dem Zeichnen dorthin gesprungen. Einmalig,
-// deshalb ein Merker statt eines Zustands: der nächste Reiterwechsel springt nicht mehr.
+// Ein `?tab=assets`-Link aus der Zeit vor Runde 3 meinte den eigenen Assets-Reiter — der ist
+// jetzt der untere Abschnitt des Lizenz-Reiters, also wird nach dem Zeichnen dorthin gesprungen.
+// Einmalig, deshalb ein Merker statt eines Zustands: der nächste Reiterwechsel springt nicht mehr.
 let itDokuScrollToVertraege = false;
 // `?open=<id>` aus einem Suchtreffer oder einer Verknüpfung: nach dem Zeichnen der Liste geht der
 // Bearbeiten-Dialog genau dieses Datensatzes auf. Ebenfalls einmalig.
@@ -3494,11 +3494,22 @@ async function printItDoku(customerId, customerName, locations) {
     // der Druckfassung als eigene Gruppe erhalten geblieben, ohne einen zweiten Reiter zu brauchen.
     if (rt.key === "access-credentials") {
       const fields = rt.fields.filter((f) => f.name !== "kategorie");
+      const known = new Set(ACCESS_KATEGORIE_OPTIONS.map((o) => o.value));
       const groups = ACCESS_KATEGORIE_OPTIONS.map((o) => ({
         label: o.label,
         rows: items.filter((it) => (it.kategorie || "anwendung") === o.value),
-      })).filter((g) => g.rows.length > 0);
-      return `<h3>${escapeHtml(rt.tabLabel)}</h3>${groups
+      }));
+      // Eine Kategorie, die diese Liste nicht kennt (aus einem Import, aus einer künftigen
+      // Migration), darf aus der Druckfassung nicht verschwinden — die soll vollständig sein.
+      // Sie landet in der Restgruppe, deren Beschriftung ohnehin „Sonstiges" heißt.
+      const rest = items.filter((it) => !known.has(it.kategorie || "anwendung"));
+      if (rest.length > 0) {
+        const sonstiges = groups.find((g) => g.label === "Sonstiges");
+        if (sonstiges) sonstiges.rows = [...sonstiges.rows, ...rest];
+        else groups.push({ label: "Sonstiges", rows: rest });
+      }
+      const shown = groups.filter((g) => g.rows.length > 0);
+      return `<h3>${escapeHtml(rt.tabLabel)}</h3>${shown
         .map((g) => `<h4>${escapeHtml(g.label)} (${g.rows.length})</h4>${printTableHtml(fields, g.rows)}`)
         .join("")}`;
     }
@@ -3611,6 +3622,9 @@ function drawItDoku(customerId, locations) {
         document.getElementById("vertraege")?.scrollIntoView({ behavior: "smooth", block: "start" });
       })
       .catch((err) => {
+        // Auch der Fehlerfall verbraucht den Sprung-Merker: sonst hinge er am nächsten Besuch
+        // dieses Reiters und scrollte dann ohne Anlass nach unten.
+        itDokuScrollToVertraege = false;
         assetsMount.innerHTML = `<div class="empty-state"><h2>Verträge &amp; Dienste konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
       });
   } else {
@@ -4995,6 +5009,9 @@ function recordTypeColumns(rt) {
     label: f.label,
     value: (item) => {
       if (f.type === "date") return formatDateDe(item[f.name]);
+      // Beschriftung statt Schlüssel — dieselbe Auflösung wie in der Liste und im Druck, sonst
+      // stünde in der Import-Zusammenfassung „anwendung" und in der Tabelle daneben „Anwendung".
+      if (f.type === "select") return (f.options || []).find((o) => o.value === item[f.name])?.label || item[f.name] || "";
       if (f.type === "device-select") {
         const d = rackDevicesCache.find((rd) => String(rd.id) === String(item[f.name]));
         return d ? `${d.rack_name} · ${d.name}` : "—";
@@ -5114,6 +5131,23 @@ async function renderExcelImportStep1(container, customerId, rt) {
   });
 }
 
+// Auswahlfeld in der Import-Vorschau. `.excel-cell` sitzt auf dem <select>, damit das Einsammeln
+// beim Übernehmen unverändert über dieselbe Klasse läuft (ein <select> hat `.value` genau wie ein
+// <input>). Der Standardwert des Feldes greift, wenn die Datei zu dieser Spalte nichts mitbringt.
+function excelSelectCellHtml(f, rawValue) {
+  const raw = String(rawValue ?? "").trim();
+  const known = (f.options || []).some((o) => o.value === raw);
+  // Was in der Datei stand, bleibt gewählt — auch wenn die Liste es nicht kennt. Nur wo die Datei
+  // nichts mitbringt, greift der Standardwert des Feldes.
+  const current = raw || f.default || "";
+  const extra = raw && !known ? [{ value: raw, label: `${raw} (unbekannt)` }] : [];
+  return `<select class="excel-cell" data-field="${f.name}">
+    ${[...extra, ...(f.options || [])]
+      .map((o) => `<option value="${escapeHtml(o.value)}" ${o.value === current ? "selected" : ""}>${escapeHtml(o.label)}</option>`)
+      .join("")}
+  </select>`;
+}
+
 function renderExcelImportStep2(container, customerId, rt, data) {
   container.innerHTML = `
     <div class="view-header" style="margin-top:0;">
@@ -5148,9 +5182,15 @@ function renderExcelImportStep2(container, customerId, rt, data) {
           <tr data-i="${i}">
             <td><input type="checkbox" class="excel-row-check" checked></td>
             ${rt.fields
-              .map(
-                (f) =>
-                  `<td><input type="text" class="excel-cell" data-field="${f.name}" value="${escapeHtml(row[f.name] || "")}"></td>`
+              .map((f) =>
+                // Ein Feld mit fester Werteliste bekommt auch hier die Auswahl, nicht ein
+                // Textfeld: sonst tippt jemand „Provider " in eine Spalte, die der Server gegen
+                // die CHECK-Bedingung prüft, und der ganze Import scheitert an einem Leerzeichen.
+                // Ein Wert aus der Datei, den die Liste nicht kennt, steht als eigener, gewählter
+                // Eintrag darin — er geht so nicht still verloren, sondern ist sichtbar falsch.
+                f.type === "select"
+                  ? `<td>${excelSelectCellHtml(f, row[f.name])}</td>`
+                  : `<td><input type="text" class="excel-cell" data-field="${f.name}" value="${escapeHtml(row[f.name] || "")}"></td>`
               )
               .join("")}
           </tr>`

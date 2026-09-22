@@ -24,6 +24,10 @@ async function mountFristenBar(el, customerId) {
   try {
     data = await api(`/api/ablauf?customerId=${encodeURIComponent(customerId)}&days=${FRISTEN_DAYS}`);
   } catch (err) {
+    // Kein sichtbarer Fehler: die Leiste ist Beiwerk, und ein roter Kasten über den Reitern wäre
+    // schlimmer als eine fehlende Zeile. In der Konsole steht er trotzdem — sonst sucht man beim
+    // nächsten Mal an der falschen Stelle, warum die Zeile fehlt.
+    console.warn("Fristen-Leiste: /api/ablauf nicht erreichbar —", err.message);
     return;
   }
   const items = data.items || [];

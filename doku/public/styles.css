@@ -1126,6 +1126,24 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   /* Die Portfarben sind der ganze Zweck eines gedruckten Patchplans — ohne das
      lassen Browser Hintergrundfarben beim Drucken grundsätzlich weg. */
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  /* Papier ist weiß. Mit print-color-adjust: exact eine Zeile darüber gibt der
+     Drucker den dunklen Grund des dunklen Themas sonst wirklich aus — heller
+     Text auf schwarzem Kasten, quer über jede Seite (gefunden im Prüfdurchgang
+     zu Runde 3). Deshalb hier die Farbmarken für den Druck festnageln, statt
+     jede Druckfläche einzeln umzufärben: body, Tabellen, Etiketten und der
+     IT-Doku-Export hängen alle an denselben Marken. Dieselben Selektoren wie in
+     tokens.css, damit die Spezifität reicht; styles.css kommt danach.
+     Die Gerätetyp-Kennfarben (--type-*) bleiben unberührt — die sollen drucken. */
+  :root,
+  :root[data-theme="dark"] {
+    --bg: #fff;
+    --card: #fff;
+    --text: #111;
+    --muted: #444;
+    --border: #999;
+    --texture-dot: transparent;
+  }
   .rack-layout { display: block; }
   .rack-elevation { overflow: visible !important; }
   .device { break-inside: avoid; }
@@ -1455,7 +1473,17 @@ tr.is-disabled td { opacity: .55; }
    aus tokens.css hat das overflow; was fehlte, war die Begrenzung auf die Spaltenbreite — ohne sie
    wächst die Tabelle das Raster auf und die ganze Seite wird breiter als der Bildschirm. */
 .table-wrap { max-width: 100%; }
+
+/* Dieselbe Sorte Fehler eine Etage höher, gefunden bei 390 px: die Spur in der Kopfzeile
+   (`setHeaderPath` hängt Kunde und Ansicht an, in doku also „demo / doku / Musterbau GmbH /
+   IT-Dokumentation") steht als `flex-wrap: nowrap` in EINER Zeile und schob die Seite über den
+   Bildschirmrand hinaus — die ganze Seite bekam dadurch einen waagerechten Rollbalken. Umbrechen
+   lassen statt kürzen: der Kundenname ist der Teil, den man dort wirklich liest.
+   Nur auf schmalen Geräten: am Schreibtisch ist die Leiste ebenfalls eng (Spur, Bereiche, Suche,
+   Konto), und dort würde ein Umbruch die Kopfzeile ohne Not zweizeilig machen, wo sie heute
+   einzeilig passt. */
 @media (max-width: 720px) {
+  .app-header .brand { flex-wrap: wrap; }
   .view-header { flex-wrap: wrap; }
   .kunden-risiko { gap: var(--space-1) var(--space-2); }
 }

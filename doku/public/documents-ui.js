@@ -78,6 +78,15 @@ function docQuery(state) {
 //
 // Steht in dieser Datei, weil sie vor assets-ui.js geladen wird; beide teilen sich den globalen
 // Namensraum wie alles andere in dieser App auch.
+
+// Wann die Leiste überhaupt dasteht: bei mehr als einem Eintrag — ODER solange eine Sortierung
+// aktiv ist. Ohne den zweiten Teil verschwindet sie in dem Moment, in dem ein Filter die Liste auf
+// einen Eintrag zusammenzieht, und die gesetzte Sortierung wäre nicht mehr zurückzunehmen; sie
+// griffe aber weiter, sobald der Filter wieder aufgeht. Gilt für Dokumente und Assets gleich.
+function listSortControlVisible(items, state) {
+  return items.length > 1 || !!state.sort;
+}
+
 function listSortControlHtml(options, state) {
   return `
     <div class="sort-control" role="group" aria-label="Liste sortieren">
@@ -184,7 +193,7 @@ async function renderDocumentsSection(container, customerId) {
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="doc-new-btn">+ Neues Dokument</button>` : ""}
           </span>
         </div>
-        ${data.items.length > 1 ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
+        ${listSortControlVisible(data.items, state) ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
         <p class="hint doc-hint">${escapeHtml(DOC_SECRET_HINT)}</p>
         ${docListHtml(sortListItems(data.items, state, docSortValue), customerId, state)}
       </div>
@@ -695,15 +704,21 @@ function wireDocumentTasks(container, doc) {
   const boxes = [...container.querySelectorAll("li.task > input[type=checkbox][data-task-index]")];
   if (boxes.length === 0) return;
   const canToggle = meState.canWrite && !doc.deleted_at;
-  // Ein Hinweis je Dokument, unter der LETZTEN Aufgabenliste — bei mehreren Listen stünde er
-  // sonst mitten im Text und der Rest der Aufgaben darunter sähe aus wie etwas anderes.
-  const list = boxes[boxes.length - 1].closest("ul, ol") || container.querySelector(".md-body");
+  // Ein Hinweis je Dokument, unter der letzten Aufgabenliste. Und zwar unter der ÄUSSERSTEN:
+  // `closest("ul, ol")` der letzten Checkbox trifft bei verschachtelten Aufgaben die innere
+  // Liste, der Hinweis stünde dann mitten in einem <li> zwischen zwei Aufgaben. Deshalb von der
+  // Checkbox aus so weit nach oben, wie noch Listen im Markdown-Körper liegen.
+  const body = container.querySelector(".md-body") || container;
+  let list = boxes[boxes.length - 1].closest("ul, ol");
+  for (let up = list?.parentElement?.closest("ul, ol"); up && body.contains(up); up = up.parentElement?.closest("ul, ol")) {
+    list = up;
+  }
   const hint = document.createElement("p");
   hint.className = "muted md-task-hint";
   hint.textContent = canToggle
     ? "Häkchen gelten für alle — jeder Klick wird als neue Fassung gespeichert."
     : "Häkchen gelten für alle. Zum Abhaken fehlt dir das Schreibrecht.";
-  list.insertAdjacentElement("afterend", hint);
+  (list || body).insertAdjacentElement(list ? "afterend" : "beforeend", hint);
   if (!canToggle) return;
 
   let busy = false;

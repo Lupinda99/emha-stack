@@ -181,7 +181,7 @@ async function renderAssetsSection(container, customerId) {
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="asset-new-btn">+ Neues Asset</button>` : ""}
           </span>
         </div>
-        ${data.items.length > 1 ? listSortControlHtml(ASSET_SORT_OPTIONS, state) : ""}
+        ${listSortControlVisible(data.items, state) ? listSortControlHtml(ASSET_SORT_OPTIONS, state) : ""}
         <p class="hint doc-hint">${escapeHtml(ASSET_SECRET_HINT)}</p>
         ${assetListHtml({ ...data, items: sortListItems(data.items, state, assetSortValue) }, customerId, state, activeType)}
       </div>
