@@ -149,6 +149,7 @@ function createApp() {
           since: null,
           impact: null,
           owner: null,
+          ownerName: null,
           action: { label: "Öffnen", url },
         });
       }
@@ -164,6 +165,7 @@ function createApp() {
           since: reviewedAt ? new Date(reviewedAt).toISOString() : null,
           impact: null,
           owner: null,
+          ownerName: null,
           action: { label: "Öffnen", url },
         });
       }

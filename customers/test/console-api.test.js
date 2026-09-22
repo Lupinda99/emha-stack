@@ -31,10 +31,19 @@ const fakeFetch = async (url, opts) => {
   asked.push(String(url));
   const u = String(url);
   if (u.includes("//tickets:") && u.includes("/attention")) {
+    // Wie ein echtes Modul: die Liste entsteht in Abfragereihenfolge, nicht nach Dringlichkeit.
+    // Die 27 harmlosen Einträge stehen VOR dem kritischen — wer vor dem Sortieren kappt, verliert
+    // ihn (doku hängt bis zu 200 offline gemeldete Agenten vor die Alarme).
+    const filler = Array.from({ length: 27 }, (_, i) => ({
+      id: `f${i}`, severity: "info", problem: `Wartet auf Rückmeldung ${i}`,
+      object: { type: "ticket", label: `T-${100 + i}`, url: `https://tickets.beispiel.test/#/tickets/${100 + i}` },
+      action: { url: `https://tickets.beispiel.test/#/tickets/${100 + i}` },
+    }));
     return new Response(JSON.stringify({
       items: [
-        { id: "42", severity: "critical", problem: "SLA läuft ab", object: { type: "ticket", label: "T-42", url: "https://tickets.beispiel.test/#/tickets/42" }, since: "2026-09-22T08:00:00.000Z", owner: "a.schmidt", action: { label: "Öffnen", url: "https://tickets.beispiel.test/#/tickets/42" } },
-        { id: "43", severity: "kaputt", problem: "Wartet auf Kunden", object: { type: "ticket", label: "T-43", url: "javascript:alert(1)" }, action: { url: "https://tickets.beispiel.test/#/tickets/43" } },
+        ...filler,
+        { id: "42", severity: "critical", problem: "SLA läuft ab", object: { type: "ticket", label: "T-42", url: "https://tickets.beispiel.test/#/tickets/42" }, since: "2026-09-22T08:00:00.000Z", owner: "a.schmidt", ownerName: "Anna Schmidt", action: { label: "Öffnen", url: "https://tickets.beispiel.test/#/tickets/42" } },
+        { id: "43", severity: "kaputt", problem: "Wartet auf Kunden", object: { type: "ticket", label: "T-43", url: "javascript:alert(1)" }, ownerName: "Ben Keller", action: { url: "https://tickets.beispiel.test/#/tickets/43" } },
       ],
     }), { headers: { "content-type": "application/json" } });
   }
@@ -136,10 +145,61 @@ test("Ein Nutzer ohne tool-doku bekommt keine doku-Einträge — doku wird gar n
   assert.ok(!r.data.degraded.some((d) => d.module === "doku"), "kein Zugriff ist nicht dasselbe wie nicht erreichbar");
 });
 
-test("mine=1 zeigt nur Einträge mit dem eigenen Namen als Zuständigem", async () => {
+test("Ein kritischer Eintrag hinter 27 harmlosen überlebt die Kappung", async () => {
+  // Sortiert wird vor dem Kappen — sonst verschwindet genau der Alarm, auf den es ankommt.
+  const r = await call("GET", "/api/console/attention", { headers: CONSOLE });
+  const ids = r.data.items.map((i) => i.id);
+  assert.ok(ids.includes("tickets:42"), "kritischer Eintrag fehlt");
+  assert.equal(r.data.items[0].severity, "critical", "Kritisches steht oben");
+  // Und die Sortierung gilt über alle Module hinweg: erst critical, dann warning, dann info.
+  const rang = { critical: 0, warning: 1, info: 2 };
+  const folge = r.data.items.map((i) => rang[i.severity]);
+  assert.deepEqual(folge, [...folge].sort((a, b) => a - b));
+});
+
+test("mine=1 filtert über den ANMELDENAMEN, nicht über den Anzeigenamen", async () => {
+  // Der Vertrag trennt beides: `owner` ist der Anmeldename (oder null), `ownerName` die Anzeige.
+  // Vorher verglich die Console den Anmeldenamen mit dem Anzeigenamen — „Meine Arbeit" war im
+  // Betrieb immer leer.
+  const alle = await call("GET", "/api/console/attention", { headers: CONSOLE });
+  const mit = alle.data.items.find((i) => i.id === "tickets:42");
+  assert.equal(mit.owner, "a.schmidt");
+  assert.equal(mit.ownerName, "Anna Schmidt");
+  const nurAnzeige = alle.data.items.find((i) => i.id === "tickets:43");
+  assert.equal(nurAnzeige.owner, null, "ohne Anmeldenamen bleibt owner leer");
+  assert.equal(nurAnzeige.ownerName, "Ben Keller");
+
   const r = await call("GET", "/api/console/attention?mine=1", { headers: CONSOLE });
   assert.ok(r.data.items.every((i) => i.owner === "a.schmidt"));
   assert.ok(r.data.items.some((i) => i.id === "tickets:42"));
+  assert.ok(!r.data.items.some((i) => i.id === "tickets:43"), "ein Eintrag mit nur Anzeigenamen wird nicht geraten");
+});
+
+test("Der Fan-out-Cache trennt nach Gruppen, weil der Aufrufer-Kontext mitgeschickt wird", async () => {
+  const mitGruppen = (g) => ({ ...CONSOLE, "X-Authentik-Groups": g, "X-Authentik-Username": "c.cache" });
+  const ticketRufe = () => asked.filter((u) => u.includes("//tickets:") && u.includes("/attention")).length;
+
+  asked.length = 0;
+  await call("GET", "/api/console/attention", { headers: mitGruppen("admins|tool-zzz-a") });
+  assert.equal(ticketRufe(), 1);
+  await call("GET", "/api/console/attention", { headers: mitGruppen("admins|tool-zzz-a") });
+  assert.equal(ticketRufe(), 1, "gleiche Gruppen teilen sich den Eintrag");
+  await call("GET", "/api/console/attention", { headers: mitGruppen("admins|tool-zzz-b") });
+  assert.equal(ticketRufe(), 2, "andere Gruppen bekommen eine eigene Antwort");
+});
+
+test("Suche und Attention haben eine Mengenbegrenzung je Nutzer", async () => {
+  const solo = { ...CONSOLE, "X-Authentik-Username": "v.vielklicker" };
+  let letzte = null;
+  for (let i = 0; i < 35; i++) {
+    letzte = await call("GET", "/api/console/attention", { headers: solo });
+    if (letzte.status === 429) break;
+  }
+  assert.equal(letzte.status, 429, "nach 30 Anfragen je Minute bremst die Console");
+  assert.ok(Number(letzte.headers.get("retry-after")) > 0, "Retry-After fehlt");
+  // Ein anderer Nutzer ist davon nicht betroffen.
+  const andere = await call("GET", "/api/console/attention", { headers: { ...CONSOLE, "X-Authentik-Username": "u.unbeteiligt" } });
+  assert.equal(andere.status, 200);
 });
 
 // --- search ------------------------------------------------------------------------------------

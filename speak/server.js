@@ -139,6 +139,28 @@ customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
     ],
   });
 });
+// Console-Modulliste deklariert speak mit capabilities: ["summary", "search"] — ohne diese Route
+// bekäme jede Console-Suche ein 404 von speak und das Modul landete dauerhaft in "degraded"
+// (Review 1, Fachlogik-Befund 4). q < 2 Zeichen liefert leer, wie bei den anderen Modulen.
+customersInternalRouter.get("/search", (req, res) => {
+  const qText = String(req.query.q || "").trim();
+  const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
+  if (qText.length < 2) return res.json({ results: [] });
+  const items = libraryDb.listLibrary(db, { q: qText });
+  const needle = qText.toLowerCase();
+  const results = items.slice(0, limit).map((it) => ({
+    type: "speak-announcement",
+    label: it.name,
+    sub: it.customerName || null,
+    url: it.customerCentralId
+      ? `${PUBLIC_BASE_URL}/#/bibliothek?customer=${encodeURIComponent(it.customerCentralId)}`
+      : `${PUBLIC_BASE_URL}/#/bibliothek`,
+    customer: it.customerCentralId ? { id: it.customerCentralId, name: it.customerName || null } : null,
+    score: it.name.toLowerCase().startsWith(needle) ? 2 : 1,
+  }));
+  results.sort((a, b) => b.score - a.score);
+  res.json({ results: results.slice(0, limit) });
+});
 app.use("/api/internal", customersInternalRouter);
 
 // --- Interne Aufruf-Sperre ---

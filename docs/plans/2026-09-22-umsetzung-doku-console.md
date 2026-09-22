@@ -308,7 +308,90 @@ Oberfläche (kein lokaler Mock, Playwright-MCP war in dieser Sitzung nicht errei
 
 ---
 
-## 9. Geänderte Dateien
+## 9. Korrekturrunde 1 (2026-09-22, nach Review 1)
+
+### A1 (P1, Sicherheitsreview) — Übernahme zerstörte alle Chiffrate des Quellkunden
+
+Der Befund war richtig und schwer: die AAD jedes verschlüsselten Feldes ist
+`table:field:customerId` (`crypto-fields.js`). Ein reines `UPDATE … SET customer_id` ändert damit
+den Schlüsselkontext, ohne das Chiffrat anzufassen — jedes Passwort, jeder WLAN-Schlüssel und
+`network_overview.domaenen_admin_passwort` des Quellkunden wären nach der Übernahme **dauerhaft**
+unlesbar gewesen, auch nach einem Zurücksetzen der `customer_id`.
+
+Umgesetzt:
+
+- **Umschlüsselung als erster Schritt derselben Transaktion**: jedes betroffene Chiffrat wird mit
+  der alten AAD entschlüsselt und mit der neuen wieder verschlüsselt, solange die Zeilen noch über
+  den Quellkunden auffindbar sind. Logik in `central-customers.js`
+  (`rekeyEncryptedForTakeover`/`countEncryptedForTakeover`/`encryptedRowsForCustomer`), weil sie
+  dort ohne Datenbank prüfbar ist; die Spaltenliste bleibt in `server.js`, weil sie die
+  `RECORD_TYPE_REGISTRY` braucht.
+- **Spaltenliste**: die sechs Registry-Typen (`vlans.bemerkung`, `general_devices.passwort`,
+  `it_users.passwort`, `providers.passwort`, `access_credentials.passwort`,
+  `licenses.bemerkung_user_passwort`) plus `network_overview.domaenen_admin_passwort` (Schlüssel
+  ist `location_id`, die Tabelle hat kein `id`), `rmm_enrollment_profiles.token_enc` und
+  **`wlans.passwort`**. `wlans` ist der Fall, den die Tabellenliste aus `information_schema`
+  nicht gefunden hätte: die Tabelle hat gar kein `customer_id`, ihre AAD hängt am Kunden des
+  **Standorts** — sie zieht mit der Location um und wäre unbemerkt zerstört worden.
+- **Kein Teilzustand**: ein einziges `DECRYPT_FAILED` wirft mit `rekeyFailed = true`, die
+  Transaktion rollt zurück, die Route antwortet **409** mit Klartext („Ein verschlüsseltes Feld
+  (`<tabelle>.<spalte>`) ließ sich nicht entschlüsseln … es wurde nichts verändert") und schreibt
+  einen Verlaufseintrag mit `result: "error"`.
+- **Vorschau** zählt zusätzlich „n verschlüsselte Felder werden umgeschlüsselt" je Spalte; die
+  Zeilenzählung enthält jetzt auch `wlans`. Die Erfolgsmeldung nennt beide Zahlen, der
+  Audit-Eintrag ebenfalls.
+- **Tests mit echten Chiffraten**: `doku/takeover-rekey.test.js` (6 Fälle) verschlüsselt mit
+  `crypto-fields`, prüft, dass die Werte **vorher** mit der Ziel-AAD nicht lesbar sind, nach der
+  Umschlüsselung lesbar und mit der Quell-AAD nicht mehr; dazu `wlans` über den Standort, der
+  Abbruch ohne Teilzustand, leere Felder und der JOIN-Aufbau.
+
+**Ergänzung zur Migrationsprobe** (Abschnitt 1): nach einer Übernahme auf der Wegwerf-Kopie
+zusätzlich prüfen, dass kein Chiffrat tot ist — die Zeilenzählung allein hätte den Befund nicht
+gesehen. Die Selbstprüfung beim Start macht genau das (`probes` in `initDb`, Log
+„FELDVERSCHLUESSELUNG"); ein Containerstart gegen `doku_migtest` ohne diese Warnung ist der
+Nachweis.
+
+### B (Staging-500) — `column s.created_at does not exist`
+
+`rmm_sync_suggestions` heißt seine Zeitspalte seit Migration 007 `detected_at`. Der Tippfehler
+riss `GET /api/internal/attention` komplett in einen 500. Korrigiert und mit einem Test
+festgenagelt, der die erzeugte Abfrage prüft.
+
+**Alle Fan-out-Abfragen gegen die Migrationen geprüft** (nicht geraten), Spalte für Spalte:
+`customers` (`central_id`, `deleted_at`, `merged_into_central_id`, `merge_seen_at`),
+`rmm_agents` (`service_mode`/`last_heartbeat_at` aus 009, `status`, `profile_id`, `revoked_at`),
+`rmm_alerts` (011), `rmm_enrollment_profiles` (`created_at`, `expires_at`, `token_enc` aus 004),
+`rmm_sync_suggestions` (007), die zehn Zähltabellen von `countRowsFor`, `licenses.ablaufdatum`
+(001:317), `access_credentials.rotation_interval_days`/`last_rotated_at` (016),
+`general_devices.location_id` (001:343), `documents.updated_at`/`deleted_at` (014),
+`network_overview.location_id` als Primärschlüssel (001:151/190), `audit_log.created_at`.
+Kein weiterer Fehltreffer.
+
+### Fachlogik-Review
+
+- **Befund 3 (P1): Sortierung.** `buildAttention()` liefert die Befunde jetzt sortiert zurück —
+  erst nach Schwere, dann das Ältere zuerst, zuletzt stabil nach `id`. Vorher standen bis zu 200
+  offline gemeldete Agenten vor den Alarmen; die Console kappt, **bevor** sie sortiert, also wäre
+  ab 25 (bzw. 50) offline gemeldeten Geräten jeder kritische Alarm aus der Queue verschwunden.
+  Test: 30 Agenten vor einem kritischen Alarm — der Alarm steht an Position 1.
+- **Befund 2: `owner`.** `AttentionItem` trägt jetzt `owner` (Vergleichswert für `mine=1`) und
+  `ownerName` (Anzeigewert), in jedem Befund, auch als `null`.
+  **Einschränkung, bewusst nicht geraten:** doku speichert als Handelnden `currentUser(req)`, und
+  das ist die **E-Mail-Adresse**, solange Authentik eine liefert. Den Anmeldenamen kennt die Zeile
+  nicht. Als Vergleichswert wird deshalb der lokale Teil vor dem `@` benutzt — in dieser
+  Installation ist er gleich dem Anmeldenamen, garantiert ist es nicht. Der Anzeigewert bleibt
+  unverändert die gespeicherte Angabe. **Sauber wird das erst, wenn die Quittierungsroute den
+  Anmeldenamen mitschreibt** (`rmm-routes.js` + Migration — Dateihoheit RMM-Agent, hier bewusst
+  nicht angefasst).
+
+### Tests nach der Korrekturrunde
+
+`node --test` im doku-Verzeichnis: **248 Tests, 241 bestanden, 0 Fehler, 7 übersprungen**
+(+12 gegenüber der ersten Abgabe).
+
+---
+
+## 10. Geänderte Dateien
 
 ```
 doku/migrations/019_customer_merge_reconcile.sql   neu
@@ -325,7 +408,8 @@ doku/public/app.js                                 Kunde anbinden, Verwaltung, A
                                                    Paket-Download, Beziehungen
 doku/public/styles.css                             Token-Rückfälle entfernt, neue Klassen
 doku/deep-link.test.js                             neu
-doku/console-api.test.js                           neu
+doku/console-api.test.js                           neu (+ Sortierung, owner, detected_at)
+doku/takeover-rekey.test.js                        neu (Korrekturrunde 1, echte Chiffrate)
 doku/crypto-fields.test.js                         +4 Fälle
 doku/central-customers.test.js                     Fixtures + kind/uuid
 docs/module/doku.md                                Kunde anbinden, Abgleich, Console-Endpunkte,

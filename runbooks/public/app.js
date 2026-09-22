@@ -184,7 +184,13 @@ function parseHash() {
   const [pathPart, queryPart] = raw.split("?");
   const parts = pathPart.split("/");
   const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
-  return { tab, id: parts[1] || "", sub: parts[2] || "", subId: parts[3] || "", params: new URLSearchParams(queryPart || "") };
+  // Vertrag 2.5: die Shell hängt ?customer= an die Wurzel-URL (vor dem #), nicht an den Hash — wenn
+  // ein Modul-Link im Cockpit bereits einen eigenen Hash mitbringt (z. B. "#/runs"), würde die reine
+  // Boot-Umleitung (init()) ihn nie sehen. location.search deshalb hier IMMER als Grundlage nehmen,
+  // eine Query im Hash selbst (ältere Deep-Links) gewinnt bei Überschneidung (Review B3).
+  const params = new URLSearchParams(location.search);
+  for (const [key, value] of new URLSearchParams(queryPart || "")) params.set(key, value);
+  return { tab, id: parts[1] || "", sub: parts[2] || "", subId: parts[3] || "", params };
 }
 // Nur positive ganze Zahlen sind IDs; alles andere ("abc", "0", "1.5") führt zum Leerzustand.
 function parseId(raw) {

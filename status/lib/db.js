@@ -216,6 +216,26 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Korrekturrunde 1 (docs/plans/2026-09-22-review1-fachlogik.md, Befund 2): Quittierer und
+    // Zuständiger wurden nur als ANZEIGENAME gespeichert. Die Attention Queue filtert „Meine
+    // Arbeit" aber gegen `X-Authentik-Username` — sie blieb dadurch im Betrieb immer leer.
+    // Ab hier steht in `acked_by`/`owner` der Username, der Anzeigename daneben.
+    version: 5,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE alert_acks ADD COLUMN acked_by_name TEXT;
+        ALTER TABLE monitors ADD COLUMN owner_name TEXT;
+      `);
+      // Bestandszeilen tragen im Username-Feld einen Anzeigenamen. Er wird in die neue Spalte
+      // kopiert, damit die Oberfläche weiter das Richtige zeigt; der Username lässt sich für
+      // diese Zeilen nicht rekonstruieren und bleibt, wie er ist (dokumentiert im Bericht).
+      db.exec(`
+        UPDATE alert_acks SET acked_by_name = acked_by WHERE acked_by_name IS NULL;
+        UPDATE monitors SET owner_name = owner WHERE owner_name IS NULL AND owner IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

@@ -21,25 +21,45 @@ const FLAGS = {
   // ausgewertet, sondern im Auslieferpfad (agent-api.js: GET /commands, Heartbeat). Auf
   // scope='global' auf false gesetzt hält er die gesamte Flotte an, ohne dass ein einzelner Agent
   // angefasst werden muss; je Kunde/Standort/Gerät entsprechend enger.
-  agent_commands:          { label: "Befehle ausliefern",    description: "Agenten dürfen Befehle abholen. AUS = Notaus: die Warteschlange bleibt stehen, die Agenten melden weiter. Standard an.", defaultEnabled: true },
+  agent_commands:          { label: "Befehle ausliefern",    description: "Agenten dürfen Befehle abholen. AUS = Notaus: die Warteschlange bleibt stehen, die Agenten melden weiter. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true },
 };
 
 const SCOPES = ["global", "customer", "location", "device"];
 const RANK = { global: 0, customer: 1, location: 2, device: 3 };
 
+// Eine Zeile passt auf diesen Kontext? Die Null-Prüfung ist der Kern (Befund A8, Review 1):
+// Number(null) === Number(null) ist 0 === 0, also true. Eine Zeile ('customer', NULL, true) —
+// vom Schema nicht verboten, scope_id ist nullable und der eindeutige Index gilt nur WHERE
+// scope_id IS NOT NULL — passte damit auf JEDEN Kontext ohne Kunden und schlug wegen ihres
+// höheren Rangs die globale Zeile. Beim Notaus hätte eine versehentlich mit NULL angelegte
+// Kundenzeile den globalen Schalter überstimmt. Deshalb: eine Ebenen-Zeile ohne scope_id passt
+// auf nichts, und ein Kontext ohne Kunde/Standort/Gerät passt auf keine Ebenen-Zeile.
+function matchesScope(r, ctx) {
+  if (r.scope === "global") return true;
+  if (r.scope_id == null) return false;
+  if (r.scope === "customer") return ctx?.customerId != null && Number(r.scope_id) === Number(ctx.customerId);
+  if (r.scope === "location") return ctx?.locationId != null && Number(r.scope_id) === Number(ctx.locationId);
+  if (r.scope === "device") return ctx?.deviceId != null && Number(r.scope_id) === Number(ctx.deviceId);
+  return false;
+}
+
 // rows: [{scope, scope_id, enabled}] eines Flags; ctx: {customerId, locationId, deviceId}
-// fallback: was gilt, wenn KEINE Zeile auf diesen Kontext passt (Standard false, siehe FLAGS oben).
-function resolve(rows, ctx, fallback = false) {
+// opts.fallback: was gilt, wenn KEINE Zeile auf diesen Kontext passt (Standard false).
+// opts.veto:     Sonderregel für Notaus-Flags (FLAGS[...].killSwitch) — siehe unten.
+function resolve(rows, ctx, { fallback = false, veto = false } = {}) {
   let best = null;
   for (const r of rows || []) {
     const rank = RANK[r.scope];
     if (rank === undefined) continue;
-    const matches =
-      r.scope === "global" ||
-      (r.scope === "customer" && Number(r.scope_id) === Number(ctx?.customerId)) ||
-      (r.scope === "location" && ctx?.locationId != null && Number(r.scope_id) === Number(ctx.locationId)) ||
-      (r.scope === "device" && ctx?.deviceId != null && Number(r.scope_id) === Number(ctx.deviceId));
-    if (!matches) continue;
+    if (!matchesScope(r, ctx)) continue;
+    // Befund A5 (Review 1): „die spezifischste Ebene gewinnt" ist für eine FREISCHALTUNG richtig
+    // und für eine NOT-ABSCHALTUNG falsch. Stand irgendwo noch ein ('customer', 42, true) — etwa
+    // weil jemand einen früheren Notaus kundenweise aufgehoben hat —, lieferte ein globales
+    // enabled=false für Kunde 42 weiterhin Befehle aus. Ein Notaus ist ein Veto, kein Vorrang:
+    // ein AUS auf irgendeiner passenden Ebene gewinnt gegen jedes AN. Anschalten geht dann nur
+    // noch, indem man die abschaltende Zeile entfernt oder umlegt — genau das ist gewollt, denn
+    // ein Notaus soll nicht versehentlich von einer alten Ausnahme unterlaufen werden.
+    if (veto && r.enabled === false) return false;
     if (best === null || rank > RANK[best.scope]) best = r;
   }
   return best ? best.enabled === true : fallback === true;
@@ -49,7 +69,7 @@ async function isEnabled(pool, flag, ctx) {
   const def = FLAGS[flag];
   if (!def) return false;
   const { rows } = await pool.query(`SELECT scope, scope_id, enabled FROM rmm_feature_flags WHERE flag = $1`, [flag]);
-  return resolve(rows, ctx, def.defaultEnabled === true);
+  return resolve(rows, ctx, { fallback: def.defaultEnabled === true, veto: def.killSwitch === true });
 }
 
 module.exports = { FLAGS, SCOPES, resolve, isEnabled };

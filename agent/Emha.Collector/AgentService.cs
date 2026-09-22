@@ -148,10 +148,16 @@ internal sealed class AgentLoop
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";
 
             // Credential-Rotation (Sicherheitsbericht 1.4, AP-6). Der Server bietet in der
-            // Heartbeat-Antwort ein neues Credential an; das alte bleibt serverseitig noch 48
-            // Stunden gültig. Deshalb ist das Speichern hier ungefährlich: misslingt es (Datei
-            // gesperrt, Platte voll), läuft der Agent mit dem alten weiter und bekommt beim
-            // nächsten Heartbeat dasselbe Angebot noch einmal.
+            // Heartbeat-Antwort ein neues Credential an; das bisherige bleibt serverseitig noch
+            // 48 Stunden gültig.
+            //
+            // Misslingt das Speichern (Datei gesperrt, Platte voll) oder geht die Antwort
+            // unterwegs verloren, läuft der Agent mit dem bisherigen weiter. Der Server merkt
+            // beim nächsten Heartbeat, dass immer noch das alte vorgelegt wird, und bietet ein
+            // NEUES Credential an (nicht dasselbe — gespeichert ist dort nur der Hash); die Frist
+            // des vorgelegten beginnt dabei von vorn. Solange dieser Dienst also überhaupt
+            // sprechen kann, sperrt er sich nicht selbst aus. Wiederholt wird höchstens alle zehn
+            // Minuten, damit ein dauerhaft schreibunfähiger Rechner den Server nicht zumüllt.
             //
             // Die Schleife liest das Credential zu Beginn jeder Runde neu aus der Datei — ein
             // Ergebnis, das gerade unterwegs ist, wird deshalb noch mit dem alten gemeldet, und

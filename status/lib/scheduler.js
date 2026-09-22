@@ -26,8 +26,20 @@ function emitTransitionEvent(db, monitor, transition, detail, now) {
     ts: now,
     customerId: customer ? customer.central_id || null : null,
     subject: { type: monitor.kind === "heartbeat" ? "backup" : "monitor", id: String(monitor.id), label: monitor.name, url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${monitor.id}` },
-    data: { kind: monitor.kind, detail: detail || null },
+    // Gekappt, nicht durchgereicht: `validateEvent()` verwirft ein Ereignis, dessen `data` über
+    // 4 KB liegt, komplett und still (docs/plans/2026-09-22-review1-sicherheit.md, A14). Ein
+    // Checker-Detail kann lang werden (Whois-Antwort, DNS-Diff) — dann wäre ausgerechnet der
+    // interessante Ausfall der, der kein Ereignis erzeugt.
+    data: { kind: monitor.kind, detail: shortDetail(detail) },
   });
+}
+
+// 300 Zeichen, dieselbe Grenze wie im Fan-out. Ohne Wert bleibt es null, nicht "".
+function shortDetail(detail) {
+  if (detail == null) return null;
+  const text = String(detail).trim();
+  if (!text) return null;
+  return text.length > 300 ? `${text.slice(0, 297)}…` : text;
 }
 
 const TICK_MS = 20000;
@@ -224,25 +236,39 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   const retries = monitor.retries_before_down || 1;
   const { next, transition } = advance(prevState, result.up, retries, now);
 
-  db.prepare(
-    `UPDATE monitor_state SET state = ?, consecutive_fail = ?, consecutive_ok = ?, last_change_at = ?, last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ?, flap_transitions = ? WHERE monitor_id = ?`
-  ).run(next.state, next.consecutiveFail, next.consecutiveOk, next.lastChangeAt || null, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, JSON.stringify(next.flapTransitions), monitor.id);
+  // Zustandswechsel und Ereignis gehören in DIESELBE Transaktion: stürzt der Prozess dazwischen
+  // ab, steht der Monitor sonst auf „gestört", ohne dass je ein `monitor.failed` die Outbox
+  // erreicht hat — der Zustand wäre geschrieben, das Ereignis für immer verloren
+  // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 7; so verlangt es auch der Kopf von
+  // client/stack-events.js). `emit()` schreibt für SQLite synchron, passt also hinein.
+  // Der Alarmversand bleibt bewusst draußen — er spricht mit dem Netz und darf keine
+  // Schreibsperre halten.
+  const writeTransition = db.transaction(() => {
+    db.prepare(
+      `UPDATE monitor_state SET state = ?, consecutive_fail = ?, consecutive_ok = ?, last_change_at = ?, last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ?, flap_transitions = ? WHERE monitor_id = ?`
+    ).run(next.state, next.consecutiveFail, next.consecutiveOk, next.lastChangeAt || null, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, JSON.stringify(next.flapTransitions), monitor.id);
 
-  // „Letzte erfolgreiche Prüfung" der Alarmkarte: eigener Zeitstempel statt einer Rückrechnung
-  // über checks_raw, die nach dreißig Tagen Aufbewahrung nichts mehr fände.
-  if (result.up) db.prepare("UPDATE monitor_state SET last_ok_at = ? WHERE monitor_id = ?").run(now, monitor.id);
+    // „Letzte erfolgreiche Prüfung" der Alarmkarte: eigener Zeitstempel statt einer Rückrechnung
+    // über checks_raw, die nach dreißig Tagen Aufbewahrung nichts mehr fände.
+    if (result.up) db.prepare("UPDATE monitor_state SET last_ok_at = ? WHERE monitor_id = ?").run(now, monitor.id);
+
+    if (transition === "down") {
+      db.prepare("INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)").run(monitor.id, now, result.detail || null);
+      emitTransitionEvent(db, monitor, "down", result.detail, now);
+    } else if (transition === "up") {
+      db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
+      // Eine Quittierung gilt für genau diesen Ausfall — ist der Monitor wieder da, ist sie
+      // verbraucht. Sonst bliebe der nächste Ausfall desselben Monitors stumm auf „info".
+      db.prepare("DELETE FROM alert_acks WHERE monitor_id = ?").run(monitor.id);
+      db.prepare("UPDATE monitors SET escalated_at = NULL, escalated_to = NULL WHERE id = ?").run(monitor.id);
+      emitTransitionEvent(db, monitor, "up", result.detail, now);
+    }
+  });
+  writeTransition();
 
   if (transition === "down") {
-    db.prepare("INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)").run(monitor.id, now, result.detail || null);
-    emitTransitionEvent(db, monitor, "down", result.detail, now);
     await dispatchAlerts(db, monitor, "down", result.detail, now);
   } else if (transition === "up") {
-    db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
-    // Eine Quittierung gilt für genau diesen Ausfall — ist der Monitor wieder da, ist sie
-    // verbraucht. Sonst bliebe der nächste Ausfall desselben Monitors stumm auf „info".
-    db.prepare("DELETE FROM alert_acks WHERE monitor_id = ?").run(monitor.id);
-    db.prepare("UPDATE monitors SET escalated_at = NULL, escalated_to = NULL WHERE id = ?").run(monitor.id);
-    emitTransitionEvent(db, monitor, "up", result.detail, now);
     await dispatchAlerts(db, monitor, "up", result.detail, now);
   }
 

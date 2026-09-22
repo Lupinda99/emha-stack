@@ -94,7 +94,11 @@ GET /api/console/timeline?customer=<centralId>&limit=50 -> { events:[Event] }
 ```
 AttentionItem = { id:"<module>:<stableId>", severity:"critical"|"warning"|"info", module:slug,
   customer:{id,name}|null, object:{type,label,url}, problem, since:iso, impact:string|null,
-  owner:string|null, action:{label,url} }
+  owner:string|null (Username wie X-Authentik-Username), ownerName:string|null (Anzeige),
+  action:{label,url} }
+  Apps liefern ihre Items bereits nach Severity sortiert; die Console sortiert erneut
+  (critical → warning → info, dann since) und kappt danach bei 50 je Modul. (Präzisierung nach
+  Review-Runde 1, 2026-09-22.)
 SearchResult = { type, label, sub:string|null, url, customer:{id,name}|null, score:number }
 ```
 

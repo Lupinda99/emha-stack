@@ -139,35 +139,43 @@ function createApp() {
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
   const MAINTENANCE_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000;
   const CRITICAL_OVERDUE_MS = 7 * 24 * 60 * 60 * 1000;
-  const runUrl = (id) => `${PUBLIC_BASE_URL}/#/runs/${id}`;
+  // Vertrag 2.2 verlangt absolute URLs MIT ?customer=<centralId> (Review 1, Befund 18) — ohne den
+  // Parameter verliert die Shell beim Sprung den Kundenkontext.
+  const runUrl = (id, centralId) => `${PUBLIC_BASE_URL}/#/runs/${id}${centralId ? `?customer=${encodeURIComponent(centralId)}` : ""}`;
 
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
     const now = Date.now();
     const items = [];
+    // Vertrag (Lead, Korrekturrunde 1): `owner` = Username (maschinenlesbar, filterbar über
+    // X-Authentik-Username), `ownerName` = Anzeigename. `assignee` ist bei runbooks bereits der
+    // Username (siehe assigneeOptions() im Frontend); die Anzeige kommt aus users_seen.
 
     // Überfällige Durchläufe: warning, ab 7 Tagen überfällig critical.
     const overdueRows = db
       .prepare(
-        `SELECT r.id, r.title, r.due_at, r.assignee, c.name AS customer_name, c.central_id AS customer_central_id
-         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id
+        `SELECT r.id, r.title, r.due_at, r.assignee, u.name AS assignee_name,
+                c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN users_seen u ON u.username = r.assignee
          WHERE r.due_at IS NOT NULL AND r.due_at < ? AND r.status IN ('offen','in_arbeit')
            AND (r.customer_id IS NULL OR c.active = 1)`
       )
       .all(now);
     for (const r of overdueRows) {
       const overdueDays = Math.floor((now - r.due_at) / (24 * 60 * 60 * 1000));
+      const url = runUrl(r.id, r.customer_central_id);
       items.push({
         id: `runbooks:run-overdue-${r.id}`,
         severity: now - r.due_at > CRITICAL_OVERDUE_MS ? "critical" : "warning",
         module: "runbooks",
         customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
-        object: { type: "run", label: r.title, url: runUrl(r.id) },
+        object: { type: "run", label: r.title, url },
         problem: `Durchlauf überfällig seit ${overdueDays} ${overdueDays === 1 ? "Tag" : "Tagen"}`,
         since: new Date(r.due_at).toISOString(),
         impact: null,
         owner: r.assignee || null,
-        action: { label: "Öffnen", url: runUrl(r.id) },
+        ownerName: r.assignee ? r.assignee_name || r.assignee : null,
+        action: { label: "Öffnen", url },
       });
     }
 
@@ -175,49 +183,56 @@ function createApp() {
     // noch nicht überfällig (die sind schon oben erfasst) — info.
     const maintenanceRows = db
       .prepare(
-        `SELECT r.id, r.title, r.due_at, r.assignee, c.name AS customer_name, c.central_id AS customer_central_id
+        `SELECT r.id, r.title, r.due_at, r.assignee, u.name AS assignee_name,
+                c.name AS customer_name, c.central_id AS customer_central_id
          FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN templates t ON t.id = r.template_id
+         LEFT JOIN users_seen u ON u.username = r.assignee
          WHERE r.due_at IS NOT NULL AND r.due_at >= ? AND r.due_at <= ? AND r.status IN ('offen','in_arbeit')
            AND t.category LIKE '%wartung%' AND (r.customer_id IS NULL OR c.active = 1)`
       )
       .all(now, now + MAINTENANCE_LOOKAHEAD_MS);
     for (const r of maintenanceRows) {
+      const url = runUrl(r.id, r.customer_central_id);
       items.push({
         id: `runbooks:run-maintenance-${r.id}`,
         severity: "info",
         module: "runbooks",
         customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
-        object: { type: "run", label: r.title, url: runUrl(r.id) },
+        object: { type: "run", label: r.title, url },
         problem: `Wartungs-Runbook fällig am ${new Date(r.due_at).toLocaleDateString("de-DE")}`,
         since: new Date(r.due_at).toISOString(),
         impact: null,
         owner: r.assignee || null,
-        action: { label: "Öffnen", url: runUrl(r.id) },
+        ownerName: r.assignee ? r.assignee_name || r.assignee : null,
+        action: { label: "Öffnen", url },
       });
     }
 
     // Pflichtschritt übersprungen ohne Nachweis (kein proof_url) — info.
     const skippedRows = db
       .prepare(
-        `SELECT s.id AS step_id, s.title AS step_title, s.done_at, r.id AS run_id, r.title AS run_title, r.assignee,
-                c.name AS customer_name, c.central_id AS customer_central_id
+        `SELECT s.id AS step_id, s.title AS step_title, s.done_at, r.id AS run_id, r.title AS run_title,
+                r.assignee, u.name AS assignee_name, c.name AS customer_name, c.central_id AS customer_central_id
          FROM run_steps s JOIN runs r ON r.id = s.run_id LEFT JOIN customers c ON c.id = r.customer_id
+         LEFT JOIN users_seen u ON u.username = r.assignee
          WHERE s.required = 1 AND s.skipped = 1 AND (s.proof_url IS NULL OR s.proof_url = '')
            AND (r.customer_id IS NULL OR c.active = 1)`
       )
       .all();
     for (const s of skippedRows) {
+      const url = runUrl(s.run_id, s.customer_central_id);
       items.push({
         id: `runbooks:step-skipped-${s.step_id}`,
         severity: "info",
         module: "runbooks",
         customer: s.customer_central_id ? { id: s.customer_central_id, name: s.customer_name } : null,
-        object: { type: "run", label: s.run_title, url: runUrl(s.run_id) },
+        object: { type: "run", label: s.run_title, url },
         problem: `Pflichtschritt „${s.step_title}“ übersprungen ohne Nachweis`,
         since: s.done_at ? new Date(s.done_at).toISOString() : null,
         impact: null,
         owner: s.assignee || null,
-        action: { label: "Öffnen", url: runUrl(s.run_id) },
+        ownerName: s.assignee ? s.assignee_name || s.assignee : null,
+        action: { label: "Öffnen", url },
       });
     }
 
@@ -234,7 +249,9 @@ function createApp() {
 
     for (const t of q.templates.all()) {
       if (t.archived) continue;
-      const hay = `${t.name} ${t.description} ${t.category}`.toLowerCase();
+      // Review 1, Befund 22: description/category können NULL sein — ungefiltert stünde "null" im
+      // Heuhaufen und die Suche nach "null" träfe jede Vorlage ohne Beschreibung/Kategorie.
+      const hay = [t.name, t.description, t.category].filter(Boolean).join(" ").toLowerCase();
       if (!hay.includes(needle)) continue;
       results.push({
         type: "runbook-template",
@@ -260,7 +277,7 @@ function createApp() {
         type: "runbook-run",
         label: r.title,
         sub: r.customer_name || null,
-        url: runUrl(r.id),
+        url: runUrl(r.id, r.customer_central_id),
         customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
         score: r.title.toLowerCase().startsWith(needle) ? 2 : 1,
       });

@@ -80,11 +80,24 @@ function daysWord(days) {
   return n === 1 ? "in 1 Tag" : `in ${n} Tagen`;
 }
 
-function loadAcks(db, now) {
+// `by` ist der Username (Filtergrundlage der Attention Queue), `byName` der Anzeigename (das,
+// was ein Mensch lesen will). Bestandszeilen aus der Zeit vor Migration 5 tragen im
+// Username-Feld einen Anzeigenamen — deshalb fällt `byName` darauf zurück.
+function loadAcks(db, now, customerId) {
   const map = new Map();
-  for (const row of db.prepare("SELECT * FROM alert_acks").all()) {
+  const rows =
+    customerId == null
+      ? db.prepare("SELECT * FROM alert_acks").all()
+      : db.prepare("SELECT a.* FROM alert_acks a JOIN monitors m ON m.id = a.monitor_id WHERE m.customer_id = ?").all(customerId);
+  for (const row of rows) {
     if (row.until != null && row.until <= now) continue; // abgelaufen — zählt nicht mehr
-    map.set(row.monitor_id, { by: row.acked_by, at: row.acked_at, note: row.note || null, until: row.until ?? null });
+    map.set(row.monitor_id, {
+      by: row.acked_by,
+      byName: row.acked_by_name || row.acked_by,
+      at: row.acked_at,
+      note: row.note || null,
+      until: row.until ?? null,
+    });
   }
   return map;
 }
@@ -94,7 +107,7 @@ function loadAcks(db, now) {
 function applySuppression(alert) {
   if (alert.ack) {
     alert.severity = "info";
-    alert.problem = `${alert.problem} (quittiert von ${alert.ack.by})`;
+    alert.problem = `${alert.problem} (quittiert von ${alert.ack.byName})`;
   } else if (alert.maintenanceActive) {
     alert.severity = "info";
     alert.problem = `${alert.problem} (Wartungsfenster aktiv)`;
@@ -102,19 +115,23 @@ function applySuppression(alert) {
   return alert;
 }
 
-function monitorRowsWithState(db) {
-  return db
-    .prepare(
-      `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.escalated_at, m.escalated_to, m.ticket_ref,
-              s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
-              c.central_id, c.name AS customer_name, c.number AS customer_number
-         FROM monitors m
-         LEFT JOIN monitor_state s ON s.monitor_id = m.id
-         LEFT JOIN customers c ON c.id = m.customer_id
-        WHERE m.active = 1 AND ${visibleCustomerSql("m.customer_id")}
-        ORDER BY m.sort_order ASC, m.id ASC`
-    )
-    .all();
+// `customerId` engt die Abfrage schon in SQL ein, statt erst hinterher zu filtern: die
+// Kundenakte ruft das je Kunde auf, und ohne die Klausel läse jeder Aufruf alle Monitore, alle
+// Zustände, alle Quittierungen und alle Wartungsfenster des Stacks
+// (docs/plans/2026-09-22-review1-fachlogik.md, Befund 15).
+function monitorRowsWithState(db, customerId) {
+  const scope = customerId == null ? "" : "AND m.customer_id = ? ";
+  const stmt = db.prepare(
+    `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref,
+            s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
+            c.central_id, c.name AS customer_name, c.number AS customer_number
+       FROM monitors m
+       LEFT JOIN monitor_state s ON s.monitor_id = m.id
+       LEFT JOIN customers c ON c.id = m.customer_id
+      WHERE m.active = 1 ${scope}AND ${visibleCustomerSql("m.customer_id")}
+      ORDER BY m.sort_order ASC, m.id ASC`
+  );
+  return customerId == null ? stmt.all() : stmt.all(customerId);
 }
 
 const OBJECT_TYPE_BY_KIND = { heartbeat: "backup", tls: "certificate", domain: "domain" };
@@ -123,12 +140,12 @@ const OBJECT_TYPE_BY_KIND = { heartbeat: "backup", tls: "certificate", domain: "
  * Alle offenen Befunde als reiche Alarmobjekte. `now` und `baseUrl` werden hereingereicht, damit
  * die Funktion ohne Uhr und ohne Umgebungsvariablen testbar bleibt.
  */
-function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
+function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null } = {}) {
   const windows = loadActiveWindows(db);
-  const acks = loadAcks(db, now);
+  const acks = loadAcks(db, now, customerId);
   const alerts = [];
 
-  for (const row of monitorRowsWithState(db)) {
+  for (const row of monitorRowsWithState(db, customerId)) {
     const meta = parseJson(row.last_meta);
     const config = parseJson(row.config) || {};
     const customer = customerOf(row);
@@ -146,7 +163,10 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
       maintenanceActive,
       // Nur übernehmen, was wirklich gepflegt ist — nichts erfinden (Auftrag Punkt 3).
       dependsOn: typeof config.dependsOn === "string" && config.dependsOn.trim() ? config.dependsOn.trim() : null,
+      // Zwei Felder, zwei Aufgaben: `owner` ist der Username, gegen den die Attention Queue
+      // „Meine Arbeit" filtert; `ownerName` ist das, was in der Oberfläche steht.
       owner: row.owner || null,
+      ownerName: row.owner_name || row.owner || null,
       escalatedAt: row.escalated_at ?? null,
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
@@ -159,7 +179,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
       alerts.push(
         applySuppression({
           ...base,
-          severity: row.kind === "heartbeat" ? "critical" : "critical",
+          severity: "critical",
           objectType: row.kind === "heartbeat" ? "backup" : base.objectType,
           problem:
             row.kind === "heartbeat"
@@ -196,16 +216,16 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
   }
 
   // Offene manuelle Störungsmeldungen — kein Monitor dahinter, deshalb ohne Quittierung.
-  const incidents = db
-    .prepare(
-      `SELECT i.id, i.title, i.status, i.created_at, i.customer_id,
-              c.central_id, c.name AS customer_name, c.number AS customer_number
-         FROM manual_incidents i
-         LEFT JOIN customers c ON c.id = i.customer_id
-        WHERE i.status != 'resolved' AND ${visibleCustomerSql("i.customer_id")}
-        ORDER BY i.created_at DESC`
-    )
-    .all();
+  const incidentScope = customerId == null ? "" : "AND i.customer_id = ? ";
+  const incidentStmt = db.prepare(
+    `SELECT i.id, i.title, i.status, i.created_at, i.customer_id,
+            c.central_id, c.name AS customer_name, c.number AS customer_number
+       FROM manual_incidents i
+       LEFT JOIN customers c ON c.id = i.customer_id
+      WHERE i.status != 'resolved' ${incidentScope}AND ${visibleCustomerSql("i.customer_id")}
+      ORDER BY i.created_at DESC`
+  );
+  const incidents = customerId == null ? incidentStmt.all() : incidentStmt.all(customerId);
   for (const row of incidents) {
     const customer = customerOf(row);
     alerts.push({
@@ -224,6 +244,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
       maintenanceActive: false,
       dependsOn: null,
       owner: null,
+      ownerName: null,
       escalatedAt: null,
       escalatedTo: null,
       ticketRef: null,
@@ -277,7 +298,15 @@ function toAttentionItems(alerts) {
     problem: a.problem,
     since: a.since ? new Date(a.since).toISOString() : null,
     impact: a.dependsOn ? `Hängt ab von: ${a.dependsOn}` : null,
+    // `owner` ist der **Username** — genau das, was die Attention Queue mit
+    // `X-Authentik-Username` vergleicht, wenn jemand „Nur meine" wählt. Bis zur Korrekturrunde
+    // stand hier der Anzeigename, und die Ansicht blieb deshalb immer leer
+    // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 2). `ownerName` ist das, was angezeigt
+    // wird; `ownerUsername` ist derselbe Wert wie `owner` und bedient die im Bericht
+    // vorgeschlagene Feldschreibweise, damit die Console auf beide Namen filtern kann.
     owner: a.ack ? a.ack.by : a.owner || null,
+    ownerUsername: a.ack ? a.ack.by : a.owner || null,
+    ownerName: a.ack ? a.ack.byName : a.ownerName || null,
     action: { label: "Monitor öffnen", url: a.url },
   }));
 }

@@ -1309,6 +1309,17 @@ async function openTakeoverDialog(sourceId, targetId) {
       nichts verschwindet — rückgängig macht das nur ein Zurückspielen der Sicherung.
     </p>
     ${
+      data.encrypted && data.encrypted.total > 0
+        ? `<p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+             <strong>${data.encrypted.total} ${data.encrypted.total === 1 ? "verschlüsseltes Feld wird" : "verschlüsselte Felder werden"} umgeschlüsselt</strong>
+             (${escapeHtml(data.encrypted.perColumn.map((c) => `${c.column}: ${c.n}`).join(", "))}).
+             Passwörter sind an ihren Kunden gebunden; ohne diesen Schritt wären sie nach der
+             Übernahme nicht mehr lesbar. Lässt sich auch nur eines nicht entschlüsseln, bricht die
+             Übernahme ab und es wird nichts verändert.
+           </p>`
+        : ""
+    }
+    ${
       data.counts.length === 0
         ? `<p class="muted">Es gibt nichts zu übernehmen.</p>`
         : `<div class="table-wrap"><table class="data-table" data-caption="Betroffene Datensätze je Tabelle">
@@ -1334,7 +1345,7 @@ async function openTakeoverDialog(sourceId, targetId) {
         body: JSON.stringify({ targetId, confirm: document.getElementById("to-confirm").value }),
       });
       closeDialog();
-      alert(`${result.moved} Datensätze übernommen.`);
+      alert(`${result.moved} Datensätze übernommen, ${result.rekeyed} verschlüsselte Felder umgeschlüsselt.`);
       renderReconcileView();
     } catch (err) {
       errEl.textContent = err.message;

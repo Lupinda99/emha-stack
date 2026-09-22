@@ -268,7 +268,20 @@ async function loadContracts() {
 }
 
 // --- Dialoge ------------------------------------------------------------------------------------
+// Fokusfalle, Escape und Fokusrückgabe kommen aus `/shared/dialog.js` (`window.stackDialog`) statt
+// aus einer eigenen Abschrift — das war in sieben Apps dasselbe Muster (Review 1 Frontend, B10).
+//
+// shared/dialog.js kennt bewusst nur EINE Ebene. Diese App öffnet an einer Stelle zwei (der
+// Zusammenführen-Dialog lässt die Bestätigung darüber aufgehen), deshalb führt sie hier einen
+// kleinen Stapel und hängt die Falle beim Schließen der oberen Ebene wieder an die darunter.
 let dialogSeq = 0;
+const dialogStack = [];
+
+function trapDialog(entry) {
+  if (!window.stackDialog) return;
+  window.stackDialog.trap(entry.card, { onClose: () => entry.overlay.remove(), returnFocusTo: entry.opener });
+}
+
 function openDialog(html) {
   const opener = document.activeElement;
   const overlay = document.createElement("div");
@@ -280,18 +293,46 @@ function openDialog(html) {
     heading.id = heading.id || `dialog-title-${++dialogSeq}`;
     card.setAttribute("aria-labelledby", heading.id);
   }
-  // Schließen gibt den Fokus an das auslösende Element zurück (sofern es die Ansicht überlebt hat).
+  const entry = { overlay, card, opener };
   const remove = overlay.remove.bind(overlay);
   overlay.remove = () => {
     remove();
-    if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+    const i = dialogStack.indexOf(entry);
+    if (i >= 0) dialogStack.splice(i, 1);
+    const below = dialogStack[dialogStack.length - 1];
+    if (below) {
+      // Zurück auf die Ebene darunter: erst den Fokus dorthin, dann die Falle wieder anhängen
+      // (trap() löst die obere Ebene ohne Fokusrückgabe ab, deshalb diese Reihenfolge).
+      if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus();
+      trapDialog(below);
+    } else if (window.stackDialog) {
+      window.stackDialog.release(); // gibt den Fokus an den Öffner zurück
+    } else if (opener && opener.isConnected && typeof opener.focus === "function") {
+      opener.focus();
+    }
   };
   overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
-  overlay.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlay.remove(); } });
+  // Notbehelf, solange/falls shared/dialog.js nicht geladen ist: wenigstens Escape. Sobald die
+  // Falle steht, behandelt sie Escape im Capture-Lauf und dieser Zuhörer kommt nie zum Zug.
+  overlay.addEventListener("keydown", (e) => {
+    if (window.stackDialog) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlay.remove(); }
+  });
   document.body.appendChild(overlay);
+  dialogStack.push(entry);
+  // Der Fokus geht zuerst ins Panel (der Aufrufer weiß, was das sinnvolle erste Element ist),
+  // danach merkt sich die Falle mit `returnFocusTo` den echten Öffner.
   const first = overlay.querySelector("input, select, textarea, button");
   if (first) first.focus();
+  trapDialog(entry);
   return overlay;
+}
+
+// Ein Ansichtswechsel räumt alle Ebenen ab — sonst bliebe die Falle an einem Panel hängen, das
+// nicht mehr im Dokument steht.
+function closeAllDialogs() {
+  while (dialogStack.length) dialogStack[dialogStack.length - 1].overlay.remove();
+  document.querySelectorAll(".overlay").forEach((o) => o.remove());
 }
 function confirmDialog(message, confirmLabel = "Löschen") {
   return new Promise((resolve) => {
@@ -448,7 +489,7 @@ async function render() {
 
   syncTabAttrs();
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
-  document.querySelectorAll(".overlay").forEach((o) => o.remove());
+  closeAllDialogs();
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     if (tab === "new") await renderNewTicketRoute(query);
@@ -606,16 +647,13 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
 }
 // Die erste Zelle ist ein echter Link — Strg-Klick, mittlere Maustaste und „Link in neuem Tab
 // öffnen" funktionieren damit von selbst, und ein Screenreader liest einen benannten Link statt
-// einer namenlosen Zeile. Die Zeile bleibt zusätzlich klickbar; `tabindex` und der eigene
-// Enter/Leertaste-Behandler entfallen, der Link ist ohnehin fokussierbar.
-function wireTicketRows(scope) {
-  scope.querySelectorAll(".ticket-row").forEach((row) => {
-    row.addEventListener("click", (e) => {
-      if (e.target.closest(".select-cell, a, button, input, label, select")) return;
-      row.querySelector(".row-link")?.click();
-    });
-  });
-}
+// einer namenlosen Zeile. `tabindex` und der eigene Enter/Leertaste-Behandler auf der <tr>
+// entfallen, der Link ist ohnehin fokussierbar.
+//
+// Die ganze Zeile bleibt klickbar, aber rein über CSS: `.row-link::after` spannt eine unsichtbare
+// Fläche über die Zeile (shared/tokens.css), Bedienelemente derselben Zeile werden darüber
+// angehoben. Ein zusätzlicher Klick-Zuhörer auf der <tr> wäre toter Code — sein Klickziel ist
+// immer schon der <a> (Review 1 Frontend, B20), deshalb gibt es ihn hier nicht mehr.
 
 // Spaltenwahl und Dichte, als Menü neben der Ticketzahl.
 function tableMenuHtml() {
@@ -721,7 +759,6 @@ async function renderOverview() {
     }
     navigate(hash);
   }));
-  wireTicketRows(view);
 }
 
 // --- Tickets ------------------------------------------------------------------------------------
@@ -972,7 +1009,6 @@ async function renderTickets() {
         <button type="button" class="btn btn-ghost btn-sm" id="pg-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter →</button></div>`
     : "";
   body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true }) + pager;
-  wireTicketRows(body);
   wireBulkBar(body);
   document.getElementById("pg-prev")?.addEventListener("click", () => { ticketFilter.page -= 1; renderTickets(); });
   document.getElementById("pg-next")?.addEventListener("click", () => { ticketFilter.page += 1; renderTickets(); });

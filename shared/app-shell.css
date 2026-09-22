@@ -148,15 +148,18 @@
   color: var(--text-secondary);
 }
 .shell-menu-row { display: flex; align-items: center; gap: var(--space-1); }
-.shell-menu-row .account-item { flex: 1 1 auto; }
+.shell-menu-row .account-item,
+.shell-menu-row .sheet-item { flex: 1 1 auto; min-width: 0; }
 
 /* Favoritenstern. Ein Knopf, kein Zeichen im Text: er schaltet etwas um und
    muss deshalb selbst erreichbar und beschriftet sein (aria-pressed trägt den
    Zustand, der gefüllte gegen den leeren Stern trägt ihn sichtbar). */
+/* 44×44 wie jedes andere Ziel der Shell — das Zeichen darin bleibt bei 16px.
+   Der Stern stand vorher bei 32px und war damit der einzige Ausreißer. */
 .shell-fav-btn {
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -395,10 +398,20 @@
   .shell-bar { flex: 1 1 auto; justify-content: flex-end; }
   .shell-tools { gap: var(--space-1); }
 
+  /* top und nicht 0 — die Kopfleiste klebt selbst bei 0 und liegt mit z-index
+     80 darüber. Bei gleichem top wäre die Kundenzeile beim ersten Scrollen
+     exakt dahinter verschwunden, also genau das Gegenteil des Versprechens
+     weiter oben, dass der Kunde sichtbar bleibt.
+
+     --shell-header-h misst app-shell.js an der echten Kopfleiste, --header-h
+     (56px) ist der Rückfall. Der feste Wert allein reicht hier nicht: unter
+     640px darf die Leiste umbrechen (`height: auto` in tokens.css), und mit
+     den app-eigenen Knöpfen wird sie dann 113px hoch — die Zeile hinge wieder
+     dahinter. */
   .shell-customer-bar {
     display: block;
     position: sticky;
-    top: 0;
+    top: var(--shell-header-h, var(--header-h));
     z-index: 79;
     padding: var(--space-2) var(--space-3);
     background: var(--surface);

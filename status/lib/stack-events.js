@@ -372,15 +372,19 @@ function createEventEmitter({
 
   async function postBatch(rows) {
     const events = [];
+    // Als tot markierte Zeilen dürfen im selben Lauf NICHT gelöscht werden — sie sind der Befund
+    // für das Abgleich-Dashboard. Sie reisen deshalb getrennt zurück (Review 1, Befund 8).
+    const deadIds = [];
     for (const row of rows) {
       try {
         events.push(JSON.parse(row.payload_json));
       } catch {
         // Kaputter Rumpf wird nie gut: sofort als Dead-Letter kennzeichnen.
         await adapter.fail([row.event_id], { attempts: MAX_ATTEMPTS, next_try_at: now(), dead_at: now(), last_error: "payload_json nicht lesbar" });
+        deadIds.push(row.event_id);
       }
     }
-    if (!events.length) return { ok: true, sent: 0 };
+    if (!events.length) return { ok: true, sent: 0, deadIds };
     const controller = new AbortController();
     const timerId = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -395,13 +399,26 @@ function createEventEmitter({
         body: JSON.stringify({ events }),
         signal: controller.signal,
       });
-      if (res.ok) return { ok: true, sent: events.length };
-      // 4xx außer 408/429 heißt: der Kundenstamm wird dieses Ereignis nie annehmen. Erneutes
-      // Senden würde nur die Schlange blockieren — also direkt ins Dead-Letter.
+      if (res.ok) {
+        // Der Kundenstamm nimmt je Ereignis an oder ab (`rejected`). Abgewiesene Ereignisse sind
+        // auf dieser Seite nicht zu reparieren — sie werden mit dem Batch entfernt, aber laut
+        // protokolliert, damit ein Versionsversatz zwischen App und Kundenstamm auffällt.
+        let body = null;
+        try {
+          body = await res.json();
+        } catch { /* leerer Rumpf ist in Ordnung */ }
+        if (body && Number(body.rejected) > 0 && log && typeof log.warn === "function") {
+          log.warn(`stack-events (${app}): ${body.rejected} Ereignis(se) vom Kundenstamm abgewiesen${body.errors ? ` — ${JSON.stringify(body.errors).slice(0, 300)}` : ""}`);
+        }
+        return { ok: true, sent: events.length, deadIds };
+      }
+      // 4xx außer 408/429 heißt: der Kundenstamm wird diesen Batch nie annehmen (falsches Secret,
+      // unbekannte Herkunfts-App, kaputter Rumpf). Erneutes Senden würde nur die Schlange
+      // blockieren — also direkt ins Dead-Letter.
       const permanent = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
-      return { ok: false, permanent, error: `HTTP ${res.status}` };
+      return { ok: false, permanent, error: `HTTP ${res.status}`, deadIds };
     } catch (err) {
-      return { ok: false, permanent: false, error: String((err && err.message) || err) };
+      return { ok: false, permanent: false, error: String((err && err.message) || err), deadIds };
     } finally {
       clearTimeout(timerId);
     }
@@ -423,14 +440,19 @@ function createEventEmitter({
       }
       if (!rows.length) return { sent: 0, failed: 0 };
       const result = await postBatch(rows);
+      const dead = new Set(result.deadIds || []);
+      if (dead.size) state.dead += dead.size;
+      // Tote Zeilen bleiben stehen; nur der Rest wird zugestellt bzw. neu terminiert.
+      rows = rows.filter((r) => !dead.has(r.event_id));
       const ids = rows.map((r) => r.event_id);
       if (result.ok) {
-        if (result.sent) await adapter.remove(ids);
+        if (ids.length) await adapter.remove(ids);
         state.sent += result.sent;
         state.lastSendAt = now();
         state.lastError = null;
         return { sent: result.sent, failed: 0 };
       }
+      if (!ids.length) return { sent: 0, failed: 0 };
       // Alle Zeilen des Batches teilen sich die Versuchszahl der ältesten — genau genommen zählt
       // jede für sich, deshalb wird nach `attempts` gruppiert.
       const byAttempts = new Map();

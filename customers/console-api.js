@@ -28,6 +28,35 @@ const { ingest } = require("./lib/console/events");
 const { recordSyncStatus } = require("./lib/reconcile");
 
 const QUICK_TTL_MS = 15000;
+// Mengenbegrenzung je Nutzer. Jede Suchanfrage löst einen Fan-out an bis zu acht Dienste aus und
+// umgeht wegen der Suchzeichenkette im Schlüssel den Cache — ohne Bremse kann ein Skript im
+// Browser eines angemeldeten Nutzers den halben Stack fluten (Review 1, Sicherheit A6).
+const SEARCH_LIMIT_PER_MIN = 60;
+const ATTENTION_LIMIT_PER_MIN = 30;
+const RATE_WINDOW_MS = 60000;
+
+// Gleitendes Fenster im Arbeitsspeicher, wie `rateLimit.perUser` in know. Ein Neustart setzt es
+// zurück; das ist in Ordnung, es geht um Bremsen, nicht um Buchhaltung.
+function createRateLimiter({ limit, windowMs = RATE_WINDOW_MS, now = () => Date.now(), maxKeys = 2000 } = {}) {
+  const hits = new Map();
+  return function take(key) {
+    const t = now();
+    const list = (hits.get(key) || []).filter((ts) => t - ts < windowMs);
+    if (list.length >= limit) {
+      hits.set(key, list);
+      return { ok: false, retryAfter: Math.max(1, Math.ceil((windowMs - (t - list[0])) / 1000)) };
+    }
+    list.push(t);
+    hits.set(key, list);
+    if (hits.size > maxKeys) {
+      for (const [k, v] of hits) {
+        if (!v.length || t - v[v.length - 1] >= windowMs) hits.delete(k);
+        if (hits.size <= maxKeys) break;
+      }
+    }
+    return { ok: true };
+  };
+}
 
 function timingSafeEqual(got, want) {
   const a = Buffer.from(got || "");
@@ -84,6 +113,17 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     next();
   });
 
+  const searchLimiter = createRateLimiter({ limit: SEARCH_LIMIT_PER_MIN });
+  const attentionLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
+  // Ohne Benutzernamen (theoretisch: Caddy hat ihn nicht gesetzt) zählt die Anfrage auf einen
+  // gemeinsamen Topf — nie gar nicht.
+  const limitBy = (limiter) => (req, res, next) => {
+    const r = limiter(authUser(req).username || "(anonym)");
+    if (r.ok) return next();
+    res.setHeader("Retry-After", String(r.retryAfter));
+    return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
+  };
+
   const ctx = (req) => {
     const user = authUser(req);
     return { user, groups: user.groups, username: user.username };
@@ -99,7 +139,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     });
   });
 
-  router.get("/attention", async (req, res) => {
+  router.get("/attention", limitBy(attentionLimiter), async (req, res) => {
     const c = ctx(req);
     const result = await attention(db, {
       ...fanoutOpts(c),
@@ -110,7 +150,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     res.json(result);
   });
 
-  router.get("/search", async (req, res) => {
+  router.get("/search", limitBy(searchLimiter), async (req, res) => {
     const c = ctx(req);
     // Der Kunde kommt aus dem Query, sonst aus den Prefs — in beiden Fällen nur als Vorfilter
     // der Anzeige. Die Zielroute prüft ihr Recht selbst.
@@ -206,4 +246,8 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
   return router;
 }
 
-module.exports = { createConsoleRouter, createInternalConsoleRouter, quickActions, maySeeCredentials, timingSafeEqual, QUICK_TTL_MS };
+module.exports = {
+  createConsoleRouter, createInternalConsoleRouter, createRateLimiter,
+  quickActions, maySeeCredentials, timingSafeEqual,
+  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN,
+};

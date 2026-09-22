@@ -69,6 +69,8 @@ test("Vorbereitung: Kunde + überfälliger Durchlauf + fälliges Wartungs-Runboo
     .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at) VALUES (?, 1, ?, 'Quartalswartung – Test', '', '', ?, 'offen', '', 'x', ?)")
     .run(tplMaintenance, customerId, now + 2 * 24 * 60 * 60 * 1000, now).lastInsertRowid;
   db.prepare("INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes) VALUES (?, 1, 'Backup prüfen', '', '', 0, NULL)").run(maintenanceRunId);
+
+  db.prepare("INSERT INTO users_seen (username, name, email, last_seen_at) VALUES ('mmustermann', 'Max Mustermann', '', ?)").run(now);
 });
 
 test("attention: überfällig (>7 Tage -> critical), fälliges Wartungs-Runbook (info), übersprungener Pflichtschritt ohne Nachweis (info)", async () => {
@@ -81,6 +83,11 @@ test("attention: überfällig (>7 Tage -> critical), fälliges Wartungs-Runbook 
   assert.equal(overdue.severity, "critical", "9 Tage überfällig > 7 Tage -> critical");
   assert.equal(overdue.customer.id, customerCentralId);
   assert.equal(overdue.module, "runbooks");
+  // Vertrag (Korrekturrunde 1): owner = Username, ownerName = Anzeigename; URL trägt ?customer=.
+  assert.equal(overdue.owner, "mmustermann");
+  assert.equal(overdue.ownerName, "Max Mustermann");
+  assert.match(overdue.object.url, new RegExp(`\\?customer=${customerCentralId}$`));
+  assert.match(overdue.action.url, new RegExp(`\\?customer=${customerCentralId}$`));
 
   const maintenance = byId[`runbooks:run-maintenance-${maintenanceRunId}`];
   assert.ok(maintenance, "fälliges Wartungs-Runbook fehlt");
@@ -115,6 +122,16 @@ test("search: unter 2 Zeichen leer, Treffer für Vorlagen und laufende Durchläu
   const runs = await callInternal("/api/internal/search?q=quartalswartung");
   assert.ok(runs.data.results.some((r) => r.type === "runbook-run" && r.label.includes("Quartalswartung")));
   assert.ok(runs.data.results.some((r) => r.type === "runbook-template" && r.label === "Quartalswartung"));
+  const run = runs.data.results.find((r) => r.type === "runbook-run");
+  assert.match(run.url, new RegExp(`\\?customer=${customerCentralId}$`), "Befund 18: Suchtreffer verliert sonst den Kundenkontext");
+});
+
+test("search: Vorlage ohne Beschreibung/Kategorie ist nicht über \"null\" auffindbar (Befund 22, Heuhaufen filtert leere Felder statt sie zu verketten)", async () => {
+  // description/category sind NOT NULL DEFAULT '' (Schema) — Leerstring statt NULL, die Absicherung
+  // im Server (Array.filter(Boolean) statt Template-String-Verkettung) bleibt trotzdem korrekt.
+  db.prepare("INSERT INTO templates (name, description, category, steps_json, version, archived, created_by, created_at, updated_at) VALUES ('Ohne Angaben', '', '', '[]', 1, 0, 'x', ?, ?)").run(Date.now(), Date.now());
+  const res = await callInternal("/api/internal/search?q=null");
+  assert.ok(!res.data.results.some((r) => r.label === "Ohne Angaben"));
 });
 
 test("summary: kind:\"runbook\" auf jeder Kachel, URL mit ?customer=<centralId>", async () => {

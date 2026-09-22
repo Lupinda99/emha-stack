@@ -20,6 +20,8 @@ const {
   agentSeverity,
   expirySeverity,
   daysUntilIso,
+  sortAttentionItems,
+  ownerFields,
   internalConsoleRouter,
 } = require("./central-customers");
 
@@ -234,6 +236,73 @@ test("buildAttention: ein Kunde ohne central_id bekommt keinen Kundenbezug unter
   const { items } = await buildAttention(pool, { domain: "example.test" });
   assert.equal(items[0].customer, null);
   assert.ok(!items[0].action.url.includes("?customer="));
+});
+
+// --- Reihenfolge und Zuständigkeit (Review 1, Befunde 2 und 3) ---------------------------------
+
+test("sortAttentionItems: kritisch zuerst, danach das Ältere, zuletzt stabil nach id", () => {
+  const items = [
+    { id: "b", severity: "info", since: "2026-09-01T00:00:00.000Z" },
+    { id: "c", severity: "critical", since: "2026-09-20T00:00:00.000Z" },
+    { id: "a", severity: "critical", since: "2026-09-18T00:00:00.000Z" },
+    { id: "d", severity: "warning", since: null },
+    { id: "e", severity: "warning", since: "2026-09-19T00:00:00.000Z" },
+  ];
+  assert.deepEqual(
+    sortAttentionItems(items).map((i) => i.id),
+    ["a", "c", "e", "d", "b"]
+  );
+});
+
+test("buildAttention liefert bereits sortiert — die Console kappt, bevor sie sortiert", async () => {
+  // 30 offline gemeldete Agenten vor einem kritischen Alarm: in Abfragereihenfolge fiele der
+  // Alarm aus jeder gekappten Liste heraus, und niemand merkte es (Befund 3).
+  const agents = Array.from({ length: 30 }, (_, i) => ({
+    id: i + 1,
+    hostname: `pc${i}`,
+    customer_id: 7,
+    last_contact: new Date(Date.now() - 2 * 3600 * 1000), // 2 h -> warning
+  }));
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, agents],
+    [
+      /FROM rmm_alerts al/,
+      [{ id: 9, customer_id: 7, device_name: "srv01", title: "Platte voll", severity: "critical", opened_at: new Date("2026-09-20T10:00:00Z"), acknowledged_by: "" }],
+    ],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  assert.equal(items.length, 31);
+  assert.equal(items[0].id, "doku:alert:9");
+  assert.equal(items[0].severity, "critical");
+});
+
+test("ownerFields: Vergleichswert (mine=1) getrennt vom Anzeigewert", () => {
+  // doku speichert als Handelnden die E-Mail (server.js currentUser); die Console vergleicht
+  // gegen X-Authentik-Username. Beides im selben Feld war der Grund, warum „Nur meine" leer blieb.
+  assert.deepEqual(ownerFields("a.schmidt@example.test"), { owner: "a.schmidt", ownerName: "a.schmidt@example.test" });
+  assert.deepEqual(ownerFields("akadmin"), { owner: "akadmin", ownerName: "akadmin" });
+  assert.deepEqual(ownerFields("  "), { owner: null, ownerName: null });
+  assert.deepEqual(ownerFields(null), { owner: null, ownerName: null });
+});
+
+test("jeder Attention-Befund trägt owner und ownerName (auch als null)", async () => {
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test" });
+  assert.ok(items.length > 0);
+  for (const item of items) {
+    assert.ok("owner" in item, `${item.id} hat kein owner`);
+    assert.ok("ownerName" in item, `${item.id} hat kein ownerName`);
+  }
+});
+
+test("die Vorschlags-Abfrage liest detected_at — nicht created_at (Staging-500)", async () => {
+  const pool = attentionPool();
+  await buildAttention(pool, { domain: "example.test" });
+  const sql = pool.calls.map((c) => c.sql).find((s) => /rmm_sync_suggestions/.test(s));
+  assert.match(sql, /min\(s\.detected_at\)/);
+  assert.ok(!/s\.created_at/.test(sql), "rmm_sync_suggestions hat keine Spalte created_at");
 });
 
 // --- Reconcile ------------------------------------------------------------------------------------

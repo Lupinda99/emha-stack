@@ -8,6 +8,46 @@ Dateihoheit eingehalten: nur `runbooks/*`, `emergency/*`, `go/*`, `speak/*` ver�
 `lib/customers-sync.js`/`lib/stack-events.js`-Kopien angefasst), plus die vier Berichts-/Moduldateien
 (`docs/module/runbooks.md`, dieser Bericht).
 
+## Korrekturrunde 1 (Review-Befunde)
+
+Aus `docs/plans/2026-09-22-review1-frontend.md`, `-fachlogik.md`, `-sicherheit.md`, soweit in meinen
+vier Modulen belegt:
+
+- **B3 (frontend, P1)**: `go`/`speak` lasen `?customer=` nur aus dem Hash, die Shell schreibt ihn in
+  `location.search` — Kundenkontext ging still verloren. Fix wie in `emergency`: `go` mischt
+  `location.search` in `params` (Hash gewinnt bei Überschneidung) und springt bei nackter Wurzel-URL
+  in `#/campaigns?customer=`; `speak` liest `location.search` als Fallback in
+  `applyDeepLinkFromHash()` und spiegelt in den Hash. `runbooks` geprüft: der bestehende
+  Boot-Redirect griff nicht, wenn der Link bereits einen eigenen Hash mitbrachte (z. B. `#/runs`) —
+  `parseHash()` merged jetzt immer `location.search` als Fallback.
+- **Fachlogik #2 (P1) — Vertrag Owner/OwnerName**: `owner` = Username, `ownerName` = Anzeigename.
+  runbooks' `assignee` war schon der Username; `attention` liefert jetzt zusätzlich `ownerName` über
+  einen `users_seen`-Join. emergency/go haben kein Owner-Konzept, liefern jetzt explizit
+  `owner: null, ownerName: null` für ein einheitliches Schema.
+- **Fachlogik #18 (P3)**: runbooks- und go-URLs in `attention`/`search` trugen kein `?customer=` —
+  ergänzt (`runUrl()` in runbooks, `withCustomer()` in go), Tests angepasst.
+- **Fachlogik #22 (P3)**: runbooks-Suche verkettete `description`/`category` per Template-String —
+  bei NULL stünde "null" im Heuhaufen. Jetzt `[name, description, category].filter(Boolean).join(" ")`.
+- **Fachlogik #4 (P2)**: `customers/lib/console/modules.js` deklariert speak mit
+  `capabilities: ["summary", "search"]`, speak hatte aber keine `/api/internal/search` — gebaut
+  (durchsucht die Bibliothek über `listLibrary({ q })`), statt die Modulliste (nicht meine
+  Dateihoheit) zu verengen.
+- **Fachlogik #16 (P2)**: verirrte SQLite-Datei mit zusammengeklebtem Windows-Pfad als Dateiname in
+  `speak/` — war zum Zeitpunkt dieser Runde bereits durch einen vorherigen Commit entfernt (Verlauf
+  bestätigt); `speak/db.js`/`server.js` lösen `SPEAK_LIBRARY_DIR` normal über `path.join` auf, kein
+  Codefehler gefunden, vermutlich ein einmaliger Lauf mit falsch interpoliertem Env-Wert.
+- **B19 (frontend, P2)**: „← Dashboard"-Knopf neben der neuen Shell-„Übersicht" aus allen vier
+  `index.html` entfernt.
+- **Nicht in meiner Dateihoheit, daher nur vermerkt**: Fachlogik #5 (`customers/lib/console/
+  modules.js` fehlt „attention" in den Capabilities von emergency/go, obwohl beide die Route seit
+  Runde 1 haben) — Endpunkte sind korrekt, die Freischaltung muss im Customers-Kern erfolgen.
+
+Tests: go `test/unit/*` (52/52, inkl. angepasster attention/search-Assertions) und runbooks
+`progress.test.js`/`validate.test.js` (20/20) liefen lokal grün. `runbooks/test/internal-attention.test.js`
+und `speak/test/customers-sync-enabled.test.js` um Owner/OwnerName-, `?customer=`- und
+Such-Regressionen ergänzt, aber weiterhin nur `node --check` lokal (better-sqlite3-Binding fehlt) —
+läuft in CI.
+
 ## runbooks (größter Teil)
 
 - `GET /api/internal/attention`: überfällige Durchläufe (`warning`, ab 7 Tagen `critical`), fällige

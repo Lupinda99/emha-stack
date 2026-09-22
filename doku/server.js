@@ -970,6 +970,38 @@ async function takeoverTables(db) {
   return rows.map((r) => r.table_name).filter((t) => !TAKEOVER_SKIP_TABLES.has(t));
 }
 
+// --- Umschlüsselung bei der Übernahme (Review 1, Befund A1 — P1) --------------------------------
+//
+// Die AES-GCM-AAD jedes verschlüsselten Feldes ist `table:field:customerId` (crypto-fields.js).
+// Ein reines `UPDATE … SET customer_id = <ziel>` ändert damit den Schlüsselkontext, ohne das
+// Chiffrat anzufassen: jedes Passwort des Quellkunden wäre danach **dauerhaft** nicht mehr
+// entschlüsselbar. Die Umschlüsselung selbst steht in central-customers.js (dort ohne Datenbank
+// mit echten Chiffraten prüfbar); hier steht nur, WELCHE Spalten betroffen sind — dafür braucht
+// es die RECORD_TYPE_REGISTRY, die es nur in dieser Datei gibt.
+//
+// Die Liste ist dieselbe, die auch die Selbstprüfung beim Start benutzt (`probes` in initDb),
+// plus `wlans`: die Tabelle hat kein eigenes `customer_id`, ihre AAD hängt am Kunden des
+// STANDORTS (`fieldAad("wlans", "passwort", loc.customer_id)`) — sie zieht mit der Location um
+// und ändert damit ihren Schlüsselkontext, ohne je in `takeoverTables()` aufzutauchen. Genau
+// diese Zeile wäre sonst unbemerkt zerstört worden.
+//
+// Lazy als Funktion und nicht als Modulkonstante: RECORD_TYPE_REGISTRY wird erst weiter unten von
+// den registerRecordType()-Aufrufen gefüllt; zur Ladezeit wäre die Liste leer.
+function takeoverEncryptedColumns() {
+  return [
+    ...RECORD_TYPE_REGISTRY.filter((rt) => rt.encryptedField).map((rt) => ({
+      table: rt.table,
+      column: rt.encryptedField,
+      key: "id",
+      via: "customer",
+    })),
+    // network_overview hat kein `id` — der Primärschlüssel ist location_id (Migration 001).
+    { table: "network_overview", column: "domaenen_admin_passwort", key: "location_id", via: "customer" },
+    { table: "rmm_enrollment_profiles", column: "token_enc", key: "id", via: "customer" },
+    { table: "wlans", column: "passwort", key: "id", via: "location" },
+  ];
+}
+
 async function takeoverPreview(db, sourceId, targetId) {
   const tables = await takeoverTables(db);
   const counts = [];
@@ -988,7 +1020,18 @@ async function takeoverPreview(db, sourceId, targetId) {
     counts.push({ table: "tags", n: tagRows[0].n });
     total += tagRows[0].n;
   }
-  return { tables, counts, total };
+  // wlans hängt am Standort, nicht am Kunden — sie zieht mit um, taucht aber in keiner
+  // customer_id-Tabelle auf und fehlte deshalb in der Zählung.
+  const { rows: wlanRows } = await db.query(
+    `SELECT count(*)::int AS n FROM wlans w JOIN locations l ON l.id = w.location_id WHERE l.customer_id = $1`,
+    [sourceId]
+  );
+  if (wlanRows[0].n > 0) {
+    counts.push({ table: "wlans", n: wlanRows[0].n });
+    total += wlanRows[0].n;
+  }
+  const encrypted = await centralCustomers.countEncryptedForTakeover(db, takeoverEncryptedColumns(), sourceId);
+  return { tables, counts, total, encrypted };
 }
 
 app.get("/api/customers/merge-befunde", async (req, res) => {
@@ -1010,8 +1053,8 @@ app.get("/api/customers/:id/uebernahme-vorschau", async (req, res) => {
   if (rows.length !== 2) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const source = rows.find((r) => r.id === sourceId);
   const target = rows.find((r) => r.id === targetId);
-  const { counts, total } = await takeoverPreview(pool, sourceId, targetId);
-  res.json({ source, target, counts, total });
+  const { counts, total, encrypted } = await takeoverPreview(pool, sourceId, targetId);
+  res.json({ source, target, counts, total, encrypted });
 });
 
 app.post("/api/customers/:id/uebernehmen", async (req, res) => {
@@ -1037,8 +1080,13 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
 
   const client = await pool.connect();
   let moved = 0;
+  let rekeyed = 0;
+  let rekeyFailed = false;
   try {
     await client.query("BEGIN");
+    // ZUERST umschlüsseln (Review 1, Befund A1): die AAD jedes Chiffrats enthält die Kunden-ID.
+    // Solange die Zeilen noch am Quellkunden hängen, sind sie auffindbar; danach nicht mehr.
+    rekeyed = await centralCustomers.rekeyEncryptedForTakeover(client, takeoverEncryptedColumns(), sourceId, targetId);
     // Zwei Kollisionen sind vorher aufzulösen, sonst bricht die ganze Übernahme an einem
     // partiellen UNIQUE-Index ab (Migration 014 bzw. 007):
     // 1. documents (customer_id, slug): gleicher Dokumentname bei beiden Kunden. Der Quellname
@@ -1097,8 +1145,23 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     client.release();
+    rekeyFailed = err.rekeyFailed === true;
     console.error("Übernahme fehlgeschlagen:", err.message);
-    return res.status(500).json({ error: "Übernahme fehlgeschlagen — es wurde nichts verändert." });
+    // Eine fehlgeschlagene Umschlüsselung ist kein Serverfehler, sondern ein Befund über die
+    // Daten — sie gehört dem Menschen im Klartext gesagt, samt betroffener Spalte.
+    await logAudit(pool, {
+      customerId: sourceId,
+      customerName: source.name,
+      entityType: "customer",
+      entityName: source.name,
+      action: "denied",
+      detail: `Übernahme nach "${target.name}" (#${targetId}) abgebrochen: ${err.message}`,
+      actor: currentUser(req),
+      result: "error",
+    }).catch(() => {});
+    return res.status(rekeyFailed ? 409 : 500).json({
+      error: rekeyFailed ? err.message : "Übernahme fehlgeschlagen — es wurde nichts verändert.",
+    });
   }
   client.release();
 
@@ -1108,10 +1171,12 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
     entityType: "customer",
     entityName: target.name,
     action: "updated",
-    detail: `Datensätze von "${source.name}" (#${sourceId}) übernommen: ${moved} Zeilen`,
+    detail:
+      `Datensätze von "${source.name}" (#${sourceId}) übernommen: ${moved} Zeilen, ` +
+      `${rekeyed} verschlüsselte Felder umgeschlüsselt`,
     actor: currentUser(req),
   });
-  res.json({ moved, source, target });
+  res.json({ moved, rekeyed, source, target });
 });
 
 app.get("/api/customers/:id", async (req, res) => {

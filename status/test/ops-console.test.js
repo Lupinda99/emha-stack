@@ -222,13 +222,20 @@ test("Quittieren macht aus der Störung einen Hinweis und nennt den Quittierer",
   try {
     const ack = await callApp(base, "POST", `/api/monitors/${downId}/ack`, { note: "Techniker unterwegs" });
     assert.equal(ack.status, 200);
-    assert.equal(ack.data.ackedBy, "Moritz Haeberle");
+    assert.equal(ack.data.ackedBy, "m.haeberle", "gespeichert wird der Username");
+    assert.equal(ack.data.ackedByName, "Moritz Haeberle", "daneben der Anzeigename");
+    const stored = db.prepare("SELECT acked_by, acked_by_name FROM alert_acks WHERE monitor_id = ?").get(downId);
+    assert.deepEqual(stored, { acked_by: "m.haeberle", acked_by_name: "Moritz Haeberle" });
 
     const after = await callConsole(base, "/api/internal/attention");
     const item = after.data.items.find((i) => i.object.label === "Website Beispiel");
     assert.equal(item.severity, "info", "quittiert heißt leiser, nicht weg");
-    assert.match(item.problem, /\(quittiert von Moritz Haeberle\)/);
-    assert.equal(item.owner, "Moritz Haeberle");
+    assert.match(item.problem, /\(quittiert von Moritz Haeberle\)/, "im Text steht der Anzeigename");
+    // Befund 2 der Korrekturrunde: `owner` MUSS der Username sein, sonst bleibt „Meine Arbeit"
+    // in der Attention Queue immer leer (dort wird gegen X-Authentik-Username verglichen).
+    assert.equal(item.owner, "m.haeberle");
+    assert.equal(item.ownerUsername, "m.haeberle");
+    assert.equal(item.ownerName, "Moritz Haeberle");
 
     const logged = db.prepare("SELECT * FROM alert_log WHERE monitor_id = ? AND kind = 'ack'").get(downId);
     assert.ok(logged, "die Quittierung steht im Änderungslog");
@@ -247,6 +254,19 @@ test("Quittieren macht aus der Störung einen Hinweis und nennt den Quittierer",
 test("Zuweisen, Eskalieren und Ticketbezug schreiben Monitorfelder und Änderungslog", async () => {
   const { app, server, base } = await listenApp();
   try {
+    // Ohne `owner` im Rumpf heißt „Übernehmen": der angemeldete Nutzer wird zuständig, mit
+    // Username UND Anzeigename.
+    const taken = await callApp(base, "POST", `/api/monitors/${secondDownId}/assign`, {});
+    assert.equal(taken.status, 200);
+    assert.deepEqual(
+      db.prepare("SELECT owner, owner_name FROM monitors WHERE id = ?").get(secondDownId),
+      { owner: "m.haeberle", owner_name: "Moritz Haeberle" }
+    );
+    const mine = await callConsole(base, "/api/internal/attention");
+    const item = mine.data.items.find((i) => i.object.label === "Mailserver Beispiel");
+    assert.equal(item.owner, "m.haeberle", "der Fan-out liefert den Username");
+    assert.equal(item.ownerName, "Moritz Haeberle");
+
     assert.equal((await callApp(base, "POST", `/api/monitors/${secondDownId}/assign`, { owner: "Anna Schmidt" })).status, 200);
     assert.equal(db.prepare("SELECT owner FROM monitors WHERE id = ?").get(secondDownId).owner, "Anna Schmidt");
 
@@ -267,9 +287,12 @@ test("Zuweisen, Eskalieren und Ticketbezug schreiben Monitorfelder und Änderung
     const kinds = db.prepare("SELECT kind FROM alert_log WHERE monitor_id = ?").all(secondDownId).map((r) => r.kind);
     for (const kind of ["assign", "escalate", "ticket"]) assert.ok(kinds.includes(kind), `${kind} steht im Änderungslog`);
 
-    // Die Zuständigkeit erscheint als owner im Fan-out.
+    // Ein fremder Name bleibt Freitext und steht dann in beiden Spalten — mehr weiß status
+    // über ihn nicht.
     const attention = await callConsole(base, "/api/internal/attention");
-    assert.equal(attention.data.items.find((i) => i.object.label === "Mailserver Beispiel").owner, "Anna Schmidt");
+    const foreign = attention.data.items.find((i) => i.object.label === "Mailserver Beispiel");
+    assert.equal(foreign.owner, "Anna Schmidt");
+    assert.equal(foreign.ownerName, "Anna Schmidt");
   } finally {
     app.locals.sync?.stop();
     server.close();
@@ -332,6 +355,46 @@ test("Die vier neuen Module stehen in der Prüfliste und bekommen einen festen M
     const row = db.prepare("SELECT id FROM monitors WHERE kind = 'internal' AND target = ?").get(name);
     assert.ok(row, `${name} hat einen fest eingerichteten Monitor`);
   }
+});
+
+test("Suche findet Monitore auch über den Kundennamen", async () => {
+  // Staging-Beobachtung der Korrekturrunde: `q=mu` lieferte 0 Treffer, obwohl „Musterbau GmbH"
+  // im Bestand steht — die Monitore heißen „Website"/„Mailserver", der Kundenname wurde nicht
+  // durchsucht.
+  const { app, server, base } = await listenApp();
+  try {
+    const hits = await callConsole(base, "/api/internal/search?q=beispiel%20gmbh&limit=20");
+    const labels = hits.data.results.filter((r) => r.type === "monitor").map((r) => r.label);
+    assert.ok(labels.includes("Website Beispiel"), "der Kundenname führt zu seinen Monitoren");
+    assert.ok(labels.includes("Mailserver Beispiel"));
+  } finally {
+    app.locals.sync?.stop();
+    server.close();
+  }
+});
+
+test("Ein Host mehrerer Kunden gehört keinem allein", () => {
+  const zweiter = insertCustomer("Zweitkunde GmbH", "99999999-8888-7777-6666-555555555555", "K-1002");
+  const mId = insertMonitor({ name: "Zertifikat geteilt", kind: "tls", target: "geteilt.test:443", customerId: kundeId });
+  const m2Id = insertMonitor({ name: "Domain geteilt", kind: "domain", target: "geteilt.test", customerId: zweiter });
+  setState(mId, { state: "up" });
+  setState(m2Id, { state: "up" });
+  const { search } = require("../lib/search");
+  const domain = search(db, "geteilt.test", 20, { baseUrl: "https://status.example.test" }).results.find((r) => r.type === "domain");
+  assert.ok(domain);
+  assert.equal(domain.customer, null, "kein Kunde wird stillschweigend bevorzugt");
+  assert.match(domain.sub, /2 Monitore · 2 Kunden/);
+});
+
+test("collectAlerts mit customerId liest nur die Monitore dieses Kunden", () => {
+  const nurKunde = collectAlerts(db, { now: Date.now(), baseUrl: "https://status.example.test", customerId: kundeId });
+  assert.ok(nurKunde.length > 0);
+  assert.ok(
+    nurKunde.every((a) => a.customer && a.customer.localId === kundeId),
+    "kein fremder Befund in der eingeengten Abfrage"
+  );
+  const alle = collectAlerts(db, { now: Date.now(), baseUrl: "https://status.example.test" });
+  assert.ok(alle.length > nurKunde.length, "ohne Einengung kommen die stackinternen Befunde dazu");
 });
 
 test("Deep-Link-Parser der Oberfläche akzeptiert keine reine Ziffernfolge mehr", () => {

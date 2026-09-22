@@ -11,6 +11,17 @@
 //   sichtbar, wenn groups.includes("admins") || policy === "open" || groups.includes(group)
 // Ein Modul, für das der Nutzer nicht berechtigt ist, wird NIE angefragt. Das ist nicht nur
 // Anzeige-Hygiene: sonst wäre die Console eine Umgehung der Authentik-Policy.
+//
+// ABWEICHUNG ZUR AUTHENTIK-POLICY, bewusst und geprüft (Review 1, Sicherheit A7):
+// die Policies lassen `request.user.is_superuser` durch, hier entscheidet die Gruppe `admins`.
+// Authentik schickt KEINE is_superuser-Aussage im Header — `forward_auth` kopiert nur
+// X-Authentik-Username/Groups/Email/Name/Uid/Jwt/Meta-* (caddy/Caddyfile, Snippet `sso_app`);
+// im JWT stünde sie, aber ein ungeprüft gelesenes Token ist keine Rechtequelle. Die Brücke ist
+// deshalb der Blueprint: `authentik/blueprints/access-control.yaml` legt `admins` mit
+// `is_superuser: true` an — ein Superuser IST ein Mitglied von `admins`. console-modules.test.js
+// nagelt das fest. Wer in Authentik von Hand einen Superuser außerhalb von `admins` anlegt,
+// kommt in jede App hinein, sieht in der Console aber nur die offenen Module: die Richtung ist
+// sicher (nie zu viel), die Auskunft wäre unvollständig. Das gehört dann in `admins` korrigiert.
 "use strict";
 
 // policy: "open"   = Authentik-Ausdruck `return True` (jeder angemeldete Nutzer)
@@ -27,18 +38,23 @@ const MODULES = [
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
   { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"], searchPath: "/api/internal/console-search" },
-  { slug: "emergency", label: "Notfallkarte", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "search"] },
+  { slug: "emergency", label: "Notfallkarte", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
 
   { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
 
-  { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: true, capabilities: [] },
+  // lookup und sites tragen `data-shell-customer="off"`: ihre Oberflächen kennen keinen
+  // Kundenbezug. Die Shell darf dort kein `?customer=` anhängen — der Parameter liefe ins Leere.
+  { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: false, capabilities: [] },
   { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
   { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: [] },
+  // speak hat nur `summary` (speak/server.js kennt keine Such- oder Attention-Route). Eine
+  // Fähigkeit zu deklarieren, die es nicht gibt, hieße: bei JEDER Suche ein 404 und damit
+  // dauerhaft „Ansagen nicht erreichbar" in der Oberfläche.
   { slug: "speak", label: "Ansagen", group: "toolbox", authGroup: "tool-speak", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
   { slug: "convert", label: "Umwandeln", group: "toolbox", authGroup: "tool-convert", policy: "group", customerAware: false, capabilities: [] },
   { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: [] },
-  { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
-  { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: true, capabilities: [] },
+  { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: false, capabilities: [] },
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
   { slug: "profile", label: "Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
 ];

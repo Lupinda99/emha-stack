@@ -18,8 +18,11 @@
   <header class="app-header">
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark">emha</a><span class="sep">/</span><a href="/">tickets</a></span>
     <!-- app-shell.js hängt hier die globale <nav class="shell-nav"> ein (Vertrag 2.5). -->
+    <!-- „← Dashboard" ist hier entfallen: die Shell bringt „Übersicht" als ersten Bereich der
+         Hauptnavigation mit, inklusive aria-current. Zwei Wege zum selben Ziel — und der alte
+         Knopf kostete genau den Platz in der 56-px-Leiste, um den fitNav() dann kämpft
+         (Review 1 Frontend, B19). -->
     <nav aria-label="Kontoaktionen">
-      <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <div class="notif-menu">
         <button class="icon-btn" id="notif-btn" aria-label="Benachrichtigungen" aria-expanded="false" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg><span class="notif-count hidden" id="notif-count"></span></button>
         <div class="notif-dropdown hidden" id="notif-dropdown" role="region" aria-label="Benachrichtigungen">
@@ -79,6 +82,10 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/tablist.js"></script>
+  <!-- Die Fokusfalle der eigenen Dialoge kommt aus der geteilten Datei statt aus einer siebten
+       Kopie (Review 1 Frontend, B10). Die Shell lädt sie sonst selbst nach und findet sie hier
+       einfach vor. -->
+  <script src="/shared/dialog.js" data-stack-dialog></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>

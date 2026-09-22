@@ -105,3 +105,26 @@ test("GET .../summary bei unbekannter central_id -> 404", async () => {
   });
   assert.equal(res.status, 404);
 });
+
+// customers/lib/console/modules.js deklariert speak mit capabilities: ["summary", "search"] — ohne
+// diese Route bekäme jede Console-Suche ein 404 und speak landete dauerhaft in "degraded"
+// (Review 1, Fachlogik-Befund 4).
+test("GET /api/internal/search: falsches Secret 404, unter 2 Zeichen leer, Treffer mit ?customer=<centralId>", async () => {
+  const created = await call("POST", "/api/customers", { name: "Ansagen GmbH" });
+  const libraryDb = require("../library");
+  libraryDb.insertLibraryItem(serverModule.db, { customerId: created.data.item.id, name: "Feiertagsansage Weihnachten", text: "…", engine: "piper", voice: "de" });
+
+  const wrong = await fetch(base + "/api/internal/search?q=feiertag", { headers: { "X-Internal-Auth": "falsch" } });
+  assert.equal(wrong.status, 404);
+
+  const short = await fetch(base + "/api/internal/search?q=f", { headers: { "X-Internal-Auth": "central-secret" } });
+  assert.deepEqual(await short.json(), { results: [] });
+
+  const hit = await fetch(base + "/api/internal/search?q=feiertag", { headers: { "X-Internal-Auth": "central-secret" } });
+  assert.equal(hit.status, 200);
+  const data = await hit.json();
+  assert.ok(data.results.some((r) => r.type === "speak-announcement" && r.label === "Feiertagsansage Weihnachten"));
+  const result = data.results.find((r) => r.type === "speak-announcement");
+  assert.match(result.url, new RegExp(`\\?customer=${created.data.item.centralId}$`));
+  assert.equal(result.customer.id, created.data.item.centralId);
+});

@@ -74,7 +74,11 @@ function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
   const seenDomains = new Map();
   for (const row of monitors) {
     const customer = customerOf(row);
-    const hit = Math.max(score(row.name, q), score(row.target, q) * 0.9);
+    // Auch der Kundenname zählt, schwächer gewichtet: in der Praxis sucht jemand „Musterbau" und
+    // will dessen Monitore sehen — die heißen aber „Website", „Mailserver", „Zertifikat". Ohne
+    // diesen Zweig lieferte die Suche zu einem Kundennamen aus dem Demo-Bestand null Treffer
+    // (Staging-Beobachtung der Korrekturrunde: `q=mu` → 0).
+    const hit = Math.max(score(row.name, q), score(row.target, q) * 0.9, score(row.customer_name, q) * 0.7);
     if (hit > 0) {
       results.push({
         type: "monitor",
@@ -93,6 +97,7 @@ function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
     const previous = seenDomains.get(host);
     if (previous) {
       previous.monitors += 1;
+      if (customer) previous.customers.add(customer.name);
       if (domainHit > previous.entry.score) previous.entry.score = domainHit;
       continue;
     }
@@ -104,11 +109,21 @@ function search(db, rawQuery, rawLimit, { baseUrl = "" } = {}) {
       customer,
       score: domainHit,
     };
-    seenDomains.set(host, { entry, monitors: 1 });
+    seenDomains.set(host, { entry, monitors: 1, customers: new Set(customer ? [customer.name] : []) });
     results.push(entry);
   }
-  for (const { entry, monitors: n } of seenDomains.values()) {
-    entry.sub = n === 1 ? "1 Monitor" : `${n} Monitore`;
+  // Teilen sich mehrere Kunden einen Host, gehört der Treffer keinem von ihnen allein. Vorher
+  // bekam er den Kunden des zuerst gelesenen Monitors, und die anderen verschwanden spurlos
+  // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 21).
+  for (const { entry, monitors: n, customers } of seenDomains.values()) {
+    const count = n === 1 ? "1 Monitor" : `${n} Monitore`;
+    if (customers.size > 1) {
+      entry.customer = null;
+      entry.url = appUrl(baseUrl, "monitors", null);
+      entry.sub = `${count} · ${customers.size} Kunden`;
+    } else {
+      entry.sub = count;
+    }
   }
 
   const incidents = db

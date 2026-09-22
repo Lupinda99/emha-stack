@@ -120,12 +120,16 @@ components:
         rotate:
           type: [object, "null"]
           description: |
-            Planmäßige Credential-Rotation (ab 1.3). Ist das vorgelegte Credential älter als 30
-            Tage, liegt hier ein neues. Der Agent speichert es und benutzt es ab dem nächsten
-            Aufruf; das bisherige bleibt `previousValidHours` lang gültig, damit ein laufender
-            Befehl sein Ergebnis noch melden kann und eine verlorene Antwort nichts kostet.
-            Scheitert das Speichern, arbeitet der Agent mit dem alten weiter und bekommt beim
-            nächsten Heartbeat dasselbe Angebot.
+            Credential-Rotation (ab 1.3). Ist das vorgelegte Credential älter als 30 Tage, liegt
+            hier ein neues. Der Agent speichert es und benutzt es ab dem nächsten Aufruf; das
+            bisherige bleibt `previousValidHours` lang gültig, damit ein laufender Befehl sein
+            Ergebnis noch melden kann.
+
+            Meldet sich ein Agent weiterhin mit dem bisherigen Credential (Antwort verloren,
+            Speichern fehlgeschlagen), rotiert der Server erneut und liefert ein **neues**
+            Credential — dasselbe noch einmal zu schicken ist unmöglich, gespeichert ist nur der
+            Hash. Die Frist des vorgelegten beginnt dabei von vorn, ein sprechender Agent sperrt
+            sich also nie selbst aus. Wiederholt wird höchstens alle 10 Minuten.
           properties:
             credential: { type: string }
             previousValidHours: { type: integer }

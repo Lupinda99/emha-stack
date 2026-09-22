@@ -151,11 +151,21 @@ function resolveCustomerId(raw) {
 }
 function applyDeepLinkFromHash() {
   const m = /^#\/(\w+)(?:\?(.*))?$/.exec(location.hash || "");
-  if (!m) return;
-  if (m[1] === "bibliothek") {
+  const hashSection = m ? m[1] : null;
+  const hashCustomer = new URLSearchParams((m && m[2]) || "").get("customer");
+  // Vertrag 2.5: die Shell hängt ?customer= an die Wurzel-URL (vor dem #), nicht an den Hash —
+  // ohne location.search zu lesen, geht der Kundenkontext beim Klick aus der Shell verloren
+  // (dieselbe Lücke wie B3 in emergency/go).
+  const searchCustomer = new URLSearchParams(location.search || "").get("customer");
+  const customerParam = hashCustomer || searchCustomer;
+  if (hashSection === "bibliothek" || (!hashSection && customerParam)) {
     section = "bibliothek";
-    const customerParam = new URLSearchParams(m[2] || "").get("customer");
     if (customerParam) libFilters.customerId = resolveCustomerId(customerParam);
+  }
+  // Wurzel-Query in die Hash-Form spiegeln, sonst geht der Kontext bei Neuladen/Lesezeichen
+  // wieder verloren.
+  if (searchCustomer && !hashCustomer) {
+    history.replaceState(null, "", `${location.pathname}#/bibliothek?customer=${encodeURIComponent(searchCustomer)}`);
   }
 }
 

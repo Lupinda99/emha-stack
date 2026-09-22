@@ -8,11 +8,49 @@ auf das neue Handbuch) — falls der Orchestrator diese Zeile anders zusammenfü
 einzeln rücknehmbar.
 
 Tests: `know/test/*.test.js`, portabel ohne `node_modules`/Postgres (know braucht dafür einen
-laufenden Stack) → **134 Tests, 134 grün, 0 rot** (Ausgangsstand 100 vor dieser Runde, 34 neu).
+laufenden Stack) → **135 Tests, 135 grün, 0 rot** (Ausgangsstand 100 vor dieser Runde, 35 neu inkl.
+Korrekturrunde 1).
 Sichtprüfung: eigener Mock-Server + Playwright gegen echte `shared/*`-Assets (Details unten,
 Abschnitt 8) statt des in `scripts/dev/dev-proxy.js` vorgesehenen Wegs — Begründung dort.
 
 ---
+
+## Korrekturrunde 1 (Review-Runde 1)
+
+Geprüft: `docs/plans/2026-09-22-review1-{frontend,fachlogik,sicherheit}.md`, alle Treffer für
+`know` bzw. `know/` durchgesehen (frontend: 9 Fundstellen, fachlogik: 4, sicherheit: 8) — die
+meisten sind **positive** „Geprüft und in Ordnung"-Nennungen (z. B. fachlogik: `normalizeHelpful`,
+`feedbackSummaryLabel`, `buildAttentionItems`; sicherheit: `console-search`-Trennung von tickets'
+ungefiltertem `/api/internal/search`, Timing-sicherer Vergleich, keine Geheimnisse im Fan-out).
+
+**Zwei echte Befunde mit know-Bezug, beide behoben:**
+
+1. **Fachlogik Befund 24 (P3)** — irreführender Kommentar in `know/server.js` bei
+   `centralIdFilterClause()`: behauptete, der Kundenfilter schütze auch den ungefilterten
+   Normalfall, tatsächlich filtert er ohne aktiven Kunden gar nicht (bewusst, know hat keine ACL).
+   Kommentar korrigiert. Den zweiten Teil des Befunds (`intern` zusätzlich in die
+   kundengefilterte Klausel aufnehmen) **nicht** umgesetzt: das würde die Console-Suche vom
+   Verhalten der eigenen Oberfläche abkoppeln — `visibilityFilterClause` (unverändert seit
+   2026-09-16) schließt `intern` bei aktivem Kundenfilter ebenso aus, exakt dieselbe „nie die
+   Einträge eines ANDEREN Kunden"-Trennung. Jetzt im Kommentar dokumentiert und begründet, statt
+   stillschweigend vom bestehenden Filterverhalten abzuweichen.
+2. **AttentionItem-Vertrag** (Vertrag 2.1 wurde zwischen den Runden um `ownerName` ergänzt, dieselbe
+   Korrektur, die Fachlogik Befund 2 für tickets/customers verlangt): `lib/attention.js` hatte nur
+   `owner`, jetzt zusätzlich `ownerName` (beide `null` — eine überfällige Prüfung ist niemandem
+   zugewiesen). Test ergänzt.
+
+**Kein Befund betrifft**: „`?customer=` auch aus `location.search` lesen, falls nur Hash" (B3/B18 im
+Frontend-Bericht) — die dort genannten Apps (`go`, `speak`, `customers`) haben Hash-Routing und
+verpassen eine der beiden Quellen; know hat **kein** Hash-Routing (eine Ansicht, kein `#/…`), sein
+Deep-Link-Parser liest bereits ausschließlich und korrekt `location.search`
+(`applyDeepLinkFromLocation` in `public/app.js`) — es gibt keine zweite Quelle, die fehlen könnte.
+Frontend Befund B10 (Fokusfalle auf `window.stackDialog` umstellen) nennt know zusätzlich, ist aber
+im Bericht selbst als „Folgeticket, falls das den Rahmen sprengt" freigegeben und bleibt darum
+offen (siehe „Nicht umgesetzt" oben, Wunsch 3) — B10 verlangt ausdrücklich nur B5 sofort, B5 liegt
+komplett in `shared/app-shell.js`, außerhalb der Dateihoheit.
+
+Tests: `node --test test/*.test.js` → 135 grün (vorher 134, ein neuer Test für das
+AttentionItem-Schema).
 
 ## 1. Standardsicht (Auftrag 1)
 

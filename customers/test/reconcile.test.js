@@ -127,6 +127,19 @@ test("sync-status legt Befunde an und schließt sie wieder", async () => {
   assert.ok(!r.data.findings.some((f) => f.kind === "unadoptiert"));
 });
 
+test("Ein geschlossener Befund lebt wieder auf, wenn die Ursache zurückkommt", async () => {
+  const head = { "X-Internal-Auth": "test", "X-Origin-App": "doku" };
+  const meldung = (lastError) => call("POST", "/api/internal/sync-status", { headers: head, body: { app: "doku", lastPullAt: Date.now(), lastError, version: 1, unadopted: 0 } });
+  const offen = async () => (await call("GET", "/api/reconcile", { headers: AUTH })).data.findings.some((f) => f.kind === "sync-fehler" && f.app === "doku");
+
+  await meldung("Kundenstamm nicht erreichbar");
+  assert.equal(await offen(), true, "erster Fehler steht in der Liste");
+  await meldung(null);
+  assert.equal(await offen(), false, "nach der Entwarnung verschwindet er");
+  await meldung("Wieder weg");
+  assert.equal(await offen(), true, "der ZWEITE Fehler muss wieder sichtbar sein");
+});
+
 test("Ignorieren ist Administratoren vorbehalten und schließt den Befund dauerhaft", async () => {
   const db = getDb();
   upsertFinding(db, { kind: "waise", app: "doku", subjectId: "x-1", subjectLabel: "Waise in doku" });
@@ -139,9 +152,11 @@ test("Ignorieren ist Administratoren vorbehalten und schließt den Befund dauerh
 
   const ok = await call("POST", `/api/reconcile/${finding.id}/ignore`, { headers: AUTH });
   assert.equal(ok.status, 200);
-  assert.ok(ok.data.finding.resolvedAt);
+  assert.ok(ok.data.finding.ignoredAt, "Ignorieren setzt ignored_at, nicht resolved_at");
+  assert.equal(ok.data.finding.resolvedAt, null);
 
-  // Ein erneuter Lauf holt den abgehakten Befund nicht zurück.
+  // Ein erneuter Lauf holt den abgehakten Befund nicht zurück — anders als bei closeFinding()
+  // ist „Ignorieren" die Entscheidung eines Menschen und überlebt jeden Upsert.
   upsertFinding(db, { kind: "waise", app: "doku", subjectId: "x-1", subjectLabel: "Waise in doku" });
   const again = await call("GET", "/api/reconcile", { headers: AUTH });
   assert.ok(!again.data.findings.some((f) => f.kind === "waise"));

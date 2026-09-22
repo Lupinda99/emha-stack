@@ -101,9 +101,10 @@ function createApp() {
 
     // Je aktivem Alarm eine eigene Kachel statt einer nackten Zahl „Gestört: 3" — das Cockpit
     // soll sagen, WAS gestört ist (Wunsch aus dem UX-Konzept, Abschnitt 7).
-    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL }).filter(
-      (a) => a.customer && a.customer.localId === customer.id
-    );
+    // `customerId` engt schon die SQL-Abfragen ein. Vorher las diese Route bei jedem Aufruf der
+    // Kundenakte den gesamten Monitorbestand des Stacks und filterte danach in JavaScript
+    // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 15).
+    const alerts = collectAlerts(db, { now: Date.now(), baseUrl: PUBLIC_BASE_URL, customerId: customer.id });
     for (const alert of alerts) {
       items.push({
         kind: alert.objectType === "backup" ? "backup" : "alarm",
@@ -138,6 +139,11 @@ function createApp() {
     }
 
     items.push({ kind: "count", label: "Offene Störungsmeldungen", value: openIncidents, url: deepLink });
+    // Der Token der öffentlichen Statusseite ist bewusst teilbar (der Kunde bekommt genau diesen
+    // Link) und status ist ein Modul, das jeder Angemeldete sehen darf — hier wird also nichts
+    // umgangen. Trotzdem ist es ein bearer-artiger Wert in einer Fan-out-Antwort
+    // (docs/plans/2026-09-22-review1-sicherheit.md, A14): wer diese Kachel einmal in einen
+    // weniger geschützten Kontext kopiert, verteilt den Link mit. Nicht für harmlos halten.
     const publicPage = db.prepare("SELECT token FROM public_pages WHERE customer_id = ? AND revoked_at IS NULL LIMIT 1").get(customer.id);
     if (publicPage) items.push({ kind: "count", label: "Öffentliche Statusseite", value: "aktiv", url: `${PUBLIC_BASE_URL}/p/${publicPage.token}` });
     res.json({ items });
@@ -162,7 +168,14 @@ function createApp() {
   }
   function authUser(req) {
     const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
-    return { name: headerUtf8(req, "X-Authentik-Name"), email: headerUtf8(req, "X-Authentik-Email"), isAdmin: groups.includes("admins") };
+    // `username` gehört mit in die Antwort von /api/me: die Oberfläche muss „gehört mir" gegen
+    // denselben Schlüssel prüfen, den die Attention Queue benutzt — nicht gegen den Anzeigenamen.
+    return {
+      username: headerUtf8(req, "X-Authentik-Username"),
+      name: headerUtf8(req, "X-Authentik-Name"),
+      email: headerUtf8(req, "X-Authentik-Email"),
+      isAdmin: groups.includes("admins"),
+    };
   }
   function requireAdmin(req, res, next) {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
@@ -219,6 +232,7 @@ function createApp() {
       locked: !!row.locked,
       sortOrder: row.sort_order,
       owner: row.owner || null,
+      ownerName: row.owner_name || row.owner || null,
       escalatedAt: row.escalated_at ?? null,
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
@@ -548,9 +562,14 @@ function createApp() {
   function logAlertAction(monitorId, kind, detail) {
     db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, NULL, ?, ?, 1, ?)").run(monitorId, kind, Date.now(), detail);
   }
-  function actorName(req) {
-    const user = authUser(req);
-    return user.name || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
+  // Zwei Werte, nicht einer: der Username ist der Schlüssel, gegen den die Attention Queue
+  // „Meine Arbeit" filtert, der Anzeigename ist das, was ein Mensch liest. Wer nur den
+  // Anzeigenamen speichert, liefert eine Ansicht, die im Betrieb immer leer bleibt
+  // (docs/plans/2026-09-22-review1-fachlogik.md, Befund 2).
+  function actor(req) {
+    const username = headerUtf8(req, "X-Authentik-Username") || "";
+    const name = authUser(req).name || "";
+    return { username: username || name || "unbekannt", name: name || username || "unbekannt" };
   }
   // Freitext aus dem Formular: Länge begrenzen, leer heißt null. Ablehnender Schritt vor dem
   // Schreiben, nicht „so gut es geht" beim Lesen (Bauregel 16).
@@ -576,32 +595,47 @@ function createApp() {
     }
     const now = Date.now();
     const until = minutes == null ? null : now + minutes * 60000;
-    const by = actorName(req);
+    const who = actor(req);
     db.prepare(
-      `INSERT INTO alert_acks (monitor_id, acked_by, acked_at, note, until) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(monitor_id) DO UPDATE SET acked_by = excluded.acked_by, acked_at = excluded.acked_at, note = excluded.note, until = excluded.until`
-    ).run(row.id, by, now, note, until);
-    logAlertAction(row.id, "ack", `quittiert von ${by}${until ? ` bis ${new Date(until).toISOString()}` : ""}${note ? ` — ${note}` : ""}`);
-    res.json({ ok: true, ackedBy: by, ackedAt: now, until });
+      `INSERT INTO alert_acks (monitor_id, acked_by, acked_by_name, acked_at, note, until) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(monitor_id) DO UPDATE SET acked_by = excluded.acked_by, acked_by_name = excluded.acked_by_name,
+         acked_at = excluded.acked_at, note = excluded.note, until = excluded.until`
+    ).run(row.id, who.username, who.name, now, note, until);
+    logAlertAction(row.id, "ack", `quittiert von ${who.name} (${who.username})${until ? ` bis ${new Date(until).toISOString()}` : ""}${note ? ` — ${note}` : ""}`);
+    res.json({ ok: true, ackedBy: who.username, ackedByName: who.name, ackedAt: now, until });
   });
 
   app.post("/api/monitors/:id/unack", requireAdmin, (req, res) => {
     const row = findVisibleMonitor(req, res);
     if (!row) return;
     const info = db.prepare("DELETE FROM alert_acks WHERE monitor_id = ?").run(row.id);
-    if (info.changes > 0) logAlertAction(row.id, "unack", `Quittierung aufgehoben von ${actorName(req)}`);
+    if (info.changes > 0) logAlertAction(row.id, "unack", `Quittierung aufgehoben von ${actor(req).name}`);
     res.json({ ok: true });
   });
 
-  // Zuständigkeit. Leerer Wert = wieder niemand zuständig; „Übernehmen" schickt den eigenen Namen.
+  // Zuständigkeit. Gespeichert werden Username UND Anzeigename. „Übernehmen" schickt gar nichts
+  // mit und meint damit den angemeldeten Nutzer — so kann die Oberfläche keinen Namen schicken,
+  // der zu keinem Konto gehört. Ein ausdrückliches `owner: ""` hebt die Zuständigkeit auf.
   app.post("/api/monitors/:id/assign", requireAdmin, (req, res) => {
     const row = findVisibleMonitor(req, res);
     if (!row) return;
-    const owner = optionalText(req.body?.owner, 120, "Zuständiger", res);
-    if (owner === undefined) return;
-    db.prepare("UPDATE monitors SET owner = ?, updated_at = ? WHERE id = ?").run(owner, Date.now(), row.id);
-    logAlertAction(row.id, "assign", owner ? `${owner} ist zuständig (gesetzt von ${actorName(req)})` : `Zuständigkeit aufgehoben von ${actorName(req)}`);
-    res.json({ ok: true, owner });
+    const who = actor(req);
+    let username;
+    let displayName;
+    if (req.body?.owner === undefined) {
+      username = who.username;
+      displayName = who.name;
+    } else {
+      const given = optionalText(req.body.owner, 120, "Zuständiger", res);
+      if (given === undefined) return;
+      // Der eigene Anzeigename wird auf den eigenen Username abgebildet; ein fremder Name bleibt
+      // Freitext und steht dann in beiden Spalten (mehr weiß status über ihn nicht).
+      username = given == null ? null : given === who.name ? who.username : given;
+      displayName = given;
+    }
+    db.prepare("UPDATE monitors SET owner = ?, owner_name = ?, updated_at = ? WHERE id = ?").run(username, displayName, Date.now(), row.id);
+    logAlertAction(row.id, "assign", displayName ? `${displayName} (${username}) ist zuständig (gesetzt von ${who.name})` : `Zuständigkeit aufgehoben von ${who.name}`);
+    res.json({ ok: true, owner: username, ownerName: displayName });
   });
 
   app.post("/api/monitors/:id/escalate", requireAdmin, (req, res) => {
@@ -612,7 +646,7 @@ function createApp() {
     if (!to) return res.status(400).json({ error: "An wen eskaliert wird, muss angegeben werden" });
     const now = Date.now();
     db.prepare("UPDATE monitors SET escalated_at = ?, escalated_to = ?, updated_at = ? WHERE id = ?").run(now, to, now, row.id);
-    logAlertAction(row.id, "escalate", `eskaliert an ${to} von ${actorName(req)}`);
+    logAlertAction(row.id, "escalate", `eskaliert an ${to} von ${actor(req).name}`);
     res.json({ ok: true, escalatedAt: now, escalatedTo: to });
   });
 
@@ -624,7 +658,7 @@ function createApp() {
     const ref = optionalText(req.body?.ticketRef, 200, "Ticketbezug", res);
     if (ref === undefined) return;
     db.prepare("UPDATE monitors SET ticket_ref = ?, updated_at = ? WHERE id = ?").run(ref, Date.now(), row.id);
-    logAlertAction(row.id, "ticket", ref ? `Ticket verknüpft: ${ref} (${actorName(req)})` : `Ticketbezug entfernt von ${actorName(req)}`);
+    logAlertAction(row.id, "ticket", ref ? `Ticket verknüpft: ${ref} (${actor(req).name})` : `Ticketbezug entfernt von ${actor(req).name}`);
     res.json({ ok: true, ticketRef: ref });
   });
 

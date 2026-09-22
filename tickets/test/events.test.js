@@ -117,6 +117,31 @@ test("ticket.sla_at_risk kommt einmal je Ticket aus dem Minutenjob", async () =>
   assert.equal(second.length, 1, "ein zweiter Durchlauf darf nicht erneut melden");
 });
 
+// Vertrag 2.3 und der Kopf von lib/stack-events.js verlangen, dass das Ereignis in DERSELBEN
+// Transaktion wie die Fachänderung in die Outbox geht. Sonst kann ein Absturz dazwischen ein
+// Ticket ohne Ereignis zurücklassen (Review 1, Befund 7). Geprüft wird über `db.inTransaction`
+// zum Zeitpunkt des Emits.
+test("created und closed werden innerhalb der Transaktion abgelegt", async () => {
+  const seen = [];
+  const original = app.stackEvents.emit;
+  app.stackEvents.emit = (event, options) => {
+    seen.push({ type: event.type, inTransaction: db.inTransaction });
+    return original(event, options);
+  };
+  try {
+    const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Transaktionsprobe" } })).data.id;
+    await call("PATCH", `/api/tickets/${id}`, { body: { status: "geschlossen" } });
+  } finally {
+    app.stackEvents.emit = original;
+  }
+  const created = seen.find((e) => e.type === "ticket.created");
+  const closed = seen.find((e) => e.type === "ticket.closed");
+  assert.ok(created, "ticket.created fehlt");
+  assert.equal(created.inTransaction, true, "ticket.created lag außerhalb der Transaktion");
+  assert.ok(closed, "ticket.closed fehlt");
+  assert.equal(closed.inTransaction, true, "ticket.closed lag außerhalb der Transaktion");
+});
+
 test("Ohne erreichbaren Kundenstamm bleiben die Ereignisse in der Outbox und blockieren nichts", async () => {
   const status = await app.stackEvents.status();
   assert.ok(status.pending > 0, "die Ereignisse müssen auf den Versand warten");

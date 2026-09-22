@@ -78,7 +78,13 @@ funktioniert wie vor der Anbindung — ohne den Dienst laufen alle bestehenden T
   betroffen sind; die Aktion **„Datensätze übernehmen"** zeigt vorher die Zählung je Tabelle und
   verlangt, dass der Name des Quellkunden abgetippt wird. Sie läuft in einer Transaktion, hängt
   jede Tabelle mit `customer_id` um (Tabellenliste aus dem Systemkatalog, nicht von Hand gepflegt),
-  führt gleichnamige Tags zusammen und lässt den Quellkunden als inaktive Zeile stehen. Nicht
+  **schlüsselt zuvor jedes verschlüsselte Feld um** (die AES-GCM-AAD bindet den Kunden — ohne
+  diesen Schritt wären alle Passwörter, WLAN-Schlüssel und das Domänen-Admin-Passwort des
+  Quellkunden danach dauerhaft unlesbar; betroffen ist auch `wlans`, das über den Standort am
+  Kunden hängt). Lässt sich auch nur ein Feld nicht entschlüsseln, bricht die Übernahme mit 409
+  ab und es wird nichts verändert. Die Vorschau nennt die Zahl der umzuschlüsselnden Felder je
+  Spalte. Danach werden gleichnamige Tags zusammengeführt und der Quellkunde bleibt als inaktive
+  Zeile stehen. Nicht
   umgehängt werden `audit_log` (für die App-Rolle append-only und zeitpunktbezogen) und Zeilen,
   die beim Ziel kollidieren würden — ein gleichnamiges Dokument bekommt ein Suffix, eine
   kundenweite Sync-Feldregel des Ziels gewinnt. Nur `admins`.
@@ -97,7 +103,7 @@ und werten `X-Authentik-*` **nicht** aus — sie hängen vor der forward_auth-St
 
 | Endpunkt | Liefert |
 |---|---|
-| `GET /api/internal/attention` | nicht erreichbare Agenten (kritisch > 24 h, Warnung > 1 h), offene RMM-Alarme nach Schwere, ablaufende Lizenzen und Assets (≤ 30 Tage Warnung, ≤ 7 Tage kritisch), fällige Zugangsdaten **nur als Anzahl je Kunde**, offene Sync-Vorschläge, Enrollment-Profile ohne Ablauf bzw. zum Erneuern |
+| `GET /api/internal/attention` | nicht erreichbare Agenten (kritisch > 24 h, Warnung > 1 h), offene RMM-Alarme nach Schwere, ablaufende Lizenzen und Assets (≤ 30 Tage Warnung, ≤ 7 Tage kritisch), fällige Zugangsdaten **nur als Anzahl je Kunde**, offene Sync-Vorschläge, Enrollment-Profile ohne Ablauf bzw. zum Erneuern — **nach Schwere sortiert**, damit ein kritischer Alarm nicht aus der gekappten Liste der Console fällt. Jeder Befund trägt `owner` (Vergleichswert für „Nur meine") und `ownerName` (Anzeigewert) |
 | `GET /api/internal/search?q=&limit=` | dieselbe Funktion wie `GET /api/search` (`globalSearch()` in `server.js`), danach redigiert |
 | `GET /api/internal/reconcile` | `{ unadopted, unadoptedNames, mergedSourcesWithData }` — die Antwort auf `refs: []` |
 

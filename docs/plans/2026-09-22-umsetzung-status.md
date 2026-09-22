@@ -1,5 +1,10 @@
 # Umsetzung Monitoring (`status/`) — Operations-Console-Runde, 2026-09-22
 
+> **Nachtrag Korrekturrunde 1** (am Ende des Dokuments, Abschnitt „Korrekturrunde 1"): Owner als
+> Username + Anzeigename, Ereignis in der Transaktion des Zustandswechsels, Kundenfilter schon in
+> SQL, Suche über den Kundennamen, Zeilenlink-Bezugsrahmen, gekapptes Ereignis-`detail`.
+> Testsstand jetzt **193 grün**.
+
 Auftrag: `docs/superpowers/plans/2026-09-22-auftrag-umsetzung-status.md`.
 Vertrag: `docs/superpowers/specs/2026-09-22-ops-console-design.md` (1.1, 2.2–2.5).
 Dateihoheit eingehalten: geändert wurde nur `status/*` (ohne `lib/customers-sync.js`,
@@ -8,7 +13,7 @@ Dateihoheit eingehalten: geändert wurde nur `status/*` (ohne `lib/customers-syn
 Handbuch) — falls der Orchestrator diese Zeile anders zusammenführen will, ist sie einzeln
 rücknehmbar.
 
-Tests: `status/test/*.test.js` mit dem portablen Node 22 → **188 Tests, 188 grün, 0 rot**
+Tests: `status/test/*.test.js` mit dem portablen Node 22 → **193 Tests, 193 grün, 0 rot**
 (Ausgangsstand 172). Sichtprüfung mit Playwright gegen `scripts/dev/dev-proxy.js --app status
 --upstream 4000 --port 9000`, Demo-Daten aus `seed-demo.js`, A11y mit axe-core 4.13.
 
@@ -309,3 +314,117 @@ Handbuch: **`docs/module/status.md`** (Struktur wie `tickets.md`), Verweis in
   und Schritt 3 nur `customers` neu baut — wer künftig eine Migration schreibt, die `customers`
   berührt, muss diese Reihenfolge im Kopf haben (`lib/db.js`, Kommentar bei
   `migrateCustomersCreatedAtDefault`).
+
+---
+
+# Korrekturrunde 1 (2026-09-22, nach Review)
+
+Quellen: `docs/plans/2026-09-22-review1-fachlogik.md` (Befunde 2, 7, 15, 20, 21),
+`…-review1-frontend.md` (B1, B20, B23), `…-review1-sicherheit.md` (A14) sowie die
+Staging-Beobachtung „`/api/internal/search?q=mu` liefert 0".
+**Tests danach: 193 grün, 0 rot** (vorher 188).
+
+## Befund 2 (P1) — `owner` war der Anzeigename, „Meine Arbeit" blieb leer
+
+Die Attention Queue vergleicht `owner` mit `X-Authentik-Username`; status lieferte den
+Anzeigenamen. Korrektur nach Vorgabe des Orchestrators:
+
+- **Migration 5** (additiv): `alert_acks.acked_by_name`, `monitors.owner_name`. Bestandszeilen
+  bekommen ihren bisherigen Wert in die neue Namensspalte kopiert; der Username lässt sich für sie
+  nicht rekonstruieren und bleibt, wie er ist. Das betrifft ausschließlich Zeilen, die zwischen
+  Migration 4 und 5 entstanden sind — im Staging genau die Testquittierungen.
+- `status/server.js`: neuer Helfer `actor(req)` → `{ username, name }` aus
+  `X-Authentik-Username` / `X-Authentik-Name`, ersetzt `actorName()` an allen fünf Stellen.
+  `/api/me` liefert jetzt zusätzlich `username`.
+- `AttentionItem`: `owner` = **Username**, `ownerName` = Anzeigename. Zusätzlich
+  `ownerUsername` (derselbe Wert wie `owner`) — der Review schlug diese Schreibweise vor, der
+  Orchestrator entschied für `owner`; beide Felder auszuliefern kostet nichts und lässt die
+  Console auf jedem der beiden Namen filtern. **Abstimmbedarf**: `tickets` muss dieselbe
+  Entscheidung treffen, sonst ist die Inkonsistenz nur verschoben.
+- `POST …/assign` **ohne** `owner` im Rumpf heißt jetzt „der angemeldete Nutzer übernimmt" — die
+  Oberfläche schickt keinen Namen mehr, der serverseitig wieder einem Konto zugeordnet werden
+  müsste. Ein fremder Name bleibt Freitext und steht in beiden Spalten. Neue Aktion `unassign`
+  in der Alarmkarte, statt den Knopftext auszuwerten.
+- Angezeigt wird überall `ownerName` bzw. `ack.byName`; der Username erscheint nie in der
+  Oberfläche, wohl aber im Änderungslog (`Anna Schmidt (a.schmidt) ist zuständig`).
+
+Live geprüft (Dev-Proxy, Port 4002): `/api/me` → `username`, `ack` → `{ackedBy:"m.haeberle",
+ackedByName:"Moritz"}`, Fan-out-Item → `owner:"m.haeberle"`, `ownerName:"Moritz"`, Problemtext
+„(quittiert von Moritz)".
+
+## Befund 7 (P2) — Ereignis lag außerhalb der Transaktion des Zustandswechsels
+
+`lib/scheduler.js`: `monitor_state`-Update, `last_ok_at`, Vorfall öffnen/schließen, Verfall von
+Quittierung/Eskalation **und** `emitTransitionEvent()` laufen jetzt in einer
+`db.transaction(...)`. `dispatchAlerts()` bleibt bewusst draußen — es spricht mit dem Netz und
+dürfte keine Schreibsperre halten.
+
+Damit der allererste `emit()` innerhalb der Transaktion gelingt, legt `lib/events.js` die
+Outbox-Tabelle jetzt **synchron** an (`adapter.init()` selbst aufrufen) und startet den
+Versandtimer erst danach; vorher hing das an `start()`, das asynchron ist.
+
+Neuer Test (`test/events.test.js`): ein Heartbeat ohne Signal läuft durch `evaluateMonitor` — nach
+dem Aufruf stehen Zustand `down`, ein offener Vorfall und das Ereignis
+`backup.heartbeat.missed` gemeinsam da.
+
+## Befund 15 (P2) — Kundenakte las den ganzen Stack
+
+`collectAlerts(db, { …, customerId })` engt Monitore, Quittierungen und Störungsmeldungen schon
+in SQL ein (`WHERE m.customer_id = ?`). `GET /api/internal/customers/:centralId/summary` benutzt
+das statt des nachgelagerten `.filter()`. Test: mit `customerId` kommen nur Befunde dieses Kunden,
+ohne kommen die stackinternen dazu.
+
+## Befund 20 / 21 (P3)
+
+- Toter Ternär in `lib/attention.js` (`row.kind === "heartbeat" ? "critical" : "critical"`) zu
+  `severity: "critical"` vereinfacht.
+- `lib/search.js`: Teilen sich mehrere Kunden einen Host, bekommt der Domain-Treffer **keinen**
+  Kunden mehr (vorher den des zuerst gelesenen Monitors, die übrigen verschwanden). `sub` nennt
+  die Zahl: „2 Monitore · 2 Kunden". Eigener Test.
+
+## Staging: `search?q=mu` lieferte 0 — geprüft und behoben
+
+Die Demo-Monitore heißen `Website`, `Mailserver`, `Zertifikat`, `Blacklist Mailserver`,
+`Domain-Ablauf`, `E-Mail-Sicherheit`, `DNS-Änderung`, `Mailserver SMTP`, Ziele sind
+`example.com`/`example.org`. **Keiner** enthält „mu" — nur die Kundennamen („Musterbau GmbH",
+„Kanzlei Muster & Partner"). Die 0 war also korrekt, aber nutzlos: wer einen Kunden sucht, will
+dessen Monitore sehen. `lib/search.js` bewertet den Kundennamen jetzt mit (Gewicht 0,7, unter
+Name 1,0 und Ziel 0,9). Live geprüft: `q=mu` liefert jetzt die Monitore von „Musterbau GmbH".
+
+## Frontend B1 / B20 / B23
+
+- **B1**: Der Name bleibt im `<th scope="row">` — er *ist* die Zeilenüberschrift und benennt für
+  Screenreader jede Zelle der Zeile; ihn in ein `<td>` zu verschieben, hieße Semantik gegen einen
+  CSS-Selektor einzutauschen. Stattdessen steht der Bezugsrahmen jetzt zusätzlich in
+  `status/public/styles.css`:
+  `.data-table tbody tr:has(> :is(td, th) > .row-link) { position: relative; }`
+  Damit ist status unabhängig davon, wann die Korrektur in `shared/tokens.css` landet — und die
+  Regel bleibt richtig, wenn sie ankommt (identische Bedingung, keine Überschreibung).
+- **B20**: Der zusätzliche Zeilen-Klickzuhörer ist entfernt; `.row-link::after` erledigt es
+  allein.
+- **B23**: `style="cursor:pointer"` raus, `.monitor-row { cursor: pointer }` in `styles.css`.
+
+## Sicherheit A14
+
+- `status/server.js`, Summary: Kommentar am Statusseiten-Token — teilbar und `policy: "open"`,
+  also keine Rechteumgehung, aber ein bearer-artiger Wert in einer Fan-out-Antwort, den beim
+  nächsten Umbau niemand für harmlos halten soll.
+- `lib/scheduler.js`: `detail` wird vor dem Emit auf 300 Zeichen gekappt (`shortDetail()`).
+  Vorher konnte eine lange Whois- oder DNS-Diff-Meldung `data` über 4 KB treiben — `validateEvent`
+  verwirft das Ereignis dann **komplett und still**, ausgerechnet beim interessanten Ausfall.
+  Eigener Test.
+
+## Nicht geprüft in dieser Runde
+
+Die Sichtprüfung im Browser fiel aus: der Playwright-MCP-Server war während der Korrekturrunde
+nicht verbunden. Die Änderungen an der Oberfläche (B1/B20/B23, `ownerName` in Karte und
+Detailansicht, neue `unassign`-Aktion) sind **nicht** visuell nachgeprüft, nur durch Tests und
+einen Smoke-Test der API abgesichert. Die Screenshots in `docs/plans/qa/status/` zeigen den Stand
+vor der Korrekturrunde. Bitte in der QA-Nachher-Runde einmal die Monitorliste anklicken (Zeile
+trifft den richtigen Monitor, Abzeichen sind klickbar) und die Alarmkarte mit Zuständigkeit
+ansehen.
+
+Weitere Nennungen von `status/` in den Berichten sind **positive** Beispiele (`deepLinkParams()`
+als Vorlage für go/speak/customers, `shared/dialog.js`-Nutzung als Vorlage für know/pass/…) oder
+liegen beim Orchestrator (Caddy-Importreihenfolge). Befund 19 (unvereinbare Score-Skalen) wird in
+`customers/lib/console/search.js` gelöst; status liefert bereits 0–1.

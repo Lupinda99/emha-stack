@@ -293,82 +293,104 @@
     };
   }
 
+  // Review-Korrektur B11 (docs/plans/2026-09-22-review1-frontend.md): URLs aus dem Fan-out über die
+  // 15 Module (Attention Queue) ungeprüft in href/location.assign zu übernehmen, erlaubt einer
+  // kompromittierten oder fehlerhaften Quelle ein `javascript:`-Ziel — die CSP (script-src 'self')
+  // hält das nicht auf, weil kein externes Skript geladen wird. Nur http(s) durchlassen.
+  function safeUrl(raw) {
+    try {
+      const u = new URL(raw, location.origin);
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      return u.href;
+    } catch {
+      return null;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Attention Queue
   // ---------------------------------------------------------------------
   const SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
-  const SEVERITY_TEXT = { critical: "● kritisch", warning: "! warnung", info: "i info" };
-  const SEVERITY_BADGE = { critical: "badge-danger", warning: "badge-warn", info: "badge-info" };
+  // Wortlaut aus shared/tokens.css (Kommentar bei .attention-row: "● kritisch, ! Warnung, i Info" —
+  // das Zeichen ist aria-hidden, das Wort trägt die Aussage für alle, die die Farbe nicht sehen).
+  const SEVERITY_SIGN = { critical: "●", warning: "!", info: "i" };
+  const SEVERITY_WORD = { critical: "kritisch", warning: "Warnung", info: "Info" };
 
   let queueState = { items: [], mineItems: [], degraded: [], healthy: null, mineOn: false, available: false };
 
-  function labeled(labelText, valueText) {
-    const wrap = document.createElement("span");
-    const label = document.createElement("span");
-    label.className = "field-label";
-    label.textContent = labelText;
-    const value = document.createElement("span");
-    value.className = "field-value";
-    value.textContent = valueText;
-    wrap.appendChild(label);
-    wrap.appendChild(value);
-    return wrap;
+  function metaField(labelText, valueText) {
+    const span = document.createElement("span");
+    span.textContent = `${labelText}: ${valueText}`;
+    return span;
   }
 
+  // Markup laut Review-Korrektur B7 (docs/plans/2026-09-22-review1-frontend.md): geteilte Klassen
+  // aus shared/tokens.css (.attention-row/-severity/-sign/-main/-object/-problem/-meta/-action),
+  // Schwere über row.classList.add("is-" + item.severity) statt eines lokalen data-Attributs —
+  // die vorherige dashboard-eigene .attention-row-Kopie kollidierte mit der geteilten Regel
+  // (align-items/flex-wrap gingen verloren, rechtsbündige Elemente rutschten nach links).
   function buildAttentionRow(item) {
     const row = document.createElement("div");
-    row.className = "attention-row";
-    row.dataset.severity = item.severity;
+    row.className = `attention-row is-${item.severity}`;
 
-    const top = document.createElement("div");
-    top.className = "attention-row-top";
+    const severity = document.createElement("span");
+    severity.className = "attention-severity";
+    const sign = document.createElement("span");
+    sign.className = "attention-sign";
+    sign.setAttribute("aria-hidden", "true");
+    sign.textContent = SEVERITY_SIGN[item.severity] || "";
+    severity.appendChild(sign);
+    severity.appendChild(document.createTextNode(SEVERITY_WORD[item.severity] || item.severity));
+    row.appendChild(severity);
 
-    const badge = document.createElement("span");
-    badge.className = `badge ${SEVERITY_BADGE[item.severity] || "badge-info"}`;
-    badge.textContent = SEVERITY_TEXT[item.severity] || item.severity;
-    top.appendChild(badge);
+    const main = document.createElement("div");
+    main.className = "attention-main";
 
     if (item.customer && item.customer.id) {
       const custLink = document.createElement("a");
       custLink.href = customerRecordUrl(item.customer.id);
       custLink.textContent = item.customer.name;
-      top.appendChild(custLink);
+      main.appendChild(custLink);
+      main.appendChild(document.createTextNode(" "));
     }
 
-    if (item.object && item.object.url) {
-      const objLink = document.createElement("a");
-      objLink.className = "attention-row-object";
-      objLink.href = item.object.url;
-      objLink.textContent = item.object.label;
-      top.appendChild(objLink);
+    if (item.object) {
+      const safeObjUrl = item.object.url ? safeUrl(item.object.url) : null;
+      const objEl = document.createElement(safeObjUrl ? "a" : "span");
+      objEl.className = "attention-object";
+      if (safeObjUrl) objEl.href = safeObjUrl;
+      objEl.textContent = item.object.label;
+      main.appendChild(objEl);
     }
-
-    const age = document.createElement("span");
-    age.className = "attention-age";
-    age.textContent = formatAge(item.since);
-    top.appendChild(age);
-    row.appendChild(top);
 
     const problem = document.createElement("p");
-    problem.className = "attention-row-problem";
+    problem.className = "attention-problem";
     problem.textContent = item.problem || "";
-    row.appendChild(problem);
+    main.appendChild(problem);
 
     const meta = document.createElement("div");
-    meta.className = "attention-row-meta";
-    meta.appendChild(labeled("Auswirkung", item.impact || "—"));
-    meta.appendChild(labeled("Zuständig", item.owner || "nicht zugewiesen"));
-    row.appendChild(meta);
+    meta.className = "attention-meta";
+    meta.appendChild(metaField("Alter", formatAge(item.since)));
+    meta.appendChild(metaField("Auswirkung", item.impact || "—"));
+    // Vertrag (Korrekturrunde): owner = Username (nur für mine=1-Filterung), ownerName = Anzeige.
+    // Die Queue zeigt immer den Anzeigenamen, nie den rohen Username.
+    meta.appendChild(metaField("Zuständig", item.ownerName || item.owner || "nicht zugewiesen"));
+    main.appendChild(meta);
+
+    row.appendChild(main);
 
     if (item.action && item.action.url) {
-      const actionWrap = document.createElement("div");
-      actionWrap.className = "attention-row-action";
-      const btn = document.createElement("a");
-      btn.className = "btn btn-primary btn-sm";
-      btn.href = item.action.url;
-      btn.textContent = item.action.label;
-      actionWrap.appendChild(btn);
-      row.appendChild(actionWrap);
+      const safeActionUrl = safeUrl(item.action.url);
+      if (safeActionUrl) {
+        const actionWrap = document.createElement("div");
+        actionWrap.className = "attention-action";
+        const btn = document.createElement("a");
+        btn.className = "btn btn-primary btn-sm";
+        btn.href = safeActionUrl;
+        btn.textContent = item.action.label;
+        actionWrap.appendChild(btn);
+        row.appendChild(actionWrap);
+      }
     }
 
     return row;

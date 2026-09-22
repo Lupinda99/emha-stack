@@ -16,6 +16,9 @@
 
 const nodeCrypto = require("crypto");
 const { CustomersUnavailableError } = require("./lib/customers-sync");
+// Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
+// node:20-alpine ladbar bleiben (siehe Dateikopf).
+const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
 
 // Timing-sicherer Vergleich, wie an jeder anderen Stelle im Stack mit einem gemeinsamen Geheimnis
 // (server.js' eigene Internal-Auth-Sperre, tickets/server.js' Cockpit-Endpunkt).
@@ -189,6 +192,44 @@ function daysUntilIso(iso) {
 
 const ALERT_SEVERITY_MAP = { critical: "critical", error: "critical", warning: "warning", info: "info" };
 
+// `mine=1` in der Console vergleicht `owner` mit dem **Anmeldenamen** (`X-Authentik-Username`),
+// angezeigt wird dagegen etwas Lesbares (Review 1, Befund 2: in tickets/status war beides
+// dasselbe Feld, weshalb „Nur meine" im Betrieb immer leer blieb). doku trennt das ab jetzt:
+// `owner` ist der Vergleichswert, `ownerName` der Anzeigewert.
+//
+// EINSCHRÄNKUNG, bewusst nicht geraten: doku speichert als Handelnden `currentUser(req)`, und das
+// ist die **E-Mail-Adresse**, solange Authentik eine liefert (`server.js`, `currentUser`). Den
+// Anmeldenamen kennt die Zeile nicht. Als Vergleichswert wird deshalb der lokale Teil vor dem @
+// benutzt — in dieser Installation ist er gleich dem Anmeldenamen, garantiert ist es nicht.
+// Der Anzeigewert bleibt unverändert die gespeicherte Angabe, es wird nichts erfunden. Sauber
+// wird das erst, wenn die Quittierungsroute den Anmeldenamen mitschreibt (`rmm-routes.js` +
+// Migration — Dateihoheit RMM-Agent, im Bericht vermerkt).
+function ownerFields(actor) {
+  const value = String(actor || "").trim();
+  if (!value) return { owner: null, ownerName: null };
+  const at = value.indexOf("@");
+  return { owner: at > 0 ? value.slice(0, at) : value, ownerName: value };
+}
+
+// Reihenfolge der Befunde (Review 1, Befund 3 — P1): die Console kappt die Liste, bevor sie
+// sortiert. Lieferte doku sie in Abfragereihenfolge, verschwänden ab 25 offline gemeldeten
+// Agenten sämtliche kritischen Alarme aus der Queue, ohne dass es jemandem auffiele. Also wird
+// hier sortiert, bevor irgendetwas gekappt werden kann: erst nach Schwere, dann das Ältere zuerst
+// (ein Befund, der seit drei Tagen liegt, ist dringender als der von vorhin), zuletzt nach `id`,
+// damit die Reihenfolge zwischen zwei Abrufen stabil bleibt.
+const ATTENTION_SEVERITY_RANK = { critical: 0, warning: 1, info: 2 };
+function sortAttentionItems(items) {
+  return items.sort((a, b) => {
+    const rank = (ATTENTION_SEVERITY_RANK[a.severity] ?? 3) - (ATTENTION_SEVERITY_RANK[b.severity] ?? 3);
+    if (rank !== 0) return rank;
+    // `since: null` (Ablaufbefunde) hat keinen Zeitbezug und sortiert hinter die datierten.
+    const at = a.since ? Date.parse(a.since) : Number.POSITIVE_INFINITY;
+    const bt = b.since ? Date.parse(b.since) : Number.POSITIVE_INFINITY;
+    if (at !== bt) return at - bt;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+}
+
 async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials } = {}) {
   const index = await customerIndex(pool);
   const items = [];
@@ -208,8 +249,11 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
         ORDER BY CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END,
                  al.opened_at ASC LIMIT 200`
     ),
+    // `detected_at`, nicht `created_at`: die Tabelle heißt ihre Zeitspalte seit Migration 007 so
+    // (Staging-Befund Review 1 — die Abfrage endete mit „column s.created_at does not exist" und
+    // riss den ganzen Endpunkt in einen 500).
     pool.query(
-      `SELECT s.customer_id, count(*)::int AS n, min(s.created_at) AS oldest
+      `SELECT s.customer_id, count(*)::int AS n, min(s.detected_at) AS oldest
          FROM rmm_sync_suggestions s JOIN customers c ON c.id = s.customer_id AND c.deleted_at IS NULL
         WHERE s.status = 'pending' GROUP BY s.customer_id`
     ),
@@ -248,6 +292,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       since,
       impact: "Keine aktuellen Messwerte, keine Fernwartung auf diesem Gerät.",
       owner: null,
+      ownerName: null,
       action: { label: "Agenten ansehen", url: deepLink(domain, index, a.customer_id, "/agenten") },
     });
   }
@@ -262,7 +307,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       problem: al.device_name ? `${al.title} — ${al.device_name}` : al.title,
       since: al.opened_at ? new Date(al.opened_at).toISOString() : null,
       impact: null,
-      owner: al.acknowledged_by || null,
+      ...ownerFields(al.acknowledged_by),
       action: { label: "Alarm öffnen", url: deepLink(domain, index, al.customer_id, "/alarme") },
     });
   }
@@ -279,6 +324,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       since: null,
       impact: daysLeft !== null && daysLeft < 0 ? "Bereits abgelaufen." : null,
       owner: null,
+      ownerName: null,
       action: { label: "Abläufe ansehen", url: deepLink(domain, index, l.customer_id, "/ablauf") },
     });
   }
@@ -294,6 +340,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       since: null,
       impact: null,
       owner: null,
+      ownerName: null,
       action: { label: "Abläufe ansehen", url: deepLink(domain, index, a.customerId, "/ablauf") },
     });
   }
@@ -324,6 +371,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       since: null,
       impact: null,
       owner: null,
+      ownerName: null,
       action: { label: "Zugangsdaten öffnen", url: deepLink(domain, index, localId, "/zugangsdaten") },
     });
   }
@@ -343,6 +391,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       since: s.oldest ? new Date(s.oldest).toISOString() : null,
       impact: null,
       owner: null,
+      ownerName: null,
       action: { label: "Geräte ansehen", url: deepLink(domain, index, s.customer_id, "/geraete") },
     });
   }
@@ -360,6 +409,7 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
         since: p.created_at ? new Date(p.created_at).toISOString() : null,
         impact: "Ein unbefristeter Token bleibt gültig, bis ihn jemand widerruft.",
         owner: null,
+        ownerName: null,
         action: { label: "Agenten ansehen", url },
       });
       continue;
@@ -384,11 +434,13 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
         ? "Nach Ablauf lehnt der Server neue Installationen aus diesem Paket ab."
         : "Das Paket auf der Freigabe trägt einen alten Token im Klartext.",
       owner: null,
+      ownerName: null,
       action: { label: "Agenten ansehen", url },
     });
   }
 
-  return { items };
+  // Sortiert, bevor die Console kappt (Review 1, Befund 3).
+  return { items: sortAttentionItems(items) };
 }
 
 // --- Console-Suche ------------------------------------------------------------------------------
@@ -476,6 +528,85 @@ async function countRowsFor(pool, localId) {
     total += n;
   }
   return { counts, total };
+}
+
+// --- Umschlüsselung bei der Übernahme (Review 1, Befund A1 — P1) --------------------------------
+//
+// Die AES-GCM-AAD jedes verschlüsselten Feldes ist `table:field:customerId` (crypto-fields.js).
+// Ein reines `UPDATE … SET customer_id = <ziel>` ändert damit den Schlüsselkontext, ohne das
+// Chiffrat anzufassen: jedes Passwort des Quellkunden wäre danach **dauerhaft** nicht mehr
+// entschlüsselbar (der Auth-Tag schlägt fehl). Bei echten Kundendaten ist das unumkehrbarer
+// Verlust. Deshalb wird jedes betroffene Chiffrat in derselben Transaktion mit der ALTEN AAD
+// entschlüsselt und mit der NEUEN wieder verschlüsselt.
+//
+// Die Spaltenliste (`specs`) kommt von außen: sie enthält die RECORD_TYPE_REGISTRY aus server.js,
+// die es hier nicht gibt. Ein `spec` ist
+//   { table, column, key, via: "customer" | "location" }
+// `key` ist die Spalte, über die eine Zeile eindeutig adressierbar ist (`network_overview` hat
+// kein `id`, sondern `location_id` als Primärschlüssel). `via: "location"` gilt für `wlans`: die
+// Tabelle hat kein eigenes `customer_id`, ihre AAD hängt am Kunden des STANDORTS — sie zieht mit
+// der Location um und ändert damit ihren Schlüsselkontext, ohne je in einer customer_id-Tabelle
+// aufzutauchen. Genau diese Zeile wäre sonst unbemerkt zerstört worden.
+//
+// Tabellen- und Spaltennamen stammen ausschließlich aus dieser Liste, nie aus einer Anfrage;
+// der Kunde bleibt Platzhalter.
+async function encryptedRowsForCustomer(db, spec, sourceId) {
+  const sql =
+    spec.via === "location"
+      ? `SELECT t.${spec.key} AS k, t.${spec.column} AS v
+           FROM ${spec.table} t JOIN locations l ON l.id = t.location_id
+          WHERE l.customer_id = $1 AND t.${spec.column} <> ''`
+      : `SELECT ${spec.key} AS k, ${spec.column} AS v
+           FROM ${spec.table} WHERE customer_id = $1 AND ${spec.column} <> ''`;
+  const { rows } = await db.query(sql, [sourceId]);
+  return rows;
+}
+
+// Für die Vorschau: wie viele Chiffrate werden angefasst. Eine eigene Zahl, weil sie etwas
+// anderes bedeutet als „n Datensätze umgehängt" — hier wird der Inhalt neu verschlüsselt.
+async function countEncryptedForTakeover(db, specs, sourceId) {
+  const perColumn = [];
+  let total = 0;
+  for (const spec of specs) {
+    const rows = await encryptedRowsForCustomer(db, spec, sourceId);
+    if (rows.length > 0) {
+      perColumn.push({ column: `${spec.table}.${spec.column}`, n: rows.length });
+      total += rows.length;
+    }
+  }
+  return { total, perColumn };
+}
+
+// Die eigentliche Umschlüsselung. Läuft als ERSTER Schritt der Transaktion, solange die Zeilen
+// noch über den Quellkunden auffindbar sind. Ein einziges nicht entschlüsselbares Feld bricht
+// alles ab (Fehler mit `rekeyFailed = true`) — ein Teilzustand (halb umgeschlüsselt, halb
+// umgehängt) wäre schlimmer als gar keine Übernahme, weil danach niemand mehr weiß, welche Zeile
+// welchen Schlüsselkontext hat.
+async function rekeyEncryptedForTakeover(client, specs, sourceId, targetId) {
+  let rekeyed = 0;
+  for (const spec of specs) {
+    const rows = await encryptedRowsForCustomer(client, spec, sourceId);
+    if (rows.length === 0) continue;
+    const oldAad = fieldAad(spec.table, spec.column, sourceId);
+    const newAad = fieldAad(spec.table, spec.column, targetId);
+    for (const row of rows) {
+      const plain = decryptField(row.v, oldAad);
+      if (isDecryptFailure(plain)) {
+        const err = new Error(
+          `Ein verschlüsseltes Feld (${spec.table}.${spec.column}) ließ sich nicht entschlüsseln. ` +
+            `Die Übernahme wurde abgebrochen — es wurde nichts verändert.`
+        );
+        err.rekeyFailed = true;
+        throw err;
+      }
+      await client.query(`UPDATE ${spec.table} SET ${spec.column} = $1 WHERE ${spec.key} = $2`, [
+        encryptField(plain, newAad),
+        row.k,
+      ]);
+      rekeyed += 1;
+    }
+  }
+  return rekeyed;
 }
 
 async function buildReconcile(pool) {
@@ -660,5 +791,10 @@ module.exports = {
   agentSeverity,
   expirySeverity,
   daysUntilIso,
+  sortAttentionItems,
+  ownerFields,
+  encryptedRowsForCustomer,
+  countEncryptedForTakeover,
+  rekeyEncryptedForTakeover,
   MERGE_COUNT_TABLES,
 };

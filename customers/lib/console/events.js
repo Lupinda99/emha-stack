@@ -62,30 +62,51 @@ function recordEvent(db, event, { app = "customers", log = console } = {}) {
   return v.value.event_id;
 }
 
-// Annahme eines Batches von einer App. Liefert { error } bei einem formalen Fehler des Rumpfes
-// (400) oder { value: { accepted, ignored } }. `ignored` sind Ereignisse, die es schon gab —
-// `event_id` ist der Idempotenzschlüssel, doppelte Zustellung ist ein No-Op, kein Fehler.
+// Annahme eines Batches von einer App. Liefert { error } nur bei einem formalen Fehler des
+// RUMPFES (400: keine Liste, zu groß, unbekannte Herkunfts-App) — sonst
+// { value: { accepted, ignored, rejected, errors } }.
+//
+// JE EREIGNIS, NICHT JE BATCH: ein einzelnes ungültiges Ereignis (etwa ein Typ, den der Katalog
+// der App schon kennt und der des Kundenstamms noch nicht) darf die bis zu 99 gültigen daneben
+// nicht mitreißen. Vorher antwortete die Route mit 400, der Client hielt das für „dieser Batch
+// wird nie angenommen" und setzte ALLE Zeilen auf `dead_at` (Review 1, Befund 9).
+//
+// `ignored` sind Ereignisse, die es schon gab — `event_id` ist der Idempotenzschlüssel, doppelte
+// Zustellung ist ein No-Op. `rejected` sind die abgewiesenen; `errors` nennt die ersten fünf
+// Gründe, damit ein Versionsversatz im Protokoll der sendenden App sichtbar wird.
+const MAX_REPORTED_ERRORS = 5;
+
 function ingest(db, body, { app } = {}) {
   const slug = String(app || "").trim();
   if (!slug || !bySlug(slug)) return { error: "Unbekannte Herkunfts-App (X-Origin-App)" };
   const list = body && Array.isArray(body.events) ? body.events : null;
   if (!list) return { error: "Feld events (Liste) erforderlich" };
-  if (list.length === 0) return { value: { accepted: 0, ignored: 0 } };
+  if (list.length === 0) return { value: { accepted: 0, ignored: 0, rejected: 0 } };
   if (list.length > MAX_BATCH) return { error: `Höchstens ${MAX_BATCH} Ereignisse je Anfrage` };
 
   const rows = [];
+  const errors = [];
+  let rejected = 0;
   for (let i = 0; i < list.length; i++) {
     const v = validateEvent(list[i]);
-    if (v.error) return { error: `Ereignis ${i + 1}: ${v.error}` };
+    if (v.error) {
+      rejected += 1;
+      if (errors.length < MAX_REPORTED_ERRORS) errors.push(`Ereignis ${i + 1}: ${v.error}`);
+      continue;
+    }
     rows.push(rowOf(v.value, slug, Date.now()));
   }
   const stmt = db.prepare(insertSql);
-  const written = db.transaction(() => {
-    let n = 0;
-    for (const row of rows) n += stmt.run(row).changes;
-    return n;
-  })();
-  return { value: { accepted: written, ignored: rows.length - written } };
+  const written = rows.length
+    ? db.transaction(() => {
+        let n = 0;
+        for (const row of rows) n += stmt.run(row).changes;
+        return n;
+      })()
+    : 0;
+  const value = { accepted: written, ignored: rows.length - written, rejected };
+  if (errors.length) value.errors = errors;
+  return { value };
 }
 
 // Aufbewahrung: 180 Tage. Läuft im selben Timer wie die Papierkorb-Aufräumung.

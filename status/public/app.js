@@ -333,12 +333,14 @@ function alertCardHtml(alert) {
   // Abhängigkeiten nur, wenn der Monitor sie wirklich gepflegt hat — nichts erfinden.
   if (alert.dependsOn) facts.push(factRowHtml("Abhängig von", escapeHtml(alert.dependsOn)));
   facts.push(factRowHtml("Wartungsfenster", alert.maintenanceActive ? `${signed("!", "aktiv", "badge-info")}` : `<span class="muted">keins aktiv</span>`));
-  facts.push(factRowHtml("Zuständig", alert.owner ? escapeHtml(alert.owner) : `<span class="muted">nicht zugewiesen</span>`));
+  // Angezeigt wird immer der Anzeigename; der Username daneben ist das, wonach die Console
+  // „Meine Arbeit" filtert, und gehört nicht in die Oberfläche.
+  facts.push(factRowHtml("Zuständig", alert.ownerName ? escapeHtml(alert.ownerName) : `<span class="muted">nicht zugewiesen</span>`));
   if (alert.ack) {
     facts.push(
       factRowHtml(
         "Quittiert",
-        `${escapeHtml(alert.ack.by)} <span class="muted">${escapeHtml(fmtDate(alert.ack.at))}${alert.ack.until ? ` · bis ${fmtDate(alert.ack.until)}` : ""}</span>${alert.ack.note ? `<br><span class="muted">${escapeHtml(alert.ack.note)}</span>` : ""}`
+        `${escapeHtml(alert.ack.byName || alert.ack.by)} <span class="muted">${escapeHtml(fmtDate(alert.ack.at))}${alert.ack.until ? ` · bis ${fmtDate(alert.ack.until)}` : ""}</span>${alert.ack.note ? `<br><span class="muted">${escapeHtml(alert.ack.note)}</span>` : ""}`
       )
     );
   }
@@ -351,7 +353,7 @@ function alertCardHtml(alert) {
         ${me.isAdmin ? (alert.ack
           ? `<button type="button" class="btn btn-ghost" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
           : `<button type="button" class="btn btn-primary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
-        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="assign" data-monitor="${alert.monitorId}">${alert.owner === me.name ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
+        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="${alert.owner && alert.owner === me.username ? "unassign" : "assign"}" data-monitor="${alert.monitorId}">${alert.owner && alert.owner === me.username ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
         ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
         ${ticketUrl ? `<a class="btn btn-ghost" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>` : ""}
         <button type="button" class="btn btn-ghost" data-alert-action="open" data-monitor="${alert.monitorId}">Monitor öffnen</button>
@@ -572,8 +574,11 @@ function wireAlertActions() {
       if (action === "unack") {
         await api(`/api/monitors/${monitorId}/unack`, { method: "POST", body: {} });
       } else if (action === "assign") {
-        const giveBack = trigger.textContent.trim().startsWith("Zuständigkeit");
-        await api(`/api/monitors/${monitorId}/assign`, { method: "POST", body: { owner: giveBack ? "" : me.name } });
+        // Ohne `owner` im Rumpf setzt der Server den angemeldeten Nutzer — die Oberfläche
+        // schickt keinen Namen mehr, den der Server erst wieder einem Konto zuordnen müsste.
+        await api(`/api/monitors/${monitorId}/assign`, { method: "POST", body: {} });
+      } else if (action === "unassign") {
+        await api(`/api/monitors/${monitorId}/assign`, { method: "POST", body: { owner: "" } });
       }
       render();
     } catch (err) {
@@ -693,7 +698,7 @@ async function renderMonitors() {
     <thead><tr><th scope="col">Name</th><th scope="col">Kunde</th><th scope="col">Typ</th><th scope="col">Zustand</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th><th scope="col" class="num">90 d</th><th scope="col">Letzte Prüfung</th></tr></thead>
     <tbody>${filtered
       .map(
-        (m) => `<tr data-id="${m.id}" class="monitor-row" style="cursor:pointer;">
+        (m) => `<tr data-id="${m.id}" class="monitor-row">
       <th scope="row" data-label="Name"><a class="row-link" href="#/monitors?monitor=${m.id}">${escapeHtml(m.name)}</a>${m.active ? "" : ` <span class="badge">Pausiert</span>`}</th>
       <td data-label="Kunde">${escapeHtml(customerName(m.customerId) || "—")}</td>
       <td data-label="Typ">${escapeHtml(KIND_LABELS[m.kind] || m.kind)}</td>
@@ -707,12 +712,10 @@ async function renderMonitors() {
       )
       .join("")}</tbody>
   </table></div>`;
-  body.querySelectorAll(".monitor-row").forEach((row) =>
-    row.addEventListener("click", (ev) => {
-      if (ev.target.closest("a")) return; // der Link erledigt es selbst (inkl. Strg-Klick)
-      row.querySelector(".row-link")?.click();
-    })
-  );
+  // Kein zusätzlicher Zeilen-Klickzuhörer: `.row-link::after` (shared/tokens.css) spannt den Link
+  // über die ganze Zeile, der Bezugsrahmen steht in styles.css. Ein zweiter Mechanismus daneben
+  // wäre toter Code und verdeckte beim Lesen, dass der erste schon alles erledigt
+  // (docs/plans/2026-09-22-review1-frontend.md, Befund B20).
 }
 
 // Every dialog form in this file builds its fields with this helper — shared/tokens.css's .field
@@ -1266,7 +1269,7 @@ async function openMonitorDetail(id) {
     <div class="table-wrap" style="margin:var(--space-3) 0;">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
-      <div><dt>Zuständig</dt><dd${m.owner ? "" : ' class="is-empty"'}>${m.owner ? escapeHtml(m.owner) : "nicht zugewiesen"}</dd></div>
+      <div><dt>Zuständig</dt><dd${m.ownerName ? "" : ' class="is-empty"'}>${m.ownerName ? escapeHtml(m.ownerName) : "nicht zugewiesen"}</dd></div>
       <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? escapeHtml(m.ticketRef) : "nicht verknüpft"}</dd></div>
       <div><dt>Verfügbarkeit 24 h</dt><dd>${fmtPct(m.availability.h24)}</dd></div>
       <div><dt>Verfügbarkeit 7 Tage</dt><dd>${fmtPct(m.availability.d7)}</dd></div>

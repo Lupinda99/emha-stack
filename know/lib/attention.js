@@ -28,7 +28,12 @@ function buildAttentionItems(rows, publicBaseUrl) {
       problem: "Prüfung fällig",
       since: new Date(r.due_since).toISOString(),
       impact: null,
+      // owner/ownerName (2026-09-22, Review-Runde 1, Fachlogik Befund 2/Vertrag 2.1: owner ist der
+      // Username für den "Nur meine"-Filter, ownerName die Anzeigeform): eine überfällige Prüfung
+      // ist niemandem zugewiesen, beide bleiben null -- kein Verwechslungsrisiko wie bei
+      // tickets/customers, know hatte vorher nur `owner`, jetzt beide Felder für den Vertrag.
       owner: null,
+      ownerName: null,
       action: { label: "Prüfen", url },
     };
   });

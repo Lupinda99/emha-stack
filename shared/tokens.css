@@ -191,6 +191,13 @@
   --w-page: 960px;
   --page-max: var(--w-page);
 
+  /* Höhe der Kopfleiste. Steht als Token da, weil sich etwas darunter daran
+     ausrichten muss: die Kundenzeile der Shell klebt auf dem Telefon bei
+     top: var(--header-h) und wäre bei top: 0 exakt hinter der Kopfleiste
+     verschwunden — genau der Fehler, den diese Zahl als Literal an zwei Stellen
+     provoziert hat. */
+  --header-h: 56px;
+
   /* Feine Punktrasterung des Seitenhintergrunds — das Patchfeld hinter allem.
      Sie darf nur in wirklich leeren Bereichen auffallen und nie mit Inhalt
      konkurrieren. */
@@ -264,8 +271,27 @@
   --surface-2: color-mix(in srgb, var(--text) 8%, transparent);
   --success: var(--ok);          /* deckt doku var(--success, #2e9e5b) ab */
   --warning: var(--warn);        /* deckt doku var(--warning, #c98a00) ab */
-  --accent-contrast: #fff;       /* themenunabhängig, s. Kommentar --accent-solid */
   --shadow-2: var(--shadow-lg);  /* alter Name aus tickets, zeigt auf die echte Stufe */
+
+  /* --- Schrift auf gefärbter Fläche ----------------------------------------
+     ZWEI Token, weil es zwei Flächen gibt und keine Farbe auf beiden trägt.
+     Gemessen:
+
+                         --accent            --accent-solid
+       hell   weiß        8,66:1              8,66:1
+       dunkel weiß        2,96:1  ← durchfällt 5,24:1
+       dunkel --bg        6,07:1              3,43:1  ← durchfällt
+
+     Im hellen Thema sind beide Töne derselbe Wert, im dunklen nicht: --accent
+     ist dort ein heller Blauton für Text und Linien, --accent-solid ein
+     dunklerer zum Füllen. Ein gemeinsames Token müsste im Dunkeln entweder auf
+     der einen oder der anderen Fläche unter 4,5:1 fallen — deshalb steht am
+     Namen, wozu er gehört, und nicht nur, was er ist. */
+  --accent-contrast: #fff;       /* NUR auf --accent-solid (gefüllte Knöpfe, .badge-solid) */
+  --on-accent: #fff;             /* NUR auf --accent (getönte Flächen, hover-Füllungen) */
+}
+:root[data-theme="dark"] {
+  --on-accent: var(--bg);        /* auf dem hellen --accent trägt im Dunkeln die Seitenfarbe */
 }
 
 
@@ -1147,6 +1173,17 @@ select {
   font-weight: var(--fw-semibold);
   white-space: nowrap;
 }
+/* Trägt die erste Spalte den Namen der Zeile, gehört dort ein
+   <th scope="row"> hin — damit eine Vorlesehilfe jede Zelle der Zeile diesem
+   Namen zuordnen kann. Optisch ist das aber kein Spaltenkopf, sondern der
+   wichtigste Wert der Zeile: also Lesegröße und Textfarbe, nicht die gedämpfte
+   Kopfzeilenschrift. Ohne diese Regel stand der Gerätename kleiner und blasser
+   da als seine eigene IP-Adresse. */
+.data-table tbody th {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  white-space: normal;
+}
 
 /* Stehenbleibender Tabellenkopf — ausdrücklich zum Anschalten und nicht als
    Vorgabe: die Kopfleiste der App klebt selbst schon oben, und ein Tabellenkopf
@@ -1360,7 +1397,7 @@ select {
      sonst auf Inhaltsbreite schrumpfen statt sie über die Seite zu spannen. */
   width: 100%;
   align-self: stretch;
-  height: 56px;
+  height: var(--header-h);
   padding: 0 var(--space-5);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
@@ -1739,12 +1776,28 @@ select {
    nicht nur das eine Wort in der ersten Spalte. Der Link spannt über ::after
    eine unsichtbare Fläche über die Zeile; Tastaturfokus und Vorlesereihenfolge
    bleiben am Text, weil der Link dort steht. Andere Bedienelemente derselben
-   Zeile werden angehoben, sonst lägen sie unter der Fläche. */
-.data-table tbody tr:has(> td > .row-link) { position: relative; }
+   Zeile werden angehoben, sonst lägen sie unter der Fläche.
+
+   `> :is(td, th)` und nicht nur `> td`: die erste Zelle einer Datenzeile ist
+   oft `<th scope="row">` — so macht es status. Stand der Link dort, bekam die
+   Zeile keinen Bezugsrahmen, während `.row-link::after` trotzdem galt. Die
+   Fläche bemaß sich dann am nächsten positionierten Vorfahren, und weil es
+   keinen gab, am Ansichtsfenster: jede Zeile legte eine bildschirmgroße
+   unsichtbare Klickfläche über die Seite, die letzte gewann. Ein Klick
+   irgendwo öffnete den zuletzt gerenderten Eintrag.
+
+   Deshalb ist die Fläche jetzt an denselben Kontext gebunden: ein `.row-link`
+   außerhalb einer Tabellenzeile spannt gar keine mehr auf. Eine Regel, die nur
+   zusammen mit einer zweiten stimmt, muss dieselbe Bedingung tragen. */
+.data-table tbody tr:has(> :is(td, th) > .row-link) { position: relative; cursor: pointer; }
 .row-link { color: var(--text-primary); text-decoration: none; font-weight: var(--fw-semibold); }
 .row-link:hover { color: var(--accent); text-decoration: underline; }
-.row-link::after { content: ""; position: absolute; inset: 0; }
-.data-table tbody tr:has(> td > .row-link) :where(button, input, select, a:not(.row-link)) {
+.data-table tbody tr:has(> :is(td, th) > .row-link) .row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.data-table tbody tr:has(> :is(td, th) > .row-link) :where(button, input, select, a:not(.row-link)) {
   position: relative;
   z-index: 1;
 }
@@ -1778,10 +1831,12 @@ select {
 .card-list-field > .label { color: var(--text-secondary); font-size: var(--fs-xs); flex: 0 0 auto; }
 
 @media (max-width: 640px) {
+  /* :is(td, th) überall, weil die Namensspalte einer Datenzeile ein
+     <th scope="row"> sein soll — sonst fiele genau sie aus der Kartenansicht. */
   .data-table.is-cards,
   .data-table.is-cards tbody,
   .data-table.is-cards tbody tr,
-  .data-table.is-cards tbody td { display: block; }
+  .data-table.is-cards tbody :is(td, th) { display: block; }
   .data-table.is-cards thead { display: none; }
   .data-table.is-cards tbody tr {
     border: 1px solid var(--border-default);
@@ -1790,7 +1845,7 @@ select {
     padding: var(--space-3) var(--space-4);
   }
   .data-table.is-cards tbody tr + tr { margin-top: var(--space-3); }
-  .data-table.is-cards tbody td {
+  .data-table.is-cards tbody :is(td, th) {
     display: flex;
     gap: var(--space-3);
     justify-content: space-between;
@@ -1803,7 +1858,7 @@ select {
     white-space: normal;
     text-align: left;
   }
-  .data-table.is-cards tbody td[data-label]::before {
+  .data-table.is-cards tbody :is(td, th)[data-label]::before {
     content: attr(data-label);
     color: var(--text-secondary);
     font-size: var(--fs-xs);

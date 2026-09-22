@@ -183,18 +183,84 @@ ignoriert die neuen Felder. Datei parst (`yaml.safe_load`, 8 Pfade).
 
 ---
 
+## 1a. Korrekturrunde 1 (nach `docs/plans/2026-09-22-review1-sicherheit.md`)
+
+Drei Befunde aus meiner Dateihoheit, alle behoben.
+
+### A2 (P1) — Rotation sperrte den Agenten aus, wenn die Antwort verloren ging
+
+Der Befund stimmt und war der schwerste meiner Runde: die Bedingung lautete „das vorgelegte
+Credential ist das aktuelle" (`credential_valid_until === null`). Nach einer Rotation trägt die
+Zeile des alten Credentials aber ein Datum — meldete sich der Agent weiter damit (Antwort verloren,
+Dienst gestorben, `Config.SaveCredential` fehlgeschlagen), bekam er **nie wieder** ein Angebot und
+war nach 48 Stunden tot. Genau der Fall, den die Überlappung abdecken soll.
+
+Behoben in `doku/agent-api.js`:
+
+- **Zweiter Anlass „nachgereicht".** Meldet sich ein Agent mit einem Credential aus dem
+  Überlappungsfenster, wird erneut rotiert. Das alte Angebot noch einmal zu schicken geht nicht —
+  gespeichert ist nur der Hash; der Server vergibt also ein **neues** Credential, entwertet das nie
+  benutzte sofort und setzt die Frist des vorgelegten wieder auf volle 48 Stunden. Solange ein
+  Agent spricht, sperrt er sich nicht selbst aus.
+- **Wiederholungssperre `CREDENTIAL_ROTATE_RETRY_MINUTES = 10`.** Ohne sie erzeugte ein dauerhaft
+  schreibunfähiger Rechner (Platte voll, Datei gesperrt) im Minutentakt Zeilen **und**
+  Audit-Einträge — in einer Tabelle, die nie aufgeräumt wird.
+- **Transaktion.** Neue Funktion `rotateCredential(agent)`: Entwerten, Einfügen, Verketten und
+  `UPDATE rmm_agents SET credential_hash` laufen in **einem** `BEGIN/COMMIT` über einen eigenen
+  Client. Vorher konnte der `UPDATE` scheitern, während serverseitig schon rotiert war und die
+  Antwort `rotate: null` trug.
+- **Kommentar in `agent/Emha.Collector/AgentService.cs`** an das echte Verhalten angepasst (er
+  behauptete „bekommt beim nächsten Heartbeat dasselbe Angebot noch einmal" — es ist ein neues,
+  und die Wiederholung ist gedrosselt). Ebenso die `rotate`-Beschreibung in der OpenAPI-Datei und
+  Abschnitt 3 von `docs/betrieb/agent-sicherheit.md`.
+- **Test** (DB): `geht die Antwort mit dem neuen Credential verloren, wird erneut rotiert` — prüft
+  das zweite, andere Angebot, die Sperre dazwischen, die sofortige Entwertung des nie benutzten,
+  den Audit-Eintrag „erneut angeboten" und `rmm_agents.credential_hash`.
+
+### A5 (P2) — der globale Notaus ließ sich von einer engeren `true`-Zeile überstimmen
+
+Auch das stimmt: „die spezifischste Ebene gewinnt" ist für eine Freischaltung richtig und für eine
+Not-Abschaltung falsch. Umgesetzt wie vorgeschlagen als **benanntes** Feld, nicht aus
+`defaultEnabled` erraten: `FLAGS.agent_commands.killSwitch = true`, und `resolve()` nimmt jetzt
+`{ fallback, veto }`. Bei `veto` gewinnt ein `enabled === false` auf **jeder** passenden Ebene
+gegen jedes `true`. `isEnabled()` leitet beides aus `FLAGS` ab.
+
+**Betriebsfolge, bewusst in Kauf genommen und dokumentiert:** während eines globalen Halts lässt
+sich ein einzelnes Gerät nicht mehr per `device = true` freischalten. Wer weiterarbeiten muss,
+hält gezielt eng an statt global. Steht in `docs/betrieb/agent-sicherheit.md` Abschnitt 5,
+zusammen mit der Abfrage „welche Zeile hält gerade etwas an".
+
+### A8 (P2) — `resolve()` verwechselte „global ohne scope_id" mit „Kunde 0"
+
+`Number(null) === Number(null)` ist `0 === 0`. Die Kunden-Zeile hatte als einzige keine
+Null-Prüfung. Neue Hilfsfunktion `matchesScope(r, ctx)`: eine Ebenen-Zeile **ohne** `scope_id`
+passt auf nichts, und ein Kontext ohne Kunde/Standort/Gerät passt auf keine Ebenen-Zeile. Migration
+010 bleibt unangetastet (angewendete Datei), die Prüfung sitzt im Code.
+
+### Tests dieser Korrekturrunde
+
+`doku/feature-flags.test.js`: „das einzige Veto-Flag" (prüft zusätzlich, dass kein anderes Flag
+`killSwitch` bekommt) · „ein AUS gewinnt gegen jedes engere AN", auf jeder Ebene einzeln, plus
+Gegenprobe ohne Veto · „eine Ebenen-Zeile ohne scope_id passt auf nichts — auch nicht auf Kunde 0".
+`doku/agent-api.test.js`: der bisherige Test „die engste Ebene gewinnt auch gegen einen globalen
+Halt" war nach A5 **falsch herum** und ist umgedreht; dazu „eine Flag-Zeile ohne scope_id hebt den
+globalen Notaus nicht auf" und der A2-Test oben.
+
+---
+
 ## 2. Was getestet wurde — und was nicht laufen konnte
 
 ### Gelaufen (lokal, Node 24, ohne Datenbank)
 
 ```
 cd doku && node --test command-state.test.js feature-flags.test.js agent-api.test.js
-→ 25 Tests, 24 bestanden, 1 übersprungen (der DB-Block, siehe unten), 0 Fehler
+→ 26 Tests, 25 bestanden, 1 übersprungen (der DB-Block, siehe unten), 0 Fehler
+  (Stand nach Korrekturrunde 1)
 ```
 
 | Datei | neue Tests |
 |---|---|
-| `doku/feature-flags.test.js` | `agent_commands` ist das einzige Flag mit Standard AN · ohne Zeile ist der Notaus AN · global aus + Kunde an · je Kunde/Standort/Gerät trifft nur die jeweilige Ebene (4 neue) |
+| `doku/feature-flags.test.js` | einziges Standard-AN- und Veto-Flag · ohne Zeile ist der Notaus AN · ein AUS gewinnt gegen jedes engere AN (je Ebene, mit Gegenprobe) · je Kunde/Standort/Gerät trifft nur die jeweilige Ebene · Ebenen-Zeile ohne `scope_id` passt auf nichts (5 neue) |
 | `doku/command-state.test.js` | `running → expired` + Karenzwert · Redaktion von Token, Kennwörtern (9 Schreibweisen), base64-Blobs · **keine** Treffer auf Hex-Hashes, Pfade und gewöhnliche Ausgaben (5 neue) |
 
 Zusätzlich: `node --check` auf allen geänderten JS-Dateien, Ladeprobe aller fünf Module,
@@ -202,7 +268,8 @@ YAML-Parse der OpenAPI-Datei.
 
 ### Geschrieben, aber hier nicht lauffähig: die DB-Tests
 
-`doku/agent-api.test.js` hat **13 neue Fälle**. Sie brauchen `TEST_DB=1` und einen
+`doku/agent-api.test.js` hat **15 neue Fälle** (13 aus der ersten Runde, 2 aus der
+Korrekturrunde; ein weiterer wurde inhaltlich umgedreht). Sie brauchen `TEST_DB=1` und einen
 Postgres-Superuser (`test-db.js` legt je Datei eine Wegwerf-Datenbank an und spielt alle
 Migrationen ein, also auch 017 und 018). Auf diesem Rechner gibt es weder Postgres noch Docker —
 **der Block wurde übersprungen, nicht bestanden.** Er gehört in den CI-Lauf auf dem VPS.

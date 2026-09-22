@@ -23,8 +23,18 @@ test("buildAttentionItems formt eine fällige Zeile in ein AttentionItem", () =>
     since: "2026-01-01T00:00:00.000Z",
     impact: null,
     owner: null,
+    ownerName: null,
     action: { label: "Prüfen", url: "https://know.example.test/?entry=7" },
   });
+});
+
+test("buildAttentionItems trägt owner UND ownerName im Schema (Vertrag 2.1, Review-Runde 1 Befund 2) -- beide null, know weist niemandem eine Prüfung zu", () => {
+  const rows = [{ id: 1, title: "x", customer: null, customer_central_id: null, due_since: "2026-01-01T00:00:00.000Z" }];
+  const items = buildAttentionItems(rows, "https://know.example.test");
+  assert.ok("owner" in items[0]);
+  assert.ok("ownerName" in items[0]);
+  assert.equal(items[0].owner, null);
+  assert.equal(items[0].ownerName, null);
 });
 
 test("buildAttentionItems setzt customer, wenn der Eintrag an einen Kunden gebunden ist", () => {

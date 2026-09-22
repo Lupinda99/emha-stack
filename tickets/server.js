@@ -510,15 +510,18 @@ function createApp() {
       attachTags(ticketId, [...tagIds], now);
       if (actor) N.addWatcher(db, ticketId, actor, now);
       if (value.assignee) N.addWatcher(db, ticketId, value.assignee, now);
+      // Das Ereignis gehört in DIESELBE Transaktion wie die Anlage (Vertrag 2.3, Kopf von
+      // lib/stack-events.js). Außerhalb konnte ein Absturz zwischen Commit und Emit ein Ticket
+      // ohne Ereignis zurücklassen (Review 1, Befund 7). `emit` schreibt nur in die Outbox-Tabelle
+      // derselben Datei — es fängt seine Fehler selbst ab und kann die Anlage nicht sprengen.
+      emitTicketEvent("ticket.created", q.ticket.get(ticketId), { actor, now });
       return ticketId;
     })();
     // Automatisierungsregeln mit Auslöser „anlage" laufen synchron und noch VOR der Antwort: das
     // fertige Ticket soll seinen Zuständigen schon tragen, wenn der Anleger es öffnet. Der Aufruf
     // ist in sich gekapselt und wirft nie — eine kaputte Regel darf keine Anlage verhindern.
     runAnlageAutomations(id, now);
-    const ticket = q.ticket.get(id);
-    emitTicketEvent("ticket.created", ticket, { actor, now });
-    return { ticket, template };
+    return { ticket: q.ticket.get(id), template };
   }
 
   // --- Tags, Kategorien, Checkliste, Anhänge ------------------------------------------------------

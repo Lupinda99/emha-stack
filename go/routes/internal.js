@@ -77,6 +77,12 @@ function mount(app) {
   });
 }
 
+// Vertrag 2.2: URLs absolut MIT ?customer=<centralId> (Review 1, Befund 18) — sonst verliert die
+// Shell beim Sprung den Kundenkontext.
+function withCustomer(url, centralId) {
+  return centralId ? `${url}?customer=${encodeURIComponent(centralId)}` : url;
+}
+
 // Fehlgeschlagene Sendungen (mailing_recipients.send_error) und abgelaufene Links = info (Auftrag).
 async function buildAttention(db, baseUrl = BASE_URL) {
   const [failed, expired] = await Promise.all([
@@ -94,7 +100,7 @@ async function buildAttention(db, baseUrl = BASE_URL) {
   ]);
   const items = [];
   for (const r of failed.rows) {
-    const url = `${baseUrl}/app/#/mailing/${r.mailing_id}`;
+    const url = withCustomer(`${baseUrl}/app/#/mailing/${r.mailing_id}`, r.customer_central_id);
     items.push({
       id: `go:mailing-failed-${r.id}`,
       severity: "info",
@@ -105,11 +111,12 @@ async function buildAttention(db, baseUrl = BASE_URL) {
       since: null,
       impact: null,
       owner: null,
+      ownerName: null,
       action: { label: "Öffnen", url },
     });
   }
   for (const l of expired.rows) {
-    const url = `${baseUrl}/app/#/link/${l.id}`;
+    const url = withCustomer(`${baseUrl}/app/#/link/${l.id}`, l.customer_central_id);
     items.push({
       id: `go:link-expired-${l.id}`,
       severity: "info",
@@ -120,6 +127,7 @@ async function buildAttention(db, baseUrl = BASE_URL) {
       since: new Date(l.expires_at).toISOString(),
       impact: null,
       owner: null,
+      ownerName: null,
       action: { label: "Öffnen", url },
     });
   }
@@ -148,7 +156,7 @@ async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
       type: "go-campaign",
       label: c.name,
       sub: null,
-      url: `${baseUrl}/app/#/campaign/${c.id}`,
+      url: withCustomer(`${baseUrl}/app/#/campaign/${c.id}`, c.customer_central_id),
       customer: c.customer_central_id ? { id: c.customer_central_id, name: c.customer_name || null } : null,
       score: c.name.toLowerCase().startsWith(q.trim().toLowerCase()) ? 2 : 1,
     });
@@ -158,7 +166,7 @@ async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
       type: "go-link",
       label: l.title || l.short_code,
       sub: l.target_url,
-      url: `${baseUrl}/app/#/link/${l.id}`,
+      url: withCustomer(`${baseUrl}/app/#/link/${l.id}`, l.customer_central_id),
       customer: l.customer_central_id ? { id: l.customer_central_id, name: l.customer_name || null } : null,
       score: (l.title || l.short_code).toLowerCase().startsWith(q.trim().toLowerCase()) ? 2 : 1,
     });

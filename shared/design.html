@@ -210,7 +210,8 @@
        (4, 8, 12, 16, 24, 32, 48, 64&nbsp;px). Keine krummen Zwischenwerte.</p>
     <div class="demo block">
       <table class="data-table">
-        <thead><tr><th>Variable</th><th>Wofür</th></tr></thead>
+        <caption class="sr-only">Radien und wofür sie gelten</caption>
+        <thead><tr><th scope="col">Variable</th><th scope="col">Wofür</th></tr></thead>
         <tbody>
           <tr><td><code>--radius-sm</code> 8px</td><td>Eingabefeld, Schaltfläche, kleine Kachel</td></tr>
           <tr><td><code>--radius-md</code> 10px</td><td>Karte, Panel, Tabellenrahmen</td></tr>
@@ -399,13 +400,20 @@
     <p>Keine Zebrastreifen — bei Haarlinien zwischen den Zeilen sind sie überflüssiges Rauschen.
        Zahlen stehen rechts und tabellarisch, damit man Größenordnungen an der Stellenzahl erkennt,
        statt sie lesen zu müssen.</p>
+    <p><strong><code>scope</code> und <code>&lt;caption&gt;</code> gehören zur Komponente</strong>,
+       nicht zur Kür: ohne <code>scope="col"</code> weiß eine Vorlesehilfe nicht, welche
+       Überschrift zu welchem Wert gehört, und ohne Beschriftung nicht, was die Tabelle überhaupt
+       zeigt. Die Beschriftung darf <code>sr-only</code> sein, wenn die Überschrift darüber sie
+       schon sichtbar trägt. Trägt die erste Spalte den Namen der Zeile, bekommt sie
+       <code>&lt;th scope="row"&gt;</code>.</p>
     <div class="demo block">
       <table class="data-table">
-        <thead><tr><th>Gerät</th><th>IP</th><th class="num">Ports</th><th>Zustand</th></tr></thead>
+        <caption class="sr-only">Geräte im Serverraum mit IP, Portzahl und Zustand</caption>
+        <thead><tr><th scope="col">Gerät</th><th scope="col">IP</th><th scope="col" class="num">Ports</th><th scope="col">Zustand</th></tr></thead>
         <tbody>
-          <tr><td>sw-core-01</td><td class="mono">192.168.10.2</td><td class="num">48</td><td><span class="status-ok">✓ aktiv</span></td></tr>
-          <tr><td>sw-etage-02</td><td class="mono">192.168.10.3</td><td class="num">8</td><td><span class="status-warn">! läuft ab</span></td></tr>
-          <tr><td>fw-standort</td><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="status-fail">✕ offline</span></td></tr>
+          <tr><th scope="row">sw-core-01</th><td class="mono">192.168.10.2</td><td class="num">48</td><td><span class="status-ok">✓ aktiv</span></td></tr>
+          <tr><th scope="row">sw-etage-02</th><td class="mono">192.168.10.3</td><td class="num">8</td><td><span class="status-warn">! läuft ab</span></td></tr>
+          <tr><th scope="row">fw-standort</th><td class="mono">192.168.10.1</td><td class="num">4</td><td><span class="status-fail">✕ offline</span></td></tr>
         </tbody>
       </table>
     </div>
@@ -583,24 +591,31 @@ window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
        der Wert ohne Beschriftung da, sobald der Tabellenkopf weg ist.</p>
     <div class="demo block">
       <table class="data-table is-compact is-cards">
+        <caption class="sr-only">Kunden mit Nummer und offenen Vorgängen</caption>
         <thead>
           <tr><th scope="col">Kunde</th><th scope="col">Nummer</th><th scope="col">Offen</th></tr>
         </thead>
         <tbody>
           <tr>
-            <td data-label="Kunde"><a class="row-link" href="#konsole">Musterbau GmbH</a></td>
+            <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Musterbau GmbH</a></th>
             <td data-label="Nummer" class="mono">K-1042</td>
             <td data-label="Offen" class="num">7</td>
           </tr>
           <tr>
-            <td data-label="Kunde"><a class="row-link" href="#konsole">Seeblick Hotel KG</a></td>
+            <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Seeblick Hotel KG</a></th>
             <td data-label="Nummer" class="mono">K-1043</td>
             <td data-label="Offen" class="num">2</td>
           </tr>
         </tbody>
       </table>
       <pre><code>&lt;table class="data-table is-compact is-cards"&gt;
-  &lt;td data-label="Kunde"&gt;&lt;a class="row-link" href="…"&gt;Musterbau GmbH&lt;/a&gt;&lt;/td&gt;</code></pre>
+  &lt;th scope="row" data-label="Kunde"&gt;&lt;a class="row-link" href="…"&gt;Musterbau GmbH&lt;/a&gt;&lt;/th&gt;</code></pre>
+      <p>Der Zeilen-Link wirkt nur <strong>in</strong> einer Tabellenzeile — die Regel bindet die
+         unsichtbare Fläche an <code>tr:has(&gt; :is(td, th) &gt; .row-link)</code>. Das ist kein
+         Detail: ohne diese Bindung spannt <code>::after</code> seine Fläche am nächsten
+         positionierten Vorfahren auf, und wenn es keinen gibt, über das ganze Ansichtsfenster.
+         Jede Zeile legt dann eine bildschirmgroße Klickfläche über die Seite, die letzte gewinnt.
+         Genau so ist die Monitorliste erst unbedienbar geworden.</p>
     </div>
 
     <h3>Sidepanel und Sheet</h3>
@@ -652,6 +667,7 @@ window.stackDialog.release();                          // beim Schließen, gibt 
 
     <div class="demo block">
       <table class="data-table">
+        <caption class="sr-only">Markup, das die Shell auswertet</caption>
         <tbody>
           <tr><td><code>&lt;html data-app="tickets"&gt;</code></td><td>bestimmt, welcher Bereich <code>aria-current="page"</code> bekommt</td></tr>
           <tr><td><code>&lt;html data-shell-customer="off"&gt;</code></td><td>Werkzeug ohne Kundenbezug: der Chip wird gedämpft angezeigt, nie stillschweigend entfernt</td></tr>
@@ -706,6 +722,7 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
        wohin etwas gegangen ist.</p>
     <div class="demo block">
       <table class="data-table">
+        <caption class="sr-only">Bewegungsdauern und wofür sie gelten</caption>
         <tbody>
           <tr><td><code>--dur-1</code> 120&nbsp;ms</td><td>Zustand am Ort: Farbe, Rand, Haken</td></tr>
           <tr><td><code>--dur-2</code> 180&nbsp;ms</td><td>Öffnen, Einblenden, Ankommen</td></tr>
@@ -728,6 +745,7 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
     <h2>Barrierefreiheit — das Mindestmaß</h2>
     <div class="demo block">
       <table class="data-table">
+        <caption class="sr-only">Mindestanforderungen der Barrierefreiheit</caption>
         <tbody>
           <tr><td>Tastaturfokus</td><td>sichtbar, kommt aus <code>:focus-visible</code> — nie <code>outline:none</code> ohne Ersatz</td></tr>
           <tr><td>Nur für Screenreader</td><td><code>class="sr-only"</code> statt <code>display:none</code></td></tr>

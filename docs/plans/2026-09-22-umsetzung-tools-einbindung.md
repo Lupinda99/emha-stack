@@ -125,6 +125,25 @@ unverändert vor/nach dem Edit reproduziert), convert 12/21 grün (8 Fehler = fe
    Port-Konvention 3800–3806 aus dem Rahmen müssten diese drei Apps `process.env.PORT` respektieren
    (außerhalb der eigenen Dateihoheit, nur `public/` erlaubt).
 
+## Korrekturrunde 1 (Review `docs/plans/2026-09-22-review1-frontend.md`)
+
+Geprüft: alle 25 Befunde auf Pfade dieser 7 Apps. Betroffen und behoben:
+- **B19** (P3): `<a data-link="dashboard" class="btn btn-ghost">← Dashboard</a>` in allen 7
+  `index.html` entfernt (Shell bringt „Übersicht" jetzt selbst mit).
+- **B10** (P2, `pass/public/app.js:72-90`): lokale Fokusfalle durch `window.stackDialog.trap/release`
+  ersetzt, `<script src="/shared/dialog.js">` in `pass/public/index.html` ergänzt.
+- **B9** (P2, `labels`): `?customer=<centralId>` wird jetzt beim Laden gelesen und ins
+  Vorlagen-Kundenfeld übernommen (`labels/public/app.js`, `customerIdFromUrl`/`applyUrlCustomer`).
+  Für `lookup`/`sites-admin` bleibt `data-shell-customer="off"` unverändert — das entspricht dem
+  ursprünglichen Vertrag 2.5 („kein Kundenbezug"); der Konflikt mit `customerAware:true` in
+  `customers/lib/console/modules.js` liegt außerhalb der eigenen Dateihoheit und muss dort gelöst
+  werden (Single Source of Truth, wie B9 selbst vorschlägt).
+
+Nicht betroffen (Pfade außerhalb dieser 7 Apps oder außerhalb `public/`): B1–B8, B11–B18, B20–B25.
+Sicherheits-Review (`2026-09-22-review1-sicherheit.md`): keiner der 14 Befunde berührt
+convert/lookup/share/pass/profile/sites-admin/labels — alle Fundstellen liegen in customers/doku/
+know/tickets/status-Server sowie `agent/`.
+
 ## Geänderte Dateien
 
 `convert/public/index.html` · `lookup/public/index.html`, `lookup/public/app.js` ·

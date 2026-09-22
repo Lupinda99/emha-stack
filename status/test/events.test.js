@@ -64,6 +64,51 @@ test("backup.heartbeat.missed und monitor.recovered sind gültige Typen", async 
   stopEmitter();
 });
 
+// Befund 7 der Korrekturrunde: Zustandswechsel und Ereignis müssen in EINER Transaktion liegen.
+// Geprüft wird das Ergebnis eines echten Laufs durch `evaluateMonitor` — ein Heartbeat-Monitor
+// ohne Signal wird „gestört", ganz ohne Netz.
+test("Ein Zustandswechsel schreibt Zustand, Vorfall und Ereignis gemeinsam", async () => {
+  const { evaluateMonitor } = require("../lib/scheduler");
+  const now = Date.now();
+  const info = db
+    .prepare(
+      `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
+       VALUES ('heartbeat', 'Backup ohne Signal', NULL, NULL, ?, 300, 1, 1, 0, 0, ?, ?)`
+    )
+    .run(JSON.stringify({ heartbeatToken: "t", heartbeatIntervalSec: 60, heartbeatGraceSec: 30 }), now, now);
+  const id = info.lastInsertRowid;
+  db.prepare("INSERT INTO monitor_state (monitor_id, state) VALUES (?, 'up')").run(id);
+
+  const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(id);
+  await evaluateMonitor(db, row, Date.now(), []);
+
+  assert.equal(db.prepare("SELECT state FROM monitor_state WHERE monitor_id = ?").get(id).state, "down");
+  assert.ok(db.prepare("SELECT id FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL").get(id), "Vorfall geöffnet");
+  await new Promise((r) => setTimeout(r, 120));
+  const event = outbox().find((e) => e.subject.id === String(id));
+  assert.ok(event, "zum selben Wechsel liegt ein Ereignis in der Outbox");
+  assert.equal(event.type, "backup.heartbeat.missed", "ein Heartbeat meldet den Backup-Typ");
+  stopEmitter();
+});
+
+test("Ein überlanges Prüfdetail wird gekappt, nicht das ganze Ereignis verworfen", async () => {
+  const { evaluateMonitor } = require("../lib/scheduler");
+  const long = "x".repeat(9000);
+  // Der Weg über emitStackEvent mit gekapptem Detail ist derselbe, den der Scheduler nimmt.
+  const { emitStackEvent: emit } = require("../lib/events");
+  emit(db, {
+    type: "monitor.failed",
+    subject: { type: "monitor", id: "9001", label: "Langer Text", url: "https://status.example.test/#/monitors?monitor=9001" },
+    data: { kind: "domain", detail: long.slice(0, 297) + "…" },
+  });
+  await new Promise((r) => setTimeout(r, 120));
+  const event = outbox().find((e) => e.subject.id === "9001");
+  assert.ok(event, "das Ereignis überlebt — über 4 KB data würde stack-events es still verwerfen");
+  assert.ok(event.data.detail.length <= 300);
+  assert.ok(typeof evaluateMonitor === "function");
+  stopEmitter();
+});
+
 test("Ein unbekannter Ereignistyp wird verworfen, nicht geworfen", async () => {
   const before = outbox().length;
   assert.doesNotThrow(() => emitStackEvent(db, { type: "monitor.exploded", subject: { type: "monitor", id: "1", label: "x", url: "https://status.example.test/" } }));

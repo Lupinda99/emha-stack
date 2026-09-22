@@ -68,9 +68,9 @@ test("Ein Batch aus einer App wird angenommen, doppelte Zustellung ist ein No-Op
   const ev = ticketEvent();
   const first = await call("POST", "/api/internal/events", { headers: APP_AUTH, body: { events: [ev] } });
   assert.equal(first.status, 200);
-  assert.deepEqual(first.data, { accepted: 1, ignored: 0 });
+  assert.deepEqual(first.data, { accepted: 1, ignored: 0, rejected: 0 });
   const again = await call("POST", "/api/internal/events", { headers: APP_AUTH, body: { events: [ev] } });
-  assert.deepEqual(again.data, { accepted: 0, ignored: 1 });
+  assert.deepEqual(again.data, { accepted: 0, ignored: 1, rejected: 0 });
 });
 
 test("Die Annahme ist eine Allowlist: unbekannte Felder, Typen und Geheimnisse werden abgewiesen", async () => {
@@ -83,9 +83,25 @@ test("Die Annahme ist eine Allowlist: unbekannte Felder, Typen und Geheimnisse w
   ];
   for (const [ev, re] of cases) {
     const r = await call("POST", "/api/internal/events", { headers: APP_AUTH, body: { events: [ev] } });
-    assert.equal(r.status, 400, JSON.stringify(ev.type));
-    assert.match(r.data.error, re);
+    assert.equal(r.status, 200, JSON.stringify(ev.type));
+    assert.equal(r.data.rejected, 1);
+    assert.equal(r.data.accepted, 0);
+    assert.match(r.data.errors[0], re);
   }
+});
+
+test("Ein ungültiges Ereignis reißt die gültigen daneben nicht mit", async () => {
+  // Sonst hielte der Client die 400 für „dieser Batch wird nie angenommen" und setzte bis zu 99
+  // gültige Ereignisse auf dead_at.
+  const gut1 = ticketEvent();
+  const gut2 = ticketEvent({ type: "ticket.closed" });
+  const schlecht = ticketEvent({ type: "ticket.gibtsnicht" });
+  const r = await call("POST", "/api/internal/events", { headers: APP_AUTH, body: { events: [gut1, schlecht, gut2] } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.accepted, 2);
+  assert.equal(r.data.rejected, 1);
+  assert.equal(r.data.errors.length, 1);
+  assert.match(r.data.errors[0], /Ereignis 2/);
 });
 
 test("Ein Batch über 100 Ereignisse und eine unbekannte Herkunfts-App werden abgelehnt", async () => {
@@ -123,6 +139,34 @@ test("Die Timeline hält sich an das Limit und liefert nur den gefragten Kunden"
   assert.ok(r.data.events.every((e) => e.customerId === customerId));
   const fremd = await call("GET", "/api/console/timeline?customer=gibt-es-nicht", { headers: CONSOLE });
   assert.deepEqual(fremd.data.events, []);
+});
+
+test("Endgültiges Löschen räumt Ereignisse, Befunde und die Zuletzt-Listen mit ab", async () => {
+  const { upsertFinding } = require("../lib/db");
+  const db = getDb();
+  const neu = await call("POST", "/api/customers", { body: { name: "Vergessen GmbH" } });
+  const id = neu.data.customer.id;
+  await call("POST", "/api/internal/events", { headers: APP_AUTH, body: { events: [ticketEvent({ customer_id: id })] } });
+  upsertFinding(db, { kind: "waise", app: "doku", subjectId: `w-${id}`, subjectLabel: "Waise", customerId: id });
+  await call("POST", "/api/console/recent", { headers: CONSOLE, body: { customer: { id, name: "Vergessen GmbH", number: "K-9" } } });
+  await call("PUT", "/api/console/prefs", { headers: CONSOLE, body: { activeCustomer: { id, name: "Vergessen GmbH" } } });
+
+  assert.ok((await call("GET", `/api/console/timeline?customer=${id}`, { headers: CONSOLE })).data.events.length > 0);
+
+  await call("DELETE", `/api/customers/${id}`);
+  const purged = await call("POST", `/api/customers/${id}/purge`);
+  assert.equal(purged.status, 200);
+
+  // Nach dem endgültigen Löschen bleibt genau EIN Ereignis stehen: die Löschung selbst. Alles
+  // andere — Ticketbetreffe, Gerätenamen, die eigene Vorgeschichte — ist weg. Der Grabstein
+  // entspricht dem, was `changes` und die Kundenzeile (Name + Nummer) ohnehin behalten.
+  const rest = (await call("GET", `/api/console/timeline?customer=${id}`, { headers: CONSOLE })).data.events;
+  assert.deepEqual(rest.map((e) => e.type), ["customer.purged"]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE customer_id = ? AND type <> 'customer.purged'").get(id).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE customer_id = ?").get(id).n, 0);
+  const prefs = (await call("GET", "/api/console/prefs", { headers: CONSOLE })).data.prefs;
+  assert.ok(!prefs.recentCustomers.some((c) => c.id === id));
+  assert.equal(prefs.activeCustomer, null);
 });
 
 test("Die Aufbewahrung räumt Ereignisse älter als 180 Tage ab", () => {

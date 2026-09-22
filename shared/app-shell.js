@@ -65,15 +65,25 @@
     { slug: "know", label: "Wissen", customerAware: true, icon: "bulb" },
   ];
 
+  // Diese Liste ist ein NOTVORRAT für den statischen Modus, keine Wahrheit.
+  // Sobald /api/console/nav antwortet, gelten Beschriftung, Adresse und
+  // customerAware von dort (`customers/lib/console/modules.js` ist die eine
+  // Quelle), und Module, die der Server kennt und diese Liste nicht, kommen
+  // über extraServerModules() trotzdem ins Werkzeugmenü. Sonst verschwindet
+  // beim nächsten neuen Modul wieder eine ganze App aus der Oberfläche — so
+  // geschehen mit `emergency`, der Notfallkarte, die ausgerechnet im Notfall
+  // in Sekunden erreichbar sein muss.
+  // Die customerAware-Werte hier sind an der Servertabelle ausgerichtet.
   const TOOLBOX = [
-    { slug: "lookup", label: "Netzabfrage", customerAware: false },
+    { slug: "emergency", label: "Notfallkarte", customerAware: true },
+    { slug: "lookup", label: "Netzabfrage", customerAware: true },
     { slug: "pass", label: "Passwörter", customerAware: false },
     { slug: "share", label: "Dateiübergabe", customerAware: false },
     { slug: "speak", label: "Ansagen", customerAware: true },
     { slug: "convert", label: "Umwandeln", customerAware: false },
     { slug: "labels", label: "Etiketten", customerAware: true },
     { slug: "go", label: "Kampagnen", customerAware: true },
-    { slug: "sites", label: "Websites", customerAware: false },
+    { slug: "sites", label: "Websites", customerAware: true },
     { slug: "profile", label: "Mein Profil", customerAware: false },
   ];
 
@@ -145,15 +155,43 @@
   let apiAvailable = false;
   let reloaded = false;
 
+  // Fehlt ein Slug in nav.modules, ist das KEINE Rechteentscheidung: der Server
+  // liefert jedes Modul mit `allowed: true|false` aus, ein nicht berechtigtes
+  // ist also enthalten und ausdrücklich verneint. Nicht enthalten heißt nur
+  // "kennt der Server nicht" — das trifft `dashboard` (der Apex hat keine
+  // eigene Policy und steht deshalb nicht in der Modultabelle). Mit der alten
+  // Voreinstellung `false` verschwand „Übersicht" aus der Navigation, sobald
+  // die API antwortete: auf jeder Seite, nur eben nicht im statischen Modus,
+  // in dem geprüft wurde.
   function moduleAllowed(slug) {
     if (!nav || !Array.isArray(nav.modules)) return true; // statischer Modus: alles anbieten
     const m = nav.modules.find((x) => x && x.slug === slug);
-    return m ? m.allowed !== false : false;
+    return m ? m.allowed !== false : true;
+  }
+
+  // Module, die der Server kennt und die statischen Listen nicht. Sie landen im
+  // Werkzeugmenü und im Sheet, damit eine neue App nicht erst in dieser Datei
+  // nachgetragen werden muss, um überhaupt erreichbar zu sein.
+  function extraServerModules() {
+    if (!nav || !Array.isArray(nav.modules)) return [];
+    const known = CORE.concat(TOOLBOX).map((m) => m.slug);
+    return nav.modules
+      .filter((m) => m && typeof m.slug === "string" && known.indexOf(m.slug) < 0 && m.allowed !== false)
+      .map((m) => ({ slug: m.slug, label: m.label || m.slug, customerAware: m.customerAware === true }));
+  }
+  // Alle Module, die es aus Sicht dieser Seite gibt — für das Nachschlagen
+  // eines Slugs (Zuletzt-Listen). Ohne die Server-Zugabe fiele ein zuletzt
+  // geöffnetes, aber hier unbekanntes Modul lautlos aus der Liste.
+  function allModules() {
+    return CORE.concat(TOOLBOX).concat(extraServerModules());
   }
   function moduleUrl(slug) {
     if (nav && Array.isArray(nav.modules)) {
       const m = nav.modules.find((x) => x && x.slug === slug && typeof x.url === "string" && x.url);
-      if (m) return m.url;
+      if (m) {
+        const safe = safeUrl(m.url);
+        if (safe) return safe;
+      }
     }
     if (!stack) return "#";
     return slug === "dashboard" ? stack.url() : stack.url(slug);
@@ -336,6 +374,28 @@
     );
   }
 
+  // --- Ziel-Adressen aus der API -------------------------------------------
+  // Jede URL, die aus dem Fan-out kommt (Schnellaktionen, Suchtreffer,
+  // Modul-Adressen), geht durch diese Klemme. Sie stammt aus einem von fünfzehn
+  // Modulen, und ein `javascript:`-URL in einem href oder in location.assign()
+  // führt im Kontext DIESER Seite aus — die CSP `script-src 'self'` hält das
+  // nicht auf, weil kein Skript geladen wird.
+  //
+  // Der Server filtert bereits (`httpUrl()` im Fan-out). Die Klemme steht
+  // trotzdem hier, weil an dieser Stelle fünfzehn Quellen zusammenlaufen und
+  // eine davon morgen eine andere sein kann. Rückgabe ist die normalisierte
+  // Adresse oder null — null heißt: nicht anzeigen, nicht anspringen.
+  function safeUrl(raw) {
+    if (typeof raw !== "string" || !raw) return null;
+    try {
+      const u = new URL(raw, location.origin);
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      return u.href;
+    } catch (err) {
+      return null;
+    }
+  }
+
   // ==========================================================================
   // Aufbau
   // ==========================================================================
@@ -351,13 +411,18 @@
     const main = document.querySelector("main");
     if (main && !main.id) main.id = "main";
     const target = main ? main.id : null;
+    // Ein Sprungziel muss den Fokus auch wirklich annehmen können. <main> ist
+    // ohne tabindex nicht fokussierbar; der Sprung bewegt dann nur den
+    // Bildausschnitt, und die Tabulatortaste beginnt wieder ganz oben — der
+    // Skip-Link wäre für genau die Nutzer wirkungslos, für die es ihn gibt.
+    //
+    // Steht AUSSERHALB des folgenden Zweigs, und das ist der ganze Punkt: alle
+    // 17 Seiten bringen ihren Skip-Link inzwischen selbst mit, der Zweig wurde
+    // also nie betreten und kein einziges <main> bekam den tabindex.
+    if (main && !main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
     if (target && !document.querySelector("a.skip-link")) {
       const a = el('<a class="skip-link">Zum Hauptinhalt</a>');
       a.setAttribute("href", "#" + target);
-      // Ein Sprungziel muss den Fokus auch wirklich annehmen können. <main> ist
-      // ohne tabindex nicht fokussierbar; der Sprung bewegt dann nur den
-      // Bildausschnitt und die Tabulatortaste beginnt wieder ganz oben.
-      if (main && !main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
       document.body.insertBefore(a, document.body.firstChild);
     }
     // Zwei unbeschriftete <nav> auf derselben Seite sind für eine Vorlesehilfe
@@ -414,7 +479,11 @@
       // andersherum gäbe es einen Moment mit übereinanderliegenden Wörtern.
       '<nav class="shell-nav is-icons" aria-label="Hauptnavigation"><div class="shell-links"></div>' +
       '<div class="shell-menu-wrap shell-toolbox">' +
-      '<button type="button" class="shell-link shell-toolbox-btn" aria-haspopup="true" aria-expanded="false" ' +
+      // Kein aria-haspopup: das Attribut verspricht einer Vorlesehilfe ein Menü
+      // (Menürollen, Pfeiltastensteuerung). Das Aufgeklappte ist aber eine
+      // Liste normaler Links. aria-expanded allein beschreibt genau das, was
+      // hier passiert — ein Auf- und Zuklappen.
+      '<button type="button" class="shell-link shell-toolbox-btn" aria-expanded="false" ' +
       'aria-label="Werkzeuge" title="Werkzeuge">' +
       icon("dots", 18) + '<span class="shell-link-label">Werkzeuge</span></button>' +
       '<div class="account-dropdown shell-toolbox-menu hidden"></div>' +
@@ -477,7 +546,7 @@
   }
 
   function toolboxEntries() {
-    return TOOLBOX.filter((m) => moduleAllowed(m.slug));
+    return TOOLBOX.filter((m) => moduleAllowed(m.slug)).concat(extraServerModules());
   }
 
   function renderToolbox() {
@@ -506,19 +575,25 @@
     // Favoriten gibt es nur mit Prefs-Speicher. Ohne API wäre der Stern ein
     // Knopf, der nichts merkt — den zeigen wir lieber gar nicht.
     if (apiAvailable) {
-      const btn = el(
-        '<button type="button" class="shell-fav-btn" aria-pressed="false">' + icon("star", 16, isFav) + "</button>"
-      );
-      btn.setAttribute("aria-pressed", isFav ? "true" : "false");
-      btn.setAttribute("aria-label", (isFav ? "Favorit entfernen: " : "Als Favorit merken: ") + moduleLabel(mod.slug, mod.label));
-      btn.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        toggleFavorite(mod.slug);
-      });
-      row.appendChild(btn);
+      row.appendChild(favButton(mod, isFav));
     }
     return row;
+  }
+
+  // Ein Stern, zwei Orte: Werkzeugmenü (Maus) und Sheet (Finger). Vorher hing er
+  // nur im Menü, und das Menü liegt in der .shell-nav, die unter 640px
+  // ausgeblendet wird — auf dem Telefon ließ sich also kein Favorit setzen.
+  function favButton(mod, isFav) {
+    const label = moduleLabel(mod.slug, mod.label);
+    const btn = el('<button type="button" class="shell-fav-btn" aria-pressed="false">' + icon("star", 16, isFav) + "</button>");
+    btn.setAttribute("aria-pressed", isFav ? "true" : "false");
+    btn.setAttribute("aria-label", (isFav ? "Favorit entfernen: " : "Als Favorit merken: ") + label);
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      toggleFavorite(mod.slug);
+    });
+    return btn;
   }
 
   function toggleToolbox() {
@@ -540,6 +615,9 @@
     else favs.push(slug);
     prefs.favorites = favs;
     renderToolbox();
+    // Das Sheet zeigt dieselben Sterne. Ist es offen, muss es mitziehen —
+    // sonst bleibt der gerade gedrückte Stern dort im alten Zustand stehen.
+    if (sheetEl && !sheetEl.classList.contains("hidden")) renderSheetBody();
     try {
       await api("/api/console/prefs", {
         method: "PUT",
@@ -557,6 +635,18 @@
 
   function buildChip() {
     chipWrap = el('<div class="shell-customer is-empty"></div>');
+    // EINMALIG registriert, nicht in renderChip(): chipWrap wird bei jedem
+    // Kundenwechsel nur geleert und neu befüllt, das Element selbst bleibt.
+    // Ein Zuhörer pro Render hätte sich über eine lang offene Sitzung
+    // angesammelt — jeder mit einer Closure auf ein chipMenu, das längst nicht
+    // mehr im Dokument hängt. Der Zuhörer arbeitet deshalb über die
+    // Modulvariablen, die renderChip() aktuell hält.
+    chipWrap.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape" || !chipMenu || chipMenu.classList.contains("hidden")) return;
+      ev.preventDefault();
+      closeChipMenu();
+      if (chipBtn) chipBtn.focus();
+    });
     renderChip();
   }
 
@@ -597,7 +687,8 @@
     chipWrap.classList.add("is-active");
     if (customer.number) chipWrap.classList.add("has-number");
     const b = el(
-      '<button type="button" class="shell-customer-btn" aria-haspopup="true" aria-expanded="false">' +
+      // wie beim Werkzeugmenü: Aufklappliste, kein Menü — nur aria-expanded
+      '<button type="button" class="shell-customer-btn" aria-expanded="false">' +
       icon("user", 16) +
       '<span class="shell-customer-name"></span><span class="shell-customer-number"></span></button>'
     );
@@ -618,13 +709,7 @@
       if (chipMenu.classList.contains("hidden")) openChipMenu();
       else closeChipMenu();
     });
-    chipWrap.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && !chipMenu.classList.contains("hidden")) {
-        ev.preventDefault();
-        closeChipMenu();
-        b.focus();
-      }
-    });
+    // Escape hängt einmalig an chipWrap (siehe buildChip) — hier nichts mehr.
   }
 
   function closeChipMenu() {
@@ -686,10 +771,12 @@
         return;
       }
       actions.forEach((act) => {
-        if (!act || typeof act.label !== "string" || typeof act.url !== "string") return;
+        if (!act || typeof act.label !== "string") return;
+        const href = safeUrl(act.url);
+        if (!href) return; // kein anzeigbares Ziel: lieber kein Eintrag als ein gefährlicher
         const a = el('<a class="account-item"></a>');
         a.textContent = act.label;
-        a.setAttribute("href", act.url);
+        a.setAttribute("href", href);
         actionsHost.appendChild(a);
       });
     } catch (err) {
@@ -706,12 +793,32 @@
   // der häufigsten Laptop-Breite — war die Zeile damit voll und "Runbooks" schob
   // sich über "Werkzeuge". Also wird gemessen statt geraten: passt es nicht,
   // weichen die Wörter den Zeichen. Der Name bleibt über aria-label und title.
+  // Die echte Höhe der Kopfleiste an die Kundenzeile weiterreichen, die auf dem
+  // Telefon darunter klebt. Ein fester Wert reicht nicht: unter 640px darf die
+  // Leiste umbrechen, und mit den app-eigenen Knöpfen wird sie dann 113px hoch
+  // statt 56 — die Zeile hinge wieder dahinter. Geschrieben wird eine EIGENE
+  // Variable und nicht --header-h, weil jene die Höhe der Leiste selbst setzt;
+  // sie hier zu überschreiben wäre eine Rückkopplung.
+  let lastHeaderH = -1;
+  function measureHeader(header) {
+    if (!header) return;
+    const h = Math.round(header.getBoundingClientRect().height);
+    if (!h || h === lastHeaderH) return;
+    lastHeaderH = h;
+    document.documentElement.style.setProperty("--shell-header-h", h + "px");
+  }
+
+  // navEl und nicht nav: `nav` ist in dieser Datei die Antwort von
+  // /api/console/nav. Zwei Bedeutungen für einen Namen in einer Datei sind die
+  // Stolperstelle beim nächsten Eingriff — moduleAllowed() innerhalb dieser
+  // Funktion hätte auf ein <nav>-Element zugegriffen.
   function fitNav() {
     const header = document.querySelector("header.app-header");
-    const nav = header && header.querySelector(".shell-nav");
-    if (!header || !nav) return;
-    if (getComputedStyle(nav).display === "none") {
-      nav.classList.remove("is-icons");
+    const navEl = header && header.querySelector(".shell-nav");
+    if (!header || !navEl) return;
+    measureHeader(header);
+    if (getComputedStyle(navEl).display === "none") {
+      navEl.classList.remove("is-icons");
       return; // Telefon: Nav liegt im Sheet, Messung wäre bedeutungslos
     }
     // Solange die Schrift noch lädt, bleibt es bei Zeichen. Eine Messung auf der
@@ -720,10 +827,10 @@
     // beim Schriftwechsel übereinanderrutschen. Genau das war live zu sehen —
     // eine knappe Sekunde lang stand "RunbookWerkzeuge" in der Leiste.
     if (document.fonts && document.fonts.status !== "loaded") {
-      nav.classList.add("is-icons");
+      navEl.classList.add("is-icons");
       return;
     }
-    nav.classList.remove("is-icons");
+    navEl.classList.remove("is-icons");
     // Gemessen wird die Reihe der Bereiche selbst — nicht die Kopfleiste und
     // nicht die Nav darum herum. Beide melden keinen Überlauf: der überstehende
     // Teil liegt UNTER dem, was rechts folgt (Werkzeugmenü, Kundenchip, Suche),
@@ -731,10 +838,10 @@
     // und Kastenbreite genau an der Reihe zeigt, dass es zu eng ist. Beide
     // Messpunkte, weil der überstehende Teil je nach App an der einen oder der
     // anderen Stelle entsteht.
-    const row = nav.querySelector(".shell-links");
+    const row = navEl.querySelector(".shell-links");
     const tight =
-      (row && row.scrollWidth > row.clientWidth + 1) || nav.scrollWidth > nav.clientWidth + 1;
-    if (tight) nav.classList.add("is-icons");
+      (row && row.scrollWidth > row.clientWidth + 1) || navEl.scrollWidth > navEl.clientWidth + 1;
+    if (tight) navEl.classList.add("is-icons");
   }
   // Zweimal messen: einmal sofort, einmal nachdem die Schriften geladen sind —
   // mit der Ersatzschrift sind die Wörter anders breit, und eine Messung auf
@@ -747,6 +854,18 @@
     clearTimeout(fitTimer);
     fitTimer = setTimeout(fitNav, 100);
   });
+  // Die Kopfleiste kann sich auch ohne Fensteränderung ändern: eine App hängt
+  // nachträglich einen Knopf hinein, der Kundenname kommt aus der API und lässt
+  // sie umbrechen. Dann stimmt der Versatz der Kundenzeile nur mit Beobachtung.
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(() => fitNav());
+    const startObserving = () => {
+      const header = document.querySelector("header.app-header");
+      if (header) ro.observe(header);
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startObserving);
+    else startObserving();
+  }
 
   // Der Chip wandert zwischen Kopfleiste und eigener Zeile. Das geht nur im
   // Skript: CSS kann ein Element nicht an eine andere Stelle im Dokument
@@ -887,7 +1006,7 @@
 
   function staticModuleOptions(query) {
     const q = (query || "").toLowerCase();
-    const mods = CORE.concat(TOOLBOX).filter((m) => moduleAllowed(m.slug));
+    const mods = CORE.filter((m) => moduleAllowed(m.slug)).concat(toolboxEntries());
     return mods
       .filter((m) => !q || moduleLabel(m.slug, m.label).toLowerCase().indexOf(q) >= 0 || m.slug.indexOf(q) >= 0)
       .map((m) => ({
@@ -921,7 +1040,7 @@
 
     const recentMods = Array.isArray(prefs.recentModules) ? prefs.recentModules : [];
     const recentEntries = recentMods
-      .map((slug) => CORE.concat(TOOLBOX).find((m) => m.slug === slug))
+      .map((slug) => allModules().find((m) => m.slug === slug))
       .filter((m) => m && moduleAllowed(m.slug))
       .slice(0, 5)
       .map((m) => ({
@@ -1030,7 +1149,8 @@
       if (c && c.id) setCustomer(c);
       return;
     }
-    if (entry.url) {
+    const href = safeUrl(entry.url);
+    if (href) {
       const slug = entry.kind === "modules" ? entry.sub : null;
       if (slug && apiAvailable) {
         api("/api/console/recent", {
@@ -1043,7 +1163,7 @@
       // Ausschließlich Navigation. Die Palette führt nichts aus — eine Aktion,
       // die die Eingabetaste in einer Trefferliste sofort ausführt, ist ein
       // Versehen, das man nicht zurücknehmen kann.
-      location.assign(entry.url);
+      location.assign(href);
     }
   }
 
@@ -1058,6 +1178,15 @@
       paletteList.textContent = "";
       options = [];
       cursor = -1;
+      // Im Kundenmodus sind Modultreffer die falsche Antwort: activate() nimmt
+      // dort immer den Kundenzweig, findet kein entry.customer und schließt nur
+      // die Palette. Die Eingabetaste täte also sichtbar nichts — lieber
+      // ehrlich sagen, dass es ohne Kundenstamm keine Kundensuche gibt.
+      if (paletteMode === "customer") {
+        renderGroups([], []);
+        renderNote("Kundensuche auf dieser Seite nicht verfügbar.");
+        return;
+      }
       renderGroups([{ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) }], []);
       renderNote("Suche auf dieser Seite nicht verfügbar.");
       return;
@@ -1136,11 +1265,25 @@
   // Strg/Cmd+K von überall. "/" bleibt bewusst frei: mehrere Apps benutzen es
   // schon für ihre eigene Suche auf der Seite, und eine Taste, die je nach
   // Modul etwas anderes tut, ist schlimmer als zwei Tasten.
+  function paletteIsOpen() {
+    return !!(paletteOverlay && !paletteOverlay.classList.contains("hidden"));
+  }
   document.addEventListener("keydown", (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.key === "k" || ev.key === "K")) {
+      if (paletteIsOpen()) {
+        ev.preventDefault();
+        closePalette();
+        return;
+      }
+      // Liegt schon eine fremde modale Ebene darüber (ein App-Dialog, der
+      // stackDialog benutzt), bleibt Strg+K wirkungslos. `trap()` löst sonst
+      // die bestehende Falle stillschweigend ab; nach dem Schließen der Palette
+      // stünde der App-Dialog weiter offen, aber ohne Tab-Kreis und ohne
+      // Escape — der Tastaturnutzer säße darin fest. Eine Tastenkombination,
+      // die nichts tut, ist ein kleiner Verlust; ein Dialog ohne Ausgang nicht.
+      if (window.stackDialog && window.stackDialog.isOpen()) return;
       ev.preventDefault();
-      if (paletteOverlay && !paletteOverlay.classList.contains("hidden")) closePalette();
-      else openPalette();
+      openPalette();
     }
   });
 
@@ -1216,15 +1359,28 @@
     body.appendChild(coreSec);
 
     const toolSec = el('<div class="sheet-section"><div class="section-label">Werkzeuge</div></div>');
+    const favs = Array.isArray(prefs.favorites) ? prefs.favorites : [];
     toolboxEntries().forEach((m) => {
-      toolSec.appendChild(
-        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug)
+      const link = sheetLink(
+        moduleLabel(m.slug, m.label),
+        withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
+        m.slug === appSlug
       );
+      if (!apiAvailable) {
+        toolSec.appendChild(link);
+        return;
+      }
+      // Stern neben dem Werkzeug statt nur im Menü der Kopfleiste: das Menü
+      // liegt in der .shell-nav und ist auf dem Telefon gar nicht da.
+      const row = el('<div class="shell-menu-row"></div>');
+      row.appendChild(link);
+      row.appendChild(favButton(m, favs.indexOf(m.slug) >= 0));
+      toolSec.appendChild(row);
     });
     body.appendChild(toolSec);
 
     const recent = (Array.isArray(prefs.recentModules) ? prefs.recentModules : [])
-      .map((slug) => CORE.concat(TOOLBOX).find((m) => m.slug === slug))
+      .map((slug) => allModules().find((m) => m.slug === slug))
       .filter((m) => m && moduleAllowed(m.slug))
       .slice(0, 5);
     if (recent.length) {

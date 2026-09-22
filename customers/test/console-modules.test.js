@@ -63,6 +63,70 @@ test("Jede Application aus dem Blueprint steht mit derselben Gruppe und Policy i
   }
 });
 
+test("Die Gruppe admins ist im Blueprint der Superuser-Anker der Rechtetabelle", (t) => {
+  // isAllowed() kennt nur die Gruppe `admins`, die Authentik-Policies lassen zusätzlich
+  // `request.user.is_superuser` durch. Getragen wird die Brücke allein davon, dass der Blueprint
+  // `admins` als Superuser-Gruppe anlegt — ändert sich das, läuft die zweite Fassung der Policy
+  // von der ersten weg (Sicherheitsbericht A7).
+  if (!fs.existsSync(BLUEPRINT)) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const text = fs.readFileSync(BLUEPRINT, "utf8");
+  const block = text.split(/\n  - model: /).find((b) => /id:\s*group-admins/.test(b));
+  assert.ok(block, "Gruppe admins fehlt im Blueprint");
+  assert.match(block, /is_superuser:\s*true/, "admins ist nicht mehr als Superuser-Gruppe angelegt");
+});
+
+test("Jede deklarierte Fähigkeit hat im Zielmodul auch eine Route", (t) => {
+  // Eine Fähigkeit, die das Modul nicht hat, heißt: 404 bei jeder Anfrage, Negativ-Cache und
+  // dauerhaft „nicht erreichbar" in der Oberfläche. Umgekehrt bleibt eine gebaute Route ohne
+  // Eintrag hier für immer unbenutzt. Beides ist in dieser Runde passiert (speak, emergency, go).
+  const REPO = path.join(__dirname, "..", "..");
+  if (!fs.existsSync(path.join(REPO, "shared"))) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const sources = (slug) => {
+    const dir = path.join(REPO, slug);
+    if (!fs.existsSync(dir)) return null;
+    const files = [];
+    const walk = (d, depth) => {
+      if (depth > 2) return;
+      for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+        if (entry.name === "node_modules" || entry.name === "test" || entry.name === "public") continue;
+        const full = path.join(d, entry.name);
+        if (entry.isDirectory()) walk(full, depth + 1);
+        else if (entry.name.endsWith(".js")) files.push(fs.readFileSync(full, "utf8"));
+      }
+    };
+    walk(dir, 0);
+    return files.join("\n");
+  };
+
+  for (const mod of MODULES) {
+    if (mod.slug === "customers" || !mod.capabilities.length) continue;
+    const code = sources(mod.slug);
+    if (code === null) continue; // App liegt nicht daneben
+    for (const cap of mod.capabilities) {
+      const route = cap === "summary"
+        ? "/api/internal/customers/"
+        : cap === "search"
+        ? (mod.searchPath || "/api/internal/search")
+        : "/api/internal/attention";
+      // speak haengt einen Router unter "/api/internal" ein und definiert darin "/search" —
+      // dieselbe Route, nur ohne den vollstaendigen Pfad als ein Literal im Quelltext.
+      const viaRouter = cap !== "summary"
+        && code.includes('"/api/internal"')
+        && code.includes(`"/${cap}"`);
+      assert.ok(
+        code.includes(route) || viaRouter,
+        `${mod.slug} deklariert "${cap}", aber in ${mod.slug}/ steht keine Route ${route}`
+      );
+    }
+  }
+});
+
 test("Die Tabelle selbst ist in sich stimmig", () => {
   const slugs = MODULES.map((m) => m.slug);
   assert.equal(new Set(slugs).size, slugs.length, "doppelter Slug");

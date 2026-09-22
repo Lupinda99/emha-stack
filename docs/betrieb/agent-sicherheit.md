@@ -68,6 +68,12 @@ Tagen** über die Heartbeat-Antwort aus (`rotate`), das alte bleibt noch 48 Stun
 abgeflossenes Credential ist damit spätestens nach ~32 Tagen wertlos, ohne dass jemand etwas tun
 muss. Vorher galt ein 2026 vergebenes Credential 2030 noch.
 
+Geht die Antwort mit dem neuen Credential verloren, meldet sich der Agent weiter mit dem alten;
+der Server erkennt das und rotiert erneut (höchstens alle 10 Minuten), wobei die Frist des
+vorgelegten Credentials von vorn beginnt. Ein Agent, der überhaupt sprechen kann, sperrt sich also
+nicht selbst aus — nur ein Agent, der 48 Stunden gar nichts mehr sagt, braucht danach eine
+Neuregistrierung.
+
 **Sofortmaßnahme bei Verdacht:** Agent sperren — doku → Kunde → Agenten → *Sperren*
 (`POST /api/agents/:id/revoke`, Recht `rmm.agent.revoke`). Das ist endgültig; ein gesperrtes Gerät
 kommt auch über eine Wiederanmeldung nie wieder herein, es muss in doku bewusst neu angelegt
@@ -135,11 +141,22 @@ ON CONFLICT (flag, scope, scope_id) WHERE scope_id IS NOT NULL
 DO UPDATE SET enabled = false, updated_at = now();
 ```
 
-Die spezifischste Ebene gewinnt: `global = false` plus `device = true` für ein einzelnes Gerät
-ergibt „alles steht, dieses eine Gerät darf". So arbeitet man während eines Vorfalls weiter.
+**Ein AUS gewinnt immer.** Anders als bei den übrigen Feature Flags entscheidet hier nicht die
+spezifischste Ebene: steht irgendeine passende Zeile auf `false`, bekommt dieser Agent keine
+Befehle. Ein Notaus ist ein Veto, kein Vorrang — sonst liefe ein Kunde weiter, für den vor Monaten
+einmal jemand eine Ausnahme angelegt hat, und es fiele niemandem auf. **Folge für den Betrieb:**
+während eines globalen Halts lässt sich ein einzelnes Gerät nicht per `device = true`
+freischalten. Wer an einem Gerät weiterarbeiten muss, hält stattdessen gezielt eng an (nur den
+betroffenen Kunden/Standort) statt global.
 
-**Zurücknehmen:** dieselbe Stelle auf `true`. Engere Zeilen nicht vergessen — sonst bleibt ein
-Kunde stehen, während alle anderen laufen.
+**Zurücknehmen:** die abschaltende Zeile auf `true` setzen oder entfernen — und zwar **alle**.
+Solange irgendwo noch ein `false` steht, bleibt der betroffene Bereich stehen:
+
+```bash
+docker compose exec -T postgresql psql -U authentik -d doku -c \
+  "SELECT scope, scope_id, enabled, updated_by, updated_at FROM rmm_feature_flags
+    WHERE flag = 'agent_commands' AND enabled = false"
+```
 
 **Grenzen, ehrlich:** Der Notaus wirkt im Auslieferpfad des Servers. Ein Befehl, der bereits
 abgeholt und gestartet wurde, läuft zu Ende — den holt kein Schalter zurück. Und ein Agent ohne

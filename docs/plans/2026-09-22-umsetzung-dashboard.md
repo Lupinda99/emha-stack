@@ -125,5 +125,26 @@ bleibt im "statischen Modus" voll nutzbar (Auftrag-Vorgabe für den 404-Fall).
 - `assistant-widget.js`-Platzhalter (doku-Beispiel in jeder App) ist ein bekannter, separater Fund
   aus dem Frontend-Befund — nicht in meiner Dateihoheit, nur zur Vollständigkeit erwähnt.
 
+## Korrekturrunde 1 (nach `docs/plans/2026-09-22-review1-frontend.md` / `-review1-fachlogik.md`)
+
+- **B7/B17/B24**: lokale `.attention-row*`/`.degraded-banner*`/`.skip-link`-Kopien aus
+  `dashboard/index.html` entfernt (`shared/tokens.css` liefert sie jetzt selbst und kollidierte
+  vorher teilweise — `align-items`/`flex-wrap` blieben stehen, Alter/Aktion rutschten nach links).
+  Markup in `dashboard/app.js` (`buildAttentionRow`) auf die geteilten Klassen umgestellt
+  (`.attention-severity`/`-sign`/`-main`/`-object`/`-problem`/`-meta`/`-action`, Schwere über
+  `row.classList.add("is-" + item.severity)`), Wortlaut „● kritisch / ! Warnung / i Info" exakt aus
+  dem `tokens.css`-Kommentar übernommen. Veraltete "liefert 404"-Kommentare entfernt.
+- **Vertrag `owner`/`ownerName`**: Queue zeigt jetzt `item.ownerName || item.owner || "nicht
+  zugewiesen"` statt des rohen Usernamens.
+- **B11**: neue `safeUrl()`-Prüfung in `dashboard/app.js` (nur `http:`/`https:` durchgelassen) vor
+  jedem `href` aus der Attention-Queue (Objekt-Link, Aktionsknopf) — beide Werte stammen aus dem
+  Fan-out über 15 Module und wurden vorher ungeprüft übernommen.
+- Playwright-MCP war getrennt; geprüft mit eigenem, isoliertem Browser (puppeteer-core aus der
+  globalen pa11y-Installation + Chromium aus dem Playwright-Cache, Skript im Scratchpad dieser
+  Session) gegen `dev-proxy.js` auf Port 8700. Hell/Dunkel/Mobil (390) ohne horizontales Scrollen,
+  keine Layout-Fehler, keine echten JS-Fehler (nur die erwarteten 404 auf `/api/console/*`, Console
+  lokal nicht aktiv): `docs/plans/qa/dashboard/dashboard-hell-1366.png`,
+  `dashboard-dunkel-1366.png`, `dashboard-hell-390.png`.
+
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01EsmuJms2HjJwqEJNCxf6Zi

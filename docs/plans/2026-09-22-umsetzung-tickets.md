@@ -326,6 +326,37 @@ Top-Level-Dateien gibt es nicht.
 
 ---
 
+## Korrekturrunde 1 (nach Review 1)
+
+Quellen: `docs/plans/2026-09-22-review1-fachlogik.md`, `…-review1-frontend.md`,
+`…-review1-sicherheit.md`. **Tests danach: 243 von 243 grün** (239 + 4 neue), axe-core weiterhin
+0 Verstöße in allen acht Theme/Breiten-Kombinationen, Screenshots neu erzeugt.
+
+| Befund | Schwere | Umsetzung |
+|---|---|---|
+| **Fachlogik 2** | P1 | `owner` ist jetzt der **Benutzername** (oder `null`), der Anzeigename steht in `ownerName`. Vorher stand „Anna Schmidt" in `owner`, die Console verglich es mit `a.schmidt` — „Meine Arbeit" war im Betrieb immer leer. `tickets/lib/console.js`; Test umgestellt und um den Null-Fall erweitert. |
+| **Fachlogik 7** | P2 | `emitTicketEvent("ticket.created", …)` liegt jetzt **in** der `db.transaction`-Hülle der Ticketanlage (`tickets/server.js`, `createTicket`). `ticket.closed` war über `setStatus` bereits transaktional — alle drei Aufrufer (PATCH, Massenaktion, Zusammenführen) laufen in einer Transaktion, nachgeprüft. Neuer Test misst `db.inTransaction` zum Zeitpunkt des Emits für beide Ereignisse. |
+| **Fachlogik 10** | P2 | `summaryItems` pusht jetzt **erst die drei Zähler**, dann bis zu **drei** (statt fünf) Tickets, dann die Verträge. Das Cockpit kappt bei acht Elementen (`customers/lib/cockpit.js`); vorher fiel „Aktive Verträge" immer heraus und von den Verträgen blieb höchstens einer. Neuer Test mit drei Verträgen prüft, was in den ersten acht Elementen ankommt. |
+| **Fachlogik 11** | P2 | Neue Regel `faellig_ueberfaellig` (`warning`), eingehängt vor `wartet_kunde`. Ein Ticket mit überschrittenem Fälligkeitsdatum, aber gesetzten und eingehaltenen SLA-Fristen, fiel vorher komplett aus der Attention Queue — „heute fällig" war sichtbar, „seit drei Tagen überfällig" nicht. `since` ist die Fälligkeit. Eigener Test. |
+| **Fachlogik 17** | P3 | `%`, `_` und `\` aus der Sucheingabe werden maskiert, alle LIKE-Klauseln haben `ESCAPE '\'`. Vorher lieferte die Eingabe `%%` die gesamte Trefferliste. Test prüft `%%`, `D_ucker` und einen Titel, der die Zeichen wörtlich enthält. |
+| **Frontend B10** | P2 | Die eigene Fokusbehandlung in `openDialog` ist durch `window.stackDialog.trap/release` ersetzt, `<script src="/shared/dialog.js" data-stack-dialog>` ergänzt. `shared/dialog.js` kennt bewusst nur eine Ebene — diese App öffnet an einer Stelle zwei (Zusammenführen → Bestätigung), deshalb führt `openDialog` einen kleinen Stapel und hängt die Falle beim Schließen der oberen Ebene wieder an die darunter. Der App-eigene Escape-Zuhörer bleibt nur als Notbehelf, falls `dialog.js` nicht geladen ist. |
+| **Frontend B19** | P3 | „← Dashboard" aus `tickets/public/index.html` entfernt — die Shell bringt „Übersicht" mit `aria-current` mit, und der Knopf kostete genau den Platz, um den `fitNav()` kämpft. |
+| **Frontend B20** | P3 | Der Zeilenklick-Zuhörer samt `wireTicketRows` ist entfernt: `.row-link::after` spannt die Fläche, das Klickziel ist immer schon der `<a>`. **Vorher empirisch geprüft, nicht nur geglaubt** — `document.elementFromPoint` auf der Kundenspalte liefert `a.row-link`, und der Klick navigiert bei 1366 px wie bei 390 px (Kartenansicht); ein Klick auf das Auswahlkästchen wählt aus, ohne zu navigieren. |
+
+**Geprüft und nicht betroffen**: Frontend B1 (`.row-link` ohne Bezugsrahmen) betrifft `status`, das
+den Link in ein `<th>` setzt — tickets setzt ihn in ein `<td>`, `tr` ist nachweislich
+`position: relative`. Der Sicherheitsbericht führt `tickets/lib/console.js` und die internen Routen
+ausschließlich unter „Geprüft und in Ordnung" (timing-sichere Vergleiche, 404-Semantik, keine
+Geheimnisse); kein Befund mit tickets-Pfad.
+
+**Live nachgeprüft** (isolierter Browser, Dev-Proxy 8903): Fokusfalle aktiv beim Öffnen, Fokus im
+Dialog, Escape schließt und gibt den Fokus an den Öffner zurück; zwei Ebenen (Merge-Vorschau →
+Bestätigung) mit Falle auf der oberen, erstes Escape kehrt in die untere zurück, zweites schließt
+alles und löst die Falle; Zeilenklick und Auswahlkästchen in beiden Breiten; keine Seitenfehler
+außer den erwarteten `/api/console/*`-404 ohne laufenden Kundenstamm.
+
+---
+
 ## Wünsche an andere Bereiche
 
 **1. Shell/Design — Kontrast der Zustands-Badges im hellen Thema** (`shared/tokens.css`).
@@ -369,7 +400,20 @@ folgt der neuen Konvention `customer=` (Z5), runbooks muss sie also akzeptieren.
 Formular ist dann vorbelegt und nennt die Herkunft. Angelegt wird erst nach dem Absenden durch
 einen Menschen — status braucht kein Schreibrecht in tickets.
 
-**7. QA — Prüfumgebung.** Der geteilte Playwright-MCP-Browser ist bei parallel laufenden Agenten
+**7. Customers/Console — Vertrag 2.1 um `ownerName` ergänzen.** `AttentionItem` trägt jetzt
+`owner` (Benutzername oder `null`) **und** `ownerName` (Anzeigename oder `null`). `mine=1` muss
+gegen `owner` filtern; die Oberfläche zeigt `ownerName`, ersatzweise `owner`. Der Review-Vorschlag
+lautete umgekehrt (`ownerUsername` neu, `owner` bleibt Anzeigename) — die hier umgesetzte Fassung
+kommt vom Orchestrator und ist die, die `customers/lib/console/attention.js:77` heute schon
+erwartet. **status liefert weiterhin den Anzeigenamen in `owner`** (`status/lib/attention.js:280`)
+und muss dieselbe Umstellung machen, sonst bleibt „Meine Arbeit" dort leer.
+
+**8. Shell — `measureHeader is not defined`.** Während der Korrekturrunde warf
+`shared/app-shell.js` auf jeder tickets-Seite einmal diesen Fehler (Funktionsdeklaration bei
+`:803`, Aufruf in `fitNav()` bei `:819`). Beim Nachmessen kurz darauf war er weg — vermutlich ein
+Zwischenstand der Datei. Nur zur Sicherheit vermerkt, damit es jemand gegenprüft.
+
+**9. QA — Prüfumgebung.** Der geteilte Playwright-MCP-Browser ist bei parallel laufenden Agenten
 nicht verlässlich (Registerkarten werden gegenseitig übernommen). Ein isolierter Browser je Agent
 (puppeteer-core + Chromium aus dem Playwright-Cache) hat hier zuverlässig funktioniert; das Skript
 liegt unter dem Scratchpad und kann bei Bedarf in `scripts/dev/` wandern.

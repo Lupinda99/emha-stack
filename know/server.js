@@ -158,10 +158,18 @@ app.get("/api/internal/search", async (req, res) => {
 // der Aufrufer selbst) und liefert Aufrufer-Kontext (X-Console-Actor/-Groups) mit, den know aktuell
 // nicht auswertet: know kennt keine feinere ACL als intern/kunde/alle (siehe lib/visibility.js) --
 // ein normal angemeldeter Nutzer sieht ohne Kundenfilter ohnehin jeden Eintrag, also gibt es hier
-// nichts zusätzlich nach Gruppe einzuschränken. Der Kundenfilter selbst ist sicherheitsrelevant:
-// ohne ihn (oder mit falschem centralId) dürfen NIE die "kunde"-Einträge eines anderen Kunden
-// durchsickern, genau wie visibilityFilterClause es für die namensbasierte Variante in /api/entries
-// bereits sicherstellt.
+// nichts zusätzlich nach Gruppe einzuschränken.
+//
+// centralIdFilterClause() spiegelt exakt, was ein Nutzer sähe, der in der Oberfläche denselben
+// Kunden im Filter auswählt (siehe visibilityFilterClause/applyCustomerFilterParam): OHNE
+// aktiven Kunden filtert die Klausel gar nicht (`TRUE`, Console zeigt dieselbe ungefilterte Menge
+// wie ein Nutzer ohne Kundenwahl -- das ist der Normalfall, know hat wie gesagt keine ACL). MIT
+// aktivem Kunden zeigt sie dessen "kunde"-Einträge + "alle", ausdrücklich OHNE "intern" -- das ist
+// keine Lücke, sondern dieselbe absichtliche Trennung, die der Kommentar in lib/visibility.js seit
+// 2026-09-16 für /api/entries beschreibt ("nie die 'kunde'-Einträge eines ANDEREN Kunden"): "intern"
+// sind allgemeine, nicht kundenbezogene Notizen, sie gehören fachlich nicht in eine auf einen
+// bestimmten Kunden eingeschränkte Ansicht. (2026-09-22, Review-Runde 1, Fachlogik Befund 24: der
+// vorherige Kommentar hier beschrieb das Gegenteil -- korrigiert, Filterverhalten unverändert.)
 const CONSOLE_SEARCH_LIMIT = 20;
 app.get("/api/internal/console-search", async (req, res) => {
   const q = String(req.query.q || "").trim();

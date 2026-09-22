@@ -66,50 +66,24 @@ function scheduleClipboardClear(justCopied) {
   }, 30000);
 }
 
-// --- Dialog (Fokus-Falle + Escape, gleiches Muster wie doku/know) ---
-let dialogKeydownHandler = null;
-let dialogPreviouslyFocused = null;
-function getFocusable(container) {
-  return Array.from(
-    container.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
-  ).filter((el) => el.offsetParent !== null);
-}
+// --- Dialog (Fokus-Falle + Escape ueber /shared/dialog.js, Review-Befund B10 2026-09-22: vorher
+// eine lokale Kopie wie in know/customers/tickets/runbooks/emergency — jetzt die gemeinsame
+// Bibliothek, damit z. B. Strg+K in der Shell die Falle sauber ablösen/zurückgeben kann.) ---
 function openDialog(html) {
   dialogContent.innerHTML = html;
   dialogOverlay.classList.remove("hidden");
-  dialogPreviouslyFocused = document.activeElement;
-  const focusable = getFocusable(dialogContent);
-  (focusable[0] || dialogContent).focus();
-  dialogKeydownHandler = (ev) => {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      closeDialog();
-      return;
-    }
-    if (ev.key !== "Tab") return;
-    const f = getFocusable(dialogContent);
-    if (f.length === 0) return;
-    const first = f[0];
-    const last = f[f.length - 1];
-    if (ev.shiftKey && document.activeElement === first) {
-      ev.preventDefault();
-      last.focus();
-    } else if (!ev.shiftKey && document.activeElement === last) {
-      ev.preventDefault();
-      first.focus();
-    }
-  };
-  dialogOverlay.addEventListener("keydown", dialogKeydownHandler);
+  if (window.stackDialog) {
+    window.stackDialog.trap(dialogContent, { onClose: closeDialog });
+    const focusable = window.stackDialog.getFocusable(dialogContent);
+    (focusable[0] || dialogContent).focus();
+  } else {
+    dialogContent.focus();
+  }
 }
 function closeDialog() {
   dialogOverlay.classList.add("hidden");
   dialogContent.innerHTML = "";
-  if (dialogKeydownHandler) {
-    dialogOverlay.removeEventListener("keydown", dialogKeydownHandler);
-    dialogKeydownHandler = null;
-  }
-  if (dialogPreviouslyFocused && dialogPreviouslyFocused.focus) dialogPreviouslyFocused.focus();
-  dialogPreviouslyFocused = null;
+  if (window.stackDialog) window.stackDialog.release();
 }
 let dialogMouseDownOnBackdrop = false;
 dialogOverlay.addEventListener("mousedown", (ev) => (dialogMouseDownOnBackdrop = ev.target === dialogOverlay));

@@ -123,10 +123,12 @@ CREATE TABLE IF NOT EXISTS reconcile_findings (
   detail_json TEXT NOT NULL DEFAULT '{}',
   first_seen INTEGER NOT NULL,
   last_seen INTEGER NOT NULL,
-  resolved_at INTEGER
+  resolved_at INTEGER,
+  ignored_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_findings_key ON reconcile_findings(kind, app, subject_id);
-CREATE INDEX IF NOT EXISTS idx_findings_open ON reconcile_findings(resolved_at, last_seen);
+CREATE INDEX IF NOT EXISTS idx_findings_open ON reconcile_findings(resolved_at, ignored_at, last_seen);
+CREATE INDEX IF NOT EXISTS idx_findings_customer ON reconcile_findings(customer_id);
 
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,10 +161,31 @@ const MIGRATIONS = [
   // gepurgt, auch wenn er schon länger im Papierkorb (deleted_at) liegt.
   { version: 2, up: (db) => { db.exec("ALTER TABLE customers ADD COLUMN purged_at INTEGER"); } },
   { version: 3, up: (db) => { db.exec(CONSOLE_SCHEMA); } },
+  // „Ignorieren" (Mensch) und „erledigt" (automatisch) sind zwei verschiedene Dinge und brauchen
+  // zwei Spalten — siehe upsertFinding(). Schritt 3 legt die Spalte bei einer frischen Datenbank
+  // schon mit an; dieser Schritt holt sie für Datenbanken nach, die Schritt 3 vorher hatten.
+  {
+    version: 4,
+    up: (db) => {
+      const has = db.prepare("SELECT 1 FROM pragma_table_info('reconcile_findings') WHERE name = 'ignored_at'").get();
+      if (!has) db.exec("ALTER TABLE reconcile_findings ADD COLUMN ignored_at INTEGER");
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_findings_open ON reconcile_findings(resolved_at, ignored_at, last_seen);
+               CREATE INDEX IF NOT EXISTS idx_findings_customer ON reconcile_findings(customer_id);`);
+    },
+  },
 ];
 
-// Befund des Abgleichs anlegen oder auffrischen. Ein bereits als „Ignorieren" abgehakter Befund
-// (resolved_at gesetzt) bleibt abgehakt — sonst käme derselbe Hinweis bei jedem Lauf zurück.
+// Befund des Abgleichs anlegen oder auffrischen.
+//
+// ZWEI SPALTEN, mit Absicht:
+//   resolved_at — der Befund trifft gerade nicht mehr zu (closeFinding, automatisch). Er lebt
+//                 wieder auf, sobald die Ursache zurückkommt: deshalb setzt der Upsert ihn auf
+//                 NULL. Ohne das wäre nach dem ersten „wieder in Ordnung" JEDER weitere
+//                 Syncfehler derselben App für immer unsichtbar (Review 1, Befund 1).
+//   ignored_at  — ein Mensch hat entschieden, dass ihn das nicht interessiert (etwa: die beiden
+//                 ähnlichen Namen sind wirklich zwei Kunden). Diese Entscheidung überlebt jeden
+//                 weiteren Lauf, der Upsert fasst die Spalte nicht an.
+// „Offen" heißt: resolved_at IS NULL AND ignored_at IS NULL.
 function upsertFinding(db, { kind, app = "", subjectId = "", subjectLabel = null, customerId = null, detail = {}, now = Date.now() } = {}) {
   db.prepare(
     `INSERT INTO reconcile_findings (kind, app, subject_id, subject_label, customer_id, detail_json, first_seen, last_seen)
@@ -171,7 +194,8 @@ function upsertFinding(db, { kind, app = "", subjectId = "", subjectLabel = null
        subject_label = excluded.subject_label,
        customer_id = excluded.customer_id,
        detail_json = excluded.detail_json,
-       last_seen = excluded.last_seen`
+       last_seen = excluded.last_seen,
+       resolved_at = NULL`
   ).run({
     kind: String(kind),
     app: String(app || ""),

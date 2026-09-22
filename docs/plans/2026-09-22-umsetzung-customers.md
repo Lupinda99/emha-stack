@@ -187,6 +187,103 @@ und `express.json`, vor `app.get("*")`.
 
 ---
 
+---
+
+# Korrekturrunde 1 (2026-09-22, nach Review)
+
+Grundlage: `docs/plans/2026-09-22-review1-fachlogik.md` und `…-review1-sicherheit.md`, alle Befunde
+mit `customers/`-Pfaden. Tests danach: **customers 177/177 grün** (vorher 169), tickets 243/243,
+status 193/193, Kopien byteidentisch.
+
+## P1
+
+**1 · Ein geschlossener Befund lebte nie wieder auf** (Fachlogik 1). `upsertFinding()` setzte
+`resolved_at` nicht zurück; nach dem ersten „wieder in Ordnung" war jeder weitere Syncfehler
+derselben App für immer unsichtbar. Der Befund trennt jetzt zwei Zustände:
+`resolved_at` = „trifft gerade nicht zu" (automatisch, vom Upsert auf NULL zurückgesetzt) und
+`ignored_at` = „ein Mensch hat entschieden" (überlebt jeden Lauf, vom Upsert nicht angefasst).
+Neue Spalte + Migrationsschritt 4 (idempotent: Schritt 3 legt sie bei einer frischen Datenbank
+schon mit an). `POST /api/reconcile/:id/ignore` schreibt `ignored_at`, „offen" heißt
+`resolved_at IS NULL AND ignored_at IS NULL`. Regressionstest: Fehler → ok → Fehler muss den
+Befund wieder in der Liste zeigen.
+
+**2 · `mine=1` verglich Anmelde- mit Anzeigenamen** (Fachlogik 2). Vertrag präzisiert: ein
+`AttentionItem` trägt `owner` = **Anmeldename oder null** und `ownerName` = Anzeige. Die Console
+filtert `mine=1` ausschließlich über `owner`; ein Modul, das nur einen Anzeigenamen kennt, lässt
+`owner` leer und taucht unter „Meine Arbeit" nicht auf — geraten wird nicht. `ownerName` wandert
+durch die Bereinigung mit; das Dashboard zeigt `ownerName || owner`. Test hält beide Formate
+gegeneinander (Eintrag mit `owner`+`ownerName` wird gefunden, Eintrag mit nur `ownerName` nicht).
+
+**3 · Gekappt wurde vor dem Sortieren** (Fachlogik 3). `sanitizeAttentionItems()` sortiert jetzt
+erst (critical → warning → info, dann nach `since`) und kappt danach bei 50 (Rohgrenze 500);
+`attention.js` sortiert anschließend noch einmal über alle Module mit derselben Funktion. Test:
+ein Modul liefert 27 harmlose Einträge **vor** dem kritischen — der kritische muss oben ankommen.
+
+## P2
+
+- **speak**: `search` aus den Fähigkeiten entfernt (die Route existiert dort nicht → 403/404 auf
+  Staging, Negativ-Cache, dauerhaft „Ansagen nicht erreichbar").
+- **emergency und go**: `attention` ergänzt, beide haben den Endpunkt in dieser Runde gebaut.
+- **Neuer Wächter** `console-modules.test.js`: jede deklarierte Fähigkeit muss im Quelltext des
+  Zielmoduls eine passende Route haben. Gegengeprüft — setzt man `search` bei speak zurück,
+  schlägt der Test mit Namen und Pfad fehl. Das ist die Lücke, durch die alle drei Befunde fielen.
+- **Cache-Schlüssel mit Aufrufer-Kontext** (Fachlogik 6 / Sicherheit A4). Entscheidung: die Header
+  `X-Console-Actor`/`X-Console-Groups` **bleiben** (know wertet sie über
+  `/api/internal/console-search` bereits aus), dafür endet jeder Fan-out-Schlüssel auf einen
+  SHA-256-Kurzhash der sortierten Gruppenliste (`fanout.js#groupScope`). Nutzer mit gleichem
+  Gruppenzuschnitt teilen sich weiterhin einen Eintrag. Der irreführende Kommentar in `cache.js`
+  ist ersetzt. Test: gleiche Gruppen = ein Fan-out, andere Gruppen = eigener Fan-out.
+  Nebenbei: `X-Console-Groups` schneidet nicht mehr mitten im Gruppennamen ab (A9) — es werden
+  ganze Gruppen angehängt, solange sie ins Budget passen.
+- **Dead-Letter wurde im selben Lauf gelöscht** (Fachlogik 8). `postBatch()` gibt die als tot
+  markierten IDs zurück, `flush()` nimmt sie aus der Löschliste heraus. Die Zusage im Dateikopf
+  („Tote Einträge werden NICHT gelöscht") stimmt jetzt wieder.
+- **Ein ungültiges Ereignis verwarf den ganzen Batch** (Fachlogik 9). `ingest()` prüft je Ereignis
+  und antwortet `{ accepted, ignored, rejected, errors }` mit 200; nur formale Fehler des Rumpfes
+  (keine Liste, > 100, unbekannte Herkunfts-App) bleiben 400. Der Client protokolliert `rejected`
+  laut, damit ein Versionsversatz zwischen App und Kundenstamm auffällt. Vorher setzte die 400 bis
+  zu 99 gültige Ereignisse auf `dead_at`.
+- **Endgültiges Löschen räumt die Anzeige-Ebenen mit ab** (Fachlogik 12). Neu
+  `trash.js#forgetCustomer()`: `events`, `reconcile_findings` und die `console_prefs` jedes Nutzers
+  (`recentCustomers`, `activeCustomer`). Jede Tabelle einzeln abgesichert, damit eine Datenbank
+  ohne den Migrationsschritt den Purge nicht blockiert. **Bewusst stehen bleibt genau ein
+  Ereignis**: `customer.purged`, der Grabstein der Löschung — dasselbe Prinzip wie Name und Nummer
+  in der Kundenzeile und der Eintrag in `changes`. Test prüft beides.
+- **Mengenbegrenzung** (Sicherheit A6): gleitendes Fenster je Nutzer, `search` 60/min,
+  `attention` 30/min, 429 mit `Retry-After`. Ein anderer Nutzer ist davon nicht betroffen (Test).
+- **Superuser-Bypass** (Sicherheit A7): Authentik liefert **keine** `is_superuser`-Aussage im
+  Header — `forward_auth` kopiert nur `X-Authentik-Username/Groups/Email/Name/Uid/Jwt/Meta-*`, und
+  ein ungeprüft gelesenes JWT ist keine Rechtequelle. Die Brücke ist deshalb der Blueprint:
+  `admins` ist dort mit `is_superuser: true` angelegt, ein Superuser **ist** Mitglied von `admins`.
+  Das steht jetzt als Kommentar in `modules.js` und wird von einem Test festgenagelt, der genau
+  diese Zeile im Blueprint prüft. Ein von Hand angelegter Superuser außerhalb von `admins` sähe in
+  der Console zu wenig (nie zu viel) — die Richtung ist sicher, die Auskunft wäre unvollständig.
+
+## Mitgenommen (kleine Befunde am selben Code)
+
+- `healthy.modules` wird **nach** dem Kunden-/`mine`-Filter bestimmt (Fachlogik 14) — vorher stand
+  „2 Systeme ohne Befund" über einer leeren Kundenansicht.
+- Der Merge schließt zusätzlich den Migrations-Befund über `name_norm` (Fachlogik 13); vorher blieb
+  der Hinweis aus `ensureNameUniqueIndex()` nach dem Zusammenführen offen stehen.
+- `GET /api/reconcile` kürzt `lastError` für Nicht-Administratoren auf „Fehler" (Sicherheit A10) —
+  die rohen Verbindungs- und Datenbankmeldungen der Apps gehören nicht in jede Sitzung.
+- Kein `logChange()` mehr auf `customer_id = NULL` beim Ignorieren kundenloser Befunde (A11).
+- `lookup` und `sites` sind `customerAware: false` (Nachtrag des Koordinators): beide Seiten tragen
+  `data-shell-customer="off"`, die Shell darf dort kein `?customer=` anhängen. `labels` bleibt
+  `true`.
+
+## Nicht behoben (bewusst, außerhalb des Auftrags dieser Runde)
+
+- **Sicherheit A3** (`/api/internal/*` ist vom Browser jedes angemeldeten Nutzers erreichbar) ist
+  ein Caddy-Befund: der Fix ist ein `@internal path /api/internal/* → respond 404` als erster
+  `handle`-Block je Host. `caddy/Caddyfile` gehört dem Orchestrator. **Bis das steht, kann jeder
+  angemeldete Nutzer über `customers.<domain>/api/internal/sync-status` Abgleich-Befunde
+  schließen und über `/api/internal/events` Einträge in die Timeline schreiben.** Das ist der
+  schwerste offene Punkt an meinem Code, und ich kann ihn hier nicht schließen.
+- LIKE-Wildcards in der Kundensuche (Fachlogik 17), Score-Normierung über Modulgrenzen
+  (Fachlogik 19), Prüfung von `activeCustomer` gegen die Kundenzeile (Fachlogik 23): P3, nicht im
+  Auftrag der Korrekturrunde. Vorschläge stehen im Review.
+
 ## Wünsche an andere Bereiche
 
 1. **Orchestrator, `scripts/dev/dev-proxy.js`**: der Proxy leitet `/api/console/*` an `--console`

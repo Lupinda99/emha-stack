@@ -1,8 +1,15 @@
 // Kurzzeit-Cache, Negativ-Cache und Circuit-Breaker für den Fan-out der Console.
 //
-// Der Cache-Schlüssel enthält BEWUSST KEINEN Nutzer: die Antwort eines Moduls hängt nicht am
-// Nutzer (das Modul sieht nur `X-Internal-Auth`). Gecacht wird die rohe Modulantwort, GEFILTERT
-// wird beim Lesen. Damit erzeugen 15 Hosts × N Nutzer weiterhin höchstens einen Fan-out je TTL.
+// Der Cache-Schlüssel enthält den AUFRUFER-KONTEXT, aber nicht den einzelnen Nutzer: er endet auf
+// einen Hash der (sortierten) Gruppenliste, `fanout.js#groupScope()`. Grund: der Fan-out schickt
+// `X-Console-Actor`/`X-Console-Groups` mit und lädt das Modul damit ausdrücklich ein, seine
+// Antwort nach den Rechten des Aufrufers zu filtern (Vertrag 1.1). Ein Schlüssel ohne diesen
+// Anteil würde die gefilterte Antwort des ersten Anfragers 10–30 s lang an alle anderen
+// ausliefern (Review 1, Befund 6 / Sicherheit A4) — heute noch folgenlos, weil kein Modul die
+// Header auswertet, und genau deshalb später schwer zu finden.
+//
+// Nutzer mit denselben Gruppen teilen sich weiterhin einen Eintrag; bei einer Handvoll
+// Gruppenzuschnitten bleibt es also bei wenigen Fan-outs je TTL statt einem je Nutzer.
 //
 // Negativ-Cache: ein Modul ohne den Endpunkt antwortet 404. Fünf Minuten lang wird es dann nicht
 // erneut gefragt — kommt der Endpunkt später hinzu, merkt die Console es spätestens danach.

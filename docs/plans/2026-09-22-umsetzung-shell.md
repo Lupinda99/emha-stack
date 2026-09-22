@@ -261,3 +261,106 @@ Freigabeliste unverändert.
 10. **Assistent-Backends** (doku, tickets, know): `GET /api/assistant/profile` liefern und in der
     Vorschlagsantwort `risk` sowie `affected: [{type,label}]` mitsenden. Ohne `risk` leitet das
     Widget aus der Methode ab — für DELETE also „kritisch" samt Tippschutz.
+
+---
+
+# Korrekturrunde 1 (2026-09-22)
+
+Befunde aus `docs/plans/2026-09-22-review1-frontend.md` (Reviewer B) und
+`docs/plans/2026-09-22-review1-sicherheit.md` (Reviewer A). Behoben wurde alles mit `shared/`-Pfad;
+der Rest steht unter „Wünsche“ weiter unten. Geprüft wurde erneut, diesmal über CDP direkt gegen
+das Playwright-Chromium (der Playwright-MCP war ausgefallen) — Treiber und Messskripte liegen im
+Scratchpad, die Zahlen unten sind Ausgaben dieser Läufe.
+
+## Behoben in `shared/`
+
+| Nr. | Befund | Korrektur |
+|---|---|---|
+| **B1** (P1) | `.row-link`-Fläche ohne Bezugsrahmen legt die Monitorliste lahm | Beide Regeln auf `tr:has(> :is(td, th) > .row-link)`; `::after` ist jetzt **an denselben Kontext gebunden** (`… tr:has(…) .row-link::after`), spannt außerhalb einer Tabellenzeile also gar keine Fläche mehr auf. Dazu `cursor: pointer` auf der Zeile (macht B20 in den Apps überflüssig) |
+| **B2** (P1) | `emergency` fehlt in der Shell-Navigation | `{ slug: "emergency", label: "Notfallkarte", customerAware: true }` im Werkzeugmenü **plus** `extraServerModules()`: Module, die `nav.modules` kennt und die statische Liste nicht, erscheinen von selbst. Eine neue App kann so nicht mehr unsichtbar bleiben |
+| **(neu)** | `moduleAllowed()` versteckte **jedes** Modul, das der Server nicht kennt | `dashboard` steht nicht in `customers/lib/console/modules.js` (der Apex hat keine Policy) — „Übersicht“ verschwand deshalb aus der Navigation, sobald die API antwortete. Fehlen ≠ verboten: der Server liefert jedes Modul mit `allowed: true|false`, Abwesenheit ist keine Rechteentscheidung. Voreinstellung jetzt `true`. Im statischen Modus war der Fehler unsichtbar, darum fiel er in Runde 1 nicht auf |
+| **B4** (P2) | Kundenzeile verschwindet beim Scrollen hinter der Kopfleiste | Neues Token `--header-h: 56px`, `.app-header { height: var(--header-h) }`. Der feste Wert genügt aber nicht: unter 640 px darf die Leiste umbrechen und wird mit den app-eigenen Knöpfen **113 px** hoch. Deshalb misst `measureHeader()` die echte Höhe in `--shell-header-h` (ResizeObserver + resize), `.shell-customer-bar { top: var(--shell-header-h, var(--header-h)) }` |
+| **B5** (P2) | Strg+K kapert eine offene Fokusfalle der App | Der Handler prüft `window.stackDialog.isOpen()` und tut nichts, solange eine fremde modale Ebene offen ist. Ist die Palette selbst offen, schließt Strg+K sie weiterhin |
+| **B6** (P2) | Skip-Link-Ziel bekommt nie `tabindex="-1"` | Die Zeile steht nicht mehr im Zweig „Seite hat noch keinen Skip-Link“ — alle 17 Seiten bringen einen mit, der Zweig wurde also nie betreten |
+| **B8** (P2) | `--accent-contrast` auf `--accent` = 2,96:1 im dunklen Thema | Zwei Token statt eines, weil **keine** Farbe auf beiden Flächen trägt: `--accent-contrast` (`#fff`, nur auf `--accent-solid`) und neu `--on-accent` (hell `#fff`, dunkel `var(--bg)`, nur auf `--accent`). Am Namen steht jetzt, wozu er gehört |
+| **B11** (P2) | Ziel-URLs aus der API ohne Schema-Prüfung | `safeUrl()` vor jedem `href` und jedem `location.assign()` (Schnellaktionen, Suchtreffer, Modul-Adressen): nur `http:`/`https:`, sonst wird der Eintrag **nicht gerendert**. Der Server filtert bereits — die Klemme steht hier, weil an dieser Stelle fünfzehn Quellen zusammenlaufen |
+| **B12** (P2) | Palette im Kundenmodus ohne API zeigt Treffer, deren Klick nichts tut | Der `!apiAvailable`-Zweig gilt nur noch außerhalb des Kundenmodus; dort steht jetzt „Kundensuche auf dieser Seite nicht verfügbar.“ |
+| **B13** (P2) | Favoriten auf dem Telefon nicht erreichbar, Stern 32 px | `favButton()` herausgezogen und auch im Sheet je Werkzeug gerendert; `.shell-fav-btn` auf 44×44 (Zeichen bleibt 16 px). Ein Stern im Sheet baut das Sheet neu, damit der Zustand mitzieht |
+| **B14** (P2) | `renderChip()` hängt bei jedem Aufruf einen weiteren Escape-Zuhörer an | Zuhörer einmalig in `buildChip()`, arbeitet über die Modulvariablen `chipMenu`/`chipBtn` |
+| **B15** (P3) | Die normative Referenz zeigt Tabellen ohne `scope` | Alle **6** Tabellen in `design.html` haben jetzt `<caption class="sr-only">`, alle Köpfe `scope="col"`, das Gerätebeispiel zusätzlich `<th scope="row">`; daneben ein Absatz, dass beides zur Komponente gehört. Neu in `tokens.css`: `.data-table tbody th` (Lesegröße statt gedämpfter Kopfschrift — ein Zeilenkopf ist der wichtigste Wert der Zeile, kein Spaltenkopf) und `:is(td, th)` in den `.is-cards`-Regeln, damit die Namensspalte nicht aus der Kartenansicht fällt |
+| **B21** (P3) | `aria-haspopup="true"` ohne Menürollen | Attribut an Werkzeugknopf und Kundenchip entfernt; `aria-expanded` beschreibt das Auf- und Zuklappen korrekt |
+| **B25** (P3) | `fitNav()` verdeckt die Modulvariable `nav` | lokale Bindung heißt `navEl` |
+
+Aus dem Sicherheitsbericht ergab sich für `shared/` nichts zu beheben — der Abschnitt „Geprüft und
+in Ordnung“ bestätigt XSS-Sauberkeit (`textContent`, Icon-Nachschlagetabelle) und die
+CSP-Konformität des Nachladens von `dialog.js`. B11 ist trotzdem umgesetzt, weil Reviewer B die
+Klemme ausdrücklich auch am Client verlangt.
+
+## Prüfergebnisse der Korrekturrunde
+
+Alle Zahlen aus CDP-Läufen gegen den Prüfstand (Attrappe der Console-API, jetzt zusätzlich mit
+`emergency`, einem der Shell **unbekannten** Modul `zukunft` und einer vergifteten Schnellaktion
+`javascript:window.__pwned=1`).
+
+| Prüfung | Ergebnis |
+|---|---|
+| B1, Zeilen-Link in `<th scope="row">` | Zeile ist `position: relative`, `cursor: pointer`, Fläche 928 px (= Zeilenbreite, nicht 1366). Klick 250 px unterhalb der Tabelle trifft `HTML`, **nicht** den Link |
+| B2 | Werkzeugmenü: „Notfallkarte“ da, unbekanntes Servermodul „Neues Modul“ da. Statischer Modus: „Notfallkarte“ ebenfalls da |
+| Übersicht bleibt | Nav-Bereiche mit API: `dashboard, customers, tickets, doku, status, runbooks` + Werkzeuge (`know` fehlt korrekt — `allowed:false` in der Attrappe) |
+| B4, 1366 px | Kopf 56 px, `--shell-header-h: 56px` |
+| B4, 390 px | Kopf **113 px** (umgebrochen), `--shell-header-h: 113px`, `top: 113px`; nach 400 px Scrollen: Kopf 0–113, Zeile 113–174, also **unter** dem Kopf und sichtbar |
+| B5 | Mit fremder Falle: Palette bleibt zu, fremde Falle bleibt aktiv. Ohne: Strg+K öffnet |
+| B6 | `main#main[tabindex="-1"]`, obwohl die Seite ihren Skip-Link selbst mitbringt |
+| B8 hell | `--on-accent` auf `--accent` 8,66:1 · `--accent-contrast` auf `--accent-solid` 8,66:1 |
+| B8 dunkel | `--on-accent` auf `--accent` **6,07:1** (vorher mit `--accent-contrast`: 2,96:1, im selben Lauf gegengemessen) · `--accent-contrast` auf `--accent-solid` 5,24:1 |
+| B11 | Die `javascript:`-Schnellaktion erscheint **nicht** im Chipmenü; kein `javascript:`-href im Dokument; `window.__pwned` bleibt `undefined` |
+| B12 | Statisch + Kundenmodus: 0 Treffer, Hinweis „Kundensuche auf dieser Seite nicht verfügbar.“ |
+| B13 | Stern im Werkzeugmenü 44×44; im Sheet 10 Sterne, alle 44×44, beschriftet, Umschalten `false → true` mit neu gebautem Sheet |
+| B21 | `aria-haspopup` an beiden Knöpfen `null`, `aria-expanded` gesetzt |
+| Kopfzeile | 1366 und 768 px: keine Überlappung der Bereichslinks, `.shell-tools` überlappt die Konto-nav nicht |
+| Kein Überlauf | 390/768/1366 px, auch mit offenem Sheet: `scrollWidth === innerWidth` |
+| Touch-Ziele | keine Fundstelle unter 44 px (Chip mit `::before`-Trefferfläche gerechnet) |
+| Konsolenfehler | nur das erwartete 404 auf `/api/console/nav` im statischen Modus |
+
+Screenshots neu aufgenommen (die alten zeigten den Stand vor diesen Korrekturen):
+`shell-1366-hell/-dunkel`, `shell-768-hell`, `shell-390-hell/-dunkel`, `sheet-390-hell/-dunkel`,
+`palette-1366-dunkel`, `design-konsole-hell` — alle in `docs/plans/qa/shell/`.
+
+**Nicht geprüft, weil außerhalb `shared/`:** ob `dashboard` seine lokalen `.attention-row`-,
+`.degraded-banner`- und `.skip-link`-Blöcke entfernt hat (B7/B17/B24), und der Durchstich gegen die
+echte Console-API hinter dem Dev-Proxy.
+
+## Wünsche aus dieser Runde (fremde Dateihoheit)
+
+1. **B3** — `go` und `speak` lesen `?customer=` nur aus dem Hash, die Shell schreibt es in die
+   Query. Muster aus `emergency/public/app.js:957-966` oder `status/public/app.js:1929-1938`
+   übernehmen. Ohne das geht der Kundenkontext beim Klick auf „Kampagnen“/„Ansagen“ verloren,
+   während der Chip ihn weiter anzeigt.
+2. **B7/B17/B24** — `dashboard/index.html`: lokale `.attention-row`-, `.degraded-banner`- und
+   `.skip-link`-Blöcke ersatzlos streichen, Markup in `dashboard/app.js` auf die geteilten Klassen
+   (`.attention-severity`/`.attention-main`/`.attention-object`, `is-<severity>`) umstellen, die
+   beiden veralteten Kommentare auflösen. Die geteilten Fassungen stehen seit dieser Runde bereit.
+3. **B8, doku-Teil** — `doku/public/styles.css:350,396,399` benutzt `--accent-contrast` auf
+   `var(--accent)`. Entweder auf `var(--on-accent)` (neues Token) oder den Hintergrund auf
+   `var(--accent-solid)` umstellen. Beides ist jetzt korrekt belegt.
+4. **B9** — `customerAware` widerspricht sich zwischen Server, Shell und Markup. Die Shell-Tabelle
+   ist an `customers/lib/console/modules.js` angeglichen (lookup und sites jetzt `true`), und der
+   Serverwert gewinnt ohnehin. Offen bleibt das Markup: `lookup` und `sites-admin` tragen
+   `data-shell-customer="off"`, obwohl der Server sie als kundenbezogen meldet — und `labels` ist
+   in beiden Tabellen kundenbezogen, wertet `?customer=` aber nicht aus. Eine Entscheidung je
+   Modul, dann alle drei Stellen gleichziehen.
+5. **B10** — `know`, `pass`, `customers`, `tickets`, `runbooks`, `emergency` haben weiter eigene
+   Fokusfallen; `know` lädt `shared/dialog.js` gar nicht. Solange zwei Mechanismen nebeneinander
+   laufen, kann die Shell nur ihre eigene Ebene sauber behandeln (B5 ist deshalb nur die halbe
+   Miete). Umstellung auf `window.stackDialog.trap(el, { onClose, returnFocusTo })`.
+6. **B16** — `doku/public/app.js:89-95`: `data-a11y` gehört auf das `<thead>`, nicht auf die
+   `<table>`; sonst bleiben ausgetauschte Köpfe ohne `scope`.
+7. **B18** — `customers/public/app.js:136-145` liest `?customer=` nur aus `location.search`,
+   routet aber über den Hash.
+8. **B19** — „← Dashboard“ in allen 16 `index.html` entfernen. Messbarer Effekt: der Knopf kostet
+   rund 150 px; ohne ihn passen die Bereichsnamen auf 1366 px wieder als Wörter statt als Zeichen.
+9. **B20/B23** — nach B1 sind die Zeilenklick-Zuhörer in `tickets` und `status` toter Code, und
+   `style="cursor:pointer"` im gerenderten Markup ist überflüssig: `tokens.css` setzt die
+   Zeigerform jetzt selbst auf `tr:has(> :is(td, th) > .row-link)`.
+10. **B22** — die beiden verbliebenen Emojis als Zeichen in `doku` (`app.js:249`,
+    `documents-ui.js:613`) durch Inline-SVG ersetzen.

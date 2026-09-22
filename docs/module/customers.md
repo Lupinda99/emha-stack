@@ -205,7 +205,12 @@ die Console die Authentik-Policy umgeht. Die Tabelle wird von
 wer dort eine Anwendung hinzufügt und hier nicht, bricht die CI.
 
 Beim Fan-out reisen `X-Console-Actor` und `X-Console-Groups` mit, damit jede App ihre eigenen
-Sichtbarkeitsregeln anwenden kann. Antworten werden misstrauisch gelesen (Längen, nur
+Sichtbarkeitsregeln anwenden kann; der Cache-Schlüssel endet deshalb auf einen Hash der sortierten
+Gruppenliste — sonst bekäme der nächste Nutzer die gefilterte Antwort des vorigen.
+`search` ist auf 60, `attention` auf 30 Anfragen je Minute und Nutzer begrenzt (429 mit
+`Retry-After`): eine Suchanfrage löst einen Fan-out an bis zu acht Dienste aus.
+Ein `AttentionItem` trägt `owner` (**Anmeldename** oder null) und `ownerName` (Anzeige);
+`mine=1` filtert über `owner`, die Oberfläche zeigt `ownerName || owner`. Antworten werden misstrauisch gelesen (Längen, nur
 `http:`/`https:`-URLs, `severity` nur aus der bekannten Menge, `module` erzwungen). Ein Modul, das
 nicht antwortet, erscheint in `degraded` mit `reason` — **„nicht erreichbar" und „kein Zugriff"
 sind ausdrücklich verschiedene Zustände**: das zweite taucht nirgends auf, das erste immer.
@@ -236,9 +241,14 @@ der Datenbank, wird er **nicht** angelegt (ein Dienst, der wegen Altdaten nicht 
 echten Kundendaten das schlechtere Übel) und die Dubletten werden zum Befund. Sind sie
 zusammengeführt, entsteht der Index beim nächsten Start von selbst.
 
+Ein Befund kennt zwei Arten von „weg": `resolved_at` heißt „trifft gerade nicht zu" und wird
+automatisch gesetzt — kommt die Ursache zurück, steht der Befund wieder in der Liste. `ignored_at`
+setzt ein Mensch über „Ignorieren"; das überlebt jeden weiteren Lauf. Ohne diese Trennung wäre
+nach dem ersten „wieder in Ordnung" jeder weitere Syncfehler derselben App für immer unsichtbar.
+
 **Kein Auto-Merge.** Jeder Befund ist ein Vorschlag. „Zusammenführen" führt in die bestehende
-Merge-Vorschau, die das einzige Tor bleibt; „Ignorieren" (nur Administratoren) schließt den Befund
-dauerhaft, ohne Daten zu ändern.
+Merge-Vorschau, die das einzige Tor bleibt; „Ignorieren" (nur Administratoren) legt den Befund
+dauerhaft still, ohne Daten zu ändern.
 
 ## Ereignisse (keine Audit-Ebene)
 
@@ -248,10 +258,16 @@ die RMM-Audits bleiben unberührt. Wer `events` löscht, verliert eine Ansicht, 
 Aufbewahrung beträgt 180 Tage und läuft im selben Takt wie die Papierkorb-Aufräumung.
 
 `POST /api/internal/events` nimmt Batches bis 100 Ereignisse an. Die Prüfung ist eine **Allowlist**
-und ein eigener, ablehnender Schritt: unbekannte Felder → 400, `type` nur aus dem festen Katalog,
-`data` höchstens 4 KB und drei Ebenen tief, Schlüssel, die auf `password|secret|token|key|credential`
-passen → 400. `event_id` ist der Idempotenzschlüssel (`UNIQUE`, `INSERT OR IGNORE`): doppelte
-Zustellung ist ein No-Op, kein Fehler.
+und läuft **je Ereignis**: unbekannte Felder, ein Typ außerhalb des Katalogs, `data` über 4 KB oder
+tiefer als drei Ebenen und Schlüssel, die auf `password|secret|token|key|credential` passen, führen
+zur Abweisung genau dieses Ereignisses — die gültigen daneben werden angenommen. Die Antwort ist
+`{ accepted, ignored, rejected, errors }`; 400 gibt es nur für formale Fehler des Rumpfes (keine
+Liste, mehr als 100, unbekannte Herkunfts-App). `event_id` ist der Idempotenzschlüssel (`UNIQUE`,
+`INSERT OR IGNORE`): doppelte Zustellung ist ein No-Op, kein Fehler.
+
+Beim endgültigen Löschen eines Kunden verschwinden seine Ereignisse mit ihm — bis auf
+`customer.purged`, den Grabstein der Löschung. Ebenso fallen seine Abgleich-Befunde und seine
+Einträge in den „Zuletzt geöffnet"-Listen aller Nutzer weg.
 
 customers schreibt seine eigenen Ereignisse direkt (Erzeuger und Speicher sind dieselbe Datenbank):
 `customer.created|updated|merged|deleted|restored|purged`. Andere Apps benutzen

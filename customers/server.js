@@ -816,23 +816,31 @@ function createApp(options = {}) {
 
   app.post("/api/customers/:id/merge", requireAdmin, (req, res) => {
     const ctx = ctxOf(req);
+    const source = q.customer.get(req.params.id);
     const result = mergeCustomers(db, { sourceId: req.params.id, targetId: String(req.body?.targetId || ""), actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(400).json({ error: result.error });
     const target = result.value.target;
     emitCustomerEvent("customer.merged", target, { actor: ctx.actor }, { sourceId: req.params.id, sourceName: result.value.plan?.source?.name || null });
-    // Ein Merge-Befund des Abgleichs ist damit erledigt — der Hinweis soll nicht stehen bleiben,
-    // nachdem der Mensch ihn abgearbeitet hat.
+    // Beide Befund-Arten, die auf dieses Paar zeigen können, sind damit erledigt: der Paar-Befund
+    // aus findSimilarNames und der Migrations-Befund aus ensureNameUniqueIndex (Schlüssel dort ist
+    // der normalisierte Name). Ohne den zweiten bliebe der Hinweis nach dem Merge stehen.
     reconcile.closeFinding(db, { kind: "dubletten-verdacht", app: "customers", subjectId: [req.params.id, target.id].sort().join("|") });
+    if (source) reconcile.closeFinding(db, { kind: "dubletten-verdacht", app: "customers", subjectId: source.name_norm });
     res.json({ customer: customerOut(target), plan: result.value.plan });
   });
 
   // --- Abgleich (Reconciliation) ----------------------------------------------------------------------
   // Befunde sind Hinweise, keine Aktionen: es gibt bewusst KEIN Auto-Merge. Der einzige Weg in
   // eine Zusammenführung bleibt die bestehende Merge-Vorschau.
+  // Lesen darf jeder, der die App sehen darf — die Befunde nennen Kundennamen, die in dieser App
+  // ohnehin sichtbar sind. `lastError` der Apps ist aber ein roher Fehlertext aus dem Inneren
+  // (Verbindungs- und Datenbankmeldungen) und wird für Nicht-Administratoren gekürzt.
   app.get("/api/reconcile", (req, res) => {
+    const isAdmin = authUser(req).isAdmin;
+    const states = reconcile.syncStates(db).map((s) => (isAdmin || !s.lastError ? s : { ...s, lastError: "Fehler" }));
     res.json({
       findings: reconcile.listFindings(db, { includeResolved: req.query.all === "1" }),
-      syncStates: reconcile.syncStates(db),
+      syncStates: states,
       open: reconcile.countOpen(db),
       kindLabels: reconcile.KIND_LABELS,
     });
@@ -842,7 +850,11 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     const result = reconcile.resolveFinding(db, Number(req.params.id));
     if (result.error) return res.status(404).json({ error: result.error });
-    logChange(db, result.value.customerId, { actor: ctx.actor, app: "customers", summary: `Abgleich-Befund ignoriert: ${result.value.kindLabel}` });
+    // Befunde ohne Kundenbezug (sync-fehler, unadoptiert) bekommen keinen Protokolleintrag auf
+    // customer_id = NULL — der wäre in der Kundenakte nirgends zu finden.
+    if (result.value.customerId) {
+      logChange(db, result.value.customerId, { actor: ctx.actor, app: "customers", summary: `Abgleich-Befund ignoriert: ${result.value.kindLabel}` });
+    }
     res.json({ finding: result.value });
   });
 

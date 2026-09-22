@@ -195,17 +195,23 @@ Verlaufseintrag.
   unterscheidbare Fehlermeldung. `X-Authentik-*`-Header werden dort **nicht** ausgewertet. Reicht
   der Kundenstamm den Aufrufer per `X-Console-Actor`/`X-Console-Groups` durch, wird das nur
   protokolliert: tickets hat keine feinere Sichtbarkeit als „darf die App sehen“.
-  - `GET /api/internal/customers/:centralId/summary` → Elemente mit `kind`: bis zu fünf offene
-    Tickets einzeln (`ticket`, mit Status als Wort und `severity` bei verletzter/bald fälliger
-    Frist), die Zähler „Offene Tickets“, „Tickets gesamt“, „Aktive Verträge“ (`count`) und jeder
-    aktive Vertrag mit Restkontingent (`contract`).
+  - `GET /api/internal/customers/:centralId/summary` → Elemente mit `kind`, **in dieser
+    Reihenfolge**: die drei Zähler „Offene Tickets“, „Tickets gesamt“, „Aktive Verträge“
+    (`count`), danach bis zu drei offene Tickets einzeln (`ticket`, Status als Wort, `severity`
+    bei verletzter oder bald fälliger Frist), zuletzt jeder aktive Vertrag mit Restkontingent
+    (`contract`). Die Reihenfolge ist Absicht: das Cockpit kappt die Kachel bei acht Elementen,
+    und die Zähler sind ihre Kernaussage.
   - `GET /api/internal/attention` → offene Tickets, die Aufmerksamkeit brauchen, höchstens ein
     Element je Ticket (die dringlichste zutreffende Regel gewinnt): SLA verletzt = `critical`;
     SLA-Frist in unter zwei Stunden = `warning`; seit über einer Stunde niemandem zugewiesen =
-    `warning`; wartet seit über drei Tagen auf den Kunden = `info`; heute fällig = `info`.
-    `owner` ist der Anzeigename des Zuständigen, `action` „Ticket öffnen“.
+    `warning`; Fälligkeitsdatum überschritten = `warning`; wartet seit über drei Tagen auf den
+    Kunden = `info`; heute fällig = `info`.
+    `owner` ist der **Benutzername** des Zuständigen (oder `null`) — die Console filtert „Meine
+    Arbeit“ damit gegen `X-Authentik-Username`; der Anzeigename steht daneben in `ownerName`.
+    `action` ist „Ticket öffnen“.
   - `GET /api/internal/search?q=&limit=` → Tickets (Nummer, Titel, Melder; `type: "ticket"`) und
-    Verträge (`type: "contract"`), ab zwei Zeichen, höchstens 20 Treffer.
+    Verträge (`type: "contract"`), ab zwei Zeichen, höchstens 20 Treffer. `%` und `_` aus der
+    Eingabe sind maskiert und wirken nicht als Platzhalter.
   - In keiner dieser Antworten stehen Beschreibungstexte, Melder-Adressen, Kommentare oder
     Anhänge — nur, was auf einer Ticketliste ohnehin sichtbar ist.
   - **Alle URLs sind absolut** (`PUBLIC_BASE_URL`) und tragen `?customer=<centralId>` als uuid;
@@ -563,6 +569,10 @@ gekürzt), Priorität und Status — keine Beschreibung, keine Melderdaten. Der 
 Outbox in derselben SQLite-Datei (`lib/stack-events.js`, byteidentische Kopie aus dem Kundenstamm);
 `emit` schreibt synchron hinein, der Versand danach im Hintergrund mit Backoff. Fehlt die
 Bibliothek oder das Secret, läuft tickets unverändert weiter und meldet schlicht nichts.
+
+Der Emit liegt in **derselben Transaktion** wie die Fachänderung (Vertrag 2.3): es gibt entweder
+Ticket und Ereignis oder keines von beiden. Ein Absturz zwischen Commit und Versand kann kein
+Ticket ohne Ereignis zurücklassen.
 
 Die SLA-Wache läuft im Minutenjob (derselbe Timer wie Wartungspläne und Automatisierungsregeln).
 Als Sperre gegen wiederholte Meldungen dient der Verlauf selbst: ein Eintrag `sla_at_risk` je

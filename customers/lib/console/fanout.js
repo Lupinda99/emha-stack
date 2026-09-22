@@ -13,11 +13,16 @@
 // allein ist kein Ausweis für eine feinere Rechtestufe innerhalb eines Moduls.
 "use strict";
 
+const crypto = require("crypto");
 const { internalUrl } = require("./modules");
 
 const TIMEOUT_MS = 3000;
 const MAX_ITEMS = 25;
+// Attention darf mehr liefern als eine Suchliste — gekappt wird erst NACH der Sortierung.
+const MAX_ATTENTION_ITEMS = 50;
+const MAX_ATTENTION_RAW = 500;
 const SEVERITIES = ["critical", "warning", "info"];
+const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 };
 const SUMMARY_KINDS = ["ticket", "device", "alarm", "backup", "license", "runbook", "contract", "change", "count"];
 
 function text(value, max) {
@@ -44,12 +49,30 @@ function customerRef(raw) {
   return { id, name: name || id };
 }
 
+// Reihenfolge der Attention Queue: erst die Schwere, dann das Alter (das Ältere zuerst gesehene
+// oben). Wird an zwei Stellen gebraucht — je Modul beim Kappen und noch einmal über alle Module.
+function bySeverityThenSince(a, b) {
+  const s = (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3);
+  if (s !== 0) return s;
+  return (b.since ? Date.parse(b.since) : 0) - (a.since ? Date.parse(a.since) : 0);
+}
+
 // AttentionItem laut Vertrag 2.1. `module` wird erzwungen (ein Modul darf nicht für ein anderes
 // sprechen), `id` bekommt den Modulpräfix, `severity` fällt auf "info" zurück.
+//
+// ERST SORTIEREN, DANN KAPPEN. Ein Modul baut seine Liste in Abfragereihenfolge: doku hängt bis
+// zu 200 offline gemeldete Agenten vor die RMM-Alarme. Würde hier vorne abgeschnitten, fielen ab
+// dem 26. Gerät sämtliche `critical`-Alarme aus der Queue — genau der stille Verlust, vor dem der
+// Kopf von attention.js warnt (Review 1, Befund 3).
+//
+// `owner` ist der ANMELDENAME (oder null), `ownerName` der Anzeigename. Die Console filtert
+// `mine=1` über `owner`, das Dashboard zeigt `ownerName || owner` (Vertrag 2.1, präzisiert in
+// Korrekturrunde 1). Ein Modul, das nur einen Anzeigenamen kennt, lässt `owner` leer — dann
+// taucht der Eintrag unter „Meine Arbeit" nicht auf, und das ist richtig so: geraten wird nicht.
 function sanitizeAttentionItems(raw, slug) {
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [];
-  for (const item of raw.items.slice(0, MAX_ITEMS)) {
+  for (const item of raw.items.slice(0, MAX_ATTENTION_RAW)) {
     if (!item || typeof item !== "object") continue;
     const problem = text(item.problem, 300);
     if (!problem) continue;
@@ -72,10 +95,12 @@ function sanitizeAttentionItems(raw, slug) {
       since: since && Number.isFinite(Date.parse(since)) ? new Date(Date.parse(since)).toISOString() : null,
       impact: text(item.impact, 200),
       owner: text(item.owner, 150),
+      ownerName: text(item.ownerName, 150),
       action: { label: text(action.label, 60) || "Öffnen", url: httpUrl(action.url) },
     });
   }
-  return out;
+  out.sort(bySeverityThenSince);
+  return out.slice(0, MAX_ATTENTION_ITEMS);
 }
 
 // SearchResult laut Vertrag 2.1. Ohne brauchbare URL ist ein Treffer wertlos (die Palette
@@ -140,6 +165,32 @@ function sanitizeSummaryItems(raw, { maxItems = 8 } = {}) {
   return out;
 }
 
+// Gruppenliste für den Header: ganze Gruppen, nie eine halbe. `.slice(0, 500)` auf der fertigen
+// Zeichenkette hätte die letzte Gruppe mitten im Namen abgeschnitten (`tool-runbo`) — ein Modul,
+// das die Liste auswertet, würde daraus eine falsche Rechteentscheidung ableiten.
+function groupHeader(groups, max = 500) {
+  const out = [];
+  let length = 0;
+  for (const g of Array.isArray(groups) ? groups : []) {
+    const s = String(g);
+    const add = out.length ? s.length + 1 : s.length;
+    if (length + add > max) break;
+    out.push(s);
+    length += add;
+  }
+  return out.join("|");
+}
+
+// Cache-Schlüssel-Anteil für den Aufrufer-Kontext. Er MUSS hinein, sobald `X-Console-Groups`
+// mitgeschickt wird: ein Modul darf seine Antwort nach diesen Gruppen filtern (Vertrag 1.1), und
+// dann wäre eine ungeteilte Zwischenablage die Antwort des ersten Anfragers für alle anderen.
+// Sortiert, damit die Reihenfolge im Header den Schlüssel nicht sprengt; gehasht, damit ein
+// Nutzer mit vielen Gruppen keine endlosen Schlüssel erzeugt.
+function groupScope(groups) {
+  const sorted = [...new Set((Array.isArray(groups) ? groups : []).map(String))].sort();
+  return crypto.createHash("sha256").update(sorted.join("|")).digest("hex").slice(0, 16);
+}
+
 // Ein Aufruf an ein Modul. Liefert nie einen Fehler zurück, sondern immer ein Ergebnis mit
 // `reason`: "timeout" (Zeitbudget), "unavailable" (404 — Endpunkt gibt es dort noch nicht),
 // "error" (alles andere: 5xx, kaputtes JSON, Verbindung abgelehnt).
@@ -152,7 +203,7 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
         "X-Internal-Auth": secret || "",
         "X-Origin-App": "customers",
         "X-Console-Actor": String(actor || "").slice(0, 150),
-        "X-Console-Groups": (Array.isArray(groups) ? groups : []).join("|").slice(0, 500),
+        "X-Console-Groups": groupHeader(groups),
         accept: "application/json",
       },
       signal: controller.signal,
@@ -175,6 +226,8 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
 async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret, actor, groups, timeoutMs = TIMEOUT_MS, fetchImpl = fetch }) {
   const results = [];
   const degraded = [];
+  // Der Aufrufer-Kontext steckt im Schlüssel, weil er auch im Aufruf steckt (siehe groupScope).
+  const scope = groupScope(groups);
 
   await Promise.all(mods.map(async (mod) => {
     if (cache && cache.isMissing(mod.slug, capability)) {
@@ -185,7 +238,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
       degraded.push({ module: mod.slug, reason: "timeout" });
       return;
     }
-    const key = keyOf ? keyOf(mod) : `${capability}:${mod.slug}`;
+    const key = `${keyOf ? keyOf(mod) : `${capability}:${mod.slug}`}#${scope}`;
     const cached = cache ? cache.get(key) : undefined;
     if (cached !== undefined) {
       results.push({ slug: mod.slug, label: mod.label, data: cached });
@@ -213,8 +266,8 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
 }
 
 module.exports = {
-  fanout, callModule,
+  fanout, callModule, groupScope, bySeverityThenSince,
   sanitizeAttentionItems, sanitizeSearchResults, sanitizeSummaryItems,
   text, httpUrl, customerRef,
-  TIMEOUT_MS, SEVERITIES, SUMMARY_KINDS, MAX_ITEMS,
+  TIMEOUT_MS, SEVERITIES, SEVERITY_ORDER, SUMMARY_KINDS, MAX_ITEMS, MAX_ATTENTION_ITEMS,
 };

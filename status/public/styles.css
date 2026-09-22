@@ -122,6 +122,21 @@
 }
 .healthy-list li { font-size: var(--fs-sm); }
 
+/* Die Monitorzeile ist als Ganzes anklickbar — der Zeiger sagt das. Stand vorher
+   als `style="cursor:pointer"` im gerenderten Markup und wäre beim nächsten
+   Umbau übersehen worden. */
+.monitor-row { cursor: pointer; }
+
+/* Bezugsrahmen für die aufgespannte Zeilenfläche. `.row-link::after` in
+   shared/tokens.css legt `position:absolute; inset:0` über die Zeile; ohne einen
+   positionierten Vorfahren bemisst sich das am Ansichtsfenster, und jede Zeile
+   legt eine bildschirmgroße unsichtbare Fläche über die Seite (Befund B1,
+   docs/plans/2026-09-22-review1-frontend.md). Der Name bleibt bewusst im
+   `<th scope="row">` — er IST die Zeilenüberschrift, und ein Screenreader
+   benennt damit jede Zelle der Zeile. Diese Regel deckt beide Zellarten ab und
+   macht status unabhängig davon, wann die Korrektur in tokens.css landet. */
+.data-table tbody tr:has(> :is(td, th) > .row-link) { position: relative; }
+
 /* --- Tabellen auf dem Telefon ----------------------------------------------
    Waagerechtes Schieben ist auf 390 px keine Lesehilfe. Tabellen mit
    `is-cards` (die Lese-Tabellen: Übersicht, Monitore, Heartbeats) werden

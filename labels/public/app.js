@@ -937,7 +937,24 @@ function centralIdForCustomerName(name) {
   const hit = centralCustomers.find((c) => c.name.trim().toLowerCase() === needle);
   return hit ? hit.id : null;
 }
-loadCentralCustomers();
+// Deep-Link-Kundenkontext (Vertrag 2.5, `?customer=<centralId>`): labels hat keine Hash-Routen,
+// also genuegt location.search. Uebernimmt den Namen ins Vorlagen-Kundenfeld, wenn die Shell mit
+// aktivem Kunden hierher verlinkt hat — Review-Befund B9 (2026-09-22): vorher wurde der Chip
+// angezeigt, aber die App las den Parameter gar nicht.
+function customerIdFromUrl() {
+  try {
+    return new URLSearchParams(location.search).get("customer") || null;
+  } catch {
+    return null;
+  }
+}
+function applyUrlCustomer() {
+  const id = customerIdFromUrl();
+  if (!id) return;
+  const hit = centralCustomers.find((c) => c.id === id);
+  if (hit) templateCustomerInput.value = hit.name;
+}
+loadCentralCustomers().then(applyUrlCustomer);
 
 templateLoadBtn.addEventListener("click", async () => {
   const id = templateSelect.value;

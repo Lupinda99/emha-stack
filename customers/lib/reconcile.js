@@ -88,8 +88,9 @@ function findSimilarNames(db, { now = Date.now(), threshold = DISTANCE_THRESHOLD
   return { found, compared: rows.length };
 }
 
-// Ein Befund, der nicht mehr zutrifft, wird geschlossen — aber nur, wenn ihn niemand von Hand
-// abgehakt hat (dann steht resolved_at schon).
+// Ein Befund, der gerade nicht mehr zutrifft, wird geschlossen. Das ist ausdrücklich KEIN
+// „erledigt für immer": kommt die Ursache zurück, setzt upsertFinding() `resolved_at` wieder auf
+// NULL und der Befund steht erneut in der Queue.
 function closeFinding(db, { kind, app, subjectId, now = Date.now() }) {
   db.prepare("UPDATE reconcile_findings SET resolved_at = ? WHERE kind = ? AND app = ? AND subject_id = ? AND resolved_at IS NULL")
     .run(now, kind, String(app || ""), String(subjectId || ""));
@@ -159,28 +160,39 @@ function findingOut(row) {
     firstSeen: row.first_seen,
     lastSeen: row.last_seen,
     resolvedAt: row.resolved_at,
+    ignoredAt: row.ignored_at,
   };
 }
 
+// „Offen" ist die einzige Sicht, die in der Queue und im Zähler zählt.
+const OPEN_WHERE = "resolved_at IS NULL AND ignored_at IS NULL";
+
 function listFindings(db, { includeResolved = false, limit = 200 } = {}) {
-  const where = includeResolved ? "1 = 1" : "resolved_at IS NULL";
-  const rows = db.prepare(`SELECT * FROM reconcile_findings WHERE ${where} ORDER BY resolved_at IS NOT NULL ASC, last_seen DESC LIMIT ?`).all(limit);
+  const where = includeResolved ? "1 = 1" : OPEN_WHERE;
+  const rows = db.prepare(`SELECT * FROM reconcile_findings WHERE ${where} ORDER BY (resolved_at IS NOT NULL OR ignored_at IS NOT NULL) ASC, last_seen DESC LIMIT ?`).all(limit);
   return rows.map(findingOut);
 }
 
 function countOpen(db) {
   try {
-    return db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE resolved_at IS NULL").get().n;
+    return db.prepare(`SELECT COUNT(*) AS n FROM reconcile_findings WHERE ${OPEN_WHERE}`).get().n;
   } catch {
     return 0;
   }
 }
 
+// „Ignorieren" ist die Entscheidung eines Menschen und überlebt jeden weiteren Abgleichlauf —
+// anders als closeFinding(), das nur sagt „trifft gerade nicht zu".
 function resolveFinding(db, id, { now = Date.now() } = {}) {
   const row = db.prepare("SELECT * FROM reconcile_findings WHERE id = ?").get(id);
   if (!row) return { error: "Nicht gefunden" };
-  db.prepare("UPDATE reconcile_findings SET resolved_at = ? WHERE id = ?").run(now, id);
+  db.prepare("UPDATE reconcile_findings SET ignored_at = ? WHERE id = ?").run(now, id);
   return { value: findingOut(db.prepare("SELECT * FROM reconcile_findings WHERE id = ?").get(id)) };
+}
+
+// Kunde endgültig gelöscht: seine Befunde verschwinden mit ihm (lib/trash.js ruft das auf).
+function deleteFindingsOfCustomer(db, customerId) {
+  return db.prepare("DELETE FROM reconcile_findings WHERE customer_id = ?").run(customerId).changes;
 }
 
 // Stündlicher Lauf. `unref()`, damit der Timer den Prozess nicht am Leben hält.
@@ -200,7 +212,8 @@ function scheduleReconcile(db, { intervalMs = HOUR_MS, log = console } = {}) {
 }
 
 module.exports = {
-  KINDS, KIND_LABELS, DISTANCE_THRESHOLD, HOUR_MS,
+  KINDS, KIND_LABELS, DISTANCE_THRESHOLD, HOUR_MS, OPEN_WHERE,
   distance, findSimilarNames, recordSyncStatus, syncStates,
   listFindings, countOpen, resolveFinding, closeFinding, findingOut, scheduleReconcile,
+  deleteFindingsOfCustomer,
 };

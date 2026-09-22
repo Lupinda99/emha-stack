@@ -355,7 +355,10 @@ if (!enabled) {
     }
   });
 
-  test("Notaus je Gerät: die engste Ebene gewinnt, auch gegen einen globalen Halt", async () => {
+  // Befund A5 (Review 1): der Notaus ist ein Veto. Eine engere Zeile mit enabled = true darf
+  // einen globalen Halt NICHT aufheben — sonst liefe ein Kunde weiter, für den irgendwann einmal
+  // jemand eine Ausnahme angelegt hat, und niemand würde es merken.
+  test("Notaus je Gerät: ein AUS gewinnt, ein engeres AN hebt den globalen Halt nicht auf", async () => {
     const c = await customer("NA4");
     await db.pool.query(`INSERT INTO general_devices (customer_id, name, machine_guid) VALUES ($1, 'NOTAUS-PC', 'GUID-NOTAUS')`, [c]);
     const a = await enroll(c, { machineGuid: "guid-notaus" });
@@ -363,9 +366,31 @@ if (!enabled) {
     assert.notEqual(dev, null);
     await queue(c, a.agentId);
     try {
-      await setFlag("global", null, false);
+      // Nur das Gerät angehalten, global an → dieses Gerät steht.
+      await setFlag("device", dev, false);
+      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands, []);
+      // Global angehalten, dieses Gerät ausdrücklich „an" → steht trotzdem.
       await setFlag("device", dev, true);
-      assert.equal((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands.length, 1);
+      await setFlag("global", null, false);
+      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands, []);
+      assert.equal((await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).commandsHalted, true);
+    } finally {
+      await clearFlags();
+    }
+    assert.equal((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands.length, 1);
+  });
+
+  test("eine Flag-Zeile ohne scope_id hebt den globalen Notaus nicht auf", async () => {
+    const c = await customer("NA5");
+    const a = await enroll(c);
+    await queue(c, a.agentId);
+    try {
+      await setFlag("global", null, false);
+      // Von Hand angelegt: das Schema erlaubt es (scope_id ist nullable), und früher passte so
+      // eine Zeile wegen Number(null) === Number(null) auf jeden Kontext (Befund A8).
+      await db.pool.query(
+        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands','customer',NULL,true)`);
+      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands, []);
     } finally {
       await clearFlags();
     }
@@ -529,6 +554,51 @@ if (!enabled) {
     const row = (await db.pool.query(`SELECT status, output FROM rmm_commands WHERE id = $1`, [id])).rows[0];
     assert.equal(row.status, "success");
     assert.equal(row.output, "Inventar gesendet");
+  });
+
+  // Befund A2 (Review 1): der Fall, den die Überlappung eigentlich abdecken soll. Die erste
+  // Fassung bot nur dem AKTUELLEN Credential (valid_until IS NULL) eine Rotation an — meldete
+  // sich der Agent danach weiter mit dem alten, bekam er nie wieder ein Angebot und war nach 48
+  // Stunden tot.
+  test("geht die Antwort mit dem neuen Credential verloren, wird erneut rotiert — der Agent sperrt sich nicht aus", async () => {
+    const c = await customer("RO4");
+    const a = await enroll(c);
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = now() - interval '31 days' WHERE agent_id = $1`, [a.agentId]);
+
+    const first = (await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate;
+    assert.equal(typeof first?.credential, "string");
+
+    // Der Agent hat es nie gespeichert und meldet sich weiter mit dem alten. Innerhalb der
+    // Wiederholungssperre passiert nichts — sonst erzeugte ein dauerhaft schreibunfähiger
+    // Rechner im Minutentakt Zeilen und Audit-Einträge.
+    assert.equal((await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate, null);
+
+    // Nach der Sperre (hier vorgezogen): ein NEUES Angebot. Dasselbe noch einmal zu schicken geht
+    // nicht — serverseitig liegt davon nur der Hash.
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = valid_from - interval '15 minutes' WHERE agent_id = $1`, [a.agentId]);
+    audit.length = 0;
+    const second = (await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate;
+    assert.equal(typeof second?.credential, "string");
+    assert.notEqual(second.credential, first.credential);
+    assert.equal(audit.some((e) => e.action === "credential-rotated" && /erneut angeboten/.test(e.detail || "")), true);
+
+    // Das nie benutzte Angebot ist sofort entwertet; das vorgelegte hat wieder volle 48 h.
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", first.credential, {})).status, 401);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", second.credential, {})).status, 200);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 200);
+
+    const live = (await db.pool.query(
+      `SELECT valid_until FROM rmm_agent_credentials
+        WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now()) ORDER BY id`, [a.agentId])).rows;
+    assert.equal(live.length, 2);                 // das vorgelegte (Überlappung) und das neueste Angebot
+    assert.notEqual(live[0].valid_until, null);
+    assert.equal(live[1].valid_until, null);
+    // Und die Spalte, an der server.js und der Rückfall hängen, trägt das neueste.
+    assert.equal(
+      (await db.pool.query(`SELECT credential_hash FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].credential_hash,
+      agentApi.sha256(second.credential));
   });
 
   test("Rückfall: ein Credential ohne Zeile (server.js-Freigabe) kommt herein und wird nachgetragen", async () => {

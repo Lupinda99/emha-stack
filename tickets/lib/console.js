@@ -30,6 +30,10 @@ const RULES = [
   { key: "sla_verletzt", severity: "critical" },
   { key: "sla_bald", severity: "warning" },
   { key: "unassigned", severity: "warning" },
+  // Ein überschrittenes Fälligkeitsdatum ist ein eigener Befund: die SLA-Regeln darüber greifen
+  // nur, wenn überhaupt SLA-Fristen gesetzt sind. Ohne diese Regel wäre „heute fällig" sichtbar,
+  // „seit drei Tagen überfällig" aber nicht (Review 1, Befund 11).
+  { key: "faellig_ueberfaellig", severity: "warning" },
   { key: "wartet_kunde", severity: "info" },
   { key: "faellig_heute", severity: "info" },
 ];
@@ -93,6 +97,15 @@ function classify(row, now, bounds) {
       impact: null,
     };
   }
+  if (row.due_at && row.due_at < bounds.start) {
+    const days = Math.max(1, Math.floor((bounds.start - row.due_at) / DAY));
+    return {
+      key: "faellig_ueberfaellig",
+      problem: days === 1 ? "Seit gestern überfällig" : `Seit ${days} Tagen überfällig`,
+      since: row.due_at,
+      impact: null,
+    };
+  }
   if (row.status === "wartet_kunde" && row.updated_at <= now - 3 * DAY) {
     const days = Math.floor((now - row.updated_at) / DAY);
     return {
@@ -135,7 +148,12 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
       problem: hit.problem,
       since: iso(hit.since || row.created_at),
       impact: hit.impact,
-      owner: row.assignee ? names.get(row.assignee) || row.assignee : null,
+      // `owner` ist der BENUTZERNAME, nicht der Anzeigename: die Console filtert „Meine Arbeit"
+      // damit gegen `X-Authentik-Username` (Review 1, Befund 2 — vorher stand hier „Anna Schmidt"
+      // gegen „a.schmidt", die Ansicht war im Betrieb immer leer). Der Anzeigename steht daneben
+      // in `ownerName`, damit die Oberfläche nicht doch wieder den Benutzernamen anzeigen muss.
+      owner: row.assignee || null,
+      ownerName: row.assignee ? names.get(row.assignee) || row.assignee : null,
       action: { label: "Ticket öffnen", url },
       _rank: RULE_RANK[hit.key],
       _since: hit.since || row.created_at,
@@ -153,7 +171,10 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
   const term = String(q || "").trim().slice(0, 100);
   if (term.length < 2) return [];
   const max = Math.min(20, Math.max(1, Number(limit) || 20));
-  const like = `%${term}%`;
+  // `%` und `_` aus der Eingabe sind in LIKE Platzhalter: ohne Maskierung liefert die Suche nach
+  // „%" die gesamte Liste (Review 1, Befund 17). Der Gegenschrägstrich wird mit `ESCAPE '\'`
+  // an jeder LIKE-Klausel zum Maskierzeichen erklärt.
+  const like = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
   const numeric = term.replace(/^t-?/i, "");
 
   const tickets = db
@@ -161,7 +182,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
       `SELECT t.id, t.number, t.title, t.status, t.priority, t.reporter_name, t.updated_at,
               c.name AS customer_name, c.central_id AS customer_central_id
          FROM tickets t JOIN customers c ON c.id = t.customer_id
-        WHERE (t.title LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)
+        WHERE (t.title LIKE ? ESCAPE '\\' OR t.reporter_name LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) = ?)
           AND ${activeCustomerSql("t.customer_id")}
         ORDER BY (CAST(t.number AS TEXT) = ?) DESC, t.updated_at DESC
         LIMIT ?`
@@ -183,7 +204,7 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
       .prepare(
         `SELECT ct.id, ct.name, ct.kind, ct.active, c.name AS customer_name, c.central_id AS customer_central_id
            FROM contracts ct JOIN customers c ON c.id = ct.customer_id
-          WHERE ct.name LIKE ? AND ${activeCustomerSql("ct.customer_id")}
+          WHERE ct.name LIKE ? ESCAPE '\\' AND ${activeCustomerSql("ct.customer_id")}
           ORDER BY ct.active DESC, ct.name COLLATE NOCASE ASC
           LIMIT ?`
       )
@@ -204,12 +225,28 @@ function searchResults(db, { q, limit = 20, baseUrl, now = Date.now() } = {}) {
 
 // --- Cockpit-Kachel (summary) ---------------------------------------------------------------------
 
-// `kind` je Element (Vertrag 2.2): bis zu fünf offene Tickets einzeln (`ticket`), die Zähler als
-// `count`, jeder aktive Vertrag mit Restkontingent als `contract`.
-function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = 5 } = {}) {
+// `kind` je Element (Vertrag 2.2): die drei Zähler (`count`), danach offene Tickets einzeln
+// (`ticket`), zuletzt die aktiven Verträge mit Restkontingent (`contract`).
+//
+// Die REIHENFOLGE ist nicht Geschmack: das Cockpit kappt die Kachel hart bei acht Elementen
+// (`customers/lib/cockpit.js`, MAX_ITEMS = 8). Standen die Einzeltickets vorn, fiel die Zeile
+// „Aktive Verträge" immer heraus und von den Verträgen blieb höchstens einer übrig — die Kachel
+// verlor genau ihre Kernaussage (Review 1, Befund 10). Drei Zähler + drei Tickets lassen jetzt in
+// jedem Fall zwei Vertragszeilen übrig.
+const SUMMARY_TICKET_LIMIT = 3;
+
+function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIso(), ticketLimit = SUMMARY_TICKET_LIMIT } = {}) {
   const centralId = customer.central_id || null;
   const listUrl = absUrl(baseUrl, "/#/tickets", centralId);
+  const contractsUrl = absUrl(baseUrl, "/#/contracts", centralId);
   const items = [];
+
+  const openTotal = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(customer.id).n;
+  const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(customer.id).n;
+  const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC").all(customer.id);
+  items.push({ kind: "count", label: "Offene Tickets", value: openTotal, url: listUrl });
+  items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
+  items.push({ kind: "count", label: "Aktive Verträge", value: contracts.length, url: contractsUrl });
 
   const open = db
     .prepare(
@@ -230,13 +267,6 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
     });
   }
 
-  const openTotal = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND status NOT IN ('geloest','geschlossen')").get(customer.id).n;
-  const totalTickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(customer.id).n;
-  items.push({ kind: "count", label: "Offene Tickets", value: openTotal, url: listUrl });
-  items.push({ kind: "count", label: "Tickets gesamt", value: totalTickets, url: listUrl });
-
-  const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC").all(customer.id);
-  const contractsUrl = absUrl(baseUrl, "/#/contracts", centralId);
   for (const contract of contracts) {
     const usage = contractUsage(db, contract, today);
     const value = usage.includedMinutes == null
@@ -253,8 +283,7 @@ function summaryItems(db, { customer, baseUrl, now = Date.now(), today = todayIs
       meta: { minutesUsed: usage.minutesUsed, includedMinutes: usage.includedMinutes, percent: usage.percent },
     });
   }
-  items.push({ kind: "count", label: "Aktive Verträge", value: contracts.length, url: contractsUrl });
   return items;
 }
 
-module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, STATUS_WORDS, PRIORITY_WORDS };
+module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, SUMMARY_TICKET_LIMIT, STATUS_WORDS, PRIORITY_WORDS };

@@ -26,15 +26,20 @@ function loadEmitter(db) {
     return emitter; // Bibliothek noch nicht ausgerollt — Ereignisse bleiben aus, alles andere läuft
   }
   try {
+    const adapter = lib.sqliteOutbox(db);
+    // Die Tabelle SELBST und SYNCHRON anlegen, bevor der erste `emit()` kommt. `start()` täte das
+    // auch, aber asynchron — und seit der Zustandswechsel samt Ereignis in einer Transaktion
+    // läuft, muss der Insert beim allerersten Aufruf sofort gelingen und darf nicht auf einen
+    // Microtask warten.
+    adapter.init();
     emitter = lib.createEventEmitter({
       app: "status",
       baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
       secret,
-      adapter: lib.sqliteOutbox(db),
+      adapter,
     });
-    // start() legt die Outbox-Tabelle an (adapter.init()) und startet den Versandtimer; ohne den
-    // Aufruf liefe jedes emit() in einen „no such table"-Fehler. Nicht awaiten — der Aufrufer ist
-    // die Prüfschleife, die auf kein Netzwerkgespräch warten darf; der Timer ist unref'd.
+    // Nicht awaiten: der Aufrufer ist die Prüfschleife, die auf kein Netzwerkgespräch warten
+    // darf. Der Versandtimer ist unref'd und hält den Prozess nicht am Leben.
     Promise.resolve(emitter.start()).catch((err) => console.warn("stack-events (status): Start fehlgeschlagen —", err.message));
   } catch (err) {
     console.warn("stack-events (status): Emitter konnte nicht erstellt werden —", err.message);

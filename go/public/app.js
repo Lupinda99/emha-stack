@@ -18,12 +18,25 @@ function route() {
   // nie auf den Routen-Namen "campaigns" matchen.
   const [hashPath, hashQuery] = hash.split("?");
   const parts = hashPath.split("/").filter(Boolean);
-  const params = new URLSearchParams(hashQuery || "");
+  // Vertrag 2.5: die Shell hängt ?customer= an die Wurzel-URL (vor dem #), nicht an den Hash —
+  // location.search zuerst einlesen, der Hash (falls er selbst eine Query trägt, ältere Deep-Links)
+  // gewinnt bei Überschneidung. Ohne das ginge der Kundenkontext beim Klick aus der Shell verloren.
+  const params = new URLSearchParams(window.location.search);
+  for (const [key, value] of new URLSearchParams(hashQuery || "")) params.set(key, value);
   const q = parts[0] || "";
   const carrierTypes = { links: "link", pixels: "pixel", images: "image", files: "file", sites: "site" };
   const detailTypes = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
 
   if (parts.length === 0) {
+    // Wurzel-URL mit Kundenkontext (Shell-Klick auf "Kampagnen", kein eigener Hash): landet sonst
+    // ungefiltert auf der Übersicht und der Kunde geht still verloren — stattdessen direkt in die
+    // Kampagnenliste springen, wie es das Modul-Label "Kampagnen" in der Shell verspricht.
+    if (params.get("customer")) {
+      const customer = params.get("customer");
+      history.replaceState(null, "", window.location.pathname);
+      window.location.hash = `/campaigns?customer=${encodeURIComponent(customer)}`;
+      return;
+    }
     setActiveTab("");
     return window.renderOverview();
   }

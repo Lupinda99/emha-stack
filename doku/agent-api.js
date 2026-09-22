@@ -65,6 +65,11 @@ const CREDENTIAL_MAX_AGE_DAYS = 30;
 // Credential kann verloren gehen; ein laufender Befehl kann sein Ergebnis noch mit dem alten
 // melden. 48 Stunden decken beides mit Abstand ab.
 const CREDENTIAL_OVERLAP_HOURS = 48;
+// Kommt ein Rotationsangebot nicht an, wird es wiederholt (Befund A2, Review 1) — aber nicht im
+// Minutentakt. Ein Agent, der sein Credential dauerhaft nicht speichern kann (Platte voll, Datei
+// gesperrt), erzeugte sonst bei jedem Heartbeat eine Zeile und einen Audit-Eintrag: 1440 am Tag,
+// für immer, in einer Tabelle, die nie aufgeräumt wird.
+const CREDENTIAL_ROTATE_RETRY_MINUTES = 10;
 
 function sha256(value) {
   return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -243,6 +248,46 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         [prev.rows.map((r) => r.id), newId]);
     }
     return newId;
+  }
+
+  // Rotation: neues Credential vergeben, das vorgelegte für die Überlappung stehen lassen, alles
+  // andere sofort entwerten. Vollständig in EINER Transaktion (Befund A2, Review 1) — vorher
+  // liefen Insert und `UPDATE rmm_agents SET credential_hash` getrennt, und ein Fehlschlag
+  // dazwischen ließ eine serverseitig halb vollzogene Rotation zurück, während die Antwort
+  // `rotate: null` trug.
+  //
+  // Das vorgelegte Credential bekommt IMMER neue 48 Stunden, auch wenn es schon in einem
+  // Überlappungsfenster lief: solange sich ein Agent meldet, darf er nicht an einer Uhr sterben,
+  // die er nicht beeinflussen kann.
+  async function rotateCredential(agent) {
+    const fresh = newToken();
+    const hash = sha256(fresh);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `UPDATE rmm_agent_credentials
+            SET valid_until = CASE WHEN id = $2 THEN now() + ($3 || ' hours')::interval ELSE now() END
+          WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`,
+        [agent.id, agent.credential_id, String(CREDENTIAL_OVERLAP_HOURS)]
+      );
+      // Nach dem UPDATE trägt keine Zeile mehr valid_until IS NULL — erst dadurch verträgt sich
+      // der Insert mit dem partiellen eindeutigen Index aus Migration 018.
+      const { rows } = await client.query(
+        `INSERT INTO rmm_agent_credentials (agent_id, credential_hash, reason)
+         VALUES ($1, $2, 'rotate') RETURNING id`,
+        [agent.id, hash]
+      );
+      await client.query(`UPDATE rmm_agent_credentials SET replaced_by = $2 WHERE id = $1`, [agent.credential_id, rows[0].id]);
+      await client.query(`UPDATE rmm_agents SET credential_hash = $2 WHERE id = $1`, [agent.id, hash]);
+      await client.query("COMMIT");
+      return fresh;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   // --- Notaus (Sicherheitsbericht 1.18, AP-2) ------------------------------------------------
@@ -698,30 +743,57 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // ausführen soll.
       const halted = !(await commandsAllowed(agent));
 
-      // AP-6: Rotation anbieten, wenn das vorgelegte Credential alt genug ist. Nur für das
-      // aktuelle (valid_until IS NULL) — meldet sich ein Agent noch mit dem Vorgänger aus dem
-      // Überlappungsfenster, hat er die Rotation schon bekommen und nur noch nicht übernommen.
+      // AP-6: Rotation. ZWEI Anlässe (Befund A2, Review 1):
+      //
+      //  (a) planmäßig — das vorgelegte Credential ist das aktuelle (valid_until IS NULL) und
+      //      älter als CREDENTIAL_MAX_AGE_DAYS.
+      //  (b) nachgereicht — der Agent meldet sich mit einem Credential aus dem
+      //      Überlappungsfenster (valid_until IS NOT NULL). Das kann nur eines heißen: die
+      //      Antwort mit dem neuen Credential ist nicht angekommen (Netz, Dienstende,
+      //      Config.SaveCredential fehlgeschlagen). Die erste Fassung bot dann NIE WIEDER etwas
+      //      an — nach 48 Stunden war der Agent tot und brauchte eine Neuregistrierung vor Ort.
+      //      Genau der Fall, den die Überlappung verhindern soll.
+      //
+      // Das alte Credential lässt sich dabei nicht einfach noch einmal schicken: gespeichert ist
+      // nur sein Hash. Also wird erneut rotiert — ein frisches Credential, und das vorgelegte
+      // bekommt wieder volle 48 Stunden. Solange der Agent spricht, sperrt er sich nicht aus.
       let rotate = null;
       const ageDays = agent.credential_valid_from
         ? (Date.now() - new Date(agent.credential_valid_from).getTime()) / 86400000
         : 0;
-      if (agent.credential_id && agent.credential_valid_until === null && ageDays >= CREDENTIAL_MAX_AGE_DAYS) {
-        const fresh = newToken();
+      let rotateReason = "";
+      if (agent.credential_id) {
+        if (agent.credential_valid_until === null) {
+          if (ageDays >= CREDENTIAL_MAX_AGE_DAYS) rotateReason = "planmaessig";
+        } else {
+          // Nicht bei jedem Heartbeat neu: ein Agent, der dauerhaft nicht speichern kann, würde
+          // sonst im Minutentakt Zeilen und Audit-Einträge erzeugen.
+          const last = await pool.query(
+            `SELECT valid_from FROM rmm_agent_credentials WHERE agent_id = $1 ORDER BY id DESC LIMIT 1`,
+            [agent.id]
+          );
+          const sinceMin = last.rows[0]
+            ? (Date.now() - new Date(last.rows[0].valid_from).getTime()) / 60000
+            : Infinity;
+          if (sinceMin >= CREDENTIAL_ROTATE_RETRY_MINUTES) rotateReason = "nachgereicht";
+        }
+      }
+      if (rotateReason) {
         try {
-          await recordCredential(pool, agent.id, sha256(fresh), "rotate", { overlapHours: CREDENTIAL_OVERLAP_HOURS });
-          // rmm_agents.credential_hash trägt weiterhin das aktuelle Credential — server.js und die
-          // Oberfläche lesen die Spalte, und der Rückfall in agentFromToken hängt daran.
-          await pool.query(`UPDATE rmm_agents SET credential_hash = $2 WHERE id = $1`, [agent.id, sha256(fresh)]);
+          const fresh = await rotateCredential(agent);
           rotate = { credential: fresh, previousValidHours: CREDENTIAL_OVERLAP_HOURS };
           await logAudit(pool, {
             customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
             action: "credential-rotated", agentId: agent.id, deviceId: agent.general_device_id || undefined,
-            detail: `Planmäßige Rotation nach ${Math.round(ageDays)} Tagen; das bisherige Credential gilt noch ${CREDENTIAL_OVERLAP_HOURS} h`,
+            detail: rotateReason === "planmaessig"
+              ? `Planmäßige Rotation nach ${Math.round(ageDays)} Tagen; das bisherige Credential gilt noch ${CREDENTIAL_OVERLAP_HOURS} h`
+              : `Rotation erneut angeboten — der Agent meldet sich weiterhin mit dem bisherigen Credential; dessen Frist läuft wieder ${CREDENTIAL_OVERLAP_HOURS} h`,
             actor: "system",
           });
         } catch (err) {
-          // Scheitert die Rotation, bleibt alles beim Alten — das ist der ganze Sinn der
-          // Überlappung. Beim nächsten Heartbeat wird es erneut versucht.
+          // Scheitert die Rotation, bleibt alles beim Alten — die Transaktion in
+          // rotateCredential() sorgt dafür, dass es wirklich alles ist. Beim nächsten Heartbeat
+          // wird es erneut versucht.
           rotate = null;
           console.error("Credential-Rotation fehlgeschlagen:", err.message);
         }

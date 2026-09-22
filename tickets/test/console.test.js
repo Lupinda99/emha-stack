@@ -122,12 +122,39 @@ test("attention: gelöste Tickets und Beschreibungstexte tauchen nicht auf", asy
   assert.ok(!JSON.stringify(r.data).includes("info@musterbau.test"));
 });
 
-test("attention: der Zuständige steht als owner mit Anzeigenamen", async () => {
+// Vertrag 2.1 (präzisiert in Korrekturrunde 1): `owner` ist der BENUTZERNAME — die Console filtert
+// „Meine Arbeit" damit gegen X-Authentik-Username. Der Anzeigename steht daneben in `ownerName`.
+test("attention: owner ist der Benutzername, ownerName der Anzeigename", async () => {
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Zugewiesen und überfällig", assignee: "a.schmidt" } })).data.id;
   shiftTicket(id, { sla_resolve_due_at: Date.now() - HOUR, created_at: Date.now() - 6 * HOUR });
   const r = await call("GET", "/api/internal/attention", { headers: CONSOLE_AUTH });
   const item = r.data.items.find((i) => i.id === `tickets:ticket:${id}`);
-  assert.equal(item.owner, "Anna Schmidt");
+  assert.equal(item.owner, "a.schmidt", "owner muss der Benutzername sein, sonst ist „Meine Arbeit“ immer leer");
+  assert.equal(item.ownerName, "Anna Schmidt");
+  // Ein Ticket ohne Zuständigen liefert beide Felder als null, nicht als leere Zeichenkette.
+  const un = r.data.items.find((i) => i.owner === null);
+  assert.ok(un, "es muss ein unzugewiesenes Element geben");
+  assert.equal(un.ownerName, null);
+});
+
+test("attention: ein überfälliges Ticket fällt nicht aus der Warteschlange", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Seit Tagen überfällig", assignee: "a.schmidt" } })).data.id;
+  // Zugewiesen, SLA-Fristen weit in der Zukunft, kein „wartet auf Kunde“ — vor der Korrektur
+  // griff hier keine einzige Regel und das Ticket war unsichtbar.
+  shiftTicket(id, {
+    due_at: Date.now() - 3 * 24 * HOUR,
+    created_at: Date.now() - 5 * 24 * HOUR,
+    sla_response_due_at: Date.now() + 40 * HOUR,
+    sla_resolve_due_at: Date.now() + 80 * HOUR,
+    first_response_at: Date.now() - 4 * 24 * HOUR,
+  });
+  const r = await call("GET", "/api/internal/attention", { headers: CONSOLE_AUTH });
+  const item = r.data.items.find((i) => i.id === `tickets:ticket:${id}`);
+  assert.ok(item, "überfälliges Ticket fehlt in der Attention Queue");
+  assert.equal(item.severity, "warning");
+  assert.match(item.problem, /überfällig/);
+  // `since` ist die Fälligkeit, nicht die Anlage.
+  assert.ok(Math.abs(Date.parse(item.since) - (Date.now() - 3 * 24 * HOUR)) < 60000);
 });
 
 // --- search ---------------------------------------------------------------------------------------
@@ -157,6 +184,19 @@ test("search: Tickets und Verträge, Ticketnummer trifft, limit wird gekappt", a
   assert.match(contract.url, /#\/contracts\?customer=/);
 });
 
+// `%` und `_` sind in LIKE Platzhalter. Ohne Maskierung hätte „%%“ die gesamte Liste geliefert
+// (Review 1, Befund 17).
+test("search: Platzhalterzeichen der Eingabe wirken nicht als SQL-Wildcards", async () => {
+  const all = await call("GET", "/api/internal/search?q=%25%25", { headers: CONSOLE_AUTH });
+  assert.deepEqual(all.data.results, [], "„%%“ darf nicht die ganze Liste liefern");
+  const underscore = await call("GET", "/api/internal/search?q=D_ucker", { headers: CONSOLE_AUTH });
+  assert.deepEqual(underscore.data.results, [], "„_“ darf kein einzelnes Zeichen ersetzen");
+  // Ein Titel, der die Zeichen wirklich enthält, bleibt auffindbar.
+  await call("POST", "/api/tickets", { body: { customerId, title: "Rabatt 100% für Kunde_A" } });
+  const literal = await call("GET", "/api/internal/search?q=100%25%20f%C3%BCr", { headers: CONSOLE_AUTH });
+  assert.ok(literal.data.results.some((x) => x.label.includes("Rabatt 100%")), "wörtliche Treffer müssen bleiben");
+});
+
 // --- summary --------------------------------------------------------------------------------------
 
 test("summary: kind je Element, offene Tickets einzeln, Vertrag mit Restkontingent", async () => {
@@ -166,10 +206,29 @@ test("summary: kind je Element, offene Tickets einzeln, Vertrag mit Restkontinge
   assert.ok(kinds.includes("ticket"));
   assert.ok(kinds.includes("count"));
   assert.ok(kinds.includes("contract"));
-  assert.ok(r.data.items.filter((i) => i.kind === "ticket").length <= 5, "höchstens fünf Einzeltickets");
+  assert.ok(r.data.items.filter((i) => i.kind === "ticket").length <= 3, "höchstens drei Einzeltickets");
   for (const item of r.data.items) assert.ok(item.url.includes(`customer=${CENTRAL}`), item.url);
   const contract = r.data.items.find((i) => i.kind === "contract");
   assert.match(String(contract.value), /h (übrig|über Kontingent)/);
+});
+
+// Das Cockpit kappt hart bei acht Elementen (customers/lib/cockpit.js, MAX_ITEMS = 8). Die
+// Reihenfolge muss also dafür sorgen, dass die Kernaussage die Kappung überlebt (Review 1,
+// Befund 10) — vorher fiel „Aktive Verträge“ immer heraus und von drei Verträgen blieb einer.
+test("summary: die ersten acht Elemente tragen alle drei Zähler und mindestens zwei Verträge", async () => {
+  const start = new Date().toISOString().slice(0, 8) + "01";
+  for (const name of ["Zusatzvertrag A", "Zusatzvertrag B"]) {
+    const c = await call("POST", "/api/contracts", { body: { customerId, name, kind: "stundenpaket", hoursIncluded: 5, period: "monat", periodStart: start } });
+    assert.equal(c.status, 201, JSON.stringify(c.data));
+  }
+  const r = await call("GET", `/api/internal/customers/${CENTRAL}/summary`, { headers: CONSOLE_AUTH });
+  const first8 = r.data.items.slice(0, 8);
+  const labels = first8.map((i) => i.label);
+  for (const label of ["Offene Tickets", "Tickets gesamt", "Aktive Verträge"]) {
+    assert.ok(labels.includes(label), `„${label}“ fällt aus den ersten acht Elementen heraus`);
+  }
+  assert.ok(first8.filter((i) => i.kind === "contract").length >= 2, "mindestens zwei Verträge müssen die Kappung überleben");
+  assert.equal(first8.filter((i) => i.kind === "count").length, 3);
 });
 
 // --- Assistent-Profil -------------------------------------------------------------------------------

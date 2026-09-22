@@ -61,10 +61,12 @@ test("buildAttention: fehlgeschlagene Sendungen + abgelaufene Links als info-Ein
   assert.equal(out.items.length, 2);
   assert.ok(out.items.every((i) => i.severity === "info" && i.module === "go"));
   assert.match(out.items[0].problem, /Versand an a@example.test fehlgeschlagen/);
-  assert.equal(out.items[0].object.url, "https://go.example.test/app/#/mailing/5");
+  // Befund 18: URL trägt ?customer=<centralId>, sonst verliert die Shell beim Sprung den Kontext.
+  assert.equal(out.items[0].object.url, "https://go.example.test/app/#/mailing/5?customer=c-1");
   assert.equal(out.items[0].customer.id, "c-1");
+  assert.equal(out.items[0].ownerName, null);
   assert.match(out.items[1].problem, /Link abgelaufen seit/);
-  assert.equal(out.items[1].object.url, "https://go.example.test/app/#/link/9");
+  assert.equal(out.items[1].object.url, "https://go.example.test/app/#/link/9?customer=c-2");
   assert.equal(out.items[1].customer.id, "c-2");
 });
 
@@ -81,6 +83,12 @@ test("buildSearch: unter 2 Zeichen leer, sonst Kampagnen + Links sortiert nach S
 
   const out = await buildSearch(fakeDb, "sommer", 20, "https://go.example.test");
   assert.equal(out.results.length, 2);
-  assert.ok(out.results.some((r) => r.type === "go-campaign" && r.label === "Sommeraktion"));
-  assert.ok(out.results.some((r) => r.type === "go-link" && r.label === "sommer42" && r.customer === null));
+  const campaign = out.results.find((r) => r.type === "go-campaign");
+  assert.equal(campaign.label, "Sommeraktion");
+  assert.equal(campaign.url, "https://go.example.test/app/#/campaign/1?customer=c-1");
+  const link = out.results.find((r) => r.type === "go-link");
+  assert.equal(link.label, "sommer42");
+  assert.equal(link.customer, null);
+  // Kein customer_central_id -> keine Query angehängt (kein "?customer=null").
+  assert.equal(link.url, "https://go.example.test/app/#/link/2");
 });

@@ -605,6 +605,14 @@ customers.{$DOMAIN} {
 	import shared_assets
 	# Auch hier ueber das Snippet (statt direkt), damit die Shell auf allen Hosts denselben Weg nimmt.
 	import console_api
+	# Die interne API des Kundenstamms (/api/internal/*: Sync, Events, Sync-Status, Match) ist nur
+	# fuer die App-Backends im Docker-Netz gedacht. Weil dieser Host mit demselben Geheimnis
+	# gestempelt wird, das die interne API prueft, waere sie sonst fuer jeden angemeldeten Browser
+	# erreichbar (Review 2026-09-22, A3: Befunde schliessen, Ereignisse faelschen). Am Rand: 404.
+	@customers_internal path /api/internal/*
+	handle @customers_internal {
+		respond 404
+	}
 	import sso_app customers:3000 {env.CUSTOMERS_INTERNAL_SECRET}
 }
 

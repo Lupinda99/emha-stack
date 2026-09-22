@@ -10,11 +10,10 @@
 // ein kritischer Alarm verschwände, weil eine Anfrage scheiterte, und niemand merkte es.
 "use strict";
 
-const { fanout, sanitizeAttentionItems } = require("./fanout");
+const { fanout, sanitizeAttentionItems, bySeverityThenSince } = require("./fanout");
 const { allowedWithCapability, moduleUrl } = require("./modules");
 
 const TTL_MS = 30000;
-const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 };
 const MAX_TOTAL = 200;
 
 const FINDING_PROBLEM = {
@@ -33,7 +32,7 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
     rows = db
       .prepare(`SELECT f.*, c.name AS customer_name FROM reconcile_findings f
                  LEFT JOIN customers c ON c.id = f.customer_id
-                 WHERE f.resolved_at IS NULL ORDER BY f.last_seen DESC LIMIT ?`)
+                 WHERE f.resolved_at IS NULL AND f.ignored_at IS NULL ORDER BY f.last_seen DESC LIMIT ?`)
       .all(limit);
   } catch {
     return []; // Tabelle noch nicht migriert — kein Grund, die Queue zu kippen.
@@ -49,6 +48,7 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
     since: new Date(row.first_seen).toISOString(),
     impact: row.app ? `Betrifft ${row.app}` : null,
     owner: null,
+    ownerName: null,
     action: { label: "Abgleich öffnen", url: `${base}/#/abgleich` },
   }));
 }
@@ -63,26 +63,21 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   });
 
   let items = [];
-  let quiet = 0;
-  for (const r of results) {
-    const list = sanitizeAttentionItems(r.data, r.slug);
-    if (!list.length) quiet += 1;
-    items = items.concat(list);
-  }
-  const own = ownItems(db, { env });
-  if (!own.length) quiet += 1;
-  items = items.concat(own);
+  for (const r of results) items = items.concat(sanitizeAttentionItems(r.data, r.slug));
+  items = items.concat(ownItems(db, { env }));
 
   if (customer) items = items.filter((i) => i.customer && i.customer.id === customer);
+  // `owner` ist der Anmeldename, `ownerName` nur die Anzeige. Verglichen wird ausschließlich der
+  // Anmeldename — ein Modul, das nur „Anna Schmidt" kennt, taucht unter „Meine Arbeit" nicht auf.
   if (mine && username) items = items.filter((i) => i.owner && i.owner === username);
 
-  items.sort((a, b) => {
-    const s = (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3);
-    if (s !== 0) return s;
-    const ta = a.since ? Date.parse(a.since) : 0;
-    const tb = b.since ? Date.parse(b.since) : 0;
-    return tb - ta;
-  });
+  items.sort(bySeverityThenSince);
+
+  // „Ohne Befund" wird NACH dem Filtern gezählt, sonst stünde über einer leeren Kundenansicht
+  // „2 Systeme ohne Befund", obwohl sieben Module gefragt wurden (Review 1, Befund 14).
+  const loud = new Set(items.map((i) => i.module));
+  const asked = results.length + 1; // die gefragten Module plus der Kundenstamm selbst
+  const quiet = Math.max(0, asked - loud.size);
 
   return {
     items: items.slice(0, MAX_TOTAL),

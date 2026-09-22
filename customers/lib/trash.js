@@ -45,8 +45,56 @@ function setTrashDays(db, raw) {
 // hart löschen, PII-Felder leeren, Name/Nummer als Tombstone behalten, Version erhöhen, protokollieren.
 // Läuft NICHT selbst in einer Transaktion — der Aufrufer (purgeExpired oder die Route in server.js)
 // entscheidet, ob mehrere Zeilen zusammen committet werden.
+// Endgültig löschen heißt systemweit — dazu gehören seit der Operations Console auch die Spuren,
+// die der Kunde in den Anzeige-Ebenen hinterlassen hat: Ereignisse (dort stehen Kundenname,
+// Ticketnummern und Betreffe bis zu 180 Tage), Abgleich-Befunde und die „Zuletzt geöffnet"-Listen
+// der Nutzer. Jede Tabelle für sich abgesichert: eine Datenbank, die einen Migrationsschritt noch
+// nicht hat, darf den Purge nicht blockieren.
+//
+// Das Ereignis `customer.purged` schreibt der Aufrufer DANACH — es bleibt als einziges stehen und
+// ist der Grabstein der Löschung, genau wie Name und Nummer in der Kundenzeile selbst.
+function forgetCustomer(db, customerId) {
+  const removed = { events: 0, findings: 0, prefs: 0 };
+  try {
+    removed.events = db.prepare("DELETE FROM events WHERE customer_id = ?").run(customerId).changes;
+  } catch { /* Tabelle noch nicht migriert */ }
+  try {
+    removed.findings = db.prepare("DELETE FROM reconcile_findings WHERE customer_id = ?").run(customerId).changes;
+  } catch { /* s. o. */ }
+  try {
+    const rows = db.prepare("SELECT username, json FROM console_prefs WHERE json LIKE ?").all(`%${customerId}%`);
+    const update = db.prepare("UPDATE console_prefs SET json = ?, updated_at = ? WHERE username = ?");
+    for (const r of rows) {
+      let prefs;
+      try {
+        prefs = JSON.parse(r.json);
+      } catch {
+        continue;
+      }
+      let changed = false;
+      if (Array.isArray(prefs.recentCustomers)) {
+        const next = prefs.recentCustomers.filter((c) => !c || c.id !== customerId);
+        if (next.length !== prefs.recentCustomers.length) {
+          prefs.recentCustomers = next;
+          changed = true;
+        }
+      }
+      if (prefs.activeCustomer && prefs.activeCustomer.id === customerId) {
+        prefs.activeCustomer = null;
+        changed = true;
+      }
+      if (changed) {
+        update.run(JSON.stringify(prefs), Date.now(), r.username);
+        removed.prefs += 1;
+      }
+    }
+  } catch { /* s. o. */ }
+  return removed;
+}
+
 function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() } = {}) {
   db.prepare("DELETE FROM contacts WHERE customer_id = ?").run(row.id);
+  forgetCustomer(db, row.id);
   db.prepare(
     `UPDATE customers SET purged_at = ?, updated_at = ?, version = ?,
        notes = NULL, custom_json = '{}', street = NULL, zip = NULL, city = NULL, country = NULL,
@@ -105,5 +153,5 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null } 
 module.exports = {
   TRASH_DAYS_DEFAULT, TRASH_DAYS_MIN, TRASH_DAYS_MAX,
   trashDays, validateTrashDays, setTrashDays,
-  purgeCustomerRow, purgeExpired, schedulePurge,
+  purgeCustomerRow, purgeExpired, schedulePurge, forgetCustomer,
 };
