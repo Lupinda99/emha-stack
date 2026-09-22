@@ -5,6 +5,58 @@ gegliedert. Versions-Tags (`vJJJJ.MM`) sind vorgesehen, aber noch nicht vergeben
 die Abschnitte nach Datum sortiert. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## [Unreleased] — 2026-09-22 (doku Runde 3)
+
+### Geändert
+- **doku**: IT-Dokumentation von neun auf sechs Reiter konsolidiert (Netzwerk inkl. IP-Plan/VLANs,
+  Geräte, Benutzer, Zugänge, Lizenzen & Verträge, Dokumente). Provider und Zugangsdaten sind jetzt
+  ein Datensatztyp „Zugänge" mit Feld `kategorie` (Provider/Anwendung/Portal/Sonstiges); Notizen
+  sind als Dokumente im Ordner „Notizen" migriert (Markdown-Aufgabenlisten, deren Kästchen jetzt
+  in der Dokumentansicht anklickbar sind, `POST /api/documents/:id/task`). Alte `?tab=providers`/
+  `?tab=notes`/`?tab=assets`-Aufrufe leiten auf die neuen Reiter um.
+- **doku**: Tags, Datei-Anhänge, Sortierung und ein 30-Tage-Papierkorb (neue Ablage `record_trash`,
+  Wiederherstellen mit derselben Kennung) gelten jetzt für alle sechs Datensatztypen statt nur für
+  einen Teil davon.
+- **doku**: Schränke — Gerätestammdaten (Typ/Höhe/Ports/PoE) nachträglich editierbar,
+  Port-Beschriftung mit Patchliste zum Drucken, Verbindungen über Schrankgrenzen hinweg,
+  Auslastungsanzeige mit Kompakt-Modus, zweiseitige Rack-↔-Inventar-Verknüpfung, Kabelliste als
+  CSV/Druck.
+- **doku**: die Asset-Typen „Drucker/MFP", „Firewall" und „Telefonanlage" entfallen (nur dort, wo
+  kein Asset dieser Art angelegt war); fünf mitgelieferte Arten bleiben.
+
+### Hinzugefügt
+- **doku**: IP-Plan je Standort (`GET /api/locations/:id/ip-plan`), Doku-Reifegrad (Kachel auf dem
+  Kunden-Dashboard, Badge in der Kundenliste, `GET /api/customers/:id/completeness`), ein
+  druckbares Notfallblatt mit/ohne Passwörter (`GET /api/customers/:id/notfallblatt`, eigenes
+  Mengenlimit von drei Abrufen je Minute, `Cache-Control: no-store`, jeder Abruf auditiert), eine
+  Off-/Onboarding-Checkliste je Benutzer, die aus dessen Verknüpfungen ein Aufgaben-Dokument ohne
+  Passwörter erzeugt (`POST /api/it-users/:id/checklist`), eine Fristen-Leiste über den Reitern
+  und ein Deep-Link-Muster `?tab=<reiter>&open=<id>`.
+- **doku**: Entwicklungsskripte `scripts/dev/doku-db-test.sh` (Datenbanktests gegen eine
+  Wegwerf-Datenbank auf dem VPS, Spiegelbild des API-Testabschnitts in `scripts/ci.sh`) und
+  `scripts/dev/doku-dev-up.sh` (laufende Entwicklungsinstanz gegen eine Wegwerf-Kopie der
+  Staging-Datenbank, erreichbar per SSH-Tunnel auf `http://localhost:8099`).
+
+### Migrationen
+- doku `021_zugaenge_notizen_papierkorb.sql` (Schema: `access_credentials.kategorie`/
+  `kundennummer`/`provider_legacy_id`, neue Tabelle `record_trash`, reduzierte Asset-Typen-Liste)
+  plus ein separater JS-Datenschritt (`doku/data-migrations.js`), der Provider- und Notizen-Zeilen
+  in Zugänge bzw. Dokumente überführt. Der Datenschritt kopiert bewusst kein Chiffrat per SQL —
+  Passwörter sind an Tabelle/Kunde gebunden (AAD) und werden unter der neuen Zuordnung neu
+  verschlüsselt.
+
+### Betrieb (Hinweise für den Rollout)
+- Migration 021 wird wie jede andere doku-Migration **automatisch beim Start** angewendet, keine
+  Handbedienung nötig.
+- Der JS-Datenschritt (Provider → Zugänge, Notizen → Dokumente) läuft **automatisch direkt danach**
+  beim selben Start und ist idempotent — ein weiterer Start wirkt nicht doppelt.
+- `providers`, `notes` und `note_steps` werden **nicht gelöscht**, sondern zu `providers_legacy`/
+  `notes_legacy`/`note_steps_legacy` umbenannt und bleiben als Beleg stehen (Löschung frühestens
+  30 Tage nach dem Rollout, eigene spätere Migration).
+- Neue CI-Testdateien (siehe `scripts/ci.sh`): `doku/rack-db.test.js`, `doku/trash-db.test.js`,
+  `doku/tools-db.test.js`, `doku/data-migrations.test.js`, `doku/attachments-routes.test.js`,
+  `doku/lib/ip-plan.test.js`, `doku/lib/completeness.test.js`.
+
 ## [Unreleased] — 2026-09-21 (Runde 2)
 
 ### Hinzugefügt

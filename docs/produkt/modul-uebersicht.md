@@ -65,18 +65,26 @@ Checks und Alarme.
 `rmm-operator`, `rmm-admin`).
 
 **Kernfunktionen**
-- Kunden → Standorte → Schränke → Geräte mit Patch-Verbindungen, Ports („Freien Port finden“),
-  VLANs/IP-Bereichen, Fotos, QR-Codes und Druckansicht
-- Zugangsdaten verschlüsselt (AES-256-GCM, Schlüssel nur in `.env`), Domänen-/Mail-/TK-/Backup-
-  Systeme je Kunde als strukturierte Felder
+- IT-Dokumentation je Kunde in sechs Reitern (Netzwerk inkl. IP-Plan und VLANs, Geräte, Benutzer,
+  Zugänge, Lizenzen & Verträge, Dokumente); Tags, Datei-Anhänge, Sortierung und ein 30-Tage-
+  Papierkorb gelten für alle Datensatztypen gleich
+- Zugänge (Zugangsdaten und Provider in einer Liste, mit Kategorie) verschlüsselt (AES-256-GCM,
+  Schlüssel nur in `.env`), Domänen-/Mail-/TK-/Backup-Systeme je Kunde als strukturierte Felder
+- Schränke: Höheneinheiten, Ports mit Beschriftung und Patchliste, Verbindungen auch über
+  Schrankgrenzen hinweg, Auslastungsanzeige, Kompakt-Modus, Verknüpfung mit dem Geräte-Inventar,
+  Kabelliste als CSV/Druck, Fotos, QR-Codes
 - Lizenzen mit Ablaufliste, Geräte-Vorlagen, Import mit Konfliktregeln, „Alles exportieren“ je Kunde
   (ZIP) und PDF
-- Kundendokumente (Markdown, Ordner, Schlagworte, Versionshistorie, Vorlagen) für Fließtext wie
-  Netzwerkübersicht oder Backup-Konzept — bewusst ohne Passwortfelder
-- Flexible Assets: frei definierbare Datensatz-Arten (acht mitgeliefert, u. a. Firewall,
+- Kundendokumente (Markdown, Ordner, Schlagworte, abhakbare Aufgabenlisten, Versionshistorie,
+  Vorlagen) für Fließtext wie Netzwerkübersicht oder Backup-Konzept — bewusst ohne Passwortfelder
+- Flexible Assets: frei definierbare Datensatz-Arten (fünf mitgeliefert, u. a. Domain,
   Microsoft-365-Tenant, Wartungsvertrag) mit eigenem Feld-Editor, Pflicht-/Listen-/Ablauffeldern
-- Verknüpfungen zwischen Geräten, Assets, Zugangsdaten, Lizenzen, Dokumenten, Standorten und
-  Benutzern; Ablauf-Dashboard über alle Kunden (Assets, Lizenzen, fällige Zugangsdaten-Erneuerung)
+- Verknüpfungen zwischen Geräten, Assets, Zugängen, Lizenzen, Dokumenten, Standorten und Benutzern;
+  Ablauf-Dashboard über alle Kunden (Assets, Lizenzen, fällige Zugangs-Erneuerung)
+- Drei aus dem Bestand abgeleitete Werkzeuge: IP-Plan je Standort, ein gewichteter
+  Doku-Reifegrad (Kachel und Kundenlisten-Badge), ein druckbares Notfallblatt mit/ohne Passwörter
+  (eigenes Mengenlimit, auditiert); dazu eine Off-/Onboarding-Checkliste je Benutzer, die aus
+  dessen Verknüpfungen ein Aufgaben-Dokument erzeugt — nie mit Passwörtern darin
 - Unveränderlicher Änderungsverlauf mit Anfrage-Kennung; Papierkorb (30 Tage) statt Sofortlöschung
 - RMM: Windows-Agent (EXE/MSI, Download im Kundenbereich) liefert Inventar, Metriken und
   Check-Ergebnisse; Alerts je Kunde und Gerät; Dienste neu starten, Gerät neu starten, sperren,

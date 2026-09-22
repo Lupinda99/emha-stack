@@ -37,7 +37,7 @@ der Wahrheit ist `doku/permissions.js`.
 | **Assets** | `#/kunden/:id/assets` | frei definierbare Datensatz-Arten (Drucker, Firewall, Domain, …) |
 | **Abläufe** | `#/ablauf` | alles, was demnächst abläuft — Assets und Lizenzen, über alle Kunden |
 | **Asset-Typen** | `#/verwaltung/asset-typen` | Feld-Editor der Asset-Arten (nur `admins`) |
-| IT-Dokumentation | `#/kunden/:id/it-doku` | Netzwerk-Übersicht je Standort, WLANs, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen, Notizen, Dokumente, Assets |
+| IT-Dokumentation | `#/kunden/:id/it-doku` | sechs Reiter (seit 22.09.2026, siehe unten): Netzwerk (inkl. IP-Plan, VLANs), Geräte, Benutzer, Zugänge, Lizenzen & Verträge, Dokumente |
 | Geräteansicht | `#/kunden/:id/geraete` | Master-Detail je Gerät: Messwerte, Inventar, Beziehungen, Verlauf |
 | Schränke | `#/kunden/:id/schraenke`, `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
 | Agenten | `#/kunden/:id/agenten` | Enrollment-Token, gemeldete Agenten, Eingangskorb, Wiederanmeldungen |
@@ -122,7 +122,7 @@ liest den Parameter aus der echten Query **und** aus der Query hinter dem Hash, 
 |---|---|
 | `?customer=<uuid>#/kunde` | Kunden-Dashboard |
 | `?customer=<uuid>#/geraete` · `#/dokumente` · `#/assets` · `#/agenten` · `#/alarme` · `#/it-doku` | die jeweilige Ansicht des Kunden |
-| `?customer=<uuid>#/zugangsdaten` | Reiter „Zugangsdaten" der IT-Dokumentation (Rechteprüfung bleibt serverseitig) |
+| `?customer=<uuid>#/zugangsdaten` | Reiter „Zugänge" der IT-Dokumentation (Rechteprüfung bleibt serverseitig) |
 | `?customer=<uuid>#/ablauf` | Ablauf-Dashboard, vorgefiltert |
 
 `kunde=<lokale ID>` bleibt unverändert gültig. Eine reine Zahl in `?customer=` wird **ignoriert**
@@ -194,14 +194,187 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## IT-Dokumentation Runde 3: sechs Reiter, Zugänge, Papierkorb, Schränke, Werkzeuge (seit 22.09.2026)
+
+Befund vor der Runde: neun Reiter, davon zwei fachlich derselbe Datensatztyp (Provider und
+Zugangsdaten unterschieden sich nur in Kundennummer bzw. Rotationsintervall) und einer von
+Dokumenten überholt (Notizen); Tags, Papierkorb, Anhänge und Sortierung waren über die
+Datensatztypen ungleich verteilt; Schränke hatten mehrere seit Längerem bekannte Lücken (siehe
+unten). Diese Runde führt auf sechs Reiter zusammen, gleicht die Querfunktionen für **alle**
+Datensatztypen an und baut Schränke sowie drei neue Werkzeuge aus. Vertrag und Entscheidungen:
+[docs/superpowers/specs/2026-09-22-doku-runde3-design.md](../superpowers/specs/2026-09-22-doku-runde3-design.md).
+
+### Die sechs Reiter
+
+| Reiter (`?tab=`) | Bezeichnung | Inhalt |
+|---|---|---|
+| `network-overview` | Netzwerk | wie bisher je Standort, plus Abschnitt **IP-Plan** (siehe Werkzeuge unten) und ein **VLAN**-Abschnitt (Kurzliste, Link auf die eigene Seite `#/kunden/:id/vlans`) |
+| `general-devices` | Geräte | unverändert |
+| `users` | Benutzer | unverändert, plus Tags, Verknüpfungen und die Off-/Onboarding-Checkliste (siehe unten) |
+| `access-credentials` | Zugänge | Zugangsdaten **und** die ehemaligen Provider in einer Liste, Feld `kategorie` |
+| `licenses` | Lizenzen & Verträge | oben die Lizenztabelle, darunter unverändert der frühere Assets-Reiter als Abschnitt „Verträge & Dienste" |
+| `documents` | Dokumente | unverändert, die ehemaligen Notizen sind darin migrierte Dokumente im Ordner „Notizen" |
+
+Alte Aufrufe bleiben gültig und leiten um: `?tab=providers` → `access-credentials`,
+`?tab=notes` → `documents`, `?tab=assets` → `licenses` (springt zusätzlich einmalig zum Abschnitt
+„Verträge & Dienste"). `#/kunden/:id/dokumente` ist unverändert erreichbar.
+
+Über den Reitern steht bei anstehenden oder überfälligen Fristen eine **Fristen-Leiste**
+(„N Fristen in 90 Tagen · M überfällig", aus `GET /api/ablauf?customerId=&days=90`, Link auf
+`#/ablauf`); bei 0/0 wird nichts angezeigt. Die Toolbar trägt zusätzlich „Verlauf"
+(`#/verlauf/:id`) und „Fristen" (`#/ablauf?kunde=:id`). Ein Deep-Link `?tab=<reiter>&open=<id>`
+öffnet den Bearbeiten-Dialog des betreffenden Datensatzes direkt (z. B. aus dem IP-Plan oder aus
+der Schrank-Ansicht heraus).
+
+### Zugänge (vormals Provider + Zugangsdaten)
+
+Der frühere Reiter „Provider" ist weg; `access-credentials` heißt jetzt **Zugänge** und führt
+beide früheren Datensatztypen in einer Liste. Neues Pflichtfeld `kategorie` mit vier Werten:
+**Provider**, **Anwendung**, **Portal**, **Sonstiges** (Vorgabe „Anwendung"), dazu `kundennummer`
+(frei, nur bei Providern typischerweise gefüllt). Die Kategorie ist als Auswahlfeld, Spalte und
+Filter-Chip vorhanden, genau wie der Gerätetyp-Filter bei Geräten. Ein ungültiger Wert wird
+**vor** dem Speichern mit 400 abgelehnt, nie stillschweigend übernommen. Der PDF-Export gruppiert
+die Zugänge nach Kategorie (eine Tabelle je Kategorie mit Anzahl in der Überschrift) statt eines
+eigenen Provider-Abschnitts. Der Bulk-Import kennt `providers` weiterhin als Alias-Ziel
+(importiert nach `access-credentials`, Kategorie fest auf „Provider").
+
+### Dokumente: migrierte Notizen und abhakbare Aufgabenlisten
+
+Notizen (`notes`/`note_steps`) sind als eigener Reiter und Datensatztyp entfallen — sie waren
+durch Dokumente ohnehin überholt (siehe unten, „Wofür — und wofür nicht"). Jede vorhandene Notiz
+ist als Dokument im Ordner „Notizen" migriert: der Freitext plus die Schritte als
+Markdown-Aufgabenliste (`- [ ]`/`- [x]`), erledigte Schritte tragen einen Hinweis, wer und wann
+abgehakt hat. Die alten Routen (`/api/customers/:id/notes`, `/api/notes/:id`,
+`/api/note-steps/:id`) gibt es nicht mehr.
+
+Der Markdown-Renderer stellt `- [ ]`/`- [x]`-Zeilen als Checkbox-Listen dar — in der
+Dokument-Ansicht sind diese Checkboxen jetzt **klickbar** (mit Schreibrecht, außerhalb des
+Papierkorbs): ein Klick ruft `POST /api/documents/:id/task {index, checked}` auf, ersetzt die
+n-te Aufgabenzeile im Text, erhöht die Fassung und schreibt die Vorfassung in die
+Versionshistorie („Aufgabe abgehakt"/„Aufgabe geöffnet"). Die Häkchen gelten für alle, die das
+Dokument sehen — ein Hinweissatz unter der (letzten) Liste sagt das ausdrücklich.
+
+### Querfunktionen, jetzt für alle sechs Datensatztypen
+
+- **Tags**: zusätzlich zu Geräten/Lizenzen/Dokumenten/Assets jetzt auch für Benutzer
+  (`it_user`) und Zugänge (`access_credential`) — Tag-Feld im Dialog, Tags-Spalte, Filter-Chip.
+- **Anhänge**: jeder der sechs Datensatztypen (Geräte, Benutzer, Zugänge, Lizenzen, VLANs, plus
+  Rack-Geräte/Schränke wie bisher) sowie Dokumente und Assets haben einen Abschnitt „Anhänge"
+  (Liste mit Name, Größe, Datum, hochladender Person; Bilder mit Vorschau). Herunterladen erzwingt
+  serverseitig `Content-Disposition: attachment`, `Content-Type: application/octet-stream` und
+  `X-Content-Type-Options: nosniff` — ein Upload wird im Browser nie ausgeführt, nur
+  heruntergeladen. Ein Anhang an einem unbekannten Datensatz ist ein 404, nicht ein stiller Erfolg.
+- **Papierkorb** für Geräte, Benutzer, Zugänge, Lizenzen und VLANs (Dokumente und Assets hatten
+  bereits einen eigenen). Löschen legt Zeile, Tags, Verknüpfungen und Anhang-Metadaten in eine
+  gemeinsame Ablage (`record_trash`), löscht dann erst die Originalzeile; Anhang-**Dateien**
+  bleiben liegen, bis der Papierkorb-Eintrag selbst verschwindet. „Wiederherstellen" fügt die
+  Zeile **mit derselben Kennung** wieder ein (409, falls diese Kennung inzwischen neu vergeben
+  wurde) und stellt Tags/Verknüpfungen/Anhänge mit. Aufbewahrung **30 Tage**, danach automatischer
+  Aufräumlauf (inklusive verwaister Anhang-Dateien). Bedienung: „Papierkorb (n)" im
+  Werkzeuge-Menü der IT-Dokumentation, ein Dialog mit Liste (Typ, Name, gelöscht von/am) und
+  „Wiederherstellen"-Knopf je Zeile; ohne Schreibrecht steht dort das Wort „nur lesbar" statt des
+  Knopfes.
+- **Sortierung** jetzt auch für Dokumente (Titel, Ordner, geändert am) und Assets (Name, Art,
+  Ablauf) — eine Sortierleiste über der jeweiligen Liste, Klick wählt das Feld, zweiter Klick
+  dreht die Richtung, dritter hebt sie auf.
+
+### Migration `021_zugaenge_notizen_papierkorb.sql` + Datenschritt
+
+Die Migration selbst legt nur Schema an (neue Spalten `kategorie`/`kundennummer`/
+`provider_legacy_id` an `access_credentials`, die Tabelle `record_trash`, die reduzierte
+Asset-Typen-Liste). **Sie kopiert keine Datenzeilen** — Passwörter sind über eine AAD an Tabelle,
+Spalte und Kunden gebunden (`fieldAad()`), ein reines SQL-`INSERT … SELECT` des Chiffrats wäre
+danach unentschlüsselbar. Das Kopieren übernimmt ein separater JS-Schritt
+(`doku/data-migrations.js`), der beim Start direkt nach den SQL-Migrationen läuft, in derselben
+`schema_migrations`-Tabelle Buch führt und wie diese nur einmal wirkt:
+
+- **Provider → Zugänge**: pro Zeile wird das Passwort mit der alten AAD entschlüsselt und mit der
+  neuen (Tabelle `access_credentials`) neu verschlüsselt; Anbieter/Benutzername/Link/Sonstiges
+  werden auf Anwendung/Benutzer/Portal/Bemerkung abgebildet, Kategorie fest „Provider". Lässt sich
+  ein Passwort ausnahmsweise nicht entschlüsseln, entsteht die Zeile trotzdem — mit leerem
+  Passwort und einem Hinweis in der Bemerkung — statt den ganzen Lauf abzubrechen.
+- **Notizen → Dokumente**: je Notiz ein Dokument im Ordner „Notizen", Schritte als
+  Markdown-Aufgabenliste, Slug-Kollisionen werden automatisch durchnummeriert.
+- Ein Änderungsverlauf-Eintrag je Kunde und Migrationsschritt, nie mit einem Feldwert.
+
+Die alten Tabellen werden **nicht gelöscht**, sondern umbenannt: `providers` →
+`providers_legacy`, `notes`/`note_steps` → `notes_legacy`/`note_steps_legacy`. Sie bleiben als
+Beleg stehen (Löschung frühestens 30 Tage nach dem Rollout, eigene spätere Migration) und werden
+von keiner laufenden Abfrage, keinem Verschlüsselungs-Selbsttest und keiner Kunden-Umschlüsselung
+mehr angefasst. Die drei Asset-Arten **Drucker/MFP, Firewall, Telefonanlage** entfallen (nur wenn
+kein Asset dieser Art existiert) — es bleiben **fünf** mitgelieferte Arten: Domain,
+SSL-Zertifikat, Microsoft-365-Tenant, Backup-Job, Wartungsvertrag.
+
+### Schränke (Paket A)
+
+- **Gerätestammdaten sind nach dem Anlegen editierbar**: Typ, Höheneinheiten, Port-/SFP-Anzahl,
+  PoE. Jede Prüfung (Höhe passt, Ports mit Verbindung werden nicht kommentarlos entfernt) ist ein
+  eigener, ablehnender Schritt vor dem Speichern.
+- **Port-Beschriftung**: ein Klick auf einen Port öffnet ein Popover mit Beschriftungsfeld
+  (`PATCH /api/ports/:id`); die Beschriftung erscheint unter der Portnummer und in der
+  Kabelliste als eigene Spalte je Seite.
+- **Patchliste**: „Patchliste drucken" im Gerätemenü erzeugt ein Druckblatt mit Kopf
+  (Kunde · Schrank · Gerät · Datum) und einer Tabelle aller Ports inkl. Gegenstelle.
+- **Verbindungen über Schränke hinweg**: der Verbindungsdialog bietet „Gegenstelle in anderem
+  Schrank" mit Kaskade Schrank → Gerät → freier Port; die Anzeige am Port nennt den echten
+  Schrank- und Gerätenamen statt „anderer Schrank".
+- **Auslastung**: jede Rack-Karte und der Schrank-Kopf zeigen „belegt x / y HE" mit Balken.
+  **Kompakt-Modus** (Werkzeuge-Menü, `localStorage`) verkleinert die Höheneinheit von 76 auf
+  44 px für einen schnellen Überblick über viele Geräte.
+- **Rack ↔ Inventar**: ein Rack-Gerät kann mit einem Inventar-Gerät (`general_devices`)
+  verknüpft werden; die Gerätebox zeigt dessen IP, MAC/OS/Standort im Tooltip und einen Link
+  „Inventar öffnen" (`?tab=general-devices&open=<id>`).
+- **Kabelliste**: „CSV herunterladen" (UTF-8 mit BOM, Semikolon, Formel-Schutz) und „Drucken" für
+  `#/kunden/:id/verbindungen`.
+
+### Werkzeuge (Paket C)
+
+Drei neue, aus vorhandenen Daten abgeleitete Ansichten, plus eine Person-Sicht für Benutzer:
+
+- **IP-Plan** (Abschnitt im Reiter Netzwerk, `GET /api/locations/:id/ip-plan`, reine Funktion
+  `lib/ip-plan.js`): errechnet aus dem CIDR der Netzwerkübersicht und den IPs der Geräte eines
+  Standorts Zusammenfassung (belegt/frei), freie Bereiche und eine Tabelle je IP mit Hinweisen als
+  Wort **und** Zeichen (`!` doppelt vergeben, `↗` außerhalb des Netzes, `Gateway`/`DNS`/`DHCP`).
+  Ohne erkennbares CIDR steht dort „nicht berechenbar" mit Begründung statt eines leeren
+  Abschnitts.
+- **Doku-Reifegrad** (`lib/completeness.js`, `GET /api/customers/:id/completeness`): zwölf
+  gewichtete Prüfungen (Netzwerk-Grunddaten, Domäne/Domänen-Admin, Backup, mindestens ein
+  Provider-Zugang, Geräte mit Standort/IP, Benutzer, Lizenzen mit Ablaufdatum, Dokumente/Schränke,
+  Ansprechpartner, keine überfälligen Fristen) ergeben einen Prozentwert 0–100. Kachel
+  „Doku-Reifegrad NN %" auf dem Kunden-Dashboard mit aufklappbarer Liste (✓/✗ + Hinweis + Link zum
+  jeweiligen Reiter), Badge in der Kundenliste — beides mit Wort, nie nur mit Farbe.
+- **Notfallblatt** (`GET /api/customers/:id/notfallblatt?passwoerter=0|1`): eine eigenständige,
+  serverseitig gerenderte HTML-Seite mit eigenem Druck-CSS, ohne `app.js` und ohne Skript
+  (`script-src 'self'`, kein Inline-Skript nötig). Enthält Standorte mit Netzwerk-Kerndaten,
+  Domäne/Domänen-Admin, Backup, Telefonanlage/Mailsystem, Provider-Zugänge, Schränke, ablaufende
+  Verträge/Domains/Zertifikate und angepinnte Dokumente. Passwörter stehen standardmäßig als
+  `••••••` mit Fußnote; `passwoerter=1` verlangt das Secret-Recht (sonst **403**, kein stilles
+  Maskieren) und wird auditiert (`action: 'exported'`, nie mit dem Wert selbst). Die Antwort trägt
+  `Cache-Control: no-store` (auch bei Fehlern) und teilt sich mit dem Gesamt-Export
+  (`export-all`) ein gemeinsames Mengenlimit von drei Abrufen je Minute und Nutzer. Erreichbar über
+  „Notfallblatt" bzw. „Notfallblatt mit Passwörtern" im Werkzeuge-Menü des Kunden-Dashboards und
+  der IT-Dokumentation, öffnet in einem neuen Tab.
+- **Off-/Onboarding-Checkliste**: im Zeilenmenü eines Benutzers erzeugt
+  „Offboarding-Checkliste"/„Onboarding-Checkliste" (`POST /api/it-users/:id/checklist`) ein
+  Dokument im Ordner **„Onboarding und Offboarding"** mit Aufgabenlisten je Abschnitt (Geräte,
+  Zugänge, Lizenzen, Sonstiges — aus der verknüpften Inventarzeile und den Verknüpfungen des
+  Benutzers) sowie einem Standardblock (AD-Konto, Mail-Weiterleitung, MFA, Gruppen, Hardware, …).
+  Passwörter stehen **nie** in diesem Dokument. Der Benutzer-Dialog hat dafür einen Abschnitt
+  „Verknüpfungen" (Geräte, Zugänge, Lizenzen, Assets, Dokumente) bekommen.
+
 ## Kundendokumente (seit 21.09.2026)
 
 ### Wofür — und wofür nicht
 
-Eine **Notiz** ist ein Merkzettel mit Haken dran. Ein **Dokument** ist der Fließtext, den man einem
+Eine **Notiz** war ein Merkzettel mit Haken dran, ein **Dokument** ist der Fließtext, den man einem
 Kunden oder einem neuen Kollegen in die Hand gibt: Netzwerkübersicht, Backup-Konzept,
 Wartungsvertrag, Notfall-Kontakte. Dokumente haben Ordner, Schlagworte, Verknüpfungen und eine
-Versionshistorie — Notizen nicht.
+Versionshistorie — Notizen hatten das nicht, und genau das machte sie seit 21.09.2026 überflüssig:
+**seit 22.09.2026 gibt es den eigenständigen Datensatztyp „Notiz" nicht mehr.** Jede frühere Notiz
+ist als Dokument im Ordner „Notizen" migriert (Freitext plus Schritte als Markdown-Aufgabenliste,
+siehe „IT-Dokumentation Runde 3" oben); die alten `notes`/`note_steps`-Tabellen bleiben zu
+Belegzwecken als `notes_legacy`/`note_steps_legacy` bestehen, sind aber über keine Route mehr
+erreichbar.
 
 > **In ein Dokument gehört kein Passwort.** Der Text liegt im Klartext in der Datenbank und ist
 > volltextindiziert. Zugangsdaten gehören in den gleichnamigen Reiter, wo sie verschlüsselt liegen
@@ -274,8 +447,8 @@ kommt nicht durch) und landen im Änderungsverlauf als Entität `document`.
 
 ### Wofür — und wofür nicht
 
-Die IT-Dokumentation hat **feste** Datensatz-Typen mit festen Spalten: Geräte, Benutzer, Provider,
-Zugangsdaten, Lizenzen. Ein Drucker mit Tonertyp, ein Microsoft-365-Tenant mit Lizenzmodell, ein
+Die IT-Dokumentation hat **feste** Datensatz-Typen mit festen Spalten: Geräte, Benutzer, Zugänge,
+Lizenzen. Ein Drucker mit Tonertyp, ein Microsoft-365-Tenant mit Lizenzmodell, ein
 Wartungsvertrag mit Kündigungsfrist passt in keinen davon — und jede dieser Arten hätte bisher eine
 eigene Migration samt Reiter und Formular gebraucht.
 
@@ -289,9 +462,11 @@ Glue, Asset Layouts in Hudu.
 
 ### Mitgeliefert
 
-Acht Arten legt Migration `015` an (nur auf einer leeren Tabelle, ein zweiter Lauf zaubert sie nicht
-zurück): **Drucker/MFP, Firewall, Microsoft-365-Tenant, Backup-Job, Domain, SSL-Zertifikat,
-Wartungsvertrag, Telefonanlage**. Jede bringt mindestens ein Ablauffeld mit.
+Migration `015` legte ursprünglich acht Arten an; seit Migration `021` (22.09.2026) sind
+**Drucker/MFP, Firewall und Telefonanlage** entfernt (nur dort, wo kein Asset dieser Art
+existierte — `seed-demo.js` legt sie seither auch nicht mehr an). Es bleiben **fünf** mitgelieferte
+Arten: **Domain, SSL-Zertifikat, Microsoft-365-Tenant, Backup-Job, Wartungsvertrag**. Jede bringt
+mindestens ein Ablauffeld mit.
 
 ### Feldtypen
 
@@ -329,7 +504,9 @@ Enden gleich; ein „von/nach" gibt es bewusst nicht, die freiwillige Beschreibu
 „sichert") gilt für beide Leserichtungen.
 
 Der Baustein „Verknüpfungen" sitzt auf der **Geräte-Ansicht** (Reiter Überblick), im
-**Lizenz-Dialog**, in der Seitenspalte der **Dokumentseite** und auf der **Asset-Seite**.
+**Lizenz-Dialog**, in der Seitenspalte der **Dokumentseite**, auf der **Asset-Seite** und (seit
+22.09.2026) im **Benutzer-Dialog** — dort trägt er zusätzlich die Off-/Onboarding-Checkliste, die
+genau diese Kanten ausliest (siehe „IT-Dokumentation Runde 3" oben).
 
 Die alten **`document_links`** aus Migration 014 bleiben, wo sie sind — kein Datenumzug. `GET
 /api/related` blendet sie mit ein (Feld `source`), ihr Entfernen geht weiterhin an
@@ -344,8 +521,8 @@ abgeschrieben) und seit dem 21.09.2026 den fälligen Erneuerungen von Zugangsdat
 (30/60/90/180/365 Tage), Kunde, Art (`asset`/`license`/`credential`).
 Das Kunden-Dashboard trägt dazu die Kachel „Abläufe in 90 Tagen".
 
-**Erneuerungs-Erinnerung für Zugangsdaten**: der Reiter „Zugangsdaten" trägt jetzt ein Feld
-„Erneuerung alle n Tage". Wird beim Speichern ein neues Passwort mitgeschickt, setzt `doku/server.js`
+**Erneuerungs-Erinnerung für Zugangsdaten**: der Reiter „Zugänge" (bis 21.09.2026 „Zugangsdaten")
+trägt jetzt ein Feld „Erneuerung alle n Tage". Wird beim Speichern ein neues Passwort mitgeschickt, setzt `doku/server.js`
 automatisch `last_rotated_at = now()` — ein leer gelassenes Feld (etwa bei `doku-no-secrets`, wo das
 Passwort unsichtbar bleibt) ändert daran nichts. Fällig ist eine Erneuerung, wenn
 `last_rotated_at` (oder ersatzweise `created_at`, wenn noch nie rotiert wurde) plus das Intervall in
@@ -406,19 +583,54 @@ Postgres-Datenbank `doku`, Anhänge im Volume unter `/app/uploads`. Beides ist i
 **unveränderlich** — eine Prüfsummenabweichung hält den Dienst an. Die Kundendokumente stehen in
 `014_documents.sql` (`documents`, `document_versions`, `document_templates`, `document_links`),
 die flexiblen Assets und die Verknüpfungen in `015_assets_relations.sql` (`asset_types`, `assets`,
-`relations`).
+`relations`), der Papierkorb sowie die Zugänge-/Asset-Typen-Bereinigung in
+`021_zugaenge_notizen_papierkorb.sql` (`record_trash`, neue Spalten an `access_credentials`).
+Migration 021 kopiert bewusst **keine** Zeilen (Passwörter sind AAD-gebunden, siehe
+„IT-Dokumentation Runde 3" oben) — das übernimmt der separate, ebenfalls nur einmal laufende
+JS-Schritt `doku/data-migrations.js`.
 
 ## Demo-Daten
 
 `docker compose exec doku node seed-demo.js` legt drei frei erfundene Kunden an (Musterbau GmbH,
 Zahnarztpraxis Dr. Beispiel, Kanzlei Muster & Partner) — idempotent, nur Einfügen, nie Ändern.
 Darin je zwei bis drei ausgefüllte Kundendokumente mit Fassung 1 in der Historie und
-Verknüpfungen auf eigene Geräte und Standorte, dazu je vier bis fünf Assets (Firewall,
-Microsoft-365-Tenant, Domain, Backup-Job, bei einem Kunden ein Wartungsvertrag) und zwei
-Verknüpfungen. Die **Ablaufdaten der Assets liegen relativ zum Lauf** (die Domain läuft in 40 Tagen
-ab), damit die Ablauf-Ansicht in einer Vorführung immer etwas zu zeigen hat — anders als die fest
-eingetragenen Lizenz-Ablaufdaten. `--dry-run` zeigt ohne Datenbank, was entstünde, `--help` erklärt
-den Aufruf.
+Verknüpfungen auf eigene Geräte und Standorte, dazu je vier bis fünf Assets aus den fünf
+verbliebenen Arten (SSL-Zertifikat, Microsoft-365-Tenant, Domain, Backup-Job, bei einem Kunden ein
+Wartungsvertrag) und zwei Verknüpfungen. Die **Ablaufdaten der Assets liegen relativ zum Lauf**
+(die Domain läuft in 40 Tagen ab), damit die Ablauf-Ansicht in einer Vorführung immer etwas zu
+zeigen hat — anders als die fest eingetragenen Lizenz-Ablaufdaten. Provider werden seit 22.09.2026
+direkt als Zugänge der Kategorie „Provider" angelegt (nicht mehr als eigener Datensatztyp), und
+was vorher Runbooks/Notizen waren, entsteht als Dokument mit Aufgabenliste im Ordner „Abläufe"
+bzw. „Notizen". `--dry-run` zeigt ohne Datenbank, was entstünde, `--help` erklärt den Aufruf.
+
+## Entwicklung: Wegwerf-Instanz und Datenbanktests auf dem VPS
+
+Lokal gibt es weder Postgres noch Docker; zwei Skripte spiegeln `scripts/ci.sh` bzw. eine echte
+Instanz auf den VPS, ohne Staging oder Produktion anzufassen:
+
+- **`scripts/dev/doku-db-test.sh <testdatei> [<testdatei> …]`** kopiert den aktuellen
+  `doku/`-Arbeitsbaum (verfolgte **und** neue, nicht ignorierte Dateien) nach
+  `/opt/work/doku-dev/<branch>/` auf den VPS, baut dort das Image und führt die genannten
+  `TEST_DB=1`-Testdateien gegen eine Wegwerf-Datenbank aus — dasselbe Muster wie der
+  API-Testabschnitt in `scripts/ci.sh`, nur mit dem Arbeitsbaum statt `HEAD`. Ein neues Modul muss
+  dafür in der `COPY`-Liste des `doku/Dockerfile` stehen.
+- **`scripts/dev/doku-dev-up.sh [--fresh|--down]`** startet eine laufende Entwicklungsinstanz
+  gegen `doku_dev`, eine **Wegwerf-Kopie der Staging-Datenbank** (`CREATE DATABASE doku_dev
+  TEMPLATE doku` auf `staging-postgresql`) mit einem lokalen Entwicklungs-Proxy statt Caddy/
+  Authentik davor, erreichbar über einen SSH-Tunnel auf `http://localhost:8099`. `--fresh` kopiert
+  `doku_dev` zusätzlich neu aus Staging (nötig, wenn sich eine bereits angewendete Migration
+  geändert hat — `initDb()` lehnt eine veränderte Prüfsumme sonst zu Recht ab), `--down` stoppt den
+  Container und löscht `doku_dev` wieder. Geheimnisse (`DOKU_ENCRYPTION_KEY`, Postgres-Passwort)
+  liest der VPS in-process aus `/opt/stack-staging/.env`; sie stehen nie in argv oder Ausgabe.
+  Produktion (`/opt/stack`) wird von beiden Skripten nie berührt.
+
+**Falle beim Prüfen im Browser:** `/app.js` und `/styles.css` laufen mit `Cache-Control: public,
+max-age=300`. Ein einfaches Neuladen — oder sogar ein geleerter Browser-Cache ohne abgeschaltetes
+Caching — zeigt danach weiterhin die vorige Fassung; ein bereits geparstes Stylesheet bleibt sogar
+nach `Network.clearBrowserCache` in Kraft. Vor jeder Sichtprüfung nach einem Neubau der
+Dev-Instanz: Netzwerk-Cache aktiv abschalten (z. B. `Network.setCacheDisabled` in der
+DevTools-Protokoll-Automatisierung) **und** neu laden — sonst prüft man den vorigen Build, ohne es
+zu bemerken.
 
 ## Grenzen / nicht enthalten
 
@@ -436,6 +648,9 @@ den Aufruf.
 - Kein gleichzeitiges Bearbeiten durch mehrere Personen: wer zuletzt speichert, gewinnt. Die
   Versionshistorie macht den überschriebenen Stand wiederherstellbar.
 - Im PDF fallen Fett, Kursiv und Inline-Code auf Klartext zurück; die Gliederung bleibt erhalten.
-- Anhänge (Bilder, Dateien) hängen an Geräten und Schränken, nicht an Dokumenten.
-- Ein endgültiges Löschen aus dem Papierkorb gibt es für Dokumente noch nicht; sie verschwinden
-  erst mit dem Kunden.
+- Ein endgültiges Löschen aus dem Papierkorb gibt es nicht — weder für Dokumente/Assets
+  (`deleted_at`) noch für die fünf über `record_trash` verwalteten Datensatztypen; beide räumen
+  automatisch nach 30 Tagen ab, von Hand geht es nicht vorzeitig.
+- Der Papierkorb-Eintrag „Papierkorb (n)" steht nur im Werkzeuge-Menü der IT-Dokumentation; ein
+  VLAN, das von `#/kunden/:id/vlans` aus gelöscht wird, landet zwar genauso im Papierkorb, das
+  Wiederherstellen führt aber über die IT-Dokumentation.
