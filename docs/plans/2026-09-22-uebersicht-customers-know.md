@@ -9,10 +9,11 @@ Branch: `feat/uebersicht-customers-know` (auf `feat/uebersicht` = `1e2d6fc`).
 - (dieser Bericht)
 
 ## customers
-- **Reiter**: nur noch „Kunden". Abgleich, Import/Export, Einstellungen, Papierkorb stehen im
+- **Reiter**: keine Reiterleiste mehr (Entscheidung Orchestrator nach der ersten Runde: Kopf +
+  Werkzeugleiste reichen). Abgleich, Import/Export, Einstellungen, Papierkorb stehen im
   Mehr-Menü (Gruppen „Daten" und „Verwaltung"). Alte Hash-Adressen (`#/abgleich`, `#/import`,
   `#/einstellungen`, `#/papierkorb`) funktionieren weiter; diese Seiten haben die Brotkrume
-  „Kunden / ‹Seite›", H1 = Seitenname, kein Reiter aktiv (der erste bleibt per Tab erreichbar).
+  „Kunden / ‹Seite›" und H1 = Seitenname.
 - **Kopf** (`renderHead()` in `public/app.js`, je Ansicht neu geschrieben, Handler per Delegation):
   Liste = H1 „Kunden", Hauptaktion „Kunde anlegen", Mehr. Der CSV-Knopf ist jetzt der
   Menüeintrag „Kundenliste als CSV" und folgt dem aktuellen Filter. Offene Abgleich-Befunde:
@@ -73,9 +74,8 @@ Screenshots (Scratchpad dieser Sitzung,
   know-erfassen-dark-1280.png
 
 ## Wünsche an andere (Dateihoheit, Abschnitt 5)
-1. **shared (Orchestrator)**: `.btn-secondary` gibt es in `shared/tokens.css` nicht. Ich setze
-   `btn btn-ghost btn-secondary`. Vorschlag: `.btn-secondary` als Alias von `.btn-ghost`
-   definieren, damit Markup nach Vertrag ohne `btn-ghost` gleich aussieht.
+1. **shared (Orchestrator)**: erledigt — `.btn-secondary` kam mit `e1c8439`; customers und know
+   nutzen jetzt `btn btn-secondary`.
 2. **shared**: Der Kopfstil (`.view-header` mit großer H1 und Linie darunter, Breite 1280 px) steht
    jetzt dreimal app-lokal (tickets/customers `redesign.css`, know `styles.css`). Wäre ein Kandidat
    für eine gemeinsame Regel in `tokens.css`.
@@ -91,8 +91,6 @@ Screenshots (Scratchpad dieser Sitzung,
    „Reifegrad nicht gemeldet" plus Gerätezahl.
 
 ## Offen / bewusst nicht gemacht
-- Ein einzelner Reiter „Kunden" wirkt etwas verloren, steht aber so im Vertrag (Regel 2 und 4).
-  Wenn das stört: Reiterleiste in customers ganz weglassen, die Brotkrume trägt die Orientierung.
 - `index.html` wird weiter mit `max-age=300` ausgeliefert; die Skripte/CSS tragen jetzt `?v=`,
   sodass nach dem Deploy spätestens nach fünf Minuten alles zusammenpasst.
 - Nichts deployt, nichts gepusht.

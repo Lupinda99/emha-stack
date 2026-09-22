@@ -120,8 +120,8 @@ function showFormError(scope, message) {
 }
 
 // --- Routing --------------------------------------------------------------------------------------
-// Reiter gibt es nur noch einen („Kunden"); Abgleich, Import/Export, Einstellungen und Papierkorb
-// sind seltene Seiten im Mehr-Menü (Vertrag Übersicht-Runde, Abschnitt 4). Ihre Hash-Adressen
+// Keine Reiterleiste mehr: die Kundenliste ist die Startansicht; Abgleich, Import/Export,
+// Einstellungen und Papierkorb sind seltene Seiten im Mehr-Menü (Vertrag Übersicht-Runde, Abschnitt 4). Ihre Hash-Adressen
 // bleiben gültig — Lesezeichen und Verweise aus anderen Apps laufen weiter.
 const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
 const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", einstellungen: "Einstellungen", papierkorb: "Papierkorb" };
@@ -151,18 +151,6 @@ function navigate(hash) {
   if (location.hash === hash) render();
   else location.hash = hash;
 }
-// Auf den Mehr-Menü-Seiten ist kein Reiter aktiv; der erste bleibt dann per Tab erreichbar.
-function syncTabAttrs() {
-  const tabs = [...document.querySelectorAll('[role="tablist"] [role="tab"]')];
-  const anySelected = tabs.some((btn) => btn.dataset.tab === activeTab);
-  tabs.forEach((btn, i) => {
-    const selected = btn.dataset.tab === activeTab;
-    btn.setAttribute("aria-selected", String(selected));
-    btn.classList.toggle("active", selected);
-    btn.tabIndex = selected || (!anySelected && i === 0) ? 0 : -1;
-  });
-}
-
 // --- Ansichtskopf: Brotkrume, H1, Aktionen, genau EIN Mehr-Menü ------------------------------------
 // Der Kopf wird je Ansicht neu geschrieben. Knöpfe im Kopf tragen data-action; die Handler liegen
 // in headActions und werden per Delegation am Kopf aufgerufen (wireHead), also ohne Neuverdrahten.
@@ -216,7 +204,7 @@ function moreMenuHtml(extraGroups = []) {
     .map((g, i) => `${i ? '<div class="menu-sep" role="separator"></div>' : ""}<div class="menu-label" role="presentation">${escapeHtml(g.label)}</div>${g.items.map(menuItemHtml).join("")}`)
     .join("");
   return `<div class="more-menu">
-      <button type="button" class="btn btn-ghost btn-secondary" id="more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="more-menu-list">${MORE_ICON} Mehr<span class="more-count" id="more-count"${reconcileOpen ? "" : " hidden"}>${reconcileOpen || ""}</span></button>
+      <button type="button" class="btn btn-secondary" id="more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="more-menu-list">${MORE_ICON} Mehr<span class="more-count" id="more-count"${reconcileOpen ? "" : " hidden"}>${reconcileOpen || ""}</span></button>
       <div class="menu more-menu-list" id="more-menu-list" role="menu" aria-label="Weitere Funktionen" hidden>${body}</div>
     </div>`;
 }
@@ -250,13 +238,6 @@ function wireHead() {
     handler();
   });
 }
-function wireTabs() {
-  const tablist = document.querySelector('[role="tablist"]');
-  wireTablist(tablist, (tab) => {
-    navigate(`#/${tab.dataset.tab}`);
-    document.getElementById(tab.id)?.focus();
-  });
-}
 
 async function loadTags() {
   try {
@@ -270,7 +251,6 @@ async function loadTags() {
 async function render() {
   const { tab, id } = parseHash();
   activeTab = tab;
-  syncTabAttrs();
   document.querySelectorAll(".overlay").forEach((o) => o.remove());
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   if (PAGE_TITLES[tab]) renderHead({ title: PAGE_TITLES[tab], crumb: PAGE_TITLES[tab] });
@@ -423,7 +403,7 @@ async function renderCustomerDetail(id) {
     title: c.name,
     crumb: c.number || c.name,
     metaHtml: `<span class="head-meta">${statusBadge(c.status)}</span>`,
-    secondary: c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-secondary" data-action="edit">Bearbeiten</button>`,
+    secondary: c.purgedAt ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
     groups: own.length ? [{ label: "Dieser Kunde", items: own }] : [],
     actions: {
       edit: () => openCustomerDialog(c),
@@ -1265,7 +1245,6 @@ async function renderTrash() {
 
 // --- Boot -------------------------------------------------------------------------------------------------
 (async function init() {
-  wireTabs();
   wireHead();
   window.addEventListener("hashchange", render);
   try {
