@@ -56,7 +56,13 @@ DELETE FROM asset_types t WHERE t.name IN ('Drucker/MFP','Firewall','Telefonanla
 -- Wiederherstellen keine zweite Quelle braucht. Das Chiffrat bleibt AAD-gebunden (gleiche
 -- Tabelle, gleicher Kunde) und ist nach dem Zurückschreiben unverändert entschlüsselbar.
 --
--- UNIQUE (table_name, record_id): zu einer gelöschten Zeile gibt es genau einen Papierkorbeintrag.
+-- KEIN UNIQUE (table_name, record_id): eine id kann nach dem Löschen neu vergeben und dann selbst
+-- wieder gelöscht werden — zwei Papierkorbeinträge für dieselbe (table_name, record_id) sind dann
+-- beide echt und beide gültig (der ältere über den ursprünglichen, der neuere über den
+-- nachgeborenen Datensatz). Ein UNIQUE-Zwang hätte den zweiten Eintrag entweder abgelehnt oder
+-- (mit ON CONFLICT DO UPDATE) den ersten überschrieben und damit den ursprünglichen Datensatz
+-- unwiederbringlich verloren (Review Runde 1, Befund kritisch 1) — nur ein einfacher Index für den
+-- Nachschlag beim Löschen/Auflisten, keine Eindeutigkeitsbeschränkung.
 CREATE TABLE IF NOT EXISTS record_trash (
   id SERIAL PRIMARY KEY,
   customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
@@ -64,9 +70,9 @@ CREATE TABLE IF NOT EXISTS record_trash (
   record_id INTEGER NOT NULL,
   payload JSONB NOT NULL,
   deleted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  deleted_by TEXT NOT NULL DEFAULT '',
-  UNIQUE (table_name, record_id)
+  deleted_by TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS idx_record_trash_record ON record_trash (table_name, record_id);
 CREATE INDEX IF NOT EXISTS idx_record_trash_customer ON record_trash (customer_id, deleted_at DESC);
 
 -- 014 und 015 schreiben, dass Migrationen hier keine GRANTs vergeben: runMigrations() läuft mit der
