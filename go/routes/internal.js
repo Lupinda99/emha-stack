@@ -17,13 +17,13 @@
 const crypto = require("crypto");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
-const { createCustomersProxy } = require("../lib/customers");
+const { sharedCustomersProxy } = require("../lib/customers");
+const { withoutTrashed } = require("../lib/customer-trash");
 
-const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-// Eigene, kleine Proxy-Instanz nur für die Existenzprüfung (Wunsch 3) — eigener 60s-Cache,
-// unabhängig vom Combobox-Proxy in routes/admin.js.
-const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_SECRET, app: "go" });
+// Gemeinsame Proxy-Instanz (lib/customers.js) für die Existenzprüfung (Wunsch 3) und die
+// Papierkorb-Kennungen — ein 60-s-Cache für alle Routen.
+const customersProxy = sharedCustomersProxy();
 
 // Timing-safe Vergleich gegen CUSTOMERS_INTERNAL_SECRET. Leeres Secret in der Umgebung -> immer
 // false (die Route antwortet dann mit 404, nicht 403 — sie soll nicht einmal ihre Existenz verraten).
@@ -68,12 +68,12 @@ function mount(app) {
 
   // --- Console-Fan-out: attention/search ------------------------------------------------------
   app.get("/api/internal/attention", async (req, res) => {
-    res.json(await buildAttention(pool));
+    res.json(await buildAttention(pool, BASE_URL, await customersProxy.trashedIds()));
   });
   app.get("/api/internal/search", async (req, res) => {
     const q = String(req.query.q || "").trim();
     const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
-    res.json(await buildSearch(pool, q, limit));
+    res.json(await buildSearch(pool, q, limit, BASE_URL, await customersProxy.trashedIds()));
   });
 }
 
@@ -84,7 +84,8 @@ function withCustomer(url, centralId) {
 }
 
 // Fehlgeschlagene Sendungen (mailing_recipients.send_error) und abgelaufene Links = info (Auftrag).
-async function buildAttention(db, baseUrl = BASE_URL) {
+// `trashed`: Kennungen der Kunden im zentralen Papierkorb — deren Zeilen fallen weg.
+async function buildAttention(db, baseUrl = BASE_URL, trashed = null) {
   const [failed, expired] = await Promise.all([
     db.query(
       `SELECT mr.id, mr.email, m.id AS mailing_id, m.name AS mailing_name, m.customer_central_id, m.customer_name
@@ -99,7 +100,7 @@ async function buildAttention(db, baseUrl = BASE_URL) {
     ),
   ]);
   const items = [];
-  for (const r of failed.rows) {
+  for (const r of withoutTrashed(failed.rows, trashed)) {
     const url = withCustomer(`${baseUrl}/app/#/mailing/${r.mailing_id}`, r.customer_central_id);
     items.push({
       id: `go:mailing-failed-${r.id}`,
@@ -115,7 +116,7 @@ async function buildAttention(db, baseUrl = BASE_URL) {
       action: { label: "Öffnen", url },
     });
   }
-  for (const l of expired.rows) {
+  for (const l of withoutTrashed(expired.rows, trashed)) {
     const url = withCustomer(`${baseUrl}/app/#/link/${l.id}`, l.customer_central_id);
     items.push({
       id: `go:link-expired-${l.id}`,
@@ -135,7 +136,7 @@ async function buildAttention(db, baseUrl = BASE_URL) {
 }
 
 // Kampagnen + Links (Auftrag: "search (Kampagnen/Links)"). q < 2 Zeichen liefert leer.
-async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
+async function buildSearch(db, q, limit, baseUrl = BASE_URL, trashed = null) {
   if (String(q || "").trim().length < 2) return { results: [] };
   const needle = `%${q.trim()}%`;
   const [campaigns, links] = await Promise.all([
@@ -151,7 +152,7 @@ async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
     ),
   ]);
   const results = [];
-  for (const c of campaigns.rows) {
+  for (const c of withoutTrashed(campaigns.rows, trashed)) {
     results.push({
       type: "go-campaign",
       label: c.name,
@@ -161,7 +162,7 @@ async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
       score: c.name.toLowerCase().startsWith(q.trim().toLowerCase()) ? 2 : 1,
     });
   }
-  for (const l of links.rows) {
+  for (const l of withoutTrashed(links.rows, trashed)) {
     results.push({
       type: "go-link",
       label: l.title || l.short_code,

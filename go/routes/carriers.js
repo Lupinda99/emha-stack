@@ -6,6 +6,8 @@ const QRCode = require("qrcode");
 const { pool, newToken } = require("../lib/db");
 const { CARRIER_TABLE } = require("../lib/hits");
 const { sniffImage, imageDimensions, saveUpload, deleteUpload, totalUploadBytes, MAX_IMAGE, MAX_FILE, QUOTA_BYTES } = require("../lib/uploads");
+const { sharedCustomersProxy } = require("../lib/customers");
+const { trashClause, guardRow } = require("../lib/customer-trash");
 const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 
 function urlFor(type, row) {
@@ -57,6 +59,11 @@ async function listCarrier(type, req, res) {
     where.push(`c.created_by = $${i++}`);
     params.push(req.query.created_by);
   }
+  // Träger von Kunden im zentralen Papierkorb erscheinen in keiner Liste (lib/customer-trash.js).
+  const trash = trashClause(await sharedCustomersProxy().trashedIds(), i, "c.customer_central_id");
+  where.push(trash.sql);
+  params.push(...trash.params);
+  i = trash.next;
   const sort = req.query.sort === "hits" ? "hit_count DESC" : req.query.sort === "name" ? (type === "link" ? "c.short_code" : "c.name") : "c.created_at DESC";
   const sql = `
     SELECT c.*, COUNT(h.id)::int AS hit_count, COUNT(DISTINCT h.visitor_id)::int AS unique_count
@@ -131,6 +138,7 @@ function mount(app) {
   app.get("/api/links/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM links WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: decorate("link", rows[0]) });
   });
 
@@ -201,6 +209,7 @@ function mount(app) {
   app.get("/api/pixels/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM pixels WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: decorate("pixel", rows[0]) });
   });
   app.post("/api/pixels/:id/archive", (req, res) => archiveCarrier("pixel", req, res));
@@ -223,6 +232,7 @@ function mount(app) {
   app.get("/api/sites/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM sites WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: decorate("site", rows[0]) });
   });
   app.post("/api/sites/:id/archive", (req, res) => archiveCarrier("site", req, res));
@@ -255,6 +265,7 @@ function mount(app) {
   app.get("/api/images/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM images WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: decorate("image", rows[0]) });
   });
   app.post("/api/images/:id/archive", (req, res) => archiveCarrier("image", req, res));
@@ -287,6 +298,7 @@ function mount(app) {
   app.get("/api/files/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM files WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: decorate("file", rows[0]) });
   });
   app.post("/api/files/:id/archive", (req, res) => archiveCarrier("file", req, res));

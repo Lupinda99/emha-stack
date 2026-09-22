@@ -2,6 +2,8 @@
 // the status/sent_at/from_address columns are pre-built for the later SMTP round but stay inert.
 const archiver = require("archiver");
 const { pool, newToken } = require("../lib/db");
+const { sharedCustomersProxy } = require("../lib/customers");
+const { trashClause, guardRow } = require("../lib/customer-trash");
 const { renderMailing, recipientUrls, parseRecipientsCsv } = require("../lib/render");
 const { BASE_URL, currentUser, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 
@@ -38,10 +40,13 @@ async function buildContext(mailing) {
 function mount(app) {
   app.get("/api/mailings", async (req, res) => {
     const archived = req.query.archived === "1";
+    // Mailings von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js).
+    const trash = trashClause(await sharedCustomersProxy().trashedIds(), 1, "m.customer_central_id");
     const { rows } = await pool.query(
       `SELECT m.*, (SELECT COUNT(*)::int FROM mailing_recipients r WHERE r.mailing_id = m.id) AS recipient_count,
          (SELECT COUNT(*)::int FROM hits h JOIN mailing_recipients r ON r.id = h.recipient_id WHERE r.mailing_id = m.id AND h.event='open' AND h.is_bot=false) AS open_count
-       FROM mailings m WHERE m.archived_at IS ${archived ? "NOT" : ""} NULL ORDER BY m.created_at DESC`
+       FROM mailings m WHERE m.archived_at IS ${archived ? "NOT" : ""} NULL AND ${trash.sql} ORDER BY m.created_at DESC`,
+      trash.params
     );
     res.json({ items: rows });
   });
@@ -71,6 +76,7 @@ function mount(app) {
   app.get("/api/mailings/:id", async (req, res) => {
     const { rows } = await pool.query("SELECT * FROM mailings WHERE id = $1", [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     res.json({ item: rows[0] });
   });
 
@@ -171,6 +177,7 @@ function mount(app) {
   app.post("/api/mailings/:id/preview", async (req, res) => {
     const m = await pool.query("SELECT * FROM mailings WHERE id = $1", [req.params.id]);
     if (m.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(m.rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     const rid = parseIntOrNull((req.body || {}).rid);
     const rq = rid
       ? await pool.query("SELECT * FROM mailing_recipients WHERE id = $1 AND mailing_id = $2", [rid, req.params.id])
@@ -185,6 +192,7 @@ function mount(app) {
   app.get("/api/mailings/:id/export.zip", async (req, res) => {
     const m = await pool.query("SELECT * FROM mailings WHERE id = $1", [req.params.id]);
     if (m.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!guardRow(m.rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     const recipients = (await pool.query("SELECT * FROM mailing_recipients WHERE mailing_id = $1 ORDER BY id", [req.params.id])).rows;
     const ctx = await buildContext(m.rows[0]);
     res.set("Content-Type", "application/zip");

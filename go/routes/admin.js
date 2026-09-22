@@ -2,11 +2,10 @@
 // and settings.
 const { pool, getSetting, setSetting } = require("../lib/db");
 const { headerUtf8, currentUser } = require("../lib/util");
-const { createCustomersProxy } = require("../lib/customers");
+const { sharedCustomersProxy } = require("../lib/customers");
 
-const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
-const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
-const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_SECRET, app: "go" });
+// Gemeinsame Instanz (ein Cache für Auswahlfeld, Papierkorb-Filter und Cockpit-Existenzprüfung).
+const customersProxy = sharedCustomersProxy();
 
 function mount(app) {
   app.get("/api/me", (req, res) => {

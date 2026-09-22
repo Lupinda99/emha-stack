@@ -1,3 +1,4 @@
+const { hitsTrashClause } = require("./customer-trash");
 // Shared query-building for the analytics endpoints. parseRange turns ?range=/from=/to= into a
 // concrete window + bucket; buildHitWhere assembles the WHERE clause every aggregate shares so the
 // bot filter and customer filter can never be forgotten on one chart but not another.
@@ -27,7 +28,9 @@ function parseRange(query) {
 
 // Returns {clause, params, next} where clause starts with the fixed carrier/event predicate the
 // caller supplies via `base`. Caller passes the starting param index.
-function buildHitWhere({ carrierType, carrierId, event, range, bots, customerId }, startIdx = 1) {
+// `trashed`: Kennungen der Kunden im zentralen Papierkorb — ihre Treffer zählen in keiner Kennzahl
+// (lib/customer-trash.js). Leer oder fehlend: kein Filter.
+function buildHitWhere({ carrierType, carrierId, event, range, bots, customerId, trashed }, startIdx = 1) {
   const where = [];
   const params = [];
   let i = startIdx;
@@ -52,6 +55,12 @@ function buildHitWhere({ carrierType, carrierId, event, range, bots, customerId 
     params.push(range.to.toISOString());
   }
   if (!bots) where.push(`is_bot = false`);
+  if (trashed && trashed.size) {
+    const t = hitsTrashClause(trashed, i);
+    where.push(t.sql);
+    params.push(...t.params);
+    i = t.next;
+  }
   return { clause: where.length ? "WHERE " + where.join(" AND ") : "", params, next: i };
 }
 
