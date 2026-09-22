@@ -1791,6 +1791,7 @@ function eventTextFor(e) {
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
   if (e.kind === "time_deleted") return `Tätigkeit gelöscht: ${fmtHm(p.minutes)} vom ${fmtDay(p.workedOn)}`;
   if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
+  if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
   return e.kind;
 }
@@ -3209,13 +3210,13 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
 
     <section class="card admin-sec" data-sec="mail">
       <h2>E-Mail-Konto</h2>
-      <p class="muted">Zugangsdaten stehen ausschließlich in der Umgebung des Dienstes (Datei <code>.env</code>) und lassen sich hier bewusst nicht ändern oder anzeigen. Nach einer Änderung dort den Dienst neu starten.</p>
+      <p class="muted">Versand und Eingang laufen über den zentralen E-Mail-Konnektor in den <a href="#" data-link="app:settings">Einstellungen</a>. Ist in der Umgebung des Dienstes (Datei <code>.env</code>) ein eigenes Konto gesetzt, hat es Vorrang; es lässt sich hier bewusst nicht ändern oder anzeigen.</p>
       <dl class="facts">
-        <div><dt>Versand (SMTP)</dt><dd>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">Absender ${escapeHtml(cfg.mail.outbound.from || "")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
-        <div><dt>Eingang (IMAP)</dt><dd>${cfg.mail.inbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${escapeHtml(cfg.mail.inbound.user || "")} auf ${escapeHtml(cfg.mail.inbound.host || "")}:${cfg.mail.inbound.port}${cfg.mail.inbound.secure ? ", TLS" : ""}, Ordner ${escapeHtml(cfg.mail.inbound.folder || "INBOX")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
+        <div><dt>Versand</dt><dd>${cfg.mail.outbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${cfg.mail.outbound.via === "zentral" ? "über den zentralen Konnektor" : "über die Umgebung (SMTP)"}${cfg.mail.outbound.from ? `, Absender ${escapeHtml(cfg.mail.outbound.from)}` : ""}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
+        <div><dt>Eigener Eingang (IMAP)</dt><dd>${cfg.mail.inbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${escapeHtml(cfg.mail.inbound.user || "")} auf ${escapeHtml(cfg.mail.inbound.host || "")}:${cfg.mail.inbound.port}${cfg.mail.inbound.secure ? ", TLS" : ""}, Ordner ${escapeHtml(cfg.mail.inbound.folder || "INBOX")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
         <div><dt>Abruf</dt><dd>${cfg.mail.inbound.configured ? "alle 60 Sekunden, nur ungelesene Nachrichten; gelesen markiert, nie gelöscht" : "aus"}</dd></div>
       </dl>
-      ${cfg.mail.inbound.configured ? "" : `<p class="callout" style="margin-top:var(--space-3);">Für den Eingang setzen: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Für den Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
+      ${cfg.mail.inbound.configured ? "" : `<p class="callout" style="margin-top:var(--space-3);">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Nur für ein eigenes Konto in der Umgebung setzen, Eingang: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -3228,6 +3229,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       </form>
     </section>
   `;
+  // data-link im nachgeladenen Markup (Link zu den Einstellungen) auflösen.
+  if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
 
   const catSection = view.querySelector("#cat-form").closest("section");
   view.querySelector("#cat-form").addEventListener("submit", async (e) => {
