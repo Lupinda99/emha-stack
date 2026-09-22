@@ -26,9 +26,12 @@ function createCustomersProxy({
 } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
-  let cache = null; // { at, customers }
+  let cache = null; // { at, customers, trashed }
 
-  async function fetchActiveCustomers() {
+  // Ein Abruf liefert beides: die aktiven Kunden fürs Auswahlfeld und die Kennungen der Kunden im
+  // Papierkorb (deletedAt gesetzt, auch nach dem endgültigen Löschen), deren Einträge know in
+  // Listen, Suchen und Kennzahlen ausblendet (lib/customerTrash.js).
+  async function fetchCustomers() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
@@ -43,6 +46,10 @@ function createCustomersProxy({
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);
     const data = await res.json();
     const rows = Array.isArray(data.customers) ? data.customers : [];
+    return { customers: activeCustomers(rows), trashed: trashedIdsOf(rows) };
+  }
+
+  function activeCustomers(rows) {
     // "nur aktive": ein Tombstone (deletedAt) oder eine Zusammenführung (mergedInto) zählt nicht
     // mehr als eigener, wählbarer Kunde -- dieselbe Regel wie sync.pull() in customers-sync.js.
     return rows
@@ -51,19 +58,40 @@ function createCustomersProxy({
       .sort((a, b) => a.name.localeCompare(b.name, "de"));
   }
 
+  function trashedIdsOf(rows) {
+    return new Set(rows.filter((c) => c && c.id && c.deletedAt).map((c) => String(c.id)));
+  }
+
+  async function load(now) {
+    if (cache && now - cache.at < cacheMs) return cache;
+    const fresh = await fetchCustomers();
+    cache = { at: now, ...fresh };
+    return cache;
+  }
+
   return {
     // `now` ist injizierbar für Tests (deterministische Cache-Prüfung ohne echten Timer).
     async list(now = Date.now()) {
       if (!secret) return { customers: [], available: false };
-      if (cache && now - cache.at < cacheMs) return { customers: cache.customers, available: true };
       try {
-        const customers = await fetchActiveCustomers();
-        cache = { at: now, customers };
+        const { customers } = await load(now);
         return { customers, available: true };
       } catch {
         // Nicht erreichbar/Fehler: wie "ohne Secret" behandeln, damit das Frontend einheitlich auf
         // Freitext umschaltet, statt einen möglicherweise veralteten Stand als aktuell auszugeben.
         return { customers: [], available: false };
+      }
+    },
+
+    // Kennungen der Kunden im zentralen Papierkorb. Ohne Secret oder wenn der Kundenstamm nicht
+    // antwortet: leere Menge -- dann wird NICHTS ausgeblendet (ein Ausfall darf nicht die ganze
+    // Wissensdatenbank leer erscheinen lassen). Derselbe 60-s-Cache wie list().
+    async trashedIds(now = Date.now()) {
+      if (!secret) return new Set();
+      try {
+        return (await load(now)).trashed;
+      } catch {
+        return new Set();
       }
     },
 
