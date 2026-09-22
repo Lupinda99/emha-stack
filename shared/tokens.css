@@ -1343,6 +1343,8 @@ select {
   top: calc(100% + 4px);
   min-width: 14rem;
   max-width: min(22rem, calc(100vw - 2rem));
+  max-height: min(70vh, calc(100dvh - 6rem));
+  overflow-y: auto;
 }
 .more-menu-list.is-left { right: auto; left: 0; }
 .more-menu-list[hidden] { display: none; }
