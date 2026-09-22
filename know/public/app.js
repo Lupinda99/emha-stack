@@ -28,7 +28,7 @@ const liveStatus = document.getElementById("live-status");
 
 // --- Composer: schmale Zeile <-> voller Composer (Auftrag 2026-09-22, Standardsicht) ---
 const composerToggleBtn = document.getElementById("composer-toggle-btn");
-const composerBody = document.getElementById("composer-body");
+const composerWrap = document.getElementById("composer-wrap");
 const composerCollapseBtn = document.getElementById("composer-collapse-btn");
 const composerSensitiveNote = document.getElementById("composer-sensitive-note");
 
@@ -115,8 +115,7 @@ function composerHasUnsavedInput() {
 
 function openComposer(opts) {
   const focusInput = !opts || opts.focus !== false;
-  composerBody.classList.remove("hidden");
-  composerToggleBtn.classList.add("hidden");
+  composerWrap.classList.remove("hidden");
   composerToggleBtn.setAttribute("aria-expanded", "true");
   try {
     sessionStorage.setItem(COMPOSER_STATE_KEY, "1");
@@ -125,8 +124,7 @@ function openComposer(opts) {
 }
 
 function closeComposer() {
-  composerBody.classList.add("hidden");
-  composerToggleBtn.classList.remove("hidden");
+  composerWrap.classList.add("hidden");
   composerToggleBtn.setAttribute("aria-expanded", "false");
   try {
     sessionStorage.removeItem(COMPOSER_STATE_KEY);
@@ -134,7 +132,12 @@ function closeComposer() {
   } catch {}
 }
 
-composerToggleBtn.addEventListener("click", () => openComposer());
+// Die Hauptaktion im Kopf öffnet den Erfassen-Bereich (oder springt hinein, wenn er schon offen
+// ist) — zugeklappt wird nur über „Einklappen"/„Abbrechen", damit kein Klick Getipptes versteckt.
+composerToggleBtn.addEventListener("click", () => {
+  openComposer();
+  composerWrap.scrollIntoView({ block: "nearest" });
+});
 composerCollapseBtn.addEventListener("click", () => {
   if (composerHasUnsavedInput() && !confirm("Eingaben verwerfen und einklappen?")) return;
   preview.classList.add("hidden");
@@ -396,6 +399,14 @@ function setSearchTag(tag) {
 function renderTagCloud() {
   const cloud = document.getElementById("tag-cloud");
   const active = activeSearchTag();
+  // Eingeklappt als „Tags (n)" (Übersicht-Runde, Abschnitt 4); ein aktiver Tag-Filter klappt auf,
+  // damit der hervorgehobene Chip sichtbar ist. Ohne Tags verschwindet der Abschnitt ganz.
+  const fold = document.getElementById("tags-fold");
+  if (fold) {
+    fold.hidden = knownTags.length === 0;
+    document.getElementById("tags-count").textContent = `(${knownTags.length})`;
+    if (active) fold.open = true;
+  }
   cloud.innerHTML = "";
   for (const { tag, count } of knownTags.slice(0, TAG_CLOUD_LIMIT)) {
     const btn = document.createElement("button");
@@ -1727,39 +1738,21 @@ document.getElementById("review-intervals-btn").addEventListener("click", () => 
   openReviewIntervalsPanel();
 });
 
-// --- "Werkzeuge" overflow menu (Export/Import/Wissenslücken/Kritisches Feedback) ---
-// Same open/close-on-outside-click/Escape shape as the header's shared account-menu.js, kept as
-// a small local copy rather than a second shared script since this menu's items are specific to
-// know (a generic version wasn't worth the indirection for one page).
-const toolsBtn = document.getElementById("tools-btn");
-const toolsDropdown = document.getElementById("tools-dropdown");
-function openToolsMenu() {
-  toolsDropdown.classList.remove("hidden");
-  toolsBtn.setAttribute("aria-expanded", "true");
-}
+// --- Mehr-Menü im Kopf (shared/more-menu.js) ------------------------------------------------------
+// Öffnen, Schließen, Esc und Pfeiltasten macht das gemeinsame Skript. Die Einträge behalten ihre
+// alten ids (gaps-btn, review-due-btn …); jeder Handler ruft zuerst closeToolsMenu(), das den Fokus
+// auf den Mehr-Knopf legt — so bekommt ihn ein Dialog beim Schließen zurück, statt ihn an einen
+// inzwischen verborgenen Menüeintrag zu verlieren.
 function closeToolsMenu() {
-  toolsDropdown.classList.add("hidden");
-  toolsBtn.setAttribute("aria-expanded", "false");
+  if (window.stackMoreMenu) window.stackMoreMenu.close();
+  const btn = document.getElementById("more-btn");
+  if (btn) btn.focus();
 }
-toolsBtn.addEventListener("click", (ev) => {
-  ev.stopPropagation();
-  if (toolsDropdown.classList.contains("hidden")) openToolsMenu();
-  else closeToolsMenu();
-});
-document.addEventListener("click", closeToolsMenu);
-document.getElementById("tools-menu").addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && !toolsDropdown.classList.contains("hidden")) {
-    ev.preventDefault();
-    closeToolsMenu();
-    toolsBtn.focus();
-  }
-});
 
 document.getElementById("import-trigger").addEventListener("click", () => {
   closeToolsMenu();
   importFile.click();
 });
-document.querySelector('#tools-dropdown a[href="/api/export.csv"]').addEventListener("click", closeToolsMenu);
 
 importFile.addEventListener("change", async () => {
   if (!importFile.files[0]) return;
