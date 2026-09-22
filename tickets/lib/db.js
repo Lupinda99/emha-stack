@@ -372,6 +372,45 @@ const MIGRATIONS = [
       for (const row of rows) update.run(newPublicToken(), row.id);
     },
   },
+  // 2026-09-22 (Übersicht-Runde, Spec Abschnitt 2): Tickets = Leistungen mit Tätigkeiten. Eine
+  // Tätigkeit ist ein erweiterter Zeiteintrag (keine neue Tabelle — Berichte, Kontingente,
+  // Nachweis, Rechnungs-CSV, Timer und Zusammenführen laufen unverändert auf time_entries).
+  // Neu: Zeitarten als eigene Tabelle, an der Tätigkeit Zeitart, Von–Bis, Ort, interne Notiz,
+  // „Betrifft" (Gerät/Benutzer aus doku als Schnappschuss) und wer sie erfasst hat; am Vertrag
+  // eine Vorgabe-Zeitart. Altbestand: billable = 1 → AZ0, billable = 0 → AZOB. `billable` bleibt
+  // als abgeleitete Spalte stehen, damit bestehende Abfragen (Kontingent-Altpfade, Berichte,
+  // „gelöst, nicht abgerechnet") weiter stimmen.
+  {
+    version: 5,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS activity_types (
+          code TEXT PRIMARY KEY,
+          label TEXT NOT NULL,
+          billable INTEGER NOT NULL DEFAULT 1,
+          counts_quota INTEGER NOT NULL DEFAULT 1,
+          factor REAL NOT NULL DEFAULT 1,
+          round_minutes INTEGER NOT NULL DEFAULT 0,
+          color TEXT,
+          sort INTEGER NOT NULL DEFAULT 100,
+          active INTEGER NOT NULL DEFAULT 1
+        );
+        ALTER TABLE time_entries ADD COLUMN activity_type TEXT;
+        ALTER TABLE time_entries ADD COLUMN started_at TEXT;
+        ALTER TABLE time_entries ADD COLUMN ended_at TEXT;
+        ALTER TABLE time_entries ADD COLUMN location TEXT NOT NULL DEFAULT 'remote';
+        ALTER TABLE time_entries ADD COLUMN internal_note TEXT;
+        ALTER TABLE time_entries ADD COLUMN subject_kind TEXT;
+        ALTER TABLE time_entries ADD COLUMN subject_ref_json TEXT;
+        ALTER TABLE time_entries ADD COLUMN created_by TEXT;
+        ALTER TABLE contracts ADD COLUMN default_activity_type TEXT;
+        CREATE INDEX IF NOT EXISTS idx_time_activity ON time_entries(activity_type);
+      `);
+      require("./activity-types").seedDefaults(db);
+      db.prepare("UPDATE time_entries SET activity_type = CASE WHEN billable = 1 THEN 'AZ0' ELSE 'AZOB' END WHERE activity_type IS NULL").run();
+      db.prepare("UPDATE time_entries SET created_by = author WHERE created_by IS NULL").run();
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
@@ -478,4 +517,6 @@ async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, t
 module.exports = {
   getDb, migrate, openDb, nextTicketNumber, dataDir, attachmentsDir, unassignedCustomerId,
   deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER, DEFAULT_CATEGORIES,
+  // Für den Migrationstest (Altbestand auf Version 4 anlegen, dann auf den aktuellen Stand heben).
+  SCHEMA, MIGRATIONS,
 };

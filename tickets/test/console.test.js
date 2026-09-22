@@ -266,7 +266,7 @@ test("Listenfilter: unassigned, sla, dueToday, unbilled, source, Zeitraum", asyn
   assert.ok(due.data.tickets.some((t) => t.id === today));
 
   const billed = (await call("POST", "/api/tickets", { body: { customerId, title: "Gelöst mit Zeit" } })).data.id;
-  await call("POST", `/api/tickets/${billed}/time`, { body: { minutes: 30, billable: true } });
+  await call("POST", `/api/tickets/${billed}/time`, { body: { minutes: 30, billable: true, description: "Arbeit" } });
   await call("PATCH", `/api/tickets/${billed}`, { body: { status: "geloest" } });
   const unbilled = await call("GET", "/api/tickets?unbilled=1");
   assert.ok(unbilled.data.tickets.some((t) => t.id === billed));
@@ -290,7 +290,7 @@ test("Merge-Vorschau zählt, was wandern würde, und ändert nichts", async () =
   const source = (await call("POST", "/api/tickets", { body: { customerId, title: "Quelle" } })).data.id;
   const target = (await call("POST", "/api/tickets", { body: { customerId, title: "Ziel" } })).data.id;
   await call("POST", `/api/tickets/${source}/comments`, { body: { body: "Ein Kommentar", internal: true } });
-  await call("POST", `/api/tickets/${source}/time`, { body: { minutes: 45, billable: true } });
+  await call("POST", `/api/tickets/${source}/time`, { body: { minutes: 45, billable: true, description: "Arbeit" } });
 
   const r = await call("GET", `/api/tickets/${source}/merge-preview?targetId=${target}`);
   assert.equal(r.status, 200);

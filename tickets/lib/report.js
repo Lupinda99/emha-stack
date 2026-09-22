@@ -1,67 +1,146 @@
-// Leistungsnachweis: alle Zeiteinträge eines Kunden im Zeitraum, je Ticket summiert, dazu
-// abrechenbar/nicht abrechenbar und der Kontingentstand je Vertrag. CSV mit BOM und Semikolon,
-// damit Excel in deutscher Einstellung die Datei direkt richtig öffnet.
+// Leistungsnachweis: alle Tätigkeiten (Zeiteinträge) eines Kunden im Zeitraum — je Ticket und je
+// Zeitart summiert, mit erfasster und abgerechneter Dauer (Takt + Faktor der Zeitart) und dem
+// Kontingentstand je Vertrag. CSV mit BOM und Semikolon, damit Excel in deutscher Einstellung die
+// Datei direkt richtig öffnet.
+//
+// Gerundet wird NUR hier (und im PDF/Rechnungsexport, die diesen Bericht lesen): gespeichert ist
+// immer die echte Dauer. Nicht abrechenbare Zeitarten stehen mit „ohne Berechnung" im Nachweis und
+// zählen nicht in die abgerechnete Summe.
 const { contractUsage, renewalState, isIsoDay, todayIso } = require("./contracts");
+const AT = require("./activity-types");
 
-function leistungsnachweis(db, { customerId, from, to, today = todayIso() }) {
+const LOCATION_WORDS = { remote: "remote", vor_ort: "vor Ort" };
+// Reihenfolge ab Werk, wenn ein Bericht ohne Zeitarten-Tabelle gruppiert wird (Tests, Altdaten).
+const DEFAULT_SORT = new Map(AT.DEFAULT_TYPES.map((t) => [t.code, t.sort]));
+
+function parseSubject(raw) {
+  try {
+    const v = JSON.parse(raw || "null");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = todayIso() }) {
   const customer = db.prepare("SELECT id, name, contact_name, contact_email FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
-  const entries = db
+  const params = [customerId, from, to];
+  let ticketSql = "";
+  if (ticketId) {
+    ticketSql = " AND e.ticket_id = ?";
+    params.push(ticketId);
+  }
+  const rows = db
     .prepare(
       `SELECT e.id, e.ticket_id, e.contract_id, e.author, e.minutes, e.billable, e.description, e.worked_on,
+              e.activity_type, e.started_at, e.ended_at, e.location, e.subject_kind, e.subject_ref_json,
               t.number, t.title, t.status, t.category, u.name AS author_name
        FROM time_entries e
        JOIN tickets t ON t.id = e.ticket_id
        LEFT JOIN users_seen u ON u.username = e.author
-       WHERE e.customer_id = ? AND e.worked_on >= ? AND e.worked_on <= ?
+       WHERE e.customer_id = ? AND e.worked_on >= ? AND e.worked_on <= ?${ticketSql}
        ORDER BY e.worked_on ASC, e.id ASC`
     )
-    .all(customerId, from, to);
+    .all(...params);
 
+  const types = AT.typeMap(db);
   const byTicket = new Map();
-  const totals = { minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, entries: entries.length };
-  for (const e of entries) {
+  const totals = { minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, billedMinutes: 0, entries: rows.length };
+  const allEntries = [];
+  for (const e of rows) {
+    const code = e.activity_type || (e.billable ? AT.FALLBACK_CODE : AT.NON_BILLABLE_CODE);
+    const type = types.get(code) || null;
+    // Abrechenbar entscheidet die Zeitart; die Spalte `billable` ist nur ihr Abbild.
+    const billable = type ? type.billable : !!e.billable;
+    const billed = AT.billedMinutes(e.minutes, type || { billable, roundMinutes: 0, factor: 1 });
+    const subject = parseSubject(e.subject_ref_json);
+    const entry = {
+      id: e.id, workedOn: e.worked_on, author: e.author, authorName: e.author_name || e.author,
+      minutes: e.minutes, billable, billedMinutes: billed, description: e.description, contractId: e.contract_id,
+      activityType: code, activityLabel: type ? type.label : code,
+      startedAt: e.started_at || null, endedAt: e.ended_at || null,
+      location: e.location || "remote",
+      subjectKind: e.subject_kind || null, subjectName: subject && subject.name ? subject.name : null,
+      ticketNumber: e.number, ticketTitle: e.title,
+    };
+    allEntries.push(entry);
+
     let t = byTicket.get(e.ticket_id);
     if (!t) {
-      t = { ticketId: e.ticket_id, number: e.number, title: e.title, status: e.status, category: e.category, minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, entries: [] };
+      t = { ticketId: e.ticket_id, number: e.number, title: e.title, status: e.status, category: e.category, minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, billedMinutes: 0, entries: [] };
       byTicket.set(e.ticket_id, t);
     }
     t.minutes += e.minutes;
+    t.billedMinutes += billed;
     totals.minutes += e.minutes;
-    if (e.billable) {
+    totals.billedMinutes += billed;
+    if (billable) {
       t.billableMinutes += e.minutes;
       totals.billableMinutes += e.minutes;
     } else {
       t.nonBillableMinutes += e.minutes;
       totals.nonBillableMinutes += e.minutes;
     }
-    t.entries.push({
-      id: e.id, workedOn: e.worked_on, author: e.author, authorName: e.author_name || e.author,
-      minutes: e.minutes, billable: !!e.billable, description: e.description, contractId: e.contract_id,
-    });
+    t.entries.push(entry);
   }
 
   const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(customerId).map((c) => {
-    const inRange = db
-      .prepare("SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE contract_id = ? AND billable = 1 AND worked_on >= ? AND worked_on <= ?")
-      .get(c.id, from, to).m;
+    const mine = allEntries.filter((x) => x.contractId === c.id);
+    const billableMinutesInRange = mine.filter((x) => x.billable).reduce((s, x) => s + x.minutes, 0);
+    const billedMinutesInRange = mine.reduce((s, x) => s + x.billedMinutes, 0);
     const usage = contractUsage(db, c, today);
     return {
       id: c.id, name: c.name, kind: c.kind, period: c.period, active: !!c.active,
       hoursIncluded: c.hours_included, hourlyRate: c.hourly_rate, renewsAt: c.renews_at, renewalState: renewalState(c, today),
-      billableMinutesInRange: inRange,
+      defaultActivityType: c.default_activity_type || null,
+      billableMinutesInRange,
+      billedMinutesInRange,
       currentPeriod: usage,
-      amountInRange: c.kind === "einzelabrechnung" && c.hourly_rate ? Math.round((inRange / 60) * c.hourly_rate * 100) / 100 : null,
+      amountInRange: c.kind === "einzelabrechnung" && c.hourly_rate ? Math.round((billedMinutesInRange / 60) * c.hourly_rate * 100) / 100 : null,
     };
   });
 
   return {
     customer: { id: customer.id, name: customer.name, contactName: customer.contact_name, contactEmail: customer.contact_email },
-    from, to, generatedAt: Date.now(),
+    from, to, ticketId: ticketId || null, generatedAt: Date.now(),
     tickets: [...byTicket.values()].sort((a, b) => a.number - b.number),
+    activityTypes: groupByActivity({ tickets: [...byTicket.values()] }, types),
     totals,
     contracts,
   };
+}
+
+// Tätigkeiten nach Zeitart gruppiert, in der Reihenfolge der Zeitarten. Arbeitet auch auf einem
+// Bericht ohne die neuen Felder (Altbestand, Testdaten): fehlt die Zeitart, gilt abrechenbar = AZ0,
+// sonst AZOB; fehlt die abgerechnete Dauer, ist sie bei abrechenbaren Einträgen die erfasste.
+function groupByActivity(report, types = new Map()) {
+  const groups = new Map();
+  for (const t of report.tickets || []) {
+    for (const e of t.entries || []) {
+      const code = e.activityType || (e.billable ? AT.FALLBACK_CODE : AT.NON_BILLABLE_CODE);
+      const type = types.get(code);
+      if (!groups.has(code)) {
+        groups.set(code, {
+          code,
+          label: e.activityLabel || (type ? type.label : code),
+          billable: type ? type.billable : !!e.billable,
+          sort: type ? type.sort : DEFAULT_SORT.has(code) ? DEFAULT_SORT.get(code) : 9999,
+          minutes: 0,
+          billedMinutes: 0,
+          entries: [],
+        });
+      }
+      const g = groups.get(code);
+      const billed = e.billedMinutes != null ? e.billedMinutes : e.billable ? e.minutes : 0;
+      g.minutes += e.minutes;
+      g.billedMinutes += billed;
+      g.entries.push({ ...e, billedMinutes: billed, ticketNumber: e.ticketNumber != null ? e.ticketNumber : t.number, ticketTitle: e.ticketTitle || t.title });
+    }
+  }
+  const list = [...groups.values()].sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code));
+  for (const g of list) g.entries.sort((a, b) => (a.workedOn < b.workedOn ? -1 : a.workedOn > b.workedOn ? 1 : a.ticketNumber - b.ticketNumber));
+  return list;
 }
 
 function csvCell(v) {
@@ -69,18 +148,29 @@ function csvCell(v) {
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const CSV_HEADER = ["Ticket", "Titel", "Datum", "Mitarbeiter", "Beschreibung", "Minuten", "Abrechenbar"];
+const CSV_HEADER = ["Zeitart", "Zeitart-Bezeichnung", "Ticket", "Titel", "Datum", "Mitarbeiter", "Betrifft", "Ort", "Beschreibung", "Minuten erfasst", "Minuten abgerechnet", "Abrechnung"];
+
+function billingWord(billable) {
+  return billable ? "abrechenbar" : "ohne Berechnung";
+}
 
 function toCsv(report) {
   const lines = [CSV_HEADER.join(";")];
-  for (const t of report.tickets) {
-    for (const e of t.entries) {
-      lines.push([`T-${t.number}`, t.title, e.workedOn, e.authorName, e.description || "", e.minutes, e.billable ? "ja" : "nein"].map(csvCell).join(";"));
+  const add = (values) => lines.push(values.map(csvCell).join(";"));
+  const groups = report.activityTypes || groupByActivity(report);
+  for (const g of groups) {
+    for (const e of g.entries) {
+      add([
+        g.code, g.label, `T-${e.ticketNumber}`, e.ticketTitle, e.workedOn, e.authorName, e.subjectName || "",
+        LOCATION_WORDS[e.location] || e.location || "", e.description || "", e.minutes, g.billable ? e.billedMinutes : "", billingWord(g.billable),
+      ]);
     }
+    add([g.code, `Summe ${g.label}`, "", "", "", "", "", "", "", g.minutes, g.billable ? g.billedMinutes : "", billingWord(g.billable)]);
   }
-  lines.push(["Summe", "", "", "", "", report.totals.minutes, ""].map(csvCell).join(";"));
-  lines.push(["Summe abrechenbar", "", "", "", "", report.totals.billableMinutes, "ja"].map(csvCell).join(";"));
-  lines.push(["Summe nicht abrechenbar", "", "", "", "", report.totals.nonBillableMinutes, "nein"].map(csvCell).join(";"));
+  const billed = report.totals.billedMinutes != null ? report.totals.billedMinutes : report.totals.billableMinutes;
+  add(["Summe", "", "", "", "", "", "", "", "", report.totals.minutes, billed, ""]);
+  add(["Summe abrechenbar", "", "", "", "", "", "", "", "", report.totals.billableMinutes, billed, "abrechenbar"]);
+  add(["Summe ohne Berechnung", "", "", "", "", "", "", "", "", report.totals.nonBillableMinutes, "", "ohne Berechnung"]);
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 
@@ -90,4 +180,4 @@ function validateRange(from, to) {
   return null;
 }
 
-module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange };
+module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, LOCATION_WORDS };

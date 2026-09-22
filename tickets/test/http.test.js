@@ -153,6 +153,8 @@ test("Ticketliste: Filter, Suche nach Nummer, Paginierung", async () => {
 test("Zeiteintrag, Kontingentverbrauch, Leistungsnachweis-Summen und CSV-Kopfzeile", async () => {
   const today = new Date().toISOString().slice(0, 10);
   assert.equal((await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 0 } })).status, 400);
+  // Ohne Beschreibung keine Tätigkeit — sie ist der Text im Leistungsnachweis.
+  assert.equal((await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 15 } })).status, 400);
   const e1 = await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 90, billable: true, description: "Fernwartung", workedOn: today } });
   assert.equal(e1.status, 201);
   const e2 = await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 30, billable: false, description: "Kulanz", workedOn: today } });
@@ -190,9 +192,11 @@ test("Zeiteintrag, Kontingentverbrauch, Leistungsnachweis-Summen und CSV-Kopfzei
   const text = bytes.toString("utf8");
   assert.equal(text.charCodeAt(0), 0xfeff);
   const lines = text.slice(1).split("\r\n");
-  assert.equal(lines[0], "Ticket;Titel;Datum;Mitarbeiter;Beschreibung;Minuten;Abrechenbar");
-  assert.equal(lines[1], `T-1001;Drucker druckt nicht;${today};Anna Schmidt;Fernwartung;90;ja`);
-  assert.ok(lines.includes("Summe;;;;;120;"));
+  assert.equal(lines[0], "Zeitart;Zeitart-Bezeichnung;Ticket;Titel;Datum;Mitarbeiter;Betrifft;Ort;Beschreibung;Minuten erfasst;Minuten abgerechnet;Abrechnung");
+  // Ohne Angabe gilt die Vorgabe AZ0, billable:false wird zu AZOB („ohne Berechnung").
+  assert.equal(lines[1], `AZ0;AZ0 – Normale Arbeit;T-1001;Drucker druckt nicht;${today};Anna Schmidt;;remote;Fernwartung;90;90;abrechenbar`);
+  assert.ok(lines.some((l) => l.startsWith("AZOB;") && l.endsWith(";30;;ohne Berechnung")), lines.join("\n"));
+  assert.ok(lines.includes("Summe;;;;;;;;;120;90;"), lines.join("\n"));
 });
 
 test("Dashboard zählt Status, SLA-Verletzungen, meine Tickets", async () => {

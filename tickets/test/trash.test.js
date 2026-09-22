@@ -57,8 +57,8 @@ before(async () => {
   goneContract = (await call("POST", "/api/contracts", { body: { customerId: goneId, name: "Wartung", kind: "flatrate", period: "monat", periodStart: "2026-01-01" } })).data.id;
   goneTicket = (await call("POST", "/api/tickets", { body: { customerId: goneId, title: "Verschwindet mit dem Kunden", reporterEmail: "melder@geloescht.example" } })).data.id;
   keptTicket = (await call("POST", "/api/tickets", { body: { customerId: keptId, title: "Bleibt sichtbar" } })).data.id;
-  await call("POST", `/api/tickets/${goneTicket}/time`, { body: { minutes: 60, workedOn: today() } });
-  await call("POST", `/api/tickets/${keptTicket}/time`, { body: { minutes: 30, workedOn: today() } });
+  await call("POST", `/api/tickets/${goneTicket}/time`, { body: { minutes: 60, description: "Arbeit", workedOn: today() } });
+  await call("POST", `/api/tickets/${keptTicket}/time`, { body: { minutes: 30, description: "Arbeit", workedOn: today() } });
   await call("POST", `/api/tickets/${goneTicket}/comments`, { body: { body: "Ein Kommentar am Ticket des gelöschten Kunden" } });
   await call("POST", "/api/recurring", { body: { customerId: goneId, title: "Plan des gelöschten Kunden", interval: "woechentlich", weekday: 1 } });
   await call("POST", `/api/customers/${goneId}/form-token`, { body: { action: "enable" } });

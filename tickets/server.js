@@ -39,6 +39,8 @@ const R = require("./lib/reports");
 const recurring = require("./lib/recurring");
 const AU = require("./lib/automations");
 const dokuDevices = require("./lib/doku-devices");
+const dokuSubjects = require("./lib/doku-subjects");
+const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const assistant = require("./lib/assistant");
@@ -380,9 +382,107 @@ function createApp() {
       slaResolveHours: parseHours(row.sla_resolve_hours),
       active: !!row.active,
       notes: row.notes,
+      defaultActivityType: row.default_activity_type || null,
       usage,
       createdAt: row.created_at,
     };
+  }
+
+  // --- Tätigkeiten (Zeiteinträge mit Zeitart) ------------------------------------------------------
+  // Eine Tätigkeit in API-Schreibweise. `billedMinutes` ist die abgerechnete Dauer nach Takt und
+  // Faktor der Zeitart (nur zur Anzeige — gespeichert ist die echte Dauer).
+  function activityRow(e, names, types) {
+    const type = types.get(e.activity_type) || null;
+    const subject = parseJsonObject(e.subject_ref_json);
+    return {
+      id: e.id,
+      ticketId: e.ticket_id,
+      author: e.author,
+      authorName: names.get(e.author) || e.author,
+      createdBy: e.created_by || e.author,
+      minutes: e.minutes,
+      billable: !!e.billable,
+      activityType: e.activity_type || (e.billable ? AT.FALLBACK_CODE : AT.NON_BILLABLE_CODE),
+      activityLabel: type ? type.label : e.activity_type,
+      billedMinutes: AT.billedMinutes(e.minutes, type || { billable: !!e.billable, roundMinutes: 0, factor: 1 }),
+      description: e.description,
+      workedOn: e.worked_on,
+      startedAt: e.started_at || null,
+      endedAt: e.ended_at || null,
+      location: e.location || "remote",
+      internalNote: e.internal_note || null,
+      subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
+      contractId: e.contract_id,
+      createdAt: e.created_at,
+    };
+  }
+
+  // Die gespeicherte Zeile in der Form, die V.validateTimeEntry als `existing` erwartet.
+  function activityInput(e) {
+    const subject = parseJsonObject(e.subject_ref_json);
+    return {
+      minutes: e.minutes,
+      activityType: e.activity_type,
+      description: e.description,
+      workedOn: e.worked_on,
+      startedAt: e.started_at,
+      endedAt: e.ended_at,
+      author: e.author,
+      location: e.location,
+      internalNote: e.internal_note,
+      subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
+    };
+  }
+
+  // Zweiter Prüfschritt gegen die Datenbank, ebenfalls VOR dem Schreiben: Zeitart bekannt und aktiv
+  // (eine unveränderte, inzwischen deaktivierte Zeitart eines bestehenden Eintrags bleibt erlaubt),
+  // Mitarbeiter bekannt. Liefert { error } oder { value } mit aufgelöster Zeitart und Autor.
+  function resolveActivity(value, { ticket, actor, existing = null }) {
+    let code = value.activityType;
+    if (!code) {
+      const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
+      code = AT.defaultFor(db, { contract, username: actor }).code;
+    }
+    const type = AT.get(db, code);
+    if (!type) return { error: `Unbekannte Zeitart „${code}“` };
+    const unchanged = existing && existing.activity_type === code;
+    if (!type.active && !unchanged) return { error: `Zeitart „${code}“ ist deaktiviert` };
+    // Mitarbeiter: Vorgabe ist der Angemeldete; ein Kollege muss der App bekannt sein (users_seen),
+    // damit im Nachweis kein Tippfehler als Name steht.
+    const author = value.author || (existing ? existing.author : actor) || "unbekannt";
+    if (value.author && value.author !== actor && (!existing || value.author !== existing.author)) {
+      const known = db.prepare("SELECT 1 FROM users_seen WHERE username = ?").get(value.author);
+      if (!known) return { error: `Unbekannter Mitarbeiter „${value.author}“` };
+    }
+    // „Betrifft" bekommt die zentrale Kundenkennung des Tickets dazu (Schnappschuss mit Herkunft).
+    let subjectJson = null;
+    if (value.subject) {
+      const centralId = (q.customer.get(ticket.customer_id) || {}).central_id || null;
+      subjectJson = JSON.stringify({ app: value.subject.kind ? "doku" : null, customerCentralId: value.subject.kind ? centralId : null, id: value.subject.id, name: value.subject.name });
+    }
+    return { value: { ...value, activityType: type.code, billable: type.billable ? 1 : 0, author, subjectJson } };
+  }
+
+  // Schreibt eine neue Tätigkeit. Läuft im Aufrufer innerhalb einer Transaktion.
+  function insertActivity(ticket, v, { actor, now, viaAssistantFlag = false }) {
+    const info = db
+      .prepare(
+        `INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at,
+           activity_type, started_at, ended_at, location, internal_note, subject_kind, subject_ref_json, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        ticket.id, ticket.customer_id, ticket.contract_id, v.author, v.minutes, v.billable, v.description, v.workedOn || todayIso(now), now,
+        v.activityType, v.startedAt, v.endedAt, v.location, v.internalNote, v.subject ? v.subject.kind : null, v.subjectJson, actor || v.author
+      );
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
+    // Zeitbuchungen sind abrechnungsrelevant: jede steht im Verlauf des Tickets, mit Vermerk, wenn
+    // sie über den Assistenten kam (Sicherheitsbericht Abschnitt 4).
+    addEvent(ticket.id, actor, "time_added", {
+      minutes: v.minutes, billable: !!v.billable, zeitart: v.activityType,
+      fuer: v.author !== actor ? v.author : undefined, viaAssistant: viaAssistantFlag || undefined,
+    }, now);
+    return info.lastInsertRowid;
   }
 
   function ticketRow(row, now, names) {
@@ -901,6 +1001,7 @@ function createApp() {
       weekdays: recurring.WEEKDAY_NAMES,
       triggers: AU.TRIGGERS,
       csvTables: R.CSV_TABLES,
+      locations: V.LOCATIONS,
       limits: {
         attachmentBytes: A.MAX_FILE_BYTES,
         attachmentsPerRequest: A.MAX_FILES_PER_REQUEST,
@@ -1055,6 +1156,63 @@ function createApp() {
     const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM ticket_templates WHERE id = ?").run(row.id);
+    res.json({ ok: true });
+  });
+
+  // --- Stammdaten: Zeitarten (Spec 2.2) ----------------------------------------------------------
+  // Lesen dürfen alle (das Tätigkeitsformular braucht die Liste), schreiben nur Admins — wie die
+  // übrigen Stammdaten. Eine Zeitart mit Tätigkeiten lässt sich nicht löschen, nur deaktivieren:
+  // sonst stünde im alten Leistungsnachweis ein Kürzel ohne Bedeutung.
+  function activityTypeUsage() {
+    return new Map(db.prepare("SELECT activity_type AS code, COUNT(*) AS n FROM time_entries GROUP BY activity_type").all().map((r) => [r.code, r.n]));
+  }
+
+  app.get("/api/activity-types", (req, res) => {
+    const usage = activityTypeUsage();
+    const contract = req.query.contractId ? q.contract.get(req.query.contractId) : null;
+    res.json({
+      activityTypes: AT.list(db).map((t) => ({ ...t, entryCount: usage.get(t.code) || 0 })),
+      default: AT.defaultFor(db, { contract, username: authUser(req).username }),
+      colors: AT.COLORS,
+    });
+  });
+
+  app.post("/api/activity-types", requireAdmin, (req, res) => {
+    const v = AT.validate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const t = v.value;
+    if (AT.get(db, t.code)) return res.status(409).json({ error: `Die Zeitart „${t.code}“ gibt es bereits` });
+    db.prepare("INSERT INTO activity_types (code, label, billable, counts_quota, factor, round_minutes, color, sort, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(t.code, t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.color, t.sort, t.active);
+    res.status(201).json(AT.get(db, t.code));
+  });
+
+  function patchActivityType(req, res) {
+    const existing = AT.get(db, String(req.params.code || "").toUpperCase());
+    if (!existing) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = AT.validate(req.body, { existing });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const t = v.value;
+    db.transaction(() => {
+      db.prepare("UPDATE activity_types SET label = ?, billable = ?, counts_quota = ?, factor = ?, round_minutes = ?, color = ?, sort = ?, active = ? WHERE code = ?")
+        .run(t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.color, t.sort, t.active, existing.code);
+      // `billable` an der Tätigkeit ist nur ein Abbild der Zeitart — es zieht mit, damit Abfragen,
+      // die noch auf die Spalte schauen (Berichte, „gelöst, nicht abgerechnet"), stimmen.
+      if (!!t.billable !== existing.billable) db.prepare("UPDATE time_entries SET billable = ? WHERE activity_type = ?").run(t.billable, existing.code);
+    })();
+    res.json(AT.get(db, existing.code));
+  }
+  app.patch("/api/activity-types/:code", requireAdmin, patchActivityType);
+  app.put("/api/activity-types/:code", requireAdmin, patchActivityType);
+
+  app.delete("/api/activity-types/:code", requireAdmin, (req, res) => {
+    const existing = AT.get(db, String(req.params.code || "").toUpperCase());
+    if (!existing) return res.status(404).json({ error: "Nicht gefunden" });
+    const used = activityTypeUsage().get(existing.code) || 0;
+    if (used > 0) return res.status(409).json({ error: `${used} Tätigkeit(en) tragen diese Zeitart — bitte deaktivieren statt löschen`, entryCount: used });
+    const contracts = db.prepare("SELECT COUNT(*) AS n FROM contracts WHERE default_activity_type = ?").get(existing.code).n;
+    if (contracts > 0) return res.status(409).json({ error: `${contracts} Vertrag/Verträge nutzen diese Zeitart als Vorgabe — bitte deaktivieren statt löschen` });
+    db.prepare("DELETE FROM activity_types WHERE code = ?").run(existing.code);
     res.json({ ok: true });
   });
 
@@ -1226,30 +1384,47 @@ function createApp() {
     res.json(contractRow(row, todayIso()));
   });
 
+  // Vorgabe-Zeitart eines Vertrags: muss es geben. Eine deaktivierte darf stehen bleiben, wenn sie
+  // schon vorher dort stand (sonst ließe sich der Vertrag nach dem Deaktivieren nicht mehr ändern).
+  function checkContractActivityType(code, previous) {
+    if (!code) return null;
+    const type = AT.get(db, code);
+    if (!type) return `Unbekannte Zeitart „${code}“`;
+    if (!type.active && code !== previous) return `Zeitart „${code}“ ist deaktiviert`;
+    return null;
+  }
+
   app.post("/api/contracts", (req, res) => {
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, v.value.customerId, res)) return undefined;
     const c = v.value;
+    const typeErr = checkContractActivityType(c.defaultActivityType, null);
+    if (typeErr) return res.status(400).json({ error: typeErr });
     const info = db
       .prepare(
-        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, Date.now());
+      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now());
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
   app.put("/api/contracts/:id", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const v = V.validateContract({ ...req.body, customerId: row.customer_id });
+    // Ein Client, der das Feld noch nicht kennt, soll die Vorgabe nicht versehentlich löschen.
+    const body = { ...req.body, customerId: row.customer_id };
+    if (body.defaultActivityType === undefined) body.defaultActivityType = row.default_activity_type;
+    const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
+    const typeErr = checkContractActivityType(c.defaultActivityType, row.default_activity_type);
+    if (typeErr) return res.status(400).json({ error: typeErr });
     db.prepare(
-      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ? WHERE id = ?`
-    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, row.id);
+      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ? WHERE id = ?`
+    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, row.id);
     res.json({ ok: true });
   });
 
@@ -1322,6 +1497,14 @@ function createApp() {
     if (f.unbilled === "1") {
       where.push("t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
     }
+    // Tickets mit einer Tätigkeit an einem Tag, optional von einem Mitarbeiter — Ziel der Kachel
+    // „Heute erfasst" in der Übersicht. `timeAuthor=me` steht für den Angemeldeten.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(f.timeDay || ""))) {
+      const author = f.timeAuthor === "me" ? authUser(req).username : f.timeAuthor ? String(f.timeAuthor).slice(0, V.LIMITS.username) : null;
+      where.push(`EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.worked_on = ?${author ? " AND te.author = ?" : ""})`);
+      params.push(String(f.timeDay));
+      if (author) params.push(author);
+    }
     if (f.q) {
       const like = `%${String(f.q).slice(0, 100)}%`;
       const numeric = String(f.q).replace(/^t-?/i, "");
@@ -1353,13 +1536,66 @@ function createApp() {
     });
   });
 
+  // Anlegen. Zwei Zusätze der Übersicht-Runde (Spec 2.5):
+  //   deviceRef — Gerät aus doku gleich beim Anlegen (sonst wie bisher per PUT …/device);
+  //   activity  — „Schon erledigt — Tätigkeit gleich erfassen": Ticket, Tätigkeit und Status
+  //               „Gelöst" in EINER Transaktion. Beides wird vorher vollständig geprüft; scheitert
+  //               eine Prüfung, entsteht gar nichts (kein halbes Ticket ohne Tätigkeit).
   app.post("/api/tickets", (req, res) => {
-    const v = V.validateTicket(req.body);
+    const body = req.body || {};
+    const v = V.validateTicket(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const u = authUser(req);
-    const result = createTicket({ value: v.value, source: "intern", actor: u.username, now: Date.now() });
+    let deviceRef = null;
+    if (body.deviceRef != null && body.deviceRef !== "") {
+      const d = dokuDevices.sanitizeRef(body.deviceRef);
+      if (d.error) return res.status(400).json({ error: d.error });
+      deviceRef = d.value;
+    }
+    let activity = null;
+    if (body.activity != null && body.activity !== false) {
+      const a = V.validateTimeEntry(body.activity);
+      if (a.error) return res.status(400).json({ error: `Tätigkeit: ${a.error}` });
+      activity = a.value;
+      // Die Zeitart braucht den Vertrag des künftigen Tickets; der steht erst nach resolveContract
+      // fest. Deshalb hier nur prüfen, ob eine ausdrücklich gewählte Zeitart taugt — die Vorgabe
+      // (Vertrag → zuletzt → AZ0) bestimmt resolveActivity() gleich in der Transaktion.
+      if (activity.activityType) {
+        const type = AT.get(db, activity.activityType);
+        if (!type) return res.status(400).json({ error: `Tätigkeit: Unbekannte Zeitart „${activity.activityType}“` });
+        if (!type.active) return res.status(400).json({ error: `Tätigkeit: Zeitart „${activity.activityType}“ ist deaktiviert` });
+      }
+      if (activity.author && activity.author !== u.username && !db.prepare("SELECT 1 FROM users_seen WHERE username = ?").get(activity.author)) {
+        return res.status(400).json({ error: `Tätigkeit: Unbekannter Mitarbeiter „${activity.author}“` });
+      }
+    }
+    const now = Date.now();
+    let result;
+    try {
+      db.transaction(() => {
+        result = createTicket({ value: v.value, source: "intern", actor: u.username, now });
+        if (result.error) return;
+        const id = result.ticket.id;
+        if (deviceRef) {
+          db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ?").run(JSON.stringify(deviceRef), id);
+          addEvent(id, u.username, "device", { name: deviceRef.name }, now);
+        }
+        if (activity) {
+          const ticket = q.ticket.get(id);
+          const r = resolveActivity(activity, { ticket, actor: u.username });
+          // Wirft, damit die Transaktion samt Ticket zurückrollt (siehe Kommentar oben).
+          if (r.error) throw Object.assign(new Error(r.error), { activityError: true });
+          insertActivity(ticket, r.value, { actor: u.username, now });
+          setStatus(q.ticket.get(id), "geloest", u.username, now);
+        }
+        result.ticket = q.ticket.get(id);
+      })();
+    } catch (err) {
+      if (err.activityError) return res.status(400).json({ error: `Tätigkeit: ${err.message}` });
+      throw err;
+    }
     if (result.error) return res.status(result.status).json({ error: result.error });
-    res.status(201).json({ id: result.ticket.id, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
+    res.status(201).json({ id: result.ticket.id, number: result.ticket.number, label: ticketLabel(result.ticket.number), status: result.ticket.status });
   });
 
   app.get("/api/tickets/:id", (req, res) => {
@@ -1395,10 +1631,16 @@ function createApp() {
     t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
     t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
-    t.timeEntries = db.prepare("SELECT id, author, minutes, billable, description, worked_on AS workedOn, contract_id AS contractId, created_at AS createdAt FROM time_entries WHERE ticket_id = ? ORDER BY worked_on ASC, id ASC").all(row.id)
-      .map((e) => ({ ...e, billable: !!e.billable, authorName: names.get(e.author) || e.author }));
+    // Tätigkeiten (Zeiteinträge) mit Zeitart, dazu die Summen je Zeitart für die Summenzeile und
+    // die Vorbelegung des Schnellformulars (Vertragsvorgabe → zuletzt benutzte → AZ0).
+    const types = AT.typeMap(db);
+    t.timeEntries = db.prepare("SELECT * FROM time_entries WHERE ticket_id = ? ORDER BY worked_on ASC, id ASC").all(row.id)
+      .map((e) => activityRow(e, names, types));
     t.totalMinutes = t.timeEntries.reduce((s, e) => s + e.minutes, 0);
     t.billableMinutes = t.timeEntries.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0);
+    t.billedMinutes = t.timeEntries.reduce((s, e) => s + e.billedMinutes, 0);
+    t.activitySummary = AT.summarize(t.timeEntries, types);
+    t.activityDefault = AT.defaultFor(db, { contract, username: u.username });
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -1841,6 +2083,30 @@ function createApp() {
     res.json({ deviceRef: v.value });
   });
 
+  // „Betrifft" einer Tätigkeit: Geräte und Benutzer des Kunden aus doku (Spec 2.5/2.6). Ohne
+  // zentrale Kundenkennung oder ohne doku: { available: false } — die Oberfläche zeigt dann ein
+  // Freitextfeld.
+  app.get("/api/tickets/:id/subjects", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const customer = q.customer.get(row.customer_id) || {};
+    res.json(await subjectsFor(customer));
+  });
+  // Dasselbe für den Anlegen-Dialog („Schon erledigt"), wo es noch kein Ticket gibt.
+  app.get("/api/customers/:id/subjects", async (req, res) => {
+    const customer = q.customer.get(req.params.id);
+    if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, customer.id, res)) return undefined;
+    res.json(await subjectsFor(customer));
+  });
+  function subjectsFor(customer) {
+    return dokuSubjects.fetchSubjects(customer.central_id || null, {
+      baseUrl: process.env.DOKU_URL || "http://doku:3000",
+      secret: CUSTOMERS_INTERNAL_SECRET,
+    });
+  }
+
   // --- Passende Wissenseinträge (know) ------------------------------------------------------------
   app.get("/api/tickets/:id/knowledge", async (req, res) => {
     const row = q.ticket.get(req.params.id);
@@ -2019,7 +2285,9 @@ function createApp() {
     const rows = db
       .prepare(`SELECT e.*, t.number, t.title FROM time_entries e JOIN tickets t ON t.id = e.ticket_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY e.worked_on DESC, e.id DESC LIMIT 500`)
       .all(...params);
-    res.json({ entries: rows.map((e) => ({ id: e.id, ticketId: e.ticket_id, number: e.number, title: e.title, customerId: e.customer_id, contractId: e.contract_id, author: e.author, minutes: e.minutes, billable: !!e.billable, description: e.description, workedOn: e.worked_on, createdAt: e.created_at })) });
+    const names = userDisplayNames();
+    const types = AT.typeMap(db);
+    res.json({ entries: rows.map((e) => ({ ...activityRow(e, names, types), number: e.number, title: e.title, customerId: e.customer_id })) });
   });
 
   // --- Timer (Stoppuhr) ---------------------------------------------------------------------------
@@ -2068,42 +2336,77 @@ function createApp() {
     res.json({ stopped: { ...current, minutes } });
   });
 
+  // Tätigkeit erfassen. Zwei Prüfschritte vor dem Schreiben: die Form (V.validateTimeEntry) und
+  // der Abgleich mit der Datenbank (resolveActivity: Zeitart, Mitarbeiter).
   app.post("/api/tickets/:id/time", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const v = V.validateTimeEntry(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const u = authUser(req);
+    const r = resolveActivity(v.value, { ticket: row, actor: u.username });
+    if (r.error) return res.status(400).json({ error: r.error });
     const now = Date.now();
-    const id = db.transaction(() => {
-      const info = db
-        .prepare("INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.customer_id, row.contract_id, u.username || "unbekannt", v.value.minutes, v.value.billable, v.value.description, v.value.workedOn || todayIso(now), now);
-      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
-      // Zeitbuchungen sind abrechnungsrelevant: jede steht ab jetzt im Verlauf des Tickets, mit
-      // Vermerk, wenn sie über den Assistenten kam (Sicherheitsbericht Abschnitt 4).
-      addEvent(row.id, u.username, "time_added", { minutes: v.value.minutes, billable: !!v.value.billable, viaAssistant: viaAssistant(req) || undefined }, now);
-      return info.lastInsertRowid;
-    })();
-    res.status(201).json({ id });
+    const id = db.transaction(() => insertActivity(row, r.value, { actor: u.username, now, viaAssistantFlag: viaAssistant(req) }))();
+    res.status(201).json({ id, activityType: r.value.activityType });
   });
+
+  // Ändern darf, wer die Tätigkeit erfasst hat, wem sie zugeschrieben ist, oder ein Admin.
+  function mayEditActivity(row, u) {
+    return u.isAdmin || row.author === u.username || (row.created_by && row.created_by === u.username);
+  }
+
+  // PUT (bisherige Adresse) und PATCH ändern gleich: nicht gesendete Felder bleiben, wie sie sind.
+  function updateActivity(req, res, row) {
+    const u = authUser(req);
+    if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie ändern" });
+    const ticket = q.ticket.get(row.ticket_id);
+    if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    const v = V.validateTimeEntry(req.body, { existing: activityInput(row) });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const r = resolveActivity(v.value, { ticket, actor: u.username, existing: row });
+    if (r.error) return res.status(400).json({ error: r.error });
+    const x = r.value;
+    const now = Date.now();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE time_entries SET minutes = ?, billable = ?, description = ?, worked_on = ?, activity_type = ?, started_at = ?, ended_at = ?,
+           location = ?, internal_note = ?, subject_kind = ?, subject_ref_json = ?, author = ? WHERE id = ?`
+      ).run(x.minutes, x.billable, x.description, x.workedOn || row.worked_on, x.activityType, x.startedAt, x.endedAt,
+        x.location, x.internalNote, x.subject ? x.subject.kind : null, x.subjectJson, x.author, row.id);
+      // Auch eine Änderung ist abrechnungsrelevant: vorher/nachher im Verlauf.
+      addEvent(row.ticket_id, u.username, "time_changed", {
+        minutes: row.minutes !== x.minutes ? { from: row.minutes, to: x.minutes } : undefined,
+        zeitart: row.activity_type !== x.activityType ? { from: row.activity_type, to: x.activityType } : undefined,
+      }, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
+    })();
+    res.json({ ok: true });
+  }
 
   app.put("/api/time-entries/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM time_entries WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    const u = authUser(req);
-    if (row.author !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf den Eintrag ändern" });
-    const v = V.validateTimeEntry(req.body);
-    if (v.error) return res.status(400).json({ error: v.error });
-    db.prepare("UPDATE time_entries SET minutes = ?, billable = ?, description = ?, worked_on = ? WHERE id = ?").run(v.value.minutes, v.value.billable, v.value.description, v.value.workedOn || row.worked_on, row.id);
-    res.json({ ok: true });
+    return updateActivity(req, res, row);
+  });
+  app.patch("/api/time-entries/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM time_entries WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    return updateActivity(req, res, row);
+  });
+  app.patch("/api/tickets/:id/time/:entryId", (req, res) => {
+    const row = db.prepare("SELECT * FROM time_entries WHERE id = ? AND ticket_id = ?").get(req.params.entryId, req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    return updateActivity(req, res, row);
   });
 
   app.delete("/api/time-entries/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM time_entries WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
-    if (row.author !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf den Eintrag löschen" });
+    if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);
@@ -2262,9 +2565,17 @@ function createApp() {
     const rangeErr = validateRange(from, to);
     if (rangeErr) return res.status(400).json({ error: rangeErr });
     if (!VIS.guardCustomer(db, customerId, res)) return undefined;
-    const report = leistungsnachweis(db, { customerId, from, to });
+    // Optional: nur ein Ticket („Leistungsnachweis dieses Tickets" im Mehr-Menü der Ticketakte).
+    let ticketId = null;
+    if (req.query.ticketId != null && req.query.ticketId !== "") {
+      ticketId = Number(req.query.ticketId);
+      const ticket = Number.isInteger(ticketId) && ticketId > 0 ? q.ticket.get(ticketId) : null;
+      if (!ticket || ticket.customer_id !== customerId) return res.status(400).json({ error: "Ticket gehört nicht zu diesem Kunden" });
+    }
+    const report = leistungsnachweis(db, { customerId, from, to, ticketId });
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}_${from}_${to}`;
+    const ticketPart = ticketId ? `_T-${report.tickets[0] ? report.tickets[0].number : ticketId}` : "";
+    const stem = `leistungsnachweis_${report.customer.name.slice(0, 60)}${ticketPart}_${from}_${to}`;
     if (req.query.format === "csv") {
       sendAsAttachment(res, `${stem}.csv`, "text/csv; charset=utf-8");
       return res.send(toCsv(report));
@@ -2304,18 +2615,33 @@ function createApp() {
     const overdue = open.filter((t) => t.dueAt && t.dueAt < now);
     const unassigned = open.filter((t) => !t.assignee);
     const resolvedLast7 = db.prepare(`SELECT COUNT(*) AS n FROM tickets t WHERE resolved_at >= ? AND ${visible}`).get(now - 7 * 24 * 3600 * 1000).n;
+    // Neu UND niemandem zugewiesen — die Eingangsliste der Übersicht.
+    const newUnassigned = open.filter((t) => t.status === "neu" && !t.assignee);
+    // „Heute erfasst": Minuten des Angemeldeten am heutigen Tag. `today` ist der Tag des Servers;
+    // der Browser schickt seinen eigenen Kalendertag mit, damit es abends nicht um einen Tag kippt.
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.today || "")) ? String(req.query.today) : todayIso(now);
+    const todayMinutes = u.username
+      ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id")}`).get(u.username, today).m
+      : 0;
+    // SLA verletzt zuerst, dann bald fällig — beide in einer Liste, die dringendsten oben.
+    const slaAttention = [...slaViolated, ...slaSoon.sort((a, b) => (a.sla.remainingMs ?? 0) - (b.sla.remainingMs ?? 0))];
     // Die Listen sind auf 50 Zeilen gekappt, die Zähler nicht — die Kacheln lesen die Zähler.
     res.json({
       byStatus,
       openTotal: open.length,
       unassignedCount: unassigned.length,
+      newUnassignedCount: newUnassigned.length,
       slaViolatedCount: slaViolated.length,
       slaSoonCount: slaSoon.length,
       mineCount: mine.length,
       overdueCount: overdue.length,
       resolvedLast7,
+      today,
+      todayMinutes,
       slaViolated: slaViolated.slice(0, 50),
+      slaAttention: slaAttention.slice(0, 50),
       mine: mine.slice(0, 50),
+      newUnassigned: newUnassigned.slice(0, 50),
       overdue: overdue.slice(0, 50),
     });
   });

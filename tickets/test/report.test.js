@@ -1,19 +1,19 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { toCsv, validateRange, CSV_HEADER } = require("../lib/report");
+const { toCsv, validateRange, CSV_HEADER, groupByActivity } = require("../lib/report");
 
-test("toCsv: BOM, CRLF, Semikolon-Trenner, Escaping von ; \" und Zeilenumbrüchen", () => {
+test("toCsv: BOM, CRLF, Semikolon-Trenner, Escaping, gruppiert nach Zeitart mit Summenzeilen", () => {
   const report = {
     tickets: [
       {
         number: 1001, title: 'Server; "Backup" steht',
         entries: [
-          { workedOn: "2026-09-21", authorName: "Anna Schmidt", minutes: 30, billable: true, description: "Zeile 1\nZeile 2" },
-          { workedOn: "2026-09-21", authorName: "Ben; Keller", minutes: 15, billable: false, description: null },
+          { workedOn: "2026-09-21", authorName: "Anna Schmidt", minutes: 30, billable: true, billedMinutes: 30, activityType: "AZ0", activityLabel: "AZ0 – Normale Arbeit", description: "Zeile 1\nZeile 2", location: "vor_ort", subjectName: "SRV-01" },
+          { workedOn: "2026-09-21", authorName: "Ben; Keller", minutes: 15, billable: false, billedMinutes: 0, activityType: "AZOB", activityLabel: "AZ ohne Berechnung", description: null, location: "remote" },
         ],
       },
     ],
-    totals: { minutes: 45, billableMinutes: 30, nonBillableMinutes: 15, entries: 2 },
+    totals: { minutes: 45, billableMinutes: 30, nonBillableMinutes: 15, billedMinutes: 30, entries: 2 },
   };
   const csv = toCsv(report);
   assert.equal(csv.charCodeAt(0), 0xfeff);
@@ -21,12 +21,28 @@ test("toCsv: BOM, CRLF, Semikolon-Trenner, Escaping von ; \" und Zeilenumbrüche
   // Der Zeilenumbruch in der Beschreibung steht in Anführungszeichen und bleibt ein einziger Datensatz.
   const rows = csv.slice(1).split(/\r\n(?=(?:[^"]*"[^"]*")*[^"]*$)/).filter(Boolean);
   assert.equal(rows[0], CSV_HEADER.join(";"));
-  assert.equal(rows[1], 'T-1001;"Server; ""Backup"" steht";2026-09-21;Anna Schmidt;"Zeile 1\nZeile 2";30;ja');
-  assert.equal(rows[2], 'T-1001;"Server; ""Backup"" steht";2026-09-21;"Ben; Keller";;15;nein');
-  assert.equal(rows[3], "Summe;;;;;45;");
-  assert.equal(rows[4], "Summe abrechenbar;;;;;30;ja");
-  assert.equal(rows[5], "Summe nicht abrechenbar;;;;;15;nein");
-  assert.equal(rows.length, 6);
+  assert.equal(rows[1], 'AZ0;AZ0 – Normale Arbeit;T-1001;"Server; ""Backup"" steht";2026-09-21;Anna Schmidt;SRV-01;vor Ort;"Zeile 1\nZeile 2";30;30;abrechenbar');
+  assert.equal(rows[2], "AZ0;Summe AZ0 – Normale Arbeit;;;;;;;;30;30;abrechenbar");
+  // Nicht abrechenbar: keine abgerechneten Minuten, Wort „ohne Berechnung".
+  assert.equal(rows[3], 'AZOB;AZ ohne Berechnung;T-1001;"Server; ""Backup"" steht";2026-09-21;"Ben; Keller";;remote;;15;;ohne Berechnung');
+  assert.equal(rows[4], "AZOB;Summe AZ ohne Berechnung;;;;;;;;15;;ohne Berechnung");
+  assert.equal(rows[5], "Summe;;;;;;;;;45;30;");
+  assert.equal(rows[6], "Summe abrechenbar;;;;;;;;;30;30;abrechenbar");
+  assert.equal(rows[7], "Summe ohne Berechnung;;;;;;;;;15;;ohne Berechnung");
+  assert.equal(rows.length, 8);
+});
+
+test("groupByActivity: Altbestand ohne Zeitart wird zu AZ0 bzw. AZOB", () => {
+  const groups = groupByActivity({
+    tickets: [{ number: 1, title: "T", entries: [
+      { workedOn: "2026-01-02", minutes: 10, billable: true },
+      { workedOn: "2026-01-01", minutes: 20, billable: false },
+      { workedOn: "2026-01-01", minutes: 5, billable: true },
+    ] }],
+  });
+  assert.deepEqual(groups.map((g) => [g.code, g.minutes, g.billedMinutes]), [["AZ0", 15, 15], ["AZOB", 20, 0]]);
+  // Innerhalb der Gruppe nach Datum sortiert.
+  assert.deepEqual(groups[0].entries.map((e) => e.workedOn), ["2026-01-01", "2026-01-02"]);
 });
 
 test("validateRange: nur echte Tage, Ende nicht vor Anfang", () => {

@@ -1,0 +1,194 @@
+// Zeitarten (Abrechnungsarten) einer Tätigkeit. Eine Tätigkeit ist technisch ein Zeiteintrag
+// (time_entries); die Zeitart sagt, wie er abgerechnet wird: ob er auf die Rechnung kommt, ob er
+// das Vertragskontingent verbraucht, mit welchem Faktor und in welchem Takt gerundet wird.
+//
+// Gespeichert wird immer die ECHTE Dauer. Takt und Faktor wirken nur dort, wo abgerechnet wird
+// (Leistungsnachweis, Rechnungs-CSV, Berichte) — so bleibt eine spätere Änderung der Zeitart
+// rückwirkend nachvollziehbar und niemand verliert Minuten durch doppeltes Runden.
+//
+// Spezifikation: docs/superpowers/specs/2026-09-22-uebersicht-design.md, Abschnitt 2.2.
+
+// Ab Werk. `billable`/`countsQuota` als 0/1, weil sie so in SQLite stehen.
+const DEFAULT_TYPES = [
+  { code: "AZ0", label: "AZ0 – Normale Arbeit", billable: 1, countsQuota: 1, factor: 1, roundMinutes: 15, sort: 10 },
+  { code: "AZG", label: "AZ Garantie", billable: 0, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 20 },
+  { code: "MSP1", label: "MSP Level 1", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 30 },
+  { code: "MSP2", label: "MSP Level 2", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 40 },
+  { code: "MSP3", label: "MSP Level 3", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 50 },
+  { code: "AZOB", label: "AZ ohne Berechnung (Kulanz/intern)", billable: 0, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 60 },
+  { code: "AZN", label: "AZ Notdienst / außerhalb Geschäftszeit", billable: 1, countsQuota: 1, factor: 1.5, roundMinutes: 15, sort: 70 },
+  { code: "ANF", label: "Anfahrt", billable: 1, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 80 },
+];
+
+// Zeitart, wenn nichts anderes bestimmt ist (Vertragsvorgabe, zuletzt benutzte).
+const FALLBACK_CODE = "AZ0";
+// Altbestand ohne Zeitart: billable = 1 → AZ0, billable = 0 → AZOB (Migration 5).
+const NON_BILLABLE_CODE = "AZOB";
+
+const CODE_RE = /^[A-Z0-9]{2,8}$/;
+// Palette wie bei den Tags: nur Namen, die auf Zustandstoken zeigen. Die Farbe ist Deko — das
+// Kürzel steht immer als Text daneben.
+const COLORS = ["grau", "blau", "gruen", "gelb", "rot"];
+
+function fromRow(row) {
+  if (!row) return null;
+  return {
+    code: row.code,
+    label: row.label,
+    billable: !!row.billable,
+    countsQuota: !!row.counts_quota,
+    factor: Number(row.factor),
+    roundMinutes: Number(row.round_minutes) || 0,
+    color: row.color || null,
+    sort: row.sort,
+    active: !!row.active,
+  };
+}
+
+function list(db, { activeOnly = false } = {}) {
+  return db
+    .prepare(`SELECT * FROM activity_types ${activeOnly ? "WHERE active = 1" : ""} ORDER BY sort ASC, code ASC`)
+    .all()
+    .map(fromRow);
+}
+
+function get(db, code) {
+  return fromRow(db.prepare("SELECT * FROM activity_types WHERE code = ?").get(String(code || "")));
+}
+
+// Abgerechnete Minuten einer Tätigkeit: erst auf den Takt nach oben runden, dann den Faktor
+// anwenden, auf ganze Minuten. Nicht abrechenbare Zeitarten ergeben 0 — sie stehen im Nachweis mit
+// „ohne Berechnung", zählen aber nicht in die Rechnungssumme.
+function billedMinutes(minutes, type) {
+  const m = Number(minutes) || 0;
+  if (!type || !type.billable || m <= 0) return 0;
+  return roundedMinutes(m, type, { applyFactor: true });
+}
+
+// Dieselbe Rundung ohne die Frage „abrechenbar?" — für die Anzeige „so viel wäre es gewesen".
+function roundedMinutes(minutes, type, { applyFactor = true } = {}) {
+  const m = Number(minutes) || 0;
+  if (m <= 0) return 0;
+  const step = type && type.roundMinutes > 0 ? type.roundMinutes : 0;
+  const rounded = step ? Math.ceil(m / step) * step : m;
+  const factor = applyFactor && type && Number.isFinite(type.factor) && type.factor > 0 ? type.factor : 1;
+  return Math.round(rounded * factor);
+}
+
+// Vorbelegung im Formular: Vertragsvorgabe → zuletzt vom Nutzer benutzte → AZ0. Nur aktive
+// Zeitarten kommen in Frage; eine inzwischen deaktivierte Vorgabe fällt still auf die nächste Stufe.
+function defaultFor(db, { contract, username } = {}) {
+  const active = (code) => {
+    if (!code) return null;
+    const t = get(db, code);
+    return t && t.active ? t.code : null;
+  };
+  const fromContract = contract ? active(contract.default_activity_type) : null;
+  if (fromContract) return { code: fromContract, source: "vertrag" };
+  if (username) {
+    const last = db
+      .prepare("SELECT activity_type AS code FROM time_entries WHERE author = ? AND activity_type IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1")
+      .get(username);
+    const fromLast = last ? active(last.code) : null;
+    if (fromLast) return { code: fromLast, source: "zuletzt" };
+  }
+  const fallback = active(FALLBACK_CODE);
+  if (fallback) return { code: fallback, source: "standard" };
+  // Jemand hat AZ0 deaktiviert: dann die erste aktive Zeitart überhaupt.
+  const first = list(db, { activeOnly: true })[0];
+  return { code: first ? first.code : FALLBACK_CODE, source: "standard" };
+}
+
+// Summenzeile je Zeitart für eine Liste von Tätigkeiten (Ticketdetail, Nachweis).
+// Liefert [{ code, label, minutes, billedMinutes, billable }] in der Sortierung der Zeitarten.
+function summarize(entries, typesByCode) {
+  const map = new Map();
+  for (const e of entries) {
+    const code = e.activityType || FALLBACK_CODE;
+    const type = typesByCode.get(code) || null;
+    if (!map.has(code)) {
+      map.set(code, {
+        code,
+        label: type ? type.label : code,
+        billable: type ? type.billable : !!e.billable,
+        sort: type ? type.sort : 9999,
+        minutes: 0,
+        billedMinutes: 0,
+        entries: 0,
+      });
+    }
+    const s = map.get(code);
+    s.minutes += e.minutes;
+    s.billedMinutes += billedMinutes(e.minutes, type || { billable: !!e.billable, roundMinutes: 0, factor: 1 });
+    s.entries += 1;
+  }
+  return [...map.values()].sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code));
+}
+
+function typeMap(db) {
+  return new Map(list(db).map((t) => [t.code, t]));
+}
+
+// --- Validierung (eigener, ablehnender Schritt vor dem Schreiben) ---------------------------------
+function validate(body, { existing = null } = {}) {
+  const b = body || {};
+  const out = {};
+  if (!existing) {
+    const code = String(b.code == null ? "" : b.code).trim().toUpperCase();
+    if (!CODE_RE.test(code)) return { error: "Kürzel: 2 bis 8 Zeichen, nur A–Z und 0–9" };
+    out.code = code;
+  } else if (b.code !== undefined && String(b.code).trim().toUpperCase() !== existing.code) {
+    // Das Kürzel ist der Schlüssel, an dem alle Tätigkeiten hängen — umbenennen hieße, den
+    // Leistungsnachweis rückwirkend zu verändern.
+    return { error: "Das Kürzel einer Zeitart lässt sich nicht ändern" };
+  }
+  const pick = (key, fallback) => (b[key] !== undefined ? b[key] : existing ? fallback : undefined);
+
+  const label = pick("label", existing && existing.label);
+  const labelText = String(label == null ? "" : label).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  if (!labelText) return { error: "Bezeichnung erforderlich" };
+  if (labelText.length > 80) return { error: "Bezeichnung darf höchstens 80 Zeichen haben" };
+  out.label = labelText;
+
+  const flag = (v, fallback) => {
+    if (v === undefined) return fallback;
+    return v === true || v === 1 || v === "1" || v === "true" ? 1 : 0;
+  };
+  out.billable = flag(b.billable, existing ? (existing.billable ? 1 : 0) : 1);
+  out.countsQuota = flag(b.countsQuota, existing ? (existing.countsQuota ? 1 : 0) : 1);
+  out.active = flag(b.active, existing ? (existing.active ? 1 : 0) : 1);
+
+  const factorRaw = pick("factor", existing && existing.factor);
+  const factor = factorRaw == null || factorRaw === "" ? 1 : Number(String(factorRaw).replace(",", "."));
+  if (!Number.isFinite(factor) || factor <= 0 || factor > 10) return { error: "Faktor muss eine Zahl größer 0 und höchstens 10 sein" };
+  out.factor = Math.round(factor * 100) / 100;
+
+  const roundRaw = pick("roundMinutes", existing && existing.roundMinutes);
+  const roundMinutes = roundRaw == null || roundRaw === "" ? 0 : Number(roundRaw);
+  if (!Number.isInteger(roundMinutes) || roundMinutes < 0 || roundMinutes > 240) return { error: "Takt: ganze Minuten von 0 (kein Takt) bis 240" };
+  out.roundMinutes = roundMinutes;
+
+  const color = pick("color", existing && existing.color);
+  if (color != null && color !== "" && !COLORS.includes(color)) return { error: `Farbe muss eine aus ${COLORS.join(", ")} sein` };
+  out.color = color || null;
+
+  const sortRaw = pick("sort", existing && existing.sort);
+  const sort = sortRaw == null || sortRaw === "" ? 100 : Number(sortRaw);
+  if (!Number.isInteger(sort) || sort < 0 || sort > 100000) return { error: "Reihenfolge muss eine ganze Zahl ab 0 sein" };
+  out.sort = sort;
+  return { value: out };
+}
+
+// Beim Anlegen einer frischen Datenbank und in Migration 5: die Zeitarten ab Werk. INSERT OR
+// IGNORE — eine vom Admin geänderte Bezeichnung überlebt jeden Neustart.
+function seedDefaults(db) {
+  const insert = db.prepare(
+    "INSERT OR IGNORE INTO activity_types (code, label, billable, counts_quota, factor, round_minutes, color, sort, active) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1)"
+  );
+  for (const t of DEFAULT_TYPES) insert.run(t.code, t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.sort);
+}
+
+module.exports = {
+  DEFAULT_TYPES, FALLBACK_CODE, NON_BILLABLE_CODE, CODE_RE, COLORS,
+  fromRow, list, get, typeMap, billedMinutes, roundedMinutes, defaultFor, summarize, validate, seedDefaults,
+};

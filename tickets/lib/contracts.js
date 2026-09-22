@@ -60,13 +60,19 @@ function periodWindow(contract, today = todayIso()) {
   return { start, end };
 }
 
-// Summe der abrechenbaren Minuten des Vertrags im Fenster. Nicht abrechenbare Einträge
-// (Kulanz, Nacharbeit) verbrauchen kein Kontingent — das ist ihr Sinn.
+// Kontingentverbrauch: zählt nur Tätigkeiten, deren Zeitart `counts_quota = 1` hat (AZ0, MSP1–3,
+// AZN — nicht Garantie, Kulanz, Anfahrt). Gezählt wird die echte Dauer; Takt und Faktor gelten nur
+// für die Rechnung. Einträge ohne (bekannte) Zeitart fallen auf die alte Regel zurück: abrechenbar
+// = verbraucht Kontingent.
+const QUOTA_SQL = `SELECT COALESCE(SUM(e.minutes), 0) AS m
+  FROM time_entries e LEFT JOIN activity_types a ON a.code = e.activity_type
+  WHERE e.contract_id = ? AND COALESCE(a.counts_quota, e.billable) = 1 AND e.worked_on >= ?`;
+
 function minutesInWindow(db, contractId, window) {
   if (!window) return 0;
   const row = window.end
-    ? db.prepare("SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE contract_id = ? AND billable = 1 AND worked_on >= ? AND worked_on < ?").get(contractId, window.start, window.end)
-    : db.prepare("SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE contract_id = ? AND billable = 1 AND worked_on >= ?").get(contractId, window.start);
+    ? db.prepare(`${QUOTA_SQL} AND e.worked_on < ?`).get(contractId, window.start, window.end)
+    : db.prepare(QUOTA_SQL).get(contractId, window.start);
   return row.m;
 }
 
