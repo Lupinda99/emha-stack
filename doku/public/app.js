@@ -202,7 +202,9 @@ const TYPE_DEFAULT_HEIGHT = {
 };
 const CABLE_TYPES = ["Cat5e", "Cat6", "Cat6a", "Cat7", "Cat8", "Fiber LC/LC", "Fiber SC/SC", "DAC/Direct Attach"];
 const SPEED_OPTIONS = ["100 Mbit/s", "1 Gbit/s", "2.5 Gbit/s", "5 Gbit/s", "10 Gbit/s", "25 Gbit/s", "40 Gbit/s", "100 Gbit/s"];
-const U_PX = 76;
+// Die Höhe einer Höheneinheit in Pixeln steht seit Runde 3 (Kompakt-Umschalter, Spec §5.4) in
+// rack-tools.js: `rackUnitPx()` liefert 76 px oder 44 px, je nach gespeicherter Vorliebe, und
+// `.rack-body`/`.rack-body.compact` in styles.css tragen dieselben zwei Zahlen für die Lochreihe.
 
 const EYE_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
@@ -1854,6 +1856,7 @@ async function renderCustomerDetail(id) {
         <a class="rack-card" href="#/schrank/${r.id}">
           <div class="name">${escapeHtml(r.name)}</div>
           <div class="meta">${r.height_u} HE · ${r.device_count} Geräte</div>
+          ${rackUsageHtml(r.used_u, r.height_u)}
         </a>
       `
         )
@@ -2132,12 +2135,38 @@ function openLocationDialog(customerId, loc, onSaved) {
   });
 }
 
-function openEditRackDialog(rack) {
+// Der Standort steht seit Runde 3 mit im Dialog (Spec §5.6). `GET /api/racks/:id` liefert ihn
+// nicht mit, deshalb kommen Standortliste UND die aktuelle Zuordnung dieses Schranks aus der
+// Kundenantwort — eine Abfrage, erst wenn der Dialog wirklich geöffnet wird.
+async function openEditRackDialog(rack) {
+  let locations = [];
+  let currentLocationId = null;
+  try {
+    const data = await api(`/api/customers/${rack.customer_id}`);
+    locations = data.locations || [];
+    const own = (data.racks || []).find((r) => r.id === rack.id);
+    currentLocationId = own ? own.location_id : null;
+  } catch {
+    // Ohne Standortliste bleibt der Dialog der von vorher — Name und Höhe sind das Wichtige.
+  }
   openDialog(`
     <h2>Schrank bearbeiten</h2>
     <form id="rack-edit-form">
-      <label for="re-name">Name / Standort</label>
+      <label for="re-name">Name / Standort im Gebäude</label>
       <input id="re-name" name="name" type="text" required autofocus value="${escapeHtml(rack.name)}">
+      ${
+        locations.length > 0
+          ? `<label for="re-location">Standort</label>
+             <select id="re-location" name="location_id">
+               ${locations
+                 .map(
+                   (l) =>
+                     `<option value="${l.id}" ${l.id === currentLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`
+                 )
+                 .join("")}
+             </select>`
+          : ""
+      }
       <label for="re-height">Höhe (HE)</label>
       <input id="re-height" name="height_u" type="number" min="1" max="60" value="${rack.height_u}" required>
       <div id="re-error" class="field-error"></div>
@@ -2152,10 +2181,9 @@ function openEditRackDialog(rack) {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     try {
-      await api(`/api/racks/${rack.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ name: fd.get("name"), height_u: fd.get("height_u") }),
-      });
+      const body = { name: fd.get("name"), height_u: fd.get("height_u") };
+      if (fd.get("location_id") !== null) body.location_id = fd.get("location_id");
+      await api(`/api/racks/${rack.id}`, { method: "PATCH", body: JSON.stringify(body) });
       closeDialog();
       renderRackEditor(rack.id);
     } catch (err) {
@@ -2171,6 +2199,15 @@ async function renderRackEditor(rackId) {
     api("/api/device-templates"),
   ]);
   rackVlansCache = (await api(`/api/customers/${rack.customer_id}/vlans`)).items;
+  // Gegenstellen mit Namen statt „anderer Schrank" (Spec §5.3): die Schrankantwort kennt nur
+  // Port-Kennungen, die Kundenliste der Verbindungen kennt zu jedem Port Schrank, Gerät und
+  // Portnummer. Einmal je Schrankaufruf geholt, danach fragt jede Stelle den Index in
+  // rack-tools.js.
+  try {
+    buildRackPeerIndex((await api(`/api/customers/${rack.customer_id}/connections`)).connections);
+  } catch {
+    buildRackPeerIndex([]);
+  }
   window.opsAssistantContext = { customerId: rack.customer_id, rackId: rack.id };
   renderRackView(rack, devices, connections, templates);
   if (autoOpenAddDeviceForRack === rack.id) {
@@ -2193,14 +2230,29 @@ function findPort(devices, portId) {
 
 // "Welches Patchfeld hängt an welchem Switch" — an aggregated overview, independent of the
 // port-level detail in the elevation itself.
+// Seit Runde 3 (Spec §5.3) fallen Verbindungen in einen ANDEREN Schrank nicht mehr stillschweigend
+// heraus: sie bekommen eine eigene Zeile mit Schrankname · Gerätename. Anklickbar sind sie nicht —
+// der Paardialog darunter arbeitet mit Gerätekennungen dieses Schranks, und die Gegenstelle liegt
+// per Definition außerhalb.
 function devicePairSummary(devices, connections) {
   const pairs = new Map();
   for (const c of connections) {
     const a = findPort(devices, c.port_a_id);
     const b = findPort(devices, c.port_b_id);
-    if (!a || !b) continue;
-    const key = [a.device.id, b.device.id].sort((x, y) => x - y).join("-");
-    if (!pairs.has(key)) pairs.set(key, { a: a.device, b: b.device, count: 0 });
+    if (a && b) {
+      const key = [a.device.id, b.device.id].sort((x, y) => x - y).join("-");
+      if (!pairs.has(key)) pairs.set(key, { a: a.device, b: b.device, count: 0, external: false });
+      pairs.get(key).count++;
+      continue;
+    }
+    const local = a || b;
+    if (!local) continue;
+    const peer = rackPeerFor(local.port.id);
+    const peerName = peer ? `${peer.rack} / ${peer.device}` : "anderer Schrank";
+    const key = `ext:${local.device.id}:${peerName}`;
+    if (!pairs.has(key)) {
+      pairs.set(key, { a: local.device, b: { id: null, name: peerName }, count: 0, external: true });
+    }
     pairs.get(key).count++;
   }
   return Array.from(pairs.values()).sort((x, y) => y.count - x.count);
@@ -2272,15 +2324,22 @@ function renderRackView(rack, devices, connections, templates) {
   // to fit 48 ports side by side.
   const rj45PerRow = (count) => (count > 24 ? Math.ceil(count / 2) : count);
   const sfpRows = (device) => (device.sfp_port_count > 0 && device.port_count > 24 ? 2 : 1);
-  const maxRj45PerRow = devices.reduce((max, d) => Math.max(max, rj45PerRow(d.port_count)), 0);
-  const maxSfpPerRow = devices.reduce(
-    (max, d) => Math.max(max, d.sfp_port_count > 0 ? Math.ceil(d.sfp_port_count / sfpRows(d)) : 0),
-    0
-  );
-  const bodyWidth = Math.max(
-    280,
-    40 + maxRj45PerRow * 24 + (maxSfpPerRow > 0 ? 16 + maxSfpPerRow * 24 : 0)
-  );
+  // Beschriftete Ports brauchen eine zweite Zeile und damit breitere Kästchen — aber nur das
+  // GERÄT, an dem wirklich etwas beschriftet ist (Spec §5.2). Innerhalb einer Blende sind alle
+  // Kästchen gleich groß, zwischen zwei Geräten dürfen sie sich unterscheiden; sonst würde eine
+  // einzige Dosenbeschriftung den ganzen Schrank auseinanderziehen. Im Kompakt-Modus steht die
+  // Beschriftung nur im `title` — dort ist keine zweite Zeile mehr übrig. Die Zahlen hier und die
+  // in styles.css (--port-w) gehören zusammen.
+  const compact = rackCompactEnabled();
+  const deviceHasLabels = (d) => !compact && d.ports.some((p) => p.label);
+  const portStepFor = (d) => (compact ? 20 : deviceHasLabels(d) ? 46 : 24);
+  const u = rackUnitPx();
+  const rowWidth = (d) =>
+    40 +
+    rj45PerRow(d.port_count) * portStepFor(d) +
+    (d.sfp_port_count > 0 ? 16 + Math.ceil(d.sfp_port_count / sfpRows(d)) * portStepFor(d) : 0);
+  const bodyWidth = Math.max(280, devices.reduce((max, d) => Math.max(max, rowWidth(d)), 0));
+  const usedU = devices.reduce((sum, d) => sum + (d.height_u || 0), 0);
   const pairs = devicePairSummary(devices, connections);
   const vlansInUse = usedVlans(connections);
   const today = new Date().toLocaleDateString("de-DE");
@@ -2294,10 +2353,12 @@ function renderRackView(rack, devices, connections, templates) {
         <h1>${escapeHtml(rack.name)} <span class="muted" style="font-size:1rem; font-weight:400;">· ${
     rack.height_u
   } HE</span></h1>
+        ${rackUsageHtml(usedU, rack.height_u)}
       </div>
       <div class="cluster no-print">
         ${toolsMenuHtml([
           { label: "Freien Port finden", id: "free-port-btn" },
+          { label: `Kompakt: ${compact ? "An" : "Aus"}`, id: "rack-compact-btn" },
           { label: "Änderungsverlauf", href: `#/verlauf/${rack.customer_id}` },
           { label: "QR-Code", id: "qr-btn" },
           { label: "Fotos", id: "rack-photos-btn" },
@@ -2326,14 +2387,16 @@ function renderRackView(rack, devices, connections, templates) {
     </div>
     <div class="rack-layout">
       <div class="rack-elevation">
-        <div class="rack-ruler" style="height:${rack.height_u * U_PX}px">
+        <div class="rack-ruler" style="height:${rack.height_u * u}px">
           ${Array.from({ length: rack.height_u }, (_, i) => {
-            const u = i + 1;
-            return `<span class="tick" style="top:${i * U_PX + U_PX / 2}px">${u}</span>`;
+            const he = i + 1;
+            return `<span class="tick" style="top:${i * u + u / 2}px">${he}</span>`;
           }).join("")}
         </div>
-        <div class="rack-body" id="rack-body" style="--u:${U_PX}px; height:${rack.height_u * U_PX}px; width:${bodyWidth}px">
-          ${devices.map((d) => renderDevice(d, connections)).join("")}
+        <div class="rack-body${compact ? " compact" : ""}" id="rack-body" style="height:${
+    rack.height_u * u
+  }px; width:${bodyWidth}px">
+          ${devices.map((d) => renderDevice(d, connections, rack, deviceHasLabels(d))).join("")}
         </div>
       </div>
       <div class="device-summary">
@@ -2342,13 +2405,16 @@ function renderRackView(rack, devices, connections, templates) {
           pairs.length === 0
             ? `<p class="muted">Noch keine Verbindungen.</p>`
             : pairs
-                .map(
-                  (p) =>
-                    `<button type="button" class="summary-row" data-device-a="${p.a.id}" data-device-b="${
-                      p.b.id
-                    }"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
-                      p.b.name
-                    )}</span><span class="summary-count">${p.count}</span></button>`
+                .map((p) =>
+                  p.external
+                    ? `<div class="summary-row is-external"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
+                        p.b.name
+                      )}</span><span class="summary-count">${p.count}</span></div>`
+                    : `<button type="button" class="summary-row" data-device-a="${p.a.id}" data-device-b="${
+                        p.b.id
+                      }"><span>${escapeHtml(p.a.name)}</span><span class="muted">↔</span><span>${escapeHtml(
+                        p.b.name
+                      )}</span><span class="summary-count">${p.count}</span></button>`
                 )
                 .join("")
         }
@@ -2395,7 +2461,7 @@ function renderRackView(rack, devices, connections, templates) {
       if (otherEl) otherEl.classList.remove("highlight");
     });
   });
-  view.querySelectorAll(".summary-row").forEach((el) => {
+  view.querySelectorAll("button.summary-row").forEach((el) => {
     el.addEventListener("click", () => {
       openPairConnectionsDialog(
         rack,
@@ -2407,19 +2473,44 @@ function renderRackView(rack, devices, connections, templates) {
       );
     });
   });
-  view.querySelectorAll(".device-remove").forEach((el) => {
-    el.addEventListener("click", async (ev) => {
+  // Das Überfallmenü eines Geräts (⋯). Bis Runde 3 standen QR-Etikett und Löschen als zwei eigene
+  // Knöpfe in der ohnehin engen Gerätezeile; seit die Patchliste und der Inventar-Sprung dazukommen
+  // (Spec §5.2/§5.5), wären es vier — deshalb dasselbe Überfallmenü wie überall sonst, mit
+  // ausgeschriebenen Beschriftungen statt zweier Kürzel.
+  view.querySelectorAll(".device-more-btn").forEach((el) => {
+    el.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const deviceId = Number(el.dataset.deviceId);
-      if (!confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
-      await api(`/api/devices/${deviceId}`, { method: "DELETE" });
-      renderRackEditor(rack.id);
-    });
-  });
-  view.querySelectorAll(".device-label-btn").forEach((el) => {
-    el.addEventListener("click", async (ev) => {
-      ev.stopPropagation();
-      await printDeviceLabel(Number(el.dataset.deviceId));
+      const device = devices.find((d) => d.id === deviceId);
+      if (!device) return;
+      const items = [];
+      if (meState.canWrite) items.push({ label: "Gerät bearbeiten", onClick: () => openEditDeviceDialog(device, rack) });
+      if (device.ports.length > 0) {
+        items.push({ label: "Patchliste drucken", onClick: () => printRackPatchlist(device.id) });
+      }
+      if (device.inventory) {
+        items.push({
+          label: "Inventar öffnen",
+          href: `#/kunden/${rack.customer_id}/it-doku?tab=general-devices&open=${device.inventory.id}`,
+        });
+      }
+      items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
+      if (meState.canWrite) {
+        items.push({
+          label: "Gerät löschen",
+          danger: true,
+          onClick: async () => {
+            if (!confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
+            try {
+              await api(`/api/devices/${device.id}`, { method: "DELETE" });
+              renderRackEditor(rack.id);
+            } catch (err) {
+              alert(err.message);
+            }
+          },
+        });
+      }
+      openRackMenu(el, items);
     });
   });
   view.querySelectorAll(".device-name").forEach((el) => {
@@ -2445,6 +2536,10 @@ function renderRackView(rack, devices, connections, templates) {
     }
   });
   document.getElementById("free-port-btn").addEventListener("click", () => openFreePortDialog(devices, connections));
+  document.getElementById("rack-compact-btn").addEventListener("click", () => {
+    setRackCompact(!rackCompactEnabled());
+    renderRackView(rack, devices, connections, templates);
+  });
   document.getElementById("qr-btn").addEventListener("click", () => openQrDialog(rack));
   document.getElementById("rack-photos-btn").addEventListener("click", () => openRackPhotosDialog(rack));
   document.getElementById("print-btn").addEventListener("click", () => window.print());
@@ -2456,16 +2551,64 @@ function renderRackView(rack, devices, connections, templates) {
   wireToolsMenu();
 }
 
+// Seit Runde 3 (Spec §5.1) sind hier ALLE Stammdaten änderbar, nicht nur Name/Link/Strom: Typ,
+// Höhe, Position, Portanzahlen und PoE mussten bis dahin über Löschen und Neuanlegen „geändert"
+// werden — und damit gingen die Verbindungen des Geräts verloren. Die Regeln dahinter stehen im
+// Server (Überlappung, Schrankhöhe, verkabelte wegfallende Ports); der Dialog zeigt dessen
+// Meldungen wörtlich an, statt eigene Prüfungen daneben zu stellen.
 async function openEditDeviceDialog(device, rack) {
+  // Inventarliste erst beim Öffnen holen. Fehlt sie (z.B. kein Recht), bleibt der Dialog der von
+  // vorher, nur ohne das Auswahlfeld.
+  let inventoryItems = null;
+  try {
+    inventoryItems = (await api(`/api/customers/${rack.customer_id}/general-devices-list`)).items;
+  } catch {
+    inventoryItems = null;
+  }
+  const linkedId = device.inventory ? String(device.inventory.id) : "";
   openDialog(`
     <h2>Gerät bearbeiten</h2>
     <form id="rename-form">
       <label for="rn-name">Name</label>
       <input id="rn-name" name="name" type="text" required autofocus value="${escapeHtml(device.name)}">
+      <label for="rn-type">Typ</label>
+      <select id="rn-type" name="type">${typeOptions(device.type)}</select>
+      <label for="rn-height">Höhe (HE)</label>
+      <input id="rn-height" name="height_u" type="number" min="1" max="${rack.height_u}" required value="${device.height_u}">
+      <label for="rn-position">Position (HE, von oben gezählt)</label>
+      <input id="rn-position" name="position_u" type="number" min="1" max="${rack.height_u}" required value="${
+    device.position_u
+  }">
+      <div id="rn-ports-fieldset">
+        <label for="rn-ports">Anzahl Ports (RJ45)</label>
+        <input id="rn-ports" name="port_count" type="number" min="0" max="96" required value="${device.port_count}">
+        <label for="rn-sfp">Anzahl SFP/SFP+ Ports</label>
+        <input id="rn-sfp" name="sfp_port_count" type="number" min="0" max="16" required value="${device.sfp_port_count}">
+        <div class="checkbox-row">
+          <input id="rn-poe" name="poe" type="checkbox" ${device.poe ? "checked" : ""}>
+          <label for="rn-poe">PoE</label>
+        </div>
+        <div class="hint">Werden Ports weniger, fallen die obersten Nummern weg — hat einer davon eine Verbindung, lehnt der Server die Änderung ab und nennt die Ports.</div>
+      </div>
+      ${
+        inventoryItems
+          ? `<label for="rn-inventory">Inventargerät <span class="muted">(optional)</span></label>
+             <select id="rn-inventory" name="general_device_id">
+               <option value="">— keins —</option>
+               ${inventoryItems
+                 .map(
+                   (g) =>
+                     `<option value="${g.id}" ${String(g.id) === linkedId ? "selected" : ""}>${escapeHtml(g.name)}</option>`
+                 )
+                 .join("")}
+             </select>
+             <div class="hint">Verbindet dieses Schrankgerät mit dem Datensatz aus der IT-Dokumentation. War das gewählte Inventargerät schon mit einem anderen Schrankgerät verknüpft, wird diese Verknüpfung dabei gelöst.</div>`
+          : ""
+      }
       <label for="rn-know">Wissensdatenbank-Link <span class="muted">(optional)</span></label>
       <input id="rn-know" name="know_url" type="url" placeholder="${escapeHtml(knowUrlPlaceholder())}" value="${escapeHtml(
-        device.know_url || ""
-      )}">
+    device.know_url || ""
+  )}">
       <label for="rn-power">Stromquelle <span class="muted">(optional)</span></label>
       <input id="rn-power" name="power_source" type="text" placeholder="z.B. USV, Steckdosenleiste A Port 3" value="${escapeHtml(
         device.power_source || ""
@@ -2482,24 +2625,53 @@ async function openEditDeviceDialog(device, rack) {
   `);
   const nameInput = document.getElementById("rn-name");
   nameInput.select();
+  const typeSelect = document.getElementById("rn-type");
+  const portsFieldset = document.getElementById("rn-ports-fieldset");
+  togglePortlessFields(typeSelect, portsFieldset);
+  typeSelect.addEventListener("change", () => togglePortlessFields(typeSelect, portsFieldset));
   document.getElementById("rn-cancel").addEventListener("click", closeDialog);
   document.getElementById("rename-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
+    const errorEl = document.getElementById("rn-error");
     try {
       await api(`/api/devices/${device.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           name: fd.get("name"),
+          type: fd.get("type"),
+          height_u: fd.get("height_u"),
+          position_u: fd.get("position_u"),
+          port_count: PORTLESS_TYPES.includes(fd.get("type")) ? 0 : fd.get("port_count"),
+          sfp_port_count: PORTLESS_TYPES.includes(fd.get("type")) ? 0 : fd.get("sfp_port_count"),
+          poe: fd.get("poe") === "on",
           know_url: fd.get("know_url"),
           power_source: fd.get("power_source"),
         }),
       });
-      closeDialog();
-      renderRackEditor(rack.id);
     } catch (err) {
-      document.getElementById("rn-error").textContent = err.message;
+      errorEl.textContent = err.message;
+      return;
     }
+    // Die Inventar-Verknüpfung ist ein eigener Endpunkt, kein Feld des Geräts: sie steht in
+    // general_devices.linked_device_id, also auf der anderen Seite. Sie wird erst geschrieben,
+    // wenn die Stammdaten durch sind — und nur, wenn sie sich überhaupt geändert hat.
+    if (inventoryItems) {
+      const wanted = String(fd.get("general_device_id") || "");
+      if (wanted !== linkedId) {
+        try {
+          await api(`/api/devices/${device.id}/inventory`, {
+            method: "PATCH",
+            body: JSON.stringify({ general_device_id: wanted === "" ? null : Number(wanted) }),
+          });
+        } catch (err) {
+          errorEl.textContent = `Stammdaten gespeichert, aber die Inventar-Verknüpfung nicht: ${err.message}`;
+          return;
+        }
+      }
+    }
+    closeDialog();
+    renderRackEditor(rack.id);
   });
   // Liste/Hochladen/Löschen kommen seit Runde 3 aus attachments-ui.js — dieselbe Komponente wie im
   // Schrank-Dialog, in jedem Datensatz-Dialog, an Dokumenten und an Assets.
@@ -2542,7 +2714,7 @@ function setupDragAndDrop(rack, devices) {
     if (!device) return;
     const rackTop = rackBody.getBoundingClientRect().top;
     const offsetPx = ev.clientY - rackTop - dragGrabOffsetPx;
-    let newPositionU = Math.round(offsetPx / U_PX) + 1;
+    let newPositionU = Math.round(offsetPx / rackUnitPx()) + 1;
     newPositionU = Math.max(1, Math.min(newPositionU, rack.height_u - device.height_u + 1));
     draggedDeviceId = null;
     if (newPositionU === device.position_u) return;
@@ -2602,9 +2774,10 @@ async function printDeviceLabel(deviceId) {
   window.addEventListener("afterprint", cleanup);
 }
 
-function renderDevice(device, connections) {
-  const top = (device.position_u - 1) * U_PX;
-  const height = device.height_u * U_PX - 1;
+function renderDevice(device, connections, rack, showPortLabels) {
+  const u = rackUnitPx();
+  const top = (device.position_u - 1) * u;
+  const height = device.height_u * u - 1;
   const rj45Ports = device.ports.filter((p) => p.kind !== "sfp");
   const sfpPorts = device.ports.filter((p) => p.kind === "sfp");
 
@@ -2621,13 +2794,23 @@ function renderDevice(device, connections) {
         ? "VLAN " + conn.vlan
         : ""
       : "";
+    // Die Gegenstelle steht seit Runde 3 mit im title — vorher stand da nur „verbunden", und wer
+    // wissen wollte, wohin das Kabel geht, musste klicken (Spec §5.3).
+    const peerText = conn ? rackPeerText(p.id) : "";
     const title = conn
-      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — verbunden${vlanInfo ? ", " + vlanInfo : ""}${
-          conn.speed ? ", " + conn.speed : ""
-        }`
+      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
+          vlanInfo ? ", " + vlanInfo : ""
+        }${conn.speed ? ", " + conn.speed : ""}`
       : `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — frei`;
     const style = vlanColorMode && conn && conn.vlan ? ` style="background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}"` : "";
-    return `<button type="button" class="${cls}" data-port-id="${p.id}"${style} title="${escapeHtml(title)}">${displayLabel}</button>`;
+    // Die Beschriftung steht unter der Nummer (Spec §5.2) und wird per text-overflow gekürzt; im
+    // Kompakt-Modus bleibt sie im title, weil in 44 px HE keine zweite Zeile mehr Platz hat.
+    const labelLine = showPortLabels
+      ? `<span class="port-label">${p.label ? escapeHtml(p.label) : ""}</span>`
+      : "";
+    return `<button type="button" class="${cls}" data-port-id="${p.id}"${style} title="${escapeHtml(
+      title
+    )}"><span class="port-nr">${displayLabel}</span>${labelLine}</button>`;
   }
 
   const rj45RowCount = rj45Ports.length > 24 ? 2 : 1;
@@ -2648,7 +2831,9 @@ function renderDevice(device, connections) {
     .join("");
 
   return `
-    <div class="device" data-device-id="${device.id}" style="top:${top}px; height:${height}px; --type-color:var(--type-${device.type})">
+    <div class="device${showPortLabels ? " has-port-labels" : ""}" data-device-id="${
+    device.id
+  }" style="top:${top}px; height:${height}px; --type-color:var(--type-${device.type})">
       <div class="device-header">
         <span class="device-name device-handle" draggable="true" title="Ziehen zum Verschieben, Klick zum Bearbeiten">${escapeHtml(
           device.name
@@ -2657,14 +2842,25 @@ function renderDevice(device, connections) {
     device.power_source ? " · " + escapeHtml(device.power_source) : ""
   }</span>
         ${
+          device.inventory
+            ? `<span class="device-ip" title="${escapeHtml(inventoryTitle(device.inventory))}">${escapeHtml(
+                device.inventory.ip_adresse || "ohne IP"
+              )}</span>
+               <a class="device-know-link device-inv-link" href="#/kunden/${rack.customer_id}/it-doku?tab=general-devices&open=${
+                device.inventory.id
+              }" title="Inventar öffnen">INV</a>`
+            : ""
+        }
+        ${
           device.know_url
             ? `<a class="device-know-link" href="${escapeHtml(
                 device.know_url
               )}" target="_blank" rel="noopener noreferrer" title="In der Wissensdatenbank öffnen">KB</a>`
             : ""
         }
-        <button type="button" class="device-label-btn no-print" data-device-id="${device.id}" title="Asset-Label drucken (QR-Code zu diesem Schrank)">QR</button>
-        <button type="button" class="device-remove no-print" data-device-id="${device.id}" aria-label="Gerät löschen">×</button>
+        <button type="button" class="device-more-btn no-print" data-device-id="${
+          device.id
+        }" aria-label="Weitere Aktionen für dieses Gerät" title="Weitere Aktionen"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button>
       </div>
       ${
         device.ports.length > 0
@@ -2687,11 +2883,21 @@ async function onPortClick(portId, rack, devices, connections, templates) {
   if (existingConn) {
     const otherId = existingConn.port_a_id === portId ? existingConn.port_b_id : existingConn.port_a_id;
     const other = findPort(devices, otherId);
+    // Steht das andere Ende in einem anderen Schrank, kennt `devices` es nicht — der Name kommt
+    // dann aus dem Gegenstellen-Index (Spec §5.3), nicht mehr als „anderer Schrank".
+    const peer = rackPeerFor(portId) || {};
+    const otherText = other
+      ? `${escapeHtml(other.device.name)}, Port ${other.port.port_number}`
+      : escapeHtml(rackPeerText(portId) || "anderer Schrank");
+    const otherLabel = other ? other.port.label || "" : peer.label || "";
+    // Beide Seiten sind beschriftbar (Spec §5.2) — auch die in einem anderen Schrank: deren
+    // Port-Kennung steht im Gegenstellen-Index.
+    const otherPort = other ? other.port.id : peer.id || null;
     openDialog(`
       <h2>Verbindung</h2>
-      <p>${escapeHtml(found.device.name)}, Port ${found.port.port_number}
+      <p class="conn-peer">${escapeHtml(found.device.name)}, Port ${found.port.port_number}
         →
-        ${other ? escapeHtml(other.device.name) + ", Port " + other.port.port_number : "anderer Schrank"}</p>
+        ${otherText}</p>
       ${
         existingConn.trunk
           ? `<p class="muted">Trunk · native VLAN ${existingConn.vlan || "—"}${
@@ -2704,13 +2910,44 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       ${existingConn.speed ? `<p class="muted">${escapeHtml(existingConn.speed)}</p>` : ""}
       ${existingConn.cable_type ? `<p class="muted">Kabel: ${escapeHtml(existingConn.cable_type)}</p>` : ""}
       ${existingConn.note ? `<p class="muted">${escapeHtml(existingConn.note)}</p>` : ""}
+      <hr>
+      <h3>Beschriftung</h3>
+      ${rackPortLabelFieldHtml(
+        "pl-a",
+        `Diese Seite (Port ${found.port.port_number})`,
+        found.port.label || "",
+        meState.canWrite
+      )}
+      ${
+        otherPort
+          ? rackPortLabelFieldHtml(
+              "pl-b",
+              other
+                ? `Gegenstelle (Port ${other.port.port_number})`
+                : `Gegenstelle (${peer.rack} / ${peer.device}, Port ${peer.port})`,
+              otherLabel,
+              meState.canWrite
+            )
+          : ""
+      }
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="p-close">Schließen</button>
-        <button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>
+        ${meState.canWrite ? `<button type="button" class="btn btn-danger" id="p-disconnect">Trennen</button>` : ""}
       </div>
     `);
-    document.getElementById("p-close").addEventListener("click", closeDialog);
-    document.getElementById("p-disconnect").addEventListener("click", async () => {
+    // Eine gespeicherte Beschriftung muss danach am Port stehen, nicht erst nach einem
+    // Seitenwechsel — deshalb beim Schließen neu laden, aber nur dann.
+    let labelChanged = false;
+    const markChanged = () => {
+      labelChanged = true;
+    };
+    wireRackPortLabelField("pl-a", found.port.id, markChanged);
+    if (otherPort) wireRackPortLabelField("pl-b", otherPort, markChanged);
+    document.getElementById("p-close").addEventListener("click", () => {
+      closeDialog();
+      if (labelChanged) renderRackEditor(rackId);
+    });
+    document.getElementById("p-disconnect")?.addEventListener("click", async () => {
       await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
       closeDialog();
       renderRackEditor(rackId);
@@ -2718,9 +2955,30 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     return;
   }
 
+  // Freier Port, noch nichts vorgemerkt: erst fragen, was gemeint ist (Spec §5.2) — beschriften,
+  // im selben Schrank verbinden oder die Gegenstelle in einem anderen Schrank suchen. Das
+  // bisherige „ein Klick merkt den Port vor" steckt im Knopf „Verbindung anlegen".
   if (pendingPortId === null) {
-    pendingPortId = portId;
-    renderRackView(rack, devices, connections, templates);
+    const portEl = view.querySelector(`.port[data-port-id="${portId}"]`);
+    if (!portEl) return;
+    openRackPortPopover(portEl, {
+      port: found.port,
+      device: found.device,
+      canWrite: meState.canWrite,
+      onConnect: () => {
+        pendingPortId = portId;
+        renderRackView(rack, devices, connections, templates);
+      },
+      onCrossRack: () => {
+        openRackTargetPicker(rack.customer_id, {
+          excludePortId: portId,
+          onPick: (targetPortId, targetText) => {
+            openCreateConnectionDialog(rack, devices, connections, templates, portId, targetPortId, targetText);
+          },
+        });
+      },
+      onSaved: () => renderRackEditor(rack.id),
+    });
     return;
   }
   if (pendingPortId === portId) {
@@ -2729,16 +2987,23 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     return;
   }
 
-  const aFound = findPort(devices, pendingPortId);
-  const bFound = found;
-  const aId = pendingPortId;
-  const bId = portId;
+  openCreateConnectionDialog(rack, devices, connections, templates, pendingPortId, portId, "");
+}
+
+// Der Dialog „Verbindung anlegen" — seit Runde 3 eine eigene Funktion, weil ihn zwei Wege
+// erreichen: zwei Klicks im selben Schrank (wie bisher) und die Kaskade „Gegenstelle in anderem
+// Schrank". `bText` ist gesetzt, wenn die Gegenstelle NICHT in diesem Schrank steht und deshalb
+// nicht aus `devices` benannt werden kann.
+function openCreateConnectionDialog(rack, devices, connections, templates, aId, bId, bText) {
+  const aFound = findPort(devices, aId);
+  const bFound = findPort(devices, bId);
+  if (!aFound) return;
 
   openDialog(`
     <h2>Verbindung anlegen</h2>
-    <p>${escapeHtml(aFound.device.name)}, Port ${aFound.port.port_number}
+    <p class="conn-peer">${escapeHtml(aFound.device.name)}, Port ${aFound.port.port_number}
       →
-      ${escapeHtml(bFound.device.name)}, Port ${bFound.port.port_number}</p>
+      ${bFound ? `${escapeHtml(bFound.device.name)}, Port ${bFound.port.port_number}` : escapeHtml(bText || "anderer Schrank")}</p>
     <form id="conn-form">
       <div class="checkbox-row">
         <input id="conn-trunk" name="trunk" type="checkbox">
@@ -2808,7 +3073,7 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       });
       pendingPortId = null;
       closeDialog();
-      renderRackEditor(rackId);
+      renderRackEditor(rack.id);
     } catch (err) {
       document.getElementById("conn-error").textContent = err.message;
     }
@@ -3056,15 +3321,24 @@ async function renderConnections(customerId) {
   )}</a></div>
         <h1>Verbindungen</h1>
       </div>
+      <div class="cluster no-print">
+        ${toolsMenuHtml([
+          { label: "CSV herunterladen", id: "conn-csv-btn" },
+          { label: "Drucken", id: "conn-print-btn" },
+        ])}
+      </div>
     </div>
-    <input id="conn-search" class="page-search-input" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
+    <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
+    <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
+    "de-DE"
+  )}</div>
     ${
       connections.length === 0
         ? `<p class="muted">Noch keine Verbindungen dokumentiert.</p>`
         : `<div class="table-wrap"><table class="data-table" id="data-table">
       <thead><tr>
-        <th>Schrank A</th><th>Gerät A</th><th>Port A</th>
-        <th>Schrank B</th><th>Gerät B</th><th>Port B</th>
+        <th>Schrank A</th><th>Gerät A</th><th>Port A</th><th>Beschriftung A</th>
+        <th>Schrank B</th><th>Gerät B</th><th>Port B</th><th>Beschriftung B</th>
         <th>VLAN</th><th>Geschw.</th><th>Kabel</th><th>Notiz</th>
       </tr></thead>
       <tbody>
@@ -3074,10 +3348,12 @@ async function renderConnections(customerId) {
           <tr>
             <td>${escapeHtml(c.rack_a_name)}</td>
             <td>${escapeHtml(c.device_a_name)}</td>
-            <td class="mono">${c.port_a_number}${c.port_a_label ? " (" + escapeHtml(c.port_a_label) + ")" : ""}</td>
+            <td class="mono">${c.port_a_number}</td>
+            <td>${escapeHtml(c.port_a_label || "")}</td>
             <td>${escapeHtml(c.rack_b_name)}</td>
             <td>${escapeHtml(c.device_b_name)}</td>
-            <td class="mono">${c.port_b_number}${c.port_b_label ? " (" + escapeHtml(c.port_b_label) + ")" : ""}</td>
+            <td class="mono">${c.port_b_number}</td>
+            <td>${escapeHtml(c.port_b_label || "")}</td>
             <td>${
               c.trunk
                 ? `<span class="vlan-tag">Trunk ${c.vlan || "—"}</span>${
@@ -3108,6 +3384,12 @@ async function renderConnections(customerId) {
       });
     });
   }
+  // CSV aus den schon geladenen Zeilen, Druck über das Druck-CSS der Tabelle (Spec §5.6).
+  document.getElementById("conn-csv-btn").addEventListener("click", () => {
+    downloadConnectionsCsv(customer.name, connections);
+  });
+  document.getElementById("conn-print-btn").addEventListener("click", () => window.print());
+  wireToolsMenu();
 }
 
 // --- Kunden-IT-Dokumentation ---

@@ -98,6 +98,10 @@
        Datensatztypen, Dokumente und Assets. Vor trash-ui.js, aber die Reihenfolge ist nur Ordnung:
        aufgerufen wird beides erst zur Laufzeit aus app.js/documents-ui.js/assets-ui.js. -->
   <script src="/attachments-ui.js"></script>
+  <!-- Schrank-Werkzeuge (Port-Beschriftung, Gegenstelle in anderem Schrank, Patchliste,
+       Kompakt-Ansicht, Kabelliste als CSV). Nach app.js, weil sie dessen Bausteine benutzt
+       (api, escapeHtml, openDialog); aufgerufen wird alles erst zur Laufzeit. -->
+  <script src="/rack-tools.js"></script>
   <!-- Papierkorb der IT-Dokumentation (Dialog, Zaehlung, Hinweis nach dem Loeschen). -->
   <script src="/trash-ui.js"></script>
 </body>

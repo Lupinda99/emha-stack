@@ -58,6 +58,28 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .rack-card .name { font-weight: var(--fw-semibold); }
 .rack-card .meta { color: var(--muted); font-size: var(--fs-xs); font-family: var(--font-mono); }
 
+/* --- Auslastung eines Schranks (Spec Runde 3 §5.4) -----------------------
+   Der Balken ist die Zugabe, nicht die Aussage: „belegt 6 / 12 HE" steht
+   immer als Text daneben, damit die Angabe nicht an Länge und Farbe hängt. */
+.rack-usage { display: flex; flex-direction: column; gap: 3px; }
+.rack-usage-text {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.rack-usage-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.rack-usage-bar > span { display: block; height: 100%; background: var(--accent-solid); }
+/* Im Seitenkopf des Schrank-Details steht dieselbe Angabe — dort darf der Balken nicht über die
+   ganze Breite laufen. */
+.view-header .rack-usage { max-width: 220px; margin-top: var(--space-1); }
+
 /* --- Standortgruppen auf der Schrankseite -------------------------------- */
 .location-group { margin-bottom: var(--space-5); }
 .location-group + .location-group { padding-top: var(--space-5); border-top: 1px solid var(--border); }
@@ -288,18 +310,42 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 /* Der waagerechte Streifen je Höheneinheit ist keine Zierlinie — er ist die
    Lochreihe, an der man im echten Schrank abzählt. */
 .rack-body {
+  /* Die beiden Höhen und die Portmaße stehen als Marken hier, nicht mehr inline am Element:
+     „Kompakt" (Spec Runde 3 §5.4) ist damit ein Klassenwechsel. rack-tools.js kennt dieselben
+     zwei Zahlen (rackUnitPx), weil die Gerätekästen ihre Position in Pixeln gesetzt bekommen. */
+  --u: 76px;
+  --port-w: 22px;
+  --port-h: 22px;
   position: relative;
   flex-shrink: 0;
   background: repeating-linear-gradient(
     to bottom,
     var(--bg) 0,
-    var(--bg) calc(var(--u, 28px) - 1px),
-    var(--border) calc(var(--u, 28px) - 1px),
-    var(--border) var(--u, 28px)
+    var(--bg) calc(var(--u) - 1px),
+    var(--border) calc(var(--u) - 1px),
+    var(--border) var(--u)
   );
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
+/* Kompakt: 44 px je HE. Damit auch ein 48-Port-Switch (zwei Portreihen auf 1 HE) noch
+   vollständig in seine Blende passt, schrumpfen Kopfzeile, Abstände und Kästchen mit — sonst
+   schneidet das overflow:hidden des Geräts die zweite Reihe ab. Die Nummern bleiben lesbar; der
+   Zustand steht wie überall zusätzlich im `title` als Wort. */
+.rack-body.compact { --u: 44px; --port-w: 18px; --port-h: 11px; }
+.rack-body.compact .device-header { padding: 0 5px; gap: 4px; }
+.rack-body.compact .device-name,
+.rack-body.compact .device-type,
+.rack-body.compact .device-ip { font-size: 8px; line-height: 1.25; }
+/* Das ⋯-Symbol gibt der Kopfzeile sonst ihre Höhe vor und drückt die zweite Portreihe heraus. */
+.rack-body.compact .device-more-btn svg { width: 10px; height: 10px; }
+.rack-body.compact .port-area { padding: 1px 5px; }
+.rack-body.compact .port-rows { gap: 1px; }
+.rack-body.compact .port { font-size: 8px; }
+/* Ein Gerät mit beschrifteten Ports bekommt breitere und höhere Kästchen — aber nur dieses eine,
+   sonst zöge eine einzige Dosenbeschriftung den ganzen Schrank auseinander. Im Kompakt-Modus gibt
+   es die zweite Zeile nicht, deshalb hängt die Marke an .rack-body und wird hier überschrieben. */
+.device.has-port-labels { --port-w: 44px; --port-h: 30px; }
 @media (max-width: 640px) {
   .rack-body { min-width: 320px; }
 }
@@ -346,18 +392,28 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.device-remove {
+/* Überfallmenü eines Geräts (⋯) — seit Runde 3 anstelle der beiden Kürzel-Knöpfe QR und ×,
+   weil Patchliste und Inventar-Sprung dazugekommen sind. */
+.device-more-btn {
   margin-left: auto;
   flex-shrink: 0;
   background: none;
-  border: none;
+  border: 1px solid transparent;
+  border-radius: 3px;
   color: var(--muted);
-  font-size: var(--fs-sm);
-  padding: 0 4px;
+  padding: 0 3px;
   cursor: pointer;
   line-height: 1;
 }
-.device-remove:hover { color: var(--danger); }
+.device-more-btn:hover { border-color: var(--border); color: var(--text); }
+/* IP des verknüpften Inventargeräts (Spec Runde 3 §5.5) — MAC, OS und Standort stehen im title. */
+.device-ip {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-3xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
 /* Kleines umrandetes Etikett zum Wissensdatenbank-Eintrag des Geräts — liest
    wie eine Kabelbeschriftung und benutzt dieselbe Sprache wie die .tag in know. */
 .device-know-link {
@@ -372,18 +428,6 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   text-decoration: none;
 }
 .device-know-link:hover { background: var(--accent); color: var(--on-accent); }
-.device-label-btn {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-3xs);
-  color: var(--muted);
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 1px 4px;
-  background: none;
-  cursor: pointer;
-}
-.device-label-btn:hover { border-color: var(--accent-solid); color: var(--accent); }
 
 /* --- Ports ---------------------------------------------------------------
    Der senkrechte Innenabstand muss den Fokus-/Hervorhebungsring freihalten
@@ -404,9 +448,8 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
-  width: 22px;
-  height: 22px;
-  line-height: 22px;
+  width: var(--port-w, 22px);
+  height: var(--port-h, 22px);
   text-align: center;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -415,6 +458,25 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   cursor: pointer;
   padding: 0;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.15;
+  overflow: hidden;
+}
+/* Die Beschriftung unter der Portnummer (Spec Runde 3 §5.2). Sie wird gekürzt — der volle Text
+   steht im `title` und in der Kabelliste. */
+.port-nr { display: block; }
+.port-label {
+  display: block;
+  max-width: 100%;
+  font-size: 8px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
 }
 .port:hover { border-color: var(--accent-solid); color: var(--text); }
 .port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
@@ -467,9 +529,15 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   text-align: left;
 }
 .summary-row:first-of-type { border-top: none; }
-.summary-row:hover { background: var(--accent-wash); }
+button.summary-row:hover { background: var(--accent-wash); }
+/* Bis Runde 3 wurden beide Namen hier abgeschnitten — bei „Serverschrank Archivraum / Switch EG"
+   blieb „Serversch…" übrig, also genau das, was man wissen wollte, nicht. Jetzt umbrechen sie
+   (Spec §5.3). */
 .summary-row span:nth-child(1),
-.summary-row span:nth-child(3) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.summary-row span:nth-child(3) { overflow-wrap: anywhere; min-width: 0; }
+/* Gegenstelle in einem ANDEREN Schrank: kein Knopf, weil der Paardialog nur Geräte dieses
+   Schranks kennt. */
+.summary-row.is-external { cursor: default; }
 .summary-count {
   margin-left: auto;
   font-family: var(--font-mono);
@@ -483,17 +551,33 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .rack-legend .item { display: flex; align-items: center; gap: var(--space-1); }
 .rack-legend .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 
+/* Kleines Popover am Port bzw. am ⋯ eines Geräts (rack-tools.js). Es hängt an <body>, nicht im
+   Schrank — dessen overflow:hidden würde es abschneiden — und liegt per position:fixed über dem
+   Auslöser. */
 .port-popover {
+  position: fixed;
+  z-index: 60;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
   padding: var(--space-3) var(--space-4);
   font-size: var(--fs-sm);
-  max-width: 420px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
 }
 .port-popover .row { margin-bottom: var(--space-1); }
-.port-popover .actions { margin-top: var(--space-2); }
+.port-popover .row.muted { color: var(--muted); }
+.port-popover label { display: block; margin-top: var(--space-2); font-size: var(--fs-xs); }
+.port-popover input[type="text"] { width: 100%; }
+.port-popover .actions { margin-top: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.port-popover.rack-menu { padding: var(--space-1); }
+/* .account-item aus tokens.css trägt Knopf wie Link schon gleich — hier nur die Spalte drumherum. */
+.rack-menu-items { display: flex; flex-direction: column; min-width: 200px; }
+/* „Gerät A, Port 7 → Schrank B / Gerät C, Port 3" im Verbindungsdialog: Schrank- und Gerätenamen
+   sind lange Wörter ohne Trennstellen und müssen umbrechen dürfen, statt aus dem Dialog zu laufen
+   (Spec §5.3: Namen werden nicht mehr abgeschnitten). */
+.conn-peer { overflow-wrap: anywhere; }
 
 
 /* ============================================================================
@@ -1142,8 +1226,12 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   padding: var(--space-3) var(--space-4);
 }
 #device-label-print,
+#patchlist-print,
 #itdoku-print-area,
 #import-summary-print { display: none; }
+/* Kopfzeile, die nur auf dem Papier steht (Kabelliste) — auf dem Bildschirm sagt die
+   Seitenüberschrift schon, worum es geht. */
+.print-only-head { display: none; }
 
 @media print {
   .rack-print-header { display: flex !important; }
@@ -1171,6 +1259,19 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   .rack-layout { display: block; }
   .rack-elevation { overflow: visible !important; }
   .device { break-inside: avoid; }
+
+  /* Patchliste eines Geräts (Spec Runde 3 §5.2) — dasselbe Verfahren wie das Asset-Etikett:
+     eigener Druckbereich, Bildschirmbereich auf .no-print. */
+  #patchlist-print { display: block; }
+  .patchlist-sheet { padding: 10mm; }
+  .patchlist-sheet h1 { font-size: 16pt; margin: 0 0 2mm; }
+  .pl-head { font-size: 10pt; color: #444; margin-bottom: 4mm; }
+  /* Kabelliste: die Bildschirmtabelle selbst wird gedruckt. */
+  .print-only-head { display: block; font-size: 10pt; color: #444; margin-bottom: 3mm; }
+  .table-wrap { overflow-x: visible; overflow-y: visible; }
+  .data-table { width: 100%; border-collapse: collapse; font-size: 8pt; }
+  .data-table th, .data-table td { border: 1px solid #ccc; padding: 1mm 1.5mm; text-align: left; }
+  .data-table tr { break-inside: avoid; }
 
   #device-label-print { display: block; }
   .device-label-sheet { display: flex; align-items: center; gap: 8mm; padding: 10mm; }
