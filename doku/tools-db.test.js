@@ -338,6 +338,33 @@ if (!enabled) {
     assert.equal(status, 404);
   });
 
+  test("Reifegrad: die Sammelabfrage liefert jeden lebenden Kunden, den gelöschten nicht", async () => {
+    // Ein leerer Kunde (nichts dokumentiert → 0), ein gepflegter (> 0) und einer im Papierkorb.
+    const leer = await customer("Sammel-Reifegrad leer");
+    const gepflegt = await customer("Sammel-Reifegrad gepflegt");
+    const loc = await location(gepflegt, "Hauptstandort", "");
+    await networkOverview(gepflegt, loc, {
+      ip_adressbereich: "10.8.0.0/24", gateway: "10.8.0.1", dns: "10.8.0.1",
+      domaene: "sammel.local", domaenen_admin: "admin", backup: "Veeam",
+    });
+    await generalDevice(gepflegt, "PC-SAMMEL", "10.8.0.5", loc);
+    const geloescht = await customer("Sammel-Reifegrad gelöscht");
+    await db.pool.query(`UPDATE customers SET deleted_at = now() WHERE id = $1`, [geloescht]);
+
+    const { status, body } = await json("GET", "/api/customer-completeness");
+    assert.equal(status, 200);
+    const byId = new Map(body.items.map((i) => [i.customer_id, i.score]));
+
+    assert.equal(byId.get(leer), 0, "ein Kunde ohne jede Dokumentation hat 0 %");
+    assert.ok(byId.get(gepflegt) > 0, `gepflegter Kunde muss > 0 sein (war ${byId.get(gepflegt)})`);
+    assert.equal(byId.has(geloescht), false, "ein Kunde im Papierkorb taucht nicht auf");
+    assert.ok(byId.has(fixture.kunde) && byId.has(fixture.kunde2), "alle lebenden Kunden sind dabei");
+
+    // Derselbe Wert wie die Einzelabfrage — Kachel und Kundenliste dürfen nie auseinanderlaufen.
+    const einzeln = await json("GET", `/api/customers/${fixture.kunde}/completeness`);
+    assert.equal(byId.get(fixture.kunde), einzeln.body.score);
+  });
+
   // ===============================================================================================
   // §6.3 Notfallblatt
   // ===============================================================================================

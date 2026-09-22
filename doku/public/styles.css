@@ -1666,6 +1666,9 @@ tr.is-disabled td { opacity: .55; }
 }
 .ip-plan-unavailable { margin: 0 0 var(--space-2); }
 .ip-plan-dhcp-note { margin: var(--space-2) 0 0; font-size: var(--fs-sm); max-width: 70ch; }
+/* Zeichenerklärung unter der Tabelle: die Kennzeichen tragen ihr Wort zwar selbst, aber „↗" ist
+   ohne einen Satz dazu nichts, was man auf Anhieb liest. */
+.ip-plan-legende { margin: var(--space-2) 0 0; font-size: var(--fs-xs); max-width: 80ch; }
 /* Die Hinweisspalte trägt bis zu drei Kennzeichen nebeneinander. */
 .ip-plan-table td:last-child { white-space: normal; }
 .ip-plan-table .badge { margin-right: var(--space-1); }

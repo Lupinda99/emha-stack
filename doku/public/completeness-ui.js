@@ -14,10 +14,12 @@ function completenessLevel(score) {
   return { word: "lückenhaft", sign: "!", cls: "status-fail" };
 }
 
-// Bewusst ohne Zwischenspeicher: eine Anfrage je Kunde ist für eine Kundenliste dieser
-// Größenordnung in Ordnung, und der Reifegrad ist genau die Zahl, die sich ändert, während man
+// Bewusst ohne Zwischenspeicher: der Reifegrad ist genau die Zahl, die sich ändert, während man
 // arbeitet — ein zwischengespeicherter Wert würde nach dem Nachtragen einer Lücke weiter „72 %"
 // behaupten. Beide Einhängungen laden für sich nach und halten die Ansicht darüber nie auf.
+//
+// Zwei Routen, zwei Zwecke: die Einzelabfrage liefert zusätzlich die Prüfliste (nur die Kachel
+// braucht sie), die Sammelabfrage nur den Prozentwert für alle Kunden auf einmal.
 function loadCompleteness(customerId) {
   return api(`/api/customers/${customerId}/completeness`);
 }
@@ -53,11 +55,13 @@ async function mountCompletenessCard(el, customerId) {
       open.length > 0 ? ` — ${open.length} ${open.length === 1 ? "Lücke" : "Lücken"}` : ""
     }.</p>
     <details class="reifegrad-details"${open.length > 0 ? " open" : ""}>
-      <summary>Prüfungen anzeigen</summary>
+      <summary>${open.length > 0 ? "Prüfungen ausblenden" : "Prüfungen anzeigen"}</summary>
       <ul class="reifegrad-list">
         ${checks
           .map((c) => {
-            const href = c.tab ? `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}` : "";
+            const href = c.tab
+              ? `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=${encodeURIComponent(c.tab)}`
+              : "";
             const label = escapeHtml(c.label || c.key || "");
             return `<li class="reifegrad-item ${c.ok ? "is-ok" : "is-open"}">
               <span class="reifegrad-mark ${c.ok ? "status-ok" : "status-fail"}" aria-hidden="true">${c.ok ? "✓" : "✗"}</span>
@@ -71,23 +75,42 @@ async function mountCompletenessCard(el, customerId) {
           .join("")}
       </ul>
     </details>`;
+
+  // Die Beschriftung sagt, was der nächste Klick tut — nicht, was gerade zu sehen ist. `toggle`
+  // feuert für Tastatur, Maus und das native Aufklappen gleichermaßen.
+  const details = el.querySelector(".reifegrad-details");
+  const summary = details.querySelector("summary");
+  details.addEventListener("toggle", () => {
+    summary.textContent = details.open ? "Prüfungen ausblenden" : "Prüfungen anzeigen";
+  });
 }
 
-// Kurzform in der Kundenliste. Bewusst nicht Teil des Listenaufbaus: die Liste steht sofort, die
-// Zahlen tropfen nach — genau wie die Risiken daneben.
-async function mountCompletenessBadge(el, customerId) {
-  if (!el) return;
-  el.textContent = "";
-  let data;
-  try {
-    data = await loadCompleteness(customerId);
-  } catch {
-    el.innerHTML = `<span class="muted">– Reifegrad nicht abrufbar</span>`;
-    return;
-  }
-  const score = Number(data.score) || 0;
+function completenessBadgeHtml(score) {
   const level = completenessLevel(score);
-  el.innerHTML = `<span class="${level.cls}" title="Doku-Reifegrad: ${escapeHtml(level.word)}"><span aria-hidden="true">${escapeHtml(
+  return `<span class="${level.cls}" title="Doku-Reifegrad: ${escapeHtml(level.word)}"><span aria-hidden="true">${escapeHtml(
     level.sign
   )}</span> Doku ${score}&nbsp;%</span>`;
+}
+
+// Kurzform in der Kundenliste — für ALLE Karten mit EINER Anfrage (`/api/customer-completeness`).
+// Je Karte eine eigene Anfrage hätte pro Kunde rund ein Dutzend Zählabfragen ausgelöst; die
+// Sammelroute rechnet dieselben Zahlen in vier Abfragen für den ganzen Bestand.
+// Bewusst nicht Teil des Listenaufbaus: die Liste steht sofort, die Zahlen tropfen nach — genau
+// wie die Risiken daneben. `listEl` ist der Bereich, in dem die Plätze (`data-completeness-for`)
+// stehen; Kunden ohne Wert in der Antwort bleiben leer statt eine 0 zu behaupten.
+async function mountCompletenessBadges(listEl) {
+  const slots = Array.from((listEl || document).querySelectorAll("[data-completeness-for]"));
+  if (slots.length === 0) return;
+  let items;
+  try {
+    items = (await api("/api/customer-completeness")).items || [];
+  } catch {
+    slots.forEach((el) => { el.innerHTML = `<span class="muted">– Reifegrad nicht abrufbar</span>`; });
+    return;
+  }
+  const byId = new Map(items.map((i) => [String(i.customer_id), Number(i.score) || 0]));
+  slots.forEach((el) => {
+    const score = byId.get(String(el.dataset.completenessFor));
+    el.innerHTML = score === undefined ? "" : completenessBadgeHtml(score);
+  });
 }

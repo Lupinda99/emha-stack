@@ -13,7 +13,8 @@ const IP_PLAN_FLAGS = {
   ausserhalb: { sign: "↗", word: "außerhalb", cls: "badge-warn", title: "Diese Adresse liegt außerhalb des hinterlegten Netzes." },
   gateway: { sign: "", word: "Gateway", cls: "badge-info", title: "Als Gateway hinterlegt." },
   dns: { sign: "", word: "DNS", cls: "badge-info", title: "Als DNS-Server hinterlegt." },
-  dhcp: { sign: "", word: "DHCP", cls: "badge", title: "Liegt im DHCP-Bereich — eine feste Adresse hier kann kollidieren." },
+  // Ohne Zusatzklasse: DHCP ist eine Einordnung, keine Bewertung — das neutrale `.badge` genügt.
+  dhcp: { sign: "", word: "DHCP", cls: "", title: "Liegt im DHCP-Bereich — eine feste Adresse hier kann kollidieren." },
 };
 
 function ipPlanFlagsHtml(flags) {
@@ -23,7 +24,7 @@ function ipPlanFlagsHtml(flags) {
   return known
     .map((key) => {
       const f = IP_PLAN_FLAGS[key];
-      return `<span class="badge ${f.cls}" title="${escapeHtml(f.title)}">${
+      return `<span class="badge${f.cls ? ` ${f.cls}` : ""}" title="${escapeHtml(f.title)}">${
         f.sign ? `<span aria-hidden="true">${escapeHtml(f.sign)}</span> ` : ""
       }${escapeHtml(f.word)}</span>`;
     })
@@ -32,6 +33,19 @@ function ipPlanFlagsHtml(flags) {
 
 function ipPlanRangeText(r) {
   return r.from === r.to ? r.from : `${r.from} – ${r.to}`;
+}
+
+// Deep-Link auf den Gerätedatensatz. `&amp;` statt `&`, wie überall sonst im Markup dieser App —
+// im Attribut ist ein nacktes `&` zwar meist verzeihlich, aber hier steht es direkt vor `open`,
+// und die Schreibweise soll nicht von Fall zu Fall verschieden sein.
+function ipPlanDeviceLinkHtml(customerId, device) {
+  if (!device || (!device.id && !device.name)) return `<span class="muted">ohne Gerät</span>`;
+  // Ein Gerät ohne Namen gibt es (Importe lassen den Namen zuweilen leer) — dann trägt die Zeile
+  // die Kennung, damit sie überhaupt anklickbar ist.
+  const name = (device.name || "").trim() || `Gerät ${device.id}`;
+  if (!device.id || !customerId) return escapeHtml(name);
+  const href = `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=general-devices&amp;open=${encodeURIComponent(device.id)}`;
+  return `<a href="${href}">${escapeHtml(name)}</a>`;
 }
 
 // el: Zielelement (wird komplett ersetzt). locationId: Standort, dessen Plan gezeigt wird.
@@ -107,7 +121,10 @@ async function mountIpPlan(el, locationId) {
              ${dhcpRanges.map((r) => `<code>${escapeHtml(ipPlanRangeText(r))}</code>`).join(", ")}</p>`
     }
 
-    <h3 class="ip-plan-h3">Vergebene Adressen <span class="muted">(${entries.length})</span></h3>
+    <!-- „Einträge", nicht „Vergebene Adressen": die Tabelle hat eine Zeile je gefundener Adresse,
+         doppelte also zweimal und außerhalb liegende obendrein — die Zahl hier ist daher größer
+         als das „belegt" in der Zusammenfassung, das nur verschiedene Adressen im Netz zählt. -->
+    <h3 class="ip-plan-h3">Einträge <span class="muted">(${entries.length})</span></h3>
     ${
       entries.length === 0
         ? `<p class="muted">Noch keine Adresse vergeben.</p>`
@@ -118,22 +135,17 @@ async function mountIpPlan(el, locationId) {
                 .map(
                   (e) => `<tr>
                     <td><code>${escapeHtml(e.ip)}</code></td>
-                    <td>${
-                      e.device && e.device.id && customerId
-                        ? `<a href="#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=general-devices&open=${encodeURIComponent(
-                            e.device.id
-                          )}">${escapeHtml(e.device.name || `Gerät ${e.device.id}`)}</a>`
-                        : e.device && e.device.name
-                          ? escapeHtml(e.device.name)
-                          : `<span class="muted">ohne Gerät</span>`
-                    }</td>
+                    <td>${ipPlanDeviceLinkHtml(customerId, e.device)}</td>
                     <td>${escapeHtml((e.device && e.device.geraetetyp) || "")}</td>
                     <td>${ipPlanFlagsHtml(e.flags) || `<span class="muted">–</span>`}</td>
                   </tr>`
                 )
                 .join("")}
             </tbody>
-          </table></div>`
+          </table></div>
+          <p class="muted ip-plan-legende">Zeichen in der Spalte „Hinweis": <strong>!</strong> doppelt vergeben
+            · <strong>↗</strong> außerhalb des Netzes · <strong>Gateway</strong>/<strong>DNS</strong> aus der
+            Netzwerkübersicht · <strong>DHCP</strong> im DHCP-Bereich.</p>`
     }
 
     ${
@@ -146,13 +158,7 @@ async function mountIpPlan(el, locationId) {
                (iv) => `<li>
                  <span class="status-warn"><span aria-hidden="true">!</span> unlesbar</span>
                  <code>${escapeHtml(iv.ip_adresse || "(leer)")}</code>
-                 ${
-                   iv.device && iv.device.id && customerId
-                     ? `<a href="#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=general-devices&open=${encodeURIComponent(
-                         iv.device.id
-                       )}">${escapeHtml(iv.device.name || `Gerät ${iv.device.id}`)}</a>`
-                     : `<span class="muted">${escapeHtml((iv.device && iv.device.name) || "ohne Gerät")}</span>`
-                 }
+                 ${ipPlanDeviceLinkHtml(customerId, iv.device)}
                </li>`
              )
              .join("")}</ul>`

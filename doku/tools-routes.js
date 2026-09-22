@@ -215,64 +215,110 @@ function register(app, deps) {
   // Die Bewertung selbst steht in lib/completeness.js (reine Funktion). Hier werden nur die Fakten
   // gesammelt — und mitgeliefert, damit die Oberfläche neben "72 %" auch "3 von 4 Geräten" zeigen
   // kann, ohne eine zweite Runde Abfragen.
+
+  // Die Spaltenliste der Standortzeilen — als Textbaustein, weil Einzel- und Sammelabfrage sie
+  // wortgleich brauchen und sich nur in ihrer WHERE-Bedingung unterscheiden.
+  const LOCATION_FACT_COLUMNS = `
+    l.id, l.name, l.customer_id,
+    coalesce(btrim(n.ip_adressbereich), '') <> '' AS has_ip_range,
+    coalesce(btrim(n.gateway), '')         <> '' AS has_gateway,
+    coalesce(btrim(n.dns), '')             <> '' AS has_dns,
+    coalesce(btrim(n.domaene), '')         <> '' AS has_domain,
+    coalesce(btrim(n.domaenen_admin), '')  <> '' AS has_domain_admin,
+    coalesce(btrim(n.backup), '')          <> '' AS has_backup`;
+
+  // Dieselben Zählungen, einmal als korrelierte Unterabfragen an `c` — so liefert EINE Abfrage die
+  // Zahlen für einen Kunden (WHERE c.id = $1) wie für alle (WHERE c.deleted_at IS NULL). Muster
+  // und Schreibweise wie GET /api/customer-risks in server.js.
+  const COUNT_FACT_COLUMNS = `
+    c.id AS customer_id,
+    (SELECT count(*) FROM access_credentials x WHERE x.customer_id = c.id AND x.kategorie = 'provider')::int AS providers,
+    (SELECT count(*) FROM general_devices    x WHERE x.customer_id = c.id)::int                              AS devices,
+    (SELECT count(*) FROM general_devices    x WHERE x.customer_id = c.id AND x.location_id IS NOT NULL)::int AS devices_with_location,
+    (SELECT count(*) FROM general_devices    x WHERE x.customer_id = c.id AND btrim(x.ip_adresse) <> '')::int AS devices_with_ip,
+    (SELECT count(*) FROM it_users           x WHERE x.customer_id = c.id)::int                              AS users,
+    (SELECT count(*) FROM licenses           x WHERE x.customer_id = c.id)::int                              AS licenses,
+    (SELECT count(*) FROM licenses           x WHERE x.customer_id = c.id AND btrim(x.ablaufdatum) <> '')::int AS licenses_with_expiry,
+    (SELECT count(*) FROM documents          x WHERE x.customer_id = c.id AND x.deleted_at IS NULL)::int     AS documents,
+    (SELECT count(*) FROM racks              x WHERE x.customer_id = c.id)::int                              AS racks,
+    coalesce(btrim(c.notes), '') <> ''                                                                       AS has_notes,
+    -- "Ansprechpartner" wird als Dokument „Kontakte" erkannt (Titel oder Schlagwort), nicht
+    -- über eine eigene Tabelle: die gibt es nicht, und genau so beschreibt es Spec §6.2.
+    (SELECT count(*) FROM documents x
+      WHERE x.customer_id = c.id AND x.deleted_at IS NULL
+        AND (x.title ILIKE '%kontakt%' OR x.tags_json @> '["Kontakte"]'::jsonb))::int                        AS contact_documents`;
+
+  // Aus den drei Quellen (Standortzeilen, Zählzeile, überfällige Fristen) wird das Faktenobjekt,
+  // das lib/completeness.js erwartet. Einmal geschrieben, von beiden Wegen benutzt — sonst driften
+  // Einzel- und Sammelabfrage auseinander und der Wert auf dem Dashboard weicht vom Wert in der
+  // Kundenliste ab, ohne dass sich Daten geändert hätten.
+  function factsFrom(countRow, locationRows, overdue) {
+    const c = countRow || {};
+    return {
+      locations: (locationRows || []).map((l) => ({
+        id: l.id, name: l.name,
+        has_ip_range: l.has_ip_range, has_gateway: l.has_gateway, has_dns: l.has_dns,
+        has_domain: l.has_domain, has_domain_admin: l.has_domain_admin, has_backup: l.has_backup,
+      })),
+      providers: c.providers || 0,
+      devices: c.devices || 0,
+      devices_with_location: c.devices_with_location || 0,
+      devices_with_ip: c.devices_with_ip || 0,
+      users: c.users || 0,
+      licenses: c.licenses || 0,
+      licenses_with_expiry: c.licenses_with_expiry || 0,
+      documents: c.documents || 0,
+      racks: c.racks || 0,
+      has_contacts: Boolean(c.has_notes) || (c.contact_documents || 0) > 0,
+      contact_documents: c.contact_documents || 0,
+      overdue,
+    };
+  }
+
   async function collectFacts(customerId) {
     const [locRes, countRes, overdue] = await Promise.all([
       pool.query(
-        `SELECT l.id, l.name,
-                coalesce(btrim(n.ip_adressbereich), '') <> '' AS has_ip_range,
-                coalesce(btrim(n.gateway), '')         <> '' AS has_gateway,
-                coalesce(btrim(n.dns), '')             <> '' AS has_dns,
-                coalesce(btrim(n.domaene), '')         <> '' AS has_domain,
-                coalesce(btrim(n.domaenen_admin), '')  <> '' AS has_domain_admin,
-                coalesce(btrim(n.backup), '')          <> '' AS has_backup
+        `SELECT ${LOCATION_FACT_COLUMNS}
            FROM locations l
            LEFT JOIN network_overview n ON n.location_id = l.id
           WHERE l.customer_id = $1
           ORDER BY l.name, l.id`,
         [customerId]
       ),
-      pool.query(
-        `SELECT
-           (SELECT count(*) FROM access_credentials WHERE customer_id = $1 AND kategorie = 'provider')::int AS providers,
-           (SELECT count(*) FROM general_devices    WHERE customer_id = $1)::int                            AS devices,
-           (SELECT count(*) FROM general_devices    WHERE customer_id = $1 AND location_id IS NOT NULL)::int AS devices_with_location,
-           (SELECT count(*) FROM general_devices    WHERE customer_id = $1 AND btrim(ip_adresse) <> '')::int AS devices_with_ip,
-           (SELECT count(*) FROM it_users           WHERE customer_id = $1)::int                            AS users,
-           (SELECT count(*) FROM licenses           WHERE customer_id = $1)::int                            AS licenses,
-           (SELECT count(*) FROM licenses           WHERE customer_id = $1 AND btrim(ablaufdatum) <> '')::int AS licenses_with_expiry,
-           (SELECT count(*) FROM documents          WHERE customer_id = $1 AND deleted_at IS NULL)::int     AS documents,
-           (SELECT count(*) FROM racks              WHERE customer_id = $1)::int                            AS racks,
-           (SELECT coalesce(btrim(notes), '') <> '' FROM customers WHERE id = $1)                           AS has_notes,
-           -- "Ansprechpartner" wird als Dokument „Kontakte" erkannt (Titel oder Schlagwort), nicht
-           -- über eine eigene Tabelle: die gibt es nicht, und genau so beschreibt es Spec §6.2.
-           (SELECT count(*) FROM documents
-             WHERE customer_id = $1 AND deleted_at IS NULL
-               AND (title ILIKE '%kontakt%' OR tags_json @> '["Kontakte"]'::jsonb))::int                     AS contact_documents`,
-        [customerId]
-      ),
+      pool.query(`SELECT ${COUNT_FACT_COLUMNS} FROM customers c WHERE c.id = $1`, [customerId]),
       overdueCount(customerId),
     ]);
+    return factsFrom(countRes.rows[0], locRes.rows, overdue);
+  }
 
-    const c = countRes.rows[0];
-    return {
-      locations: locRes.rows.map((l) => ({
-        id: l.id, name: l.name,
-        has_ip_range: l.has_ip_range, has_gateway: l.has_gateway, has_dns: l.has_dns,
-        has_domain: l.has_domain, has_domain_admin: l.has_domain_admin, has_backup: l.has_backup,
-      })),
-      providers: c.providers,
-      devices: c.devices,
-      devices_with_location: c.devices_with_location,
-      devices_with_ip: c.devices_with_ip,
-      users: c.users,
-      licenses: c.licenses,
-      licenses_with_expiry: c.licenses_with_expiry,
-      documents: c.documents,
-      racks: c.racks,
-      has_contacts: Boolean(c.has_notes) || c.contact_documents > 0,
-      contact_documents: c.contact_documents,
-      overdue,
-    };
+  // Dieselben Fakten für ALLE lebenden Kunden auf einmal: vier Abfragen insgesamt, unabhängig von
+  // der Zahl der Kunden (Standorte, Zählungen, überfällige Assets, überfällige Lizenzen). Der Weg
+  // "je Kundenkarte eine Anfrage mit je einem Dutzend Zählungen" skaliert nicht, und die
+  // Kundenliste ist genau der Ort, an dem alle auf einmal gebraucht werden.
+  async function collectFactsForAll() {
+    const [locRes, countRes, overdueByCustomer] = await Promise.all([
+      pool.query(
+        `SELECT ${LOCATION_FACT_COLUMNS}
+           FROM locations l
+           JOIN customers c ON c.id = l.customer_id AND c.deleted_at IS NULL
+           LEFT JOIN network_overview n ON n.location_id = l.id
+          ORDER BY l.name, l.id`
+      ),
+      pool.query(`SELECT ${COUNT_FACT_COLUMNS} FROM customers c WHERE c.deleted_at IS NULL ORDER BY c.id`),
+      overdueCountForAll(),
+    ]);
+
+    const locationsByCustomer = new Map();
+    for (const row of locRes.rows) {
+      const list = locationsByCustomer.get(row.customer_id) || [];
+      list.push(row);
+      locationsByCustomer.set(row.customer_id, list);
+    }
+
+    return countRes.rows.map((row) => ({
+      customerId: row.customer_id,
+      facts: factsFrom(row, locationsByCustomer.get(row.customer_id) || [], overdueByCustomer.get(row.customer_id) || 0),
+    }));
   }
 
   // Überfällige Fristen: dieselbe Rechnung wie GET /api/ablauf (assets-routes.js), nicht eine
@@ -281,17 +327,36 @@ function register(app, deps) {
   // negatives daysLeft hat. Zugangsdaten-Rotationen zählen bewusst NICHT mit: sie sind eine
   // Erinnerung, keine Frist mit Ablaufdatum (Beschriftung der Prüfung: „Keine überfälligen Fristen",
   // Hinweis: „Überfällige Lizenzen, Domains oder Zertifikate erneuern").
+  function isOverdueAsset(item) {
+    return Number.isInteger(item.daysLeft) && item.daysLeft < 0;
+  }
+  function isOverdueLicense(row) {
+    const d = assets.daysUntil(row.ablaufdatum);
+    return Number.isInteger(d) && d < 0;
+  }
+
   async function overdueCount(customerId) {
     const [assetItems, licenseRows] = await Promise.all([
       assetsRoutes.expiringAssets(pool, { days: 0, customerId }),
       typeof expiringLicenses === "function" ? expiringLicenses(0, customerId) : [],
     ]);
-    const assetsOverdue = assetItems.filter((i) => Number.isInteger(i.daysLeft) && i.daysLeft < 0).length;
-    const licensesOverdue = licenseRows.filter((l) => {
-      const d = assets.daysUntil(l.ablaufdatum);
-      return Number.isInteger(d) && d < 0;
-    }).length;
-    return assetsOverdue + licensesOverdue;
+    return assetItems.filter(isOverdueAsset).length + licenseRows.filter(isOverdueLicense).length;
+  }
+
+  // Dieselbe Rechnung für alle Kunden auf einmal: beide Quellen kennen ohne Kundenfilter den
+  // ganzen Bestand und tragen die Kundennummer an jeder Zeile mit — es braucht also keine Abfrage
+  // je Kunde, nur eine Gruppierung hinterher. Gelöschte Kunden sind in beiden Abfragen bereits
+  // ausgeschlossen (`c.deleted_at IS NULL`).
+  async function overdueCountForAll() {
+    const [assetItems, licenseRows] = await Promise.all([
+      assetsRoutes.expiringAssets(pool, { days: 0 }),
+      typeof expiringLicenses === "function" ? expiringLicenses(0, null) : [],
+    ]);
+    const byCustomer = new Map();
+    const add = (id) => byCustomer.set(id, (byCustomer.get(id) || 0) + 1);
+    for (const item of assetItems) if (isOverdueAsset(item)) add(item.customerId);
+    for (const row of licenseRows) if (isOverdueLicense(row)) add(row.customer_id);
+    return byCustomer;
   }
 
   app.get("/api/customers/:id/completeness", async (req, res) => {
@@ -302,6 +367,21 @@ function register(app, deps) {
     const facts = await collectFacts(customerId);
     const { score, checks } = completeness.assess(facts);
     res.json({ score, checks, facts });
+  });
+
+  // Der Reifegrad ALLER lebenden Kunden in einer Anfrage — für die Kundenliste, die sonst je Karte
+  // eine eigene Anfrage mit je einem Dutzend Zählungen stellen müsste. Eigene Route statt einer
+  // Erweiterung von GET /api/customers, aus demselben Grund wie bei /api/customer-risks: die Liste
+  // soll sofort stehen, die Zahl darf nachwachsen. Geliefert wird nur der Prozentwert; die
+  // Prüfliste holt sich die Kachel des Kunden-Dashboards weiterhin einzeln.
+  app.get("/api/customer-completeness", async (req, res) => {
+    const all = await collectFactsForAll();
+    res.json({
+      items: all.map(({ customerId, facts }) => ({
+        customer_id: customerId,
+        score: completeness.assess(facts).score,
+      })),
+    });
   });
 
   // ===============================================================================================

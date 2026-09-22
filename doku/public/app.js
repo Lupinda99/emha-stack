@@ -1000,12 +1000,9 @@ async function renderCustomerList() {
       });
     });
 
-  // Doku-Reifegrad je Karte (Spec §6.2, completeness-ui.js). Eine Anfrage pro Kunde — vertretbar
-  // bei der Größenordnung dieser Liste und bewusst NACH dem Zeichnen angestoßen, damit die Liste
-  // nicht auf sie wartet. Jede Karte füllt sich für sich; scheitert eine, steht dort ein Satz.
-  view.querySelectorAll("[data-completeness-for]").forEach((slot) => {
-    mountCompletenessBadge(slot, slot.dataset.completenessFor);
-  });
+  // Doku-Reifegrad je Karte (Spec §6.2, completeness-ui.js): EINE Anfrage für alle Karten
+  // zusammen, bewusst NACH dem Zeichnen angestoßen, damit die Liste nicht auf sie wartet.
+  mountCompletenessBadges(document.getElementById("customer-list"));
 
   // Ein Feld für beides: tippen filtert sofort die Kundenliste (lokal, ohne Anfrage), und ab
   // zwei Zeichen kommen zusätzlich die Volltexttreffer aus der ganzen Dokumentation dazu.
@@ -4621,7 +4618,14 @@ function recordSortValue(item, f) {
 // Off-/Onboarding-Checkliste zu einem Benutzer (Spec §6.4). Der Server baut das Dokument aus dem
 // verknüpften Gerät und den Kanten zusammen; hier wird nur angestoßen und danach dorthin
 // gesprungen — das fertige Dokument IST die Rückmeldung. Passwörter stehen nie darin.
+//
+// `checklistInFlight` sperrt den zweiten Klick: zwischen Klick und Sprung vergeht eine spürbare
+// Zeit (das Dokument wird erst gebaut), und ohne Sperre entstünden aus einem Doppelklick zwei
+// gleich betitelte Checklisten, von denen eine sofort wieder gelöscht werden müsste.
+let checklistInFlight = false;
 async function createItUserChecklist(item, kind) {
+  if (checklistInFlight) return;
+  checklistInFlight = true;
   try {
     const res = await api(`/api/it-users/${item.id}/checklist`, {
       method: "POST",
@@ -4632,6 +4636,8 @@ async function createItUserChecklist(item, kind) {
     window.location.hash = `/kunden/${cid}/dokumente/${res.document_id}`;
   } catch (err) {
     alert(`Checkliste konnte nicht angelegt werden: ${err.message}`);
+  } finally {
+    checklistInFlight = false;
   }
 }
 
