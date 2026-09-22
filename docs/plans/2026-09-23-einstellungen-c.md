@@ -73,7 +73,7 @@ Verlaufseintrag geschrieben, keine Mail. Die Timeline zeigt „SLA-Reaktionsfris
 
 ## Eingang `POST /api/internal/mail/inbound` (tickets)
 
-Vor der INTERNAL_SECRET-Sperre registriert, prüft `X-Internal-Auth` = `SETTINGS_INTERNAL_SECRET`
+Vor der INTERNAL_SECRET-Sperre registriert, prüft `X-Internal-Auth` = `TICKETS_INBOUND_SECRET` (nur settings + tickets kennen es; Sicherheitsreview)
 (timing-safe) **vor** dem Lesen des Rumpfs (bis 30 MB). Rumpf wie Vertrag 5.5, zusätzlich optional
 `headers: {name: wert}` — **Bitte an A:** settings sollte `Auto-Submitted`, `Precedence`,
 `List-Id`, `Return-Path`, `X-Auto-Response-Suppress` mitschicken, sonst erkennt handleMail()
@@ -86,7 +86,7 @@ Auto-Antworten nur an Betreff/Absender.
 | 404 | falsches oder fehlendes Secret |
 | 500 `verarbeitung-fehlgeschlagen` | handleMail wirft (z. B. Datenbank) → später erneut |
 | 503 `durch-umgebung-belegt` + `Retry-After: 300` | `TICKETS_IMAP_*` gesetzt. **Bewusst 5xx**: settings lässt die Nachricht ungelesen; zeigen beide auf dasselbe Postfach, holt tickets' eigener Abruf sie, statt dass settings sie als gelesen markiert und dem eigenen Abruf entzieht |
-| 503 `nicht-eingerichtet` | tickets hat kein `SETTINGS_INTERNAL_SECRET` |
+| 404 | kein `TICKETS_INBOUND_SECRET` gesetzt: Endpunkt zu (auch GET) |
 
 `GET /api/internal/mail/inbound` → `{accepting, reason}` — **Bitte an A:** damit kann settings den
 Schalter „Eingehende Mails als Tickets übernehmen" als „durch Umgebung belegt" sperren (settings
@@ -133,3 +133,17 @@ lokal mit `node --test test/*.test.js` gelaufen; CI (Linux) unverändert.
    Vorgabe „an" in settings wirkt zusätzlich.
 5. tickets-Verwaltung „E-Mail-Konto" hat neue Texte (Link `data-link="app:settings"`) — nicht im
    Browser geprüft (kein laufender Stack hier); beim Staging-Test hell/dunkel ansehen.
+
+## Nachtrag Sicherheitsreview (2026-09-23)
+
+1. Der Eingang (`POST`/`GET /api/internal/mail/inbound`) nimmt nur noch `TICKETS_INBOUND_SECRET`
+   an. `SETTINGS_INTERNAL_SECRET` (kennen auch status/share/doku) → 404. Ohne gesetztes Secret ist
+   der Endpunkt zu (404). settings-Umstellung und Compose-Eintrag für tickets macht A.
+2. Mails ohne Message-ID: Ersatz-ID = SHA-256 über Absender, Betreff, Datum und die ersten 500
+   Zeichen des Texts (ersatzweise HTML). Eine erneut gelieferte Mail wird als `dublette` erkannt.
+3. Die Eingangsbestätigung läuft im Hintergrund (`followUps`; `handleMail()` wartet nicht mehr auf
+   `hooks.confirm`). Der Eingang antwortet sofort, settings' 30-s-Grenze kann nicht mehr ablaufen.
+   Gilt auch für den eigenen IMAP-Abruf.
+
+Tests: tickets 288 grün (+3: Secret-Trennung/geschlossener Endpunkt, Wiederholung ohne Message-ID,
+Antwort vor Versand bei langsamem Mailserver).

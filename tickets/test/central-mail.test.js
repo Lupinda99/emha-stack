@@ -12,6 +12,7 @@ const http = require("http");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-central-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.SETTINGS_INTERNAL_SECRET = "settings-geheim";
+process.env.TICKETS_INBOUND_SECRET = "eingang-geheim";
 process.env.SETTINGS_URL = "http://127.0.0.1:3530";
 process.env.PUBLIC_BASE_URL = "https://tickets.example";
 for (const k of ["TICKETS_SMTP_HOST", "TICKETS_SMTP_PORT", "TICKETS_SMTP_FROM", "TICKETS_IMAP_HOST", "TICKETS_IMAP_USER", "TICKETS_IMAP_PASS", "CUSTOMERS_INTERNAL_SECRET"]) delete process.env[k];
@@ -26,6 +27,8 @@ const { getDb } = require("../lib/db");
 const calls = [];
 let statusReply = { configured: true, kind: "smtp", from: "service@firma.example", inbound: true };
 let sendStatus = 200;
+let sendDelayMs = 0;
+let sentCounter = 0;
 const fake = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
@@ -38,7 +41,9 @@ const fake = http.createServer((req, res) => {
     if (req.url === "/api/internal/mail/send") {
       res.statusCode = sendStatus;
       if (sendStatus === 503) return res.end(JSON.stringify({ error: "kein-konnektor" }));
-      return res.end(JSON.stringify({ ok: true, messageId: `<zentral-${calls.length}@firma.example>` }));
+      const reply = JSON.stringify({ ok: true, messageId: `<zentral-${++sentCounter}@firma.example>` });
+      if (sendDelayMs) return setTimeout(() => res.end(reply), sendDelayMs);
+      return res.end(reply);
     }
     if (req.url === "/api/internal/notify") return res.end(JSON.stringify({ sent: 1, skipped: [] }));
     res.statusCode = 404;
@@ -51,7 +56,7 @@ let app;
 let base;
 const ANNA = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "anna@example", "X-Authentik-Groups": "admins|tool-tickets" };
 const BEN = { ...ANNA, "X-Authentik-Username": "b.keller", "X-Authentik-Name": "Ben Keller", "X-Authentik-Email": "ben@example", "X-Authentik-Groups": "tool-tickets" };
-const SETTINGS = { "X-Internal-Auth": "settings-geheim" };
+const SETTINGS = { "X-Internal-Auth": "eingang-geheim" };
 
 async function call(method, url, { body, headers = ANNA } = {}) {
   const res = await fetch(base + url, {
@@ -90,6 +95,7 @@ beforeEach(() => {
   calls.length = 0;
   statusReply = { configured: true, kind: "smtp", from: "service@firma.example", inbound: true };
   sendStatus = 200;
+  sendDelayMs = 0;
 });
 
 // --- Reihenfolge der Versandwege -----------------------------------------------------------------
@@ -322,6 +328,60 @@ test("Eingang: falsches oder fehlendes Secret → 404, nichts verarbeitet", asyn
   // INTERNAL_SECRET (Caddy) reicht NICHT — der Eingang gehört settings.
   const r3 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "test" } });
   assert.equal(r3.status, 404);
+  // SETTINGS_INTERNAL_SECRET reicht ebenfalls NICHT — das kennen auch status/share/doku.
+  const r4 = await call("POST", "/api/internal/mail/inbound", { body: inboundMail(), headers: { "X-Internal-Auth": "settings-geheim" } });
+  assert.equal(r4.status, 404);
+  const r5 = await call("GET", "/api/internal/mail/inbound", { headers: { "X-Internal-Auth": "settings-geheim" } });
+  assert.equal(r5.status, 404);
+});
+
+test("Eingang: ohne TICKETS_INBOUND_SECRET ist der Endpunkt zu (404), auch mit leerem Header", async () => {
+  const saved = process.env.TICKETS_INBOUND_SECRET;
+  delete process.env.TICKETS_INBOUND_SECRET;
+  const closedApp = createApp();
+  process.env.TICKETS_INBOUND_SECRET = saved;
+  const closed = closedApp.listen(3533);
+  await new Promise((r) => closed.once("listening", r));
+  try {
+    for (const headers of [{}, { "X-Internal-Auth": "" }, SETTINGS, { "X-Internal-Auth": "settings-geheim" }]) {
+      const res = await fetch("http://127.0.0.1:3533/api/internal/mail/inbound", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(inboundMail()) });
+      assert.equal(res.status, 404);
+    }
+  } finally {
+    closed.close();
+  }
+});
+
+test("Eingang: Wiederholung einer Mail OHNE Message-ID ergibt kein zweites Ticket", async () => {
+  const msg = inboundMail({ messageId: "", subject: "Ohne Kennung", text: "Drucker druckt nicht", date: "2026-09-23T08:15:00.000Z" });
+  const first = await call("POST", "/api/internal/mail/inbound", { body: msg, headers: SETTINGS });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.action, "ticket");
+  const again = await call("POST", "/api/internal/mail/inbound", { body: msg, headers: SETTINGS });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.action, "dublette");
+  // Nur HTML, kein Text: ebenfalls stabil.
+  const html = inboundMail({ messageId: "", subject: "Nur HTML", text: "", html: "<p>Hallo</p>", date: "2026-09-23T08:16:00.000Z" });
+  assert.equal((await call("POST", "/api/internal/mail/inbound", { body: html, headers: SETTINGS })).data.action, "ticket");
+  assert.equal((await call("POST", "/api/internal/mail/inbound", { body: html, headers: SETTINGS })).data.action, "dublette");
+  // Andere Mail desselben Absenders ist keine Dublette.
+  const other = await call("POST", "/api/internal/mail/inbound", { body: { ...msg, text: "Anderer Text" }, headers: SETTINGS });
+  assert.equal(other.data.action, "ticket");
+});
+
+test("Eingang: Antwort kommt sofort, die Eingangsbestätigung läuft im Hintergrund", async () => {
+  sendDelayMs = 1500;
+  const started = Date.now();
+  const res = await fetch(`${base}/api/internal/mail/inbound`, { method: "POST", headers: { ...SETTINGS, "content-type": "application/json" }, body: JSON.stringify(inboundMail({ subject: "Langsamer Mailserver" })) });
+  const elapsed = Date.now() - started;
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.action, "ticket");
+  assert.ok(elapsed < 1000, `Antwort nach ${elapsed} ms — wartet nicht auf den Versand`);
+  await app.settleFollowUps();
+  assert.ok(sends().some((s) => s.to[0] === "karl@kunde.example" && /Anfrage eingegangen: Langsamer Mailserver/.test(s.subject)));
+  const out = getDb().prepare("SELECT * FROM mail_messages WHERE ticket_id = ? AND direction = 'out'").get(data.ticketId);
+  assert.ok(out, "Bestätigung im Mail-Protokoll, nachdem der Hintergrund fertig ist");
 });
 
 test("Eingang: neue Nachricht → 200 + Ticket, Eingangsbestätigung über den Konnektor, gleiche Nachricht erneut → 200 Dublette", async () => {
