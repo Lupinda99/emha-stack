@@ -119,6 +119,38 @@ test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kac
   assert.equal(summary.items.find((i) => i.label === "Abläufe (90 Tage)").value, 0);
 });
 
+// Kunden im zentralen Papierkorb (lokal active = false) gelten für die internen Endpunkte als
+// unbekannt (offene Punkte 2026-09-22). Das Pool-Double spielt die Datenbank: eine Kundenzeile
+// mit active = false, die nur dann gefunden wird, wenn die Abfrage NICHT nach active filtert.
+function poolWithInactiveCustomer() {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (/FROM customers/.test(sql)) {
+        const row = { id: 7, active: false };
+        return { rows: /active IS NOT FALSE/.test(sql) && row.active === false ? [] : [{ id: row.id }] };
+      }
+      return { rows: [{ n: 1 }] };
+    },
+  };
+}
+
+test("findLocalId: ohne activeOnly findet es auch inaktive Kunden (Deep-Link, Assistent)", async () => {
+  assert.equal(await findLocalId(poolWithInactiveCustomer(), "c-weg"), 7);
+});
+
+test("findLocalId: mit activeOnly ist ein inaktiver Kunde unbekannt", async () => {
+  assert.equal(await findLocalId(poolWithInactiveCustomer(), "c-weg", { activeOnly: true }), null);
+});
+
+test("buildDevices/buildUsers/buildSummary: Kunde im zentralen Papierkorb -> null (404)", async () => {
+  assert.equal(await buildDevices(poolWithInactiveCustomer(), "c-weg"), null);
+  assert.equal(await buildUsers(poolWithInactiveCustomer(), "c-weg"), null);
+  assert.equal(await buildSummary(poolWithInactiveCustomer(), "c-weg", { domain: "example.test" }), null);
+});
+
 // Kachel „Doku-Reifegrad" fürs Cockpit (Übersicht-Runde 2026-09-22).
 function summaryPool() {
   return fakePool([

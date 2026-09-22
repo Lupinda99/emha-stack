@@ -167,6 +167,8 @@ async function renderDocumentsView(customerId) {
 
 async function renderDocumentsSection(container, customerId) {
   const state = docListStateFor(customerId);
+  // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern die Knöpfe in den Seitenkopf.
+  const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
   container.innerHTML = loadingTextHtml("Lädt Dokumente...");
   const data = await api(`/api/customers/${customerId}/documents${docQuery(state)}`);
 
@@ -189,10 +191,16 @@ async function renderDocumentsSection(container, customerId) {
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
           <span class="muted">${docCountLabel(data, state)}</span>
-          <span class="cluster">
+          ${
+            // Auf der Kundenseite stehen „Dokument anlegen" (Hauptaktion) und „Vorlagen" (Mehr-Menü,
+            // Gruppe „Dokumente") im Seitenkopf — siehe unten, setItDokuTabActions.
+            itDokuHost
+              ? ""
+              : `<span class="cluster">
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-ghost btn-sm" id="doc-templates-btn">Vorlagen</button>` : ""}
             ${meState.canWrite && !state.showDeleted ? `<button type="button" class="btn btn-primary btn-sm" id="doc-new-btn">+ Neues Dokument</button>` : ""}
-          </span>
+          </span>`
+          }
         </div>
         ${listSortControlVisible(data.items, state) ? listSortControlHtml(DOC_SORT_OPTIONS, state) : ""}
         <p class="hint doc-hint">${escapeHtml(DOC_SECRET_HINT)}</p>
@@ -233,6 +241,15 @@ async function renderDocumentsSection(container, customerId) {
   });
   container.querySelector("#doc-new-btn")?.addEventListener("click", () => openNewDocumentDialog(customerId, state.folder));
   container.querySelector("#doc-templates-btn")?.addEventListener("click", () => openDocumentTemplatesDialog());
+  if (itDokuHost) {
+    const writable = meState.canWrite && !state.showDeleted;
+    setItDokuTabActions({
+      primary: writable ? { label: "Dokument anlegen", run: () => openNewDocumentDialog(customerId, state.folder) } : null,
+      key: "documents",
+      groupLabel: "Dokumente",
+      items: writable ? [{ label: "Vorlagen verwalten", run: () => openDocumentTemplatesDialog() }] : [],
+    });
+  }
   container.querySelectorAll(".doc-restore-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await api(`/api/documents/${btn.dataset.id}/restore`, { method: "POST" });

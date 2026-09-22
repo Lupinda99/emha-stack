@@ -528,7 +528,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 .port-popover input[type="text"] { width: 100%; }
 .port-popover .actions { margin-top: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .port-popover.rack-menu { padding: var(--space-1); }
-/* .account-item aus tokens.css trägt Knopf wie Link schon gleich — hier nur die Spalte drumherum. */
+/* .menu-item aus tokens.css (dasselbe wie im Mehr-Menü) trägt Knopf wie Link gleich — hier nur die Spalte drumherum. */
 .rack-menu-items { display: flex; flex-direction: column; min-width: 200px; }
 /* „Gerät A, Port 7 → Schrank B / Gerät C, Port 3" im Verbindungsdialog: Schrank- und Gerätenamen
    sind lange Wörter ohne Trennstellen und müssen umbrechen dürfen, statt aus dem Dialog zu laufen
@@ -662,9 +662,11 @@ button.summary-row:hover { background: var(--accent-wash); }
 
 /* Zwei feste Spalten statt auto-fit: mit drei Spuren brach die vierte Karte in
    eine ausgefranste 3+1-Zeile mit einem Loch daneben. */
-.dash-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-4); align-items: start; }
+/* minmax(0, …) statt 1fr: eine Spur „1fr“ wird nie schmaler als ihr breitester Inhalt (lange Dateinamen
+   in der Agent-Karte, Code) — auf 390 px lief die Übersicht damit 16 px über (offene Punkte 2026-09-22). */
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 @media (min-width: 1000px) {
-  .dash-grid { grid-template-columns: 1fr 1fr; }
+  .dash-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 .dash-card {
   background: var(--card);
@@ -681,6 +683,10 @@ button.summary-row:hover { background: var(--accent-wash); }
   margin-bottom: var(--space-4);
 }
 .dash-card-head h2 { margin: 0; font-size: var(--fs-md); }
+/* Kopfknöpfe einer Karte (Standorte: „Daten importieren", „+ Standort") umbrechen auf schmalen
+   Schirmen, statt über den Kartenrand zu laufen (offene Punkte 2026-09-22). */
+.dash-card-head { flex-wrap: wrap; row-gap: var(--space-2); }
+.dash-card-head > div { flex-wrap: wrap; }
 .dash-subsection { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .dash-subsection h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); color: var(--muted); }
 
@@ -1702,6 +1708,20 @@ a.tab-btn { display: inline-flex; align-items: center; }
 /* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
 .netz-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
 .netz-folds > .fold { min-width: 0; }
+
+/* Stammdaten als Leseansicht (offene Punkte 2026-09-22): drei Gruppen nebeneinander, darin eine
+   Definitionsliste — Bezeichnung klein darüber, Wert darunter. Auf schmalen Schirmen untereinander. */
+.netz-stamm-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+.netz-stamm-head .doku-subsection-title { margin: 0; }
+.netz-stamm-count { font-size: var(--fs-sm); font-weight: 400; margin-left: var(--space-2); }
+.netz-stamm-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3) var(--space-5); }
+.netz-stamm-group { min-width: 0; }
+.netz-stamm-group h3 { font-size: var(--fs-sm); margin: 0 0 var(--space-2); padding-bottom: var(--space-1); border-bottom: 1px solid var(--border); }
+.netz-dl { margin: 0; display: grid; gap: var(--space-2); }
+.netz-dl-row { min-width: 0; }
+.netz-dl dt { font-size: var(--fs-xs); color: var(--muted); }
+.netz-dl dd { margin: 0; overflow-wrap: anywhere; }
+.netz-link { font-size: var(--fs-sm); margin-left: var(--space-1); }
 /* Reiter ohne Hauptaktion (Netzwerk): der leere Platzhalter soll keine Lücke vor „Mehr" lassen. */
 #itdoku-primary:empty { display: none; }
 
@@ -1715,5 +1735,3 @@ a.tab-btn { display: inline-flex; align-items: center; }
 #itdoku-content .rt-section-head { border-bottom: 0; padding-bottom: 0; }
 #itdoku-content .rt-section-head:not(:has(button:not([style*="display:none"]):not([style*="display: none"]))) { display: none; }
 
-/* Dokumente-Reiter: „Dokument anlegen" steht als Hauptaktion im Kopf der Kundenseite. */
-#itdoku-content #doc-new-btn { display: none; }

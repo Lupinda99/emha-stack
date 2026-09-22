@@ -146,6 +146,9 @@ async function renderAssetsView(customerId) {
 
 async function renderAssetsSection(container, customerId) {
   const state = assetListStateFor(customerId);
+  // Auf der Kundenseite (Reiter „Lizenzen & Verträge") stehen Anlegen, CSV und Asset-Typen im
+  // Mehr-Menü des Seitenkopfs (Gruppe „Verträge & Dienste") — ein Menümuster für ganz doku.
+  const itDokuHost = !!container.closest("#itdoku-content") && typeof setItDokuTabActions === "function";
   container.innerHTML = loadingTextHtml("Lädt Assets...");
   const data = await api(`/api/customers/${customerId}/assets${assetQuery(state)}`);
 
@@ -168,12 +171,12 @@ async function renderAssetsSection(container, customerId) {
                </button>`
             : ""
         }
-        ${meState.isAdmin ? `<a class="btn btn-ghost btn-sm" href="#/verwaltung/asset-typen">Asset-Typen verwalten</a>` : ""}
+        ${meState.isAdmin && !itDokuHost ? `<a class="btn btn-ghost btn-sm" href="#/verwaltung/asset-typen">Asset-Typen verwalten</a>` : ""}
       </aside>
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
           <span class="muted">${assetCountLabel(data, state)}</span>
-          <span class="cluster">
+          <span class="cluster"${itDokuHost ? ' style="display:none"' : ""}>
             ${
               activeType && !state.showDeleted
                 ? `<a class="btn btn-ghost btn-sm" href="/api/customers/${customerId}/assets/export.csv?type=${activeType.id}" download>CSV</a>`
@@ -222,6 +225,18 @@ async function renderAssetsSection(container, customerId) {
   container.querySelector("#asset-new-btn")?.addEventListener("click", () =>
     openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload)
   );
+  if (itDokuHost) {
+    const writable = meState.canWrite && !state.showDeleted;
+    setItDokuTabActions({
+      key: "assets",
+      groupLabel: "Verträge & Dienste",
+      items: [
+        writable && { label: "Asset anlegen", run: () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload) },
+        activeType && !state.showDeleted && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
+        meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/verwaltung/asset-typen" },
+      ],
+    });
+  }
   container.querySelectorAll(".asset-restore-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       await api(`/api/assets/${btn.dataset.id}/restore`, { method: "POST" });

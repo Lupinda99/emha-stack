@@ -174,21 +174,35 @@ function openRackPopover(anchorEl, html, extraClass) {
   return el;
 }
 
-// Überfallmenü eines Geräts im Schrank (⋯). Dieselben Klassen wie das Werkzeuge-Menü der
+// Überfallmenü eines Geräts im Schrank (⋯). Dieselben Klassen wie das Mehr-Menü der
 // Kopfzeile, damit ein Überfallmenü überall gleich aussieht und sich gleich verhält.
 // items: {label, onClick, danger?} oder {label, href}.
 function openRackMenu(anchorEl, items) {
-  const html = `<div class="rack-menu-items">${items
+  const html = `<div class="rack-menu-items" role="menu">${items
     .map((it, i) =>
       it.href
-        ? `<a class="account-item" href="${escapeHtml(it.href)}" data-rack-menu="${i}">${escapeHtml(it.label)}</a>`
-        : `<button type="button" class="account-item${it.danger ? " is-danger" : ""}" data-rack-menu="${i}">${escapeHtml(
+        ? `<a class="menu-item" role="menuitem" href="${escapeHtml(it.href)}" data-rack-menu="${i}">${escapeHtml(it.label)}</a>`
+        : `<button type="button" class="menu-item${it.danger ? " is-danger" : ""}" role="menuitem" data-rack-menu="${i}">${escapeHtml(
             it.label
           )}</button>`
     )
     .join("")}</div>`;
   const el = openRackPopover(anchorEl, html, "rack-menu");
   if (!el) return null;
+  // Pfeiltasten wie im gemeinsamen Mehr-Menü (shared/more-menu.js); Esc schließt schon das Popover.
+  el.addEventListener("keydown", (ev) => {
+    const list = Array.from(el.querySelectorAll(".menu-item"));
+    const i = list.indexOf(document.activeElement);
+    let next = null;
+    if (ev.key === "ArrowDown") next = list[(i + 1) % list.length];
+    else if (ev.key === "ArrowUp") next = list[(i - 1 + list.length) % list.length];
+    else if (ev.key === "Home") next = list[0];
+    else if (ev.key === "End") next = list[list.length - 1];
+    if (next) {
+      ev.preventDefault();
+      next.focus();
+    }
+  });
   el.querySelectorAll("[data-rack-menu]").forEach((node) => {
     node.addEventListener("click", () => {
       const item = items[Number(node.dataset.rackMenu)];
