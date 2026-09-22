@@ -1346,8 +1346,8 @@ app.get("/share/:token/attachments/:attachmentId/download", shareLimiter, async 
 const PDF_ACCENT = "#1f4e79";
 const PDF_ACCENT_LIGHT = "#cfe0ee";
 const PDF_TEXT = "#171b20";
-const PDF_MUTED = "#5b6167";
-const PDF_BORDER = "#d3d6cf";
+const PDF_MUTED = "#586573";
+const PDF_BORDER = "#dce2e8";
 
 // Renders **bold**/`code` markdown as a properly word-wrapped paragraph with per-word font
 // switching. Deliberately NOT using pdfkit's built-in `continued: true` text mode for this: mixing

@@ -55,18 +55,18 @@
      Drei Ebenen, mehr nicht: die Seite, eine Fläche darauf, und ein Feld, das
      darin vertieft liegt. Wer eine vierte Ebene braucht, braucht in Wahrheit
      eine andere Anordnung. */
-  --bg: #e9ebe6;                /* die Seite */
-  --card: #f8f8f5;              /* Karte, Panel, Dialog */
-  --border: #d3d6cf;            /* Haarlinie, 1px, nie dicker */
+  --bg: #f3f5f7;                /* die Seite (2026-09-22: vom Dashboard-Redesign übernommen, kühleres Blaugrau statt warmem Salbeigrau) */
+  --card: #fcfdfd;              /* Karte, Panel, Dialog */
+  --border: #dce2e8;            /* Haarlinie, 1px, nie dicker */
 
   --text: #171b20;
-  --muted: #5b6167;             /* Nebentext, Beschriftungen, Einheiten */
+  --muted: #586573;             /* Nebentext, Beschriftungen, Einheiten */
 
   /* --- Akzent --------------------------------------------------------------
      Kabelblau. --accent färbt Text und Linien, --accent-solid füllt Flächen
      mit weißer Schrift darauf. Im hellen Thema gleich, im dunklen nicht —
      deshalb sind sie nicht austauschbar. */
-  --accent: #1f4e79;            /* 8,1:1 auf --bg */
+  --accent: #1f4e79;            /* 7,9:1 auf --bg */
   --accent-solid: #1f4e79;      /* 8,7:1 gegen weiße Schrift */
   --accent-solid-hover: #163a5c;
 
@@ -87,9 +87,9 @@
      Nie Farbe allein. Jede Zustandsanzeige trägt zusätzlich ein Zeichen, eine
      Form oder ein Wort — sonst ist sie für farbfehlsichtige Nutzer keine
      Aussage, sondern eine Behauptung. */
-  --ok: #3f7d4e;                /* 4,6:1 */
-  --warn: #8a6400;              /* 5,0:1 */
-  --danger: #dc2626;            /* 4,5:1 */
+  --ok: #3f7d4e;                /* 4,8:1 */
+  --warn: #856009;              /* 5,6:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
+  --danger: #b42332;            /* 6,4:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
   --info: var(--accent);
   --neutral: var(--muted);
 
@@ -205,25 +205,25 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #14171c;
-  --card: #1b1f26;
-  --border: #2c313b;
+  --bg: #14191f;                /* 2026-09-22: vom Dashboard-Redesign übernommen */
+  --card: #1d242d;
+  --border: #36414d;
 
   --text: #eef0ea;
-  --muted: #9aa0a8;
+  --muted: #afbdca;
 
-  --accent: #5b9bd5;            /* 6,1:1 auf dunklem --bg */
+  --accent: #5b9bd5;            /* 6,0:1 auf dunklem --bg */
   --accent-solid: #2f6fae;      /* 5,3:1 gegen weiße Schrift */
   --accent-solid-hover: #24578c;
   --accent-wash: rgba(91, 155, 213, 0.10);
   --accent-wash-strong: rgba(91, 155, 213, 0.16);
 
-  --ok: #6aae7c;                /* 6,2:1 */
-  --warn: #d9a441;              /* 7,3:1 */
-  --danger: #f87171;
+  --ok: #6aae7c;                /* 5,9:1 */
+  --warn: #e6c271;              /* 9,2:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
+  --danger: #ff9b9e;            /* 7,8:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
 
   /* Im Dunklen tragen die Ränder, nicht die Schatten. --shadow-sm ist
-     absichtlich leer: ein Schatten unter einer Karte auf #14171c ist nicht zu
+     absichtlich leer: ein Schatten unter einer Karte auf #14191f ist nicht zu
      sehen, er trübt nur die Kante. */
   --shadow-sm: none;
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);

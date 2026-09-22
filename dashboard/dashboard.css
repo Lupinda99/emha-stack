@@ -1,22 +1,22 @@
-/* Dashboard-only layout. Shared brand, shell and API contracts stay reusable. */
+/* Dashboard-only layout. Shared brand, shell and API contracts stay reusable.
+   2026-09-22: --workspace-bg/-surface/-border/-muted/-danger/-warning waren die
+   Quelle, aus der die Farbe stackweit in shared/tokens.css uebernommen wurde
+   (siehe --bg/--card/--border/--muted/--danger/--warn dort). Hier jetzt nur noch
+   Aliase, damit es eine einzige Quelle bleibt statt zwei, die auseinanderlaufen
+   koennen. --workspace-subtle/--workspace-radius sind Dashboard-eigen, dafuer
+   gibt es (noch) kein geteiltes Gegenstueck. */
 :root {
-  --workspace-bg: #f3f5f7;
-  --workspace-surface: #fcfdfd;
-  --workspace-border: #dce2e8;
+  --workspace-bg: var(--bg);
+  --workspace-surface: var(--card);
+  --workspace-border: var(--border);
   --workspace-subtle: #eaf0f5;
-  --workspace-muted: #586573;
-  --workspace-danger: #b42332;
-  --workspace-warning: #856009;
+  --workspace-muted: var(--muted);
+  --workspace-danger: var(--danger);
+  --workspace-warning: var(--warn);
   --workspace-radius: 12px;
 }
 :root[data-theme="dark"] {
-  --workspace-bg: #14191f;
-  --workspace-surface: #1d242d;
-  --workspace-border: #36414d;
   --workspace-subtle: #253342;
-  --workspace-muted: #afbdca;
-  --workspace-danger: #ff9b9e;
-  --workspace-warning: #e6c271;
 }
 body { min-height: 100dvh; background: var(--workspace-bg); font-size: 16px; }
 button, input, select { font-family: inherit; }

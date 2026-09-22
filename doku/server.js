@@ -6491,8 +6491,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
 const PDF_ACCENT = "#1f4e79";
 const PDF_ACCENT_LIGHT = "#cfe0ee";
 const PDF_TEXT = "#171b20";
-const PDF_MUTED = "#5b6167";
-const PDF_BORDER = "#d3d6cf";
+const PDF_MUTED = "#586573";
+const PDF_BORDER = "#dce2e8";
 const PDF_MARGIN = 40;
 
 // Alpine's font-dejavu package (installed in the Dockerfile) — an actual embedded Unicode TTF,
