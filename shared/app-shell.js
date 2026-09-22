@@ -90,6 +90,7 @@
     { slug: "go", label: "Kampagnen", customerAware: true },
     { slug: "sites", label: "Websites", customerAware: false },
     { slug: "profile", label: "Mein Profil", customerAware: false },
+    { slug: "settings", label: "Einstellungen", customerAware: false },
   ];
 
   const GROUP_LABELS = {

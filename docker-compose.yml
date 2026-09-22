@@ -59,6 +59,8 @@ volumes:
   tickets_data:
   runbooks_data:
   emergency_data:
+  # Einstellungen (2026-09-23): Unternehmen, Mail-Konnektor (Geheimnisse verschluesselt), Prefs, Protokoll.
+  settings_data:
 
 services:
   caddy:
@@ -97,6 +99,7 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       # Ops-Console (2026-09-22): drittes Geheimnis fuer /api/console/*, das NUR Caddy und
       # customers kennen — siehe Snippet console_api in caddy/Caddyfile. Bewusst in keiner App.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
@@ -165,6 +168,9 @@ services:
       AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL}
       AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD}
       AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+      # Blueprint settings-service-account.yaml liest den Token-Schluessel per !Env (Dienstkonto
+      # svc-settings fuer „Benutzer & Rechte"). Leer = der Token-Eintrag entfaellt (conditions).
+      AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
     volumes:
       - authentik_media:/data
       - authentik_templates:/templates
@@ -329,6 +335,10 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js — hier fuer
+      # den woechentlichen Fristen-Digest (notify doku.deadlines_weekly).
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PGHOST: postgresql
       PGUSER: doku
       PGPASSWORD: ${DOKU_PG_PASS}
@@ -427,6 +437,9 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://share.${DOMAIN}
       # Optional: E-Mail bei Download/Upload einer Freigabe (share/lib/notify.js). Fehlten bis
       # 2026-09-21 in Compose komplett — die Funktion war im Stack nie erreichbar.
@@ -512,6 +525,9 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://status.${DOMAIN}
       # Nur zum Lesen von doku:3000/metrics (Warteschlangentiefe fuer die Statusseite).
       DOKU_INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
@@ -658,6 +674,10 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js; dasselbe
+      # Secret prueft der zentrale Mail-Eingang POST /api/internal/mail/inbound.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
@@ -724,5 +744,38 @@ services:
       PUBLIC_BASE_URL: https://emergency.${DOMAIN}
     volumes:
       - emergency_data:/data
+    networks:
+      - web
+
+  # settings: Einstellungen (docs/superpowers/specs/2026-09-23-einstellungen-design.md) —
+  # Unternehmen, zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benachrichtigungen,
+  # Benutzer & Rechte ueber die Authentik-API (Dienstkonto svc-settings), Protokoll.
+  # Im Netz web, damit authentik-server:9000 (API) und tickets:3000 (Mail-Eingang) erreichbar sind.
+  settings:
+    <<: *service-hardening
+    build: ./settings
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      <<: *branding-env
+      # Eigene Internal-Auth (Caddy + App-Backends) und zugleich das Secret, mit dem settings den
+      # Mail-Eingang von tickets aufruft — dieselbe Variable, zwei Namen im Code.
+      INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
+      # Geheimnisse danach neu einzugeben — mit anderem Schluessel gilt der Konnektor als nicht eingerichtet.
+      SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}
+      AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
+      AUTHENTIK_API_URL: http://authentik-server:9000
+      TICKETS_URL: http://tickets:3000
+      PUBLIC_BASE_URL: https://settings.${DOMAIN}
+    volumes:
+      - settings_data:/data
     networks:
       - web

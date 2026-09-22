@@ -616,6 +616,27 @@ customers.{$DOMAIN} {
 	import sso_app customers:3000 {env.CUSTOMERS_INTERNAL_SECRET}
 }
 
+# settings: Einstellungen (docs/superpowers/specs/2026-09-23-einstellungen-design.md). Alles hinter
+# SSO; Admin-Bereiche prueft die App selbst (Gruppe admins bzw. Superuser). Die interne API
+# (/api/internal/*: Mail-Status, Versand, notify, Firmendaten) ist nur fuer die App-Backends im
+# Docker-Netz — derselbe Grund wie bei customers: dieser Host wird mit dem Secret gestempelt, das die
+# interne API prueft. Am Rand: 404.
+settings.{$DOMAIN} {
+	import accesslog
+	import security_headers
+	import hardening
+	import app_csp
+	import perf
+
+	import shared_assets
+	import console_api
+	@settings_internal path /api/internal/*
+	handle @settings_internal {
+		respond 404
+	}
+	import sso_app settings:3000 {env.SETTINGS_INTERNAL_SECRET}
+}
+
 # tickets: alles hinter SSO, ausser dem Kunden-Meldeformular (/f/<token>, seine JSON-API und die
 # zwei statischen Dateien der Formularseite). Gleiches Split-Muster wie status/share: jeder Zweig
 # in einem handle-Block, strip_client_identity auf Site-Ebene.

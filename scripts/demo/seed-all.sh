@@ -21,7 +21,7 @@ for a in "$@"; do
     *) APPS+=("$a") ;;
   esac
 done
-[ ${#APPS[@]} -gt 0 ] || APPS=(doku know go status share speak lookup labels customers tickets runbooks emergency)
+[ ${#APPS[@]} -gt 0 ] || APPS=(doku know go status share speak lookup labels customers tickets runbooks emergency settings)
 
 fehler=0
 for app in "${APPS[@]}"; do

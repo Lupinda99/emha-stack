@@ -397,3 +397,25 @@ entries:
       policy: !KeyOf policy-tool-emergency
       order: 0
       enabled: true
+
+  # Einstellungen (2026-09-23): jeder angemeldete Mitarbeiter stellt dort seine eigenen
+  # Benachrichtigungen ein. Die Admin-Bereiche (Unternehmen, E-Mail, Benutzer & Rechte, Protokoll)
+  # prueft settings selbst (Gruppe admins oder Superuser) — deshalb keine Gruppe tool-settings, sonst
+  # erschiene sie als schaltbares Modul in der Rechte-Matrix, ohne etwas zu bewirken.
+  - model: authentik_policies_expression.expressionpolicy
+    id: policy-settings
+    identifiers:
+      name: settings-access
+    attrs:
+      expression: |
+        return True
+
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, settings]]
+      policy: !KeyOf policy-settings
+    attrs:
+      target: !Find [authentik_core.application, [slug, settings]]
+      policy: !KeyOf policy-settings
+      order: 0
+      enabled: true

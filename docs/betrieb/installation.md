@@ -36,6 +36,7 @@ Jede App liegt unter `<app>.<domain>`, das Dashboard selbst unter `<domain>`, SS
 | tickets | `tickets.<domain>` | Service Desk: Tickets mit SLA, Zeiterfassung, Wartungsverträge, Leistungsnachweis; Kunden-Meldeformular ohne Login unter `/f/<token>` ([docs/module/tickets.md](../module/tickets.md)) |
 | runbooks | `runbooks.<domain>` | Abläufe als Checkliste (Onboarding, Offboarding, Wartung) mit Vorlagen, Durchläufen und Nachweis ([docs/module/runbooks.md](../module/runbooks.md)) |
 | emergency | `emergency.<domain>` | IT-Notfallhandbuch und Notfallkarte je Kunde, druckfertig ([docs/module/emergency.md](../module/emergency.md)) |
+| settings | `settings.<domain>` | Einstellungen: eigene Benachrichtigungen (alle); für Administratoren Unternehmensdaten, zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte über die Authentik-API, Protokoll |
 
 Jede App steht hinter Authentik-SSO (Forward-Auth über Caddy); Anmeldung und Benutzerverwaltung
 laufen ausschließlich über `auth.<domain>`.
@@ -131,7 +132,7 @@ Zugriff:
 - **`tool-<app>`** — Zugang zu genau einer App. Aktuell mit eigener Gruppe ausgestattet:
   `tool-know`, `tool-doku`, `tool-convert`, `tool-lookup`, `tool-speak`, `tool-pass`, `tool-share`,
   `tool-sites`, `tool-go`. Die übrigen Apps (`status`, `labels`, `profile`, `customers`, `tickets`,
-  `runbooks`, `emergency`) stehen jedem angemeldeten Benutzer offen, ohne dass eine Gruppe vergeben werden
+  `runbooks`, `emergency`, `settings`) stehen jedem angemeldeten Benutzer offen, ohne dass eine Gruppe vergeben werden
   muss (Policy `return True` im Blueprint `access-control.yaml`). Die Gruppen `tool-status`,
   `tool-labels`, `tool-tickets`, `tool-runbooks`, `tool-emergency` sind trotzdem angelegt: wer eine
   dieser Apps einschränken will, ersetzt im Blueprint die Expression der jeweiligen Policy durch die

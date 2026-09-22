@@ -58,6 +58,8 @@ const MODULES = [
   { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: false, capabilities: [] },
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
   { slug: "profile", label: "Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
+  // settings (2026-09-23): offen für alle (eigene Benachrichtigungen); Admin-Bereiche prüft die App.
+  { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
 ];
 
 const GROUPS = ["kunden", "service", "infra", "toolbox"];
