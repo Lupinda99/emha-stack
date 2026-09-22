@@ -32,9 +32,19 @@ function secretMatches(req, secret) {
 // central_id -> lokale customers.id, nur unter lebenden (nicht in dokus eigenem Papierkorb
 // liegenden) Kunden. Eine unbekannte central_id liefert null — beide Aufrufer (Router unten,
 // Tests) machen daraus eine 404, nie einen 500.
-async function findLocalId(pool, centralId) {
+//
+// `activeOnly` (2026-09-22, offene Punkte): Kunden, die im Kundenstamm im Papierkorb liegen
+// (lokal `active = false`), gelten für die internen Endpunkte (summary/devices/users) als
+// unbekannt — ein anderes Modul soll über einen gelöschten Kunden weder Geräte noch Benutzer
+// erfahren. Die übrigen Aufrufer in server.js bleiben bewusst ohne diesen Filter: die
+// Deep-Link-Auflösung muss auch inaktive Kunden finden (die Kundenliste zeigt sie auf Wunsch
+// an), und der Assistent verlöre sonst seine Eingrenzung und sähe ALLE Kunden.
+async function findLocalId(pool, centralId, { activeOnly = false } = {}) {
   if (!centralId) return null;
-  const { rows } = await pool.query(`SELECT id FROM customers WHERE central_id = $1 AND deleted_at IS NULL`, [centralId]);
+  const { rows } = await pool.query(
+    `SELECT id FROM customers WHERE central_id = $1 AND deleted_at IS NULL${activeOnly ? " AND active IS NOT FALSE" : ""}`,
+    [centralId]
+  );
   return rows.length ? rows[0].id : null;
 }
 
@@ -45,7 +55,7 @@ async function findLocalId(pool, centralId) {
 // geschrieben zu werden — dieselbe Begründung wie beim Ablauf-Dashboard selbst
 // (assets-routes.js, GET /api/ablauf).
 async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials, completenessScore } = {}) {
-  const customerId = await findLocalId(pool, centralId);
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
   // App nach außen gibt, trägt die ZENTRALE ID im Query, nie die lokale — die lokale Zeile ist
@@ -143,7 +153,7 @@ function agentSeverity(lastContact) {
 // Geräte ohne Zugangsdaten (Auftrag Punkt 1: general_devices UND das feste Rack-Geräteinventar
 // (devices), aber keine Passwörter/Benutzernamen — die Kundenfabrik braucht nur den Bestand).
 async function buildDevices(pool, centralId) {
-  const customerId = await findLocalId(pool, centralId);
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   const [rackRes, generalRes] = await Promise.all([
     pool.query(
@@ -191,7 +201,7 @@ function toInternalUser(row) {
 }
 
 async function buildUsers(pool, centralId) {
-  const customerId = await findLocalId(pool, centralId);
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   const { rows } = await pool.query(
     `SELECT id, benutzer, email FROM it_users
