@@ -1702,5 +1702,15 @@ a.tab-btn { display: inline-flex; align-items: center; }
 /* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
 .netz-folds { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
 
+/* Das Mehr-Menü der Kundenseite ist lang (Reiter-Werkzeuge + Kunde + Ausgeben + Werkzeuge): es
+   rollt in sich, statt unten aus dem Fenster zu laufen. */
+.more-menu-list { max-height: min(75vh, 40rem); overflow-y: auto; overscroll-behavior: contain; }
+
+/* Kopf einer Datensatzliste auf der Kundenseite: „Anlegen" und die Werkzeuge stehen im Seitenkopf,
+   hier bleiben nur die Sammelaktionen, die erst bei einer Auswahl erscheinen — ohne Auswahl also
+   keine leere Leiste mit Trennlinie. */
+#itdoku-content .rt-section-head { border-bottom: 0; padding-bottom: 0; }
+#itdoku-content .rt-section-head:not(:has(button:not([style*="display:none"]):not([style*="display: none"]))) { display: none; }
+
 /* Dokumente-Reiter: „Dokument anlegen" steht als Hauptaktion im Kopf der Kundenseite. */
 #itdoku-content #doc-new-btn { display: none; }
