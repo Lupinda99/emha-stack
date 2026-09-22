@@ -395,8 +395,8 @@ test("toggleTask akzeptiert nummerierte Listenmarker, genau wie der Renderer", (
   assert.equal(docs.toggleTask("1) [ ] Klammer-Variante", 0, true), "1) [x] Klammer-Variante");
 });
 
-test("Renderer-Index und toggleTask-Index treffen dieselbe Zeile — auch mit Codezaun und nummerierter Liste", () => {
-  const src = "- [ ] a\n\n```\n- [ ] fake\n```\n\n1. [ ] b\n2. [x] c";
+test("Renderer-Index und toggleTask-Index treffen dieselbe Zeile — Codezaun, nummerierte Liste, Zitat und verschachteltes Zitat", () => {
+  const src = "- [ ] a\n\n```\n- [ ] fake\n```\n\n1. [ ] b\n2. [x] c\n\n> - [ ] quoted\n\n> > - [ ] nested quoted";
   const html = md.render(src);
   // Je Index: sichtbarer Text UND ob die Checkbox im Renderer schon angehakt ist — damit wir
   // toggleTask gezielt in den JEWEILS ANDEREN Zustand schicken und garantiert eine echte
@@ -406,7 +406,10 @@ test("Renderer-Index und toggleTask-Index treffen dieselbe Zeile — auch mit Co
   const re = /<input type="checkbox" data-task-index="(\d+)"( checked)? disabled>\s*<span>([^<]*)<\/span>/g;
   let m;
   while ((m = re.exec(html))) byIndex.set(Number(m[1]), { text: m[3], checked: !!m[2] });
-  assert.deepEqual([...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v.text), ["a", "b", "c"]);
+  assert.deepEqual(
+    [...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v.text),
+    ["a", "b", "c", "quoted", "nested quoted"]
+  );
 
   for (const [index, { text, checked }] of byIndex) {
     const out = docs.toggleTask(src, index, !checked);
@@ -416,5 +419,43 @@ test("Renderer-Index und toggleTask-Index treffen dieselbe Zeile — auch mit Co
     assert.equal(changed.length, 1, `toggleTask(${index}) hätte genau eine Zeile ändern müssen`);
     assert.ok(after[changed[0]].includes(text), `die geänderte Zeile passt nicht zu "${text}" (Index ${index})`);
     assert.ok(after[changed[0]].includes(checked ? "[ ]" : "[x]"));
+    // Zitat-Marker bleiben in der zurückgeschriebenen Zeile erhalten — genau das war der Fund aus
+    // Review-Runde 2: der Rohtext trägt sie noch, auch wenn der Renderer sie längst abgestreift hat.
+    const before_prefix_gt_count = (before[changed[0]].match(/>/g) || []).length;
+    const after_prefix_gt_count = (after[changed[0]].match(/>/g) || []).length;
+    assert.equal(after_prefix_gt_count, before_prefix_gt_count, `Zitat-Marker in Zeile ${changed[0]} dürfen sich nicht ändern`);
   }
+});
+
+// --- Fix Runde 2: Aufgaben in Blockzitaten (auch verschachtelt) -----------------------------
+//
+// Fund aus dem Review: derselbe Fehlertyp wie Runde 1 (Renderer und toggleTask zählten
+// unterschiedliche Zeilenmengen), diesmal bei Aufgaben innerhalb eines ">"-Zitats. Der
+// strukturelle Fix (statt einer dritten Nachbesserung an einer zweiten Implementierung):
+// toggleTask zählt nicht mehr selbst — markdown.taskLines() läuft denselben Baum wie render()
+// ab und liefert die Rohtext-Zeile jeder Aufgabe direkt. Eine künftige Markdown-Feinheit kann
+// damit nicht mehr zwischen Renderer und API auseinanderlaufen, weil es nur noch einen Zähler gibt.
+
+test("markdown.taskLines() findet Aufgaben in einem Zitat und in einem doppelt verschachtelten Zitat", () => {
+  const src = "- [ ] a\n\n> - [ ] quoted\n> > - [ ] double quoted";
+  // Zeile 0 = a, Zeile 2 = "> - [ ] quoted", Zeile 3 = "> > - [ ] double quoted".
+  assert.deepEqual(md.taskLines(src), [0, 2, 3]);
+  assert.deepEqual(docs.taskLineIndices(src), [0, 2, 3], "documents.js muss dieselbe Antwort liefern wie der Renderer");
+});
+
+test("ein Codezaun INNERHALB eines Zitats wird genauso übersprungen wie ein normaler — render() und toggleTask stimmen überein", () => {
+  const src = "> ```\n> - [ ] fake im zitierten Codezaun\n> ```\n\n> - [ ] echte zitierte Aufgabe";
+  const html = md.render(src);
+  assert.equal((html.match(/data-task-index/g) || []).length, 1, "die Zeile im zitierten Codezaun darf nicht zählen");
+  assert.match(html, /<pre class="md-pre"><code>- \[ \] fake im zitierten Codezaun<\/code><\/pre>/);
+  assert.deepEqual(docs.taskLineIndices(src), [4]);
+  assert.equal(docs.toggleTask(src, 0, true), "> ```\n> - [ ] fake im zitierten Codezaun\n> ```\n\n> - [x] echte zitierte Aufgabe");
+});
+
+test("toggleTask schreibt eine zitierte Aufgabenzeile mit erhaltenem '>'-Präfix zurück", () => {
+  assert.equal(docs.toggleTask("> - [ ] quoted", 0, true), "> - [x] quoted");
+  assert.equal(docs.toggleTask("> > - [ ] doppelt zitiert", 0, true), "> > - [x] doppelt zitiert");
+  assert.equal(docs.toggleTask("  > - [ ] eingerücktes Zitat", 0, true), "  > - [x] eingerücktes Zitat");
+  // und zurück:
+  assert.equal(docs.toggleTask("> - [x] quoted", 0, false), "> - [ ] quoted");
 });

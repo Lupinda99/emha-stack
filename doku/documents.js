@@ -68,59 +68,44 @@ function normalizeBody(value) {
   return str(value, MAX_BODY).replace(/\r\n?/g, "\n");
 }
 
-// MUSS mit der Aufgaben-Zählung des Renderers übereinstimmen (public/markdown.js: RE_TASK,
-// RE_ITEM, RE_FENCE in blocks()/collectList()) — sonst trifft ein Klick auf Checkbox n im Browser
-// eine andere Zeile als die, die dort mit data-task-index="n" angezeigt wurde. Bei einer Änderung
-// der Zählregel dort MUSS taskLineIndices() hier mitgezogen werden (und umgekehrt).
-//
-// Zwei Regeln, in genau dieser Reihenfolge, wie beim Renderer:
-//   1. Codezäune (``` oder ~~~) schlucken ihren gesamten Inhalt ungeprüft — eine "- [ ] "-Zeile
-//      DARIN ist Beispieltext, keine Aufgabe (der Renderer sieht sie nie, weil er Codeblöcke
-//      vollständig konsumiert, bevor er auf Listenpunkte prüft).
-//   2. Ein Listenpunkt beginnt mit "-"/"*"/"+" ODER einem nummerierten Marker ("1." / "1)") —
-//      RE_ITEM im Renderer unterscheidet hier nicht, RE_TASK_LINE also auch nicht.
-const RE_TASK_LINE = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+)\[( |x|X)\]\s/;
-const RE_FENCE_LINE = /^ {0,3}(```|~~~)/;
-
-// Liefert die Zeilenindizes (0-basiert, im per "\n" gesplitteten Rohtext) aller Aufgabenzeilen in
-// Dokumentreihenfolge — Index n hier ist derselbe Index, den der Renderer als data-task-index="n"
-// ausgibt. Anders als der volle Markdown-Parser in public/markdown.js reicht hier ein einfacher
-// Zeilenscan, weil toggleTask nur die REIHENFOLGE und die tatsächliche Zeilennummer im Rohtext
-// braucht, keinen Baum — solange er dieselben zwei Regeln beachtet wie der Renderer (s. o.).
+// WELCHE Rohtext-Zeile zu welchem Aufgaben-Index (data-task-index im gerenderten HTML) gehört,
+// entscheidet EIN EINZIGER Parser — derselbe, den render() benutzt (public/markdown.js:
+// blocks()/collectList()/taskLines()) — nicht eine zweite, von Hand nachgebaute Zählung hier.
+// Genau eine zweite Implementierung war der wiederkehrende Fehler zweier Review-Runden: erst
+// zählte sie Codezäune mit, dann fehlten nummerierte Listenmarker, dann Aufgaben in Zitaten —
+// jede Markdown-Feinheit, die render() kennt und eine eigene Nachzählung nicht, war ein neuer
+// Fund. taskLineIndices(bodyMd)[n] ist jetzt nur noch ein dünner Aufruf von markdown.taskLines():
+// die Rohtext-Zeilennummer der n-ten Aufgabe, egal wie tief sie in Listen/Zitaten steckt oder ob
+// ein Codezaun (auch innerhalb eines Zitats) etwas Ähnliches enthält.
 function taskLineIndices(bodyMd) {
-  const lines = normalizeBody(bodyMd).split("\n");
-  const out = [];
-  let fenceMarker = null; // aktiver Zaun ("```"/"~~~"), null = außerhalb eines Codeblocks
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (fenceMarker) {
-      if (new RegExp("^ {0,3}" + fenceMarker).test(line)) fenceMarker = null; // schließende Zeile
-      continue; // Inhalt eines Codeblocks zählt nie als Aufgabe, egal wie er aussieht
-    }
-    const fence = line.match(RE_FENCE_LINE);
-    if (fence) {
-      fenceMarker = fence[1];
-      continue;
-    }
-    if (RE_TASK_LINE.test(line)) out.push(i);
-  }
-  return out;
+  return markdown.taskLines(normalizeBody(bodyMd));
 }
+
+// Die Klammer-Erkennung INNERHALB der einen getroffenen Zeile (wo genau steht "[ ]"/"[x]") braucht
+// trotzdem eine eigene, kleine Regel: toggleTask fasst nur diese eine Zeile an, nicht den ganzen
+// Baum. Sie muss dieselben Listenmarker wie RE_ITEM im Renderer akzeptieren ("-"/"*"/"+"
+// oder nummeriert) — UND beliebig viele führende Zitat-Marker ("> ", auch verschachtelt "> > ")
+// überspringen dürfen: render() sieht diese Marker nicht mehr (die Zitat-Rekursion hat sie längst
+// abgestreift), aber im Rohtext stehen sie noch davor und MÜSSEN beim Zurückschreiben erhalten
+// bleiben — genau das war der Fund aus Review-Runde 2.
+const RE_TASK_LINE = /^((?:\s*>\s?)*\s*(?:[-*+]|\d{1,9}[.)])\s+)\[( |x|X)\]\s/;
 
 // Ergebnis null heißt: dieser Index existiert nicht (mehr) in diesem Dokument — z. B. weil
 // zwischenzeitlich jemand die Aufgabe entfernt hat, oder weil der Index über die Anzahl der
 // Aufgabenzeilen hinausgeht.
 function toggleTask(bodyMd, index, checked) {
   if (!Number.isInteger(index) || index < 0) return null;
-  const indices = taskLineIndices(bodyMd);
-  if (index >= indices.length) return null;
-  const lines = normalizeBody(bodyMd).split("\n");
-  const i = indices[index];
-  const m = lines[i].match(RE_TASK_LINE);
+  const body = normalizeBody(bodyMd);
+  const target = taskLineIndices(body)[index];
+  if (!Number.isInteger(target)) return null;
+  const lines = body.split("\n");
+  const m = lines[target].match(RE_TASK_LINE);
+  if (!m) return null; // sollte nie passieren — würde bedeuten, dass RE_TASK_LINE von RE_TASK/RE_ITEM abweicht
   const mark = checked ? "x" : " ";
   // m[0] endet auf genau das eine Leerzeichen nach der schließenden Klammer — alles davor
-  // (Einrückung + Marker + "[x]") wird ersetzt, alles ab diesem Leerzeichen bleibt stehen.
-  lines[i] = `${m[1]}[${mark}]${lines[i].slice(m[0].length - 1)}`;
+  // (Zitat-Marker + Einrückung + Listenmarker + "[x]") wird ersetzt, alles ab diesem Leerzeichen
+  // (der übrige Zeilentext) bleibt stehen.
+  lines[target] = `${m[1]}[${mark}]${lines[target].slice(m[0].length - 1)}`;
   return lines.join("\n");
 }
 

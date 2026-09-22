@@ -487,6 +487,28 @@ if (!enabled) {
     assert.ok(a.body.document.body_md.includes("- [ ] fake"));
   });
 
+  // Fix Runde 2: derselbe Fehlertyp wie Runde 1, diesmal bei Aufgaben in einem Blockzitat (auch
+  // doppelt verschachtelt "> > "). Der "> "-Marker steht nur im Rohtext, render() zeigt ihn nicht
+  // mehr an (die Zitat-Rekursion hat ihn abgestreift) — /task muss ihn trotzdem unverändert stehen
+  // lassen, wenn es nur das Kästchen umschaltet.
+  test("/task trifft die richtige Zeile auch in einem Zitat, und lässt das '>'-Präfix unangetastet", async () => {
+    const cid = await customer("Doku-Test Aufgaben Zitat");
+    const doc = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Mit Zitat",
+      body_md: "- [ ] a\n\n> - [ ] quoted\n\n> > - [ ] nested quoted",
+    })).body.document;
+
+    const quoted = await json("POST", `/api/documents/${doc.id}/task`, { index: 1, checked: true });
+    assert.equal(quoted.status, 200);
+    assert.ok(quoted.body.document.body_md.includes("> - [x] quoted"), "der '>'-Marker muss erhalten bleiben");
+    assert.ok(quoted.body.document.body_md.includes("- [ ] a"), "die andere Aufgabe bleibt unberührt");
+
+    const nested = await json("POST", `/api/documents/${quoted.body.document.id}/task`, { index: 2, checked: true });
+    assert.equal(nested.status, 200);
+    assert.ok(nested.body.document.body_md.includes("> > - [x] nested quoted"), "beide '>'-Marker müssen erhalten bleiben");
+    assert.ok(nested.body.document.body_md.includes("> - [x] quoted"), "die vorher gesetzte Aufgabe bleibt gesetzt");
+  });
+
   // --- Verlauf -------------------------------------------------------------------------------------
 
   test("jede Änderung steht im Verlauf — angelegt, geändert, gelöscht, exportiert", async () => {
