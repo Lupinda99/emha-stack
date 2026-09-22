@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { toCsv, validateRange, CSV_HEADER, groupByActivity } = require("../lib/report");
+const { toCsv, validateRange, CSV_HEADER, groupByActivity, csvCell } = require("../lib/report");
 
 test("toCsv: BOM, CRLF, Semikolon-Trenner, Escaping, gruppiert nach Zeitart mit Summenzeilen", () => {
   const report = {
@@ -43,6 +43,24 @@ test("groupByActivity: Altbestand ohne Zeitart wird zu AZ0 bzw. AZOB", () => {
   assert.deepEqual(groups.map((g) => [g.code, g.minutes, g.billedMinutes]), [["AZ0", 15, 15], ["AZOB", 20, 0]]);
   // Innerhalb der Gruppe nach Datum sortiert.
   assert.deepEqual(groups[0].entries.map((e) => e.workedOn), ["2026-01-01", "2026-01-02"]);
+});
+
+test("csvCell: Formelanfänge werden mit ' entschärft, Zahlen bleiben Zahlen", () => {
+  assert.equal(csvCell("=HYPERLINK(\"http://x\")"), '"\'=HYPERLINK(""http://x"")"');
+  assert.equal(csvCell("+49 731 1234"), "'+49 731 1234");
+  assert.equal(csvCell("-Rückruf"), "'-Rückruf");
+  assert.equal(csvCell("@SUMME(A1)"), "'@SUMME(A1)");
+  assert.equal(csvCell("\tTab"), "'\tTab");
+  assert.equal(csvCell("\rCR"), "\"'\rCR\"");
+  // Zahlen und zahlenförmige Texte (deutsche Beträge) unverändert.
+  assert.equal(csvCell(-15), "-15");
+  assert.equal(csvCell("-1,50"), "-1,50");
+  assert.equal(csvCell(90), "90");
+  assert.equal(csvCell("Fernwartung"), "Fernwartung");
+  // Auch im fertigen Export: Beschreibung mit Formel wird entschärft.
+  const csv = toCsv({ tickets: [{ number: 1, title: "=1+1", entries: [{ workedOn: "2026-01-01", authorName: "A", minutes: 5, billable: true, description: "=cmd|' /C calc'!A0" }] }], totals: { minutes: 5, billableMinutes: 5, nonBillableMinutes: 0, entries: 1 } });
+  assert.ok(csv.includes(";'=1+1;"), csv);
+  assert.ok(csv.includes(";'=cmd|' /C calc'!A0;"), csv);
 });
 
 test("validateRange: nur echte Tage, Ende nicht vor Anfang", () => {

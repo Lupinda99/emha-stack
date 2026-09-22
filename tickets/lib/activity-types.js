@@ -8,15 +8,17 @@
 //
 // Spezifikation: docs/superpowers/specs/2026-09-22-uebersicht-design.md, Abschnitt 2.2.
 
-// Ab Werk. `billable`/`countsQuota` als 0/1, weil sie so in SQLite stehen.
+// Ab Werk. `billable`/`countsQuota` als 0/1, weil sie so in SQLite stehen. Takt ab Werk überall 0:
+// der Altbestand wird zu AZ0, und ein vorgegebener Takt würde schon abgerechnete Monate im
+// Nachweis rückwirkend anders runden. Einen Takt stellt der Admin unter „Zeitarten" selbst ein.
 const DEFAULT_TYPES = [
-  { code: "AZ0", label: "AZ0 – Normale Arbeit", billable: 1, countsQuota: 1, factor: 1, roundMinutes: 15, sort: 10 },
+  { code: "AZ0", label: "AZ0 – Normale Arbeit", billable: 1, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 10 },
   { code: "AZG", label: "AZ Garantie", billable: 0, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 20 },
   { code: "MSP1", label: "MSP Level 1", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 30 },
   { code: "MSP2", label: "MSP Level 2", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 40 },
   { code: "MSP3", label: "MSP Level 3", billable: 0, countsQuota: 1, factor: 1, roundMinutes: 0, sort: 50 },
   { code: "AZOB", label: "AZ ohne Berechnung (Kulanz/intern)", billable: 0, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 60 },
-  { code: "AZN", label: "AZ Notdienst / außerhalb Geschäftszeit", billable: 1, countsQuota: 1, factor: 1.5, roundMinutes: 15, sort: 70 },
+  { code: "AZN", label: "AZ Notdienst / außerhalb Geschäftszeit", billable: 1, countsQuota: 1, factor: 1.5, roundMinutes: 0, sort: 70 },
   { code: "ANF", label: "Anfahrt", billable: 1, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 80 },
 ];
 

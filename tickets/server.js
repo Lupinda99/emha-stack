@@ -1212,6 +1212,11 @@ function createApp() {
   app.delete("/api/activity-types/:code", requireAdmin, (req, res) => {
     const existing = AT.get(db, String(req.params.code || "").toUpperCase());
     if (!existing) return res.status(404).json({ error: "Nicht gefunden" });
+    // AZ0 und AZOB sind die Ziele, auf die Altaufrufer mit `billable` abgebildet werden
+    // (validate.js, Assistent, Migration) — ohne sie liefe jede solche Buchung ins Leere.
+    if (existing.code === AT.FALLBACK_CODE || existing.code === AT.NON_BILLABLE_CODE) {
+      return res.status(409).json({ error: `Die Zeitart „${existing.code}“ ist fest eingebaut (Vorgabe für abrechenbare bzw. nicht abrechenbare Zeit) und lässt sich nicht löschen — Bezeichnung, Takt und Faktor sind änderbar.` });
+    }
     const used = activityTypeUsage().get(existing.code) || 0;
     if (used > 0) return res.status(409).json({ error: `${used} Tätigkeit(en) tragen diese Zeitart — bitte deaktivieren statt löschen`, entryCount: used });
     const contracts = db.prepare("SELECT COUNT(*) AS n FROM contracts WHERE default_activity_type = ?").get(existing.code).n;

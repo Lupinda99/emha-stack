@@ -12,6 +12,7 @@
 const { ticketSla } = require("./sla");
 const { isIsoDay } = require("./contracts");
 const { activeCustomerSql } = require("./visibility");
+const { csvCell } = require("./report");
 
 const DAY_MS = 24 * 3600 * 1000;
 const ACTIVE_CUSTOMER = activeCustomerSql("t.customer_id");
@@ -197,10 +198,7 @@ function overview(db, { from, to, now = Date.now(), topLimit = 10 }) {
 
 // --- CSV je Tabelle -----------------------------------------------------------------------------
 // Semikolon und BOM wie im Leistungsnachweis, damit Excel in deutscher Einstellung direkt passt.
-function csvCell(v) {
-  const s = v == null ? "" : String(v);
-  return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+// Zellen über csvCell aus lib/report.js — inklusive Schutz gegen CSV-Formelinjektion.
 
 function buildCsv(header, rows) {
   return "﻿" + [header, ...rows].map((line) => line.map(csvCell).join(";")).join("\r\n") + "\r\n";

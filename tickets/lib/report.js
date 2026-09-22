@@ -143,8 +143,12 @@ function groupByActivity(report, types = new Map()) {
   return list;
 }
 
+// Eine CSV-Zelle. Text, der mit = + - @ Tab oder CR beginnt, bekommt ein vorangestelltes ' —
+// sonst läse Excel eine Tätigkeitsbeschreibung wie „=HYPERLINK(…)" als Formel (CSV-Injection).
+// Zahlen (auch negative, deutsch formatiert) bleiben unverändert, damit gerechnet werden kann.
 function csvCell(v) {
-  const s = v == null ? "" : String(v);
+  let s = v == null ? "" : String(v);
+  if (typeof v !== "number" && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:[.,]\d+)?$/.test(s)) s = `'${s}`;
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
@@ -180,4 +184,4 @@ function validateRange(from, to) {
   return null;
 }
 
-module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, LOCATION_WORDS };
+module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, LOCATION_WORDS };

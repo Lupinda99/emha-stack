@@ -113,6 +113,20 @@ Screenshots (lokal, nicht im Repo; Scratchpad der Sitzung
    Kartenansicht (Werte rechts abgeschnitten) — für `.is-cards` aufgehoben. Ebenso behoben: in
    der gestapelten Faktenliste der Seitenspalte wurde die Beschriftungsbreite zur Höhe.
 
+## Nachbesserung nach Review (Orchestrator)
+
+1. **Kein Takt ab Werk:** AZ0 und AZN starten mit Takt 0 (statt 15). Der Altbestand wird zu AZ0,
+   ein vorgegebener Takt hätte schon abgerechnete Monate im Nachweis rückwirkend neu gerundet.
+   Den Takt stellt der Admin unter „Zeitarten" ein; die Rundungstests setzen ihn vorher per PATCH.
+   Abweichung von der Spec-Tabelle (dort Takt 15) — bewusst.
+2. **Von–Bis entfernen:** Das Formular sendet leere Von/Bis ausdrücklich als `null`; PATCH und
+   POST akzeptieren das (Test).
+3. **AZ0 und AZOB nicht löschbar** (409 mit Erklärung; Löschknopf in der Oberfläche ausgeblendet),
+   weil `billable` von Altaufrufern darauf abgebildet wird.
+4. **CSV-Formelinjektion:** `csvCell` (jetzt nur noch in `lib/report.js`, von Rechnungs-CSV und
+   Berichte-CSV mitbenutzt) setzt vor Text, der mit `= + - @`, Tab oder CR beginnt, ein `'`;
+   Zahlen und zahlenförmige Beträge bleiben unverändert (Test).
+
 ## Offene Punkte
 
 - Ticket-Papierkorb (siehe Entscheidung 1) — braucht eine Entscheidung und eine eigene Runde.

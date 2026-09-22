@@ -255,6 +255,12 @@ function readActivity(scope, prefix, { withExtras = true } = {}) {
     body.endedAt = to;
     body.minutes = span;
   } else {
+    // Leere Von/Bis ausdrücklich senden: sonst ließe sich eine gespeicherte Uhrzeit an einer
+    // bestehenden Tätigkeit nie wieder entfernen (PATCH lässt fehlende Felder, wie sie sind).
+    if (withExtras) {
+      body.startedAt = null;
+      body.endedAt = null;
+    }
     if (minutes == null || minutes <= 0) return { error: "Dauer angeben: Minuten (30), h:mm (1:30) oder Stunden (1,5)." };
     if (minutes > 1440) return { error: "Höchstens 24 Stunden je Tätigkeit." };
     body.minutes = minutes;
@@ -439,7 +445,7 @@ async function renderActivityTypesPage() {
         ${me.isAdmin ? `<td><div class="cluster">
           <button type="button" class="btn btn-ghost btn-sm at-edit" data-code="${escapeHtml(t.code)}">Bearbeiten</button>
           <button type="button" class="btn btn-ghost btn-sm at-toggle" data-code="${escapeHtml(t.code)}" data-active="${t.active ? 1 : 0}">${t.active ? "Deaktivieren" : "Aktivieren"}</button>
-          ${t.entryCount === 0 ? `<button type="button" class="btn btn-danger btn-sm at-del" data-code="${escapeHtml(t.code)}">Löschen</button>` : ""}
+          ${t.entryCount === 0 && t.code !== "AZ0" && t.code !== "AZOB" ? `<button type="button" class="btn btn-danger btn-sm at-del" data-code="${escapeHtml(t.code)}">Löschen</button>` : ""}
         </div></td>` : ""}
       </tr>`).join("")}</tbody>
     </table></div>

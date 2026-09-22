@@ -43,6 +43,9 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   await call("GET", "/api/me");
   await call("GET", "/api/me", { headers: USER });
+  // Ab Werk gibt es keinen Takt (rückwirkende Rundung des Altbestands) — die Rundungsfälle unten
+  // brauchen 15 Minuten, also stellt der Admin ihn hier ein.
+  for (const code of ["AZ0", "AZN"]) await call("PATCH", `/api/activity-types/${code}`, { body: { roundMinutes: 15 } });
   customerId = (await call("POST", "/api/customers", { body: { name: "Musterbau GmbH" } })).data.id;
   quotaContract = (await call("POST", "/api/contracts", { body: { customerId, name: "Paket 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: "2026-01-01", hourlyRate: 100 } })).data.id;
   mspContract = (await call("POST", "/api/contracts", { body: { customerId, name: "MSP", kind: "flatrate", period: "monat", periodStart: "2026-01-01", defaultActivityType: "msp2" } })).data.id;
@@ -104,6 +107,8 @@ test("Migration 5 hebt Altbestand an: billable=1 → AZ0, billable=0 → AZOB, c
     { minutes: 20, billable: 0, activity_type: "AZOB", location: "remote", created_by: "alt" },
   ]);
   assert.deepEqual(AT.list(db).map((t) => t.code), ["AZ0", "AZG", "MSP1", "MSP2", "MSP3", "AZOB", "AZN", "ANF"]);
+  // Kein Takt ab Werk: der Altbestand (jetzt AZ0) rechnet im Nachweis genau wie vorher.
+  assert.ok(AT.list(db).every((t) => t.roundMinutes === 0));
   // Idempotent: ein zweiter Start ändert nichts und wirft nicht.
   assert.doesNotThrow(() => migrate(db));
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_types").get().n, 8);
@@ -244,6 +249,21 @@ test("Tätigkeit ändern: PATCH ändert nur gesendete Felder, Rechte: Ersteller,
   const OTHER = { ...USER, "X-Authentik-Username": "c.dritter", "X-Authentik-Name": "C" };
   assert.equal((await call("PATCH", `/api/time-entries/${id}`, { headers: OTHER, body: { minutes: 5 } })).status, 403);
   assert.equal((await call("PUT", `/api/time-entries/${id}`, { body: { minutes: 30 } })).status, 200);
+  // Von–Bis lässt sich wieder entfernen: der Client sendet dann ausdrücklich null.
+  await call("PATCH", `/api/time-entries/${id}`, { body: { startedAt: "08:00", endedAt: "08:30" } });
+  assert.equal((await call("GET", `/api/tickets/${ticketId}`)).data.timeEntries.find((x) => x.id === id).startedAt, "08:00");
+  assert.equal((await call("PATCH", `/api/time-entries/${id}`, { body: { minutes: 30, startedAt: null, endedAt: null } })).status, 200);
+  const cleared = (await call("GET", `/api/tickets/${ticketId}`)).data.timeEntries.find((x) => x.id === id);
+  assert.equal(cleared.startedAt, null);
+  assert.equal(cleared.endedAt, null);
+  assert.equal(cleared.minutes, 30);
+  // POST akzeptiert die ausdrücklichen null-Werte ebenso.
+  assert.equal((await call("POST", `/api/tickets/${ticketId}/time`, { body: { minutes: 5, description: "Kurz", startedAt: null, endedAt: null, workedOn: "2026-02-11" } })).status, 201);
+  // AZ0 und AZOB sind fest eingebaut und nie löschbar, auch ohne Tätigkeiten.
+  const az0 = await call("DELETE", "/api/activity-types/AZ0");
+  assert.equal(az0.status, 409);
+  assert.match(az0.data.error, /fest eingebaut/);
+  assert.equal((await call("DELETE", "/api/activity-types/AZOB")).status, 409);
   // Die Zeitart einer benutzten Zeitart lässt sich nicht mehr löschen.
   assert.equal((await call("DELETE", "/api/activity-types/ANF")).status, 409);
   // billable folgt der Zeitart, auch wenn der Admin sie umstellt.
