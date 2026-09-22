@@ -149,6 +149,46 @@ test("Die Bremse greift je Ticket, nicht global", async () => {
   assert.deepEqual(N.mailTargets(db, t2, ["gibtsnicht"], now), []);
 });
 
+test("„Schon erledigt“ beim Anlegen hat dieselben Folgen wie Gelöst per PATCH: Melder-Mail und Beobachter", async () => {
+  // Beide Wege: Anna legt an, Ben ist zuständig (und damit Beobachter), der Melder hat eine Adresse.
+  const base = { customerId, assignee: "b.keller", reporterName: "Petra", reporterEmail: "petra@musterbau.example" };
+  const viaPatch = (await call("POST", "/api/tickets", { body: { ...base, title: "Per PATCH gelöst" } })).data;
+  const benBefore = (await call("GET", "/api/notifications", { headers: BEN })).data.notifications.length;
+  const sentBefore = sent.length;
+  await call("PATCH", `/api/tickets/${viaPatch.id}`, { body: { status: "geloest" } });
+  const patchMails = sent.slice(sentBefore).filter((m) => m.to === "petra@musterbau.example");
+  const benAfterPatch = (await call("GET", "/api/notifications", { headers: BEN })).data.notifications;
+  const patchNotes = benAfterPatch.slice(0, benAfterPatch.length - benBefore);
+
+  const sentMid = sent.length;
+  const benMid = benAfterPatch.length;
+  const done = await call("POST", "/api/tickets", { body: { ...base, title: "Gleich erledigt", activity: { minutes: 10, description: "Am Telefon gelöst" } } });
+  assert.equal(done.status, 201);
+  assert.equal(done.data.status, "geloest");
+  const doneMails = sent.slice(sentMid).filter((m) => m.to === "petra@musterbau.example");
+  const benAll = (await call("GET", "/api/notifications", { headers: BEN })).data.notifications;
+  const doneNotes = benAll.slice(0, benAll.length - benMid);
+
+  // Genau eine Gelöst-Mail an den Melder, in beiden Fällen mit demselben Aufbau.
+  assert.equal(patchMails.length, 1);
+  assert.equal(doneMails.length, 1);
+  assert.equal(doneMails[0].subject.replace(/T-\d+|Gleich erledigt/g, "X"), patchMails[0].subject.replace(/T-\d+|Per PATCH gelöst/g, "X"));
+  // Ben (Beobachter) bekommt dieselbe Statusmeldung.
+  const statusNote = (list) => list.find((n) => n.kind === "status");
+  assert.ok(statusNote(patchNotes), JSON.stringify(patchNotes));
+  assert.ok(statusNote(doneNotes), JSON.stringify(doneNotes));
+  assert.equal(statusNote(doneNotes).text, statusNote(patchNotes).text);
+  // Verlauf: derselbe Statuseintrag.
+  const t = (await call("GET", `/api/tickets/${done.data.id}`)).data;
+  assert.ok(t.events.some((e) => e.kind === "status" && e.payload.to === "geloest"));
+
+  // Ohne Melder-Adresse: keine Mail, aber die Tätigkeit und der Status stimmen trotzdem.
+  const sentQuiet = sent.length;
+  const quiet = await call("POST", "/api/tickets", { body: { customerId, title: "Ohne Melder", activity: { minutes: 5, description: "Kurz erledigt" } } });
+  assert.equal(quiet.data.status, "geloest");
+  assert.equal(sent.slice(sentQuiet).filter((m) => /gelöst|geloest/i.test(m.subject || "")).length, 0);
+});
+
 test("Eine Mail in ein beobachtetes Ticket meldet sich bei den Beobachtern", async () => {
   const before = (await call("GET", "/api/notifications")).data.unread;
   const t = (await call("GET", `/api/tickets/${ticketId}`)).data;

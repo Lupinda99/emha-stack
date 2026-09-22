@@ -2919,7 +2919,7 @@ async function renderStats() {
   if (!statsState.to) statsState.to = today;
   view.innerHTML = `
     <form class="card report-form" id="stats-form">
-      <p class="muted">Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote, Auslastung je Techniker und die häufigsten Kategorien — für einen frei gewählten Zeitraum. Jede Tabelle lässt sich einzeln als CSV herunterladen.</p>
+      <p class="muted">Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote, Auslastung je Techniker, Tätigkeiten nach Zeitart und die häufigsten Kategorien — für einen frei gewählten Zeitraum. Jede Tabelle lässt sich einzeln als CSV herunterladen.</p>
       <div class="field-row">
         ${field(`<label for="st-from">Von</label>`, `<input id="st-from" type="date" required value="${statsState.from}">`)}
         ${field(`<label for="st-to">Bis</label>`, `<input id="st-to" type="date" required value="${statsState.to}">`)}
@@ -2948,7 +2948,44 @@ async function renderStats() {
   await loadStats();
 }
 
+// Tätigkeiten nach Zeitart (Berichte): Übersicht je Zeitart, dann Mitarbeiter × Zeitart und
+// Kunde × Zeitart als Kreuztabelle. Jede Zelle nennt die erfasste Dauer; ist sie abrechenbar und
+// weicht die abgerechnete (Takt/Faktor) ab, steht diese darunter. Nicht abrechenbare Zeitarten
+// tragen das Wort „ohne Berechnung" — nie nur eine Farbe.
+function activityStatsHtml(a) {
+  if (!a || a.types.length === 0) {
+    return `<section class="card" style="margin-top:var(--space-5);"><div class="card-head"><h2>Tätigkeiten nach Zeitart</h2></div><p class="muted">Im Zeitraum wurde keine Tätigkeit erfasst.</p></section>`;
+  }
+  const typeOf = new Map(a.types.map((t) => [t.code, t]));
+  const cell = (c, t) => {
+    if (!c) return `<td class="num muted">—</td>`;
+    const billed = t.billable && c.billedMinutes !== c.minutes ? `<span class="act-billed">abgerechnet ${fmtHm(c.billedMinutes)}</span>` : "";
+    return `<td class="num">${fmtHm(c.minutes)}${billed}</td>`;
+  };
+  const cross = (title, csvTable, list, nameKey, caption) => `
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h2>${title}</h2><span class="no-print">${csvLink(csvTable, "CSV")}</span></div>
+      <div class="table-wrap"><table class="data-table cross-table"><caption class="sr-only">${caption}</caption>
+        <thead><tr><th scope="col">${nameKey === "authorName" ? "Mitarbeiter" : "Kunde"}</th>${a.codes.map((code) => `<th scope="col" class="num">${activityPillHtml(code, { label: typeOf.get(code).label, withWord: false })}<span class="sr-only"> ${escapeHtml(typeOf.get(code).label)}</span></th>`).join("")}<th scope="col" class="num">Gesamt</th></tr></thead>
+        <tbody>${list.map((row) => `<tr><th scope="row">${escapeHtml(row[nameKey])}</th>${a.codes.map((code) => cell(row.types[code], typeOf.get(code))).join("")}<td class="num"><strong>${fmtHm(row.minutes)}</strong>${row.billedMinutes ? `<span class="act-billed">abgerechnet ${fmtHm(row.billedMinutes)}</span>` : ""}</td></tr>`).join("")}</tbody>
+      </table></div>
+    </section>`;
+  return `
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h2>Tätigkeiten nach Zeitart</h2><span class="no-print">${csvLink("zeitarten", "CSV")}</span></div>
+      <p class="muted">Erfasst ist die echte Dauer; abgerechnet nach Takt und Faktor der Zeitart — dieselbe Rechnung wie im Leistungsnachweis.</p>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Tätigkeiten je Zeitart</caption>
+        <thead><tr><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col" class="num">Tätigkeiten</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
+        <tbody>${a.types.map((t) => `<tr><td>${activityPillHtml(t.code, { label: t.label })}</td><td>${t.billable ? '<span class="status-ok">✓ abrechenbar</span>' : '<span class="status-unknown">– ohne Berechnung</span>'}</td><td class="num">${t.entries}</td><td class="num">${fmtHm(t.minutes)}</td><td class="num">${t.billable ? fmtHm(t.billedMinutes) : '<span class="muted">—</span>'}</td></tr>`).join("")}
+        <tr><td><strong>Summe</strong></td><td class="muted">${fmtHm(a.totals.billableMinutes)} abrechenbar · ${fmtHm(a.totals.nonBillableMinutes)} ohne Berechnung</td><td class="num">${a.totals.entries}</td><td class="num"><strong>${fmtHm(a.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(a.totals.billedMinutes)}</strong></td></tr></tbody>
+      </table></div>
+    </section>
+    ${cross("Mitarbeiter × Zeitart", "mitarbeiter-zeitart", a.byUser, "authorName", "Erfasste Dauer je Mitarbeiter und Zeitart")}
+    ${cross("Kunde × Zeitart", "kunden-zeitart", a.byCustomer, "customerName", "Erfasste Dauer je Kunde und Zeitart")}`;
+}
+
 async function loadStats() {
+  await loadActivityTypes().catch(() => ({}));
   const body = document.getElementById("stats-body");
   body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Berichte …</span><div class="skeleton-block"></div><div class="skeleton-line"></div></div>`;
   let r;
@@ -3014,6 +3051,8 @@ async function loadStats() {
         <tr><td><strong>Summe</strong></td><td class="num"></td><td class="num"><strong>${fmtHours(r.utilization.totals.minutes)}</strong></td><td class="num">${fmtHours(r.utilization.totals.billableMinutes)}</td><td class="num">${fmtHours(r.utilization.totals.nonBillableMinutes)}</td><td class="num"></td></tr></tbody>
       </table></div>`}
     </section>
+
+    ${activityStatsHtml(r.activities)}
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Häufigste Kategorien</h2><span class="no-print">${csvLink("kategorien", "CSV")}</span></div>

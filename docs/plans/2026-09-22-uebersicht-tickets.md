@@ -127,6 +127,25 @@ Screenshots (lokal, nicht im Repo; Scratchpad der Sitzung
    Berichte-CSV mitbenutzt) setzt vor Text, der mit `= + - @`, Tab oder CR beginnt, ein `'`;
    Zahlen und zahlenförmige Beträge bleiben unverändert (Test).
 
+## Offene Punkte gelöst (Auftrag „löse das, was noch offen ist")
+
+1. **Berichte nach Zeitart** (`#/stats`, `GET /api/reports/overview` → `activities`): Tabelle
+   je Zeitart (Tätigkeiten, erfasst, abgerechnet nach Takt/Faktor, „abrechenbar"/„ohne
+   Berechnung" als Wort, Summenzeile mit abrechenbar vs. ohne Berechnung), Kreuztabellen
+   Mitarbeiter × Zeitart und Kunde × Zeitart (erfasst, darunter abgerechnet, wenn abweichend).
+   CSV-Tabellen `zeitarten`, `mitarbeiter-zeitart`, `kunden-zeitart` (Langform, eine Zeile je
+   Kombination — pivotfähig). Abgerechnet wird über `AT.entryBilling`, dieselbe Funktion, die jetzt
+   auch der Leistungsnachweis benutzt; ein Test prüft Berichte und Nachweis je Kunde und Zeitart
+   gegeneinander, auch nach nachträglich geändertem Takt. Screenshots `stats-*.png`,
+   `stats-cross-*.png` (hell/dunkel, 1280/390). Behoben dabei: der sr-only-Text im Spaltenkopf
+   der Kreuztabellen machte bei 390 px die Seite breiter.
+2. **„Schon erledigt" = Gelöst per PATCH:** Beide Wege laufen durch `setStatus` (Verlauf,
+   Ereignis) und danach durch dieselbe neue Funktion `afterTicketChange` (Gelöst-Mail an den
+   Melder, wenn SMTP und Melder-Adresse da sind; `notifyTicket` an die Beobachter mit demselben
+   Text). Test in `test/notify.test.js` vergleicht beide Wege und den Fall ohne Melder-Adresse.
+
+Tests: 266 von 266 grün (Node 22). `?v=` auf `20260922-8`.
+
 ## Offene Punkte
 
 - Ticket-Papierkorb (siehe Entscheidung 1) — braucht eine Entscheidung und eine eigene Runde.
@@ -138,8 +157,6 @@ Screenshots (lokal, nicht im Repo; Scratchpad der Sitzung
   CSS/JS greifen deshalb erst, wenn der Browser das HTML neu holt — bis zu 5 min nach dem Deploy
   alte Oberfläche möglich (derselbe Fehlertyp wie beim doku-Erstaufruf). Vorschlag: `index.html`
   mit `no-cache` ausliefern.
-- Berichte (`#/stats`) zeigen Auslastung weiter nach erfasster Zeit; eine Spalte „abgerechnet"
-  bzw. Auswertung je Zeitart dort fehlt noch.
 - `code-simplifier`/`code-review` nicht als eigene Agenten gelaufen (keine Agenten-Spawns in
   diesem Auftrag) — Review vor dem Merge durch den Orchestrator empfohlen, Schwerpunkt
   `server.js` (resolveActivity/Anlegen-Transaktion) und `public/app.js` (Ticketakte).

@@ -67,6 +67,17 @@ function billedMinutes(minutes, type) {
   return roundedMinutes(m, type, { applyFactor: true });
 }
 
+// Abrechnung EINER gespeicherten Tätigkeit (Zeile aus time_entries) — die eine Stelle, die
+// Leistungsnachweis und Berichte gemeinsam benutzen, damit beide immer dieselben Zahlen zeigen.
+// Ohne (bekannte) Zeitart gilt der Altbestand: abrechenbar → AZ0, sonst AZOB, ohne Takt/Faktor.
+function entryBilling(row, types) {
+  const code = row.activity_type || (row.billable ? FALLBACK_CODE : NON_BILLABLE_CODE);
+  const type = types.get(code) || null;
+  const billable = type ? type.billable : !!row.billable;
+  const billed = billedMinutes(row.minutes, type || { billable, roundMinutes: 0, factor: 1 });
+  return { code, type, label: type ? type.label : code, billable, billed };
+}
+
 // Dieselbe Rundung ohne die Frage „abrechenbar?" — für die Anzeige „so viel wäre es gewesen".
 function roundedMinutes(minutes, type, { applyFactor = true } = {}) {
   const m = Number(minutes) || 0;
@@ -192,5 +203,5 @@ function seedDefaults(db) {
 
 module.exports = {
   DEFAULT_TYPES, FALLBACK_CODE, NON_BILLABLE_CODE, CODE_RE, COLORS,
-  fromRow, list, get, typeMap, billedMinutes, roundedMinutes, defaultFor, summarize, validate, seedDefaults,
+  fromRow, list, get, typeMap, billedMinutes, roundedMinutes, entryBilling, defaultFor, summarize, validate, seedDefaults,
 };

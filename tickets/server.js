@@ -1550,7 +1550,7 @@ function createApp() {
   //   activity  — „Schon erledigt — Tätigkeit gleich erfassen": Ticket, Tätigkeit und Status
   //               „Gelöst" in EINER Transaktion. Beides wird vorher vollständig geprüft; scheitert
   //               eine Prüfung, entsteht gar nichts (kein halbes Ticket ohne Tätigkeit).
-  app.post("/api/tickets", (req, res) => {
+  app.post("/api/tickets", async (req, res) => {
     const body = req.body || {};
     const v = V.validateTicket(body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -1580,6 +1580,7 @@ function createApp() {
     }
     const now = Date.now();
     let result;
+    let resolvedNow = false;
     try {
       db.transaction(() => {
         result = createTicket({ value: v.value, source: "intern", actor: u.username, now });
@@ -1595,7 +1596,9 @@ function createApp() {
           // Wirft, damit die Transaktion samt Ticket zurückrollt (siehe Kommentar oben).
           if (r.error) throw Object.assign(new Error(r.error), { activityError: true });
           insertActivity(ticket, r.value, { actor: u.username, now });
-          setStatus(q.ticket.get(id), "geloest", u.username, now);
+          // Derselbe Weg wie ein Statuswechsel per PATCH: setStatus schreibt Verlauf und Ereignis,
+          // afterTicketChange (nach dem Commit) Gelöst-Mail und Beobachter-Benachrichtigung.
+          resolvedNow = setStatus(q.ticket.get(id), "geloest", u.username, now).resolvedNow;
         }
         result.ticket = q.ticket.get(id);
       })();
@@ -1604,6 +1607,9 @@ function createApp() {
       throw err;
     }
     if (result.error) return res.status(result.status).json({ error: result.error });
+    if (resolvedNow) {
+      await afterTicketChange(result.ticket, { resolvedNow, notices: [statusNotice("geloest")], actor: u.username, now });
+    }
     res.status(201).json({ id: result.ticket.id, number: result.ticket.number, label: ticketLabel(result.ticket.number), status: result.ticket.status });
   });
 
@@ -1689,6 +1695,19 @@ function createApp() {
     res.json({ ok: true });
   });
 
+  // Folgen einer Änderung NACH dem Commit, für PATCH und „Schon erledigt" beim Anlegen gleich:
+  // Gelöst-Mail an den Melder (nur wenn Versand eingerichtet und Melder-Adresse da — das prüft
+  // notify selbst), danach je Änderung eine Benachrichtigung an die Beobachter.
+  function statusNotice(status) {
+    return { kind: "status", text: `Status geändert auf „${STATUS_WORDS[status] || status}“` };
+  }
+  async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
+    if (resolvedNow) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+    for (const n of notices) {
+      await N.notifyTicket(db, { ticket, kind: n.kind, text: n.text, actor, url: ticketUrl(ticket), now });
+    }
+  }
+
   app.patch("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -1703,7 +1722,7 @@ function createApp() {
       if (p.status !== undefined && p.status !== row.status) {
         resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
-        notices.push({ kind: "status", text: `Status geändert auf „${STATUS_WORDS[p.status] || p.status}“` });
+        notices.push(statusNotice(p.status));
       }
       if (p.assignee !== undefined && p.assignee !== row.assignee) {
         db.prepare("UPDATE tickets SET assignee = ?, updated_at = ? WHERE id = ?").run(p.assignee, now, row.id);
@@ -1726,10 +1745,7 @@ function createApp() {
       }
     })();
     const updated = q.ticket.get(row.id);
-    if (resolvedNow) await notify("resolved", updated, { signature: settings.signature(db), statusUrl: statusUrl(updated) });
-    for (const n of notices) {
-      await N.notifyTicket(db, { ticket: updated, kind: n.kind, text: n.text, actor: u.username, url: ticketUrl(updated), now });
-    }
+    await afterTicketChange(updated, { resolvedNow, notices, actor: u.username, now });
     res.json(ticketRow(updated, now, userDisplayNames()));
   });
 

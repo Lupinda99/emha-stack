@@ -338,6 +338,49 @@ test("Leistungsnachweis: Gruppen je Zeitart, abgerechnet nach Takt/Faktor, Konti
   assert.equal(paket.billableMinutesInRange, 100);
 });
 
+test("Berichte nach Zeitart stimmen mit dem Leistungsnachweis überein (je Kunde, je Zeitart, Summen)", async () => {
+  const from = "2026-01-01";
+  const to = "2099-12-31";
+  const r = (await call("GET", `/api/reports/overview?from=${from}&to=${to}`)).data;
+  const a = r.activities;
+  assert.ok(a.types.length >= 3);
+  // Summen: erfasst = Summe der Zeitarten, abrechenbar + ohne Berechnung = erfasst.
+  assert.equal(a.types.reduce((s, t) => s + t.minutes, 0), a.totals.minutes);
+  assert.equal(a.totals.billableMinutes + a.totals.nonBillableMinutes, a.totals.minutes);
+  assert.equal(a.byUser.reduce((s, u) => s + u.billedMinutes, 0), a.totals.billedMinutes);
+  // Nicht abrechenbare Zeitarten haben nie abgerechnete Minuten.
+  for (const t of a.types.filter((x) => !x.billable)) assert.equal(t.billedMinutes, 0);
+
+  // Gegenprobe gegen den Leistungsnachweis desselben Kunden und Zeitraums.
+  const n = (await call("GET", `/api/reports/leistungsnachweis?customerId=${customerId}&from=${from}&to=${to}`)).data;
+  const row = a.byCustomer.find((c) => c.customerId === customerId);
+  assert.equal(row.minutes, n.totals.minutes);
+  assert.equal(row.billedMinutes, n.totals.billedMinutes);
+  for (const g of n.activityTypes) {
+    assert.equal(row.types[g.code].minutes, g.minutes, `erfasst ${g.code}`);
+    assert.equal(row.types[g.code].billedMinutes, g.billedMinutes, `abgerechnet ${g.code}`);
+    assert.equal(row.types[g.code].entries, g.entries.length, `Anzahl ${g.code}`);
+  }
+  assert.deepEqual(Object.keys(row.types).sort(), n.activityTypes.map((g) => g.code).sort());
+  // Ein Takt, den der Admin nachträglich setzt, ändert beide Seiten gleich.
+  await call("PATCH", "/api/activity-types/ANF", { body: { roundMinutes: 60 } });
+  const r2 = (await call("GET", `/api/reports/overview?from=${from}&to=${to}`)).data.activities.byCustomer.find((c) => c.customerId === customerId);
+  const n2 = (await call("GET", `/api/reports/leistungsnachweis?customerId=${customerId}&from=${from}&to=${to}`)).data;
+  assert.equal(r2.billedMinutes, n2.totals.billedMinutes);
+  await call("PATCH", "/api/activity-types/ANF", { body: { roundMinutes: 0 } });
+
+  // CSV-Tabellen: je Zeitart, Mitarbeiter × Zeitart, Kunde × Zeitart.
+  for (const table of ["zeitarten", "mitarbeiter-zeitart", "kunden-zeitart"]) {
+    const csv = await call("GET", `/api/reports/overview?from=${from}&to=${to}&format=csv&table=${table}`);
+    assert.equal(csv.status, 200, table);
+  }
+  const kz = (await call("GET", `/api/reports/overview?from=${from}&to=${to}&format=csv&table=kunden-zeitart`)).text.replace(/^﻿/, "").split("\r\n");
+  assert.equal(kz[0], "Kunde;Zeitart;Bezeichnung;Abrechnung;Tätigkeiten;Minuten erfasst;Minuten abgerechnet");
+  const azg = kz.find((l) => l.startsWith("Musterbau GmbH;AZG;"));
+  // Nicht abrechenbar: Wort statt Farbe, abgerechnete Minuten leer.
+  assert.match(azg, /;AZ Garantie;ohne Berechnung;\d+;\d+;$/);
+});
+
 test("Assistent: log_time ohne Beschreibung ergibt keinen Vorschlag", () => {
   const assistant = require("../lib/assistant");
   const action = assistant.ACTIONS ? assistant.ACTIONS.log_time : null;
