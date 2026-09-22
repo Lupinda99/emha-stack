@@ -23,6 +23,7 @@ const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
 const { createCustomersProxy } = require("./lib/customers-proxy");
+const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("./lib/customer-trash");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -1324,9 +1325,21 @@ async function refreshWatchlistEntry(entry) {
   return entry;
 }
 
-app.get("/api/watchlist", (req, res) => {
-  res.json({ entries: readWatchlist() });
+// Einträge eines Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js); sie
+// bleiben in der Datei stehen und kommen zurück, sobald der Kunde wiederhergestellt ist.
+app.get("/api/watchlist", async (req, res) => {
+  res.json({ entries: withoutTrashed(readWatchlist(), await customersProxy.trashedIds()) });
 });
+
+// Direktaufruf (Prüfen/Digest) eines Eintrags, dessen Kunde im Papierkorb liegt: 404 mit Hinweis.
+async function guardTrashedEntry(id, res) {
+  const entry = readWatchlist().find((e) => e.id === id);
+  if (entry && isTrashed(entry, await customersProxy.trashedIds())) {
+    res.status(404).json({ error: TRASH_MESSAGE });
+    return false;
+  }
+  return true;
+}
 
 const WATCHLIST_TYPES = ["ssl", "domain"];
 
@@ -1392,6 +1405,7 @@ app.delete("/api/watchlist/:id", (req, res) => {
 });
 
 app.post("/api/watchlist/:id/recheck", async (req, res) => {
+  if (!(await guardTrashedEntry(req.params.id, res))) return;
   const entry = await watchlistMerge.refreshOne({ ...sslRefresh, id: req.params.id });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   res.json(entry);
@@ -1400,8 +1414,13 @@ app.post("/api/watchlist/:id/recheck", async (req, res) => {
 // Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is
 // independently best-effort so one unreachable host never blocks the others. Only the checked
 // fields are merged back per entry, so a POST/DELETE during the (minutes-long) pass survives.
-setInterval(() => {
-  watchlistMerge.runRefreshPass(sslRefresh).catch((err) => console.error("watchlist refresh failed", err));
+// Hintergrundläufe prüfen keine Einträge von Kunden im Papierkorb.
+async function skipTrashed() {
+  const trashed = await customersProxy.trashedIds();
+  return (entry) => isTrashed(entry, trashed);
+}
+setInterval(async () => {
+  watchlistMerge.runRefreshPass({ ...sslRefresh, skip: await skipTrashed() }).catch((err) => console.error("watchlist refresh failed", err));
 }, 60 * 60 * 1000);
 
 // Weekly "domain health digest" — reuses the exact same Gesamt-Check logic the interactive tab
@@ -1421,13 +1440,14 @@ async function refreshDigestEntry(entry) {
 
 const digestRefresh = { ...watchlistStore, refreshEntry: refreshDigestEntry, fields: watchlistMerge.DIGEST_FIELDS };
 
-function runWeeklyDigests() {
-  return watchlistMerge.runRefreshPass(digestRefresh);
+async function runWeeklyDigests() {
+  return watchlistMerge.runRefreshPass({ ...digestRefresh, skip: await skipTrashed() });
 }
 const WEEKLY_MS = 7 * 24 * 60 * 60 * 1000;
 setInterval(() => runWeeklyDigests().catch((err) => console.error("weekly digest failed", err)), WEEKLY_MS);
 
 app.post("/api/watchlist/:id/digest", async (req, res) => {
+  if (!(await guardTrashedEntry(req.params.id, res))) return;
   const entry = await watchlistMerge.refreshOne({ ...digestRefresh, id: req.params.id });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   res.json(entry);

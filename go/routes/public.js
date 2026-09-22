@@ -9,7 +9,15 @@ const { recordHit, resolveRecipient } = require("../lib/hits");
 const { touchVisitor, touchVisitorById } = require("../lib/visitors");
 const { sanitizeClient, sanitizeEngagement, parseJsonBody, isUuid } = require("../lib/client-data");
 const { rateLimit, softRateLimit, createDebounce } = require("../lib/ratelimit");
-const { notFoundPage, interstitialPage, privacyPage } = require("../lib/pages");
+const { notFoundPage, interstitialPage, privacyPage, trashedPage } = require("../lib/pages");
+const { sharedCustomersProxy } = require("../lib/customers");
+const { isTrashed, TRASH_MESSAGE } = require("../lib/customer-trash");
+
+// Träger eines Kunden im zentralen Papierkorb: öffentlich 404, und es wird kein Treffer erfasst.
+// trashedIds() liefert nach dem ersten Abruf immer sofort (Cache + Erneuerung im Hintergrund).
+async function trashedCarrier(row) {
+  return Boolean(row && row.customer_central_id) && isTrashed(row, await sharedCustomersProxy().trashedIds());
+}
 const { BASE_URL, appendParam } = require("../lib/util");
 
 const TRANSPARENT_PNG = Buffer.from(
@@ -150,8 +158,9 @@ function mount(app) {
       const b = req.body || {};
       const siteKey = typeof b.site_key === "string" ? b.site_key : "";
       if (!siteKey) return res.status(400).json({ error: "site_key fehlt" });
-      const { rows } = await pool.query("SELECT id FROM sites WHERE site_key = $1 AND archived_at IS NULL", [siteKey]);
+      const { rows } = await pool.query("SELECT id, customer_central_id FROM sites WHERE site_key = $1 AND archived_at IS NULL", [siteKey]);
       if (rows.length === 0) return res.status(404).json({ error: "unbekannte Website" });
+      if (await trashedCarrier(rows[0])) return res.status(404).json({ error: TRASH_MESSAGE });
       const client = sanitizeClient(b.client);
       let visitorId = null;
       if (client && client.sv) visitorId = await touchVisitorById(pool, { id: client.sv, ip: req.ip || null });
@@ -245,7 +254,9 @@ function mount(app) {
     res.set("Pragma", "no-cache");
     try {
       const token = String(req.params.tokenpng).replace(/\.png$/i, "");
-      const { rows } = await pool.query("SELECT id FROM pixels WHERE token = $1 AND archived_at IS NULL", [token]);
+      const { rows } = await pool.query("SELECT id, customer_central_id FROM pixels WHERE token = $1 AND archived_at IS NULL", [token]);
+      // Kunde im Papierkorb: 404, das Bild bleibt trotzdem ein gültiges (leeres) PNG.
+      if (rows.length > 0 && (await trashedCarrier(rows[0]))) return res.status(404).send(TRANSPARENT_PNG);
       // Entprellung je (Pixel, IP, Minute): ein Mailprogramm laedt dasselbe Pixel beim erneuten
       // Anzeigen der Nachricht wieder — das ist dieselbe Oeffnung, keine zweite. Das Bild wird
       // trotzdem immer ausgeliefert, nur der Treffer nicht doppelt geschrieben.
@@ -264,6 +275,9 @@ function mount(app) {
       const raw = String(req.params.tokenext);
       const token = raw.replace(/\.[a-z0-9]+$/i, "");
       const { rows } = await pool.query("SELECT * FROM images WHERE token = $1 AND archived_at IS NULL", [token]);
+      if (rows.length > 0 && (await trashedCarrier(rows[0]))) {
+        return res.status(404).set("Content-Type", "image/png").set("Cache-Control", "no-store, private").send(TRANSPARENT_PNG);
+      }
       if (rows.length > 0) {
         await recordHit(pool, { req, res, carrierType: "image", carrierId: rows[0].id, event: "view" }).catch(() => {});
         const fs = require("fs");
@@ -284,6 +298,10 @@ function mount(app) {
       if (rows.length === 0) {
         noindex(res);
         return res.status(404).send(notFoundPage());
+      }
+      if (await trashedCarrier(rows[0])) {
+        noindex(res);
+        return res.status(404).send(trashedPage());
       }
       await recordHit(pool, { req, res, carrierType: "file", carrierId: rows[0].id, event: "download" }).catch(() => {});
       const fs = require("fs");
@@ -325,6 +343,10 @@ function mountCatchAll(app) {
       if (!link || link.archived_at || (link.expires_at && new Date(link.expires_at) <= new Date())) {
         noindex(res);
         return res.status(404).send(notFoundPage());
+      }
+      if (await trashedCarrier(link)) {
+        noindex(res);
+        return res.status(404).send(trashedPage());
       }
       const hit = req.overLimit ? null : await recordHit(pool, {
         req, res, carrierType: "link", carrierId: link.id, event: "click",

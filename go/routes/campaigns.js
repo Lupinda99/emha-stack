@@ -1,6 +1,8 @@
 // Campaigns group carriers of any type (links, pixels, images, files, sites) + mailings for
 // combined reporting. Aggregates non-bot hits across all of them.
 const { pool } = require("../lib/db");
+const { sharedCustomersProxy } = require("../lib/customers");
+const { trashClause, guardRow } = require("../lib/customer-trash");
 const { CARRIER_TABLE, CARRIER_LABEL } = require("../lib/hits");
 const { BASE_URL, currentUser, trimOrNull } = require("../lib/util");
 
@@ -23,10 +25,14 @@ async function carrierHitCount(campaignId) {
 function mount(app) {
   app.get("/api/campaigns", async (req, res) => {
     const centralId = req.query.customer_central_id ? String(req.query.customer_central_id) : null;
+    // Kampagnen von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js).
+    const trash = trashClause(await sharedCustomersProxy().trashedIds(), centralId ? 2 : 1);
     const camps = (
       await pool.query(
-        centralId ? "SELECT * FROM campaigns WHERE customer_central_id = $1 ORDER BY created_at DESC" : "SELECT * FROM campaigns ORDER BY created_at DESC",
-        centralId ? [centralId] : []
+        centralId
+          ? `SELECT * FROM campaigns WHERE customer_central_id = $1 AND ${trash.sql} ORDER BY created_at DESC`
+          : `SELECT * FROM campaigns WHERE ${trash.sql} ORDER BY created_at DESC`,
+        centralId ? [centralId, ...trash.params] : trash.params
       )
     ).rows;
     const items = [];
@@ -47,14 +53,17 @@ function mount(app) {
   app.get("/api/campaigns/:id", async (req, res) => {
     const c = await pool.query("SELECT * FROM campaigns WHERE id = $1", [req.params.id]);
     if (c.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
+    const trashed = await sharedCustomersProxy().trashedIds();
+    if (!guardRow(c.rows[0], trashed, res)) return;
     const carriers = {};
     for (const type of CARRIER_ORDER) {
       const table = CARRIER_TABLE[type];
+      const trash = trashClause(trashed, 3, "c.customer_central_id");
       const { rows } = await pool.query(
         `SELECT c.*, COUNT(h.id)::int AS hit_count FROM ${table} c
          LEFT JOIN hits h ON h.carrier_type = $1 AND h.carrier_id = c.id AND h.is_bot = false
-         WHERE c.campaign_id = $2 AND c.archived_at IS NULL GROUP BY c.id ORDER BY c.created_at DESC`,
-        [type, req.params.id]
+         WHERE c.campaign_id = $2 AND c.archived_at IS NULL AND ${trash.sql} GROUP BY c.id ORDER BY c.created_at DESC`,
+        [type, req.params.id, ...trash.params]
       );
       carriers[type] = { label: CARRIER_LABEL[type], items: rows };
     }

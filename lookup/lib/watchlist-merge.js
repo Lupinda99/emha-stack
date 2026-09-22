@@ -29,10 +29,13 @@ function mergeCheckedFields(list, checked, fields) {
 // Ein Lauf über die Momentaufnahme: prüft eine Kopie jedes Eintrags und mergt danach nur die
 // Prüffelder in die dann aktuelle Liste. Nutzeränderungen (neue Einträge, Löschungen, andere
 // Felder) zwischen zwei Prüfungen bleiben erhalten.
-async function runRefreshPass({ readList, saveList, refreshEntry, fields }) {
+// `skip(entry)` (optional): Einträge, die dieser Lauf nicht prüft -- z. B. die eines Kunden im
+// zentralen Papierkorb (lib/customer-trash.js). Sie bleiben unverändert in der Liste stehen.
+async function runRefreshPass({ readList, saveList, refreshEntry, fields, skip = null }) {
   const snapshot = readList();
   let merged = 0;
   for (const entry of snapshot) {
+    if (skip && skip(entry)) continue;
     const checked = await refreshEntry({ ...entry });
     const result = mergeCheckedFields(readList(), checked, fields);
     if (!result.entry) continue;

@@ -31,7 +31,8 @@ function createCustomersProxy({
 } = {}) {
   const root = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
-  let cache = null; // { at, data }
+  let cache = null; // { at, data, trashed }
+  let trashFailedAt = null;
 
   async function fetchFresh() {
     const controller = new AbortController();
@@ -43,13 +44,30 @@ function createCustomersProxy({
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const customers = (Array.isArray(data.customers) ? data.customers : [])
+      const rows = Array.isArray(data.customers) ? data.customers : [];
+      // Kunden im zentralen Papierkorb (deletedAt, auch nach dem endgültigen Löschen): ihre
+      // Datensätze blendet die App aus (lib/customer-trash.js). Zusammengeführte zählen nicht dazu.
+      const trashed = new Set(rows.filter((c) => c && c.id && c.deletedAt).map((c) => String(c.id)));
+      const customers = rows
         .filter((c) => c && c.id && c.name && !c.deletedAt && !c.mergedInto)
         .map((c) => ({ id: c.id, number: c.number || null, name: c.name, active: true }))
         .sort((a, b) => a.name.localeCompare(b.name, "de"));
-      return { customers, available: true };
+      return { data: { customers, available: true }, trashed };
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async function load() {
+    if (cache && now() - cache.at < cacheMs) return cache;
+    const fresh = await fetchFresh();
+    cache = { at: now(), ...fresh };
+    return cache;
+  }
+
+  function warn(err) {
+    if (log && typeof log.warn === "function") {
+      log.warn(`customers-proxy (${app}): Abruf fehlgeschlagen: ${(err && err.message) || err}`);
     }
   }
 
@@ -58,16 +76,29 @@ function createCustomersProxy({
     // (die App läuft ohne Kundenstamm weiter, das Auswahlfeld degradiert zu Freitext).
     async list() {
       if (!secret) return { customers: [], available: false };
-      if (cache && now() - cache.at < cacheMs) return cache.data;
       try {
-        const data = await fetchFresh();
-        cache = { at: now(), data };
-        return data;
+        return (await load()).data;
       } catch (err) {
-        if (log && typeof log.warn === "function") {
-          log.warn(`customers-proxy (${app}): Abruf fehlgeschlagen: ${(err && err.message) || err}`);
-        }
+        warn(err);
         return { customers: [], available: false };
+      }
+    },
+
+    // Kennungen der Kunden im zentralen Papierkorb, derselbe Abruf/Cache wie list(). Ohne Secret
+    // oder wenn der Kundenstamm nicht antwortet: leere Menge -- dann wird NICHTS ausgeblendet.
+    // Ein Fehlschlag wird ebenfalls cacheMs lang gemerkt: sonst wartete bei totem Kundenstamm jeder
+    // Listenaufruf erneut bis zum Timeout.
+    async trashedIds() {
+      if (!secret) return new Set();
+      if (trashFailedAt !== null && now() - trashFailedAt < cacheMs) return new Set();
+      try {
+        const ids = (await load()).trashed;
+        trashFailedAt = null;
+        return ids;
+      } catch (err) {
+        warn(err);
+        trashFailedAt = now();
+        return new Set();
       }
     },
   };

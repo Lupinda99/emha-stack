@@ -24,6 +24,7 @@ const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy } = require("./lib/customersProxy");
+const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
 const { normalizeHelpful } = require("./lib/feedback");
@@ -95,6 +96,10 @@ const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 // Kundenstamm selbst (siehe docs/module/customers.md), Fallback auf DOMAIN oben.
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://know.${DOMAIN}`).replace(/\/+$/, "");
 const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+// Kennungen der Kunden im zentralen Papierkorb (60 s Cache; leer, wenn der Kundenstamm fehlt).
+function trashedIds() {
+  return customersProxy.trashedIds();
+}
 
 app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
 
@@ -135,14 +140,16 @@ app.get("/api/internal/search", async (req, res) => {
   const q = String(req.query.q || "").trim();
   if (!q) return res.json({ items: [] });
   try {
+    const trash = trashFilterClause(await trashedIds(), 3);
     const { rows } = await pool.query(
       `SELECT id, title,
               GREATEST(ts_rank_cd(search_tsv, websearch_to_tsquery('german', $1)), similarity(search_text, $1)) AS score
        FROM entries
-       WHERE search_tsv @@ websearch_to_tsquery('german', $1) OR search_text % $1 OR search_text ILIKE '%' || $1 || '%'
+       WHERE (search_tsv @@ websearch_to_tsquery('german', $1) OR search_text % $1 OR search_text ILIKE '%' || $1 || '%')
+         AND ${trash.sql}
        ORDER BY score DESC
        LIMIT $2`,
-      [q, INTERNAL_SEARCH_LIMIT]
+      [q, INTERNAL_SEARCH_LIMIT, ...trash.params]
     );
     res.json({ items: rows.map((r) => ({ id: r.id, title: r.title, url: searchEntryUrl(PUBLIC_BASE_URL, r.id) })) });
   } catch (err) {
@@ -179,6 +186,8 @@ app.get("/api/internal/console-search", async (req, res) => {
     const params = [q];
     const visClause = centralIdFilterClause(req.query.customer, 2);
     params.push(...visClause.params);
+    const trash = trashFilterClause(await trashedIds(), params.length + 1);
+    params.push(...trash.params);
     const limitParam = params.length + 1;
     params.push(limit);
     const { rows } = await pool.query(
@@ -187,6 +196,7 @@ app.get("/api/internal/console-search", async (req, res) => {
        FROM entries
        WHERE (search_tsv @@ websearch_to_tsquery('german', $1) OR search_text % $1 OR search_text ILIKE '%' || $1 || '%')
          AND ${visClause.sql}
+         AND ${trash.sql}
        ORDER BY score DESC
        LIMIT $${limitParam}`,
       params
@@ -212,6 +222,7 @@ app.get("/api/internal/console-search", async (req, res) => {
 // die Console-Übersicht -- eine überfällige Prüfung ist ein Hinweis, kein Ausfall/Fehler.
 app.get("/api/internal/attention", async (req, res) => {
   try {
+    const trash = trashFilterClause(await trashedIds(), 1, "e.customer_central_id");
     const { rows } = await pool.query(
       `SELECT e.id, e.title, e.customer, e.customer_central_id,
               COALESCE(e.last_verified_at, e.created_at)
@@ -220,8 +231,10 @@ app.get("/api/internal/attention", async (req, res) => {
        LEFT JOIN review_intervals ri ON ri.category = e.category
        WHERE COALESCE(e.last_verified_at, e.created_at)
                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+         AND ${trash.sql}
        ORDER BY due_since ASC
-       LIMIT 10`
+       LIMIT 10`,
+      trash.params
     );
     res.json({ items: buildAttentionItems(rows, PUBLIC_BASE_URL) });
   } catch (err) {
@@ -412,10 +425,12 @@ app.get("/api/customers", async (req, res) => {
 const TAGS_LIMIT = 40;
 app.get("/api/tags", async (req, res) => {
   try {
+    const trash = trashFilterClause(await trashedIds(), 2);
     const { rows } = await pool.query(
       `SELECT t AS tag, COUNT(*)::int AS count FROM entries, unnest(tags) t
+       WHERE ${trash.sql}
        GROUP BY t ORDER BY count DESC, t LIMIT $1`,
-      [TAGS_LIMIT]
+      [TAGS_LIMIT, ...trash.params]
     );
     res.json({ tags: rows });
   } catch (err) {
@@ -538,7 +553,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
     // eines anderen Kunden zu sehen bekommen, auch nicht als Fallback.
     const visClause = visibilityFilterClause(customer, null, 2);
     let candidates = await pool.query(
-      `SELECT id, title, category, tags, context, solution_steps, visibility, customer, last_verified_at,
+      `SELECT id, title, category, tags, context, solution_steps, visibility, customer, customer_central_id, last_verified_at,
               similarity(search_text, $1) AS score
        FROM entries
        WHERE ${visClause.sql}
@@ -551,15 +566,18 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
        LIMIT 25`,
       [question, ...visClause.params]
     );
+    // Einträge von Kunden im Papierkorb fließen nie in eine Antwort ein (lib/customerTrash.js).
+    const trashed = await trashedIds();
+    candidates = { rows: withoutTrashed(candidates.rows, trashed) };
     if (candidates.rows.length < 5) {
       const recentVisClause = visibilityFilterClause(customer, null, 1);
       const recent = await pool.query(
-        `SELECT id, title, category, tags, context, solution_steps, visibility, customer, last_verified_at
+        `SELECT id, title, category, tags, context, solution_steps, visibility, customer, customer_central_id, last_verified_at
          FROM entries WHERE ${recentVisClause.sql} ORDER BY created_at DESC LIMIT 40`,
         recentVisClause.params
       );
       const seen = new Set(candidates.rows.map((r) => r.id));
-      candidates = { rows: [...candidates.rows, ...recent.rows.filter((r) => !seen.has(r.id))] };
+      candidates = { rows: [...candidates.rows, ...withoutTrashed(recent.rows, trashed).filter((r) => !seen.has(r.id))] };
     }
 
     // "Siehe auch"-Verknüpfungen der bisherigen Kandidaten als Zusatzkontext -- derselbe
@@ -568,14 +586,14 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
       const candidateIds = candidates.rows.map((r) => r.id);
       const linkedVisClause = visibilityFilterClause(customer, null, 2);
       const linked = await pool.query(
-        `SELECT DISTINCT e.id, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.last_verified_at
+        `SELECT DISTINCT e.id, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.customer_central_id, e.last_verified_at
          FROM entry_links l
          JOIN entries e ON e.id = CASE WHEN l.entry_id = ANY($1::int[]) THEN l.linked_entry_id ELSE l.entry_id END
          WHERE (l.entry_id = ANY($1::int[]) OR l.linked_entry_id = ANY($1::int[]))
            AND ${linkedVisClause.sql}`,
         [candidateIds, ...linkedVisClause.params]
       );
-      candidates = { rows: dedupeAppend(candidates.rows, linked.rows, LINKED_CONTEXT_LIMIT) };
+      candidates = { rows: dedupeAppend(candidates.rows, withoutTrashed(linked.rows, trashed), LINKED_CONTEXT_LIMIT) };
     }
 
     if (candidates.rows.length === 0) {
@@ -732,6 +750,11 @@ app.get("/api/entries", async (req, res) => {
     // von der oben stehenden namensbasierten Sichtbarkeitsklausel.
     if (customerCentralId) whereClauses.push(`customer_central_id = ${push(String(customerCentralId))}`);
 
+    // Kunden im zentralen Papierkorb: ihre Einträge erscheinen in keiner Liste (lib/customerTrash.js).
+    const trash = trashFilterClause(await trashedIds(), params.length + 1);
+    params.push(...trash.params);
+    whereClauses.push(trash.sql);
+
     if (parsed.tag) {
       whereClauses.push(`EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE ${push("%" + parsed.tag + "%")})`);
     }
@@ -792,9 +815,10 @@ app.get("/api/entries/lookup", async (req, res) => {
   const exclude = parseInt(req.query.exclude, 10) || 0;
   if (!q) return res.json({ entries: [] });
   try {
+    const trash = trashFilterClause(await trashedIds(), 3);
     const { rows } = await pool.query(
-      `SELECT id, title FROM entries WHERE id <> $1 AND title ILIKE '%' || $2 || '%' ORDER BY title LIMIT 10`,
-      [exclude, q]
+      `SELECT id, title FROM entries WHERE id <> $1 AND title ILIKE '%' || $2 || '%' AND ${trash.sql} ORDER BY title LIMIT 10`,
+      [exclude, q, ...trash.params]
     );
     res.json({ entries: rows });
   } catch (err) {
@@ -807,6 +831,9 @@ app.get("/api/entries/:id", async (req, res) => {
   try {
     const entry = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const trashed = await trashedIds();
+    // Direktaufruf eines Eintrags, dessen Kunde im Papierkorb liegt: Hinweis statt Daten.
+    if (isTrashedRow(entry.rows[0], trashed)) return res.status(404).json({ error: TRASH_MESSAGE, trashed: true });
     const attachments = await pool.query(
       `SELECT id, original_name, mime_type, size_bytes, created_at FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
       [req.params.id]
@@ -818,12 +845,12 @@ app.get("/api/entries/:id", async (req, res) => {
       [req.params.id]
     );
     const outgoingLinks = await pool.query(
-      `SELECT e.id, e.title FROM entry_links l JOIN entries e ON e.id = l.linked_entry_id
+      `SELECT e.id, e.title, e.customer_central_id FROM entry_links l JOIN entries e ON e.id = l.linked_entry_id
        WHERE l.entry_id = $1 ORDER BY e.title`,
       [req.params.id]
     );
     const incomingLinks = await pool.query(
-      `SELECT e.id, e.title FROM entry_links l JOIN entries e ON e.id = l.entry_id
+      `SELECT e.id, e.title, e.customer_central_id FROM entry_links l JOIN entries e ON e.id = l.entry_id
        WHERE l.linked_entry_id = $1 ORDER BY e.title`,
       [req.params.id]
     );
@@ -834,7 +861,7 @@ app.get("/api/entries/:id", async (req, res) => {
       ...entry.rows[0],
       attachments: attachments.rows,
       feedback: feedback.rows[0],
-      links: { outgoing: outgoingLinks.rows, incoming: incomingLinks.rows },
+      links: { outgoing: withoutTrashed(outgoingLinks.rows, trashed), incoming: withoutTrashed(incomingLinks.rows, trashed) },
       review_interval_months: interval.rows[0]?.months ?? DEFAULT_REVIEW_MONTHS,
     });
   } catch (err) {
@@ -849,16 +876,19 @@ app.get("/api/entries/:id", async (req, res) => {
 // Detailansicht selbst (jeder angemeldete Nutzer darf jeden Eintrag öffnen, siehe lib/visibility.js).
 app.get("/api/entries/:id/similar", async (req, res) => {
   try {
-    const entry = await pool.query(`SELECT title, context FROM entries WHERE id = $1`, [req.params.id]);
+    const entry = await pool.query(`SELECT title, context, customer_central_id FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const trashed = await trashedIds();
+    if (isTrashedRow(entry.rows[0], trashed)) return res.status(404).json({ error: TRASH_MESSAGE, trashed: true });
     const probe = `${entry.rows[0].title} ${entry.rows[0].context || ""}`.trim();
+    const trash = trashFilterClause(trashed, 3);
     const { rows } = await pool.query(
       `SELECT id, title, category, similarity(search_text, $1) AS score
        FROM entries
-       WHERE id <> $2 AND search_text % $1
+       WHERE id <> $2 AND search_text % $1 AND ${trash.sql}
        ORDER BY score DESC
        LIMIT 5`,
-      [probe, req.params.id]
+      [probe, req.params.id, ...trash.params]
     );
     res.json({ items: rows });
   } catch (err) {
@@ -993,15 +1023,18 @@ app.post("/api/entries/:id/feedback", async (req, res) => {
 // since 2026-09-12, which otherwise just sat as an unseen counter on each entry.
 app.get("/api/entries-low-feedback", async (req, res) => {
   try {
+    const trash = trashFilterClause(await trashedIds(), 1, "e.customer_central_id");
     const { rows } = await pool.query(
       `SELECT e.id, e.title, e.category,
               COUNT(*) FILTER (WHERE f.helpful)     ::int AS helpful_count,
               COUNT(*) FILTER (WHERE NOT f.helpful) ::int AS not_helpful_count
        FROM entries e JOIN entry_feedback f ON f.entry_id = e.id
+       WHERE ${trash.sql}
        GROUP BY e.id
        HAVING COUNT(*) FILTER (WHERE NOT f.helpful) > 0
        ORDER BY (COUNT(*) FILTER (WHERE NOT f.helpful))::float / COUNT(*) DESC, not_helpful_count DESC
-       LIMIT 100`
+       LIMIT 100`,
+      trash.params
     );
     res.json({ items: rows });
   } catch (err) {
@@ -1062,6 +1095,7 @@ app.patch("/api/review-intervals/:category", async (req, res) => {
 // nie geprüfte Einträge zählen ab ihrem Erstelldatum, nicht als sofort "schon lange überfällig".
 app.get("/api/entries-review-due", async (req, res) => {
   try {
+    const trash = trashFilterClause(await trashedIds(), 1, "e.customer_central_id");
     const { rows } = await pool.query(
       `SELECT e.id, e.title, e.category, e.last_verified_at, e.last_verified_by, e.created_at,
               COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) AS interval_months,
@@ -1071,8 +1105,10 @@ app.get("/api/entries-review-due", async (req, res) => {
        LEFT JOIN review_intervals ri ON ri.category = e.category
        WHERE COALESCE(e.last_verified_at, e.created_at)
                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+         AND ${trash.sql}
        ORDER BY due_since ASC
-       LIMIT 100`
+       LIMIT 100`,
+      trash.params
     );
     res.json({ items: rows });
   } catch (err) {
@@ -1156,8 +1192,12 @@ app.post("/api/entries/:id/attachments", async (req, res) => {
 
 app.get("/api/attachments/:id/download", async (req, res) => {
   try {
-    const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+    const result = await pool.query(
+      `SELECT a.*, e.customer_central_id FROM attachments a LEFT JOIN entries e ON e.id = a.entry_id WHERE a.id = $1`,
+      [req.params.id]
+    );
     if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
+    if (isTrashedRow(result.rows[0], await trashedIds())) return res.status(404).send(TRASH_MESSAGE);
     const att = result.rows[0];
     res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
   } catch (err) {
@@ -1293,6 +1333,10 @@ app.get("/share/:token", shareLimiter, async (req, res) => {
       return res.status(404).send(renderSharePage({ title: "Nicht gefunden", statusCode: 404, bodyHtml: `<p class="empty">Der zugehörige Eintrag existiert nicht mehr.</p>` }));
     }
     const e = entryRes.rows[0];
+    // Öffentliche Seite eines Eintrags, dessen Kunde im Papierkorb liegt: 404 mit Hinweis, ohne Inhalt.
+    if (isTrashedRow(e, await trashedIds())) {
+      return res.status(404).send(renderSharePage({ title: TRASH_MESSAGE, statusCode: 404, bodyHtml: `<p class="empty">${TRASH_MESSAGE}. Diese Anleitung ist nicht mehr verfügbar.</p>` }));
+    }
     pool
       .query(`UPDATE share_links SET view_count = view_count + 1, last_viewed_at = now() WHERE id = $1`, [link.id])
       .catch((err) => console.error("share view count update failed (non-fatal)", err));
@@ -1324,11 +1368,12 @@ app.get("/share/:token/attachments/:attachmentId/download", shareLimiter, async 
     if (linkRes.rows.length === 0 || shareLinkStatus(linkRes.rows[0]) !== "aktiv") {
       return res.status(404).send("nicht gefunden");
     }
-    const attRes = await pool.query(`SELECT * FROM attachments WHERE id = $1 AND entry_id = $2`, [
-      req.params.attachmentId,
-      linkRes.rows[0].entry_id,
-    ]);
+    const attRes = await pool.query(
+      `SELECT a.*, e.customer_central_id FROM attachments a JOIN entries e ON e.id = a.entry_id WHERE a.id = $1 AND a.entry_id = $2`,
+      [req.params.attachmentId, linkRes.rows[0].entry_id]
+    );
     if (attRes.rows.length === 0) return res.status(404).send("nicht gefunden");
+    if (isTrashedRow(attRes.rows[0], await trashedIds())) return res.status(404).send(TRASH_MESSAGE);
     const att = attRes.rows[0];
     res.download(path.join(UPLOAD_DIR, att.filename), att.original_name);
   } catch (err) {
@@ -1422,6 +1467,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
   try {
     const result = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
     if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
+    if (isTrashedRow(result.rows[0], await trashedIds())) return res.status(404).send(TRASH_MESSAGE);
     const e = result.rows[0];
     const attachments = await pool.query(
       `SELECT original_name FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
@@ -1541,7 +1587,8 @@ function stepsToText(steps) {
 
 app.get("/api/export.csv", async (req, res) => {
   try {
-    const result = await pool.query(`SELECT * FROM entries ORDER BY created_at ASC`);
+    const trash = trashFilterClause(await trashedIds(), 1);
+    const result = await pool.query(`SELECT * FROM entries WHERE ${trash.sql} ORDER BY created_at ASC`, trash.params);
     const header = [
       "created_at",
       "title",

@@ -13,6 +13,10 @@ button{display:block;width:100%;margin-top:.9rem;padding:.7rem 1rem;border-radiu
 function notFoundPage() {
   return SHELL("Link nicht gefunden", `<div class="card"><h1>Link nicht gefunden</h1><p>Dieser Kurzlink existiert nicht (mehr) oder ist abgelaufen.</p></div>`);
 }
+// Öffentlicher Träger eines Kunden im zentralen Papierkorb (lib/customer-trash.js): 404 mit Hinweis.
+function trashedPage() {
+  return SHELL("Kunde im Papierkorb", `<div class="card"><h1>Nicht verfügbar</h1><p>Kunde im Papierkorb – dieser Inhalt ist derzeit deaktiviert.</p></div>`);
+}
 function interstitialPage({ target, token, mode }) {
   const gpsButtons =
     mode === "gps"
@@ -31,4 +35,4 @@ function privacyPage(text) {
   const body = text && text.trim() ? escapeHtml(text).replace(/\n/g, "<br>") : "Datenschutzinformationen werden noch ergänzt.";
   return SHELL("Datenschutz", `<div class="card" style="text-align:left;max-width:640px"><h1>Datenschutz</h1><p>${body}</p></div>`);
 }
-module.exports = { notFoundPage, interstitialPage, privacyPage };
+module.exports = { notFoundPage, interstitialPage, privacyPage, trashedPage };

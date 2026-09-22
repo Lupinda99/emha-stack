@@ -1098,7 +1098,14 @@ async function loadSimilarEntries(entryId) {
 async function openDetail(id) {
   const wasOpen = !overlay.classList.contains("hidden");
   const res = await fetch(`/api/entries/${id}`);
-  const e = await res.json();
+  const e = await res.json().catch(() => ({}));
+  // Kein Eintrag (gelöscht) oder Kunde im zentralen Papierkorb: Hinweis statt Daten.
+  if (!res.ok) {
+    detailContent.innerHTML = `<div class="empty-state"><h2>${escapeHtml(e.error === "Kunde im Papierkorb" ? "Kunde im Papierkorb" : "Eintrag nicht gefunden")}</h2>
+      <p class="muted">${e.trashed ? "Der Kunde dieses Eintrags liegt im Papierkorb des Kundenstamms. Wird er dort wiederhergestellt, ist der Eintrag wieder sichtbar." : "Dieser Eintrag existiert nicht (mehr)."}</p></div>`;
+    showDetailOverlay(wasOpen);
+    return;
+  }
   const tInfo = getTemplateInfo(e.template);
   const isChecklist = tInfo.stepsStyle === "checklist";
   const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderMarkdown(s)}</li>`).join("");
@@ -1218,6 +1225,10 @@ async function openDetail(id) {
       document.getElementById("feedback-no").disabled = true;
     });
   });
+  showDetailOverlay(wasOpen);
+}
+
+function showDetailOverlay(wasOpen) {
   if (!wasOpen) {
     detailPreviouslyFocused = document.activeElement;
     overlay.classList.remove("hidden");
