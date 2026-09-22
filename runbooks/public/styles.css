@@ -137,6 +137,24 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 /* Dialoge mit Auswahl-Liste dürfen etwas breiter sein als das Standard-Formular. */
 .dialog-card.is-wide { max-width: 640px; }
 
+/* --- Arbeitsmodus: ein Schritt pro Bildschirm (UX-Konzept 8) --------------------------------- */
+.work-mode { max-width: 640px; margin: 0 auto; }
+.work-head { margin: var(--space-4) 0; }
+.work-customer { font-size: var(--fs-sm); color: var(--muted); }
+.work-head h2 { margin: var(--space-1) 0 var(--space-3); }
+.work-step-count { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--space-2); }
+.work-step-card .step-title-row { align-items: center; }
+.work-step-card .step-title { font-size: var(--fs-lg); font-weight: var(--fw-semibold); margin: 0; }
+.step-desc-full { white-space: pre-wrap; margin: var(--space-3) 0; }
+.work-actions { justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+.work-extra .facts { margin: 0; }
+.work-link { text-align: center; margin-top: var(--space-4); }
+@media (min-width: 640px) {
+  /* Auf breiteren Bildschirmen bleibt die Listenansicht der Normalfall; der Arbeitsmodus wird nur
+     über den expliziten Deep-Link erreicht (kein automatischer Sprung wie auf Mobil). */
+  .work-mode { max-width: 720px; }
+}
+
 /* --- Druckansicht (Nachweis) ----------------------------------------------------------------- */
 .print-only { display: none; }
 @media print {

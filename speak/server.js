@@ -129,7 +129,9 @@ customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
     )
     .get(customer.id).n;
   const total = db.prepare("SELECT COUNT(*) AS n FROM library WHERE customer_id = ?").get(customer.id).n;
-  const deepLink = `${PUBLIC_BASE_URL}/#/bibliothek?customer=${encodeURIComponent(customer.id)}`;
+  // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht die lokale (ebenfalls uuid-förmige,
+  // aber andere) ID — der central_id-Parameter kommt hier direkt aus der Route.
+  const deepLink = `${PUBLIC_BASE_URL}/#/bibliothek?customer=${encodeURIComponent(req.params.centralId)}`;
   res.json({
     items: [
       { label: "Ansagen in der Bibliothek", value: active, url: deepLink },

@@ -193,8 +193,14 @@ let activeCustomerId = null;
 
 function parseRoute() {
   const hash = location.hash.replace(/^#/, "") || "/";
-  const m = /^\/kunden\/(\d+)(?:\/(karte|handbuch))?(?:\/(dl))?\/?$/.exec(hash);
+  const [pathPart, queryPart] = hash.split("?");
+  const m = /^\/kunden\/(\d+)(?:\/(karte|handbuch))?(?:\/(dl))?\/?$/.exec(pathPart);
   if (m) return { page: m[2] || "customer", id: Number(m[1]), format: m[3] || "a4" };
+  // Console-Deep-Link (Z5, verbindliche Konvention): ?customer=<centralId> statt der lokalen ID —
+  // neben #/kunden/:id, sowohl auf #/kunden als auch auf der Wurzel #/.
+  const params = new URLSearchParams(queryPart || "");
+  const uuid = params.get("customer");
+  if (uuid && (pathPart === "/kunden" || pathPart === "/")) return { page: "customer-uuid", uuid };
   return { page: "list" };
 }
 
@@ -212,6 +218,7 @@ async function route() {
     else if (r.page === "customer") await renderCustomer(r.id);
     else if (r.page === "karte") await renderCard(r.id, r.format);
     else if (r.page === "handbuch") await renderHandbook(r.id);
+    else if (r.page === "customer-uuid") await renderCustomerByUuid(r.uuid);
   } catch (err) {
     if (seq !== routeSeq) return;
     if (err.status === 404) {
@@ -227,6 +234,18 @@ async function route() {
   }
 }
 window.addEventListener("hashchange", route);
+
+// uuid → central_id → #/kunden/<lokal> (Z5). Ohne Treffer (Kunde noch nicht synchronisiert oder
+// im Papierkorb) ein eigener Leerzustand statt eines generischen 404.
+async function renderCustomerByUuid(uuid) {
+  const { customers } = await api("/api/customers");
+  const match = customers.find((c) => c.centralId === uuid && c.active !== false);
+  if (!match) {
+    view.innerHTML = `<div class="empty-state"><h2>Kunde nicht gefunden</h2><p>Der Kunde ist im Notfallhandbuch noch nicht bekannt oder liegt im Papierkorb.</p><a class="btn btn-primary" href="#/">Zur Kundenliste</a></div>`;
+    return;
+  }
+  location.hash = `#/kunden/${match.id}`;
+}
 
 // --- Kundenliste -------------------------------------------------------------------------------
 // Inaktive Kunden (im Kundenstamm deaktiviert) sind standardmäßig ausgeblendet — die Daten
@@ -426,7 +445,8 @@ function renderContacts(panel, customer) {
       contacts.length === 0
         ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty">Ersten Kontakt anlegen</button></div>`
         : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
-            <thead><tr><th class="num">#</th><th>Rolle</th><th>Name</th><th>Telefon</th><th>E-Mail</th><th>Erreichbarkeit</th><th></th><th></th></tr></thead>
+            <caption class="sr-only">Kontakte</caption>
+            <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${contacts
               .map(
                 (c, i) => `<tr>
@@ -507,7 +527,8 @@ function renderSystems(panel, customer) {
       systems.length === 0
         ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty">Erstes System anlegen</button></div>`
         : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
-            <thead><tr><th class="num">Reihenfolge</th><th>System</th><th>Art</th><th>Kritikalität</th><th>Standort</th><th class="num">RTO</th><th class="num">RPO</th><th>Wiederanlauf</th><th></th><th></th></tr></thead>
+            <caption class="sr-only">Systeme</caption>
+            <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${systems
               .map(
                 (s, i) => `<tr>
@@ -730,7 +751,7 @@ function renderHandbookTab(panel, customer, revisions) {
       ${
         revisions.length === 0
           ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch keine Einträge.</p>`
-          : `<div class="table-wrap" style="margin-top:var(--space-3)"><table class="data-table"><thead><tr><th>Zeitpunkt</th><th>Wer</th><th>Was</th></tr></thead><tbody>${revisions
+          : `<div class="table-wrap" style="margin-top:var(--space-3)"><table class="data-table"><caption class="sr-only">Änderungsprotokoll</caption><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead><tbody>${revisions
               .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}</td></tr>`)
               .join("")}</tbody></table></div>`
       }
@@ -863,7 +884,7 @@ async function renderHandbook(id) {
         ${
           hb.contacts.length === 0
             ? `<p class="muted">Keine Kontakte hinterlegt.</p>`
-            : `<table class="data-table"><thead><tr><th class="num">#</th><th>Rolle</th><th>Name</th><th>Telefon</th><th>E-Mail</th><th>Erreichbarkeit</th></tr></thead><tbody>${hb.contacts
+            : `<table class="data-table"><caption class="sr-only">Notfallkontakte</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th></tr></thead><tbody>${hb.contacts
                 .map(
                   (k, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(k.role)}${k.is_primary ? "<br><small>Hauptkontakt</small>" : ""}</td><td>${escapeHtml(k.name)}</td><td class="mono">${escapeHtml(k.phone)}${k.phone_alt ? `<br>${escapeHtml(k.phone_alt)}` : ""}</td><td>${escapeHtml(k.email || "—")}</td><td>${escapeHtml(k.availability || "—")}</td></tr>`
                 )
@@ -877,7 +898,7 @@ async function renderHandbook(id) {
         ${
           hb.systems.length === 0
             ? `<p class="muted">Keine Systeme hinterlegt.</p>`
-            : `<table class="data-table"><thead><tr><th class="num">Reihenfolge</th><th>System</th><th>Art</th><th>Kritikalität</th><th>Standort</th><th class="num">RTO</th><th class="num">RPO</th></tr></thead><tbody>${hb.systems
+            : `<table class="data-table"><caption class="sr-only">Kritische Systeme</caption><thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th></tr></thead><tbody>${hb.systems
                 .map((s, i) => `<tr><td class="num">${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.kind)}</td><td>${escapeHtml(s.criticality)}</td><td>${escapeHtml(s.location || "—")}</td><td class="num">${fmtHours(s.rto_hours)}</td><td class="num">${fmtHours(s.rpo_hours)}</td></tr>`)
                 .join("")}</tbody></table>
               ${hb.systems
@@ -922,7 +943,7 @@ async function renderHandbook(id) {
         ${
           hb.revisions.length === 0
             ? `<p class="muted">Keine Einträge.</p>`
-            : `<table class="data-table"><thead><tr><th>Zeitpunkt</th><th>Wer</th><th>Was</th></tr></thead><tbody>${hb.revisions
+            : `<table class="data-table"><caption class="sr-only">Änderungsprotokoll</caption><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead><tbody>${hb.revisions
                 .slice(0, 50)
                 .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}</td></tr>`)
                 .join("")}</tbody></table>`
@@ -932,5 +953,16 @@ async function renderHandbook(id) {
   `;
   wirePrint();
 }
+
+// Wurzel-Deep-Link ?customer=<uuid> (ohne Hash, z. B. von einer Kundenchip-Aktion) — vor dem
+// ersten route()-Aufruf in die Hash-Variante übersetzen, dann normal weiterrouten.
+(function redirectRootCustomerDeepLink() {
+  if (location.hash) return;
+  const params = new URLSearchParams(location.search);
+  const customer = params.get("customer");
+  if (!customer) return;
+  history.replaceState(null, "", location.pathname);
+  location.hash = `#/kunden?customer=${encodeURIComponent(customer)}`;
+})();
 
 route();

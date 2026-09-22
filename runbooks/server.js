@@ -120,14 +120,154 @@ function createApp() {
     const runs = db.prepare("SELECT status, due_at FROM runs WHERE customer_id = ?").all(row.id);
     const open = runs.filter((r) => r.status === "offen" || r.status === "in_arbeit").length;
     const overdue = runs.filter((r) => isOverdue(r, now)).length;
-    const done = runs.filter((r) => r.status === "erledigt").length;
+    // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht mehr die lokale ID.
+    const runsUrl = `${PUBLIC_BASE_URL}/#/runs?customer=${req.params.centralId}`;
     res.json({
       items: [
-        { label: "Offene Durchläufe", value: open, url: `${PUBLIC_BASE_URL}/#/runs?customerId=${row.id}` },
-        { label: "Überfällige Durchläufe", value: overdue, url: `${PUBLIC_BASE_URL}/#/runs?customerId=${row.id}&overdue=true` },
-        { label: "Erledigte Durchläufe", value: done, url: `${PUBLIC_BASE_URL}/#/runs?customerId=${row.id}` },
+        { kind: "runbook", label: "Laufende Durchläufe", value: `${open}/${runs.length}`, url: runsUrl },
+        {
+          kind: "runbook",
+          label: "Überfällige Durchläufe",
+          value: overdue,
+          url: `${runsUrl}&overdue=true`,
+          ...(overdue > 0 ? { severity: "warning" } : {}),
+        },
       ],
     });
+  });
+
+  // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
+  const MAINTENANCE_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000;
+  const CRITICAL_OVERDUE_MS = 7 * 24 * 60 * 60 * 1000;
+  const runUrl = (id) => `${PUBLIC_BASE_URL}/#/runs/${id}`;
+
+  app.get("/api/internal/attention", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const now = Date.now();
+    const items = [];
+
+    // Überfällige Durchläufe: warning, ab 7 Tagen überfällig critical.
+    const overdueRows = db
+      .prepare(
+        `SELECT r.id, r.title, r.due_at, r.assignee, c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE r.due_at IS NOT NULL AND r.due_at < ? AND r.status IN ('offen','in_arbeit')
+           AND (r.customer_id IS NULL OR c.active = 1)`
+      )
+      .all(now);
+    for (const r of overdueRows) {
+      const overdueDays = Math.floor((now - r.due_at) / (24 * 60 * 60 * 1000));
+      items.push({
+        id: `runbooks:run-overdue-${r.id}`,
+        severity: now - r.due_at > CRITICAL_OVERDUE_MS ? "critical" : "warning",
+        module: "runbooks",
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        object: { type: "run", label: r.title, url: runUrl(r.id) },
+        problem: `Durchlauf überfällig seit ${overdueDays} ${overdueDays === 1 ? "Tag" : "Tagen"}`,
+        since: new Date(r.due_at).toISOString(),
+        impact: null,
+        owner: r.assignee || null,
+        action: { label: "Öffnen", url: runUrl(r.id) },
+      });
+    }
+
+    // Fällige Wartungs-Runbooks: Vorlagenkategorie "Wartung", fällig innerhalb der nächsten 7 Tage,
+    // noch nicht überfällig (die sind schon oben erfasst) — info.
+    const maintenanceRows = db
+      .prepare(
+        `SELECT r.id, r.title, r.due_at, r.assignee, c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN templates t ON t.id = r.template_id
+         WHERE r.due_at IS NOT NULL AND r.due_at >= ? AND r.due_at <= ? AND r.status IN ('offen','in_arbeit')
+           AND t.category LIKE '%wartung%' AND (r.customer_id IS NULL OR c.active = 1)`
+      )
+      .all(now, now + MAINTENANCE_LOOKAHEAD_MS);
+    for (const r of maintenanceRows) {
+      items.push({
+        id: `runbooks:run-maintenance-${r.id}`,
+        severity: "info",
+        module: "runbooks",
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        object: { type: "run", label: r.title, url: runUrl(r.id) },
+        problem: `Wartungs-Runbook fällig am ${new Date(r.due_at).toLocaleDateString("de-DE")}`,
+        since: new Date(r.due_at).toISOString(),
+        impact: null,
+        owner: r.assignee || null,
+        action: { label: "Öffnen", url: runUrl(r.id) },
+      });
+    }
+
+    // Pflichtschritt übersprungen ohne Nachweis (kein proof_url) — info.
+    const skippedRows = db
+      .prepare(
+        `SELECT s.id AS step_id, s.title AS step_title, s.done_at, r.id AS run_id, r.title AS run_title, r.assignee,
+                c.name AS customer_name, c.central_id AS customer_central_id
+         FROM run_steps s JOIN runs r ON r.id = s.run_id LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE s.required = 1 AND s.skipped = 1 AND (s.proof_url IS NULL OR s.proof_url = '')
+           AND (r.customer_id IS NULL OR c.active = 1)`
+      )
+      .all();
+    for (const s of skippedRows) {
+      items.push({
+        id: `runbooks:step-skipped-${s.step_id}`,
+        severity: "info",
+        module: "runbooks",
+        customer: s.customer_central_id ? { id: s.customer_central_id, name: s.customer_name } : null,
+        object: { type: "run", label: s.run_title, url: runUrl(s.run_id) },
+        problem: `Pflichtschritt „${s.step_title}“ übersprungen ohne Nachweis`,
+        since: s.done_at ? new Date(s.done_at).toISOString() : null,
+        impact: null,
+        owner: s.assignee || null,
+        action: { label: "Öffnen", url: runUrl(s.run_id) },
+      });
+    }
+
+    res.json({ items });
+  });
+
+  app.get("/api/internal/search", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const qText = String(req.query.q || "").trim();
+    const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
+    if (qText.length < 2) return res.json({ results: [] });
+    const needle = qText.toLowerCase();
+    const results = [];
+
+    for (const t of q.templates.all()) {
+      if (t.archived) continue;
+      const hay = `${t.name} ${t.description} ${t.category}`.toLowerCase();
+      if (!hay.includes(needle)) continue;
+      results.push({
+        type: "runbook-template",
+        label: t.name,
+        sub: t.category || null,
+        url: `${PUBLIC_BASE_URL}/#/templates/${t.id}`,
+        customer: null,
+        score: t.name.toLowerCase().startsWith(needle) ? 2 : 1,
+      });
+    }
+
+    const runRows = db
+      .prepare(
+        `SELECT r.id, r.title, r.subject, r.status, c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id
+         WHERE r.status IN ('offen','in_arbeit') AND (r.customer_id IS NULL OR c.active = 1)`
+      )
+      .all();
+    for (const r of runRows) {
+      const hay = `${r.title} ${r.subject} ${r.customer_name || ""}`.toLowerCase();
+      if (!hay.includes(needle)) continue;
+      results.push({
+        type: "runbook-run",
+        label: r.title,
+        sub: r.customer_name || null,
+        url: runUrl(r.id),
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        score: r.title.toLowerCase().startsWith(needle) ? 2 : 1,
+      });
+    }
+
+    results.sort((a, b) => b.score - a.score);
+    res.json({ results: results.slice(0, limit) });
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
@@ -177,7 +317,8 @@ function createApp() {
     // runById liefert zusätzlich customer_active mit (NULL ohne Kunden) — die Grundlage für den
     // 404-Sonderfall "Kunde im Papierkorb" bei Direktaufruf (siehe loadVisibleRun unten).
     runById: db.prepare(
-      `SELECT r.*, c.name AS customer_name, c.active AS customer_active, t.name AS template_name, u.name AS assignee_name
+      `SELECT r.*, c.name AS customer_name, c.active AS customer_active, c.central_id AS customer_central_id,
+              t.name AS template_name, u.name AS assignee_name
        FROM runs r
        LEFT JOIN customers c ON c.id = r.customer_id
        LEFT JOIN templates t ON t.id = r.template_id
@@ -226,6 +367,19 @@ function createApp() {
 
   app.get("/api/users", (req, res) => {
     res.json({ users: q.users.all().map((u) => ({ username: u.username, name: u.name, email: u.email, lastSeenAt: u.last_seen_at })) });
+  });
+
+  // --- Assistent-Profil (Vertrag 2.4) -------------------------------------------------------------
+  // Nur das Profil — ohne eigenes Backend für /api/assistant/interpret zeigt das Widget den
+  // generischen Platzhalter, aber Titel/Beispiele kommen schon von hier.
+  app.get("/api/assistant/profile", (req, res) => {
+    res.json({
+      title: "Runbook-Assistent",
+      intro: "Fragen Sie nach dem nächsten Schritt, fehlenden Nachweisen oder lassen Sie den Abschlussbericht vorbereiten.",
+      placeholder: "z. B. Erkläre den nächsten Schritt",
+      examples: ["Erkläre den nächsten Schritt", "Welche Nachweise fehlen im Durchlauf?", "Bereite den Abschlussbericht vor"],
+      capabilities: [],
+    });
   });
 
   // --- Kunden ------------------------------------------------------------------------------------
@@ -416,6 +570,7 @@ function createApp() {
       skipped: !!s.skipped,
       skipReason: s.skip_reason,
       note: s.note,
+      proofUrl: s.proof_url || "",
     };
   }
 
@@ -435,6 +590,8 @@ function createApp() {
       status: r.status,
       overdue: isOverdue(r, now),
       notes: r.notes,
+      ticketRef: r.ticket_ref || "",
+      customerCentralId: r.customer_central_id || null,
       createdBy: r.created_by,
       createdAt: r.created_at,
       startedAt: r.started_at,
@@ -592,6 +749,7 @@ function createApp() {
       if (p.dueAt !== undefined) { sets.push("due_at = ?"); args.push(p.dueAt); }
       if (p.notes !== undefined) { sets.push("notes = ?"); args.push(p.notes); }
       if (p.subject !== undefined) { sets.push("subject = ?"); args.push(p.subject); }
+      if (p.ticketRef !== undefined) { sets.push("ticket_ref = ?"); args.push(p.ticketRef); }
       if (sets.length) db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...args, run.id);
       if (p.status !== undefined) {
         const now = Date.now();

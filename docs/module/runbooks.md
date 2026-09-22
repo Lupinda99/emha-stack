@@ -31,7 +31,14 @@ Durchlauf seinen Nachweis mitnimmt.
    eintragen (werden beim Verlassen des Feldes gespeichert), Pflichtschritte nur mit Begründung
    überspringen. Sind alle Schritte erledigt oder übersprungen, ist der Durchlauf automatisch
    „Erledigt".
-5. „Drucken" öffnet den Browser-Druckdialog mit dem Nachweis (Kopf mit Kunde/Betreff/Vorlage und
+5. **Arbeitsmodus** (`#/runs/:id/step/:n`): ein Schritt pro Bildschirm statt der ganzen Liste — für
+   Mobil (< 640 px) die Standardansicht laufender Durchläufe, auf breiteren Bildschirmen über den
+   Deep-Link erreichbar. Vor/Zurück, „✓ Erledigt"/„Überspringen …", Notiz mit Auto-Save-Anzeige,
+   Nachweis-Link je Schritt (`proof_url`, Textfeld statt Datei-Upload — der fehlt im Datenmodell),
+   verknüpftes Ticket am Durchlauf (`ticket_ref`), Link zur doku-Kundenakte. Tastatur: `Enter` =
+   Erledigt, `←`/`→` = vorheriger/nächster Schritt — beides nur, wenn kein Formularfeld fokussiert
+   ist. Die Listenansicht bleibt über „Alle Schritte" erreichbar.
+6. „Drucken" öffnet den Browser-Druckdialog mit dem Nachweis (Kopf mit Kunde/Betreff/Vorlage und
    Version, Tabelle Schritt/Status/Wer/Wann/Notiz, Unterschriftszeilen).
 
 Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit vorbelegter Vorlage.
@@ -127,16 +134,29 @@ Start ordnet die Adoption vorhandene Zeilen ohne `central_id` (z. B. aus `seed-d
 Kundenstamm zu oder legt sie dort an. Fremdschlüssel: `runs.customer_id`.
 
 `GET /api/internal/customers/:centralId/summary` liefert dem Kunden-Cockpit im Kundenstamm die
-Zahlen „Offene“, „Überfällige“ und „Erledigte Durchläufe“ mit Deep-Link `#/runs?customerId=<id>`
-(`&overdue=true` bei den überfälligen). Eigene Middleware vor der normalen Internal-Auth-Sperre,
-geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET`; ohne dieses Secret, mit falschem Header
-oder bei unbekannter `central_id` antwortet die Route `404`.
+Zahlen „Laufende“ (`x/y`) und „Überfällige Durchläufe“ (`kind: "runbook"`, Deep-Link
+`#/runs?customer=<centralId>`, `&overdue=true` bei den überfälligen — verbindliche
+Deep-Link-Konvention der Console-Runde, uuid statt lokaler ID). Eigene Middleware vor der normalen
+Internal-Auth-Sperre, geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET`; ohne dieses Secret,
+mit falschem Header oder bei unbekannter `central_id` antwortet die Route `404`.
+
+Dieselbe Middleware schützt `GET /api/internal/attention` (überfällige Durchläufe: `warning`, ab
+7 Tagen überfällig `critical`; fällige Wartungs-Runbooks — Vorlagenkategorie „Wartung“, fällig
+innerhalb 7 Tagen — `info`; Pflichtschritt übersprungen ohne Nachweis-Link `info`) und
+`GET /api/internal/search?q=&limit=` (Vorlagen + laufende Durchläufe, `q` ab 2 Zeichen).
+
+Deep-Links akzeptieren neben der lokalen ID (`#/runs?customerId=<id>`, `#/runs/:id`) auch die
+zentrale ID: `#/runs?customer=<centralId>` und `#/runs/new?customer=<centralId>&template=<id>`
+(vorbelegter Neu-Dialog). Die Kundenchip-Aktion „Runbook starten" ruft die Wurzel-URL
+`https://runbooks.<domain>/?customer=<centralId>` auf, die vor dem ersten Rendern in
+`#/runs/new?customer=…` übersetzt wird (Kunde vorbelegt, Vorlage wählt man im Dialog).
 
 ## Datenhaltung und Backup
 
 SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `RUNBOOKS_DATA_DIR/runbooks.sqlite`.
-Volume `runbooks_data` → `/data`. Tabellen: `templates`, `template_versions`, `customers`, `runs`,
-`run_steps`, `users_seen`, `schema_version` (Migrationsstand). Zeitstempel als Unix-Millisekunden.
+Volume `runbooks_data` → `/data`. Tabellen: `templates`, `template_versions`, `customers`, `runs`
+(inkl. `ticket_ref`, seit der Console-Runde), `run_steps` (inkl. `proof_url`), `users_seen`,
+`schema_version` (Migrationsstand). Zeitstempel als Unix-Millisekunden.
 
 Backup: das Volume sichern (WAL-Datei `runbooks.sqlite-wal` gehört dazu, oder vorher
 `PRAGMA wal_checkpoint`). Keine Geheimnisse in der Datenbank.
@@ -153,7 +173,7 @@ abgebrochen). Idempotent: erkennt Vorhandenes am Namen bzw. Titel. `--dry-run` z
 
 ## Tests
 
-`cd runbooks && npm install && node --test "test/*.test.js"` — 55 Tests: Fortschritts-/Statuslogik
+`cd runbooks && npm install && node --test "test/*.test.js"` — Fortschritts-/Statuslogik
 (`lib/progress.js`), Validierung (`lib/validate.js`, inkl. Fälligkeitsfenster 2000–2100),
 Migration (auch central_id/number/active/central_version sowie der Adapter-Insert mit `defaults`
 für das weiterhin NOT-NULL-ohne-DEFAULT gebliebene created_at),
@@ -167,15 +187,21 @@ einem HTTP-Stub für `/api/internal/customers/*`): Adoption der Seed-Kunden, Anl
 central_id/number, 409-Dublette, Umbenennen, Soft-Delete, 503 bei nicht erreichbarem Dienst,
 Cockpit-Summary (404 ohne/mit falschem Secret, 404 bei unbekannter central_id, 200 mit Zahlen),
 endgültiges Löschen über den Pull (`purgedAt`): entfernt Kunde, seine `runs` und deren `run_steps`
-in einer Transaktion (Zähler vorher/nachher je Tabelle). Lokal unter Windows mit Node 24 fehlt ein
-Prebuild für `better-sqlite3`; dann mit Node 20/22 ausführen (`node --test "test/*.test.js"`).
+in einer Transaktion (Zähler vorher/nachher je Tabelle), sowie `test/internal-attention.test.js`
+(Console-Runde: `/api/internal/attention` — Secret-Gate, überfällig/kritisch, fälliges
+Wartungs-Runbook, übersprungener Pflichtschritt ohne Nachweis-Link, verschwindet mit Nachweis-Link;
+`/api/internal/search`; `summary` mit `kind: "runbook"` und `?customer=<centralId>`-URL). Lokal
+unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit Node 20/22 ausführen
+(`node --test "test/*.test.js"`).
 
 ## Grenzen / nicht enthalten
 
 - Keine E-Mail-Erinnerungen bei Fälligkeit, keine Wiederholungsplanung („jeden Monat automatisch").
 - Keine Abhängigkeiten zwischen Schritten (Schritt B erst nach A) und keine Unteraufgaben.
-- Keine Anhänge/Dateien an Schritten — Ticket- oder Seriennummern gehören in die Notiz.
+- Keine echten Datei-Anhänge an Schritten (kein Upload) — nur ein Nachweis-Link (`proof_url`) plus
+  Notiz; Seriennummern o. Ä. ohne eigenen Link gehören weiter in die Notiz.
 - Keine PDF-Erzeugung auf dem Server; der Nachweis entsteht über den Browser-Druck.
 - Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe.
 - Vorlagen werden nicht gelöscht, nur archiviert (die Versionshistorie bleibt erhalten).
-- Der Assistant sieht dieses Modul über das Widget, es gibt aber keine eigenen Assistant-Aktionen.
+- `GET /api/assistant/profile` liefert Titel/Beispiele („Runbook-Assistent") für das gemeinsame
+  Assistent-Widget; eigene, ausführende Assistant-Aktionen gibt es (noch) nicht.

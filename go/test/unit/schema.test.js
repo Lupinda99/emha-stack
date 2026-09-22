@@ -27,7 +27,9 @@ test("customer_central_id (TEXT, additiv) existiert für jede Tabelle mit der al
   }
 });
 
-test("campaigns und links haben einen Index auf customer_central_id (Cockpit-Summary-Abfragen)", () => {
-  assert.match(schema, /CREATE INDEX IF NOT EXISTS idx_campaigns_customer_central ON campaigns\(customer_central_id\)/i);
-  assert.match(schema, /CREATE INDEX IF NOT EXISTS idx_links_customer_central ON links\(customer_central_id\)/i);
+test("jede der 7 Tabellen mit customer_central_id hat einen Index darauf (Auftrag 2026-09-22: mailings/pixels/images/files/sites nachgezogen)", () => {
+  for (const table of CENTRAL_TABLES) {
+    const re = new RegExp(`CREATE INDEX IF NOT EXISTS idx_${table}_customer_central ON ${table}\\(customer_central_id\\)`, "i");
+    assert.match(schema, re, `${table} bekommt keinen Index auf customer_central_id`);
+  }
 });

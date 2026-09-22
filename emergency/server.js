@@ -99,28 +99,100 @@ function createApp() {
 
   // Kunden-Cockpit-Kachel für den Kundenstamm: eigene, davorliegende Middleware NUR für
   // /api/internal/*, die ausschließlich gegen CUSTOMERS_INTERNAL_SECRET prüft — nicht gegen das
-  // app-eigene INTERNAL_SECRET weiter unten. Ohne konfiguriertes Secret 404 (Funktion aus), bei
-  // falschem Secret 403, bei unbekannter central_id 404.
-  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
-    if (!CUSTOMERS_INTERNAL_SECRET) return res.status(404).json({ error: "Nicht gefunden" });
+  // app-eigene INTERNAL_SECRET weiter unten. Fehlersemantik einheitlich mit den anderen Apps
+  // (Vertrag 2.2): ohne konfiguriertes Secret, bei falschem Secret UND bei unbekannter central_id
+  // jeweils 404 — nie 403, das würde einem Angreifer verraten, dass es die Route überhaupt gibt.
+  function customersAuthOk(req) {
+    if (!CUSTOMERS_INTERNAL_SECRET) return false;
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
     const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
-    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!isActiveCustomer(row)) return res.status(404).json({ error: "Kunde im Papierkorb" });
     const data = loadAll(row.id);
     const comp = computeCompleteness(data);
-    const url = `https://emergency.${DOMAIN}/#/kunden/${row.id}`;
+    // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht mehr die lokale ID.
+    const url = `https://emergency.${DOMAIN}/#/kunden?customer=${req.params.centralId}`;
     res.json({
       items: [
-        { label: "Notfallhandbuch", value: `${comp.percent} %`, url },
-        { label: "Kontakte", value: data.contacts.length, url },
-        { label: "Kritische Systeme", value: data.systems.filter((s) => s.criticality === "hoch").length, url },
+        { kind: "count", label: "Notfallhandbuch", value: `${comp.percent} %`, url },
+        { kind: "count", label: "Kontakte", value: data.contacts.length, url },
+        { kind: "count", label: "Kritische Systeme", value: data.systems.filter((s) => s.criticality === "hoch").length, url },
       ],
     });
+  });
+
+  // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
+  const STALE_REVIEW_MS = 365 * 24 * 60 * 60 * 1000;
+  app.get("/api/internal/attention", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    const now = Date.now();
+    const items = [];
+    const rows = db.prepare("SELECT * FROM customers WHERE active = 1 AND central_id IS NOT NULL").all();
+    for (const c of rows) {
+      const data = loadAll(c.id);
+      const comp = computeCompleteness(data, now);
+      const url = `https://emergency.${DOMAIN}/#/kunden?customer=${c.central_id}`;
+      const customer = { id: c.central_id, name: c.name };
+      if (!comp.complete) {
+        items.push({
+          id: `emergency:incomplete-${c.id}`,
+          severity: "info",
+          module: "emergency",
+          customer,
+          object: { type: "handbook", label: `Notfallhandbuch ${c.name}`, url },
+          problem: `Notfallhandbuch unvollständig (${comp.percent} %)`,
+          since: null,
+          impact: null,
+          owner: null,
+          action: { label: "Öffnen", url },
+        });
+      }
+      const reviewedAt = data.meta.last_reviewed_at;
+      if (!reviewedAt || now - reviewedAt > STALE_REVIEW_MS) {
+        items.push({
+          id: `emergency:stale-${c.id}`,
+          severity: "info",
+          module: "emergency",
+          customer,
+          object: { type: "handbook", label: `Notfallkarte ${c.name}`, url },
+          problem: reviewedAt ? "Notfallkarte seit über 12 Monaten nicht geprüft" : "Notfallkarte noch nie geprüft",
+          since: reviewedAt ? new Date(reviewedAt).toISOString() : null,
+          impact: null,
+          owner: null,
+          action: { label: "Öffnen", url },
+        });
+      }
+    }
+    res.json({ items });
+  });
+
+  app.get("/api/internal/search", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    const qText = String(req.query.q || "").trim();
+    const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
+    if (qText.length < 2) return res.json({ results: [] });
+    const needle = qText.toLowerCase();
+    const rows = db.prepare("SELECT * FROM customers WHERE active = 1").all();
+    const results = [];
+    for (const c of rows) {
+      if (!c.name.toLowerCase().includes(needle)) continue;
+      const url = c.central_id ? `https://emergency.${DOMAIN}/#/kunden?customer=${c.central_id}` : `https://emergency.${DOMAIN}/#/kunden/${c.id}`;
+      results.push({
+        type: "emergency-handbook",
+        label: `Notfallhandbuch ${c.name}`,
+        sub: c.address || null,
+        url,
+        customer: c.central_id ? { id: c.central_id, name: c.name } : null,
+        score: c.name.toLowerCase().startsWith(needle) ? 2 : 1,
+      });
+    }
+    results.sort((a, b) => b.score - a.score);
+    res.json({ results: results.slice(0, limit) });
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS mailings (
   archived_at TIMESTAMPTZ
 );
 ALTER TABLE mailings ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_mailings_customer_central ON mailings(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS mailing_recipients (
   id SERIAL PRIMARY KEY,
@@ -75,6 +76,7 @@ ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_id INTEGER;
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_name TEXT;
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 ALTER TABLE pixels ADD COLUMN IF NOT EXISTS mailing_id INTEGER REFERENCES mailings(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_pixels_customer_central ON pixels(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS images (
   id SERIAL PRIMARY KEY,
@@ -92,6 +94,7 @@ CREATE TABLE IF NOT EXISTS images (
   archived_at TIMESTAMPTZ
 );
 ALTER TABLE images ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_images_customer_central ON images(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS files (
   id SERIAL PRIMARY KEY,
@@ -108,6 +111,7 @@ CREATE TABLE IF NOT EXISTS files (
   archived_at TIMESTAMPTZ
 );
 ALTER TABLE files ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_files_customer_central ON files(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS sites (
   id SERIAL PRIMARY KEY,
@@ -121,6 +125,7 @@ CREATE TABLE IF NOT EXISTS sites (
   archived_at TIMESTAMPTZ
 );
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_sites_customer_central ON sites(customer_central_id);
 
 CREATE TABLE IF NOT EXISTS visitors (
   id UUID PRIMARY KEY,

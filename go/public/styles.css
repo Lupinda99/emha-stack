@@ -3,7 +3,16 @@
    .field-error kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-page); }
+:root {
+  --page-max: var(--w-page);
+  /* Alias-Ebene für Farben, die bewusst NICHT mit dem Theme wechseln (QR-Code-Hintergrund, weiße
+     Vorschau-Fläche, Overlay-Abdunklung, Schrift auf farbigen Badges) — benannt statt an vier
+     Stellen als Hex/rgba wiederholt. */
+  --go-light-surface: #fff;
+  --go-on-light-surface: #111;
+  --go-badge-fg: #fff;
+  --go-scrim: rgba(0, 0, 0, 0.5);
+}
 
 .back-link { margin-bottom: var(--space-4); display: inline-flex; }
 .view-header-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
@@ -125,7 +134,7 @@
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   margin: var(--space-2) 0;
-  background: #fff;
+  background: var(--go-light-surface);
   padding: 8px;
 }
 
@@ -254,7 +263,7 @@
 .badge-forwarded {
   background: var(--state);
   border-color: var(--state);
-  color: #fff;
+  color: var(--go-badge-fg);
 }
 :root[data-theme="dark"] :is(.badge-bot, .badge-proxied, .badge-forwarded) { color: var(--bg); }
 .badge-bot { --state: var(--warn); }
@@ -270,8 +279,8 @@
 
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
 @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
-.preview-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: #fff; color: #111; min-height: 120px; overflow: auto; }
+.preview-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--go-light-surface); color: var(--go-on-light-surface); min-height: 120px; overflow: auto; }
 textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--bg); color: var(--text); box-sizing: border-box; }
 
-.edit-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-6) var(--space-4); z-index: 50; overflow-y: auto; }
+.edit-overlay { position: fixed; inset: 0; background: var(--go-scrim); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-6) var(--space-4); z-index: 50; overflow-y: auto; }
 .edit-panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-5); max-width: 480px; width: 100%; }

@@ -17,8 +17,13 @@
 const crypto = require("crypto");
 const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
+const { createCustomersProxy } = require("../lib/customers");
 
+const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+// Eigene, kleine Proxy-Instanz nur für die Existenzprüfung (Wunsch 3) — eigener 60s-Cache,
+// unabhängig vom Combobox-Proxy in routes/admin.js.
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_SECRET, app: "go" });
 
 // Timing-safe Vergleich gegen CUSTOMERS_INTERNAL_SECRET. Leeres Secret in der Umgebung -> immer
 // false (die Route antwortet dann mit 404, nicht 403 — sie soll nicht einmal ihre Existenz verraten).
@@ -53,8 +58,113 @@ function mount(app) {
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     const centralId = String(req.params.centralId || "").trim();
     if (!centralId) return res.status(404).json({ error: "Nicht gefunden" });
+    // Wunsch 3: eine central_id, die der Kundenstamm selbst nicht (mehr) kennt, ist 404 — vorher
+    // lieferte go hier immer 0 (siehe Kommentar oben). `null` (Kundenstamm nicht erreichbar) bleibt
+    // absichtlich beim alten Verhalten, sonst würde ein Netzfehler wie ein gelöschter Kunde aussehen.
+    const known = await customersProxy.exists(centralId);
+    if (known === false) return res.status(404).json({ error: "Nicht gefunden" });
     res.json(await buildSummary(pool, centralId));
+  });
+
+  // --- Console-Fan-out: attention/search ------------------------------------------------------
+  app.get("/api/internal/attention", async (req, res) => {
+    res.json(await buildAttention(pool));
+  });
+  app.get("/api/internal/search", async (req, res) => {
+    const q = String(req.query.q || "").trim();
+    const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 20));
+    res.json(await buildSearch(pool, q, limit));
   });
 }
 
-module.exports = { mount, isAuthorized, buildSummary };
+// Fehlgeschlagene Sendungen (mailing_recipients.send_error) und abgelaufene Links = info (Auftrag).
+async function buildAttention(db, baseUrl = BASE_URL) {
+  const [failed, expired] = await Promise.all([
+    db.query(
+      `SELECT mr.id, mr.email, m.id AS mailing_id, m.name AS mailing_name, m.customer_central_id, m.customer_name
+       FROM mailing_recipients mr JOIN mailings m ON m.id = mr.mailing_id
+       WHERE mr.send_error IS NOT NULL AND m.archived_at IS NULL
+       ORDER BY mr.id DESC LIMIT 200`
+    ),
+    db.query(
+      `SELECT id, title, short_code, expires_at, customer_central_id, customer_name FROM links
+       WHERE expires_at IS NOT NULL AND expires_at < now() AND archived_at IS NULL
+       ORDER BY expires_at DESC LIMIT 200`
+    ),
+  ]);
+  const items = [];
+  for (const r of failed.rows) {
+    const url = `${baseUrl}/app/#/mailing/${r.mailing_id}`;
+    items.push({
+      id: `go:mailing-failed-${r.id}`,
+      severity: "info",
+      module: "go",
+      customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name || null } : null,
+      object: { type: "mailing", label: r.mailing_name, url },
+      problem: `Versand an ${r.email} fehlgeschlagen`,
+      since: null,
+      impact: null,
+      owner: null,
+      action: { label: "Öffnen", url },
+    });
+  }
+  for (const l of expired.rows) {
+    const url = `${baseUrl}/app/#/link/${l.id}`;
+    items.push({
+      id: `go:link-expired-${l.id}`,
+      severity: "info",
+      module: "go",
+      customer: l.customer_central_id ? { id: l.customer_central_id, name: l.customer_name || null } : null,
+      object: { type: "link", label: l.title || l.short_code, url },
+      problem: `Link abgelaufen seit ${new Date(l.expires_at).toLocaleDateString("de-DE")}`,
+      since: new Date(l.expires_at).toISOString(),
+      impact: null,
+      owner: null,
+      action: { label: "Öffnen", url },
+    });
+  }
+  return { items };
+}
+
+// Kampagnen + Links (Auftrag: "search (Kampagnen/Links)"). q < 2 Zeichen liefert leer.
+async function buildSearch(db, q, limit, baseUrl = BASE_URL) {
+  if (String(q || "").trim().length < 2) return { results: [] };
+  const needle = `%${q.trim()}%`;
+  const [campaigns, links] = await Promise.all([
+    db.query(
+      `SELECT id, name, customer_central_id, customer_name FROM campaigns WHERE name ILIKE $1 ORDER BY created_at DESC LIMIT $2`,
+      [needle, limit]
+    ),
+    db.query(
+      `SELECT id, title, short_code, target_url, customer_central_id, customer_name FROM links
+       WHERE archived_at IS NULL AND (title ILIKE $1 OR short_code ILIKE $1 OR target_url ILIKE $1)
+       ORDER BY created_at DESC LIMIT $2`,
+      [needle, limit]
+    ),
+  ]);
+  const results = [];
+  for (const c of campaigns.rows) {
+    results.push({
+      type: "go-campaign",
+      label: c.name,
+      sub: null,
+      url: `${baseUrl}/app/#/campaign/${c.id}`,
+      customer: c.customer_central_id ? { id: c.customer_central_id, name: c.customer_name || null } : null,
+      score: c.name.toLowerCase().startsWith(q.trim().toLowerCase()) ? 2 : 1,
+    });
+  }
+  for (const l of links.rows) {
+    results.push({
+      type: "go-link",
+      label: l.title || l.short_code,
+      sub: l.target_url,
+      url: `${baseUrl}/app/#/link/${l.id}`,
+      customer: l.customer_central_id ? { id: l.customer_central_id, name: l.customer_name || null } : null,
+      score: (l.title || l.short_code).toLowerCase().startsWith(q.trim().toLowerCase()) ? 2 : 1,
+    });
+  }
+  results.sort((a, b) => b.score - a.score);
+  return { results: results.slice(0, limit) };
+}
+
+module.exports = { mount, isAuthorized, buildSummary, buildAttention, buildSearch };

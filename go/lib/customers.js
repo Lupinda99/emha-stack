@@ -43,7 +43,18 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
     }
   }
 
-  return { list };
+  // Existenzprüfung für eine central_id (Wunsch 3: /api/internal-Cockpit-Route soll bei einer
+  // unbekannten central_id 404 statt stillschweigend 0 liefern). Nutzt denselben 60s-Cache wie
+  // list() — kein zusätzlicher Netzwerk-Rundweg je Aufruf. Liefert `null`, wenn der Kundenstamm
+  // gerade nicht erreichbar ist (dann kann go "unbekannt" nicht von "Netzfehler" unterscheiden und
+  // degradiert lieber zu den bisherigen Nullwerten, statt fälschlich 404 zu antworten).
+  async function exists(centralId) {
+    const { customers, available } = await list();
+    if (!available) return null;
+    return customers.some((c) => c.id === centralId);
+  }
+
+  return { list, exists };
 }
 
 module.exports = { createCustomersProxy };

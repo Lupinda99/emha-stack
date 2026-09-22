@@ -76,7 +76,8 @@
         <a class="btn btn-ghost" id="csv-btn" href="#">CSV exportieren</a>
       </div>
       <div class="table-scroll"><table class="hits-table">
-        <thead><tr><th>Zeit</th><th>Ereignis</th><th>Ort</th><th>IP</th><th>Provider</th><th>Gerät</th><th>Mail</th><th>Empf.</th><th>Flags</th></tr></thead>
+        <caption class="sr-only">Treffer</caption>
+        <thead><tr><th scope="col">Zeit</th><th scope="col">Ereignis</th><th scope="col">Ort</th><th scope="col">IP</th><th scope="col">Provider</th><th scope="col">Gerät</th><th scope="col">Mail</th><th scope="col">Empf.</th><th scope="col">Flags</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9" class="muted">Keine Treffer.</td></tr>`}</tbody>
       </table></div>
       ${pages > 1 ? `<div class="pager">${Array.from({ length: pages }, (_, i) => `<button type="button" class="page-btn ${i + 1 === data.page ? "active" : ""}" data-page="${i + 1}">${i + 1}</button>`).join("")}</div>` : ""}`;

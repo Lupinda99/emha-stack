@@ -2,6 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
 const { computeProgress, deriveStatus, isOverdue, applyStepPatch, MIN_SKIP_REASON } = require("../lib/progress");
+const { LIMITS } = require("../lib/validate");
 
 test("computeProgress: leer, teilweise, vollständig", () => {
   assert.deepEqual(computeProgress([]), { total: 0, done: 0, skipped: 0, finished: 0, percent: 0, label: "0 von 0" });
@@ -79,4 +80,12 @@ test("applyStepPatch: wieder öffnen löscht Nachweis, Notiz allein ist erlaubt,
   assert.deepEqual(note.value, { note: "Ticket #4711" });
   assert.ok(applyStepPatch({ required: 1 }, {}).error);
   assert.ok(applyStepPatch({ required: 1 }, { done: true, skipped: true }).error);
+});
+
+test("applyStepPatch: Nachweis-Link (proofUrl) unabhängig vom Erledigt/Übersprungen-Zustand", () => {
+  const withLink = applyStepPatch({ required: 1 }, { proofUrl: "  https://doku.example.test/beleg  " });
+  assert.deepEqual(withLink.value, { proof_url: "https://doku.example.test/beleg" });
+  const cleared = applyStepPatch({ required: 1 }, { proofUrl: "" });
+  assert.deepEqual(cleared.value, { proof_url: "" });
+  assert.match(applyStepPatch({ required: 1 }, { proofUrl: "x".repeat(LIMITS.proofUrl + 1) }).error, /Nachweis-Link/);
 });

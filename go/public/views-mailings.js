@@ -86,7 +86,7 @@
     const loadRecs = async () => {
       const { items } = await g.api("GET", `/api/mailings/${id}/recipients`);
       document.getElementById("rec-list").innerHTML = items.length
-        ? `<div class="table-scroll"><table class="hits-table"><thead><tr><th>E-Mail</th><th>Name</th><th>Status</th><th>Öffnungen</th><th>Klicks</th><th></th></tr></thead><tbody>${items
+        ? `<div class="table-scroll"><table class="hits-table"><caption class="sr-only">Empfänger</caption><thead><tr><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Öffnungen</th><th scope="col">Klicks</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>${items
             .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-id="${r.id}">✕</button></td></tr>`)
             .join("")}</tbody></table></div>`
         : `<p class="muted">Noch keine Empfänger.</p>`;

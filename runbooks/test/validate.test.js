@@ -69,6 +69,12 @@ test("validateRunPatch: erledigt nicht von Hand, unbekannter Status, leer", () =
   assert.deepEqual(validateRunPatch({ dueAt: null }).value, { dueAt: null });
 });
 
+test("validateRunPatch: ticketRef wird getrimmt und limitiert", () => {
+  assert.deepEqual(validateRunPatch({ ticketRef: "  T-1234  " }).value, { ticketRef: "T-1234" });
+  assert.match(validateRunPatch({ ticketRef: "x".repeat(LIMITS.ticketRef + 1) }).error, /Ticket/);
+  assert.equal(validateRunPatch({ ticketRef: "x".repeat(LIMITS.ticketRef) }).error, undefined);
+});
+
 test("validateCustomer: Name Pflicht und Längenlimit", () => {
   assert.match(validateCustomer({}).error, /Name/);
   assert.ok(validateCustomer({ name: "x".repeat(121) }).error);

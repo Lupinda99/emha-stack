@@ -139,15 +139,23 @@ async function loadAll() {
   render();
 }
 
-// Deep-Link aus dem zentralen Kundenstamm-Cockpit: #/bibliothek?customer=<localId> springt direkt
+// Deep-Link aus dem zentralen Kundenstamm-Cockpit: #/bibliothek?customer=<centralId> springt direkt
 // in die Bibliothek, gefiltert auf diesen Kunden (siehe GET /api/internal/customers/:id/summary).
+// Verbindliche Konvention (Z5): der Parameter ist die zentrale Kunden-ID, nicht speaks eigene
+// lokale ID — beide sind zufällig gleich geformt (uuid), deshalb hier immer über den bereits
+// geladenen Kunden-Cache auflösen statt den Wert direkt zu übernehmen.
+function resolveCustomerId(raw) {
+  if (!raw) return raw;
+  const match = customers.find((c) => c.centralId === raw);
+  return match ? match.id : raw;
+}
 function applyDeepLinkFromHash() {
   const m = /^#\/(\w+)(?:\?(.*))?$/.exec(location.hash || "");
   if (!m) return;
   if (m[1] === "bibliothek") {
     section = "bibliothek";
-    const customerId = new URLSearchParams(m[2] || "").get("customer");
-    if (customerId) libFilters.customerId = customerId;
+    const customerParam = new URLSearchParams(m[2] || "").get("customer");
+    if (customerParam) libFilters.customerId = resolveCustomerId(customerParam);
   }
 }
 

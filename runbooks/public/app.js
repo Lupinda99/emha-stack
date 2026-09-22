@@ -174,20 +174,33 @@ function confirmDialog(message, { confirmLabel = "Löschen", danger = true } = {
   });
 }
 
-// --- Routing: #/overview | #/runs | #/runs/:id | #/templates | #/templates/new|:id | #/customers
-// #/runs?customerId=<id>[&overdue=true] ist der Deep-Link, den das Kunden-Cockpit im zentralen
-// Kundenstamm anbietet (siehe /api/internal/customers/:centralId/summary in server.js).
+// --- Routing: #/overview | #/runs | #/runs/new | #/runs/:id | #/runs/:id/step/:n | #/templates |
+// #/templates/new|:id | #/customers
+// #/runs?customerId=<id>[&overdue=true] ist der ältere Deep-Link aus dem Kunden-Cockpit;
+// #/runs?customer=<centralId> ist die verbindliche Console-Konvention (Z5) — beide werden geparst.
 const TABS = ["overview", "runs", "templates", "customers"];
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
   const parts = pathPart.split("/");
   const tab = TABS.includes(parts[0]) ? parts[0] : "overview";
-  return { tab, id: parts[1] || "", params: new URLSearchParams(queryPart || "") };
+  return { tab, id: parts[1] || "", sub: parts[2] || "", subId: parts[3] || "", params: new URLSearchParams(queryPart || "") };
 }
 // Nur positive ganze Zahlen sind IDs; alles andere ("abc", "0", "1.5") führt zum Leerzustand.
 function parseId(raw) {
   return /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+}
+// uuid v4-artig, wie sie der zentrale Kundenstamm als central_id vergibt.
+function isUuid(raw) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(raw || ""));
+}
+// Löst eine central_id über den (bereits geladenen) Kunden-Cache in die lokale ID auf. Ohne Treffer
+// (Kunde noch nicht synchronisiert) bleibt die uuid als Filterwert stehen — der Server liefert dann
+// einfach keine Treffer, statt den Deep-Link stumm zu verwerfen.
+function resolveCustomerId(raw) {
+  if (!isUuid(raw)) return raw;
+  const match = customersCache.find((c) => c.centralId === raw);
+  return match ? String(match.id) : raw;
 }
 function notFoundHtml(what, backHash, backLabel) {
   return `<div class="empty-state"><h2>${escapeHtml(what)} nicht gefunden</h2><p>Der Eintrag existiert nicht oder wurde gelöscht.</p><a class="btn btn-primary" href="${backHash}">${escapeHtml(backLabel)}</a></div>`;
@@ -226,22 +239,58 @@ function isStale(gen) {
 async function render() {
   const gen = ++renderGen;
   closeAllDialogs();
+  detachWorkModeKeys();
   const route = parseHash();
   syncTabAttrs(route.tab);
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     switch (route.tab) {
       case "runs": {
+        if (route.id === "new") {
+          await renderRuns();
+          if (isStale(gen)) return;
+          const templateId = parseId(route.params.get("template") || "");
+          openNewRunDialog({ customerId: resolveCustomerId(route.params.get("customer") || ""), templateId: templateId || undefined });
+          break;
+        }
         if (route.id) {
           const id = parseId(route.id);
-          if (id) await renderRunDetail(id);
-          else view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+          if (!id) {
+            view.innerHTML = notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+            break;
+          }
+          if (route.sub === "step") {
+            await renderRunWorkMode(id, parseId(route.subId) || 1);
+            break;
+          }
+          // Mobil (< 640 px): ein laufender Durchlauf öffnet direkt im Arbeitsmodus beim ersten
+          // offenen Schritt; "Alle Schritte" führt von dort in die Listenansicht (UX-Konzept 8).
+          if (window.matchMedia("(max-width: 639px)").matches) {
+            const r = await api(`/api/runs/${id}`).catch(() => null);
+            if (isStale(gen)) return;
+            if (r && (r.status === "offen" || r.status === "in_arbeit")) {
+              const firstOpen = r.steps.findIndex((s) => !s.done && !s.skipped);
+              navigate(`#/runs/${id}/step/${firstOpen >= 0 ? firstOpen + 1 : 1}`);
+              return;
+            }
+          }
+          await renderRunDetail(id);
           break;
         }
         // Deep-Link aus dem Kunden-Cockpit: ersetzt den Filter vollständig, wie der "Durchläufe"-Link
-        // in der Kundenliste es auch tut.
-        const qCustomer = route.params.get("customerId");
-        if (qCustomer) runsFilter = { ...emptyRunsFilter(), overdue: route.params.get("overdue") === "true", customerId: qCustomer };
+        // in der Kundenliste es auch tut. `customer` (uuid, Console-Konvention) hat Vorrang vor der
+        // älteren lokalen `customerId`.
+        const qCustomerUuid = route.params.get("customer");
+        const qCustomerId = route.params.get("customerId");
+        if (qCustomerUuid || qCustomerId) {
+          if (qCustomerUuid) await loadCustomers();
+          if (isStale(gen)) return;
+          runsFilter = {
+            ...emptyRunsFilter(),
+            overdue: route.params.get("overdue") === "true",
+            customerId: qCustomerUuid ? resolveCustomerId(qCustomerUuid) : qCustomerId,
+          };
+        }
         await renderRuns();
         break;
       }
@@ -276,7 +325,8 @@ async function render() {
 // --- Gemeinsame Tabelle der Durchläufe ---------------------------------------------------------
 function runsTableHtml(runs, { showAssignee = true } = {}) {
   return `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Titel</th><th>Vorlage</th><th>Kunde</th>${showAssignee ? "<th>Zuständig</th>" : ""}<th>Fällig</th><th>Fortschritt</th><th>Status</th></tr></thead>
+    <caption class="sr-only">Durchläufe</caption>
+    <thead><tr><th scope="col">Titel</th><th scope="col">Vorlage</th><th scope="col">Kunde</th>${showAssignee ? '<th scope="col">Zuständig</th>' : ""}<th scope="col">Fällig</th><th scope="col">Fortschritt</th><th scope="col">Status</th></tr></thead>
     <tbody>${runs
       .map(
         (r) => `<tr class="row-link" data-id="${r.id}">
@@ -341,7 +391,8 @@ async function renderOverview() {
       <h2>Offene Durchläufe je Zuständigem</h2>
       ${dash.byAssignee.length
         ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Zuständig</th><th class="num">Offen</th><th class="num">In Arbeit</th><th class="num">Überfällig</th></tr></thead>
+        <caption class="sr-only">Offene Durchläufe je Zuständigem</caption>
+        <thead><tr><th scope="col">Zuständig</th><th scope="col" class="num">Offen</th><th scope="col" class="num">In Arbeit</th><th scope="col" class="num">Überfällig</th></tr></thead>
         <tbody>${dash.byAssignee.map((a) => `<tr><td>${escapeHtml(a.assigneeName)}</td><td class="num">${a.offen}</td><td class="num">${a.inArbeit}</td><td class="num ${a.ueberfaellig ? "status-warn" : ""}">${a.ueberfaellig ? "! " : ""}${a.ueberfaellig}</td></tr>`).join("")}</tbody>
       </table></div>`
         : `<p class="muted">Keine offenen Durchläufe.</p>`}
@@ -489,6 +540,181 @@ async function openNewRunDialog(preset = {}) {
   });
 }
 
+// --- Arbeitsmodus: ein Schritt pro Bildschirm, für Mobil und "eine Aufgabe jetzt" -------------
+// Eigener Tastatur-Handler wird bei jedem Routenwechsel entfernt (render() ruft detachWorkModeKeys()
+// vor dem Rendern der neuen Ansicht auf), sonst blieben nach dem Verlassen des Arbeitsmodus globale
+// Enter/Pfeil-Handler aktiv.
+let wmKeydownHandler = null;
+function detachWorkModeKeys() {
+  if (wmKeydownHandler) {
+    document.removeEventListener("keydown", wmKeydownHandler);
+    wmKeydownHandler = null;
+  }
+}
+
+async function renderRunWorkMode(id, stepNumber) {
+  const gen = renderGen;
+  let report = null;
+  let notFoundReason = "";
+  try {
+    [report] = await Promise.all([api(`/api/runs/${id}/report`), loadUsers()]);
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+    notFoundReason = err.message;
+  }
+  if (isStale(gen)) return;
+  if (!report) {
+    view.innerHTML = notFoundReason === "Kunde im Papierkorb"
+      ? `<div class="empty-state"><h2>Kunde im Papierkorb</h2><p>Der Kunde dieses Durchlaufs wurde gelöscht und liegt im Papierkorb des Kundenstamms.</p><a class="btn btn-primary" href="#/runs">Zu den Durchläufen</a></div>`
+      : notFoundHtml("Durchlauf", "#/runs", "Zu den Durchläufen");
+    return;
+  }
+  const run = report.run;
+  const steps = run.steps;
+  const total = steps.length;
+  if (total === 0) {
+    await renderRunDetail(id);
+    return;
+  }
+  const idx = Math.max(0, Math.min((stepNumber || 1) - 1, total - 1));
+  const step = steps[idx];
+  const locked = run.status === "abgebrochen";
+
+  view.innerHTML = `
+    <div class="no-print work-mode">
+      <p><a href="#/runs/${id}">← Alle Schritte</a></p>
+      <div class="work-head">
+        <div class="work-customer">${escapeHtml(run.customerName || "Ohne Kunde")}${run.subject ? " · " + escapeHtml(run.subject) : ""}</div>
+        <h2>${escapeHtml(run.title)}</h2>
+        <div class="run-progress">${progressHtml(run.progress, { large: true })}</div>
+        <div class="work-step-count">Schritt ${idx + 1} von ${total}</div>
+      </div>
+      <section class="card work-step-card">
+        <div class="step-title-row">
+          <span class="step-num">${step.position}.</span>
+          <h3 class="step-title">${escapeHtml(step.title)}</h3>
+          ${step.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
+          ${step.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
+          ${step.done ? `<span class="badge badge-ok">✓ erledigt</span>` : ""}
+        </div>
+        <div class="step-meta">
+          ${step.role ? `<span>Rolle: ${escapeHtml(step.role)}</span>` : ""}
+          ${step.estimateMinutes ? `<span>ca. ${fmtMinutes(step.estimateMinutes)}</span>` : ""}
+        </div>
+        ${step.description ? `<p class="step-desc-full">${escapeHtml(step.description)}</p>` : ""}
+        ${stepProofHtml(step)}
+        <div class="field" style="margin-top:var(--space-3);">
+          <label for="wm-note">Notiz / Nachweis</label>
+          <textarea id="wm-note" rows="3" maxlength="2000" ${locked ? "disabled" : ""}>${escapeHtml(step.note || "")}</textarea>
+          <span class="hint step-note-status" id="wm-note-status">Wird beim Verlassen des Feldes gespeichert.</span>
+        </div>
+        <div class="field">
+          <label for="wm-proof-url">Link zum Nachweis (optional)</label>
+          <input id="wm-proof-url" type="url" maxlength="500" value="${escapeHtml(step.proofUrl || "")}" placeholder="https://…" ${locked ? "disabled" : ""}>
+        </div>
+        <p id="wm-error" class="field-error" aria-live="polite"></p>
+        <div class="actions work-actions">
+          <button type="button" class="btn btn-ghost" id="wm-prev" ${idx === 0 ? "disabled" : ""}>← Zurück</button>
+          ${locked ? "" : `<button type="button" class="btn btn-primary" id="wm-done">${step.done ? "Wieder öffnen" : "✓ Erledigt"}</button>`}
+          ${!locked && !step.done && !step.skipped ? `<button type="button" class="btn btn-ghost" id="wm-skip">Überspringen …</button>` : ""}
+          <button type="button" class="btn btn-ghost" id="wm-next" ${idx === total - 1 ? "disabled" : ""}>Weiter →</button>
+        </div>
+      </section>
+      <section class="card work-extra" style="margin-top:var(--space-4);">
+        <dl class="facts">
+          <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in doku öffnen</a>` : "—"}</dd></div>
+          <div class="fact"><dt>Verknüpftes Ticket</dt><dd><input id="wm-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""}>${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+        </dl>
+      </section>
+      <p class="work-link"><a href="#/runs/${id}">Alle Schritte (Listenansicht)</a></p>
+    </div>
+  `;
+  applyProgressWidths(view);
+  wireWorkMode(run, step, idx, total, locked);
+}
+
+function wireWorkMode(run, step, idx, total, locked) {
+  const errEl = document.getElementById("wm-error");
+  const showErr = (msg) => { errEl.textContent = msg; };
+  const goto = (n) => navigate(`#/runs/${run.id}/step/${n}`);
+
+  document.getElementById("wm-prev")?.addEventListener("click", () => goto(idx));
+  document.getElementById("wm-next")?.addEventListener("click", () => goto(idx + 2));
+
+  const patchThisStep = async (body) => {
+    showErr("");
+    try {
+      await api(`/api/runs/${run.id}/steps/${step.id}`, { method: "PATCH", body });
+      return true;
+    } catch (err) {
+      showErr(err.message);
+      return false;
+    }
+  };
+
+  document.getElementById("wm-done")?.addEventListener("click", async () => {
+    const wasDone = step.done;
+    if (!(await patchThisStep({ done: !wasDone }))) return;
+    // Erledigt → weiter zum nächsten offenen Schritt (letzter Schritt bleibt hier stehen und zeigt
+    // den neuen Zustand); Wieder-öffnen bleibt auf demselben Schritt.
+    if (!wasDone && idx < total - 1) navigate(`#/runs/${run.id}/step/${idx + 2}`);
+    else await renderRunWorkMode(run.id, idx + 1);
+  });
+  document.getElementById("wm-skip")?.addEventListener("click", () => {
+    openSkipDialog(run, step.id, step.required, async () => {
+      if (idx < total - 1) navigate(`#/runs/${run.id}/step/${idx + 2}`);
+      else await renderRunWorkMode(run.id, idx + 1);
+    });
+  });
+
+  const noteEl = document.getElementById("wm-note");
+  const noteStatus = document.getElementById("wm-note-status");
+  const noteOriginal = noteEl.value;
+  noteEl.addEventListener("blur", async () => {
+    if (noteEl.value.trim() === noteOriginal.trim()) return;
+    if (await patchThisStep({ note: noteEl.value })) {
+      noteStatus.textContent = `Auto-gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+      setTimeout(() => (noteStatus.textContent = "Wird beim Verlassen des Feldes gespeichert."), 3000);
+    }
+  });
+  const proofEl = document.getElementById("wm-proof-url");
+  const proofOriginal = proofEl.value;
+  proofEl.addEventListener("blur", async () => {
+    if (proofEl.value.trim() === proofOriginal.trim()) return;
+    await patchThisStep({ proofUrl: proofEl.value.trim() });
+  });
+
+  const ticketEl = document.getElementById("wm-ticket");
+  const ticketOriginal = ticketEl.value;
+  ticketEl.addEventListener("blur", async () => {
+    if (ticketEl.value.trim() === ticketOriginal.trim()) return;
+    showErr("");
+    try {
+      await api(`/api/runs/${run.id}`, { method: "PATCH", body: { ticketRef: ticketEl.value } });
+    } catch (err) {
+      showErr(err.message);
+    }
+  });
+
+  // Enter = Erledigt, Pfeile vor/zurück — nur wenn kein Formularfeld fokussiert ist (UX-Konzept 8).
+  detachWorkModeKeys();
+  wmKeydownHandler = (e) => {
+    const tag = document.activeElement?.tagName || "";
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+    if (e.key === "Enter" && !locked) {
+      e.preventDefault();
+      document.getElementById("wm-done")?.click();
+    } else if (e.key === "ArrowLeft" && idx > 0) {
+      e.preventDefault();
+      goto(idx);
+    } else if (e.key === "ArrowRight" && idx < total - 1) {
+      e.preventDefault();
+      goto(idx + 2);
+    }
+  };
+  document.addEventListener("keydown", wmKeydownHandler);
+}
+
 // --- Durchlauf-Detail --------------------------------------------------------------------------
 // Der Report enthält den Durchlauf samt Schritten bereits — ein Aufruf reicht für Ansicht und Druck.
 async function renderRunDetail(id, { focusId } = {}) {
@@ -535,6 +761,8 @@ async function renderRunDetail(id, { focusId } = {}) {
           <div class="fact"><dt>Betreff</dt><dd>${escapeHtml(run.subject || "—")}</dd></div>
           <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee)}</select></dd></div>
           <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
+          <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} style="max-width:260px;">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+          <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in doku öffnen</a>` : "—"}</dd></div>
           <div class="fact"><dt>Angelegt</dt><dd>${fmtDate(run.createdAt)} von ${escapeHtml(run.createdBy || "—")}</dd></div>
           ${run.startedAt ? `<div class="fact"><dt>Begonnen</dt><dd>${fmtDate(run.startedAt)}</dd></div>` : ""}
           ${run.completedAt ? `<div class="fact"><dt>Abgeschlossen</dt><dd>${fmtDate(run.completedAt)}</dd></div>` : ""}
@@ -636,7 +864,8 @@ function reportHtml(report) {
       ${r.notes ? `<dt>Notizen</dt><dd>${escapeHtml(r.notes)}</dd>` : ""}
     </dl>
     <table>
-      <thead><tr><th>Nr.</th><th>Schritt</th><th>Status</th><th>Wer</th><th>Wann</th><th>Notiz</th></tr></thead>
+      <caption class="sr-only">Schritte-Nachweis</caption>
+      <thead><tr><th scope="col">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Wer</th><th scope="col">Wann</th><th scope="col">Notiz</th></tr></thead>
       <tbody>${report.steps
         .map(
           (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td></tr>`
@@ -683,14 +912,14 @@ function wireRunDetail(run) {
 
   document.getElementById("rd-print").addEventListener("click", () => window.print());
   document.getElementById("rd-cancel")?.addEventListener("click", async () => {
-    if (!(await confirmDialog("Durchlauf abbrechen? Die Schritte bleiben erhalten, können aber nicht mehr bearbeitet werden, bis der Durchlauf wieder aufgenommen wird.", { confirmLabel: "Abbrechen bestätigen" }))) return;
+    if (!(await confirmDialog(`Durchlauf „${run.title}“ abbrechen? Die Schritte bleiben erhalten, können aber nicht mehr bearbeitet werden, bis der Durchlauf wieder aufgenommen wird.`, { confirmLabel: "Abbrechen bestätigen" }))) return;
     if (await patchRun({ status: "abgebrochen" })) renderRunDetail(run.id);
   });
   document.getElementById("rd-resume")?.addEventListener("click", async () => {
     if (await patchRun({ status: "offen" })) renderRunDetail(run.id);
   });
   document.getElementById("rd-delete")?.addEventListener("click", async () => {
-    if (!(await confirmDialog("Durchlauf samt Nachweis endgültig löschen?"))) return;
+    if (!(await confirmDialog(`Durchlauf „${run.title}“ samt Nachweis endgültig löschen?`))) return;
     try {
       await api(`/api/runs/${run.id}`, { method: "DELETE" });
       navigate("#/runs");
@@ -703,6 +932,11 @@ function wireRunDetail(run) {
   });
   document.getElementById("rd-due").addEventListener("change", async (e) => {
     if (await patchRun({ dueAt: dayToDueAt(e.target.value) })) renderRunDetail(run.id);
+  });
+  const ticketEl = document.getElementById("rd-ticket");
+  ticketEl.addEventListener("blur", async () => {
+    if (ticketEl.value.trim() === (run.ticketRef || "")) return;
+    if (await patchRun({ ticketRef: ticketEl.value })) renderRunDetail(run.id);
   });
   const notes = document.getElementById("rd-notes");
   notes.addEventListener("blur", async () => {
@@ -722,7 +956,12 @@ function wireRunDetail(run) {
     });
   });
   view.querySelectorAll(".step-reopen").forEach((btn) => btn.addEventListener("click", () => patchStep(Number(btn.dataset.step), { done: false })));
-  view.querySelectorAll(".step-skip").forEach((btn) => btn.addEventListener("click", () => openSkipDialog(run, Number(btn.dataset.step), btn.dataset.required === "1", patchStep)));
+  view.querySelectorAll(".step-skip").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const stepId = Number(btn.dataset.step);
+      openSkipDialog(run, stepId, btn.dataset.required === "1", () => renderRunDetail(run.id, { focusId: `step-${stepId}` }));
+    })
+  );
   view.querySelectorAll(".step-note-input").forEach((ta) => {
     const status = document.getElementById(`note-status-${ta.dataset.step}`);
     const original = ta.value;
@@ -744,7 +983,9 @@ function wireRunDetail(run) {
   });
 }
 
-function openSkipDialog(run, stepId, required, patchStep) {
+// onSaved wird nach erfolgreichem Speichern aufgerufen — die Listenansicht zeichnet den Durchlauf
+// neu, der Arbeitsmodus bleibt auf dem Schritt bzw. geht zum nächsten weiter.
+function openSkipDialog(run, stepId, required, onSaved) {
   const step = run.steps.find((s) => s.id === stepId);
   const overlay = openDialog(`
     <h2>Schritt überspringen</h2>
@@ -774,7 +1015,7 @@ function openSkipDialog(run, stepId, required, patchStep) {
     try {
       await api(`/api/runs/${run.id}/steps/${stepId}`, { method: "PATCH", body: { skipped: true, skipReason: reason } });
       overlay.close();
-      renderRunDetail(run.id, { focusId: `step-${stepId}` });
+      onSaved();
     } catch (err) {
       errEl.textContent = err.message;
     }
@@ -812,7 +1053,8 @@ async function renderTemplates() {
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Name</th><th>Kategorie</th><th class="num">Schritte</th><th class="num">Pflicht</th><th class="num">Dauer</th><th class="num">Version</th><th class="num">Durchläufe</th><th>Status</th><th></th></tr></thead>
+    <caption class="sr-only">Vorlagen</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Kategorie</th><th scope="col" class="num">Schritte</th><th scope="col" class="num">Pflicht</th><th scope="col" class="num">Dauer</th><th scope="col" class="num">Version</th><th scope="col" class="num">Durchläufe</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${shown
       .map(
         (t) => `<tr>
@@ -891,7 +1133,8 @@ async function renderTemplateEditor(id) {
 
       <h3>Schritte</h3>
       <div class="table-wrap"><table class="data-table steps-editor" id="steps-table">
-        <thead><tr><th class="col-num">#</th><th class="col-title">Titel *</th><th class="col-desc">Beschreibung</th><th class="col-role">Rolle</th><th class="col-min">Minuten</th><th class="col-req">Pflicht</th><th class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <caption class="sr-only">Schritte der Vorlage</caption>
+        <thead><tr><th scope="col" class="col-num">#</th><th scope="col" class="col-title">Titel *</th><th scope="col" class="col-desc">Beschreibung</th><th scope="col" class="col-role">Rolle</th><th scope="col" class="col-min">Minuten</th><th scope="col" class="col-req">Pflicht</th><th scope="col" class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody id="steps-body"></tbody>
       </table></div>
       ${readOnly ? "" : `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
@@ -1111,7 +1354,8 @@ async function renderCustomers() {
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Nummer</th><th>Name</th><th>Status</th><th class="num">Durchläufe</th><th>Angelegt</th><th></th></tr></thead>
+    <caption class="sr-only">Kunden</caption>
+    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col" class="num">Durchläufe</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${visible
       .map(
         (c) => `<tr>
@@ -1180,9 +1424,22 @@ function openRenameCustomerDialog(c) {
 }
 
 // --- Boot ----------------------------------------------------------------------------------------
+// Kundenchip-Aktion "Runbook starten" zeigt auf https://runbooks.<d>/?customer=<uuid> (Suchparameter,
+// kein Hash) — vor dem ersten Rendern in den Arbeitsablauf "Durchlauf anlegen" mit vorbelegtem
+// Kunden umleiten, Vorlage wählt man im Dialog (Vorlagenwahl mit Kunde vorbelegt).
+function redirectRootCustomerDeepLink() {
+  const params = new URLSearchParams(location.search);
+  const customer = params.get("customer");
+  if (!customer || !isUuid(customer) || location.hash) return false;
+  history.replaceState(null, "", location.pathname);
+  location.hash = `#/runs/new?customer=${encodeURIComponent(customer)}`;
+  return true;
+}
+
 (async function init() {
   wireTabs();
   window.addEventListener("hashchange", render);
+  redirectRootCustomerDeepLink();
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");

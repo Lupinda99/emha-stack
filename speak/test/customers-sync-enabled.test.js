@@ -93,7 +93,10 @@ test("GET /api/internal/customers/:centralId/summary mit richtigem Secret liefer
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.ok(Array.isArray(data.items) && data.items.length >= 2);
-  assert.ok(data.items[0].url.includes(created.data.item.id));
+  // Deep-Link-Konvention (Z5): die URL trägt die zentrale ID, nicht speaks eigene lokale ID —
+  // beide sind zufällig gleich geformt (uuid), deshalb hier ausdrücklich central_id prüfen.
+  assert.ok(data.items[0].url.includes(created.data.item.centralId));
+  assert.ok(!data.items[0].url.includes(created.data.item.id));
 });
 
 test("GET .../summary bei unbekannter central_id -> 404", async () => {

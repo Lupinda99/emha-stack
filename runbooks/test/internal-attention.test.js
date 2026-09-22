@@ -1,0 +1,121 @@
+// GET /api/internal/attention + /api/internal/search (Ops-Console-Runde, Auftrag 2026-09-22).
+// Beide Routen hängen nur an CUSTOMERS_INTERNAL_SECRET (wie /api/internal/customers/:id/summary),
+// nicht am app-eigenen INTERNAL_SECRET — kein Kundenstamm-Stub nötig, central_id wird hier direkt
+// in die lokale Cache-Tabelle geschrieben.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-attention-"));
+process.env.INTERNAL_SECRET = "test";
+process.env.CUSTOMERS_INTERNAL_SECRET = "central-secret";
+
+const { createApp } = require("../server");
+const { getDb } = require("../lib/db");
+const db = getDb();
+
+let server;
+let base;
+
+before(async () => {
+  server = createApp().listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+async function callInternal(p, secret = "central-secret") {
+  const res = await fetch(base + p, { headers: secret ? { "X-Internal-Auth": secret } : {} });
+  const data = await res.json().catch(() => null);
+  return { status: res.status, data };
+}
+
+test("attention/search: falsches oder fehlendes Secret -> 404 (wie summary)", async () => {
+  assert.equal((await callInternal("/api/internal/attention", "falsch")).status, 404);
+  assert.equal((await callInternal("/api/internal/attention", "")).status, 404);
+  assert.equal((await callInternal("/api/internal/search?q=ab", "falsch")).status, 404);
+});
+
+let customerId;
+let customerCentralId = "central-attention-1";
+let overdueRunId;
+let maintenanceRunId;
+
+test("Vorbereitung: Kunde + überfälliger Durchlauf + fälliges Wartungs-Runbook + übersprungener Pflichtschritt", async () => {
+  const now = Date.now();
+  customerId = db
+    .prepare("INSERT INTO customers (name, created_at, central_id, active) VALUES (?, ?, ?, 1)")
+    .run("Attention GmbH", now, customerCentralId).lastInsertRowid;
+
+  const tplOnboarding = db
+    .prepare("INSERT INTO templates (name, description, category, steps_json, version, archived, created_by, created_at, updated_at) VALUES (?, '', 'Onboarding', ?, 1, 0, 'x', ?, ?)")
+    .run("Onboarding", JSON.stringify([{ title: "Zugang einrichten", required: true }]), now, now).lastInsertRowid;
+  const tplMaintenance = db
+    .prepare("INSERT INTO templates (name, description, category, steps_json, version, archived, created_by, created_at, updated_at) VALUES (?, '', 'Wartung', ?, 1, 0, 'x', ?, ?)")
+    .run("Quartalswartung", JSON.stringify([{ title: "Backup prüfen", required: false }]), now, now).lastInsertRowid;
+
+  overdueRunId = db
+    .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at) VALUES (?, 1, ?, 'Onboarding – Test', '', 'mmustermann', ?, 'offen', '', 'x', ?)")
+    .run(tplOnboarding, customerId, now - 9 * 24 * 60 * 60 * 1000, now).lastInsertRowid;
+  const overdueStep = db
+    .prepare("INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes) VALUES (?, 1, 'Zugang einrichten', '', '', 1, NULL)")
+    .run(overdueRunId).lastInsertRowid;
+  // Pflichtschritt übersprungen, kein proof_url -> info-Eintrag.
+  db.prepare("UPDATE run_steps SET skipped = 1, skip_reason = 'nicht nötig', done_by = 'mmustermann', done_at = ? WHERE id = ?").run(now, overdueStep);
+
+  maintenanceRunId = db
+    .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at) VALUES (?, 1, ?, 'Quartalswartung – Test', '', '', ?, 'offen', '', 'x', ?)")
+    .run(tplMaintenance, customerId, now + 2 * 24 * 60 * 60 * 1000, now).lastInsertRowid;
+  db.prepare("INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes) VALUES (?, 1, 'Backup prüfen', '', '', 0, NULL)").run(maintenanceRunId);
+});
+
+test("attention: überfällig (>7 Tage -> critical), fälliges Wartungs-Runbook (info), übersprungener Pflichtschritt ohne Nachweis (info)", async () => {
+  const res = await callInternal("/api/internal/attention");
+  assert.equal(res.status, 200);
+  const byId = Object.fromEntries(res.data.items.map((i) => [i.id, i]));
+
+  const overdue = byId[`runbooks:run-overdue-${overdueRunId}`];
+  assert.ok(overdue, "überfälliger Durchlauf fehlt");
+  assert.equal(overdue.severity, "critical", "9 Tage überfällig > 7 Tage -> critical");
+  assert.equal(overdue.customer.id, customerCentralId);
+  assert.equal(overdue.module, "runbooks");
+
+  const maintenance = byId[`runbooks:run-maintenance-${maintenanceRunId}`];
+  assert.ok(maintenance, "fälliges Wartungs-Runbook fehlt");
+  assert.equal(maintenance.severity, "info");
+
+  const skipped = res.data.items.find((i) => i.id.startsWith("runbooks:step-skipped-"));
+  assert.ok(skipped, "übersprungener Pflichtschritt ohne Nachweis fehlt");
+  assert.equal(skipped.severity, "info");
+  assert.match(skipped.problem, /übersprungen ohne Nachweis/);
+});
+
+test("attention: Pflichtschritt MIT Nachweis-Link erscheint nicht mehr", async () => {
+  const step = db.prepare("SELECT id FROM run_steps WHERE run_id = ?").get(overdueRunId);
+  await fetch(`${base}/api/runs/${overdueRunId}/steps/${step.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "X-Internal-Auth": "test" },
+    body: JSON.stringify({ proofUrl: "https://doku.example.test/beleg" }),
+  });
+  const res = await callInternal("/api/internal/attention");
+  assert.ok(!res.data.items.some((i) => i.id.startsWith("runbooks:step-skipped-")));
+});
+
+test("search: unter 2 Zeichen leer, Treffer für Vorlagen und laufende Durchläufe", async () => {
+  const empty = await callInternal("/api/internal/search?q=a");
+  assert.deepEqual(empty.data, { results: [] });
+
+  const res = await callInternal("/api/internal/search?q=onboarding");
+  assert.equal(res.status, 200);
+  assert.ok(res.data.results.some((r) => r.type === "runbook-template" && r.label === "Onboarding"));
+  assert.ok(res.data.results.some((r) => r.type === "runbook-run" && r.label.includes("Onboarding")));
+});
+
+test("summary: kind:\"runbook\" auf jeder Kachel, URL mit ?customer=<centralId>", async () => {
+  const res = await callInternal(`/api/internal/customers/${customerCentralId}/summary`);
+  assert.equal(res.status, 200);
+  assert.ok(res.data.items.every((i) => i.kind === "runbook"));
+  assert.ok(res.data.items.every((i) => i.url.includes(`?customer=${customerCentralId}`)));
+});

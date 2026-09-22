@@ -254,11 +254,11 @@ test("summary: ohne konfiguriertes CUSTOMERS_INTERNAL_SECRET 404", async () => {
   }
 });
 
-test("summary: falsches Secret 403, unbekannte central_id 404, richtiges Secret 200 mit Deep-Link", async () => {
+test("summary: falsches Secret 404 (nie 403, Wunsch 2), unbekannte central_id 404, richtiges Secret 200 mit uuid-Deep-Link", async () => {
   const created = await call("POST", "/api/customers", { name: "Cockpit GmbH" });
 
   const wrong = await fetch(`${base}/api/internal/customers/${created.data.centralId}/summary`, { headers: { "X-Internal-Auth": "falsch" } });
-  assert.equal(wrong.status, 403);
+  assert.equal(wrong.status, 404);
 
   const unknown = await fetch(`${base}/api/internal/customers/gibt-es-nicht/summary`, { headers: { "X-Internal-Auth": STUB_SECRET } });
   assert.equal(unknown.status, 404);
@@ -269,6 +269,34 @@ test("summary: falsches Secret 403, unbekannte central_id 404, richtiges Secret 
   assert.ok(Array.isArray(data.items) && data.items.length >= 2 && data.items.length <= 4);
   for (const item of data.items) {
     assert.ok(item.label);
-    assert.match(item.url, new RegExp(`^https://emergency\\.localhost/#/kunden/${created.data.id}$`));
+    assert.equal(item.kind, "count");
+    assert.match(item.url, new RegExp(`^https://emergency\\.localhost/#/kunden\\?customer=${created.data.centralId}$`));
   }
+});
+
+// --- /api/internal/attention + /api/internal/search ----------------------------------------------
+test("attention: falsches/leeres Secret 404, unvollständiges Handbuch + nie geprüfte Notfallkarte melden sich als info", async () => {
+  const created = await call("POST", "/api/customers", { name: "Attention GmbH" });
+
+  const wrong = await fetch(`${base}/api/internal/attention`, { headers: { "X-Internal-Auth": "falsch" } });
+  assert.equal(wrong.status, 404);
+
+  const res = await fetch(`${base}/api/internal/attention`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  const mine = data.items.filter((i) => i.customer && i.customer.id === created.data.centralId);
+  assert.ok(mine.some((i) => /unvollständig/.test(i.problem)));
+  assert.ok(mine.some((i) => /nie geprüft/.test(i.problem)));
+  assert.ok(mine.every((i) => i.severity === "info" && i.module === "emergency"));
+});
+
+test("search: unter 2 Zeichen leer, Treffer nach Name mit uuid-Deep-Link", async () => {
+  await call("POST", "/api/customers", { name: "Suchbar GmbH" });
+
+  const short = await fetch(`${base}/api/internal/search?q=s`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  assert.deepEqual((await short.json()).results, []);
+
+  const hit = await fetch(`${base}/api/internal/search?q=suchbar`, { headers: { "X-Internal-Auth": STUB_SECRET } });
+  const data = await hit.json();
+  assert.ok(data.results.some((r) => r.label.includes("Suchbar GmbH") && /\?customer=/.test(r.url)));
 });
