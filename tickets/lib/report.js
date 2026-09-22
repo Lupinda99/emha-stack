@@ -49,11 +49,9 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
   const totals = { minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, billedMinutes: 0, entries: rows.length };
   const allEntries = [];
   for (const e of rows) {
-    const code = e.activity_type || (e.billable ? AT.FALLBACK_CODE : AT.NON_BILLABLE_CODE);
-    const type = types.get(code) || null;
-    // Abrechenbar entscheidet die Zeitart; die Spalte `billable` ist nur ihr Abbild.
-    const billable = type ? type.billable : !!e.billable;
-    const billed = AT.billedMinutes(e.minutes, type || { billable, roundMinutes: 0, factor: 1 });
+    // Abrechenbar entscheidet die Zeitart; die Spalte `billable` ist nur ihr Abbild. Dieselbe
+    // Funktion rechnet die Berichte (lib/reports.js) — beide zeigen also dieselben Zahlen.
+    const { code, type, billable, billed } = AT.entryBilling(e, types);
     const subject = parseSubject(e.subject_ref_json);
     const entry = {
       id: e.id, workedOn: e.worked_on, author: e.author, authorName: e.author_name || e.author,

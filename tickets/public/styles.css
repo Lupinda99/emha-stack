@@ -579,6 +579,11 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .act-empty { margin: 0; }
 tr.is-inactive td { color: var(--muted); }
 .at-table td { white-space: nowrap; }
+.cross-table tbody th[scope="row"] { font-weight: var(--fw-medium); text-align: left; text-transform: none; letter-spacing: normal; font-size: inherit; color: var(--text); background: transparent; }
+.cross-table td.num, .cross-table th.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Der sr-only-Text im Spaltenkopf ist absolut positioniert — ohne Bezugsrahmen hier entwischt er
+   dem waagerechten Scroller der Tabelle und macht die ganze Seite breiter. */
+.cross-table th { position: relative; }
 .at-table .act-type { flex-wrap: nowrap; }
 
 /* --- Anlegen-Dialog ----------------------------------------------------------------------------- */
