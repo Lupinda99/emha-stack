@@ -3595,34 +3595,56 @@ const ITDOKU_ADD_LABELS = {
   "access-credentials": "Zugang anlegen",
   licenses: "Lizenz anlegen",
 };
+// Der Reiter „Lizenzen & Verträge" trägt zwei Abschnitte (Lizenzen, Verträge & Dienste), die
+// unabhängig voneinander laden. Deshalb sind die Menügruppen nach Schlüssel abgelegt: jeder
+// Abschnitt setzt seine eigene Gruppe (`key`), ohne die des anderen zu überschreiben.
+// setItDokuTabActions(null) räumt alles ab (Reiterwechsel). Ein Aufruf mit `primary` setzt die
+// Hauptaktion; ohne `primary` bleibt die vorhandene stehen.
+const itDokuTabGroups = new Map();
 function setItDokuTabActions(actions) {
   const primarySlot = document.getElementById("itdoku-primary");
   const menuSlot = document.getElementById("itdoku-tab-menu");
   if (!primarySlot || !menuSlot) return false;
-  primarySlot.textContent = "";
-  menuSlot.textContent = "";
-  const a = actions || {};
-  if (a.primary && meState.canWrite) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "btn btn-primary";
-    if (a.primary.id) b.id = a.primary.id;
-    b.textContent = a.primary.label;
-    if (a.primary.run) b.addEventListener("click", a.primary.run);
-    primarySlot.appendChild(b);
+  if (!actions) {
+    itDokuTabGroups.clear();
+    primarySlot.textContent = "";
+    menuSlot.textContent = "";
+    return true;
   }
-  const items = (a.items || []).filter(Boolean);
-  if (items.length > 0) {
-    menuSlot.insertAdjacentHTML("beforeend", `<div class="menu-label" role="presentation">${escapeHtml(a.groupLabel || "Dieser Reiter")}</div>`);
-    for (const it of items) {
+  if (actions.primary !== undefined) {
+    primarySlot.textContent = "";
+    if (actions.primary && meState.canWrite) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "menu-item";
-      b.setAttribute("role", "menuitem");
-      if (it.id) b.id = it.id;
-      b.textContent = it.label;
-      if (it.run) b.addEventListener("click", it.run);
-      menuSlot.appendChild(b);
+      b.className = "btn btn-primary";
+      if (actions.primary.id) b.id = actions.primary.id;
+      b.textContent = actions.primary.label;
+      if (actions.primary.run) b.addEventListener("click", actions.primary.run);
+      primarySlot.appendChild(b);
+    }
+  }
+  if (actions.items) {
+    itDokuTabGroups.set(actions.key || "tab", {
+      label: actions.groupLabel || "Dieser Reiter",
+      items: actions.items.filter(Boolean),
+    });
+  }
+  menuSlot.textContent = "";
+  for (const group of itDokuTabGroups.values()) {
+    if (group.items.length === 0) continue;
+    menuSlot.insertAdjacentHTML("beforeend", `<div class="menu-label" role="presentation">${escapeHtml(group.label)}</div>`);
+    for (const it of group.items) {
+      const el = document.createElement(it.href ? "a" : "button");
+      if (it.href) {
+        el.href = it.href;
+        if (it.download) el.setAttribute("download", "");
+      } else el.type = "button";
+      el.className = "menu-item";
+      el.setAttribute("role", "menuitem");
+      if (it.id) el.id = it.id;
+      el.textContent = it.label;
+      if (it.run) el.addEventListener("click", it.run);
+      menuSlot.appendChild(el);
     }
     menuSlot.insertAdjacentHTML("beforeend", '<div class="menu-sep" role="separator"></div>');
   }
@@ -3901,12 +3923,7 @@ function drawItDoku(customerId, locations) {
       contentEl.innerHTML = `<div class="empty-state"><h2>Schränke konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
   } else if (itDokuActiveTab === "documents") {
-    // „Dokument anlegen" als Hauptaktion im Kopf; der Knopf in der Werkzeugleiste des Abschnitts
-    // ist auf der Kundenseite per CSS ausgeblendet und wird von hier aus ausgelöst (so bleibt der
-    // ganze Anlegen-Dialog, samt Vorlagenwahl, genau einer).
-    setItDokuTabActions({
-      primary: { label: "Dokument anlegen", run: () => contentEl.querySelector("#doc-new-btn")?.click() },
-    });
+    // „Dokument anlegen" und „Vorlagen" setzt renderDocumentsSection selbst in den Seitenkopf.
     renderDocumentsSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
@@ -4243,11 +4260,75 @@ async function renderWlanSection(container, locationId) {
   });
 }
 
-async function renderNetworkOverviewSection(container, locationId) {
+// Stammdaten eines Standorts (Netzwerk, Domäne, Systeme & Dienste). Seit den offenen Punkten der
+// Übersicht-Runde (2026-09-22) zuerst eine kompakte LESEansicht (Definitionsliste, 2–3 Spalten) —
+// man liest die Netzwerkdaten viel öfter, als man sie ändert. „Bearbeiten" öffnet das Formular.
+//
+// ACHTUNG: PUT /api/locations/:id/network-overview ersetzt die ganze Zeile. Das Formular schickt
+// deshalb IMMER alle Felder (auch den Link der Telefonanlage) — nie nur die geänderten.
+async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   const { overview } = await api(`/api/locations/${locationId}/network-overview`);
+  if (opts.edit && meState.canWrite) {
+    drawNetworkOverviewForm(container, locationId, overview);
+    return;
+  }
+  const valueHtml = (f) => {
+    if (f.sensitive) return `<span class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!overview[f.name])}</span>`;
+    const v = String(overview[f.name] || "").trim();
+    const link = f.linkField ? String(overview[f.linkField] || "").trim() : "";
+    const text = v ? escapeHtml(v) : `<span class="muted">—</span>`;
+    return link
+      ? `${text} <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="netz-link">Öffnen<span class="sr-only"> (${escapeHtml(f.label)}, neues Fenster)</span></a>`
+      : text;
+  };
+  const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => String(overview[f.name] || "").trim()).length;
   container.innerHTML = `
-    <form id="network-overview-form">
-      <fieldset ${meState.canWrite ? "" : "disabled"} style="border:0; margin:0; padding:0;">
+    <section class="netz-stamm" aria-labelledby="netz-stamm-title">
+      <div class="netz-stamm-head">
+        <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
+        ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="netz-edit-btn">Bearbeiten</button>` : ""}
+        <span id="no-saved" class="status-ok" role="status" hidden><span aria-hidden="true">✓</span> Gespeichert</span>
+      </div>
+      <div class="netz-stamm-groups">
+        ${NETWORK_OVERVIEW_GROUPS.map(
+          (g) => `
+          <div class="netz-stamm-group">
+            <h3>${escapeHtml(g.label)}</h3>
+            <dl class="netz-dl">
+              ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
+                .map((f) => `<div class="netz-dl-row"><dt>${escapeHtml(f.label)}</dt><dd>${valueHtml(f)}</dd></div>`)
+                .join("")}
+            </dl>
+          </div>`
+        ).join("")}
+      </div>
+    </section>`;
+  wireSensitiveDisplays(container, (field) => overview[field] || "");
+  if (opts.saved) {
+    const saved = container.querySelector("#no-saved");
+    saved.hidden = false;
+    setTimeout(() => (saved.hidden = true), 2500);
+  }
+  container.querySelector("#netz-edit-btn")?.addEventListener("click", () => {
+    drawNetworkOverviewForm(container, locationId, overview);
+  });
+}
+
+// Auswahlfeld, das einen gespeicherten Wert AUSSERHALB der Liste nicht verliert: ein Import oder
+// eine ältere Fassung kann dort „3CX (Cloud)" o. ä. hinterlassen haben. Ohne diese Zeile stünde das
+// Feld auf „—", und weil PUT die ganze Zeile ersetzt, wäre der Wert beim nächsten Speichern weg.
+function networkSelectOptions(options, current) {
+  const list = options.filter(Boolean);
+  const cur = String(current || "");
+  return selectOptions(cur && !list.includes(cur) ? [...list, cur] : list, cur);
+}
+
+function drawNetworkOverviewForm(container, locationId, overview) {
+  container.innerHTML = `
+    <form id="network-overview-form" class="netz-stamm">
+      <div class="netz-stamm-head">
+        <h2 class="doku-subsection-title">Stammdaten bearbeiten</h2>
+      </div>
       ${NETWORK_OVERVIEW_GROUPS.map(
         (g) => `
         <fieldset class="field-group">
@@ -4265,58 +4346,46 @@ async function renderNetworkOverviewSection(container, locationId) {
                       : `${passwordInputHtml(`no-${f.name}`, f.name, "")}
                          <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
                     : f.options
-                    ? `<select id="no-${f.name}" name="${f.name}">${selectOptions(f.options.filter(Boolean), overview[f.name] || "")}</select>`
+                    ? `<select id="no-${f.name}" name="${f.name}">${networkSelectOptions(f.options, overview[f.name])}</select>`
                     : `<input id="no-${f.name}" name="${f.name}" type="text" value="${escapeHtml(overview[f.name] || "")}">`
                 }
                 ${
                   f.linkField
-                    ? `<label for="no-${f.linkField}" style="margin-top:6px;">Link</label>
-                       <div class="input-with-actions">
-                         <input id="no-${f.linkField}" name="${f.linkField}" type="url" placeholder="https://..." value="${escapeHtml(
-                        overview[f.linkField] || ""
-                      )}">
-                         ${
-                           overview[f.linkField]
-                             ? `<a class="btn-icon" href="${escapeHtml(overview[f.linkField])}" target="_blank" rel="noopener noreferrer" title="Öffnen">↗</a>`
-                             : ""
-                         }
-                       </div>`
+                    ? `<label for="no-${f.linkField}" style="margin-top:6px;">Link ${escapeHtml(f.label)}</label>
+                       <input id="no-${f.linkField}" name="${f.linkField}" type="url" placeholder="https://..." value="${escapeHtml(overview[f.linkField] || "")}">`
                     : ""
                 }
-              </div>
-            `
+              </div>`
               )
               .join("")}
           </div>
-        </fieldset>
-      `
+        </fieldset>`
       ).join("")}
-      </fieldset>
-      ${
-        meState.canWrite
-          ? `<div class="actions">
+      <div id="no-error" class="field-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="no-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Speichern</button>
-        <span id="no-saved" class="muted" style="display:none;">Gespeichert.</span>
-      </div>`
-          : ""
-      }
-    </form>
-  `;
-  // WLAN steht seit der Übersicht-Runde als eigener aufklappbarer Abschnitt unter den Stammdaten
-  // (drawItDoku), nicht mehr als vierte Feldgruppe in diesem Formular.
+      </div>
+    </form>`;
   wirePasswordInputs(container);
-  document.getElementById("network-overview-form").addEventListener("submit", async (ev) => {
+  container.querySelector("#no-" + NETWORK_OVERVIEW_LAYOUT[0].name)?.focus();
+  container.querySelector("#no-cancel").addEventListener("click", () => renderNetworkOverviewSection(container, locationId));
+  container.querySelector("#network-overview-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
+    // Voll-Ersatz: jedes Feld der Übersicht, immer.
     const body = {};
     NETWORK_OVERVIEW_LAYOUT.forEach((f) => {
-      body[f.name] = fd.get(f.name);
-      if (f.linkField) body[f.linkField] = fd.get(f.linkField);
+      body[f.name] = fd.get(f.name) ?? "";
+      if (f.linkField) body[f.linkField] = fd.get(f.linkField) ?? "";
     });
-    await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(body) });
-    const saved = document.getElementById("no-saved");
-    saved.style.display = "";
-    setTimeout(() => (saved.style.display = "none"), 2000);
+    try {
+      await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(body) });
+    } catch (err) {
+      container.querySelector("#no-error").textContent = err.message;
+      return;
+    }
+    renderNetworkOverviewSection(container, locationId, { saved: true });
   });
 }
 
