@@ -190,6 +190,7 @@
 }
 .filter-input { flex: 1; min-width: 160px; }
 .filter-bar select { width: auto; }
+.filter-bar input, .filter-bar select { min-height: 44px; }
 
 .range-picker {
   display: flex;
@@ -200,6 +201,7 @@
 }
 .range-btn {
   padding: var(--space-1) var(--space-3);
+  min-height: 44px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   background: var(--bg);
@@ -243,7 +245,7 @@
 .hit-detail .kv-block { grid-column: 1 / -1; margin-top: var(--space-2); }
 .hits-toolbar { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-3); }
 .pager { display: flex; gap: var(--space-1); flex-wrap: wrap; margin-top: var(--space-3); }
-.page-btn { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); cursor: pointer; font-family: inherit; font-size: var(--fs-sm); }
+.page-btn { padding: var(--space-1) var(--space-2); min-height: 44px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); cursor: pointer; font-family: inherit; font-size: var(--fs-sm); }
 .page-btn.active { background: var(--accent-wash-strong); color: var(--accent); }
 
 /* KEINE eigene .badge-Regel mehr. Die Grundform kommt aus tokens.css — vorher
