@@ -48,6 +48,13 @@
    Designsystem schon mitbringt. */
 #view { margin-top: var(--space-5); }
 
+/* Der Kunden-Filter in der Werkzeugleiste der Monitore-Ansicht ist ein
+   bloßes <select> ohne .field-Rahmen und bekommt damit nur die native
+   Basisgröße (~40px) aus tokens.css statt der 44px, die .btn daneben
+   ("Kunden verwalten", "+ Monitor") per WCAG 2.5.8 hat — sichtbar kleiner
+   in derselben .toolbar-Zeile. */
+#filter-customer { min-height: 44px; }
+
 /* --- Reiterleiste auf schmalen Geräten ------------------------------------
    Sieben Reiter passen auf 390 px nicht nebeneinander. Statt sie umbrechen zu
    lassen (die Unterstrich-Linie bricht mit) wandert die Leiste waagerecht.
