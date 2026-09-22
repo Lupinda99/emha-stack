@@ -12,8 +12,10 @@ const { compact } = require("./availability");
 const { sendToChannel } = require("./alerts");
 const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
 const { emitStackEvent } = require("./events");
+const { notifyTransition } = require("./mail-notify");
 
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${process.env.DOMAIN || "localhost"}`;
+const BRAND_NAME = process.env.BRAND_NAME || process.env.DOMAIN || "";
 
 // Ein Ereignis je Zustandswechsel, nie je Prüflauf — `transition` aus lib/state.js ist genau
 // dieser Wechsel. Ein Heartbeat-Monitor meldet den Ausfall als `backup.heartbeat.missed`, weil
@@ -264,7 +266,18 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
       emitTransitionEvent(db, monitor, "up", result.detail, now);
     }
   });
+  // Beginn des Vorfalls, der gleich geschlossen wird — für „Dauer der Störung" in der Mail.
+  const openIncident = transition === "up" ? db.prepare("SELECT started_at FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id) : null;
   writeTransition();
+
+  if (transition) {
+    // Persönliche Mail an tool-status über settings (lib/mail-notify.js), läuft im Hintergrund.
+    const customer = monitor.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(monitor.customer_id) : null;
+    notifyTransition({
+      monitor, transition, detail: result.detail, customerName: customer ? customer.name : null, now,
+      since: openIncident ? openIncident.started_at : null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME,
+    });
+  }
 
   if (transition === "down") {
     await dispatchAlerts(db, monitor, "down", result.detail, now);

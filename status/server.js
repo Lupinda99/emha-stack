@@ -12,7 +12,7 @@ const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
 const { summarizeMonitor, dailySeries } = require("./lib/availability");
 const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
 const { touchHeartbeat } = require("./lib/heartbeat");
-const { sendToChannel, emailAvailable, validateWebhookTarget } = require("./lib/alerts");
+const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
 const { exposedMessage } = require("./lib/errors");
 const { renderSlaPdf } = require("./lib/sla");
 const { diskUsage } = require("./lib/disk");
@@ -849,7 +849,7 @@ function createApp() {
   });
 
   // --- Alerts -------------------------------------------------------------------------------------
-  app.get("/api/alerts/email-available", (req, res) => res.json({ available: emailAvailable() }));
+  app.get("/api/alerts/email-available", (req, res) => res.json({ available: emailAvailable(), via: mailRoute() }));
 
   function redactChannel(row, isAdmin) {
     const config = JSON.parse(row.config || "{}");
@@ -1076,6 +1076,8 @@ function start() {
   });
   const app = createApp();
   startScheduler(getDb());
+  // Zentraler E-Mail-Konnektor (settings): Zustand im Minutentakt merken, nur ohne STATUS_SMTP_*.
+  startCentralStatusPolling();
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, () => console.log(`status listening on ${PORT}`));
