@@ -9,7 +9,12 @@ const PDFDocument = require("pdfkit");
 const ExcelJS = require("exceljs");
 const { pdfToText } = require("./lib/pdfText");
 const { parseModelJson } = require("./lib/llmJson");
-const { normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId } = require("./lib/visibility");
+const {
+  normalizeVisibility,
+  visibilityFilterClause,
+  normalizeCustomerCentralId,
+  centralIdFilterClause,
+} = require("./lib/visibility");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
@@ -20,6 +25,8 @@ const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy } = require("./lib/customersProxy");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
+const { buildAttentionItems } = require("./lib/attention");
+const { normalizeHelpful } = require("./lib/feedback");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -103,7 +110,11 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     const where = buildSummaryWhere(centralId, name);
     const { rows } = await pool.query(`SELECT COUNT(*)::int AS count FROM entries WHERE ${where.sql}`, where.params);
     const count = rows[0]?.count || 0;
-    res.json({ items: [{ label: "KB-Einträge", value: count, url: summaryUrl(PUBLIC_BASE_URL, centralId, name) }] });
+    // kind:"count" seit 2026-09-22 (Ops-Console-Vertrag 2.2, `kind ∈ ticket|device|alarm|backup|
+    // license|runbook|contract|change|count`) -- ein reiner Zähler ohne genaueren Typ.
+    res.json({
+      items: [{ kind: "count", label: "KB-Einträge", value: count, url: summaryUrl(PUBLIC_BASE_URL, centralId, name) }],
+    });
   } catch (err) {
     console.error("customers summary error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
@@ -113,6 +124,12 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
 // KB-Vorschläge für tickets beim Erfassen: dieselbe Volltextsuche wie /api/entries (Titel/Tags/
 // Kontext/Lösung), aber nur die fünf besten Treffer und ohne Sichtbarkeitsfilter -- die interne
 // API ist ohnehin nur für vertrauenswürdige Backends erreichbar, nie für Endnutzer direkt.
+//
+// NICHT FÜR DIE CONSOLE: bleibt für tickets unverändert (Vertrag/Sicherheitsbericht 2026-09-22,
+// Abschnitt 3.2). Sobald ein Endnutzer über die Console (Command Palette) der Auslöser ist, muss
+// derselbe Sichtbarkeitsfilter wie die Oberfläche gelten -- dafür gibt es die eigene Route
+// GET /api/internal/console-search weiter unten. customers ruft für den Console-Fan-out
+// ausschließlich diese, nie die hier.
 const INTERNAL_SEARCH_LIMIT = 5;
 app.get("/api/internal/search", async (req, res) => {
   const q = String(req.query.q || "").trim();
@@ -131,6 +148,77 @@ app.get("/api/internal/search", async (req, res) => {
   } catch (err) {
     console.error("internal search error", err);
     res.status(500).json({ error: "Suche fehlgeschlagen" });
+  }
+});
+
+// Console-Fan-out (2026-09-22, Ops-Console-Vertrag 1.1 + Sicherheitsbericht 3.2): eigene Route
+// statt eines scope=-Parameters auf /api/internal/search oben, damit ein vergessenes Query-Flag
+// niemals versehentlich den ungefilterten Pfad für einen Endnutzer öffnet. customers ruft diese
+// Route mit dem Kundenkontext der Console (?customer=<centralId>, der GERADE aktive Kunde, nicht
+// der Aufrufer selbst) und liefert Aufrufer-Kontext (X-Console-Actor/-Groups) mit, den know aktuell
+// nicht auswertet: know kennt keine feinere ACL als intern/kunde/alle (siehe lib/visibility.js) --
+// ein normal angemeldeter Nutzer sieht ohne Kundenfilter ohnehin jeden Eintrag, also gibt es hier
+// nichts zusätzlich nach Gruppe einzuschränken. Der Kundenfilter selbst ist sicherheitsrelevant:
+// ohne ihn (oder mit falschem centralId) dürfen NIE die "kunde"-Einträge eines anderen Kunden
+// durchsickern, genau wie visibilityFilterClause es für die namensbasierte Variante in /api/entries
+// bereits sicherstellt.
+const CONSOLE_SEARCH_LIMIT = 20;
+app.get("/api/internal/console-search", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const limit = Math.min(CONSOLE_SEARCH_LIMIT, Math.max(1, parseInt(req.query.limit, 10) || CONSOLE_SEARCH_LIMIT));
+  if (q.length < 2) return res.json({ results: [] });
+  try {
+    const params = [q];
+    const visClause = centralIdFilterClause(req.query.customer, 2);
+    params.push(...visClause.params);
+    const limitParam = params.length + 1;
+    params.push(limit);
+    const { rows } = await pool.query(
+      `SELECT id, title, category, customer, customer_central_id,
+              GREATEST(ts_rank_cd(search_tsv, websearch_to_tsquery('german', $1)), similarity(search_text, $1)) AS score
+       FROM entries
+       WHERE (search_tsv @@ websearch_to_tsquery('german', $1) OR search_text % $1 OR search_text ILIKE '%' || $1 || '%')
+         AND ${visClause.sql}
+       ORDER BY score DESC
+       LIMIT $${limitParam}`,
+      params
+    );
+    res.json({
+      results: rows.map((r) => ({
+        type: "knowledge",
+        label: r.title,
+        sub: r.category,
+        url: searchEntryUrl(PUBLIC_BASE_URL, r.id),
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer || "" } : null,
+        score: Number(r.score) || 0,
+      })),
+    });
+  } catch (err) {
+    console.error("console-search error", err);
+    res.status(500).json({ error: "Suche fehlgeschlagen" });
+  }
+});
+
+// Attention Queue (Vertrag 2.1/2.2): Einträge mit überfälliger Prüfung, dieselbe Fälligkeitsregel
+// wie /api/entries-review-due weiter unten, aber als AttentionItem (severity "info", max 10) für
+// die Console-Übersicht -- eine überfällige Prüfung ist ein Hinweis, kein Ausfall/Fehler.
+app.get("/api/internal/attention", async (req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT e.id, e.title, e.customer, e.customer_central_id,
+              COALESCE(e.last_verified_at, e.created_at)
+                + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval AS due_since
+       FROM entries e
+       LEFT JOIN review_intervals ri ON ri.category = e.category
+       WHERE COALESCE(e.last_verified_at, e.created_at)
+               + (COALESCE(ri.months, ${DEFAULT_REVIEW_MONTHS}) || ' months')::interval <= now()
+       ORDER BY due_since ASC
+       LIMIT 10`
+    );
+    res.json({ items: buildAttentionItems(rows, PUBLIC_BASE_URL) });
+  } catch (err) {
+    console.error("attention error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
 
@@ -254,6 +342,29 @@ app.get("/api/me", (req, res) => {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
+  });
+});
+
+// Profil für das je-Modul-Assistenten-Widget (Ops-Console-Vertrag 2.4). know hat einen eigenen
+// KI-Assistenten (Blitz-FAB unten rechts, siehe public/index.html) statt des geteilten
+// Ops-Widgets -- dieser Endpunkt existiert trotzdem, für den Fall, dass die Console know selbst als
+// Modul mit Assistenzfähigkeit auflistet. Rein lesend: keine "write"/"critical"-capabilities, der
+// know-Assistent beantwortet ausschließlich Fragen aus den gespeicherten Einträgen und ändert nie
+// etwas (kein propose-then-confirm nötig).
+app.get("/api/assistant/profile", (req, res) => {
+  res.json({
+    title: "know-Assistent",
+    intro: "Beantwortet Fragen ausschließlich aus euren gespeicherten Wissenseinträgen, nie aus allgemeinem Wissen.",
+    placeholder: "z.B. 3CX SIP-Trunk registriert sich nicht, was tun?",
+    examples: [
+      "3CX SIP-Trunk registriert sich nicht, was tun?",
+      "Wie richte ich Scan-to-Email an einem Konica-Minolta-MFP ein?",
+      "Welche Schritte bei einer Microsoft-365-MFA-Sperre?",
+    ],
+    capabilities: [
+      { key: "search", label: "Wissenseinträge durchsuchen und zusammenfassen", risk: "read" },
+      { key: "gaps", label: "Fragen ohne passenden Eintrag erkennen (Wissenslücken)", risk: "read" },
+    ],
   });
 });
 
@@ -617,7 +728,15 @@ app.get("/api/entries", async (req, res) => {
       whereClauses.push(`EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE ${push("%" + parsed.tag + "%")})`);
     }
 
-    const selectExtra = [];
+    // Zähler für die Ergebniszeile (UX-Konzept Abschnitt 5: "👍 12 hilfreich", "2 Verknüpfungen"):
+    // immer mitgeliefert, nicht nur bei Freitextsuche -- korrelierte Subqueries statt eines JOINs
+    // mit GROUP BY, weil sonst jede der obigen WHERE-Klauseln (Kategorie/Sichtbarkeit/Tag/Freitext)
+    // zusätzlich in die GROUP BY-Liste müsste. Bei KB-Größenordnung (nicht Millionen Zeilen, LIMIT
+    // 50/Seite) ist das unproblematisch.
+    const selectExtra = [
+      `(SELECT COUNT(*) FILTER (WHERE helpful) FROM entry_feedback f WHERE f.entry_id = entries.id)::int AS helpful_count`,
+      `(SELECT COUNT(*) FROM entry_links l WHERE l.entry_id = entries.id OR l.linked_entry_id = entries.id)::int AS link_count`,
+    ];
     let orderSql = "pinned DESC, created_at DESC";
     // Freitext: tsvector-Volltextsuche (mit Rang) plus die bisherige Trigram/ILIKE-Suche als
     // tippfehlertolerante Ergänzung, dazu jetzt auch Anhang-Dateinamen. websearch_to_tsquery
@@ -712,6 +831,30 @@ app.get("/api/entries/:id", async (req, res) => {
     });
   } catch (err) {
     console.error("get error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+// "Ähnliche Lösungen" im Detail (UX-Konzept Abschnitt 5): dieselbe Trigram-Ähnlichkeitssuche, die
+// /api/structure schon für die Duplikat-Erkennung beim Erfassen nutzt, hier auf einen bestehenden
+// Eintrag angewendet statt auf einen Entwurfstext. Rein lesend, kein Sichtbarkeitsfilter -- wie die
+// Detailansicht selbst (jeder angemeldete Nutzer darf jeden Eintrag öffnen, siehe lib/visibility.js).
+app.get("/api/entries/:id/similar", async (req, res) => {
+  try {
+    const entry = await pool.query(`SELECT title, context FROM entries WHERE id = $1`, [req.params.id]);
+    if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    const probe = `${entry.rows[0].title} ${entry.rows[0].context || ""}`.trim();
+    const { rows } = await pool.query(
+      `SELECT id, title, category, similarity(search_text, $1) AS score
+       FROM entries
+       WHERE id <> $2 AND search_text % $1
+       ORDER BY score DESC
+       LIMIT 5`,
+      [probe, req.params.id]
+    );
+    res.json({ items: rows });
+  } catch (err) {
+    console.error("similar error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
@@ -826,7 +969,7 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
 // deliberately low-stakes nature of the signal (a rough quality indicator, not a poll requiring
 // integrity guarantees).
 app.post("/api/entries/:id/feedback", async (req, res) => {
-  const helpful = !!req.body.helpful;
+  const helpful = normalizeHelpful(req.body.helpful);
   try {
     const entry = await pool.query(`SELECT id FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });

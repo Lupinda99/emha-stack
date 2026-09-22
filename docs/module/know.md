@@ -1,0 +1,72 @@
+# know — Wissensdatenbank für den Support
+
+## Zweck
+
+know sammelt Problem-/Lösungswissen aus dem Support-Alltag (Störungen, Konfigurationen,
+Kundenbesonderheiten) als durchsuchbare Einträge. Eine KI strukturiert freien Fließtext beim
+Erfassen automatisch in Titel/Kategorie/Tags/Problem/Lösung, ein eigener Such-Assistent beantwortet
+Fragen ausschließlich aus den gespeicherten Einträgen (nie aus allgemeinem Modellwissen).
+
+## Für wen
+
+Alle angemeldeten Nutzer dürfen Einträge lesen, erfassen, bearbeiten und mit „hilfreich"/„nicht
+hilfreich" bewerten. Löschen darf nur der Ersteller oder ein Mitglied der Gruppe `admins`. know hat
+keine feinere Rechtestufe (keine Entwürfe/Freigabe-Workflows) — `visibility` (intern/kunde/alle) ist
+reine Einordnung/Filterung, keine Zugriffskontrolle.
+
+## Erste Schritte
+
+1. **Neuen Eintrag erfassen** (schmale Zeile über der Ergebnisliste öffnen): Problem und Lösung in
+   eigenen Worten eintippen, „Strukturieren lassen" klicken, Vorschau prüfen/korrigieren, Sichtbarkeit
+   wählen (intern/kundenspezifisch/für alle Kunden), speichern.
+2. **Suchen**: Freitext, Operatoren `kategorie:`, `tag:`, `kunde:`, "exakte Phrase", `-Ausschluss`.
+   Tag-Wolke und "Weitere Tags" filtern zusätzlich, gespeicherte Suchen merken sich Kategorie/Kunde/
+   Text.
+3. **Mit KI fragen**: beantwortet die aktuelle Sucheingabe direkt aus den Einträgen; der Blitz-FAB
+   unten rechts führt ein Gespräch mit Rückfragen im selben Sichtbarkeitsrahmen.
+4. **Werkzeuge-Menü** im Composer: CSV-Export, Import (CSV/Excel/PDF/Text mit KI-Vorschau),
+   Wissenslücken (unbeantwortete Assistenten-Fragen), Kritisches Feedback, Prüfung fällig,
+   Prüfintervalle je Kategorie.
+
+## Funktionen
+
+Volltextsuche (deutsches `tsvector` + Trigram-Fallback) mit Snippet-Hervorhebung, Verknüpfungen
+zwischen Einträgen ("Siehe auch"), Versionshistorie mit Wort-Diff und Wiederherstellen, Anhänge
+(inkl. Bild-Einfügen per Zwischenablage), Freigabelinks ohne Login, PDF-Export, „Ähnliche Lösungen"
+im Detail (Trigram-Ähnlichkeit), Prüfzyklus je Kategorie mit „⚠ Prüfung fällig"-Kennzeichen in
+Ergebnisliste und Detail, anonymes Hilfreich-Feedback.
+
+## Öffentliche Pfade und was sie preisgeben
+
+- `/share/:token` — schreibgeschützte Ansicht eines einzelnen Eintrags ohne Login (Ablauf/Widerruf
+  serverseitig geprüft), inkl. Anhänge desselben Eintrags.
+- `/api/internal/*` (nur mit `X-Internal-Auth`/`CUSTOMERS_INTERNAL_SECRET`, nie von außen erreichbar):
+  `customers/:centralId/summary` (KB-Zähler fürs Kunden-Cockpit), `search` (fünf Titel-Treffer für
+  tickets, **ohne** Sichtbarkeitsfilter — nur für vertrauenswürdige Backends, nicht für die
+  Ops-Console), `console-search` (Console-Fan-out, Sichtbarkeitsfilter nach `?customer=<centralId>`),
+  `attention` (überfällige Prüfungen, `severity:"info"`, max. 10).
+
+## Umgebungsvariablen
+
+`PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`, `ANTHROPIC_API_KEY`, `INTERNAL_SECRET` (Caddy↔App),
+`CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL` (Kundenstamm-Proxy + interne Endpunkte),
+`PUBLIC_BASE_URL` (Deep-Links in Antworten an andere Apps), `DOMAIN`/`BRAND_NAME` (Whitelabel).
+
+## Datenhaltung und Backup
+
+Eigene Postgres-Datenbank `know` (Teil des stackweiten Backups). `schema.sql` ist vollständig
+idempotent (nur `IF NOT EXISTS`/`CREATE OR REPLACE`/`DROP+CREATE TRIGGER`) und läuft bei jedem
+Start erneut — know hat keine separate Migrationsmechanik, additive Änderungen gehören dort hinein.
+Anhänge liegen als Dateien im Container-Volume, nicht in der Datenbank.
+
+## Demo-Daten
+
+`node seed-demo.js` (`--dry-run`, `--help`) legt eine feste Menge allgemeiner IT-Support-Einträge
+an, idempotent nach Titel (case-insensitiv), kein Kundenbezug.
+
+## Grenzen / nicht enthalten
+
+Keine feingranulare Zugriffskontrolle über `visibility` hinaus, keine Freigabe-/Review-Workflows vor
+dem Veröffentlichen, kein Geräte-/Ticket-/Runbook-Datenmodell (Verknüpfungen in der Ops-Console
+beschränken sich entsprechend auf Kunde + „Siehe auch"), kein Ops-Assistant-Widget (eigener
+KI-Assistent stattdessen).

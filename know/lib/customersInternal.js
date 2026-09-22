@@ -51,13 +51,19 @@ function buildSummaryWhere(centralId, name) {
 // Deep-Link ins Frontend fürs Cockpit: know hat keine Hash-Route je Kunde, deshalb ein
 // Query-Parameter, den public/app.js beim Laden liest und auf den Kundenfilter anwendet (siehe
 // dort, applyDeepLinkFromLocation). `name` bevorzugt (matcht den bestehenden textbasierten Filter
-// direkt); ohne `name` central_id als Fallback (siehe customerCentralId-Filter in /api/entries).
+// direkt).
+//
+// 2026-09-22 (Ops-Console-Vertrag 1.1, Punkt 4): die verbindliche Deep-Link-Konvention ist
+// überall `?customer=<centralId>` (uuid), nicht mehr ein eigenes `?customerCentralId=`-Feld --
+// jede App erkennt am Wert selbst, ob es eine uuid (central_id) oder ein Freitextname ist (siehe
+// isUuidLike in public/consoleLink.js). `?customerCentralId=` bleibt in app.js als Alt-Parameter
+// zusätzlich lesbar, für längst verschickte/gespeicherte Links.
 function summaryUrl(publicBaseUrl, centralId, name) {
   const base = String(publicBaseUrl || "").replace(/\/+$/, "");
   const trimmedName = String(name || "").trim();
   const qs = trimmedName
     ? `customer=${encodeURIComponent(trimmedName)}`
-    : `customerCentralId=${encodeURIComponent(String(centralId || ""))}`;
+    : `customer=${encodeURIComponent(String(centralId || ""))}`;
   return `${base}/?${qs}`;
 }
 

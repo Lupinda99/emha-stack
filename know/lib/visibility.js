@@ -39,4 +39,24 @@ function normalizeCustomerCentralId(visibility, value) {
   return v ? v.slice(0, 100) : null;
 }
 
-module.exports = { VISIBILITIES, normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId };
+// Kundenkontext für die Console-Suche (2026-09-22, Sicherheitsbericht Abschnitt 3.2 + Design-Vertrag
+// 1.1): die Console kennt vom aktiven Kunden nur dessen zentrale ID aus dem Kundenstamm, nie den in
+// know frei eingetippten Kundennamen -- dieselbe "alle ODER genau dieser Kunde"-Regel wie
+// visibilityFilterClause, aber über `customer_central_id` statt über `customer` gefiltert. Leere/
+// fehlende centralId liefert TRUE (kein Filter), genau wie visibilityFilterClause ohne Kunde.
+function centralIdFilterClause(centralId, paramOffset) {
+  const id = String(centralId || "").trim();
+  if (!id) return { sql: "TRUE", params: [] };
+  return {
+    sql: `(visibility = 'alle' OR (visibility = 'kunde' AND customer_central_id = $${paramOffset}))`,
+    params: [id],
+  };
+}
+
+module.exports = {
+  VISIBILITIES,
+  normalizeVisibility,
+  visibilityFilterClause,
+  normalizeCustomerCentralId,
+  centralIdFilterClause,
+};

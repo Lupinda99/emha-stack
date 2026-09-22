@@ -1,6 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { normalizeVisibility, visibilityFilterClause, normalizeCustomerCentralId } = require("../lib/visibility");
+const {
+  normalizeVisibility,
+  visibilityFilterClause,
+  normalizeCustomerCentralId,
+  centralIdFilterClause,
+} = require("../lib/visibility");
 
 test("normalizeVisibility defaults to intern with empty customer", () => {
   assert.deepEqual(normalizeVisibility(undefined, undefined), { visibility: "intern", customer: "" });
@@ -71,4 +76,23 @@ test("normalizeCustomerCentralId returns null for an empty/whitespace-only value
 test("normalizeCustomerCentralId caps the length at 100 characters", () => {
   const long = "x".repeat(150);
   assert.equal(normalizeCustomerCentralId("kunde", long), "x".repeat(100));
+});
+
+test("centralIdFilterClause without a centralId matches everything", () => {
+  const clause = centralIdFilterClause(undefined, 1);
+  assert.equal(clause.sql, "TRUE");
+  assert.deepEqual(clause.params, []);
+});
+
+test("centralIdFilterClause with a centralId includes 'alle' entries too, matches by customer_central_id not by name", () => {
+  const clause = centralIdFilterClause("3fa85f64-5717-4562-b3fc-2c963f66afa6", 2);
+  assert.equal(clause.sql, "(visibility = 'alle' OR (visibility = 'kunde' AND customer_central_id = $2))");
+  assert.deepEqual(clause.params, ["3fa85f64-5717-4562-b3fc-2c963f66afa6"]);
+});
+
+test("centralIdFilterClause trims whitespace and treats a whitespace-only value as absent", () => {
+  const withSpace = centralIdFilterClause("  c-1  ", 1);
+  assert.deepEqual(withSpace.params, ["c-1"]);
+  const blank = centralIdFilterClause("   ", 1);
+  assert.equal(blank.sql, "TRUE");
 });

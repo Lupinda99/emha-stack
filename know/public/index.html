@@ -10,12 +10,18 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<!-- Ops-Console-Vertrag 2.5: nach links.js, vor der app-eigenen styles.css. Wird von einem anderen
+     Agenten geliefert (shared/*) -- Verweis hier ist der Vertrag, kein Beleg dass die Datei schon
+     existiert. -->
+<link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Zum Hauptinhalt</a>
   <header class="app-header">
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark">emha</a><span class="sep">/</span><a href="/">know</a></span>
-    <nav>
+    <!-- app-shell.js fügt hier <nav class="shell-nav" aria-label="Hauptnavigation"> ein (Vertrag 2.5). -->
+    <nav aria-label="Kontoaktionen">
       <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
       <div class="account-menu">
@@ -35,75 +41,91 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main">
     <h1 class="sr-only">know – Wissensdatenbank durchsuchen</h1>
     <!-- Eine Live-Region für alle Fehlermeldungen (app.js: announce/showError), damit Screenreader
          Fehler auch dann mitbekommen, wenn sie nur als Inline-Text erscheinen. -->
     <div id="live-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <section class="composer card">
-      <div class="composer-header">
-        <h2>+ Neuen Eintrag erfassen</h2>
-        <div class="account-menu" id="tools-menu">
-          <button type="button" class="btn btn-ghost" id="tools-btn" aria-haspopup="true" aria-expanded="false">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
-          </button>
-          <div class="account-dropdown hidden" id="tools-dropdown">
-            <a class="account-item" href="/api/export.csv">Export CSV</a>
-            <button type="button" class="account-item" id="import-trigger">Import (CSV, Excel, PDF, Text)</button>
-            <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,.txt,.md" class="sr-only">
-            <hr>
-            <button type="button" class="account-item" id="gaps-btn">Wissenslücken</button>
-            <button type="button" class="account-item" id="low-feedback-btn">Kritisches Feedback</button>
-            <button type="button" class="account-item" id="review-due-btn">Prüfung fällig</button>
-            <button type="button" class="account-item" id="review-intervals-btn">Prüfintervalle</button>
+    <!-- Composer: über der Ergebnisliste (Auftrag 2026-09-22, explizit nicht unten), als schmale
+         immer sichtbare Zeile ("＋ Neuen Eintrag erfassen"), die per Klick/Fokus den vollen
+         Composer an derselben Stelle einblendet -- ein Panel-Umschalten (Sichtbarkeit toggeln),
+         kein <details> und kein verschachteltes Auf-/Zuklappen, damit ein Screenreader nichts
+         "zuklappt", während mitten im Formular getippt wird. Siehe wireComposer() in app.js. -->
+    <section class="composer-wrap card" id="composer-wrap">
+      <button type="button" class="toolbar composer-toggle" id="composer-toggle-btn" aria-expanded="false" aria-controls="composer-body">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        <span>Neuen Eintrag erfassen</span>
+      </button>
+
+      <div class="composer-body hidden" id="composer-body">
+        <div class="composer-header">
+          <h2>Neuen Eintrag erfassen</h2>
+          <div class="composer-header-actions">
+            <div class="account-menu" id="tools-menu">
+              <button type="button" class="btn btn-ghost" id="tools-btn" aria-haspopup="true" aria-expanded="false">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
+              </button>
+              <div class="account-dropdown hidden" id="tools-dropdown">
+                <a class="account-item" href="/api/export.csv">Export CSV</a>
+                <button type="button" class="account-item" id="import-trigger">Import (CSV, Excel, PDF, Text)</button>
+                <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,.txt,.md" class="sr-only">
+                <hr>
+                <button type="button" class="account-item" id="gaps-btn">Wissenslücken</button>
+                <button type="button" class="account-item" id="low-feedback-btn">Kritisches Feedback</button>
+                <button type="button" class="account-item" id="review-due-btn">Prüfung fällig</button>
+                <button type="button" class="account-item" id="review-intervals-btn">Prüfintervalle</button>
+              </div>
+            </div>
+            <button type="button" class="btn btn-ghost" id="composer-collapse-btn">Einklappen</button>
           </div>
         </div>
-      </div>
-      <label for="template-select">Vorlage</label>
-      <select id="template-select"></select>
-      <p class="muted">Beschreib das Problem und die Lösung in eigenen Worten – die KI strukturiert es automatisch.</p>
-      <textarea id="raw-input" rows="5" placeholder="z.B. Beim Kunden X registriert sich der 3CX SIP-Trunk nicht mehr, das liegt meistens an... Lösung: ..." maxlength="10000"></textarea>
-      <div class="actions">
-        <button id="structure-btn" class="btn btn-primary">Strukturieren lassen</button>
-        <span id="char-count" class="muted"></span>
-        <span id="structure-status" class="muted"></span>
-      </div>
-
-      <div id="preview" class="preview hidden">
-        <h3>Vorschau</h3>
-        <label>Titel</label>
-        <input id="p-title" type="text" maxlength="70">
-        <label>Kategorie</label>
-        <select id="p-category"></select>
-        <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
-        <input id="p-tags" type="text">
-        <div id="p-tags-suggestions" class="tag-suggestions"></div>
-        <label id="p-context-label">Problem</label>
-        <textarea id="p-context" rows="2"></textarea>
-        <div class="md-preview" id="p-context-preview"></div>
-        <label id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
-        <textarea id="p-solution" rows="5"></textarea>
-        <div class="md-preview" id="p-solution-preview"></div>
-        <label>Sichtbarkeit</label>
-        <select id="p-visibility">
-          <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
-          <option value="kunde">Kundenspezifisch</option>
-          <option value="alle">Gilt für alle Kunden</option>
-        </select>
-        <div id="p-customer-row" class="hidden">
-          <label for="p-customer">Kunde</label>
-          <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
-        </div>
-
-        <div id="duplicates" class="duplicates hidden">
-          <strong>Ähnliche Einträge gefunden:</strong>
-          <ul id="duplicates-list"></ul>
-        </div>
-
+        <label for="template-select">Vorlage</label>
+        <select id="template-select"></select>
+        <p class="muted">Beschreib das Problem und die Lösung in eigenen Worten – die KI strukturiert es automatisch.</p>
+        <div id="composer-sensitive-note" class="sensitive-note hidden" role="status"></div>
+        <textarea id="raw-input" rows="5" placeholder="z.B. Beim Kunden X registriert sich der 3CX SIP-Trunk nicht mehr, das liegt meistens an... Lösung: ..." maxlength="10000"></textarea>
         <div class="actions">
-          <button id="save-btn" class="btn btn-primary">Speichern</button>
-          <button id="cancel-btn" class="btn btn-ghost">Abbrechen</button>
+          <button id="structure-btn" class="btn btn-primary">Strukturieren lassen</button>
+          <span id="char-count" class="muted"></span>
+          <span id="structure-status" class="muted"></span>
+        </div>
+
+        <div id="preview" class="preview hidden">
+          <h3>Vorschau</h3>
+          <label>Titel</label>
+          <input id="p-title" type="text" maxlength="70">
+          <label>Kategorie</label>
+          <select id="p-category"></select>
+          <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
+          <input id="p-tags" type="text">
+          <div id="p-tags-suggestions" class="tag-suggestions"></div>
+          <label id="p-context-label">Problem</label>
+          <textarea id="p-context" rows="2"></textarea>
+          <div class="md-preview" id="p-context-preview"></div>
+          <label id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
+          <textarea id="p-solution" rows="5"></textarea>
+          <div class="md-preview" id="p-solution-preview"></div>
+          <label>Sichtbarkeit</label>
+          <select id="p-visibility">
+            <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
+            <option value="kunde">Kundenspezifisch</option>
+            <option value="alle">Gilt für alle Kunden</option>
+          </select>
+          <div id="p-customer-row" class="hidden">
+            <label for="p-customer">Kunde</label>
+            <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
+          </div>
+
+          <div id="duplicates" class="duplicates hidden">
+            <strong>Ähnliche Einträge gefunden:</strong>
+            <ul id="duplicates-list"></ul>
+          </div>
+
+          <div class="actions">
+            <button id="save-btn" class="btn btn-primary">Speichern</button>
+            <button id="cancel-btn" class="btn btn-ghost">Abbrechen</button>
+          </div>
         </div>
       </div>
     </section>
@@ -113,21 +135,51 @@
         <label for="search-input" class="sr-only">Suche</label>
         <input id="search-input" type="text" placeholder="Suche nach Fehlercode, Gerät, Symptom..."
           title='Operatoren: kategorie:, tag:, kunde: (Wert in "..." bei Leerzeichen), "exakte Phrase", -Ausschluss'>
-        <label for="filter-category" class="sr-only">Kategorie filtern</label>
-        <select id="filter-category"><option value="">Alle Kategorien</option></select>
-        <label for="filter-customer" class="sr-only">Kunde filtern</label>
-        <select id="filter-customer">
-          <option value="">Alle anzeigen</option>
-          <option value="__intern__">Nur intern</option>
-          <option value="__alle__">Nur für alle Kunden</option>
-        </select>
         <button id="ai-search-btn" class="btn btn-ghost" type="button"
           title="Beantwortet die Frage im Suchfeld direkt aus euren Einträgen. Für ein Gespräch mit Rückfragen den Assistenten (Blitz-Symbol, unten rechts) nutzen.">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true" style="vertical-align:-4px;margin-right:0.35rem"><path d="M12 2.5c.3 3.7 1 6.2 2.1 7.4S17.8 11.7 21.5 12c-3.7.3-6.2 1-7.4 2.1S12.3 17.8 12 21.5c-.3-3.7-1-6.2-2.1-7.4S6.2 12.3 2.5 12c3.7-.3 6.2-1 7.4-2.1S11.7 6.2 12 2.5z"></path><circle cx="19" cy="5" r="1.3"></circle></svg>Mit KI fragen
         </button>
       </div>
       <div id="ai-answer" class="ai-answer hidden"></div>
-      <div id="tag-cloud" class="tag-cloud" aria-label="Nach Tag filtern"></div>
+
+      <!-- Filter logisch gruppiert (Frontend-Befund/UX-Konzept Abschnitt 5): Kategorie/Kunde +
+           gespeicherte Suchen in einer Zeile (beide schmal), Tag-Wolke + "Weitere Tags" darunter in
+           eigener, volle Breite nutzender Zeile (kann viele Chips enthalten, soll nicht mit den
+           schmalen Feldern um dieselbe Zeile konkurrieren). -->
+      <div class="filterbar">
+        <div class="filterbar-row">
+          <div class="filterbar-group">
+            <label for="filter-category" class="sr-only">Kategorie filtern</label>
+            <select id="filter-category"><option value="">Alle Kategorien</option></select>
+            <label for="filter-customer" class="sr-only">Kunde filtern</label>
+            <select id="filter-customer">
+              <option value="">Alle anzeigen</option>
+              <option value="__intern__">Nur intern</option>
+              <option value="__alle__">Nur für alle Kunden</option>
+            </select>
+          </div>
+          <div class="filterbar-group saved-searches-group">
+            <label for="saved-search-select" class="sr-only">Gespeicherte Suche laden</label>
+            <select id="saved-search-select"><option value="">Gespeicherte Suchen…</option></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="save-search-btn">Suche speichern</button>
+          </div>
+        </div>
+        <div class="filterbar-group filterbar-tags">
+          <div id="tag-cloud" class="tag-cloud" aria-label="Nach Tag filtern"></div>
+          <button type="button" class="link-btn more-tags-btn" id="more-tags-btn" aria-haspopup="dialog" aria-expanded="false">Weitere Tags</button>
+        </div>
+      </div>
+      <div id="active-filters" class="active-filters" aria-label="Aktive Filter"></div>
+
+      <div id="tags-popover" class="popover hidden">
+        <div class="popover-inner dialog-card" role="dialog" aria-modal="true" aria-label="Weitere Tags">
+          <button type="button" class="close" id="tags-popover-close" aria-label="Schließen">×</button>
+          <label for="tags-popover-search">Tag suchen</label>
+          <input type="text" id="tags-popover-search" placeholder="Tag eingeben...">
+          <div id="tags-popover-list" class="tag-cloud"></div>
+        </div>
+      </div>
+
       <h2 id="results-heading" class="results-heading">Ergebnisse</h2>
       <div id="results" class="results" aria-labelledby="results-heading" aria-busy="true"></div>
     </section>
@@ -161,9 +213,15 @@
   <datalist id="customer-datalist"></datalist>
 
   <script src="/shared/account-menu.js"></script>
+  <!-- Ops-Console-Vertrag 2.5: vor assistant-widget. know nutzt kein Ops-Assistent-Widget (eigener
+       FAB oben), app-shell.js bleibt trotzdem für Navigation/Kundenchip/Command-Palette. -->
+  <script src="/shared/app-shell.js"></script>
   <script src="/diff.js"></script>
   <script src="/review.js"></script>
   <script src="/markdown.js"></script>
+  <script src="/consoleLink.js"></script>
+  <script src="/sensitiveData.js"></script>
+  <script src="/feedbackDisplay.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

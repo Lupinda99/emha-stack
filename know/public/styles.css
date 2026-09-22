@@ -13,7 +13,34 @@ main { display: flex; flex-direction: column; gap: var(--space-6); }
    Sitzt in der Kopfzeile des Erfassungsfeldes, nicht in einer eigenen Zeile. */
 #tools-dropdown { width: 260px; }
 
-/* --- Erfassen ------------------------------------------------------------- */
+/* --- Erfassen -------------------------------------------------------------
+   Composer-wrap trägt zwei sich abwechselnde Zustände: die schmale Umschalt-
+   zeile (.composer-toggle, .card > .toolbar) und den vollen Composer
+   (.composer-body). Genau eines von beiden ist zu einem Zeitpunkt sichtbar
+   (`hidden`-Klasse toggeln in app.js), nie beides gleichzeitig -- kein
+   <details>, siehe app.js-Kommentar bei openComposer/closeComposer. */
+/* Ein <button>, kein <div> (Tastatur/AT-Semantik) -- browsereigenes Knopf-Chrome (helles
+   "buttonface", Rahmen-Bevel) muss deshalb explizit zurückgesetzt werden, sonst bleibt im dunklen
+   Theme eine helle Fläche mit kaum lesbarem Text stehen (im hellen Theme fiel es nicht auf). */
+.composer-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.9rem 1.1rem;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.composer-toggle:hover { border-color: var(--accent-solid); background: var(--accent-wash); }
+.composer-toggle.hidden { display: none; }
+
 .composer-header {
   display: flex;
   align-items: center;
@@ -23,6 +50,19 @@ main { display: flex; flex-direction: column; gap: var(--space-6); }
   margin-bottom: var(--space-3);
 }
 .composer-header h2 { margin: 0; }
+.composer-header-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Warnung vor dem Senden an die Anthropic-API (sensitiveData.js): derselbe visuelle Ton wie
+   .duplicates -- ein Hinweis, kein Fehler. */
+.sensitive-note {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+  font-size: var(--fs-sm);
+}
 
 textarea, input, select { width: 100%; margin-top: 5px; }
 label { display: block; margin-top: var(--space-3); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
@@ -82,21 +122,99 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 
 .results-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--fs-base); color: var(--muted); }
 
+/* --- Filterleiste (Kategorie/Kunde, Tags, gespeicherte Suchen) -------------
+   Logisch gruppiert statt einer einzigen Reihe (Frontend-Befund/UX-Konzept
+   Abschnitt 5) -- jede .filterbar-group bricht für sich um, damit auf schmalen
+   Bildschirmen keine Gruppe mittendurch reißt. */
+.filterbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+/* Kategorie/Kunde und gespeicherte Suchen teilen sich eine Zeile (beide schmal, an den Rändern),
+   die Tag-Wolke bekommt darunter ihre eigene volle Breite -- sonst konkurriert eine variable Zahl
+   Tag-Chips mit den schmalen Feldern um dieselbe Zeile und die Reihenfolge wird beim Umbruch
+   unvorhersehbar (siehe QA-Screenshot 2026-09-22, vor dieser Korrektur). */
+.filterbar-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.filterbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.filterbar-group select { width: auto; max-width: 200px; margin: 0; }
+.filterbar-tags .tag-cloud { margin-top: 0; }
+.saved-searches-group select { max-width: 180px; }
+.more-tags-btn { color: var(--accent); white-space: nowrap; }
+
+/* Aktive Filter als entfernbare Chips -- eigene Zeile unter der Filterleiste, leer = kein Platzverbrauch. */
+.active-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.active-filters:empty { display: none; }
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.chip-remove {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  padding: 0.3rem;
+  margin: -0.3rem -0.3rem -0.3rem 0;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.chip-remove:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+
+/* "Weitere Tags"-Popover: eigenständiges kleines Dialogfenster (kein <dialog>-Element, damit der
+   bestehende Fokusfallen-Mechanismus wie beim Detail-Overlay wiederverwendet werden kann), zentriert
+   unter der Filterleiste statt als Vollbild-Overlay -- ist keine große Eingabemaske wie die Detail-/
+   Bearbeiten-Ansicht, sondern eine schnelle Nachschlageliste. */
+.popover {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.popover-inner {
+  width: min(360px, calc(100vw - 2rem));
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.popover-inner .tag-cloud { margin-top: var(--space-3); }
+
 /* --- Tags --------------------------------------------------------------- */
 .tag-cloud { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 .tag-cloud:empty { display: none; }
+/* Touch-Ziel 44px (Frontend-Befund 4): die Pille bleibt optisch kompakt (die Tag-Wolke braucht die
+   Dichte), das anfassbare Ziel wird per ::before unsichtbar auf 44px Höhe vergrößert -- nur
+   senkrecht, sonst würde die Fläche die Nachbarpille überdecken und der Finger träfe den falschen
+   Tag. Gleiches Muster wie .chip in shared/tokens.css. */
 .tag-chip {
+  position: relative;
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   color: var(--accent);
   background: none;
   border: 1px solid var(--accent);
-  padding: 2px 8px;
+  padding: 0.45rem 0.7rem;
   border-radius: var(--radius-pill);
   cursor: pointer;
 }
+.tag-chip::before {
+  content: "";
+  position: absolute;
+  inset-block: -10px;
+  inset-inline: 0;
+}
 .tag-chip:hover { background: var(--accent-wash); }
-.tag-chip.active { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.tag-chip.active { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .tag-suggestions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
 .tag-suggestions:empty { display: none; }
 .tag-suggestions .tag-chip { font-size: var(--fs-2xs); }
@@ -158,6 +276,29 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 .result-item:hover { border-color: var(--accent-solid); background: var(--accent-wash); }
 .result-item .title { font-weight: var(--fw-semibold); }
 .result-item .meta { color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; }
+/* Kundenbadge/Tags/Prüfung-fällig-Abzeichen in einer Zeile, umbrechend -- .badge kommt aus
+   shared/tokens.css (badge-warn = Warnfarbe, nie nur über Farbe: Text + Warndreieck-Icon). */
+.result-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-1); }
+.result-badges:empty { display: none; }
+.result-feedback { display: flex; align-items: center; gap: 0.3rem; font-size: var(--fs-xs); margin-top: var(--space-1); }
+.result-feedback svg { flex-shrink: 0; }
+
+/* Ladeandeutung statt reinem "Suche läuft..."-Text (Auftrag 2026-09-22). Rein dekorativ -- die
+   eigentliche Ansage für Screenreader ist der sr-only-Text daneben (siehe renderResultsSkeleton in
+   app.js), nicht das Pulsieren selbst. */
+.skeleton-row {
+  height: 4.4rem;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--card) 25%, var(--border) 37%, var(--card) 63%);
+  background-size: 400% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-row { animation: skeleton-pulse 1.4s ease infinite; }
+}
+@keyframes skeleton-pulse {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
 
 .result-row {
   display: flex;
@@ -252,7 +393,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
    die technischen Tags, mit denen sie sonst optisch verschmelzen würde. */
 .customer-tag {
   font-family: inherit;
-  color: #fff;
+  color: var(--accent-contrast);
   background: var(--accent-solid);
   border-color: transparent;
 }
@@ -367,7 +508,7 @@ code {
   height: 52px;
   border-radius: 50%;
   background: var(--accent-solid);
-  color: #fff;
+  color: var(--accent-contrast);
   border: none;
   display: flex;
   align-items: center;
@@ -424,7 +565,7 @@ code {
   max-width: 90%;
 }
 .assistant-msg-bot { background: var(--bg); border: 1px solid var(--border); align-self: flex-start; }
-.assistant-msg-user { background: var(--accent-solid); color: #fff; align-self: flex-end; }
+.assistant-msg-user { background: var(--accent-solid); color: var(--accent-contrast); align-self: flex-end; }
 .assistant-msg-sources { margin-top: var(--space-1); display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .assistant-form {
   display: flex;

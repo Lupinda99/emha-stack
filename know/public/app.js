@@ -26,6 +26,22 @@ const detailClose = document.getElementById("detail-close");
 const importFile = document.getElementById("import-file");
 const liveStatus = document.getElementById("live-status");
 
+// --- Composer: schmale Zeile <-> voller Composer (Auftrag 2026-09-22, Standardsicht) ---
+const composerToggleBtn = document.getElementById("composer-toggle-btn");
+const composerBody = document.getElementById("composer-body");
+const composerCollapseBtn = document.getElementById("composer-collapse-btn");
+const composerSensitiveNote = document.getElementById("composer-sensitive-note");
+
+// --- Filter/Tags/Gespeicherte Suchen ---
+const activeFiltersEl = document.getElementById("active-filters");
+const moreTagsBtn = document.getElementById("more-tags-btn");
+const tagsPopover = document.getElementById("tags-popover");
+const tagsPopoverClose = document.getElementById("tags-popover-close");
+const tagsPopoverSearch = document.getElementById("tags-popover-search");
+const tagsPopoverList = document.getElementById("tags-popover-list");
+const savedSearchSelect = document.getElementById("saved-search-select");
+const saveSearchBtn = document.getElementById("save-search-btn");
+
 // Einzige aria-live-Region der Seite (index.html): Fehler, die nur als Inline-Text erscheinen,
 // werden hier zusätzlich angesagt. Leeren + kurz warten erzwingt die Ansage auch bei zweimal
 // derselben Meldung (Screenreader melden nur Änderungen).
@@ -40,6 +56,22 @@ function announce(message) {
 function showError(message) {
   announce(message);
   alert(message);
+}
+
+// Sensible Daten (Passwörter/IPs/Tokens) vor jedem Aufruf der Anthropic-API abfangen -- geteilt von
+// KI-Suche und Assistent-Chat (der Composer hat wegen der Vorschau-Übernahme seine eigene,
+// ausführlichere Variante direkt im structureBtn-Handler). Verändert NICHT das sichtbare
+// Eingabefeld (anders als im Composer): eine Suchanfrage/Chat-Frage ist flüchtig, nicht etwas, das
+// gespeichert wird, also soll das Antippen selbst nicht überschrieben werden -- nur der an die
+// KI geschickte Text wird bei Bestätigung maskiert.
+function guardSensitiveText(text) {
+  const hits = scanText(text);
+  if (hits.length === 0) return text;
+  const types = [...new Set(hits.map((h) => h.type))].join(", ");
+  const mask = confirm(
+    `Möglicherweise sensible Daten erkannt (${types}) — vor dem Senden an die KI maskieren?\n„OK" maskiert automatisch, „Abbrechen" sendet unverändert.`
+  );
+  return mask ? maskText(text) : text;
 }
 
 const MIN_LEN = 10;
@@ -60,6 +92,120 @@ function updateCharCount() {
 }
 rawInput.addEventListener("input", updateCharCount);
 updateCharCount();
+
+// --- Composer: schmale Zeile <-> voller Composer -----------------------------------------------
+// Auftrag 2026-09-22 (Standardsicht): der Composer sitzt als schmale, immer sichtbare Zeile
+// ("＋ Neuen Eintrag erfassen") ÜBER der Ergebnisliste. Klick öffnet ihn zum vollen, bestehenden
+// Composer-Markup -- ein Panel-Umschalten (Sichtbarkeit toggeln), KEIN <details> und kein
+// verschachteltes Auf-/Zuklappen: ein Screenreader soll nichts "zuklappen", während mitten im
+// Formular getippt wird. "Fokus" öffnet hier bewusst NICHT von selbst (reines Tab-Durchlaufen
+// dürfte keine Layoutänderung auslösen, das wäre für Tastatur-/AT-Nutzer überraschend) -- ein
+// normaler <button> öffnet ohnehin schon per Klick UND per Enter/Leertaste, das deckt "Klick/
+// Fokus+Aktivierung" ab.
+//
+// Bleibt offen, solange raw-input Text enthält (kein automatisches Einklappen), schließt sich nur
+// über Speichern (Erfolg) oder ausdrückliches Abbrechen/Einklappen. Zustand + Entwurfstext in
+// sessionStorage, damit ein Reload während des Tippens nichts verliert.
+const COMPOSER_STATE_KEY = "know.composer.open";
+const COMPOSER_DRAFT_KEY = "know.composer.draft";
+
+function composerHasUnsavedInput() {
+  return rawInput.value.trim().length > 0;
+}
+
+function openComposer(opts) {
+  const focusInput = !opts || opts.focus !== false;
+  composerBody.classList.remove("hidden");
+  composerToggleBtn.classList.add("hidden");
+  composerToggleBtn.setAttribute("aria-expanded", "true");
+  try {
+    sessionStorage.setItem(COMPOSER_STATE_KEY, "1");
+  } catch {}
+  if (focusInput) rawInput.focus();
+}
+
+function closeComposer() {
+  composerBody.classList.add("hidden");
+  composerToggleBtn.classList.remove("hidden");
+  composerToggleBtn.setAttribute("aria-expanded", "false");
+  try {
+    sessionStorage.removeItem(COMPOSER_STATE_KEY);
+    sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+  } catch {}
+}
+
+composerToggleBtn.addEventListener("click", () => openComposer());
+composerCollapseBtn.addEventListener("click", () => {
+  if (composerHasUnsavedInput() && !confirm("Eingaben verwerfen und einklappen?")) return;
+  preview.classList.add("hidden");
+  rawInput.value = "";
+  updateCharCount();
+  closeComposer();
+});
+
+// Entwurf sichern, solange getippt wird -- sessionStorage statt localStorage: ein Entwurf soll nur
+// diese Browser-Sitzung überleben, nicht auf Dauer irgendwo herumliegen.
+rawInput.addEventListener("input", () => {
+  try {
+    if (rawInput.value) sessionStorage.setItem(COMPOSER_DRAFT_KEY, rawInput.value);
+    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+  } catch {}
+});
+
+// Navigationsschutz: ohne ihn geht ein Entwurf beim versehentlichen Schließen des Tabs verloren,
+// ohne dass es vorher einen gab (Auftrag: "dieselbe Prüfung wie ... beforeunload ..., sonst neu zu
+// ergänzen").
+window.addEventListener("beforeunload", (ev) => {
+  if (!composerHasUnsavedInput()) return;
+  ev.preventDefault();
+  ev.returnValue = "";
+});
+
+// ?title=&fromTicket=&customer= (Vertrag mit tickets: "Aus Ticket dokumentieren") -- Composer
+// sofort offen und vorbelegt. Der Kundenwert wird erst nach dem Strukturieren in die Vorschau
+// übernommen (siehe structureBtn-Handler), weil Sichtbarkeit/Kunde erst dort im Formular existieren.
+let pendingComposerDeepLink = null;
+function applyComposerDeepLink() {
+  const params = new URLSearchParams(location.search);
+  const title = params.get("title");
+  const fromTicket = params.get("fromTicket");
+  // Roh übernehmen (uuid ODER Freitextname) -- welches von beidem es ist, entscheidet erst der
+  // structureBtn-Handler, wenn die Vorschau (mit Kundenfeld) tatsächlich existiert, siehe dort.
+  const customer = params.get("customer");
+  if (!title && !fromTicket && !customer) return;
+  pendingComposerDeepLink = { title, fromTicket, customer };
+  openComposer({ focus: false });
+  if (!rawInput.value.trim() && title) {
+    rawInput.value = `Aus Ticket${fromTicket ? " #" + fromTicket : ""} „${title}“ dokumentieren:\n\nProblem: \nLösung: `;
+    updateCharCount();
+    try {
+      sessionStorage.setItem(COMPOSER_DRAFT_KEY, rawInput.value);
+    } catch {}
+  }
+  rawInput.focus();
+}
+
+// Beim Laden: ein per sessionStorage gemerkter Entwurf (Reload während des Tippens) hat Vorrang vor
+// dem Deep-Link-Prefill, sonst würde ein Reload den gerade getippten Text überschreiben.
+function restoreComposerState() {
+  let draft = "";
+  let wasOpen = false;
+  try {
+    draft = sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+    wasOpen = sessionStorage.getItem(COMPOSER_STATE_KEY) === "1";
+  } catch {}
+  if (draft) {
+    rawInput.value = draft;
+    updateCharCount();
+    openComposer({ focus: false });
+    return;
+  }
+  if (wasOpen) {
+    openComposer({ focus: false });
+    return;
+  }
+  applyComposerDeepLink();
+}
 
 async function loadCategories() {
   const res = await fetch("/api/categories");
@@ -261,6 +407,193 @@ function renderTagCloud() {
   }
 }
 
+// --- "Weitere Tags"-Popover (Frontend-Befund 4 / UX-Konzept Abschnitt 5) ---------------------
+// Die sichtbare Wolke bleibt auf TAG_CLOUD_LIMIT begrenzt; das Popover zeigt ALLE Tags mit eigener
+// Suche, statt nur "den Rest" -- einfacher als zwei verschiedene Listen synchron zu halten, und ein
+// Tag, das schon in der Wolke sichtbar ist, findet man hier genauso.
+function renderTagPopoverList(filterText) {
+  const q = (filterText || "").trim().toLowerCase();
+  const active = activeSearchTag();
+  tagsPopoverList.innerHTML = "";
+  const matches = knownTags.filter((t) => !q || t.tag.toLowerCase().includes(q));
+  if (matches.length === 0) {
+    tagsPopoverList.innerHTML = '<p class="muted">Keine Tags gefunden.</p>';
+    return;
+  }
+  for (const { tag, count } of matches) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-chip" + (active === tag ? " active" : "");
+    btn.textContent = `${tag} (${count})`;
+    btn.addEventListener("click", () => {
+      setSearchTag(tag);
+      closeTagsPopover();
+    });
+    tagsPopoverList.appendChild(btn);
+  }
+}
+
+let tagsPopoverKeydownHandler = null;
+let tagsPopoverPreviouslyFocused = null;
+function openTagsPopover() {
+  tagsPopoverPreviouslyFocused = document.activeElement;
+  tagsPopoverSearch.value = "";
+  renderTagPopoverList("");
+  tagsPopover.classList.remove("hidden");
+  moreTagsBtn.setAttribute("aria-expanded", "true");
+  tagsPopoverSearch.focus();
+  tagsPopoverKeydownHandler = makeDialogKeydownHandler(tagsPopover, closeTagsPopover);
+  tagsPopover.addEventListener("keydown", tagsPopoverKeydownHandler);
+}
+function closeTagsPopover() {
+  tagsPopover.classList.add("hidden");
+  moreTagsBtn.setAttribute("aria-expanded", "false");
+  if (tagsPopoverKeydownHandler) {
+    tagsPopover.removeEventListener("keydown", tagsPopoverKeydownHandler);
+    tagsPopoverKeydownHandler = null;
+  }
+  if (tagsPopoverPreviouslyFocused && tagsPopoverPreviouslyFocused.focus) tagsPopoverPreviouslyFocused.focus();
+  tagsPopoverPreviouslyFocused = null;
+}
+moreTagsBtn.addEventListener("click", () => {
+  if (tagsPopover.classList.contains("hidden")) openTagsPopover();
+  else closeTagsPopover();
+});
+tagsPopoverClose.addEventListener("click", closeTagsPopover);
+tagsPopoverSearch.addEventListener("input", () => renderTagPopoverList(tagsPopoverSearch.value));
+tagsPopover.addEventListener("click", (ev) => {
+  if (ev.target === tagsPopover) closeTagsPopover();
+});
+
+// --- Aktive Filter als entfernbare Chips (UX-Konzept Abschnitt 5) -----------------------------
+// Nur Kategorie/Kunde (Selects) werden als Chip dargestellt -- ein aktiver Tag-Filter ist bereits
+// am hervorgehobenen Tag-Chip selbst erkennbar (renderTagCloud/renderTagPopoverList), eine zweite
+// Darstellung dafür wäre redundant.
+function renderActiveFilters() {
+  activeFiltersEl.innerHTML = "";
+  const chips = [];
+  if (filterCategory.value) chips.push({ key: "category", label: `Kategorie: ${filterCategory.value}` });
+  const customerVal = filterCustomer.value;
+  if (customerVal === "__intern__") chips.push({ key: "customer", label: "Nur intern" });
+  else if (customerVal === "__alle__") chips.push({ key: "customer", label: "Nur für alle Kunden" });
+  else if (customerVal) chips.push({ key: "customer", label: `Kunde: ${customerVal}` });
+
+  for (const { key, label } of chips) {
+    const chip = document.createElement("span");
+    chip.className = "chip active-filter-chip";
+    const text = document.createElement("span");
+    text.textContent = label;
+    chip.appendChild(text);
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "chip-remove";
+    removeBtn.setAttribute("aria-label", `Filter „${label}“ entfernen`);
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", () => {
+      if (key === "category") filterCategory.value = "";
+      if (key === "customer") filterCustomer.value = "";
+      runSearch();
+      renderActiveFilters();
+      updateAssistantScopeNote();
+    });
+    chip.appendChild(removeBtn);
+    activeFiltersEl.appendChild(chip);
+  }
+}
+
+// --- Gespeicherte Suchen (UX-Konzept Abschnitt 5) ----------------------------------------------
+// Speicherort laut Auftrag: PUT /api/console/prefs (savedFilters.know), same-origin -- existiert
+// die Route noch nicht (404, z.B. bevor der Customers-Agent die Console-API ausgeliefert hat),
+// fällt know automatisch auf localStorage zurück, ohne dass die Funktion dafür sichtbar anders
+// aussieht.
+const PREFS_URL = "/api/console/prefs";
+const SAVED_SEARCHES_LOCAL_KEY = "know.savedSearches";
+let prefsAvailable = true;
+let savedSearches = [];
+
+function readLocalSavedSearches() {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED_SEARCHES_LOCAL_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+function writeLocalSavedSearches(list) {
+  try {
+    localStorage.setItem(SAVED_SEARCHES_LOCAL_KEY, JSON.stringify(list));
+  } catch {}
+}
+async function loadSavedSearches() {
+  try {
+    const res = await fetch(PREFS_URL);
+    if (res.status === 404) {
+      prefsAvailable = false;
+      return readLocalSavedSearches();
+    }
+    if (!res.ok) return readLocalSavedSearches();
+    const data = await res.json();
+    return (data.prefs && data.prefs.savedFilters && data.prefs.savedFilters.know) || (data.savedFilters && data.savedFilters.know) || [];
+  } catch {
+    return readLocalSavedSearches();
+  }
+}
+async function persistSavedSearches(list) {
+  if (prefsAvailable) {
+    try {
+      const res = await fetch(PREFS_URL, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ savedFilters: { know: list } }),
+      });
+      if (res.status === 404) {
+        prefsAvailable = false;
+      } else if (res.ok) {
+        return;
+      }
+    } catch {
+      // Netzwerkfehler: unten auf localStorage zurückfallen statt den Vorgang scheitern zu lassen.
+    }
+  }
+  writeLocalSavedSearches(list);
+}
+function renderSavedSearchOptions() {
+  savedSearchSelect.innerHTML = '<option value="">Gespeicherte Suchen…</option>';
+  savedSearches.forEach((s, i) => {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = s.name;
+    savedSearchSelect.appendChild(opt);
+  });
+}
+async function initSavedSearches() {
+  savedSearches = await loadSavedSearches();
+  renderSavedSearchOptions();
+}
+savedSearchSelect.addEventListener("change", () => {
+  const idx = savedSearchSelect.value;
+  if (idx === "") return;
+  const entry = savedSearches[Number(idx)];
+  if (!entry) return;
+  searchInput.value = entry.query.q || "";
+  filterCategory.value = entry.query.category || "";
+  filterCustomer.value = entry.query.customer || "";
+  runSearch();
+  renderTagCloud();
+  renderActiveFilters();
+  updateAssistantScopeNote();
+});
+saveSearchBtn.addEventListener("click", async () => {
+  const name = prompt("Name für diese gespeicherte Suche:");
+  if (!name || !name.trim()) return;
+  const entry = {
+    name: name.trim(),
+    query: { q: searchInput.value, category: filterCategory.value, customer: filterCustomer.value },
+  };
+  savedSearches = [...savedSearches.filter((s) => s.name !== entry.name), entry];
+  renderSavedSearchOptions();
+  await persistSavedSearches(savedSearches);
+});
+
 // Klick fügt den Tag im Eingabefeld an (Komma-getrennt), statt ihn zu ersetzen -- ein Eintrag darf
 // mehrere Tags haben, anders als der Ein-Tag-Filter oben in der Suche.
 function renderTagSuggestions(container, targetInput) {
@@ -290,6 +623,27 @@ structureBtn.addEventListener("click", async () => {
     structureStatus.textContent = `Bitte auf maximal ${MAX_LEN} Zeichen kürzen.`;
     return;
   }
+  // Sensible Daten (Passwörter/IPs/Tokens) vor dem Senden an die Anthropic-API erkennen und die
+  // Maskierung anbieten (Auftrag 2026-09-22, KI-Assistent-Aufgabe). Bewusst eine Warnung, kein
+  // Blocker -- confirm() ist hier dieselbe pragmatische UI wie sonst im Modul (z.B. Löschen-Dialoge).
+  let sendText = text;
+  const sensitiveHits = scanText(text);
+  if (sensitiveHits.length > 0) {
+    const types = [...new Set(sensitiveHits.map((h) => h.type))].join(", ");
+    composerSensitiveNote.textContent = `Möglicherweise sensible Daten erkannt: ${types}.`;
+    composerSensitiveNote.classList.remove("hidden");
+    const mask = confirm(
+      `Möglicherweise sensible Daten erkannt (${types}) — vor dem Senden an die KI maskieren?\n„OK" maskiert automatisch, „Abbrechen" sendet den Text unverändert.`
+    );
+    if (mask) {
+      sendText = maskText(text);
+      rawInput.value = sendText;
+      updateCharCount();
+    }
+  } else {
+    composerSensitiveNote.classList.add("hidden");
+  }
+
   structureBtn.disabled = true;
   structureStatus.textContent = "Strukturiere mit KI...";
   const templateKey = document.getElementById("template-select").value;
@@ -297,7 +651,7 @@ structureBtn.addEventListener("click", async () => {
     const res = await fetch("/api/structure", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, template: templateKey }),
+      body: JSON.stringify({ text: sendText, template: templateKey }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Fehler");
@@ -351,6 +705,25 @@ structureBtn.addEventListener("click", async () => {
       duplicatesBox.classList.add("hidden");
     }
 
+    // ?title=&customer= aus "Aus Ticket dokumentieren" (siehe applyComposerDeepLink): jetzt, wo die
+    // Vorschau existiert, den Kunden/Titel als Vorbelegung übernehmen -- nur einmal, danach wieder
+    // ein normales Formular ohne "hängenden" Deep-Link-Zustand.
+    if (pendingComposerDeepLink) {
+      const dl = pendingComposerDeepLink;
+      if (dl.customer) {
+        const resolvedName = isUuidLike(dl.customer)
+          ? (knownCustomers.find((c) => c.id === dl.customer) || {}).name
+          : dl.customer;
+        if (resolvedName) {
+          pVisibility.value = "kunde";
+          pCustomer.value = resolvedName;
+          toggleCustomerRow(pVisibility, pCustomerRow);
+        }
+      }
+      if (dl.title && !pTitle.value) pTitle.value = dl.title;
+      pendingComposerDeepLink = null;
+    }
+
     preview.classList.remove("hidden");
     structureStatus.textContent = categoryNote;
   } catch (err) {
@@ -365,6 +738,7 @@ cancelBtn.addEventListener("click", () => {
   preview.classList.add("hidden");
   rawInput.value = "";
   updateCharCount();
+  closeComposer();
 });
 
 saveBtn.addEventListener("click", async () => {
@@ -404,6 +778,7 @@ saveBtn.addEventListener("click", async () => {
     preview.classList.add("hidden");
     rawInput.value = "";
     updateCharCount();
+    closeComposer();
     loadCustomers();
     loadTags();
     runSearch();
@@ -417,7 +792,7 @@ saveBtn.addEventListener("click", async () => {
 // passenden Query-Parameter -- geteilt von Liste, KI-Suche und Assistent, damit alle drei
 // dieselbe Sichtbarkeitsregel anwenden (siehe visibilityFilterClause in server.js).
 //
-// Deep-Link aus dem Kunden-Cockpit (?customerCentralId=, siehe applyDeepLinkFromLocation): nur
+// Deep-Link aus dem Kunden-Cockpit (?customer=<uuid>, siehe applyDeepLinkFromLocation): nur
 // gesetzt, wenn der Filter selbst leer ist, und nur EINMAL wirksam -- der allererste Suchlauf nach
 // dem Laden der Seite, danach verhält sich der Filter wieder normal (kein unsichtbar "hängender"
 // Filter nach dem nächsten Klick).
@@ -433,20 +808,27 @@ function applyCustomerFilterParam(params) {
   }
 }
 
-// ?customer=<Name>, ?customerCentralId=<id> und ?entry=<id> in der Adresszeile -- Deep-Links aus
-// dem Kunden-Cockpit im Kundenstamm bzw. aus KB-Vorschlägen in tickets (siehe
-// /api/internal/customers/:centralId/summary und /api/internal/search in server.js). know hat
-// keine Detail-Routen/pushState, das hier liest die Startparameter nur einmal beim Laden.
+// ?customer=<uuid|Name>, ?entry=<id> in der Adresszeile -- Deep-Links aus dem Kunden-Cockpit im
+// Kundenstamm bzw. aus KB-Vorschlägen in tickets (siehe /api/internal/customers/:centralId/summary
+// und /api/internal/search in server.js). know hat keine Detail-Routen/pushState, das hier liest
+// die Startparameter nur einmal beim Laden.
+//
+// 2026-09-22 (Ops-Console-Vertrag 1.4): einheitliche Konvention `?customer=<centralId>` (uuid) statt
+// eines eigenen `?customerCentralId=`-Parameters -- resolveCustomerParam (consoleLink.js) erkennt am
+// Wert selbst, ob es eine uuid oder ein Freitextname ist. `?customerCentralId=` bleibt zusätzlich
+// lesbar, für Alt-Links, die noch die frühere Form verschicken.
 function applyDeepLinkFromLocation() {
   const params = new URLSearchParams(location.search);
-  const customer = params.get("customer");
-  const centralId = params.get("customerCentralId");
+  const resolved = resolveCustomerParam(params.get("customer"));
+  const legacyCentralId = params.get("customerCentralId");
   const entryId = params.get("entry");
-  if (customer) {
-    const hasOption = [...filterCustomer.options].some((o) => o.value === customer);
-    if (hasOption) filterCustomer.value = customer;
-  } else if (centralId) {
-    deepLinkCustomerCentralId = centralId;
+  if (resolved && resolved.type === "name") {
+    const hasOption = [...filterCustomer.options].some((o) => o.value === resolved.value);
+    if (hasOption) filterCustomer.value = resolved.value;
+  } else if (resolved && resolved.type === "central") {
+    deepLinkCustomerCentralId = resolved.value;
+  } else if (legacyCentralId) {
+    deepLinkCustomerCentralId = legacyCentralId;
   }
   if (entryId && /^\d+$/.test(entryId)) openDetail(Number(entryId));
 }
@@ -466,7 +848,7 @@ async function runSearch(reset = true) {
     searchOffset = 0;
     currentEntries = [];
     resultsEl.setAttribute("aria-busy", "true");
-    if (currentEntries.length === 0) resultsEl.innerHTML = '<div class="muted" role="status">Suche läuft...</div>';
+    if (currentEntries.length === 0) renderResultsSkeleton();
   }
   const q = searchInput.value.trim();
   const cat = filterCategory.value;
@@ -594,6 +976,15 @@ function visibilityLabel(e) {
   return "Intern (kein Kundenbezug)";
 }
 
+// Skeleton statt reinem "Suche läuft..."-Text (Auftrag 2026-09-22, A11y/Shell): eine sichtbare,
+// unaufdringliche Ladeandeutung für Sehende, plus eine sr-only-Ansage für Screenreader (das
+// Pulsieren selbst ist rein dekorativ und über prefers-reduced-motion abgeschaltet, siehe
+// styles.css) -- resultsEl trägt bereits aria-busy="true", das allein reicht als Ansage nicht immer.
+function renderResultsSkeleton() {
+  const rows = Array.from({ length: 4 }, () => `<div class="result-item skeleton-row" aria-hidden="true"></div>`).join("");
+  resultsEl.innerHTML = `<span class="sr-only" role="status">Ergebnisse werden geladen…</span>${rows}`;
+}
+
 function renderResults(entries, hasMore) {
   resultsEl.innerHTML = "";
   const suffix = hasMore ? "+" : "";
@@ -609,11 +1000,24 @@ function renderResults(entries, hasMore) {
     item.onclick = () => openDetail(e.id);
     const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
     const customerBadge = e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}</span>` : "";
+    // Verknüpfungen, soweit know sie kennt: nur Kunde (Badge oben) + "Siehe auch"-Verlinkungen zu
+    // anderen Einträgen -- know hat kein Geräte-/Ticket-/Runbook-Datenmodell, anders als andere
+    // Console-Module (UX-Konzept Abschnitt 5, "soweit Datenmodell es kennt").
+    const linkCount = e.link_count || 0;
+    const metaParts = [escapeHtml(e.category), new Date(e.created_at).toLocaleDateString("de-DE"), escapeHtml(e.created_by || "")];
+    if (linkCount > 0) metaParts.push(`${linkCount} Verknüpfung${linkCount === 1 ? "" : "en"}`);
+    const reviewOverdue = isReviewDue(e.last_verified_at || e.created_at, reviewIntervalMonthsFor(e.category));
+    const overdueBadge = reviewOverdue ? `<span class="badge badge-warn">${WARN_ICON}Prüfung fällig</span>` : "";
+    const feedbackLabel = feedbackSummaryLabel(e.helpful_count);
+    const feedbackHtml = feedbackLabel
+      ? `<div class="result-feedback muted">${THUMBS_UP_ICON}<span>${escapeHtml(feedbackLabel)}</span></div>`
+      : "";
     item.innerHTML = `
       <div class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</div>
-      <div class="meta">${escapeHtml(e.category)} · ${new Date(e.created_at).toLocaleDateString("de-DE")} · ${escapeHtml(e.created_by || "")}</div>
+      <div class="meta">${metaParts.join(" · ")}</div>
       ${renderSnippet(e.snippet)}
-      <div>${customerBadge}${tags}</div>
+      <div class="result-badges">${customerBadge}${tags}${overdueBadge}</div>
+      ${feedbackHtml}
     `;
     resultsEl.appendChild(item);
   }
@@ -660,6 +1064,25 @@ function makeDialogKeydownHandler(container, onEscape) {
 
 let detailKeydownHandler = null;
 let detailPreviouslyFocused = null;
+
+// "Ähnliche Lösungen" (UX-Konzept Abschnitt 5): eigener, nachgelagerter Ladeaufruf statt Teil von
+// /api/entries/:id -- ein zusätzlicher Trigram-Scan muss die Detailansicht selbst nicht verzögern,
+// und ein Fehlschlag hier soll nicht die ganze Detailansicht als "kaputt" erscheinen lassen.
+async function loadSimilarEntries(entryId) {
+  const container = document.getElementById("similar-list");
+  if (!container) return;
+  try {
+    const res = await fetch(`/api/entries/${entryId}/similar`);
+    if (!res.ok) throw new Error(`Fehler (${res.status})`);
+    const data = await res.json();
+    container.innerHTML = renderLinkRows(data.items, false);
+    container.querySelectorAll(".link-open").forEach((btn) => {
+      btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+    });
+  } catch {
+    container.innerHTML = '<p class="muted">Ähnliche Einträge konnten nicht geladen werden.</p>';
+  }
+}
 
 async function openDetail(id) {
   const wasOpen = !overlay.classList.contains("hidden");
@@ -717,6 +1140,10 @@ async function openDetail(id) {
           : ""
       }
     </div>
+    <div class="links-section" id="similar-section">
+      <label>Ähnliche Lösungen</label>
+      <div id="similar-list" class="links-list"><p class="muted">Wird geladen…</p></div>
+    </div>
     <div class="feedback-row">
       <span class="muted">War das hilfreich?</span>
       <button type="button" class="btn-icon feedback-btn" id="feedback-yes" title="Hilfreich" aria-label="Hilfreich">${THUMBS_UP_ICON}</button>
@@ -767,6 +1194,7 @@ async function openDetail(id) {
     });
   });
   wireLinkAdd(e.id);
+  loadSimilarEntries(e.id);
   ["feedback-yes", "feedback-no"].forEach((btnId, i) => {
     document.getElementById(btnId).addEventListener("click", async () => {
       await fetch(`/api/entries/${e.id}/feedback`, {
@@ -1421,9 +1849,13 @@ searchInput.addEventListener("input", () => {
   document.getElementById("ai-answer").classList.add("hidden");
   renderTagCloud();
 });
-filterCategory.addEventListener("change", runSearch);
+filterCategory.addEventListener("change", () => {
+  runSearch();
+  renderActiveFilters();
+});
 filterCustomer.addEventListener("change", () => {
   runSearch();
+  renderActiveFilters();
   updateAssistantScopeNote();
 });
 
@@ -1432,11 +1864,12 @@ const aiSearchBtn = document.getElementById("ai-search-btn");
 const aiAnswerBox = document.getElementById("ai-answer");
 
 aiSearchBtn.addEventListener("click", async () => {
-  const question = searchInput.value.trim();
+  let question = searchInput.value.trim();
   if (!question) {
     searchInput.focus();
     return;
   }
+  question = guardSensitiveText(question);
   aiAnswerBox.classList.remove("hidden");
   aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Durchsuche Einträge...';
   aiSearchBtn.disabled = true;
@@ -1476,10 +1909,33 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
-Promise.all([loadCategories(), loadCustomers(), loadTags(), loadTemplates(), loadMe()]).then(() => {
-  applyDeepLinkFromLocation();
-  runSearch();
-});
+// Prüfintervalle je Kategorie, fürs "⚠ Prüfung fällig"-Abzeichen direkt in der Ergebniszeile
+// (UX-Konzept Abschnitt 5) -- dieselbe Fälligkeitsregel wie am Eintrag selbst (isReviewDue aus
+// review.js), hier clientseitig pro Zeile statt eines zusätzlichen SQL-Joins in /api/entries.
+let reviewIntervalsByCategory = new Map();
+const DEFAULT_REVIEW_MONTHS_CLIENT = 12; // Spiegelt DEFAULT_REVIEW_MONTHS in server.js.
+async function loadReviewIntervalsForBadges() {
+  try {
+    const res = await fetch("/api/review-intervals");
+    const data = await res.json();
+    reviewIntervalsByCategory = new Map((data.intervals || []).map((i) => [i.category, i.months]));
+  } catch {
+    reviewIntervalsByCategory = new Map();
+  }
+}
+function reviewIntervalMonthsFor(category) {
+  return reviewIntervalsByCategory.get(category) ?? DEFAULT_REVIEW_MONTHS_CLIENT;
+}
+
+Promise.all([loadCategories(), loadCustomers(), loadTags(), loadTemplates(), loadMe(), loadReviewIntervalsForBadges()]).then(
+  () => {
+    restoreComposerState();
+    applyDeepLinkFromLocation();
+    renderActiveFilters();
+    initSavedSearches();
+    runSearch();
+  }
+);
 
 // --- Assistant chat ---
 const assistantFab = document.getElementById("assistant-fab");
@@ -1559,9 +2015,10 @@ function addAssistantMessage(text, role, sources, confidence) {
 
 assistantForm.addEventListener("submit", async (ev) => {
   ev.preventDefault();
-  const question = assistantInput.value.trim();
+  let question = assistantInput.value.trim();
   if (!question) return;
   assistantInput.value = "";
+  question = guardSensitiveText(question);
   addAssistantMessage(question, "user");
   chatHistory.push({ role: "user", content: question });
 

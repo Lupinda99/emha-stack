@@ -94,9 +94,9 @@ test("summaryUrl bevorzugt den Namen als Query-Parameter, wenn vorhanden", () =>
   assert.equal(url, "https://know.example.test/?customer=ACME%20GmbH");
 });
 
-test("summaryUrl fällt ohne Namen auf customerCentralId zurück", () => {
+test("summaryUrl fällt ohne Namen auf ?customer=<centralId> zurück (einheitliche Deep-Link-Konvention)", () => {
   const url = summaryUrl("https://know.example.test/", "c-1", undefined);
-  assert.equal(url, "https://know.example.test/?customerCentralId=c-1");
+  assert.equal(url, "https://know.example.test/?customer=c-1");
 });
 
 test("searchEntryUrl verlinkt auf den Eintrag per Query-Parameter", () => {
