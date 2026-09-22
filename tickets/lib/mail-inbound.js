@@ -53,7 +53,10 @@ function imapStatus() {
 // Eigene Adressen, an die nie geantwortet und deren Mails nie verarbeitet werden (Schleifenschutz).
 function ownAddresses() {
   const out = new Set();
-  for (const raw of [process.env.TICKETS_SMTP_FROM, process.env.TICKETS_IMAP_USER]) {
+  // Dazu die Absenderadresse des zentralen Konnektors (settings), sobald tickets über ihn sendet.
+  // Spät geladen: mail.js braucht diese Datei nicht, ein Kreis entsteht so nicht.
+  const central = require("./mail").centralStatus().from;
+  for (const raw of [process.env.TICKETS_SMTP_FROM, process.env.TICKETS_IMAP_USER, central]) {
     const addr = extractAddress(raw);
     if (addr) out.add(addr);
   }
@@ -251,6 +254,86 @@ async function handleMail(mail, hooks) {
   return result;
 }
 
+// Nachricht aus dem zentralen Eingang (settings, Vertrag Einstellungen 5.5) in die Form bringen,
+// die handleMail() von mailparser kennt. Geprüft wird nur die FORM (Typen, Base64, Anzahl) — eine
+// formal kaputte Nachricht ist dauerhaft kaputt (4xx). Inhaltliche Regeln (Größe, Auto-Antwort,
+// ohne Absender, Anhang-Whitelist) bleiben bei handleMail() und gelten als „verarbeitet".
+// `headers` ({name: wert}) ist optional; ohne sie greift die Auto-Antwort-Erkennung nur über
+// Betreff und Absender.
+const MAX_CONTRACT_ATTACHMENTS = 50;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function contractAddress(raw, field) {
+  if (raw == null) return { value: null };
+  if (typeof raw === "string") return { value: { address: raw.trim(), name: "" } };
+  if (typeof raw !== "object" || Array.isArray(raw)) return { error: `${field}: Adresse erwartet` };
+  if (raw.address != null && typeof raw.address !== "string") return { error: `${field}.address: Text erwartet` };
+  if (raw.name != null && typeof raw.name !== "string") return { error: `${field}.name: Text erwartet` };
+  return { value: { address: String(raw.address || "").trim(), name: String(raw.name || "").slice(0, 200) } };
+}
+
+function contractAddressList(raw, field) {
+  if (raw == null) return { value: [] };
+  if (!Array.isArray(raw)) return { error: `${field}: Liste erwartet` };
+  const out = [];
+  for (const entry of raw.slice(0, 200)) {
+    const a = contractAddress(entry, field);
+    if (a.error) return a;
+    if (a.value) out.push(a.value);
+  }
+  return { value: out };
+}
+
+function fromContract(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Nachricht erwartet" };
+  for (const key of ["messageId", "subject", "text", "html", "inReplyTo", "date"]) {
+    if (body[key] != null && typeof body[key] !== "string") return { error: `${key}: Text erwartet` };
+  }
+  if (body.date && Number.isNaN(new Date(body.date).getTime())) return { error: "date: kein gültiges Datum" };
+  if (body.references != null && (!Array.isArray(body.references) || body.references.some((r) => typeof r !== "string"))) {
+    return { error: "references: Liste von Texten erwartet" };
+  }
+  if (body.headers != null && (typeof body.headers !== "object" || Array.isArray(body.headers))) return { error: "headers: Objekt erwartet" };
+  const from = contractAddress(body.from, "from");
+  if (from.error) return from;
+  const to = contractAddressList(body.to, "to");
+  if (to.error) return to;
+  const cc = contractAddressList(body.cc, "cc");
+  if (cc.error) return cc;
+  const attachments = [];
+  if (body.attachments != null) {
+    if (!Array.isArray(body.attachments)) return { error: "attachments: Liste erwartet" };
+    if (body.attachments.length > MAX_CONTRACT_ATTACHMENTS) return { error: "attachments: zu viele Anhänge" };
+    for (const a of body.attachments) {
+      if (!a || typeof a !== "object") return { error: "attachments: Objekt erwartet" };
+      if (typeof a.contentBase64 !== "string" || !BASE64_RE.test(a.contentBase64.replace(/\s+/g, ""))) return { error: "attachments: contentBase64 ungültig" };
+      if (a.filename != null && typeof a.filename !== "string") return { error: "attachments: filename Text erwartet" };
+      if (a.contentType != null && typeof a.contentType !== "string") return { error: "attachments: contentType Text erwartet" };
+      const content = Buffer.from(a.contentBase64, "base64");
+      attachments.push({ filename: a.filename || "anhang", contentType: a.contentType || "application/octet-stream", content, size: content.length });
+    }
+  }
+  const headers = new Map();
+  for (const [k, v] of Object.entries(body.headers || {})) {
+    if (v != null) headers.set(String(k).toLowerCase(), String(v));
+  }
+  const mail = {
+    messageId: body.messageId || "",
+    from: from.value ? { value: [from.value] } : null,
+    to: { value: to.value },
+    cc: { value: cc.value },
+    subject: body.subject || "",
+    date: body.date ? new Date(body.date) : null,
+    text: body.text || "",
+    html: body.html || "",
+    inReplyTo: body.inReplyTo || "",
+    references: body.references || [],
+    headers,
+    attachments,
+  };
+  return { mail };
+}
+
 // Ein Durchlauf über das Postfach: nur UNSEEN, danach \Seen setzen (nie löschen). Fehler landen
 // im Log und beenden nur diesen Durchlauf — der nächste versucht es in 60 s wieder.
 async function pollOnce(hooks, deps = {}) {
@@ -325,5 +408,5 @@ module.exports = {
   POLL_INTERVAL_MS, MAX_MAIL_BYTES, MAX_ATTACHMENTS_PER_MAIL,
   imapConfig, imapConfigured, imapStatus, htmlToText, headerValue, autoReplyReason,
   senderAddress, senderName, parseTicketNumber, messageIdOf, bodyText, usableAttachments,
-  handleMail, pollOnce, startPolling, extractAddress, ownAddresses,
+  handleMail, pollOnce, startPolling, extractAddress, ownAddresses, fromContract,
 };

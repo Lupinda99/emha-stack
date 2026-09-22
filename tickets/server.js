@@ -28,7 +28,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { computeDueDates, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
-const { emailAvailable, notify, ticketLabel, sendReply, replySubject } = require("./lib/mail");
+const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
 const { leistungsnachweis, toCsv, validateRange } = require("./lib/report");
 const settings = require("./lib/settings");
 const A = require("./lib/attachments");
@@ -185,6 +185,59 @@ function createApp() {
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
     res.json({ items: CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL }) });
+  });
+
+  // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
+  // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
+  // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist
+  // sich mit SETTINGS_INTERNAL_SECRET aus. Die Antwort steuert, was settings mit der Nachricht tut:
+  //   2xx  verarbeitet (auch „verworfen" — Dublette, Auto-Antwort, Schleife …) → als gelesen markieren
+  //   4xx  dauerhaft kaputt (Format) → als gelesen markieren, im Protokoll vermerken
+  //   5xx  später erneut (Datenbank klemmt; oder Eingang „durch Umgebung belegt", s. u.)
+  // „Durch Umgebung belegt": Ist TICKETS_IMAP_* gesetzt, läuft tickets' eigener Abruf weiter und
+  // der zentrale Eingang wird NICHT angenommen. Bewusst 503 statt 4xx: settings lässt die Nachricht
+  // dann ungelesen liegen — zeigen beide auf dasselbe Postfach, holt der eigene Abruf sie ab, statt
+  // dass settings sie als gelesen markiert und sie so dem eigenen Abruf entzieht.
+  const SETTINGS_INTERNAL_SECRET = process.env.SETTINGS_INTERNAL_SECRET || "";
+  function settingsAuth(req, res) {
+    if (!SETTINGS_INTERNAL_SECRET) {
+      res.status(503).json({ error: "nicht-eingerichtet" });
+      return false;
+    }
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(SETTINGS_INTERNAL_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      res.status(404).end();
+      return false;
+    }
+    return true;
+  }
+  function inboundState() {
+    return inbound.imapConfigured() ? { accepting: false, reason: "durch-umgebung-belegt" } : { accepting: true, reason: null };
+  }
+  app.get("/api/internal/mail/inbound", (req, res) => {
+    if (!settingsAuth(req, res)) return;
+    res.json(inboundState());
+  });
+  // Erst das Secret, DANN den bis zu 30 MB großen Rumpf lesen — ein fremder Aufrufer soll den
+  // Dienst nicht mit großen Anfragen beschäftigen können.
+  const settingsAuthFirst = (req, res, next) => (settingsAuth(req, res) ? next() : undefined);
+  app.post("/api/internal/mail/inbound", settingsAuthFirst, express.json({ limit: "30mb" }), async (req, res) => {
+    const state = inboundState();
+    if (!state.accepting) {
+      res.setHeader("Retry-After", "300");
+      return res.status(503).json({ error: state.reason });
+    }
+    const parsed = inbound.fromContract(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    let result;
+    try {
+      result = await inbound.handleMail(parsed.mail, mailHooks);
+    } catch (err) {
+      console.error("tickets: Nachricht aus dem zentralen Eingang nicht verarbeitet:", err.message);
+      return res.status(500).json({ error: "verarbeitung-fehlgeschlagen" });
+    }
+    res.json({ ok: true, action: result.action, ticketId: result.ticketId || null });
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
@@ -632,6 +685,37 @@ function createApp() {
     return { ticket: q.ticket.get(id), template };
   }
 
+  // Mail-Ereignis zu einem frisch angelegten Ticket (Vertrag Einstellungen 4), NACH dem Commit
+  // aufzurufen: trägt das Ticket schon einen Zuständigen (Formularwahl, Wartungsplan oder
+  // Anlage-Regel), bekommt er `tickets.assigned` — außer er hat es selbst angelegt. Sonst geht
+  // `tickets.new_unassigned` an die Gruppe tool-tickets. Nur über den zentralen Weg; die Glocke
+  // bleibt wie sie ist (dort gibt es für die Anlage keinen Eintrag).
+  function announceNewTicket(ticketId, actor) {
+    try {
+      const ticket = q.ticket.get(ticketId);
+      if (!ticket) return;
+      const url = ticketUrl(ticket);
+      if (ticket.assignee) {
+        if (ticket.assignee === actor) return;
+        N.sendEvent({
+          event: N.EVENTS.assigned, ticket, url, actor,
+          text: "Neues Ticket wurde Ihnen zugewiesen",
+          recipients: { users: [ticket.assignee] },
+          dedupeKey: `${N.EVENTS.assigned}:${ticket.id}:${ticket.assignee}:anlage`,
+        });
+      } else {
+        N.sendEvent({
+          event: N.EVENTS.newUnassigned, ticket, url, actor,
+          text: "Neues Ticket ohne Zuständigen",
+          recipients: { groups: ["tool-tickets"] },
+          dedupeKey: `${N.EVENTS.newUnassigned}:${ticket.id}`,
+        });
+      }
+    } catch (err) {
+      console.error("tickets: Mail-Ereignis zur Anlage fehlgeschlagen:", err.message);
+    }
+  }
+
   // --- Tags, Kategorien, Checkliste, Anhänge ------------------------------------------------------
   function parseJsonArray(raw) {
     // Ein von Hand verbogener oder halb geschriebener Wert darf keine Ticketanlage sprengen.
@@ -895,6 +979,7 @@ function createApp() {
       const takt = recurring.describe({ interval: plan.interval, weekday: plan.weekday, dayOfMonth: plan.day_of_month });
       addEvent(result.ticket.id, null, "wartungsplan", { name: plan.title, takt }, now);
       db.prepare("UPDATE recurring_tickets SET next_run_at = ?, last_ticket_id = ? WHERE id = ?").run(next, result.ticket.id, plan.id);
+      announceNewTicket(result.ticket.id, null);
       created.push({ recurringId: plan.id, ticketId: result.ticket.id, number: result.ticket.number });
     }
     return created;
@@ -923,6 +1008,60 @@ function createApp() {
       addEvent(row.id, null, "sla_at_risk", { restMinuten: sla.remainingMs == null ? 0 : Math.max(0, Math.round(sla.remainingMs / 60000)), zustand: sla.worst }, now);
       emitTicketEvent("ticket.sla_at_risk", row, { now });
       flagged.push(row.id);
+      // Mail nur für „wird knapp"; ist die Frist schon gerissen, meldet das die Verletzungswache
+      // unten mit ihrem eigenen Ereignis — sonst gingen zwei Mails zum selben Befund raus.
+      if (sla.worst !== "verletzt") {
+        const minutes = Math.max(1, Math.round(sla.remainingMs / 60000));
+        N.sendEvent({
+          event: N.EVENTS.slaAtRisk, ticket: row, url: ticketUrl(row),
+          text: `SLA-Frist wird knapp (noch ${minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`})`,
+          recipients: row.assignee ? { users: [row.assignee] } : { groups: ["tool-tickets"] },
+          dedupeKey: `${N.EVENTS.slaAtRisk}:${row.id}`,
+        });
+      }
+    }
+    return flagged;
+  }
+
+  // Zeitpunkt, zu dem die erste Frist eines Tickets gerissen ist (oder null). Reaktionsfrist gilt
+  // als gerissen, wenn bis zu ihr keine erste Antwort (bzw. Lösung) kam; Lösungsfrist analog.
+  function breachedAt(row, sla) {
+    const times = [];
+    if (sla.response.state === "verletzt" && sla.response.dueAt) times.push(sla.response.dueAt);
+    if (sla.resolve.state === "verletzt" && sla.resolve.dueAt) times.push(sla.resolve.dueAt);
+    return times.length ? Math.min(...times) : null;
+  }
+
+  // Verletzungswache: meldet jedes offene Ticket GENAU EINMAL, sobald eine Frist gerissen ist
+  // (Sperre wie oben über den Verlauf, Eintrag `sla_breached`). Mail an den Zuständigen und die
+  // Gruppe admins. Liegt der Riss länger als einen Tag zurück (Altbestand beim ersten Lauf nach
+  // dem Update, Dienst war lange aus), wird nur der Verlaufseintrag geschrieben — eine Mailflut
+  // über alte Kamellen hilft niemandem.
+  const SLA_BREACH_MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+  function runSlaBreachWatch(now) {
+    const rows = db
+      .prepare(
+        `SELECT t.* FROM tickets t
+          WHERE t.status NOT IN ('geloest','geschlossen')
+            AND ${VIS.activeCustomerSql("t.customer_id")}
+            AND NOT EXISTS (SELECT 1 FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'sla_breached')`
+      )
+      .all();
+    const flagged = [];
+    for (const row of rows) {
+      const sla = ticketSla(row, now);
+      if (sla.worst !== "verletzt") continue;
+      const at = breachedAt(row, sla);
+      const which = at != null && at === sla.response.dueAt && sla.response.state === "verletzt" ? "reaktion" : "loesung";
+      addEvent(row.id, null, "sla_breached", { frist: which, seit: at }, now);
+      flagged.push(row.id);
+      if (at != null && now - at > SLA_BREACH_MAIL_WINDOW_MS) continue;
+      N.sendEvent({
+        event: N.EVENTS.slaBreached, ticket: row, url: ticketUrl(row),
+        text: which === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten",
+        recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins"] },
+        dedupeKey: `${N.EVENTS.slaBreached}:${row.id}`,
+      });
     }
     return flagged;
   }
@@ -930,7 +1069,7 @@ function createApp() {
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
   app.runMinuteJob = async (now = Date.now()) => {
-    const out = { recurring: [], automations: [], slaAtRisk: [] };
+    const out = { recurring: [], automations: [], slaAtRisk: [], slaBreached: [] };
     try {
       out.recurring = await runDueRecurring(now);
     } catch (err) {
@@ -945,6 +1084,11 @@ function createApp() {
       out.slaAtRisk = runSlaWatch(now);
     } catch (err) {
       console.error("tickets: SLA-Wache konnte nicht laufen:", err.message);
+    }
+    try {
+      out.slaBreached = runSlaBreachWatch(now);
+    } catch (err) {
+      console.error("tickets: SLA-Verletzungswache konnte nicht laufen:", err.message);
     }
     return out;
   };
@@ -1235,7 +1379,11 @@ function createApp() {
       builtinSla: DEFAULT_SLA,
       signature: settings.signature(db),
       mail: {
-        outbound: { configured: emailAvailable(), from: emailAvailable() ? process.env.TICKETS_SMTP_FROM : null },
+        // via: "umgebung" (TICKETS_SMTP_*), "zentral" (Konnektor in Einstellungen) oder null.
+        outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
+        // Zentraler Eingang (settings → POST /api/internal/mail/inbound) nur, wenn KEIN eigener
+        // IMAP-Abruf läuft — sonst ist er „durch Umgebung belegt".
+        centralInbound: { accepting: !inbound.imapConfigured() && !!process.env.SETTINGS_INTERNAL_SECRET, blockedByEnv: inbound.imapConfigured() },
         inbound: imap.configured
           ? { configured: true, host: imap.host, port: imap.port, secure: imap.secure, user: imap.user, folder: imap.folder }
           : { configured: false, host: imap.host || null, folder: imap.folder || null },
@@ -1608,6 +1756,7 @@ function createApp() {
     }
     if (result.error) return res.status(result.status).json({ error: result.error });
     res.status(201).json({ id: result.ticket.id, number: result.ticket.number, label: ticketLabel(result.ticket.number), status: result.ticket.status });
+    announceNewTicket(result.ticket.id, u.username);
     if (resolvedNow) afterTicketChangeInBackground(result.ticket, { resolvedNow, notices: [statusNotice("geloest")], actor: u.username, now });
   });
 
@@ -1716,7 +1865,7 @@ function createApp() {
       .finally(() => followUps.delete(p));
     followUps.add(p);
   }
-  app.settleFollowUps = () => Promise.all([...followUps]);
+  app.settleFollowUps = () => Promise.all([...followUps]).then(() => N.settle());
 
   app.patch("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
@@ -1826,7 +1975,7 @@ function createApp() {
       const full = A.absolutePath(ATTACHMENTS_DIR, a.path);
       if (!full || a.size > budget) { skipped.push(a.filename); continue; }
       budget -= a.size;
-      files.push({ filename: a.filename, path: full });
+      files.push({ filename: a.filename, path: full, contentType: a.mime || undefined });
     }
     const result = await sendReply({
       ticket, body, signature: settings.signature(db), attachments: files,
@@ -1838,7 +1987,7 @@ function createApp() {
     if (result.messageId) {
       try {
         db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, comment_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, ?, 'out', ?, ?, 'gesendet', ?)")
-          .run(result.messageId, ticket.id, commentId, process.env.TICKETS_SMTP_FROM || null, replySubject(ticket), now);
+          .run(result.messageId, ticket.id, commentId, fromAddress() || null, replySubject(ticket), now);
       } catch (err) {
         console.error("tickets: gesendete Mail konnte nicht protokolliert werden:", err.message);
       }
@@ -2719,6 +2868,7 @@ function createApp() {
     };
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
+    announceNewTicket(result.ticket.id, null);
     await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: statusUrl(result.ticket) });
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
@@ -2793,7 +2943,7 @@ function createApp() {
       addEvent(ticket.id, null, "public_reply", { quelle: "formular" }, now);
     })();
     const updated = q.ticket.get(ticket.id);
-    await N.notifyTicket(db, { ticket: updated, kind: "comment", text: "Antwort des Melders über den Statuslink", actor: null, url: ticketUrl(updated), now });
+    await N.notifyTicket(db, { ticket: updated, kind: "comment", event: N.EVENTS.customerReply, text: "Antwort des Melders über den Statuslink", actor: null, url: ticketUrl(updated), now });
     res.status(201).json({ ok: true });
   });
 
@@ -2899,6 +3049,7 @@ function createApp() {
         return null;
       }
       addEvent(result.ticket.id, null, "mail_in", { kunde: lookupSource }, now);
+      announceNewTicket(result.ticket.id, null);
       return result.ticket;
     },
     addComment: ({ ticketId, body, author }) => {
@@ -2933,7 +3084,7 @@ function createApp() {
       if (sent && sent.messageId) {
         try {
           db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
-            .run(sent.messageId, ticket.id, process.env.TICKETS_SMTP_FROM || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
+            .run(sent.messageId, ticket.id, fromAddress() || null, `[${ticketLabel(ticket.number)}] ${ticket.title}`, Date.now());
         } catch (err) {
           console.error("tickets: Bestätigungsmail konnte nicht protokolliert werden:", err.message);
         }
@@ -2979,6 +3130,9 @@ function start() {
     inbound.startPolling(app.mailHooks);
     console.log("tickets: E-Mail-Eingang aktiv (Abruf alle 60 s)");
   }
+  // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
+  // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
+  if (!envSmtpAvailable()) startCentralStatusPolling();
   // Minutenjob: fällige Wartungspläne und Regeln mit Auslöser „inaktiv". Ebenfalls unref'd — er
   // hält den Prozess nicht am Leben und blockiert kein sauberes Beenden. Ein Fehler wird geloggt
   // und der nächste Durchlauf versucht es erneut; der Dienst darf daran nie sterben.

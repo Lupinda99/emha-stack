@@ -3997,6 +3997,21 @@ rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdmi
 // retention.js löschen — Audit nie.
 const CHECK_INTERVAL_MS = 60 * 1000;
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+
+// Wöchentlicher Fristen-Digest (Vertrag Einstellungen 4, `doku.deadlines_weekly`): montags früh an
+// tool-doku über settings. Liest nur die Ablauf-Abfragen (dieselben wie GET /api/ablauf), schreibt
+// nichts; ohne SETTINGS_INTERNAL_SECRET startet der Takt gar nicht. Details: lib/deadline-digest.js.
+const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
+  collectDeps: {
+    expiringAssets: (opts) => assetsRoutes.expiringAssets(pool, opts),
+    expiringLicenses: (days) => expiringLicenseRows(days, null),
+    expiringCredentials: (days) => expiringCredentialRows(days, null),
+  },
+  notify: require("./lib/stack-mail").notify,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+  brandName: BRAND_NAME,
+});
+deadlineDigest.start();
 setInterval(async () => {
   try {
     const r = await rmmMonitor.runChecks(pool, { logAudit });
