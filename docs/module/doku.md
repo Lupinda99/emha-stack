@@ -297,6 +297,11 @@ danach unentschlüsselbar. Das Kopieren übernimmt ein separater JS-Schritt
   Markdown-Aufgabenliste, Slug-Kollisionen werden automatisch durchnummeriert.
 - Ein Änderungsverlauf-Eintrag je Kunde und Migrationsschritt, nie mit einem Feldwert.
 
+In `schema_migrations` stehen seitdem neben den `.sql`-Dateinamen auch die beiden Buchungszeilen
+der JS-Datenschritte (`021_providers_data.js`, `021_notes_data.js`); zu ihnen gehört keine Datei
+unter `doku/migrations/`, ihre Prüfsumme ist die des Schritt-Quelltexts. Die
+Unveränderlichkeitsprüfung in `scripts/ci.sh` überspringt `.js`-Versionen deshalb.
+
 Die alten Tabellen werden **nicht gelöscht**, sondern umbenannt: `providers` →
 `providers_legacy`, `notes`/`note_steps` → `notes_legacy`/`note_steps_legacy`. Sie bleiben als
 Beleg stehen (Löschung frühestens 30 Tage nach dem Rollout, eigene spätere Migration) und werden

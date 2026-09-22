@@ -107,6 +107,13 @@ echo "== Migrationen: keine angewendete Datei geändert (Kap. 150) =="
 docker compose exec -T postgresql psql -U authentik -d doku -Atc "SELECT version, checksum FROM schema_migrations ORDER BY version" \
  | while IFS='|' read -r v c; do
      [ -n "$v" ] || continue
+     # Seit Runde 3 führt data-migrations.js seine JS-Datenschritte in DERSELBEN Tabelle Buch
+     # ("021_providers_data.js", "021_notes_data.js"). Zu denen gehört keine Datei unter
+     # doku/migrations/ — und ihre Prüfsumme ist die des Schritt-Quelltexts, nicht die einer Datei.
+     # Ohne dieses Überspringen schlüge die Prüfung ab dem ersten Start mit 021 bei JEDEM Push fehl.
+     # Die Unveränderlichkeitsregel (Kap. 150) gilt weiterhin für die .sql-Dateien; für die
+     # JS-Schritte ist die Version das Unveränderliche (siehe Kopf von doku/data-migrations.js).
+     case "$v" in *.js) continue ;; esac
      [ -f "doku/migrations/$v" ] || { echo "FEHLT im Repo: $v"; exit 1; }
      actual="$(sha256sum "doku/migrations/$v" | cut -d' ' -f1)"
      [ "$actual" = "$c" ] || { echo "GEÄNDERT nach Anwendung: $v (Kap. 150 verletzt)"; exit 1; }

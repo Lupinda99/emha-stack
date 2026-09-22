@@ -10,10 +10,13 @@ UPDATE general_devices SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
 UPDATE it_users SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
--- providers heißt seit Migration 021 providers_legacy (Archiv, nicht mehr in Benutzung). Die Zeile
--- bleibt nur stehen, damit dieses Skript auf einem alten Bestand weiterhin vollständig durchläuft.
-UPDATE providers_legacy SET passwort = 'v1:' || passwort
-  WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
+-- providers steht hier bewusst NICHT (mehr): die Tabelle heißt seit Migration 021
+-- providers_legacy und ist ein reines Archiv. Ihre Zeilen sind vom Datenschritt
+-- 021_providers_data.js entschlüsselt und unter der AAD von access_credentials neu verschlüsselt
+-- worden — sie stehen also, mit "v1:"-Präfix, in access_credentials (die Zeile darunter). Das
+-- Archiv behält absichtlich sein altes Chiffrat und gehört zu keiner Umschlüsselung; ein UPDATE
+-- darauf wäre auf einer Datenbank vor 021 ein Abbruch (Tabelle fehlt) und danach eine Änderung an
+-- einem Beleg, der unverändert bleiben soll.
 UPDATE access_credentials SET passwort = 'v1:' || passwort
   WHERE passwort IS NOT NULL AND passwort <> '' AND passwort NOT LIKE '%:%';
 UPDATE licenses SET bemerkung_user_passwort = 'v1:' || bemerkung_user_passwort
