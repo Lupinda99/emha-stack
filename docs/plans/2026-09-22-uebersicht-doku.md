@@ -111,6 +111,24 @@ Neue Screenshots, jeweils hell und dunkel, 1280 und 390 px:
 
 Hinweis zu den Commits: Der JS-Teil der Netzwerk-Leseansicht steckt versehentlich schon im Menü-Commit `fc34f18`, das CSS dazu in `90d567c`.
 
+### Review-Befunde P3 (Commit `a143173`)
+
+1. **„Bearbeiten" lädt die Stammdaten frisch.** Vorher füllte es das Formular aus dem Stand beim ersten Anzeigen. Weil `PUT` die ganze Zeile ersetzt, hätte eine lange offene Leseansicht sonst Änderungen von Kollegen oder aus einem Import überschrieben.
+2. **Ladefehler zeigen einen Fehlerzustand.** `renderNetworkOverviewSection` fängt einen Fehler beim Nachladen selbst ab und zeigt „Stammdaten konnten nicht geladen werden" mit „Erneut laden". Das gilt auch nach dem Speichern. Vorher gab es eine unbehandelte Ablehnung.
+3. **Kopf-Aktionen gehören zum aktiven Reiter.**
+   - Jeder Reiterwechsel zählt eine Generation hoch.
+   - Die Abschnitte merken sich diese Generation vor dem Laden: Datensatzliste, Dokumente, Assets und Schränke.
+   - Kommt eine Antwort erst nach einem Wechsel an, wird sie verworfen. Weder ihr Inhalt noch ihre Menüeinträge landen im neuen Reiter; vorher konnte eine späte Antwort sogar den Inhalt des neuen Reiters überschreiben.
+   - `setItDokuTabActions` ignoriert Aufrufe mit einer veralteten Generation.
+
+**Im Browser geprüft**, mit zurückgehaltenen Antworten für Lizenzen und Assets und einem sofortigen Wechsel auf „Netzwerk":
+- Nach dem Wechsel ist das Menü leer, es gibt keine Hauptaktion, und der Inhalt ist der Netzwerk-Reiter.
+- „Bearbeiten" löst genau einen frischen GET aus.
+- Ein GET mit Status 500 nach dem Speichern zeigt den Fehlerzustand, „Erneut laden" stellt die Ansicht wieder her.
+- Im Normalfall haben alle Reiter weiter die richtige Hauptaktion und die richtigen Menügruppen.
+
+**Tests:** 334 Tests, 323 bestanden, 0 fehlgeschlagen, 11 übersprungen.
+
 Weiter offen:
 - Das Zeilen-„⋯" der Datensatzlisten ist ein Detail-Popover mit Feldern, kein Aktionsmenü. Es behält sein eigenes Aussehen (`.menu row-more-menu`).
 - Staging-Prüfung mit echten Daten steht aus.
