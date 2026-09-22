@@ -113,7 +113,10 @@ function buildIpPlan({ cidr, dhcpRange, gateway, dns, devices } = {}) {
     return flags;
   }
 
+  // ipNum bleibt bis zum Sortieren am Objekt, damit der Sort die bereits berechnete Zahl
+  // wiederverwendet statt jede Adresse ein zweites Mal aus ihrem String zu parsen.
   const entries = rawEntries.map((e) => ({
+    ipNum: e.ip,
     ip: numToIpv4(e.ip),
     device: e.device,
     flags: flagsForIp(e.ip),
@@ -122,18 +125,20 @@ function buildIpPlan({ cidr, dhcpRange, gateway, dns, devices } = {}) {
   // Gateway/DNS ohne dokumentiertes Gerät bekommen trotzdem eine Zeile (device: null) — sonst
   // verschwindet z. B. die Gateway-Adresse einfach aus der Tabelle, nur weil kein Gerät dafür
   // angelegt wurde. Fällt Gateway/DNS auf eine bereits vorhandene Geräte-Adresse, wird dort nur
-  // das Flag ergänzt statt einer zweiten Zeile für dieselbe Adresse.
+  // das Flag ergänzt statt einer zweiten Zeile für dieselbe Adresse; fallen Gateway und DNS auf
+  // dieselbe unbelegte Adresse, entsteht ebenfalls nur EINE synthetische Zeile mit beiden Flags
+  // (addSynthetic prüft syntheticIps, bevor es eine neue Zeile anlegt).
   const deviceIps = new Set(rawEntries.map((e) => e.ip));
   const syntheticIps = new Set();
   function addSynthetic(ip) {
     if (ip === null || deviceIps.has(ip) || syntheticIps.has(ip)) return;
     syntheticIps.add(ip);
-    entries.push({ ip: numToIpv4(ip), device: null, flags: flagsForIp(ip) });
+    entries.push({ ipNum: ip, ip: numToIpv4(ip), device: null, flags: flagsForIp(ip) });
   }
   addSynthetic(gatewayNum);
   for (const n of dnsNums) addSynthetic(n);
 
-  entries.sort((a, b) => ipv4ToNum(a.ip) - ipv4ToNum(b.ip));
+  entries.sort((a, b) => a.ipNum - b.ipNum);
 
   // "used" = eindeutige belegte Host-Adressen im Netz (Geräte + Gateway/DNS ohne eigenes Gerät).
   // Netz-/Broadcast-Adresse und Adressen außerhalb des Netzes zählen nicht mit.
@@ -141,34 +146,55 @@ function buildIpPlan({ cidr, dhcpRange, gateway, dns, devices } = {}) {
   for (const ip of deviceIps) if (ip >= firstHost && ip <= lastHost) usedSet.add(ip);
   for (const ip of syntheticIps) if (ip >= firstHost && ip <= lastHost) usedSet.add(ip);
 
-  // Bereiche: Host-Adressen aufsteigend durchgehen und zusammenhängende frei/dhcp-Läufe zu
-  // einem Bereich zusammenfassen; eine belegte Adresse beendet den aktuellen Lauf (Spec: "Netz-/
-  // Broadcast-Adresse ausgenommen", "DHCP-Bereich als eigener kind"). Eine einfache Schleife über
-  // jede Host-Adresse ist hier bewusst simpler als eine Intervall-Verschmelzung über Events: der
-  // Prefix ist auf 8–30 begrenzt (Worst Case /8 ≈ 16,7 Mio. Adressen), Kundennetze in der Praxis
-  // sind /22 oder kleiner — die Schleife bleibt in jedem realistischen Fall weit unter jedem
-  // Request-Timeout, und die Korrektheit ist so leicht nachvollziehbar.
+  // Bereiche: NICHT mehr Host-Adresse für Host-Adresse durchgehen (bei /8 wären das ~16,7 Mio.
+  // synchrone Schleifendurchläufe pro Request) — stattdessen über die belegten Adressen als
+  // Intervallgrenzen springen. Zwischen zwei benachbarten belegten Adressen (und vor der ersten/
+  // nach der letzten) liegt eine "Lücke"; jede Lücke wird mit dem DHCP-Bereich verschnitten
+  // (höchstens drei Teilstücke, da der DHCP-Bereich selbst ein einziges zusammenhängendes
+  // Intervall ist: frei davor, dhcp, frei danach). Die Zahl der Schritte hängt so nur von der
+  // Anzahl belegter Adressen ab, nicht von der Netzgröße.
+  const dhcpClipped = (() => {
+    if (!dhcp) return null;
+    const from = Math.max(dhcp[0], firstHost);
+    const to = Math.min(dhcp[1], lastHost);
+    return from <= to ? [from, to] : null; // DHCP-Bereich liegt ganz außerhalb des Host-Bereichs.
+  })();
+
+  function splitGap(from, to) {
+    // from..to ist eine unbelegte, zusammenhängende Adressspanne (keine belegte Adresse darin).
+    if (!dhcpClipped || dhcpClipped[1] < from || dhcpClipped[0] > to) {
+      return [{ kind: "frei", fromNum: from, toNum: to }];
+    }
+    const pieces = [];
+    if (from < dhcpClipped[0]) pieces.push({ kind: "frei", fromNum: from, toNum: dhcpClipped[0] - 1 });
+    pieces.push({
+      kind: "dhcp",
+      fromNum: Math.max(from, dhcpClipped[0]),
+      toNum: Math.min(to, dhcpClipped[1]),
+    });
+    if (dhcpClipped[1] < to) pieces.push({ kind: "frei", fromNum: dhcpClipped[1] + 1, toNum: to });
+    return pieces;
+  }
+
+  const usedSorted = Array.from(usedSet).sort((a, b) => a - b);
   const ranges = [];
   let freeCount = 0;
-  let current = null; // {kind, fromNum, toNum}
-  for (let ip = firstHost; ip <= lastHost; ip++) {
-    if (usedSet.has(ip)) {
-      if (current) {
-        ranges.push(current);
-        current = null;
+  let cursor = firstHost;
+  for (const usedIp of usedSorted) {
+    if (usedIp > cursor) {
+      for (const piece of splitGap(cursor, usedIp - 1)) {
+        ranges.push(piece);
+        if (piece.kind === "frei") freeCount += piece.toNum - piece.fromNum + 1;
       }
-      continue;
     }
-    const kind = dhcp && ip >= dhcp[0] && ip <= dhcp[1] ? "dhcp" : "frei";
-    if (kind === "frei") freeCount++;
-    if (current && current.kind === kind && current.toNum === ip - 1) {
-      current.toNum = ip;
-    } else {
-      if (current) ranges.push(current);
-      current = { kind, fromNum: ip, toNum: ip };
+    cursor = usedIp + 1;
+  }
+  if (cursor <= lastHost) {
+    for (const piece of splitGap(cursor, lastHost)) {
+      ranges.push(piece);
+      if (piece.kind === "frei") freeCount += piece.toNum - piece.fromNum + 1;
     }
   }
-  if (current) ranges.push(current);
 
   return {
     ok: true,
@@ -178,7 +204,7 @@ function buildIpPlan({ cidr, dhcpRange, gateway, dns, devices } = {}) {
     used: usedSet.size,
     free: freeCount,
     ranges: ranges.map((r) => ({ from: numToIpv4(r.fromNum), to: numToIpv4(r.toNum), kind: r.kind })),
-    entries,
+    entries: entries.map(({ ipNum, ...rest }) => rest),
     invalid,
   };
 }

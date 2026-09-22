@@ -60,8 +60,8 @@ test("/24 mit 3 Geräten: doppelt (am Gateway) + außerhalb", () => {
   // Nur 10.30.0.1 zählt als belegte Host-Adresse im Netz — die außerhalb liegende Adresse nicht.
   assert.equal(r.used, 1);
   assert.equal(r.free, 253);
-  const freeSum = r.ranges.filter((x) => x.kind === "frei").length; // Anzahl Bereiche, nicht Adressen
-  assert.ok(freeSum >= 1);
+  const freeRangeCount = r.ranges.filter((x) => x.kind === "frei").length; // Anzahl Bereiche, nicht Adressen
+  assert.ok(freeRangeCount >= 1);
 });
 
 test("DHCP-Bereich wird als eigener Range-Typ ausgewiesen", () => {
@@ -142,4 +142,73 @@ test("Gerät an der DNS-Adresse bekommt das dns-Flag statt einer zweiten Zeile",
   assert.equal(r.entries.length, 1);
   assert.equal(r.entries[0].device.id, 20);
   assert.ok(r.entries[0].flags.includes("dns"));
+});
+
+test("Gateway und DNS ohne Gerät: je eine device:null-Zeile mit dem richtigen Flag", () => {
+  const r = buildIpPlan({
+    cidr: "10.30.0.0/24",
+    gateway: "10.30.0.1",
+    dns: "10.30.0.2",
+    devices: [],
+  });
+
+  assert.equal(r.entries.length, 2);
+  assert.equal(r.entries[0].ip, "10.30.0.1");
+  assert.equal(r.entries[0].device, null);
+  assert.deepEqual(r.entries[0].flags, ["gateway"]);
+  assert.equal(r.entries[1].ip, "10.30.0.2");
+  assert.equal(r.entries[1].device, null);
+  assert.deepEqual(r.entries[1].flags, ["dns"]);
+  assert.equal(r.used, 2);
+});
+
+test("Gateway === DNS ohne Gerät: genau EINE Zeile mit beiden Flags, keine zweite", () => {
+  const r = buildIpPlan({
+    cidr: "10.30.0.0/24",
+    gateway: "10.30.0.9",
+    dns: "10.30.0.9",
+    devices: [],
+  });
+
+  assert.equal(r.entries.length, 1);
+  assert.equal(r.entries[0].ip, "10.30.0.9");
+  assert.equal(r.entries[0].device, null);
+  assert.ok(r.entries[0].flags.includes("gateway"));
+  assert.ok(r.entries[0].flags.includes("dns"));
+  assert.equal(r.used, 1);
+});
+
+test("Gateway auf einer Geräte-Adresse erzeugt keine zusätzliche device:null-Zeile", () => {
+  const r = buildIpPlan({
+    cidr: "10.30.0.0/24",
+    gateway: "10.30.0.1",
+    dns: "10.30.0.1",
+    devices: [{ id: 30, name: "Router-dokumentiert", geraetetyp: "Router", ip_adresse: "10.30.0.1" }],
+  });
+
+  assert.equal(r.entries.length, 1);
+  assert.equal(r.entries[0].device.id, 30);
+  assert.ok(r.entries[0].flags.includes("gateway"));
+  assert.ok(r.entries[0].flags.includes("dns"));
+  assert.equal(r.used, 1);
+});
+
+test("/8 bleibt schnell und arithmetisch korrekt (Intervall- statt Adress-für-Adress-Berechnung)", () => {
+  const r = buildIpPlan({
+    cidr: "10.0.0.0/8",
+    devices: [
+      { id: 1, name: "Erstes-Geraet", geraetetyp: "PC", ip_adresse: "10.0.0.5" },
+      { id: 2, name: "Letztes-Geraet", geraetetyp: "PC", ip_adresse: "10.255.255.250" },
+    ],
+  });
+
+  assert.equal(r.ok, true);
+  assert.equal(r.hosts_total, 16777214); // 2^24 - 2
+  assert.equal(r.used, 2);
+  assert.equal(r.free, 16777212); // hosts_total - used, da kein DHCP-Bereich konfiguriert ist
+  assert.equal(
+    r.ranges.reduce((sum, x) => (x.kind === "frei" ? sum + 1 : sum), 0) >= 1,
+    true,
+  );
+  assert.ok(r.ranges.every((x) => x.kind === "frei"));
 });
