@@ -253,6 +253,38 @@ test("Deaktivieren/Aktivieren mit Protokoll; Reset für Inaktive abgelehnt", asy
   assert.deepEqual(auditLog[0].before, { active: true });
 });
 
+test("Race: zwei gleichzeitige Admin-Entzüge leeren admins nicht", async () => {
+  // Genau zwei aktive Admins (Ben, Dora); handeln tut Yves (Superuser über root-ops, kein admins-Mitglied).
+  const adminsBefore = fake.state.users.filter((u) => u.groups.includes("g-admins")).map((u) => u.username);
+  for (const u of fake.state.users) u.groups = u.groups.filter((g) => g !== "g-admins");
+  for (const name of ["b.keller", "d.neu"]) fake.state.users.find((u) => u.username === name).groups.push("g-admins");
+  const YVES = { "X-Authentik-Username": "y.root", "X-Authentik-Groups": "admins" };
+  try {
+    const both = await Promise.all([
+      call("POST", `/${userPk("b.keller")}/deactivate`, { headers: YVES }),
+      call("POST", `/${userPk("d.neu")}/deactivate`, { headers: YVES }),
+    ]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], JSON.stringify(both.map((r) => r.data)));
+    const activeAdmins = fake.state.users.filter((u) => u.is_active && u.groups.includes("g-admins"));
+    assert.equal(activeAdmins.length, 1);
+
+    // Dasselbe über den Rechte-Entzug (Ben/Dora wieder aktiv).
+    for (const name of ["b.keller", "d.neu"]) fake.state.users.find((u) => u.username === name).is_active = true;
+    const both2 = await Promise.all([
+      call("PUT", `/${userPk("b.keller")}/access`, { headers: YVES, body: { modules: [], admin: false } }),
+      call("PUT", `/${userPk("d.neu")}/access`, { headers: YVES, body: { modules: [], admin: false } }),
+    ]);
+    assert.deepEqual(both2.map((r) => r.status).sort(), [200, 409]);
+    assert.equal(fake.state.users.filter((u) => u.is_active && u.groups.includes("g-admins")).length, 1);
+  } finally {
+    for (const u of fake.state.users) {
+      u.groups = u.groups.filter((g) => g !== "g-admins");
+      if (adminsBefore.includes(u.username)) u.groups.push("g-admins");
+      if (u.username === "b.keller" || u.username === "d.neu") u.is_active = true;
+    }
+  }
+});
+
 test("Passwort zurücksetzen: neuer Link per Mail (24 h)", async () => {
   sent.length = 0;
   fake.state.requests.length = 0;

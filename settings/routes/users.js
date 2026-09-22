@@ -74,6 +74,18 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
 
   const wrap = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((err) => sendAuthentikError(res, err));
 
+  // Prüfen und Ändern dürfen sich nicht überholen: zwei gleichzeitige Entzüge/Deaktivierungen
+  // lasen sonst beide „2 Admins“ und leerten `admins` (Review P3). settings läuft als EIN Prozess,
+  // eine Promise-Kette genügt. Innerhalb der Kette lädt jede Route das Ziel und zählt die Admins
+  // frisch (activeAdminCount ist ungecacht), unmittelbar vor der Änderung.
+  let chain = Promise.resolve();
+  const wrapLocked = (fn) =>
+    wrap((req, res) => {
+      const run = chain.then(() => fn(req, res));
+      chain = run.catch(() => {});
+      return run;
+    });
+
   async function actorOf(req) {
     const u = currentUser(req);
     const username = typeof u === "string" ? u : (u && u.username) || "";
@@ -209,7 +221,7 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
 
   router.post(
     "/",
-    wrap(async (req, res) => {
+    wrapLocked(async (req, res) => {
       const modules = await dir.modules();
       const v = rules.validateCreate(req.body, knownSlugs(modules));
       if (!v.ok) return httpError(res, 400, "ungueltig", "Bitte die markierten Felder prüfen.", { fields: v.errors });
@@ -246,7 +258,7 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
 
   router.patch(
     "/:pk",
-    wrap(async (req, res) => {
+    wrapLocked(async (req, res) => {
       const v = rules.validateEdit(req.body);
       if (!v.ok) return httpError(res, 400, "ungueltig", "Bitte die markierten Felder prüfen.", { fields: v.errors });
       const target = await loadTarget(req, res);
@@ -267,7 +279,7 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
 
   router.put(
     "/:pk/access",
-    wrap(async (req, res) => {
+    wrapLocked(async (req, res) => {
       const modules = await dir.modules();
       const v = rules.validateAccess(req.body, knownSlugs(modules));
       if (!v.ok) return httpError(res, 400, "ungueltig", "Bitte die Angaben prüfen.", { fields: v.errors });
@@ -333,7 +345,7 @@ module.exports = function usersRouter({ requireAdmin, audit, mail, currentUser, 
   ]) {
     router.post(
       `/:pk/${path}`,
-      wrap(async (req, res) => {
+      wrapLocked(async (req, res) => {
         const target = await loadTarget(req, res);
         if (!target) return;
         const actor = await actorOf(req);
