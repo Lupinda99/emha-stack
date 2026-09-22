@@ -77,7 +77,10 @@ internal static class Program
             if (options.Mode is Mode.RemoveTasks) return Modes.Teardown();
             // Vor der Pruefung auf die Serveradresse: entfernt wird auch dann, wenn in der
             // Registry schon nichts mehr steht.
-            if (options.Mode is Mode.Uninstall) return Modes.Uninstall(options.Quiet);
+            // serverUrl wird mitgegeben, aber nicht vorausgesetzt: die Abmeldung beim Server
+            // (AP-5) ist eine Hoeflichkeit mit 5 s Zeitlimit, kein Schritt, ohne den nicht
+            // deinstalliert werden koennte. Ist nichts hinterlegt, entfaellt sie stillschweigend.
+            if (options.Mode is Mode.Uninstall) return await Modes.UninstallAsync(options.Quiet, serverUrl);
             // Braucht weder Serveradresse noch Credential: liest nur die Statusdatei.
             if (options.Mode is Mode.Tray) return Tray.Run();
 
@@ -436,7 +439,10 @@ internal static class Program
                         o.Mode = Mode.ServiceConsole;
                         break;
                     case "--server" when i + 1 < args.Length:
-                        o.ServerUrl = args[++i].TrimEnd('/');
+                        // AP-3: derselbe https-Zwang wie für den Registry-Wert. Abgelehnt heißt
+                        // leer — dann greift der Zweig "keine Serveradresse" weiter unten mit
+                        // seiner verständlichen Meldung, und der Grund steht im Protokoll.
+                        o.ServerUrl = Config.NormalizeServerUrl(args[++i], "--server");
                         break;
                     case "--interval" when i + 1 < args.Length:
                         if (int.TryParse(args[++i], out var minutes) && minutes is >= 1 and <= 1440)

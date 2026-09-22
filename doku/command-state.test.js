@@ -47,3 +47,64 @@ test("Versionsstatus nach Kap. 153", () => {
 test("leere Matrix (frisch migriert) nennt jede Version current statt alles zu blockieren", () => {
   assert.equal(cs.versionStatus("1.3.0", { current_version: "", recommended_version: "", minimum_version: "1.0.0" }), "current");
 });
+
+// --- AP-4: Karenz für den running-Zombie ----------------------------------------------------
+
+test("running darf ablaufen — der Übergang existiert und die Karenz ist gesetzt", () => {
+  assert.equal(cs.canTransition("running", "expired"), true);
+  assert.equal(Number.isInteger(cs.RUNNING_GRACE_MINUTES), true);
+  // Länger als der längste Windows-Neustart, kürzer als ein Arbeitsvormittag.
+  assert.equal(cs.RUNNING_GRACE_MINUTES >= 10 && cs.RUNNING_GRACE_MINUTES <= 60, true);
+});
+
+// --- AP-10: Redaktion der Befehlsausgabe ----------------------------------------------------
+
+test("Redaktion entfernt unsere eigenen Token", () => {
+  const out = cs.redactOutput("Fehler: Bearer emha_AbCdEf0123456789_-XyZabcdefgh abgelehnt");
+  assert.equal(out.includes("emha_AbCdEf"), false);
+  assert.match(out, /\[entfernt\]/);
+  assert.match(out, /^Fehler: Bearer /);   // Kontext bleibt lesbar
+});
+
+test("Redaktion entfernt Kennwörter in allen üblichen Schreibweisen, lässt den Schlüssel stehen", () => {
+  for (const line of [
+    "password=Sommer2026!",
+    "Passwort: Sommer2026!",
+    "PWD=Sommer2026!",
+    "token = abc123XYZ",
+    "api_key: abc123XYZ",
+    'Password="Sommer 2026"',
+    "Server=sql01;User Id=sa;Password=Sommer2026!;",
+    "net use X: \\\\srv\\share /P:Sommer2026!",
+    "sqlcmd -S srv -U sa -p Sommer2026!",
+  ]) {
+    const out = cs.redactOutput(line);
+    assert.equal(out.includes("Sommer2026!") || out.includes("abc123XYZ"), false, line);
+    assert.match(out, /\[entfernt\]/, line);
+  }
+});
+
+test("Redaktion entfernt lange base64-artige Blobs, aber keine Hex-Hashes und keine Pfade", () => {
+  const blob = "QWxsZXMgR2VoZWltZTAxMjM0NTY3ODlhYmNkZWZnaGlqa2xtbm9w";
+  assert.equal(cs.redactOutput(`key: ${blob}`).includes(blob), false);
+
+  const hex = "a".repeat(20) + "0".repeat(44);           // 64 Zeichen, nur klein+Ziffern
+  assert.equal(cs.redactOutput(`sha256 ${hex}`).includes(hex), true);
+  const path = "C:\\Program Files\\EMHA\\Collector\\EmhaCollector.exe";
+  assert.equal(cs.redactOutput(path), path);
+});
+
+test("Redaktion lässt gewöhnliche Ausgaben unverändert — sie soll nichts kaputt machen", () => {
+  for (const line of [
+    "Spooler neu gestartet",
+    "Neustart in 30 s eingeleitet",
+    "Inventar gesendet",
+    "Messwerte: Exitcode 4",
+    "Der Dienst 'W32Time' wurde erfolgreich gestartet.",
+  ]) {
+    assert.equal(cs.redactOutput(line), line, line);
+  }
+  assert.equal(cs.redactOutput(""), "");
+  assert.equal(cs.redactOutput(null), "");
+  assert.equal(cs.redactOutput(undefined), "");
+});

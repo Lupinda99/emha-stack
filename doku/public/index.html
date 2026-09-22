@@ -10,9 +10,15 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
+     lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
+<link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
+       Hauptbereichs, nicht eine neue. -->
+  <a class="skip-link" href="#view">Zum Hauptinhalt</a>
   <header class="app-header">
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark"></a><span class="sep">/</span><a href="#/">doku</a></span>
     <div class="header-search" id="header-search-wrap">
@@ -20,7 +26,10 @@
       <input id="header-search-input" class="header-search-input" type="text" placeholder="Alles durchsuchen...">
       <div id="header-search-results" class="header-search-results hidden"></div>
     </div>
-    <nav>
+    <!-- app-shell.js hängt hier eine zweite <nav class="shell-nav" aria-label="Hauptnavigation">
+         ein; diese hier bekommt deshalb ihr eigenes Label, sonst stünden zwei namenlose
+         Navigationsbereiche im selben Header (Frontend-Befund 6). -->
+    <nav aria-label="Kontoaktionen">
       <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
       <div class="account-menu">
@@ -58,12 +67,21 @@
        roving tabindex). Dieselbe gemeinsame Datei, die lookup/pass/speak/labels
        schon benutzen — eine vierte eigene Reiter-Implementierung waere Unsinn. -->
   <script src="/shared/tablist.js"></script>
+  <!-- Gemeinsame Dialog-Fokusfalle (window.stackDialog) und die App-Shell der Ops-Console.
+       Beide gehören dem Shell/Design-Agenten und sind optional: app.js benutzt stackDialog nur,
+       wenn es da ist, und fällt sonst auf die eigene Fokusfalle zurück. app-shell.js steht laut
+       Vertrag 2.5 vor assistant-widget.js. -->
+  <script src="/shared/dialog.js"></script>
+  <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
   <!-- Eigener Markdown-Renderer und Zeilenvergleich fuer die Kundendokumente. Kein fremdes
        Paket: die CSP ist script-src 'self', und beide Dateien erzeugen ausschliesslich
        selbst geschriebenes, durchgaengig escaptes Markup. -->
   <script src="/markdown.js"></script>
   <script src="/diff.js"></script>
+  <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
+       greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
+  <script src="/deep-link.js"></script>
   <script src="/app.js"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->

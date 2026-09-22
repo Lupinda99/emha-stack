@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EMHA Agent-API
-  version: "1.2"
+  version: "1.3"
   license: { name: "proprietär — EMHA, intern" }
   description: |
     Vertrag zwischen EMHA Collector/Agent und doku.emha.app (Masterplan Kap. 152).
@@ -12,6 +12,10 @@ info:
     - 1.0 (2026-09-16, Collector 1.1): enroll, metrics, inventory
     - 1.1 (2026-09-16, Collector 1.2): enroll trägt os/deviceType/ipAddress/macAddress
     - 1.2 (2026-09-16, Agent 2.0): heartbeat, commands (GET), commands/{id}/result; inventory-Antwort trägt `suggestions`
+    - 1.3 (2026-09-22, Agent 2.1 — Härtung nach docs/plans/2026-09-22-agent-sicherheit.md):
+      `update` (GET) und `deregister` (POST) kommen dazu; die Heartbeat-Antwort trägt zusätzlich
+      `commandsHalted` und `rotate`. Rein additiv: ein Agent 2.0 ignoriert die neuen Felder und
+      läuft unverändert weiter.
 servers:
   - url: https://doku.emha.app
 security:
@@ -104,7 +108,35 @@ components:
         intervals:
           type: object
           properties: { heartbeatSeconds: { type: integer }, pollSeconds: { type: integer }, metricsSeconds: { type: integer } }
-        quarantined: { type: boolean }
+        quarantined:
+          type: boolean
+          description: |
+            true, wenn dieser Agent in Quarantäne ist ODER der Notaus (Feature Flag
+            `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht pollen,
+            weiter melden. Ab 1.3.
+        commandsHalted:
+          type: boolean
+          description: "Nur der Notaus-Anteil von `quarantined`. Für Anzeige und Fehlersuche; das Verhalten hängt an `quarantined`. Ab 1.3."
+        rotate:
+          type: [object, "null"]
+          description: |
+            Planmäßige Credential-Rotation (ab 1.3). Ist das vorgelegte Credential älter als 30
+            Tage, liegt hier ein neues. Der Agent speichert es und benutzt es ab dem nächsten
+            Aufruf; das bisherige bleibt `previousValidHours` lang gültig, damit ein laufender
+            Befehl sein Ergebnis noch melden kann und eine verlorene Antwort nichts kostet.
+            Scheitert das Speichern, arbeitet der Agent mit dem alten weiter und bekommt beim
+            nächsten Heartbeat dasselbe Angebot.
+          properties:
+            credential: { type: string }
+            previousValidHours: { type: integer }
+        update:
+          type: [object, "null"]
+          description: "Wie GET /api/agent/v1/update, nur ungefragt mitgeliefert, wenn `versionStatus` nicht `current` ist."
+          properties:
+            version: { type: string }
+            url: { type: string }
+            sha256: { type: string }
+            size: { type: integer }
     Command:
       type: object
       properties:
@@ -158,6 +190,56 @@ paths:
         "200": { description: Angenommen, content: { application/json: { schema: { type: object, properties: { accepted: { type: boolean }, uploadId: { type: integer }, suggestions: { type: integer } } } } } }
         "400": { description: Kein gültiges Inventar (server fehlt) }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/update:
+    get:
+      summary: Auskunft über ein verfügbares Paket (ab 1.3)
+      description: |
+        Mit dem AGENT-CREDENTIAL, nicht mit dem Enrollment-Token: den hat ein registrierter Agent
+        nicht mehr (`Config.ClearEnrollmentToken`), weshalb es bis 1.2 gar keinen Kanal für ein
+        Selbstupdate gab.
+
+        Liefert bewusst nur die Auskunft, nie die Datei. Solange EXE und MSI nicht signiert sind,
+        stehen `signed: false` und `installable: false` in der Antwort und der Agent installiert
+        nichts — `sha256` ist nur so vertrauenswürdig wie die TLS-Verbindung und der Server. Die
+        Datei selbst liegt weiterhin unter `/api/agent/v1/installer/msi` (Enrollment-Token).
+        Siehe docs/betrieb/agent-sicherheit.md.
+
+        In Quarantäne und bei greifendem Notaus erlaubt (melden darf ein Agent immer).
+      responses:
+        "200":
+          description: OK; `update` ist null, wenn kein Paket bereitliegt.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  update:
+                    type: [object, "null"]
+                    properties:
+                      version: { type: string }
+                      url: { type: string }
+                      sha256: { type: string }
+                      size: { type: integer }
+                      signed: { type: boolean }
+                      installable: { type: boolean }
+                      reason: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/v1/deregister:
+    post:
+      summary: Abmeldung bei der Deinstallation (ab 1.3)
+      description: |
+        Der Agent sagt dem Server, dass dieses Gerät abgebaut wird: `status = 'disabled'`, offene
+        Befehle werden `cancelled`, alle Credentials sofort ungültig, Audit-Eintrag `deregistered`.
+        Ohne diese Route blieb ein deinstallierter Agent `active`, bis der Offline-Check nach 30
+        Minuten einen Alarm öffnete — aus „abgebaut" wurde dauerhaft „gestört".
+
+        Wird von `Modes.Uninstall` VOR dem Löschen des Credentials aufgerufen, mit 5 s Zeitlimit.
+        Ein Fehlschlag ist kein Fehler: offline deinstallieren muss möglich bleiben. Ein zweiter
+        Aufruf antwortet 401, weil das Credential dann schon ungültig ist — aus Agentensicht
+        unschädlich.
+      responses:
+        "200": { description: Abgemeldet, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean }, cancelledCommands: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/agent/v1/commands:
     get:
       summary: Wartende Befehle abholen (Agent 2.0)
@@ -165,6 +247,13 @@ paths:
         Liefert `queued` UND `delivered` — der Agent entscheidet anhand seiner lokalen Historie, ob er
         einen Befehl schon ausgeführt hat (Kap. 129). Abgelaufenes wird serverseitig auf `expired`
         gesetzt und nie zugestellt. In Quarantäne immer leer.
+
+        Ab 1.3 zusätzlich leer, wenn der Notaus greift (Feature Flag `agent_commands` auf
+        global/Kunde/Standort/Gerät aus). Die Warteschlange bleibt dabei erhalten: wird der
+        Schalter zurückgelegt, werden dieselben Befehle wieder zugestellt.
+
+        Ab 1.3 läuft auch ein Befehl in `running` ab — 15 Minuten nach `expiresAt`. Vorher blieb
+        ein Befehl, dessen Agent mitten in der Ausführung starb, für immer `running`.
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object, properties: { commands: { type: array, items: { $ref: "#/components/schemas/Command" } } } } } } }
         "401": { $ref: "#/components/responses/Unauthorized" }

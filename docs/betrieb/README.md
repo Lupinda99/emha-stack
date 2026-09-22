@@ -14,6 +14,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Sicherheitsaudit | [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md) | alle Befunde, Behebungen und was offen blieb |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |
 | Agent-API | [../agent-api.md](../agent-api.md), [../agent-api.openapi.yaml](../agent-api.openapi.yaml) | Vertrag, Sicherheitsgrenze, Änderungslog |
+| **Agent-Sicherheit** | [agent-sicherheit.md](agent-sicherheit.md) | Reifegrad („Pilotbetrieb"), Bedrohungsmodell, **Notaus-Anleitung**, Widerruf/Massenwiderruf, Verhalten ohne Netz, Signierungsstand, Bestellliste Zertifikat/HSM |
 | Collector/Agent | [../funktionsweise.txt](../funktionsweise.txt), `agent/README.md` | Betriebsarten, Dienst, Befehle |
 | Masterplan-Abweichungen | [../masterplan-aenderungen.md](../masterplan-aenderungen.md) | was anders gebaut wurde und warum |
 | Ist-Stand | [../current-state.md](../current-state.md) | 70 Anforderungen bewertet |

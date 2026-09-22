@@ -7,7 +7,7 @@ const { parseBulkImport } = require("./bulk-import");
 const { Pool } = require("pg");
 const QRCode = require("qrcode");
 const Anthropic = require("@anthropic-ai/sdk");
-const { encryptField, decryptField, fieldAad, isDecryptFailure } = require("./crypto-fields");
+const { encryptField, decryptField, fieldAad, aadParts, isDecryptFailure } = require("./crypto-fields");
 const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./import-scan");
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
@@ -122,6 +122,25 @@ app.use(
     getPool: () => pool,
     secret: CUSTOMERS_INTERNAL_SECRET,
     domain: DOMAIN,
+    expiringAssets: assetsRoutes.expiringAssets,
+    expiringLicenses: expiringLicenseRows,
+    expiringCredentials: expiringCredentialRows,
+  })
+);
+
+// --- Ops-Console: Fan-out-Endpunkte (Vertrag 2.2, 2026-09-22) -----------------------------------
+// Dasselbe Muster und dasselbe Geheimnis wie der Cockpit-Router darüber: der Kundenstamm ruft an,
+// stempelt mit CUSTOMERS_INTERNAL_SECRET, und alles, was nicht passt, bekommt 404. Muss ebenfalls
+// VOR der App-eigenen Internal-Auth-Sperre stehen. `search` reicht genau die Funktion herein, die
+// auch GET /api/search bedient (Sicherheitsbericht 3.3: keine zweite Suchimplementierung) —
+// die Redaktion (keine Zugangsdaten, keine Hardware-Kennungen) passiert in central-customers.js.
+app.use(
+  "/api/internal",
+  centralCustomers.internalConsoleRouter({
+    getPool: () => pool,
+    secret: CUSTOMERS_INTERNAL_SECRET,
+    domain: DOMAIN,
+    search: (q) => globalSearch(q),
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
@@ -388,7 +407,34 @@ const sync = createCustomerSync({
   // sync.adopt() nach (siehe Restore-Route).
   adapter: (() => {
     const base = pgAdapter(pool, { table: "customers", refs: [], activeType: "bool" });
-    return { ...base, listLocal: async () => (await base.listLocal()).filter((r) => !r.deleted_at) };
+    return {
+      ...base,
+      listLocal: async () => (await base.listLocal()).filter((r) => !r.deleted_at),
+      // Merge-Befund festhalten (Migration 019, Architektur Z4). `remapRefs` ist die eine Stelle,
+      // an der die Bibliothek sagt „die Datensätze dieser lokalen Zeile gehören jetzt zu jener" —
+      // bei pull() nach einem Merge im Kundenstamm und bei adopt(), wenn zwei lokale Zeilen auf
+      // denselben zentralen Kunden zeigen. Mit `refs: []` tut der Basis-Adapter dabei nichts;
+      // statt des (bei echten Kundendaten gefährlichen) automatischen Umhängens schreiben wir den
+      // Befund in die Kundenzeile, damit die Oberfläche ihn anbieten und GET
+      // /api/internal/reconcile ihn melden kann. Die Bibliothek selbst bleibt unverändert
+      // (byte-identische Kopie, Dateihoheit Customers-Agent).
+      remapRefs: async (fromLocalId, toLocalId) => {
+        await base.remapRefs(fromLocalId, toLocalId);
+        try {
+          await pool.query(
+            `UPDATE customers src
+                SET merged_into_central_id = tgt.central_id, merge_seen_at = now()
+               FROM customers tgt
+              WHERE src.id = $1 AND tgt.id = $2 AND tgt.central_id IS NOT NULL
+                AND src.merged_into_central_id IS DISTINCT FROM tgt.central_id`,
+            [fromLocalId, toLocalId]
+          );
+        } catch (err) {
+          // Der Abgleich darf an der Notiz nicht scheitern — sie ist Anzeige, nicht Datenbestand.
+          console.warn(`customers-sync (doku): Merge-Notiz konnte nicht geschrieben werden: ${err.message}`);
+        }
+      },
+    };
   })(),
   log: console,
 });
@@ -406,7 +452,8 @@ async function pollCentralCustomers(reason) {
       console.warn(
         `customers-sync (doku): ${result.merges} Kunde(n) wurden im Kundenstamm zusammengeführt — ` +
           `Fremdschlüssel in doku bleiben unverändert (refs: []), die Quellzeile ist jetzt inaktiv. ` +
-          `Von Hand nachziehen: Datensätze des inaktiven Kunden im Ziel-Kunden zusammenführen.`
+          `Der Befund steht ab jetzt zusätzlich in customers.merged_into_central_id (Migration 019): ` +
+          `in doku unter "Verwaltung → Abgleich" nachziehen, GET /api/internal/reconcile meldet ihn.`
       );
     }
   } catch (err) {
@@ -632,7 +679,35 @@ const SECRET_PLACEHOLDER = "•••••• (kein Zugriff)";
 // *whether* something is set, without ever exposing it.
 function decryptIfAllowed(req, encrypted, aad) {
   if (!getPermissions(req).canViewSecrets) return encrypted ? SECRET_PLACEHOLDER : "";
-  return decryptField(encrypted, aad);
+  const value = decryptField(encrypted, aad);
+  if (encrypted) auditSecretReveal(req, aad);
+  return value;
+}
+
+// AP-7 (Sicherheitsbericht 2026-09-22, Abschnitt 5): das LESEN eines Passworts war die einzige
+// Handlung an echten Kundendaten, die keine Spur hinterlassen hat. Ab hier schreibt jeder
+// erfolgreiche Reveal einen Verlaufseintrag `secret-revealed` — mit Tabelle, Feld und Kunde,
+// NIE mit dem Wert und nie mit einem Teil davon.
+//
+// Entprellt je Anfrage: eine Listenansicht entschlüsselt 30 Zeilen derselben Tabelle in einem
+// einzigen Aufruf und soll dafür eine Zeile im Verlauf erzeugen, nicht dreißig. Der Merker hängt
+// an `req` und verschwindet mit der Anfrage — kein prozessweiter Speicher, der wachsen könnte.
+// Der Eintrag wird bewusst nicht abgewartet (kein await): ein Fehler im Verlauf darf eine
+// Leseanfrage nicht scheitern lassen, aber auch nicht still verschwinden (Konsolenausgabe).
+function auditSecretReveal(req, aad) {
+  const parts = aadParts(aad);
+  if (!parts) return;
+  if (!req._revealAudited) req._revealAudited = new Set();
+  if (req._revealAudited.has(parts.key)) return;
+  req._revealAudited.add(parts.key);
+  logAudit(pool, {
+    customerId: parts.customerId,
+    entityType: parts.table || "unbekannt",
+    entityName: parts.field || "",
+    action: "secret-revealed",
+    detail: `Geheimes Feld ${parts.table || "?"}.${parts.field || "?"} entschlüsselt angezeigt`,
+    actor: currentUser(req),
+  }).catch((e) => console.error("audit (secret-revealed):", e.message));
 }
 
 // Prefer a fixed configured origin over req.get("host") for anything embedded in a generated
@@ -736,16 +811,14 @@ app.post("/api/customers", async (req, res) => {
   const name = (req.body.name || "").trim();
   if (!name) return res.status(400).json({ error: "Name fehlt" });
   const notes = String(req.body.notes || "").trim();
-  // Ohne CUSTOMERS_INTERNAL_SECRET ist der Abgleich komplett aus — rein lokal wie vor der
-  // Anbindung, damit doku ohne den Kundenstamm-Dienst voll benutzbar bleibt (auch alle Tests).
+  // Ops-Console 2026-09-22, Auftrag Punkt 1: der frühere rein lokale Rückfall ist weg. Er legte
+  // ohne CUSTOMERS_INTERNAL_SECRET stillschweigend Kunden an, die es im Kundenstamm nie gab —
+  // genau die Dubletten, die der Abgleich hinterher nicht auflösen kann. Ohne Kundenstamm gibt es
+  // in doku keinen neuen Kunden mehr, sondern eine klare Ansage.
   if (!CUSTOMERS_INTERNAL_SECRET) {
-    const { rows } = await pool.query(
-      `INSERT INTO customers (name, notes) VALUES ($1, $2) RETURNING ${CUSTOMER_COLUMNS}`,
-      [name, notes]
-    );
-    const customer = rows[0];
-    await logAudit(pool, { customerId: customer.id, customerName: customer.name, entityType: "customer", entityName: customer.name, action: "created", actor: currentUser(req) });
-    return res.status(201).json({ customer });
+    return res.status(503).json({
+      error: "Kundenstamm nicht konfiguriert — neue Kunden werden im Kundenstamm angelegt und hier angebunden.",
+    });
   }
   let local;
   try {
@@ -763,6 +836,282 @@ app.post("/api/customers", async (req, res) => {
   const customer = rows[0];
   await logAudit(pool, { customerId: customer.id, customerName: customer.name, entityType: "customer", entityName: customer.name, action: "created", actor: currentUser(req) });
   res.status(201).json({ customer });
+});
+
+// Risiken und letzte Aktivität je Kunde (Auftrag Punkt 1: „Risiken und letzte Aktivität zuerst,
+// dann Bestand"). Eigene Route statt einer Erweiterung von GET /api/customers: die Kundenliste
+// soll sofort da sein, die Risikozeile darf nachwachsen. Sie liefert nur Zahlen und Zeitpunkte —
+// kein Gerätename, kein Feldwert, kein Geheimnis.
+app.get("/api/customer-risks", async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT c.id,
+            (SELECT count(*)::int FROM rmm_agents a
+              WHERE a.customer_id = c.id AND a.status <> 'revoked'
+                AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)
+                       < now() - interval '1 hour' OR a.last_seen_at IS NULL))                       AS agents_offline,
+            (SELECT count(*)::int FROM rmm_alerts al
+              WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged'))                  AS open_alerts,
+            (SELECT count(*)::int FROM rmm_sync_suggestions s
+              WHERE s.customer_id = c.id AND s.status = 'pending')                                   AS pending_suggestions,
+            (SELECT count(*)::int FROM licenses l
+              WHERE l.customer_id = c.id AND l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
+                AND l.ablaufdatum::date <= (now() + interval '30 days')::date)                       AS expiring_licenses,
+            (SELECT count(*)::int FROM access_credentials ac
+              WHERE ac.customer_id = c.id AND ac.rotation_interval_days IS NOT NULL
+                AND (COALESCE(ac.last_rotated_at, ac.created_at)::date
+                       + (ac.rotation_interval_days || ' days')::interval)::date
+                      <= (now() + interval '30 days')::date)                                         AS credentials_due,
+            (SELECT max(al2.created_at) FROM audit_log al2 WHERE al2.customer_id = c.id)             AS last_activity_at,
+            c.merged_into_central_id IS NOT NULL                                                     AS merge_pending
+       FROM customers c WHERE c.deleted_at IS NULL`
+  );
+  res.json({
+    risks: rows.map((r) => ({
+      id: r.id,
+      agentsOffline: r.agents_offline,
+      openAlerts: r.open_alerts,
+      pendingSuggestions: r.pending_suggestions,
+      expiring: r.expiring_licenses + r.credentials_due,
+      mergePending: r.merge_pending,
+      lastActivityAt: r.last_activity_at ? new Date(r.last_activity_at).toISOString() : null,
+    })),
+  });
+});
+
+// „Kunde anbinden" (Auftrag Punkt 1): die Auswahl kommt aus dem Kundenstamm, nicht aus einem
+// Namensfeld. Der Kundenstamm-Cache dieser App enthält nach jedem Pull ohnehin jeden aktiven
+// zentralen Kunden — diese Route frischt ihn auf und liefert die Auswahlliste mitsamt der
+// Information, ob in doku zu diesem Kunden schon etwas dokumentiert ist.
+app.get("/api/customers/anbindbar", async (req, res) => {
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    return res.status(503).json({ error: "Kundenstamm nicht konfiguriert." });
+  }
+  try {
+    await sync.ensureFresh();
+  } catch {
+    // Ein fehlgeschlagener Abgleich ist kein Grund, die Auswahl zu verweigern — der Cache steht.
+  }
+  const { rows } = await pool.query(
+    `SELECT c.id, c.name, c.number, c.central_id, c.active,
+            (SELECT count(*)::int FROM general_devices g WHERE g.customer_id = c.id) AS device_count,
+            (SELECT count(*)::int FROM racks r WHERE r.customer_id = c.id) AS rack_count
+       FROM customers c
+      WHERE c.deleted_at IS NULL AND c.central_id IS NOT NULL
+      ORDER BY c.name`
+  );
+  res.json({ customers: rows });
+});
+
+// Eine zentrale Kunden-ID auf die lokale Zeile abbilden — die Auflösung hinter der
+// Deep-Link-Konvention `?customer=<uuid>` (Vertrag Punkt 4). Bewusst eine eigene, kleine Route:
+// die Oberfläche braucht sie beim allerersten Rendern, bevor sie irgendeine Liste geladen hat.
+app.get("/api/customers/by-central/:centralId", async (req, res) => {
+  const localId = await centralCustomers.findLocalId(pool, req.params.centralId);
+  if (!localId) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const { rows } = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [localId]);
+  res.json({ customer: rows[0] });
+});
+
+// Den ausgewählten Kunden wirklich anbinden: frischt den Abgleich auf und liefert die lokale
+// Zeile. Legt selbst nichts Zentrales an — „Neuen Kunden im Kundenstamm anlegen" führt in den
+// Kundenstamm, nicht in ein zweites Anlageformular hier.
+app.post("/api/customers/anbinden", async (req, res) => {
+  if (!requirePermission(req, res, "doku.write")) return;
+  if (!CUSTOMERS_INTERNAL_SECRET) {
+    return res.status(503).json({ error: "Kundenstamm nicht konfiguriert." });
+  }
+  const centralId = String(req.body?.centralId || "").trim();
+  if (!centralId) return res.status(400).json({ error: "Kunde fehlt" });
+  try {
+    await sync.pull();
+  } catch (err) {
+    return res.status(503).json({ error: `Kundenstamm nicht erreichbar: ${err.message}` });
+  }
+  const localId = await centralCustomers.findLocalId(pool, centralId);
+  if (!localId) return res.status(404).json({ error: "Dieser Kunde steht im Kundenstamm nicht (mehr) bereit." });
+  const { rows } = await pool.query(`SELECT ${CUSTOMER_COLUMNS} FROM customers WHERE id = $1`, [localId]);
+  await logAudit(pool, {
+    customerId: localId,
+    customerName: rows[0].name,
+    entityType: "customer",
+    entityName: rows[0].name,
+    action: "updated",
+    detail: "Aus dem Kundenstamm angebunden",
+    actor: currentUser(req),
+  });
+  res.status(201).json({ customer: rows[0] });
+});
+
+// --- Abgleich: Merge-Befunde aus dem Kundenstamm (Migration 019, Architektur Z4) ----------------
+//
+// Führt der Kundenstamm zwei Kunden zusammen, bleiben dokus Datensätze beim Quellkunden stehen
+// (`refs: []`, siehe createCustomerSync oben). Die drei Routen hier machen daraus eine bewusste
+// Handlung mit Vorschau statt eines Automatismus: ansehen, zählen, bestätigen, übernehmen.
+
+// Tabellen, die beim Übernehmen NICHT stumpf umgehängt werden.
+// - audit_log: für die App-Rolle append-only (Migration 008) — ein UPDATE endete mit
+//   "permission denied" und risse die ganze Transaktion mit. Der Verlauf gehört ohnehin zum
+//   Zeitpunkt, an dem er entstand, und trägt den Kundennamen als Text mit.
+// - tags: UNIQUE (customer_id, lower(name)) — gleichnamige Tags auf beiden Seiten kollidierten.
+//   Sie werden weiter unten eigens behandelt.
+const TAKEOVER_SKIP_TABLES = new Set(["customers", "audit_log", "tags"]);
+
+// Welche Tabellen überhaupt ein customer_id tragen, wird zur Laufzeit aus dem Katalog gelesen
+// statt hier als Liste gepflegt: eine vergessene Tabelle wäre ein Kunde, dessen Datensätze nach
+// der Übernahme unsichtbar beim inaktiven Quellkunden liegen bleiben.
+async function takeoverTables(db) {
+  const { rows } = await db.query(
+    `SELECT c.table_name FROM information_schema.columns c
+       JOIN information_schema.tables t
+         ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+      WHERE c.table_schema = 'public' AND c.column_name = 'customer_id'
+      ORDER BY c.table_name`
+  );
+  return rows.map((r) => r.table_name).filter((t) => !TAKEOVER_SKIP_TABLES.has(t));
+}
+
+async function takeoverPreview(db, sourceId, targetId) {
+  const tables = await takeoverTables(db);
+  const counts = [];
+  let total = 0;
+  for (const table of tables) {
+    // Der Tabellenname stammt aus dem Systemkatalog, nie aus der Anfrage; der Kunde bleibt
+    // Platzhalter.
+    const { rows } = await db.query(`SELECT count(*)::int AS n FROM "${table}" WHERE customer_id = $1`, [sourceId]);
+    if (rows[0].n > 0) {
+      counts.push({ table, n: rows[0].n });
+      total += rows[0].n;
+    }
+  }
+  const { rows: tagRows } = await db.query(`SELECT count(*)::int AS n FROM tags WHERE customer_id = $1`, [sourceId]);
+  if (tagRows[0].n > 0) {
+    counts.push({ table: "tags", n: tagRows[0].n });
+    total += tagRows[0].n;
+  }
+  return { tables, counts, total };
+}
+
+app.get("/api/customers/merge-befunde", async (req, res) => {
+  const data = await centralCustomers.buildReconcile(pool);
+  res.json(data);
+});
+
+app.get("/api/customers/:id/uebernahme-vorschau", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Dafür fehlt das Recht." });
+  const sourceId = Number(req.params.id);
+  const targetId = Number(req.query.target);
+  if (!Number.isInteger(sourceId) || !Number.isInteger(targetId) || sourceId === targetId) {
+    return res.status(400).json({ error: "Quelle und Ziel müssen zwei verschiedene Kunden sein." });
+  }
+  const { rows } = await pool.query(
+    `SELECT id, name FROM customers WHERE id = ANY($1::int[]) AND deleted_at IS NULL`,
+    [[sourceId, targetId]]
+  );
+  if (rows.length !== 2) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const source = rows.find((r) => r.id === sourceId);
+  const target = rows.find((r) => r.id === targetId);
+  const { counts, total } = await takeoverPreview(pool, sourceId, targetId);
+  res.json({ source, target, counts, total });
+});
+
+app.post("/api/customers/:id/uebernehmen", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Dafür fehlt das Recht." });
+  const sourceId = Number(req.params.id);
+  const targetId = Number(req.body?.targetId);
+  if (!Number.isInteger(sourceId) || !Number.isInteger(targetId) || sourceId === targetId) {
+    return res.status(400).json({ error: "Quelle und Ziel müssen zwei verschiedene Kunden sein." });
+  }
+  const { rows } = await pool.query(
+    `SELECT id, name FROM customers WHERE id = ANY($1::int[]) AND deleted_at IS NULL`,
+    [[sourceId, targetId]]
+  );
+  if (rows.length !== 2) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const source = rows.find((r) => r.id === sourceId);
+  const target = rows.find((r) => r.id === targetId);
+  // Bestätigung mit dem Objekt selbst (Sicherheitsbericht 4, Punkt 4): der Name des QUELLkunden
+  // muss abgetippt werden. Ein Klick allein reicht für eine Handlung nicht, die Kundendaten
+  // dauerhaft einem anderen Kunden zuordnet.
+  if (String(req.body?.confirm || "").trim() !== source.name) {
+    return res.status(400).json({ error: `Zum Bestätigen den Namen "${source.name}" genau so eintippen.` });
+  }
+
+  const client = await pool.connect();
+  let moved = 0;
+  try {
+    await client.query("BEGIN");
+    // Zwei Kollisionen sind vorher aufzulösen, sonst bricht die ganze Übernahme an einem
+    // partiellen UNIQUE-Index ab (Migration 014 bzw. 007):
+    // 1. documents (customer_id, slug): gleicher Dokumentname bei beiden Kunden. Der Quellname
+    //    bekommt ein Suffix, damit kein Dokument verloren geht oder überschrieben wird.
+    await client.query(
+      `UPDATE documents d SET slug = d.slug || '-' || $1::text
+        WHERE d.customer_id = $1 AND d.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM documents t
+                       WHERE t.customer_id = $2 AND t.deleted_at IS NULL AND t.slug = d.slug)`,
+      [sourceId, targetId]
+    );
+    // 2. rmm_sync_field_rules kundenweit: die Regel des ZIELkunden gilt weiter, die der Quelle
+    //    entfällt — eine Übernahme darf die Einstellungen des Ziels nicht überschreiben.
+    await client.query(
+      `DELETE FROM rmm_sync_field_rules s
+        WHERE s.customer_id = $1 AND s.general_device_id IS NULL
+          AND EXISTS (SELECT 1 FROM rmm_sync_field_rules t
+                       WHERE t.customer_id = $2 AND t.general_device_id IS NULL AND t.field_name = s.field_name)`,
+      [sourceId, targetId]
+    );
+    const tables = await takeoverTables(client);
+    for (const table of tables) {
+      const r = await client.query(`UPDATE "${table}" SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
+      moved += r.rowCount || 0;
+    }
+    // Tags: gleichnamige Tags beim Ziel weiterverwenden (die Zuordnungen hängen am Tag, nicht am
+    // Kunden), nur die übrigen umhängen. Ohne das schlüge UNIQUE (customer_id, lower(name)) zu.
+    await client.query(
+      `UPDATE tag_assignments ta SET tag_id = tgt.id
+         FROM tags src JOIN tags tgt ON tgt.customer_id = $1 AND lower(tgt.name) = lower(src.name)
+        WHERE src.customer_id = $2 AND ta.tag_id = src.id
+          AND NOT EXISTS (SELECT 1 FROM tag_assignments x
+                           WHERE x.tag_id = tgt.id AND x.entity_type = ta.entity_type AND x.entity_id = ta.entity_id)`,
+      [targetId, sourceId]
+    );
+    // Was jetzt noch auf einen Quell-Tag zeigt, wäre eine Dublette beim Ziel — die Zuordnung gibt
+    // es dort schon.
+    await client.query(
+      `DELETE FROM tag_assignments ta USING tags src
+        WHERE src.customer_id = $1 AND ta.tag_id = src.id
+          AND EXISTS (SELECT 1 FROM tags tgt WHERE tgt.customer_id = $2 AND lower(tgt.name) = lower(src.name))`,
+      [sourceId, targetId]
+    );
+    await client.query(
+      `DELETE FROM tags src WHERE src.customer_id = $1
+         AND EXISTS (SELECT 1 FROM tags tgt WHERE tgt.customer_id = $2 AND lower(tgt.name) = lower(src.name))`,
+      [sourceId, targetId]
+    );
+    const tagRes = await client.query(`UPDATE tags SET customer_id = $1 WHERE customer_id = $2`, [targetId, sourceId]);
+    moved += tagRes.rowCount || 0;
+    // Die Quellzeile bleibt stehen (kein DELETE bei echten Kundendaten) — nur inaktiv und mit
+    // frischem Zeitstempel. GET /api/internal/reconcile meldet sie ab jetzt nicht mehr, weil sie
+    // keine Datensätze mehr trägt.
+    await client.query(`UPDATE customers SET active = false, merge_seen_at = now() WHERE id = $1`, [sourceId]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    client.release();
+    console.error("Übernahme fehlgeschlagen:", err.message);
+    return res.status(500).json({ error: "Übernahme fehlgeschlagen — es wurde nichts verändert." });
+  }
+  client.release();
+
+  await logAudit(pool, {
+    customerId: targetId,
+    customerName: target.name,
+    entityType: "customer",
+    entityName: target.name,
+    action: "updated",
+    detail: `Datensätze von "${source.name}" (#${sourceId}) übernommen: ${moved} Zeilen`,
+    actor: currentUser(req),
+  });
+  res.json({ moved, source, target });
 });
 
 app.get("/api/customers/:id", async (req, res) => {
@@ -2279,7 +2628,12 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
          (SELECT count(*)::int FROM notes WHERE customer_id = $1) AS notes,
          (SELECT count(*)::int FROM racks WHERE customer_id = $1) AS racks,
          (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1) AS rack_devices,
-         (SELECT count(*)::int FROM it_users WHERE customer_id = $1 AND linked_general_device_id <> '') AS linked_users`,
+         (SELECT count(*)::int FROM it_users WHERE customer_id = $1 AND linked_general_device_id <> '') AS linked_users,
+         -- Zähler für die Bereichsgruppe der Kundenakte (Auftrag Punkt 6): Dokumente, Assets und
+         -- Standorte fehlten bisher als Zahl, obwohl sie eigene Ansichten haben.
+         (SELECT count(*)::int FROM documents WHERE customer_id = $1 AND deleted_at IS NULL) AS documents,
+         (SELECT count(*)::int FROM assets WHERE customer_id = $1 AND deleted_at IS NULL) AS assets,
+         (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations`,
       [customerId]
     ),
     pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1 AND location_id IS NULL`, [customerId]),
@@ -2680,14 +3034,25 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     device.passwort = "";
     device.username = "";
   } else if (device.passwort) {
-    device.passwort = decryptField(device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
+    // decryptIfAllowed statt decryptField: die Rechteprüfung steht schon im if darüber, aber die
+    // Reveal-Auditierung (AP-7) hängt an decryptIfAllowed — ein direkter decryptField-Aufruf wäre
+    // genau die eine Stelle, an der ein aufgedecktes Passwort keine Spur hinterließe.
+    device.passwort = decryptIfAllowed(req, device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
   }
 
   const [relations, tags, audit, metrics, suggestions, liveInventory] = await Promise.all([
+    // Beide Richtungen (Auftrag Punkt 6): „versorgt" sind die selbst erfassten Beziehungen,
+    // „hängt ab von" die, die auf dieses Gerät zeigen. Ohne die zweite Hälfte fehlte in der
+    // Geräteansicht genau die Frage, die man stellt („was bricht weg, wenn das hier ausfällt").
     pool.query(
-      `SELECT dr.id, dr.label, dr.related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
+      `SELECT dr.id, dr.label, 'out' AS direction, dr.related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
          FROM device_relations dr JOIN general_devices gd ON gd.id = dr.related_device_id
-        WHERE dr.general_device_id = $1 ORDER BY dr.id`,
+        WHERE dr.general_device_id = $1
+       UNION ALL
+       SELECT dr.id, dr.label, 'in' AS direction, dr.general_device_id AS related_device_id, gd.name AS related_name, gd.geraetetyp AS related_type
+         FROM device_relations dr JOIN general_devices gd ON gd.id = dr.general_device_id
+        WHERE dr.related_device_id = $1
+        ORDER BY direction, related_name`,
       [device.id]
     ),
     pool.query(
@@ -2893,6 +3258,10 @@ function agentFileInfo(kind) {
 // anbietet, den es gar nicht gibt. Die Prüfsumme steht mit dabei: wer eine Installationsdatei auf
 // Kundensysteme verteilt, will sie vergleichen können.
 app.get("/api/agent/info", async (req, res) => {
+  // AP-9: heute ohne praktische Wirkung (jeder Angemeldete hat rmm.view), aber die Stelle muss
+  // existieren, BEVOR rmm.view je eingeschränkt wird — sonst bleibt genau hier eine Lücke, die
+  // niemand mehr findet. Gilt für alle sechs mit „AP-9" markierten Leserouten in dieser Datei.
+  if (!requirePermission(req, res, "rmm.view")) return;
   const out = {};
   for (const kind of Object.keys(AGENT_FILES)) {
     const info = agentFileInfo(kind);
@@ -2911,6 +3280,7 @@ app.get("/api/agent/info", async (req, res) => {
 // installiert, bekommt einen Collector, der sich nie melden kann — genau das ist am 2026-09-16
 // passiert, weil zwei Knoepfe "MSI" hiessen und nur einer einen Token enthielt.
 app.get("/api/agent/download/:kind", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const info = agentFileInfo(req.params.kind);
   if (!info) return res.status(404).send("Diese Datei steht derzeit nicht bereit.");
   res.type(info.type);
@@ -2960,8 +3330,16 @@ app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enroll
     if (rows.length === 0) return res.status(400).json({ error: "Standort gehört nicht zu diesem Kunden." });
   }
 
+  // AP-8 (Sicherheitsbericht 2026-09-22): ein Enrollment-Token ist eine Rechtevergabe mit
+  // Klartext-Kopie im Installationspaket. Unbefristet ausstellen war bisher möglich (leeres Feld
+  // = `null` = „läuft nie ab") und ist genau der Zustand, den der Bericht als offene Flanke
+  // nennt. Ab hier ist die Gültigkeit Pflicht und auf 1 bis 90 Tage begrenzt — abgelehnt wird
+  // VOR jedem Schreibvorgang, als eigener Schritt (Bauregel 16), nicht stillschweigend korrigiert.
   const days = Number(req.body?.expiresInDays);
-  const expiresAt = Number.isFinite(days) && days > 0 ? new Date(Date.now() + days * 86400000) : null;
+  if (!Number.isInteger(days) || days < 1 || days > 90) {
+    return res.status(400).json({ error: "Gültigkeit muss zwischen 1 und 90 Tagen liegen." });
+  }
+  const expiresAt = new Date(Date.now() + days * 86400000);
   const maxUses = Number.isFinite(Number(req.body?.maxUses)) && Number(req.body.maxUses) > 0
     ? Number(req.body.maxUses) : null;
 
@@ -3015,9 +3393,62 @@ app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
   res.status(204).end();
 });
 
+// AP-8 / Befund 1.9 (Massenwiderruf): einen Token zu widerrufen hindert nur NEUE Installationen.
+// Ist der Token abgeflossen, laufen die damit registrierten Agenten weiter. Diese Route sperrt
+// genau die Agenten, die über ein bestimmtes Profil hereingekommen sind.
+//
+// Zwei Schritte, nie einer: ohne `confirm: true` antwortet sie mit der Vorschau („n Agenten
+// betroffen") und ändert nichts. Das ist dieselbe Mechanik wie bei den Import-Previews und
+// rmm/groups/preview — das Muster existiert im Haus, es wurde für Massenaktionen nur nie benutzt
+// (Sicherheitsbericht 4, Punkt 4).
+//
+// Die Zustandslogik selbst liegt in agent-api.js (`revokeAgentsByProfile`, vom RMM-Agenten
+// 2026-09-22 dafür gebaut): Status 'revoked', wartende Befehle abbrechen, laufende auf 'expired',
+// Credentials sofort ungültig. Sie wird hier nur aufgerufen, nicht nachgebaut — dieselbe Funktion
+// bedient die Abmeldung bei der Deinstallation.
+app.post("/api/enrollment-profiles/:id/revoke-agents", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+  const profileId = Number(req.params.id);
+  if (!Number.isInteger(profileId)) return res.status(404).json({ error: "Nicht gefunden." });
+  const { rows: prof } = await pool.query(
+    `SELECT p.id, p.name, p.customer_id, c.name AS customer_name
+       FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id
+      WHERE p.id = $1`,
+    [profileId]
+  );
+  if (prof.length === 0) return res.status(404).json({ error: "Nicht gefunden." });
+
+  if (req.body?.confirm !== true) {
+    const preview = await agentApi.revokeAgentsByProfile(pool, profileId, { dryRun: true });
+    return res.json({
+      preview: true,
+      profile: { id: prof[0].id, name: prof[0].name, customerName: prof[0].customer_name },
+      agents: preview.total,
+      hostnames: preview.agents.slice(0, 20).map((a) => a.hostname),
+    });
+  }
+  // Begründung ist Pflicht (Wunsch 4 des RMM-Agenten): ein Massenwiderruf ohne Grund im Verlauf
+  // ist hinterher nicht mehr einzuordnen.
+  const grund = String(req.body?.reason || "").trim().slice(0, 300);
+  if (!grund) return res.status(400).json({ error: "Bitte eine kurze Begründung angeben." });
+
+  const result = await agentApi.revokeAgentsByProfile(pool, profileId);
+  await logAudit(pool, {
+    customerId: prof[0].customer_id,
+    customerName: prof[0].customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: prof[0].name,
+    action: "revoke-agents",
+    detail: `${result.total} ${result.total === 1 ? "Agent" : "Agenten"} gesperrt, ${result.cancelledCommands || 0} Befehle abgebrochen — Begründung: ${grund}`,
+    actor: currentUser(req),
+  });
+  res.json({ revoked: result.total, cancelledCommands: result.cancelledCommands || 0 });
+});
+
 // --- Agenten (Technikerseite) ----------------------------------------------------------------
 
 app.get("/api/customers/:id/agents", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
   const { rows } = await pool.query(
     `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
@@ -3284,6 +3715,7 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
 
 // --- Feature Flags (Kap. 154) ------------------------------------------------------------------
 app.get("/api/rmm/flags", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const { rows } = await pool.query(
     `SELECT f.*, CASE f.scope WHEN 'customer' THEN c.name WHEN 'location' THEN l.name WHEN 'device' THEN g.name ELSE '' END AS scope_name
        FROM rmm_feature_flags f
@@ -3397,6 +3829,7 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
 });
 
 app.get("/api/agents/:id/commands", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const { rows } = await pool.query(
     `SELECT id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at, exit_code, output
@@ -3427,6 +3860,7 @@ app.post("/api/commands/:id/cancel", async (req, res) => {
 
 // Kompatibilitätsmatrix (Kap. 153) — eine Zeile, vom Betreiber gepflegt.
 app.get("/api/rmm/agent-versions", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const { rows } = await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`);
   res.json(rows[0]);
 });
@@ -3797,6 +4231,12 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
   res.end(buf);
 });
 
+// Der Paket-Weg ist seit dem 2026-09-22 der STANDARDWEG (AP-1, Hinweis 5 des RMM-Agenten): die
+// MSI im ZIP ist die unveränderte Datei, der Token reist im `Installieren.ps1` mit. Die
+// token-gepatchte MSI (`/api/enrollment-profiles/:id/msi`, `/api/locations/:id/agent-msi`) bleibt
+// als Zweitweg erreichbar, verliert aber nach dem nächsten `agent/build.sh` ihren Platzhalter und
+// antwortet dann mit einem ehrlichen Fehler. Deshalb führen Standort- und Kundenknopf in der
+// Oberfläche ab jetzt hierher.
 app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
   if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
   const { rows } = await pool.query(
@@ -3808,7 +4248,51 @@ app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
     [req.params.id]
   );
   if (rows.length === 0) return res.status(404).json({ error: "Token nicht gefunden" });
-  const p = rows[0];
+  return sendAgentPackage(req, res, rows[0]);
+});
+
+// Paket für einen Standort (oder den Kunden ohne Standort), ohne dass jemand vorher von Hand einen
+// Zugang ausstellen muss: `tokenForLocation` legt ihn beim ersten Download an oder verwendet den
+// vorhandenen wieder — genau die Mechanik, die der MSI-Knopf bisher hatte.
+async function servePackageForLocation(req, res, { customerId, locationId }) {
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
+  const custRes = await pool.query(`SELECT name FROM customers WHERE id = $1`, [customerId]);
+  if (custRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  if (locationId) {
+    const locRes = await pool.query(`SELECT id FROM locations WHERE id = $1 AND customer_id = $2`, [locationId, customerId]);
+    if (locRes.rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+  }
+  try {
+    await tokenForLocation(customerId, locationId, currentUser(req), hasPermission(req, "rmm.enrollment.manage"));
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+  const { rows } = await pool.query(
+    `SELECT p.*, c.name AS customer_name, COALESCE(l.name, '') AS location_name
+       FROM rmm_enrollment_profiles p
+       JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN locations l ON l.id = p.location_id
+      WHERE p.customer_id = $1 AND p.location_id IS NOT DISTINCT FROM $2
+        AND p.enabled AND p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > now())
+        AND p.token_enc <> ''
+      ORDER BY p.created_at DESC LIMIT 1`,
+    [customerId, locationId]
+  );
+  if (rows.length === 0) return res.status(503).json({ error: "Es konnte kein Zugang für diesen Standort bereitgestellt werden." });
+  return sendAgentPackage(req, res, rows[0]);
+}
+
+app.get("/api/locations/:id/agent-paket", async (req, res) => {
+  const { rows } = await pool.query(`SELECT customer_id FROM locations WHERE id = $1`, [req.params.id]);
+  if (rows.length === 0) return res.status(404).json({ error: "Standort nicht gefunden" });
+  return servePackageForLocation(req, res, { customerId: rows[0].customer_id, locationId: Number(req.params.id) });
+});
+
+app.get("/api/customers/:id/agent-paket", async (req, res) =>
+  servePackageForLocation(req, res, { customerId: Number(req.params.id), locationId: null })
+);
+
+async function sendAgentPackage(req, res, p) {
   if (!p.token_enc) return res.status(409).json({ error: "Für diesen Token ist kein Paket verfügbar — bitte neu ausstellen." });
   if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
 
@@ -3844,7 +4328,7 @@ app.get("/api/enrollment-profiles/:id/package", async (req, res) => {
   archive.append("\uFEFF" + installScript({ token, label, serverUrl: publicBaseUrl(req) }), { name: "Installieren.ps1" });
   archive.append(packageReadme({ label, base }), { name: "LIESMICH.txt" });
   archive.finalize();
-});
+}
 
 function packageReadme({ label, base }) {
   return [
@@ -5334,10 +5818,13 @@ async function expiringCredentialRows(days, customerId) {
 // names come only from RECORD_TYPE_REGISTRY (our own hardcoded config, populated at startup by
 // registerRecordType — never request input) before ever reaching SQL text; the search term itself
 // is always a parameterized placeholder.
-app.get("/api/search", async (req, res) => {
-  const q = String(req.query.q || "").trim();
-  if (q.length < 2) return res.json({ results: [] });
-  const like = `%${q}%`;
+// Als eigene Funktion statt nur als Routenrumpf (Ops-Console 2026-09-22, Sicherheitsbericht 3.3):
+// GET /api/internal/search des Kundenstamms muss GENAU diese Suche benutzen und nicht eine zweite
+// danebenstellen — die Redaktion für die Console (keine Zugangsdaten, keine Hardware-Kennungen)
+// sitzt danach in central-customers.js' redactConsoleSearch, nicht in einer Parallelabfrage.
+async function globalSearch(q) {
+  if (String(q || "").trim().length < 2) return [];
+  const like = `%${String(q).trim()}%`;
   const results = [];
 
   const customerRows = await pool.query(
@@ -5416,7 +5903,11 @@ app.get("/api/search", async (req, res) => {
     console.error("Asset-Suche fehlgeschlagen:", err.message);
   }
 
-  res.json({ results: results.slice(0, 60) });
+  return results.slice(0, 60);
+}
+
+app.get("/api/search", async (req, res) => {
+  res.json({ results: await globalSearch(req.query.q) });
 });
 
 // --- Audit log ---
@@ -5448,12 +5939,96 @@ app.get("/api/audit-log", async (req, res) => {
 // already-authenticated browser — identical to a manual UI action, so it inherits every existing
 // validation/audit/permission path with no separate privileged code path of its own. The one thing
 // this endpoint controls (and the model never does) is which real endpoint a given action maps to.
+//
+// `risk` (Vertrag 2.4, 2026-09-22) reist mit dem Vorschlag zum Widget: `read` darf ohne
+// Rückfrage ausgeführt werden (es liest nur), `write` braucht die normale Bestätigung,
+// `critical` verlangt die ausgeschriebene Eingabe „AUSFÜHREN". Es ist eine Anzeige-Angabe —
+// entschieden wird weiterhin ausschließlich serverseitig an der echten Route.
 const ASSISTANT_ACTIONS = {
-  create_connection: { method: "POST", path: () => "/api/connections" },
-  delete_connection: { method: "DELETE", path: (p) => `/api/connections/${p.connection_id}` },
-  rename_device: { method: "PATCH", path: (p) => `/api/devices/${p.device_id}` },
-  add_device: { method: "POST", path: (p) => `/api/racks/${p.rack_id}/devices` },
+  create_connection: { method: "POST", path: () => "/api/connections", risk: "write" },
+  delete_connection: { method: "DELETE", path: (p) => `/api/connections/${p.connection_id}`, risk: "write" },
+  rename_device: { method: "PATCH", path: (p) => `/api/devices/${p.device_id}`, risk: "write" },
+  add_device: { method: "POST", path: (p) => `/api/racks/${p.rack_id}/devices`, risk: "write" },
+  // Lesende Fähigkeiten (Auftrag Punkt 5): beantworten „was hängt woran" und „wo fehlt
+  // Dokumentation" über die vorhandenen, rechtegeprüften Routen — keine eigene Datenstrecke.
+  device_dependencies: { method: "GET", path: (p) => `/api/general-devices/${p.device_id}/relations`, risk: "read" },
+  doku_gaps: { method: "GET", path: (p) => `/api/customers/${p.customer_id}/doku-luecken`, risk: "read" },
+  // Fernwartung bleibt ein VORSCHLAG: der Assistent legt den Befehl nie selbst an, das Widget
+  // ruft nach ausdrücklicher Bestätigung die reguläre Route auf, und die prüft Recht +
+  // Feature Flag + Dienstmodus + Mengenbremse wie bei jedem Klick in der Oberfläche.
+  prepare_reboot: { method: "POST", path: (p) => `/api/agents/${p.agent_id}/commands`, risk: "critical" },
 };
+
+// Vertrag 2.4: ohne Profil zeigt das Widget einen generischen Text. doku hat eins — mit
+// Beispielen, die zu dieser App passen, und einer ehrlichen Risikoangabe je Fähigkeit.
+app.get("/api/assistant/profile", (req, res) => {
+  const perms = getPermissions(req);
+  const capabilities = [
+    { key: "search", label: "Geräte, Standorte und Dokumente finden", risk: "read" },
+    { key: "device_dependencies", label: "Abhängigkeiten eines Geräts erklären", risk: "read" },
+    { key: "doku_gaps", label: "Lücken in der Dokumentation eines Kunden benennen", risk: "read" },
+    { key: "knowledge", label: "Fragen aus der Wissensdatenbank beantworten", risk: "read" },
+  ];
+  if (perms.canWrite) {
+    capabilities.push(
+      { key: "add_device", label: "Gerät in einem Schrank anlegen", risk: "write" },
+      { key: "create_connection", label: "Verbindung zwischen zwei Ports vorschlagen", risk: "write" },
+      { key: "rename_device", label: "Gerät umbenennen", risk: "write" }
+    );
+  }
+  if (perms.set.has("rmm.command.reboot")) {
+    capabilities.push({ key: "prepare_reboot", label: "Neustart eines Geräts vorbereiten (nur Vorschlag)", risk: "critical" });
+  }
+  res.json({
+    title: "Dokumentations-Assistent",
+    intro:
+      "Fragen Sie nach Geräten, Standorten, Abhängigkeiten oder fehlender Dokumentation. " +
+      "Schreibende Schritte schlägt der Assistent nur vor — ausgeführt wird erst nach Ihrer Bestätigung.",
+    placeholder: "Was möchten Sie wissen oder vorbereiten?",
+    examples: [
+      "Finde das Gerät sw-core-01",
+      "Erkläre die Abhängigkeiten von <Server>",
+      "Welche Dokumentation von <Kunde> ist veraltet?",
+      "Bereite einen Neustart von <Gerät> vor (nur Vorschlag)",
+      "Welche Systeme hängen an <Switch>?",
+    ],
+    capabilities,
+  });
+});
+
+// Lesende Auskunft „wo fehlt Dokumentation" (Fähigkeit doku_gaps oben, und die Grundlage für die
+// Risiko-Zeile in der Kundenübersicht). Reine Zählungen über vorhandene Tabellen — kein Feldwert,
+// kein Geheimnis, keine neue Datenstrecke.
+app.get("/api/customers/:id/doku-luecken", async (req, res) => {
+  const customerId = Number(req.params.id);
+  if (!Number.isInteger(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  const { rows } = await pool.query(
+    `SELECT
+       (SELECT count(*)::int FROM general_devices WHERE customer_id = $1
+          AND location_id IS NULL AND btrim(COALESCE(standort, '')) = '')            AS geraete_ohne_standort,
+       (SELECT count(*)::int FROM general_devices WHERE customer_id = $1
+          AND btrim(COALESCE(geraetetyp, '')) = '')                                  AS geraete_ohne_typ,
+       (SELECT count(*)::int FROM general_devices WHERE customer_id = $1
+          AND btrim(COALESCE(ip_adresse, '')) = '')                                  AS geraete_ohne_ip,
+       (SELECT count(*)::int FROM access_credentials WHERE customer_id = $1
+          AND rotation_interval_days IS NULL)                                        AS zugangsdaten_ohne_intervall,
+       (SELECT count(*)::int FROM documents WHERE customer_id = $1 AND deleted_at IS NULL
+          AND updated_at < now() - interval '365 days')                              AS dokumente_veraltet,
+       (SELECT count(*)::int FROM locations WHERE customer_id = $1
+          AND NOT EXISTS (SELECT 1 FROM racks r WHERE r.location_id = locations.id)) AS standorte_ohne_schrank`,
+    [customerId]
+  );
+  const g = rows[0];
+  const items = [
+    { key: "geraete_ohne_standort", label: "Geräte ohne Standort", value: g.geraete_ohne_standort },
+    { key: "geraete_ohne_typ", label: "Geräte ohne Gerätetyp", value: g.geraete_ohne_typ },
+    { key: "geraete_ohne_ip", label: "Geräte ohne IP-Adresse", value: g.geraete_ohne_ip },
+    { key: "zugangsdaten_ohne_intervall", label: "Zugangsdaten ohne Erneuerungs-Intervall", value: g.zugangsdaten_ohne_intervall },
+    { key: "dokumente_veraltet", label: "Dokumente seit über einem Jahr unverändert", value: g.dokumente_veraltet },
+    { key: "standorte_ohne_schrank", label: "Standorte ohne Schrank", value: g.standorte_ohne_schrank },
+  ];
+  res.json({ items, total: items.reduce((s, i) => s + i.value, 0) });
+});
 
 // --- Strict server-side validation of the model's `params` output ---
 // The model's JSON response is untrusted input, no different from a request body from an anonymous
@@ -5524,6 +6099,28 @@ const ASSISTANT_PARAM_VALIDATORS = {
     const name = reqString(p.name, 200);
     return device_id === null || name === null ? null : { device_id, name };
   },
+  device_dependencies(p) {
+    const device_id = posInt(p.device_id);
+    return device_id === null ? null : { device_id };
+  },
+  doku_gaps(p) {
+    const customer_id = posInt(p.customer_id);
+    return customer_id === null ? null : { customer_id };
+  },
+  // `agent_id` landet im Pfad, `type` im Body — beide streng geprüft. `type` ist eine feste
+  // Positivliste mit genau den zwei Befehlen, die ein Vorschlag überhaupt anstoßen darf; alles
+  // andere (Inventar, Messwerte) ist ohnehin harmlos und braucht keinen Assistenten.
+  prepare_reboot(p) {
+    const agent_id = posInt(p.agent_id);
+    const type = p.type === "RESTART_SERVICE" ? "RESTART_SERVICE" : p.type === "REBOOT" ? "REBOOT" : null;
+    if (agent_id === null || type === null) return null;
+    if (type === "RESTART_SERVICE") {
+      const service = reqString(p.service, 100);
+      if (service === null) return null;
+      return { agent_id, type, params: { service } };
+    }
+    return { agent_id, type, params: {} };
+  },
   add_device(p) {
     const rack_id = posInt(p.rack_id);
     const name = reqString(p.name, 200);
@@ -5542,12 +6139,25 @@ const ASSISTANT_PARAM_VALIDATORS = {
 // network) — never a browser cross-origin request, so this needs no CORS/cookie handling at all.
 // Read-only fallback: reuses know's own existing KB-assistant endpoint rather than reimplementing
 // retrieval+answering here.
+// Zeitgrenze 8 s (Architekturbericht 2026-09-22, Wunsch 1): das war der einzige fetch() im ganzen
+// Stack ohne AbortController — antwortet know nicht, hing die Assistenten-Anfrage bis zum
+// Node-Standard-Timeout und blockierte den Rückfall auf „Aktion kenne ich nicht". Gleiche Größe
+// wie tickets/lib/know-search.js.
+const KNOW_TIMEOUT_MS = 8000;
 async function searchKnow(question) {
-  const res = await fetch("http://know:3000/api/assistant", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, history: [] }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetch("http://know:3000/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, history: [] }),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`know request failed (${res.status})`);
   return res.json();
 }
@@ -5701,8 +6311,16 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
     // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" rather than
     // being usable to probe anything.
-    const rawCustomerId = req.body.pageContext && req.body.pageContext.customerId;
-    const scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
+    const pageContext = req.body.pageContext || {};
+    const rawCustomerId = pageContext.customerId;
+    let scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
+    // Aktiver Kunde der Ops-Console (Vertrag 2.5): die Shell reicht die ZENTRALE Kunden-ID durch
+    // (`context.customer`, uuid). Sie begrenzt den Kontext auf diesen einen Kunden — sie ist
+    // ausdrücklich KEINE Autorisierungsquelle (Vertrag 1.1, Invariante): sie schränkt nur ein,
+    // was der Assistent überhaupt zu sehen bekommt, und jede echte Route prüft weiterhin selbst.
+    if (!Number.isInteger(scopeCustomerId) && typeof pageContext.customer === "string" && pageContext.customer) {
+      scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
+    }
     const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
     const history = (req.body.history || [])
       .slice(-6)
@@ -5726,7 +6344,14 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
         "von oben gezählt — nenne der Nutzer keine, wähle aus den unten pro Schrank aufgeführten 'freien Positionen' " +
         "einen Bereich, der mindestens height_u HE groß ist, und setze position_u auf dessen Anfang), " +
         "port_count (optional, Zahl, Standard 0), " +
-        "sfp_port_count (optional, Zahl, Standard 0), poe (optional, bool)\n\n" +
+        "sfp_port_count (optional, Zahl, Standard 0), poe (optional, bool)\n" +
+        "- device_dependencies: device_id (Pflicht, Zahl) — LESEND, beantwortet \"woran hängt dieses " +
+        "Gerät / welche Systeme hängen daran\" aus den erfassten Verknüpfungen\n" +
+        "- doku_gaps: customer_id (Pflicht, Zahl) — LESEND, beantwortet \"welche Dokumentation ist " +
+        "unvollständig oder veraltet\"\n" +
+        "- prepare_reboot: agent_id (Pflicht, Zahl), type (Pflicht, REBOOT oder RESTART_SERVICE), " +
+        "service (Pflicht NUR bei RESTART_SERVICE, string) — bereitet den Befehl VOR; ausgeführt " +
+        "wird er erst nach ausdrücklicher Bestätigung durch den Menschen\n\n" +
         "Aktuelle Daten (Kunden/Schränke/Geräte/Ports mit ihren echten IDs, sowie bestehende Verbindungen):\n" +
         context +
         "\nRegeln:\n" +
@@ -5771,6 +6396,10 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       // are always derived from known-good, type-checked values.
       parsed.params = validParams;
       parsed.api = { method: endpoint.method, path: endpoint.path(validParams) };
+      // Risiko reist mit (Vertrag 2.4): `critical` lässt das Widget die ausgeschriebene Eingabe
+      // „AUSFÜHREN" verlangen statt eines einfachen Klicks. Die Angabe kommt aus der festen
+      // Tabelle oben, nie aus der Modellantwort.
+      parsed.risk = endpoint.risk || "write";
       return res.json(parsed);
     }
 

@@ -1,0 +1,370 @@
+// console-api.test.js — die Fan-out-Endpunkte für die Ops-Console (Vertrag 2.2, 2026-09-22):
+// GET /api/internal/attention, /api/internal/search, /api/internal/reconcile, plus die
+// Redaktionsregeln aus Sicherheitsbericht 3.3.
+//
+// Gemockter Pool wie in central-customers.test.js — geprüft wird, WELCHE Abfrage mit welchen
+// Parametern und was aus dem Ergebnis wird, nicht ob Postgres die Abfrage versteht (das prüft
+// central-db.test.js gegen die echte Datenbank). Läuft deshalb ungated bei jedem `node --test`.
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const http = require("http");
+const { enabled } = require("./test-db");
+const {
+  buildAttention,
+  buildReconcile,
+  buildSummary,
+  redactConsoleSearch,
+  countRowsFor,
+  agentSeverity,
+  expirySeverity,
+  daysUntilIso,
+  internalConsoleRouter,
+} = require("./central-customers");
+
+function fakePool(rowsByPattern) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params) {
+      calls.push({ sql, params });
+      for (const [pattern, rows] of rowsByPattern) {
+        if (pattern.test(sql)) return { rows };
+      }
+      throw new Error(`Kein Fixture für Abfrage: ${sql}`);
+    },
+  };
+}
+
+const CENTRAL = "0f9a1c2d-3e4b-4a5c-8d9e-0a1b2c3d4e5f";
+const TARGET = "11111111-2222-4333-8444-555555555555";
+
+// --- Schwellen --------------------------------------------------------------------------------
+
+test("agentSeverity: > 24 h kritisch, > 1 h Warnung, nie gemeldet kritisch", () => {
+  assert.equal(agentSeverity(null), "critical");
+  assert.equal(agentSeverity(new Date(Date.now() - 2 * 3600 * 1000)), "warning");
+  assert.equal(agentSeverity(new Date(Date.now() - 30 * 3600 * 1000)), "critical");
+});
+
+test("expirySeverity: <= 7 Tage kritisch, sonst Warnung", () => {
+  assert.equal(expirySeverity(7), "critical");
+  assert.equal(expirySeverity(0), "critical");
+  assert.equal(expirySeverity(-3), "critical");
+  assert.equal(expirySeverity(8), "warning");
+  assert.equal(expirySeverity(null), "warning");
+});
+
+test("daysUntilIso: rechnet auf Tagesgrenzen, krummes Datum ergibt null", () => {
+  const morgen = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  assert.equal(daysUntilIso(morgen), 1);
+  assert.equal(daysUntilIso("kein Datum"), null);
+  assert.equal(daysUntilIso(""), null);
+});
+
+// --- Redaktion der Suche (Sicherheitsbericht 3.3) ----------------------------------------------
+
+test("Console-Suche liefert NIE Zugangsdaten", () => {
+  const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
+  const { results } = redactConsoleSearch(
+    [
+      { type: "Zugangsdaten", label: "Online-Banking", customerId: 1, customerName: "Musterfirma", link: "/kunden/1" },
+      { type: "Gerät", label: "sw-core-01", customerId: 1, customerName: "Musterfirma", link: "/kunden/1/geraete/3" },
+    ],
+    "example.test",
+    20,
+    index
+  );
+  assert.equal(results.length, 1);
+  assert.equal(results[0].type, "Gerät");
+  assert.ok(!JSON.stringify(results).includes("Online-Banking"));
+  // Regressionstest laut Auftrag Punkt 7: das Ergebnis enthält nie `type: "access_credentials"`
+  // bzw. dessen Anzeigenamen.
+  assert.ok(!results.some((r) => r.type === "Zugangsdaten" || r.type === "access_credentials"));
+});
+
+test("Console-Suche wirft ein Ergebnis mit Hardware-Kennung komplett weg", () => {
+  const index = new Map([[1, { id: CENTRAL, name: "Musterfirma" }]]);
+  const { results } = redactConsoleSearch(
+    [{ type: "Gerät", label: "x", customerId: 1, customerName: "M", link: "/x", machine_guid: "abc" }],
+    "example.test",
+    20,
+    index
+  );
+  // machine_guid reist heute gar nicht mit; der Filter ist der Riegel gegen eine spätere
+  // Erweiterung von globalSearch(), die ihn unbemerkt mitnähme.
+  assert.equal(results.length, 0);
+});
+
+test("Console-Suche baut uuid-Deep-Links und deckelt auf das Limit", () => {
+  const index = new Map([
+    [1, { id: CENTRAL, name: "Musterfirma" }],
+    [2, { id: null, name: "Nicht übernommen" }],
+  ]);
+  const { results } = redactConsoleSearch(
+    [
+      { type: "Gerät", label: "a", customerId: 1, customerName: "Musterfirma", link: "/kunden/1/geraete/3" },
+      { type: "Gerät", label: "b", customerId: 2, customerName: "Nicht übernommen", link: "/kunden/2/geraete/4" },
+      { type: "Gerät", label: "c", customerId: 1, customerName: "Musterfirma", link: "/kunden/1/geraete/5" },
+    ],
+    "example.test",
+    2,
+    index
+  );
+  assert.equal(results.length, 2);
+  assert.equal(results[0].url, `https://doku.example.test/?customer=${CENTRAL}#/kunden/1/geraete/3`);
+  assert.deepEqual(results[0].customer, { id: CENTRAL, name: "Musterfirma" });
+  // Ohne central_id gibt es keinen Kundenbezug und keinen ?customer= im Link.
+  assert.equal(results[1].url, "https://doku.example.test/#/kunden/2/geraete/4");
+  assert.equal(results[1].customer, null);
+});
+
+// --- Summary ------------------------------------------------------------------------------------
+
+test("buildSummary: jede Kachel hat ein kind, jede URL die zentrale ID", async () => {
+  const pool = fakePool([
+    [/FROM customers WHERE central_id/, [{ id: 7 }]],
+    [/FROM rmm_agents/, [{ id: 3, hostname: "srv01", last_contact: null }]],
+    [/FROM general_devices/, [{ n: 12 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 1 }]],
+    [/FROM documents/, [{ n: 4 }]],
+  ]);
+  const summary = await buildSummary(pool, CENTRAL, { domain: "example.test" });
+  const kinds = summary.items.map((i) => i.kind);
+  assert.deepEqual(kinds.slice(0, 5), ["count", "count", "alarm", "count", "license"]);
+  assert.ok(summary.items.every((i) => i.url.includes(`?customer=${CENTRAL}`)));
+  assert.ok(summary.items.every((i) => !i.url.includes("/kunden/7")));
+  // Der eine offline-Agent kommt als eigene Kachel mit kind "device" dazu.
+  const device = summary.items.find((i) => i.kind === "device");
+  assert.equal(device.label, "srv01");
+  assert.equal(device.severity, "critical"); // nie gemeldet
+});
+
+// --- Attention ----------------------------------------------------------------------------------
+
+function attentionPool(extra = []) {
+  return fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, [{ id: 3, hostname: "srv01", customer_id: 7, last_contact: new Date(Date.now() - 2 * 3600 * 1000) }]],
+    [
+      /FROM rmm_alerts al/,
+      [{ id: 9, customer_id: 7, device_name: "srv01", title: "Platte voll", severity: "critical", opened_at: new Date("2026-09-20T10:00:00Z"), acknowledged_by: "" }],
+    ],
+    [/FROM rmm_sync_suggestions s/, [{ customer_id: 7, n: 2, oldest: new Date("2026-09-19T08:00:00Z") }]],
+    [
+      /FROM rmm_enrollment_profiles p/,
+      [{ id: 15, name: "Standard", customer_id: 7, created_at: new Date("2026-08-01T00:00:00Z"), expires_at: null, agent_count: 0, expires_soon: false, stale_package: true }],
+    ],
+    ...extra,
+  ]);
+}
+
+test("buildAttention: Agent, Alarm, Vorschläge und unbefristetes Profil je als eigener Befund", async () => {
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test" });
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  assert.equal(byId["doku:agent-offline:3"].severity, "warning");
+  assert.equal(byId["doku:alert:9"].severity, "critical");
+  assert.equal(byId["doku:sync-suggestions:7"].severity, "info");
+  assert.equal(byId["doku:enrollment-no-expiry:15"].severity, "info");
+  assert.ok(items.every((i) => i.module === "doku"));
+  assert.ok(items.every((i) => i.customer && i.customer.id === CENTRAL));
+  assert.ok(items.every((i) => i.action.url.includes(`?customer=${CENTRAL}`)));
+});
+
+test("buildAttention: Rollout-Paket erneuern, wenn der Token bald abläuft und Agenten daran hängen", async () => {
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, []],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [
+      /FROM rmm_enrollment_profiles p/,
+      [
+        { id: 20, name: "Laichingen", customer_id: 7, created_at: new Date("2026-09-20T00:00:00Z"), expires_at: new Date("2026-09-25T00:00:00Z"), agent_count: 12, expires_soon: true, stale_package: false },
+        { id: 21, name: "Altes Paket", customer_id: 7, created_at: new Date("2026-07-01T00:00:00Z"), expires_at: new Date("2026-12-01T00:00:00Z"), agent_count: 0, expires_soon: false, stale_package: true },
+        { id: 22, name: "Frisch", customer_id: 7, created_at: new Date(), expires_at: new Date("2026-12-01T00:00:00Z"), agent_count: 3, expires_soon: false, stale_package: false },
+      ],
+    ],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  const renew = items.filter((i) => i.id.startsWith("doku:enrollment-renew:"));
+  assert.equal(renew.length, 2, "das frische Profil darf keinen Befund erzeugen");
+  assert.equal(renew.find((i) => i.id.endsWith(":20")).severity, "warning");
+  assert.ok(renew.find((i) => i.id.endsWith(":20")).problem.includes("12 Agenten"));
+  assert.equal(renew.find((i) => i.id.endsWith(":21")).severity, "info");
+});
+
+test("buildAttention: Zugangsdaten nur als Anzahl — nie der Name der Anwendung", async () => {
+  const expiringCredentials = async () => [
+    { id: 1, anwendung: "Online-Banking", customer_id: 7, rotate_date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10) },
+    { id: 2, anwendung: "Firewall-Admin", customer_id: 7, rotate_date: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10) },
+  ];
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", expiringCredentials });
+  const finding = items.find((i) => i.id === "doku:credentials-rotation:7");
+  assert.ok(finding, "Befund fehlt");
+  assert.equal(finding.object.label, "2 Einträge");
+  assert.equal(finding.severity, "critical"); // der schlimmste Einzelfall zählt (3 Tage)
+  const dump = JSON.stringify(items);
+  assert.ok(!dump.includes("Online-Banking"), "Anwendungsname darf nicht in der Antwort stehen");
+  assert.ok(!dump.includes("Firewall-Admin"), "Anwendungsname darf nicht in der Antwort stehen");
+});
+
+test("buildAttention: ablaufende Lizenz ist <= 7 Tagen kritisch, sonst Warnung", async () => {
+  const in3 = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const in20 = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  const expiringLicenses = async () => [
+    { id: 1, produkt: "Office", ablaufdatum: in3, customer_id: 7 },
+    { id: 2, produkt: "Antivirus", ablaufdatum: in20, customer_id: 7 },
+  ];
+  const { items } = await buildAttention(attentionPool(), { domain: "example.test", expiringLicenses });
+  assert.equal(items.find((i) => i.id === "doku:license:1").severity, "critical");
+  assert.equal(items.find((i) => i.id === "doku:license:2").severity, "warning");
+});
+
+test("buildAttention: ein Kunde ohne central_id bekommt keinen Kundenbezug untergeschoben", async () => {
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Nur lokal", central_id: null }]],
+    [/FROM rmm_agents a JOIN customers/, [{ id: 3, hostname: "srv01", customer_id: 7, last_contact: null }]],
+    [/FROM rmm_alerts al/, []],
+    [/FROM rmm_sync_suggestions s/, []],
+    [/FROM rmm_enrollment_profiles p/, []],
+  ]);
+  const { items } = await buildAttention(pool, { domain: "example.test" });
+  assert.equal(items[0].customer, null);
+  assert.ok(!items[0].action.url.includes("?customer="));
+});
+
+// --- Reconcile ------------------------------------------------------------------------------------
+
+test("countRowsFor: zählt je Tabelle und summiert", async () => {
+  const pool = fakePool([[/SELECT \(SELECT count/, [{ general_devices: 3, locations: 1, racks: 0, documents: 2, assets: 0, access_credentials: 0, licenses: 0, it_users: 0, providers: 0, vlans: 0 }]]]);
+  const { counts, total } = await countRowsFor(pool, 7);
+  assert.equal(total, 6);
+  assert.equal(counts.general_devices.n, 3);
+  assert.equal(counts.documents.label, "Dokumente");
+});
+
+test("buildReconcile: meldet nicht übernommene Kunden und nur Merge-Quellen MIT Daten", async () => {
+  let countCall = 0;
+  const pool = {
+    async query(sql) {
+      if (/central_id IS NULL AND deleted_at IS NULL/.test(sql)) return { rows: [{ id: 3, name: "Nur lokal" }] };
+      if (/merged_into_central_id IS NOT NULL/.test(sql)) {
+        return {
+          rows: [
+            { id: 7, name: "Alt GmbH", central_id: CENTRAL, merged_into_central_id: TARGET, merge_seen_at: new Date("2026-09-22T09:00:00Z"), target_local_id: 8, target_name: "Neu GmbH" },
+            { id: 9, name: "Leer GmbH", central_id: "x", merged_into_central_id: TARGET, merge_seen_at: null, target_local_id: 8, target_name: "Neu GmbH" },
+          ],
+        };
+      }
+      if (/SELECT \(SELECT count/.test(sql)) {
+        countCall += 1;
+        const empty = { general_devices: 0, locations: 0, racks: 0, documents: 0, assets: 0, access_credentials: 0, licenses: 0, it_users: 0, providers: 0, vlans: 0 };
+        return { rows: [countCall === 1 ? { ...empty, general_devices: 4 } : empty] };
+      }
+      throw new Error(`Kein Fixture für Abfrage: ${sql}`);
+    },
+  };
+  const data = await buildReconcile(pool);
+  assert.equal(data.unadopted, 1);
+  assert.deepEqual(data.unadoptedNames, ["Nur lokal"]);
+  assert.equal(data.mergedSourcesWithData.length, 1, "eine Quelle ohne Datensätze darf nicht gemeldet werden");
+  assert.equal(data.mergedSourcesWithData[0].localId, 7);
+  assert.equal(data.mergedSourcesWithData[0].rows, 4);
+  assert.equal(data.mergedSourcesWithData[0].targetLocalId, 8);
+});
+
+// --- Router ---------------------------------------------------------------------------------------
+
+test("internalConsoleRouter: Auth, Fehlersemantik und Header-Disziplin", { skip: !enabled }, async (t) => {
+  const express = require("express");
+
+  function serve(opts) {
+    const app = express();
+    app.use("/api/internal", internalConsoleRouter(opts));
+    app.use("/api/internal", (req, res) => res.status(403).json({ error: "App-Secret" }));
+    const server = http.createServer(app);
+    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+  }
+  async function get(server, path, headers) {
+    const { port } = server.address();
+    const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: headers || {} });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return { status: res.status, body };
+  }
+
+  await t.test("falsches Secret -> 404, nie 403", async () => {
+    const server = await serve({ getPool: () => fakePool([]), secret: "geheim", domain: "example.test", search: async () => [] });
+    assert.equal((await get(server, "/api/internal/attention")).status, 404);
+    assert.equal((await get(server, "/api/internal/search?q=ab", { "X-Internal-Auth": "falsch" })).status, 404);
+    server.close();
+  });
+
+  await t.test("leeres Secret lehnt alles ab (fail-closed)", async () => {
+    const server = await serve({ getPool: () => fakePool([]), secret: "", domain: "example.test", search: async () => [] });
+    assert.equal((await get(server, "/api/internal/reconcile", { "X-Internal-Auth": "" })).status, 404);
+    server.close();
+  });
+
+  await t.test("X-Authentik-Header sind für diese Routen bedeutungslos", async () => {
+    const server = await serve({ getPool: () => fakePool([]), secret: "geheim", domain: "example.test", search: async () => [] });
+    // Mit gefälschten Authentik-Headern, aber ohne Secret: weiterhin 404.
+    const res = await get(server, "/api/internal/attention", {
+      "X-Authentik-Username": "akadmin",
+      "X-Authentik-Groups": "admins",
+    });
+    assert.equal(res.status, 404);
+    server.close();
+  });
+
+  await t.test("Suche: < 2 Zeichen liefert leer, ohne die Suchfunktion zu rufen", async () => {
+    let called = 0;
+    const server = await serve({
+      getPool: () => fakePool([]),
+      secret: "geheim",
+      domain: "example.test",
+      search: async () => {
+        called += 1;
+        return [];
+      },
+    });
+    const res = await get(server, "/api/internal/search?q=a", { "X-Internal-Auth": "geheim" });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { results: [] });
+    assert.equal(called, 0);
+    server.close();
+  });
+
+  await t.test("Suche: limit wird serverseitig auf 20 gedeckelt", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({
+      type: "Gerät",
+      label: `g${i}`,
+      customerId: 7,
+      customerName: "Musterfirma",
+      link: `/kunden/7/geraete/${i}`,
+    }));
+    const server = await serve({
+      getPool: () => fakePool([[/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]]]),
+      secret: "geheim",
+      domain: "example.test",
+      search: async () => many,
+    });
+    const res = await get(server, "/api/internal/search?q=ab&limit=999", { "X-Internal-Auth": "geheim" });
+    assert.equal(res.body.results.length, 20);
+    server.close();
+  });
+
+  await t.test("unbekannter Pfad fällt an die App-eigene Sperre durch", async () => {
+    const server = await serve({ getPool: () => fakePool([]), secret: "geheim", domain: "example.test", search: async () => [] });
+    const res = await get(server, "/api/internal/irgendwas", { "X-Internal-Auth": "geheim" });
+    assert.equal(res.status, 403);
+    server.close();
+  });
+});

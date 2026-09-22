@@ -23,7 +23,49 @@ internal static class CommandRunner
     // denkbare Absender ist.
     private static readonly Regex ServiceName = new(@"^[A-Za-z0-9_.\-]{1,80}$", RegexOptions.Compiled);
 
-    public static async Task<Outcome> RunAsync(string type, JsonElement pars, string serverUrl)
+    // Obergrenze je Typ (Sicherheitsbericht 1.13, AP-4).
+    //
+    // expiresAt taugt allein nicht als Zeitgrenze: RUN_INVENTORY läuft 24 Stunden lang nicht ab,
+    // und ein Inventarlauf, der sich an einem Domain Controller festbeißt, hielte so lange die
+    // gesamte Dienstschleife an — keine Heartbeats, keine Messwerte, keine Befehle. Nach außen
+    // sieht das aus wie ein toter Agent.
+    //
+    // Die Grenzen sind großzügig: ein vollständiges Inventar eines großen DC braucht Minuten, nicht
+    // Stunden. Wer sie reißt, hängt.
+    public static TimeSpan LimitFor(string type) => type switch
+    {
+        "RUN_INVENTORY"   => TimeSpan.FromMinutes(30),
+        "RUN_METRICS"     => TimeSpan.FromMinutes(5),
+        "RESTART_SERVICE" => TimeSpan.FromMinutes(5),   // 2 x 60 s Warten plus Luft
+        "REBOOT"          => TimeSpan.FromMinutes(2),
+        _                 => TimeSpan.FromMinutes(5),
+    };
+
+    // Umhüllt die eigentliche Ausführung mit der Zeitgrenze. Der Lauf selbst wird dabei NICHT
+    // abgeschossen — eine halb durchgelaufene WMI-Abfrage mitten im Prozess abzubrechen ist auf
+    // Windows nicht verlässlich möglich. Erreicht wird das, worauf es ankommt: die Schleife ist
+    // wieder frei, der Server bekommt ein Ergebnis, und der Befehl bleibt nicht ewig 'running'
+    // (serverseitig fängt ihn zusätzlich die Karenz aus command-state.js ab).
+    public static async Task<Outcome> RunAsync(string type, JsonElement pars, string serverUrl, CancellationToken ct = default)
+    {
+        var work = ExecuteAsync(type, pars, serverUrl, ct);
+        try
+        {
+            var finished = await Task.WhenAny(work, Task.Delay(Timeout.InfiniteTimeSpan, ct));
+            if (finished == work) return await work;
+        }
+        catch (OperationCanceledException)
+        {
+            // Task.Delay wirft beim Abbruch — das ist der erwartete Weg hier, kein Fehler.
+        }
+        // Damit ein spaeter doch noch scheiternder Lauf den Prozess nicht ueber eine unbeobachtete
+        // Ausnahme mitnimmt.
+        _ = work.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        Config.Log($"Befehl {type}: Zeitgrenze erreicht, Ausfuehrung laeuft im Hintergrund weiter");
+        return new Outcome(false, 4, "Zeitgrenze erreicht — der Befehl wurde als fehlgeschlagen gemeldet");
+    }
+
+    private static async Task<Outcome> ExecuteAsync(string type, JsonElement pars, string serverUrl, CancellationToken ct)
     {
         try
         {
@@ -54,6 +96,10 @@ internal static class CommandRunner
                         sc.Stop();
                         sc.WaitForStatus(ServiceControllerStatus.Stopped, wait);
                     }
+                    // Zwischen Stoppen und Starten: ist die Zeit abgelaufen, den Dienst NICHT mehr
+                    // anfassen — sonst steht am Ende womoeglich ein halb gestarteter Dienst, ueber
+                    // den niemand mehr etwas erfaehrt.
+                    ct.ThrowIfCancellationRequested();
                     sc.Start();
                     sc.WaitForStatus(ServiceControllerStatus.Running, wait);
                     return new Outcome(true, 0, $"{name} neu gestartet");
@@ -75,6 +121,10 @@ internal static class CommandRunner
                 default:
                     return new Outcome(false, 3, $"Unbekannter Befehlstyp {type}");
             }
+        }
+        catch (OperationCanceledException)
+        {
+            return new Outcome(false, 4, "Zeitgrenze erreicht — Ausfuehrung abgebrochen");
         }
         catch (Exception ex)
         {

@@ -57,6 +57,127 @@ function dispatchRoute(result) {
   return result;
 }
 
+// --- Tabellen barrierefrei nachrüsten (Frontend-Befund 5) ---------------------------------------
+//
+// doku rendert Tabellen an 18 Stellen in drei Dateien, jede als Vorlagenzeichenkette. Keine hatte
+// `scope="col"` oder eine `<caption>`. Statt 18 Vorlagen einzeln anzufassen (und die nächste neue
+// wieder zu vergessen) läuft die Ergänzung hier mechanisch über den fertig gerenderten Baum:
+// jede Kopfzelle bekommt `scope="col"`, jede Tabelle eine unsichtbare Beschriftung. Der Text
+// kommt aus `data-caption`, sonst aus der nächsten Überschrift darüber — so liest ein
+// Screenreader „Tabelle: Zugangsdaten" statt „Tabelle mit 6 Spalten".
+//
+// Ein MutationObserver statt eines Aufrufs je Render: die Ansichten bauen ihr Markup an sehr
+// vielen Stellen nach (Nachladen, Filter, Dialoge, assets-ui.js/documents-ui.js), und jede
+// vergessene Aufrufstelle wäre eine Tabelle ohne Beschriftung.
+function nearestTableLabel(table) {
+  let node = table;
+  while (node && node !== document.body) {
+    let sib = node.previousElementSibling;
+    while (sib) {
+      if (/^H[1-6]$/.test(sib.tagName)) return sib.textContent.trim();
+      const inner = sib.querySelector && sib.querySelector("h1, h2, h3, h4");
+      if (inner) return inner.textContent.trim();
+      sib = sib.previousElementSibling;
+    }
+    node = node.parentElement;
+  }
+  return "";
+}
+
+function enhanceTables(root) {
+  const scope = root && root.querySelectorAll ? root : document;
+  scope.querySelectorAll("table:not([data-a11y])").forEach((table) => {
+    table.setAttribute("data-a11y", "1");
+    table.querySelectorAll("thead th:not([scope])").forEach((th) => {
+      // Eine leere Kopfzelle (Aktionsspalte, Auswahlkästchen) ist keine Spaltenüberschrift —
+      // `scope="col"` darauf würde nur „leer" vorlesen lassen.
+      if (th.textContent.trim() || th.querySelector("input, button")) th.setAttribute("scope", "col");
+    });
+    if (!table.querySelector("caption")) {
+      const label = table.getAttribute("data-caption") || nearestTableLabel(table);
+      if (label) {
+        const cap = document.createElement("caption");
+        cap.className = "sr-only";
+        cap.textContent = label;
+        table.prepend(cap);
+      }
+    }
+  });
+}
+
+{
+  const observer = new MutationObserver((records) => {
+    for (const rec of records) {
+      for (const node of rec.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.tagName === "TABLE" || node.querySelector?.("table")) enhanceTables(node.parentElement || node);
+      }
+    }
+  });
+  document.addEventListener("DOMContentLoaded", () => {
+    enhanceTables(document);
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+}
+
+// --- Deep-Link `?customer=<zentrale uuid>` (Vertrag Punkt 4, Architektur Z5) ---------------------
+//
+// Die Ops-Console kennt nur die ZENTRALE Kunden-ID. doku arbeitet intern mit seiner lokalen,
+// numerischen id (sie steckt in Fremdschlüsseln, Exporten und alten Lesezeichen — Z5 sagt
+// ausdrücklich, dass sie bleibt). Gelesen wird `customer=` an beiden Stellen: in der echten
+// Query der Seite (`?customer=…#/…`, die Form, die die Console baut) und in der Query hinter dem
+// Hash (`#/…?customer=…`, die Form, die ein handgebautes Lesezeichen haben kann).
+// `kunde=<lokale id>` bleibt unverändert gültig.
+// Die Auswertung selbst steht in deep-link.js (dieselbe Datei prüft deep-link.test.js ohne DOM).
+// Zentrale ID -> lokale id. Klein gehalten und gemerkt: die Auflösung passiert beim allerersten
+// Rendern, bevor irgendeine Liste geladen ist.
+const centralIdCache = new Map();
+async function localIdForCentral(centralId) {
+  if (centralIdCache.has(centralId)) return centralIdCache.get(centralId);
+  try {
+    const { customer } = await api(`/api/customers/by-central/${encodeURIComponent(centralId)}`);
+    centralIdCache.set(centralId, customer.id);
+    return customer.id;
+  } catch {
+    centralIdCache.set(centralId, null);
+    return null;
+  }
+}
+
+// Der aktive Kunde der Console als zentrale ID — vom Assistenten mitgeschickt, damit sein Kontext
+// auf diesen Kunden begrenzt bleibt (Auftrag Punkt 5).
+let activeCentralCustomerId = null;
+
+// Löst `?customer=<uuid>` auf und schreibt den Hash auf die echte Route um. Gibt true zurück,
+// wenn umgeleitet wurde (der Aufrufer bricht seinen Durchlauf dann ab — `hashchange` kommt gleich).
+async function resolveCustomerDeepLink(hash, query) {
+  const plan = window.dokuDeepLink.planDeepLink(hash, window.location.search, query.toString());
+  if (plan.kind === "none") return false;
+  activeCentralCustomerId = plan.centralId;
+  // `?customer=` an einer Route, die den Kunden schon im Pfad trägt: nur den Kontext merken.
+  if (plan.kind === "context") {
+    if (window.location.search) history.replaceState(null, "", window.location.pathname + window.location.hash);
+    return false;
+  }
+  const raw = plan.centralId;
+  const target = plan.toHash;
+  const localId = await localIdForCentral(raw);
+  if (localId === null) {
+    setHeaderPath();
+    view.innerHTML = `
+      <div class="empty-state">
+        <h2>Dieser Kunde ist in doku nicht angebunden</h2>
+        <p>Der Kundenstamm kennt ihn, die Dokumentation noch nicht. Über „Kunde anbinden“ auf der Kundenliste holen Sie ihn her.</p>
+        <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
+      </div>`;
+    history.replaceState(null, "", window.location.pathname + window.location.hash);
+    return true;
+  }
+  history.replaceState(null, "", window.location.pathname);
+  window.location.hash = target(localId);
+  return true;
+}
+
 const TYPE_LABELS = {
   switch: "Switch",
   patchpanel: "Patchfeld",
@@ -325,6 +446,7 @@ async function api(path, opts) {
 // --- Dialog (focus trap + Escape, same pattern as know.emha.app) ---
 let dialogKeydownHandler = null;
 let dialogPreviouslyFocused = null;
+let dialogReleaseTrap = null;
 
 function getFocusable(container) {
   return Array.from(
@@ -336,8 +458,41 @@ function getFocusable(container) {
 
 function openDialog(html) {
   dialogContent.innerHTML = html;
+  // Einige Dialoge bringen eine eigene .dialog-card im Inhalt mit (Enrollment-Token). Ohne
+  // role/aria-modal bekommt ein Screenreader keinen Hinweis, dass der Rest der Seite gerade
+  // nicht gemeint ist (Frontend-Befund 6). Die äußere Karte in index.html hat beides schon;
+  // hier werden die inneren mechanisch nachgezogen.
+  dialogContent.querySelectorAll(".dialog-card").forEach((card) => {
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-modal", "true");
+  });
+  // Eine Überschrift im Dialog ist sein Name — ohne aria-labelledby liest ein Screenreader nur
+  // „Dialog".
+  const heading = dialogContent.querySelector("h2, h3");
+  if (heading) {
+    if (!heading.id) heading.id = `dialog-title-${Math.random().toString(36).slice(2, 9)}`;
+    dialogContent.setAttribute("aria-labelledby", heading.id);
+  } else {
+    dialogContent.removeAttribute("aria-labelledby");
+  }
   dialogOverlay.classList.remove("hidden");
   dialogPreviouslyFocused = document.activeElement;
+  // Gemeinsame Fokusfalle, wenn die Shell sie mitbringt (Vertrag 2.5) — sonst die eigene unten.
+  // Sie darf nur EINE von beiden sein, sonst springt der Fokus bei Tab doppelt.
+  // shared/dialog.js: trap(el, { onClose }) registriert die Falle (kein Rückgabewert), release()
+  // gibt den Fokus an den Öffner zurück. onClose wird bei Escape gerufen und schließt hier.
+  if (window.stackDialog && typeof window.stackDialog.trap === "function") {
+    try {
+      window.stackDialog.trap(dialogContent, { onClose: closeDialog, returnFocusTo: dialogPreviouslyFocused });
+      dialogReleaseTrap = () => window.stackDialog.release();
+      const focusableShared = getFocusable(dialogContent);
+      (focusableShared[0] || dialogContent).focus();
+      return;
+    } catch {
+      // Gemeinsame Falle nicht nutzbar (andere Signatur) — die eigene unten übernimmt.
+      dialogReleaseTrap = null;
+    }
+  }
   const focusable = getFocusable(dialogContent);
   (focusable[0] || dialogContent).focus();
   dialogKeydownHandler = (ev) => {
@@ -365,6 +520,10 @@ function openDialog(html) {
 function closeDialog() {
   dialogOverlay.classList.add("hidden");
   dialogContent.innerHTML = "";
+  if (dialogReleaseTrap) {
+    dialogReleaseTrap();
+    dialogReleaseTrap = null;
+  }
   if (dialogKeydownHandler) {
     dialogOverlay.removeEventListener("keydown", dialogKeydownHandler);
     dialogKeydownHandler = null;
@@ -424,6 +583,20 @@ function closeRowMoreMenu() {
 // scope (see route() and renderRackEditor() below).
 window.opsAssistantContext = null;
 
+// Die Positivliste des Widgets kennt nur die vier Schreibaktionen von 2026-09. Die lesenden
+// Fähigkeiten (Abhängigkeiten, Doku-Lücken) und der Neustart-VORSCHLAG kommen hier dazu —
+// erlaubt wird damit nur, dass das Widget die Adresse überhaupt aufrufen darf; ob der Nutzer das
+// Recht hat, entscheidet weiterhin die Route selbst (server.js, requirePermission).
+window.opsAssistantAllowedActions = [
+  { method: "POST", pattern: /^\/api\/connections$/ },
+  { method: "DELETE", pattern: /^\/api\/connections\/\d+$/ },
+  { method: "PATCH", pattern: /^\/api\/devices\/\d+$/ },
+  { method: "POST", pattern: /^\/api\/racks\/\d+\/devices$/ },
+  { method: "GET", pattern: /^\/api\/general-devices\/\d+\/relations$/ },
+  { method: "GET", pattern: /^\/api\/customers\/\d+\/doku-luecken$/ },
+  { method: "POST", pattern: /^\/api\/agents\/\d+\/commands$/ },
+];
+
 function route() {
   closeRowMoreMenu();
   window.opsAssistantContext = null;
@@ -431,8 +604,24 @@ function route() {
   const hash = rawHash || "/";
   const query = new URLSearchParams(queryString || "");
   const parts = hash.split("/").filter(Boolean);
+  // Deep-Link der Console zuerst: `?customer=<uuid>` wird auf die echte Route umgeschrieben,
+  // danach läuft route() über hashchange erneut. dispatchRoute fängt einen Fehler dabei ab.
+  if (new URLSearchParams(window.location.search).has("customer") || query.has("customer")) {
+    return dispatchRoute(
+      resolveCustomerDeepLink(hash, query).then((redirected) => {
+        if (!redirected) routeAfterCustomer(hash, parts, query, queryString);
+      })
+    );
+  }
+  return routeAfterCustomer(hash, parts, query, queryString);
+}
+
+function routeAfterCustomer(hash, parts, query, queryString) {
+  // Nur die Kundenliste blendet die Kopfzeilen-Suche aus (sie hat ein eigenes, größeres Feld) —
+  // überall sonst ist sie der einzige Sucheinstieg und muss wieder da sein.
+  setHeaderSearchVisible(true);
   if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
-    window.opsAssistantContext = { customerId: Number(parts[1]) };
+    window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
   }
   if (parts.length === 0) return dispatchRoute(renderCustomerList());
   if (parts[0] === "vorlagen") return dispatchRoute(renderTemplates());
@@ -446,6 +635,11 @@ function route() {
     return;
   }
   if (parts[0] === "verwaltung" && parts[1] === "asset-typen") return dispatchRoute(renderAssetTypesView());
+  // Verwaltung (Ops-Console 2026-09-22): alles, was die Kundenliste bisher als Anhängsel trug —
+  // der Papierkorb stand unter der Kundenliste und war dort für die tägliche Arbeit im Weg.
+  if (parts[0] === "verwaltung" && parts[1] === "papierkorb") return dispatchRoute(renderTrashView());
+  if (parts[0] === "verwaltung" && parts[1] === "abgleich") return dispatchRoute(renderReconcileView());
+  if (parts[0] === "verwaltung" && parts.length === 1) return dispatchRoute(renderVerwaltungView());
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
@@ -645,12 +839,60 @@ document.addEventListener("keydown", (ev) => {
 // showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
 // die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
 let kundenShowInactive = false;
+// Das Suchfeld in der Kopfzeile und das große auf der Kundenseite taten dasselbe — zwei Felder
+// nebeneinander, die dieselbe Route abfragen (UX-Konzept, Auftrag Punkt 1: „doppelte Suchfelder
+// in der Kundenübersicht zusammenführen"). Auf der Kundenliste bleibt nur das große; überall
+// sonst bleibt das in der Kopfzeile, weil es dort das einzige ist.
+function setHeaderSearchVisible(visible) {
+  document.getElementById("header-search-wrap")?.classList.toggle("hidden", !visible);
+}
+
+// Eine Risikozeile je Kunde (Auftrag Punkt 1). Status nie nur farbig — jede Angabe trägt ihr
+// Wort, und die Zeichen ✕ / ! / – stehen zusätzlich davor (Bauregel 21).
+function customerRiskHtml(risk) {
+  if (!risk) return "";
+  const parts = [];
+  if (risk.agentsOffline > 0)
+    parts.push({ level: "fail", text: `${risk.agentsOffline} ${risk.agentsOffline === 1 ? "Agent" : "Agenten"} nicht erreichbar` });
+  if (risk.openAlerts > 0) parts.push({ level: "warn", text: `${risk.openAlerts} offene ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}` });
+  if (risk.expiring > 0) parts.push({ level: "warn", text: `${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen` });
+  if (risk.pendingSuggestions > 0)
+    parts.push({ level: "info", text: `${risk.pendingSuggestions} ${risk.pendingSuggestions === 1 ? "Vorschlag" : "Vorschläge"} offen` });
+  if (risk.mergePending) parts.push({ level: "warn", text: "Zusammenführung nicht nachgezogen" });
+  if (parts.length === 0) parts.push({ level: "ok", text: "ohne Befund" });
+  const mark = { fail: "✕", warn: "!", info: "i", ok: "✓" };
+  const cls = { fail: "status-fail", warn: "status-warn", info: "muted", ok: "status-ok" };
+  return `<div class="kunden-risiko">${parts
+    .map((p) => `<span class="${cls[p.level]}"><span aria-hidden="true">${mark[p.level]}</span> ${escapeHtml(p.text)}</span>`)
+    .join('<span class="muted" aria-hidden="true"> · </span>')}</div>`;
+}
+
+function lastActivityHtml(risk) {
+  if (!risk || !risk.lastActivityAt) return `<span class="muted">keine Aktivität erfasst</span>`;
+  const ms = Date.now() - new Date(risk.lastActivityAt).getTime();
+  return `<span class="muted">zuletzt bearbeitet ${escapeHtml(relativeTimeDe(ms))}</span>`;
+}
+
 async function renderCustomerList() {
   setHeaderPath();
+  setHeaderSearchVisible(false);
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
   const { customers: allCustomers } = await api("/api/customers");
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
+  const customerRowHtml = (c) => `
+        <div class="list-row" data-customer-row data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
+          <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+            <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</div>
+            <div class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Risiken werden geprüft …</span></div>
+            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}</div>
+          </a>
+          <div class="actions">
+            <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
+            <a class="btn btn-ghost" href="#/kunden/${c.id}/schraenke">Schränke</a>
+          </div>
+        </div>
+      `;
   view.innerHTML = `
     <div class="view-header">
       <h1>Kunden</h1>
@@ -659,15 +901,16 @@ async function renderCustomerList() {
           { label: "Geräte-Vorlagen", href: "#/vorlagen" },
           { label: "Änderungsverlauf", href: "#/verlauf" },
           { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
-          ...(meState.isAdmin ? [{ label: "Asset-Typen", href: "#/verwaltung/asset-typen" }] : []),
+          { label: "Verwaltung", href: "#/verwaltung" },
         ])}
         <a class="btn btn-ghost" href="#/rmm">RMM</a>
-        ${meState.canWrite ? `<button class="btn btn-primary" id="new-customer-btn">+ Neuer Kunde</button>` : ""}
+        ${meState.canWrite ? `<button class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
       </div>
     </div>
     <div class="kunden-search-wrap">
       <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-      <input id="kunden-search" class="kunden-search-input" type="text" placeholder="Kunden, Geräte, IPs, Benutzer, Zugangsdaten durchsuchen...">
+      <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
+      <input id="kunden-search" class="kunden-search-input" type="text" placeholder="Kunden, Geräte, IPs, Benutzer durchsuchen...">
     </div>
     <div id="kunden-search-results" class="hidden"></div>
     ${
@@ -683,102 +926,95 @@ async function renderCustomerList() {
         customers.length === 0
           ? `<div class="empty-state">
               <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
-              <h2>Noch keine Kunden angelegt</h2>
-              <p>Lege den ersten Kunden an, um Schränke und IT-Dokumentation zu erfassen.</p>
-              ${meState.canWrite ? `<button class="btn btn-primary" id="empty-new-customer-btn">+ Neuer Kunde</button>` : ""}
+              <h2>Noch kein Kunde angebunden</h2>
+              <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
+              ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
             </div>`
-          : customers
-              .map(
-                (c) => `
-        <div class="list-row">
-          <a href="#/kunden/${c.id}" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
-            <div class="name">${escapeHtml(c.name)}${c.number ? ` <span class="muted" style="font-weight:normal;">${escapeHtml(c.number)}</span>` : ""}${c.active === false ? ` <span class="status-fail">inaktiv</span>` : ""}</div>
-            <div class="meta">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}${c.notes ? " · " + escapeHtml(c.notes) : ""}</div>
-          </a>
-          <div class="actions">
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/it-doku">Doku</a>
-            <a class="btn btn-ghost" href="#/kunden/${c.id}/schraenke">Schränke</a>
-          </div>
-        </div>
-      `
-              )
-              .join("")
+          : customers.map(customerRowHtml).join("")
       }
+      <p class="muted hidden" id="kunden-filter-empty">Kein Kunde passt zu diesem Filter. <button type="button" class="btn btn-ghost btn-sm" id="kunden-filter-reset">Filter zurücksetzen</button></p>
     </div>
   `;
-  document.getElementById("new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
+  document.getElementById("link-customer-btn")?.addEventListener("click", () => openLinkCustomerDialog());
+  document.getElementById("empty-link-customer-btn")?.addEventListener("click", () => openLinkCustomerDialog());
   document.getElementById("kunden-show-inactive")?.addEventListener("change", (ev) => {
     kundenShowInactive = ev.target.checked;
     renderCustomerList();
   });
-
-  // Papierkorb (A5, Kap. 34): gelöschte Kunden 30 Tage lang zurückholen — nur Admins sehen ihn.
-  if (meState.isAdmin) {
-    api("/api/customers-deleted").then(({ items }) => {
-      if (!items.length || !view.contains(document.getElementById("new-customer-btn") || view.firstElementChild)) return;
-      const section = document.createElement("section");
-      section.className = "dash-card";
-      section.style.marginTop = "var(--space-5)";
-      section.innerHTML = `
-        <header class="dash-card-head"><h2>Papierkorb</h2><span class="muted">${items.length}</span></header>
-        <ul class="rel-list">${items.map((c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
-          <strong>${escapeHtml(c.name)}</strong>
-          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${new Date(c.deleted_at).toLocaleString("de-DE")} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${new Date(c.purge_at).toLocaleDateString("de-DE")}</span>
-          <button type="button" class="btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" style="margin-left:auto;">Wiederherstellen</button>
-        </li>`).join("")}</ul>`;
-      view.appendChild(section);
-      section.querySelectorAll(".customer-restore-btn").forEach((b) => b.addEventListener("click", async () => {
-        try { await api(`/api/customers/${b.dataset.id}/restore`, { method: "POST" }); renderCustomerList(); }
-        catch (err) { alert(err.message || "Wiederherstellen fehlgeschlagen."); }
-      }));
-    }).catch(() => {});
-  }
-  document.getElementById("empty-new-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
   wireToolsMenu();
 
-  // Same live-search-as-you-type behaviour that used to live on its own #/suche page — now the
-  // primary way in on the Kunden page itself instead of a small link to a separate view.
+  // Risiken und letzte Aktivität (Auftrag Punkt 1: zuerst Risiken, dann Bestand). Nachgeladen,
+  // damit die Liste selbst sofort steht — die Abfrage geht über sechs Tabellen.
+  api("/api/customer-risks")
+    .then(({ risks }) => {
+      const byId = new Map(risks.map((r) => [String(r.id), r]));
+      view.querySelectorAll("[data-risk-for]").forEach((slot) => {
+        const r = byId.get(slot.dataset.riskFor);
+        slot.innerHTML = `${customerRiskHtml(r)}<div class="meta">${lastActivityHtml(r)}</div>`;
+      });
+    })
+    .catch(() => {
+      view.querySelectorAll("[data-risk-for]").forEach((slot) => {
+        slot.innerHTML = `<span class="muted">– Risiken nicht abrufbar</span>`;
+      });
+    });
+
+  // Ein Feld für beides: tippen filtert sofort die Kundenliste (lokal, ohne Anfrage), und ab
+  // zwei Zeichen kommen zusätzlich die Volltexttreffer aus der ganzen Dokumentation dazu.
   const searchInput = document.getElementById("kunden-search");
   const searchResultsEl = document.getElementById("kunden-search-results");
-  const customerListEl = document.getElementById("customer-list");
+  const filterEmptyEl = document.getElementById("kunden-filter-empty");
   let kundenSearchTimeout;
+
+  function applyLocalFilter(q) {
+    const needle = q.toLowerCase();
+    let shown = 0;
+    view.querySelectorAll("[data-customer-row]").forEach((row) => {
+      const hit = !needle || row.dataset.name.includes(needle);
+      row.classList.toggle("hidden", !hit);
+      if (hit) shown += 1;
+    });
+    filterEmptyEl?.classList.toggle("hidden", shown > 0 || !needle);
+  }
+
+  document.getElementById("kunden-filter-reset")?.addEventListener("click", () => {
+    searchInput.value = "";
+    searchInput.dispatchEvent(new Event("input"));
+    searchInput.focus();
+  });
+
   searchInput.addEventListener("input", () => {
     clearTimeout(kundenSearchTimeout);
     const q = searchInput.value.trim();
-    if (q.length === 0) {
+    applyLocalFilter(q);
+    if (q.length < 2) {
       searchResultsEl.classList.add("hidden");
       searchResultsEl.innerHTML = "";
-      customerListEl.classList.remove("hidden");
       return;
     }
     kundenSearchTimeout = setTimeout(() => runKundenSearch(q), 300);
   });
 
   async function runKundenSearch(q) {
-    customerListEl.classList.add("hidden");
     searchResultsEl.classList.remove("hidden");
-    if (q.length < 2) {
-      searchResultsEl.innerHTML = `<p class="muted">Mindestens 2 Zeichen eingeben.</p>`;
-      return;
-    }
-    searchResultsEl.innerHTML = `<p class="muted">Suche...</p>`;
+    searchResultsEl.innerHTML = `<p class="muted" role="status">Sucht „${escapeHtml(q)}" …</p>`;
     const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
     if (searchInput.value.trim() !== q) return; // a newer keystroke already superseded this request
     if (results.length === 0) {
-      searchResultsEl.innerHTML = `<p class="muted">Keine Treffer.</p>`;
+      searchResultsEl.innerHTML = `<p class="muted">Keine Treffer in der Dokumentation.</p>`;
       return;
     }
-    searchResultsEl.innerHTML = `<div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Typ</th><th>Treffer</th><th>Kunde</th><th></th></tr></thead>
+    searchResultsEl.innerHTML = `<h2 class="sr-only">Treffer in der Dokumentation</h2>
+      <div class="table-wrap"><table class="data-table" data-caption="Treffer in der Dokumentation">
+      <thead><tr><th scope="col">Typ</th><th scope="col">Treffer</th><th scope="col">Kunde</th></tr></thead>
       <tbody>
         ${results
           .map(
             (r) => `
           <tr>
             <td>${escapeHtml(r.type)}</td>
-            <td>${escapeHtml(r.label)}</td>
+            <td><a href="#${escapeHtml(r.link)}">${escapeHtml(r.label)}</a></td>
             <td>${escapeHtml(r.customerName)}</td>
-            <td><a class="btn-icon" href="#${r.link}" title="Öffnen">→</a></td>
           </tr>`
           )
           .join("")}
@@ -787,26 +1023,117 @@ async function renderCustomerList() {
   }
 }
 
-function openCustomerDialog(customer, onSaved) {
-  const isEdit = !!customer;
+// --- „Kunde anbinden" (Auftrag Punkt 1) ---------------------------------------------------------
+//
+// Ersetzt „+ Neuer Kunde". Ein Kunde entsteht im Kundenstamm, nicht in doku — hier wird er nur
+// ausgewählt und angebunden. Damit kann kein Kunde mehr in doku existieren, den der Kundenstamm
+// nicht kennt (und der beim nächsten Abgleich als Dublette auftaucht).
+function openLinkCustomerDialog() {
+  const customersUrl = window.stack && window.stack.url ? window.stack.url("customers") : "";
   openDialog(`
-    <h2>${isEdit ? "Kunde bearbeiten" : "Neuer Kunde"}</h2>
+    <h2>Kunde anbinden</h2>
+    <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
+      Kunden werden im Kundenstamm gepflegt. Wählen Sie hier den Kunden aus, dessen IT-Dokumentation
+      Sie in doku führen möchten.
+    </p>
+    <label for="link-customer-search">Kunde suchen</label>
+    <input id="link-customer-search" type="text" autofocus placeholder="Name oder Kundennummer">
+    <div id="link-customer-list" style="max-height:min(50vh, 340px); overflow:auto; margin-top:var(--space-3);">
+      ${loadingTextHtml("Lädt Kundenstamm …")}
+    </div>
+    <div id="link-customer-error" class="field-error"></div>
+    <div class="actions">
+      ${customersUrl ? `<a class="btn btn-ghost" href="${escapeHtml(customersUrl)}/#/kunden/neu" target="_blank" rel="noopener">Neuen Kunden im Kundenstamm anlegen</a>` : ""}
+      <button type="button" class="btn btn-ghost" id="link-customer-cancel">Abbrechen</button>
+    </div>
+  `);
+  document.getElementById("link-customer-cancel").addEventListener("click", closeDialog);
+  const listEl = document.getElementById("link-customer-list");
+  const errEl = document.getElementById("link-customer-error");
+  const searchEl = document.getElementById("link-customer-search");
+  let all = [];
+
+  function draw() {
+    const q = searchEl.value.trim().toLowerCase();
+    const hits = all.filter((c) => !q || `${c.name} ${c.number || ""}`.toLowerCase().includes(q));
+    if (hits.length === 0) {
+      listEl.innerHTML = `<p class="muted">Kein Kunde im Kundenstamm passt dazu.</p>`;
+      return;
+    }
+    listEl.innerHTML = `<ul class="rel-list">${hits
+      .slice(0, 100)
+      .map(
+        (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+          <strong>${escapeHtml(c.name)}</strong>
+          <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(c.number || "ohne Nummer")} · ${
+            c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke in doku` : "noch nichts dokumentiert"
+          }${c.active === false ? " · im Kundenstamm inaktiv" : ""}</span>
+          <button type="button" class="btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}"
+                  data-leer="${c.device_count + c.rack_count === 0 ? "1" : "0"}" style="margin-left:auto;">Anbinden</button>
+        </li>`
+      )
+      .join("")}</ul>`;
+    listEl.querySelectorAll(".link-customer-pick").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        errEl.textContent = "";
+        btn.disabled = true;
+        try {
+          const { customer } = await api("/api/customers/anbinden", {
+            method: "POST",
+            body: JSON.stringify({ centralId: btn.dataset.central }),
+          });
+          closeDialog();
+          // Ist zu diesem Kunden in doku noch nichts dokumentiert, geht es direkt in den
+          // Einrichtungsassistenten (Schränke anlegen, dann Geräte-Import) statt auf eine leere
+          // Kundenseite — derselbe Ablauf, den früher „+ Neuer Kunde" hatte.
+          if (btn.dataset.leer === "1") {
+            window.location.hash = `/kunden/${customer.id}`;
+            openNewCustomerSetupWizard(customer.id, customer.name);
+          } else {
+            window.location.hash = `/kunden/${customer.id}`;
+          }
+        } catch (err) {
+          btn.disabled = false;
+          errEl.textContent = err.message;
+        }
+      })
+    );
+  }
+
+  searchEl.addEventListener("input", draw);
+  api("/api/customers/anbindbar")
+    .then(({ customers }) => {
+      all = customers;
+      draw();
+    })
+    .catch((err) => {
+      listEl.innerHTML = `<div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
+    });
+}
+
+// Nur noch Bearbeiten: angelegt wird im Kundenstamm, angebunden über openLinkCustomerDialog
+// (Auftrag Punkt 1). Der frühere Anlege-Zweig ist weg, damit es keinen zweiten Weg zu einem
+// Kunden gibt, den der Kundenstamm nicht kennt.
+function openCustomerDialog(customer, onSaved) {
+  if (!customer) return;
+  openDialog(`
+    <h2>Kunde bearbeiten</h2>
     <form id="customer-form">
       <label for="c-name">Name</label>
-      <input id="c-name" name="name" type="text" required autofocus value="${escapeHtml(customer ? customer.name : "")}">
+      <input id="c-name" name="name" type="text" required autofocus value="${escapeHtml(customer.name)}">
       <p class="muted" style="margin:0.2rem 0 0.6rem; font-size:var(--fs-xs);">
         Anschrift und Ansprechpartner werden im Kundenstamm gepflegt${
-          customer && customer.central_id
+          customer.central_id
             ? ` — <a href="${escapeHtml(window.stack && window.stack.url ? window.stack.url("customers") : "")}#/kunden/${encodeURIComponent(customer.central_id)}" target="_blank" rel="noopener">dort öffnen</a>`
             : ""
         }.
       </p>
       <label for="c-notes">Notizen (nur in doku) <span class="muted">(optional)</span></label>
-      <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer ? customer.notes : "")}</textarea>
+      <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer.notes || "")}</textarea>
       <div id="c-error" class="field-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="c-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
       </div>
     </form>
   `);
@@ -816,20 +1143,201 @@ function openCustomerDialog(customer, onSaved) {
     const fd = new FormData(ev.target);
     const payload = { name: fd.get("name"), notes: fd.get("notes") };
     try {
-      if (isEdit) {
-        await api(`/api/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify(payload) });
-        closeDialog();
-        // Redraw whichever page opened this dialog (see openLocationDialog's onSaved for the same
-        // reasoning) — editing the customer from the Dashboard must not drop you on the rack list.
-        if (onSaved) onSaved();
-        else renderCustomerDetail(customer.id);
-      } else {
-        const { customer: created } = await api("/api/customers", { method: "POST", body: JSON.stringify(payload) });
-        closeDialog();
-        openNewCustomerSetupWizard(created.id, created.name);
-      }
+      await api(`/api/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      closeDialog();
+      // Redraw whichever page opened this dialog (see openLocationDialog's onSaved for the same
+      // reasoning) — editing the customer from the Dashboard must not drop you on the rack list.
+      if (onSaved) onSaved();
+      else renderCustomerDetail(customer.id);
     } catch (err) {
       document.getElementById("c-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Verwaltung (Ops-Console 2026-09-22) --------------------------------------------------------
+//
+// Papierkorb und Kundenstamm-Abgleich standen bisher als Anhängsel unter der Kundenliste. Beides
+// sind seltene Verwaltungshandlungen und haben in der Ansicht, die jeden Tag benutzt wird, nichts
+// verloren (UX-Konzept, Auftrag Punkt 1).
+async function renderVerwaltungView() {
+  setHeaderPath(["Verwaltung", "#/verwaltung"]);
+  view.innerHTML = `
+    <div class="view-header"><h1>Verwaltung</h1></div>
+    <div class="list">
+      <div class="list-row">
+        <a href="#/verwaltung/papierkorb" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Papierkorb</div>
+          <div class="meta">Gelöschte Kunden 30 Tage lang zurückholen</div>
+        </a>
+      </div>
+      <div class="list-row">
+        <a href="#/verwaltung/abgleich" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Abgleich mit dem Kundenstamm</div>
+          <div class="meta">Zusammenführungen nachziehen, nicht übernommene Kunden sehen</div>
+        </a>
+      </div>
+      <div class="list-row">
+        <a href="#/verwaltung/asset-typen" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Asset-Typen</div>
+          <div class="meta">Felder und Ablaufdaten der flexiblen Assets</div>
+        </a>
+      </div>
+      <div class="list-row">
+        <a href="#/verlauf" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Änderungsverlauf</div>
+          <div class="meta">Wer hat wann was geändert — einschließlich aufgedeckter Passwörter</div>
+        </a>
+      </div>
+    </div>`;
+}
+
+async function renderTrashView() {
+  setHeaderPath(["Verwaltung", "#/verwaltung"], "Papierkorb");
+  view.innerHTML = loadingHtml("Lädt Papierkorb …");
+  let items = [];
+  try {
+    ({ items } = await api("/api/customers-deleted"));
+  } catch (err) {
+    view.innerHTML = `<div class="view-header"><h1>Papierkorb</h1></div>
+      <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
+    return;
+  }
+  view.innerHTML = `
+    <div class="view-header"><h1>Papierkorb</h1></div>
+    ${
+      items.length === 0
+        ? `<div class="empty-state"><h2>Der Papierkorb ist leer</h2>
+             <p>Gelöschte Kunden erscheinen hier und lassen sich 30 Tage lang zurückholen.</p></div>`
+        : `<ul class="rel-list">${items
+            .map(
+              (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+          <strong>${escapeHtml(c.name)}</strong>
+          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${new Date(c.deleted_at).toLocaleString("de-DE")} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${new Date(c.purge_at).toLocaleDateString("de-DE")}</span>
+          <button type="button" class="btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" data-name="${escapeHtml(c.name)}" style="margin-left:auto;">Wiederherstellen</button>
+        </li>`
+            )
+            .join("")}</ul>`
+    }`;
+  view.querySelectorAll(".customer-restore-btn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/customers/${b.dataset.id}/restore`, { method: "POST" });
+        renderTrashView();
+      } catch (err) {
+        alert(err.message || "Wiederherstellen fehlgeschlagen.");
+      }
+    })
+  );
+}
+
+// Abgleich: was der Kundenstamm zusammengeführt hat und in doku noch an der Quellzeile hängt
+// (Migration 019). Kein Automatismus — pro Befund eine Vorschau mit Zählung je Tabelle und eine
+// Bestätigung, in der der Name des Quellkunden abgetippt werden muss.
+async function renderReconcileView() {
+  setHeaderPath(["Verwaltung", "#/verwaltung"], "Abgleich");
+  view.innerHTML = loadingHtml("Lädt Abgleich …");
+  const data = await api("/api/customers/merge-befunde");
+  const findings = data.mergedSourcesWithData || [];
+  view.innerHTML = `
+    <div class="view-header"><h1>Abgleich mit dem Kundenstamm</h1></div>
+    <p class="muted" style="max-width:70ch;">
+      Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in doku beim bisherigen
+      Kunden stehen. Das ist Absicht: hinter Geräten, Dokumenten und Zugangsdaten liegen echte
+      Kundendaten, und ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was
+      nachzuziehen ist.
+    </p>
+    <section class="dash-card" style="margin-top:var(--space-4);">
+      <header class="dash-card-head"><h2>Nicht im Kundenstamm übernommen</h2>
+        <span class="${data.unadopted > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${data.unadopted > 0 ? "!" : "✓"}</span> ${data.unadopted}</span>
+      </header>
+      ${
+        data.unadopted === 0
+          ? `<p class="muted">Jeder Kunde in doku hat eine Entsprechung im Kundenstamm.</p>`
+          : `<p class="muted">Diese Kunden gibt es nur lokal in doku. Sie gehören einzeln geprüft — Namen wie „Test" oder „Kunde 1" dürfen nicht zentral angelegt werden.</p>
+             <ul class="rel-list">${(data.unadoptedNames || []).map((n) => `<li class="rel-item"><strong>${escapeHtml(n)}</strong></li>`).join("")}</ul>`
+      }
+    </section>
+    <section class="dash-card" style="margin-top:var(--space-4);">
+      <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
+        <span class="${findings.length > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
+      </header>
+      ${
+        findings.length === 0
+          ? `<p class="muted">Nichts nachzuziehen.</p>`
+          : `<div class="table-wrap"><table class="data-table" data-caption="Zusammenführungen mit Datenbestand">
+              <thead><tr><th scope="col">Quellkunde</th><th scope="col">Zielkunde</th><th scope="col">Datensätze</th><th scope="col">Bemerkt</th><th scope="col">Aktion</th></tr></thead>
+              <tbody>${findings
+                .map(
+                  (f) => `<tr>
+                    <td>${escapeHtml(f.name)}</td>
+                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="status-warn"><span aria-hidden="true">!</span> in doku nicht angebunden</span>`}</td>
+                    <td>${f.rows}</td>
+                    <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
+                    <td>${
+                      meState.isAdmin && f.targetLocalId
+                        ? `<button type="button" class="btn btn-ghost btn-sm takeover-btn" data-source="${f.localId}" data-target="${f.targetLocalId}">Datensätze übernehmen</button>`
+                        : `<span class="muted">${meState.isAdmin ? "Ziel fehlt" : "nur Admins"}</span>`
+                    }</td>
+                  </tr>`
+                )
+                .join("")}</tbody></table></div>`
+      }
+    </section>`;
+  view.querySelectorAll(".takeover-btn").forEach((btn) =>
+    btn.addEventListener("click", () => openTakeoverDialog(Number(btn.dataset.source), Number(btn.dataset.target)))
+  );
+}
+
+// Vorschau mit Zählung je Tabelle, dann Bestätigung mit dem Objekt selbst (Sicherheitsbericht 4).
+async function openTakeoverDialog(sourceId, targetId) {
+  openDialog(`<h2>Datensätze übernehmen</h2>${loadingTextHtml("Zählt die betroffenen Datensätze …")}`);
+  let data;
+  try {
+    data = await api(`/api/customers/${sourceId}/uebernahme-vorschau?target=${targetId}`);
+  } catch (err) {
+    openDialog(`<h2>Datensätze übernehmen</h2><div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="to-close">Schließen</button></div>`);
+    document.getElementById("to-close").addEventListener("click", closeDialog);
+    return;
+  }
+  openDialog(`
+    <h2>Datensätze von „${escapeHtml(data.source.name)}" nach „${escapeHtml(data.target.name)}" übernehmen</h2>
+    <p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+      <strong>${data.total} ${data.total === 1 ? "Datensatz ist" : "Datensätze sind"} betroffen.</strong>
+      Sie wechseln dauerhaft zum Zielkunden. Der Quellkunde bleibt als inaktive Zeile stehen, damit
+      nichts verschwindet — rückgängig macht das nur ein Zurückspielen der Sicherung.
+    </p>
+    ${
+      data.counts.length === 0
+        ? `<p class="muted">Es gibt nichts zu übernehmen.</p>`
+        : `<div class="table-wrap"><table class="data-table" data-caption="Betroffene Datensätze je Tabelle">
+            <thead><tr><th scope="col">Bereich</th><th scope="col">Datensätze</th></tr></thead>
+            <tbody>${data.counts.map((c) => `<tr><td>${escapeHtml(c.table)}</td><td>${c.n}</td></tr>`).join("")}</tbody>
+          </table></div>`
+    }
+    <label for="to-confirm">Zum Bestätigen den Namen des Quellkunden eintippen</label>
+    <input id="to-confirm" type="text" autocomplete="off" placeholder="${escapeHtml(data.source.name)}">
+    <div class="field-error" id="to-error"></div>
+    <div class="actions">
+      <button type="button" class="btn btn-ghost" id="to-cancel">Abbrechen</button>
+      <button type="button" class="btn btn-danger" id="to-go"${data.total === 0 ? " disabled" : ""}>Übernehmen</button>
+    </div>
+  `);
+  document.getElementById("to-cancel").addEventListener("click", closeDialog);
+  document.getElementById("to-go").addEventListener("click", async () => {
+    const errEl = document.getElementById("to-error");
+    errEl.textContent = "";
+    try {
+      const result = await api(`/api/customers/${sourceId}/uebernehmen`, {
+        method: "POST",
+        body: JSON.stringify({ targetId, confirm: document.getElementById("to-confirm").value }),
+      });
+      closeDialog();
+      alert(`${result.moved} Datensätze übernommen.`);
+      renderReconcileView();
+    } catch (err) {
+      errEl.textContent = err.message;
     }
   });
 }
@@ -1017,11 +1525,25 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/dokumente">Dokumente</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/assets">Assets</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/schraenke">Schränke</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/verbindungen">Verbindungen</a>
+        <!-- Bereiche der Kundenakte als eine Gruppe mit Zählern (Auftrag Punkt 6): vorher waren
+             es fünf gleich aussehende Knöpfe ohne Anhaltspunkt, wo überhaupt etwas drinsteht. -->
+        <nav class="akte-bereiche" aria-label="Bereiche dieses Kunden">
+          ${[
+            { label: "Geräte", n: counts.devices, href: `#/kunden/${customerId}/geraete` },
+            { label: "Standorte", n: counts.locations, href: `#/kunden/${customerId}/schraenke` },
+            { label: "Schränke", n: counts.racks, href: `#/kunden/${customerId}/schraenke` },
+            { label: "Assets", n: counts.assets, href: `#/kunden/${customerId}/assets` },
+            { label: "Dokumente", n: counts.documents, href: `#/kunden/${customerId}/dokumente` },
+            { label: "Verbindungen", n: null, href: `#/kunden/${customerId}/verbindungen` },
+          ]
+            .map(
+              (b) =>
+                `<a class="btn btn-ghost" href="${b.href}">${escapeHtml(b.label)}${
+                  b.n === null || b.n === undefined ? "" : ` <span class="bereich-zahl">${b.n}</span>`
+                }</a>`
+            )
+            .join("")}
+        </nav>
         ${
           // Eigener <a target="_blank">, nicht Teil von toolsMenuHtml (das kennt kein target) —
           // gleiches Muster wie tickets/lookup/status/emergency/runbooks' "Im Kundenstamm öffnen".
@@ -3498,7 +4020,8 @@ function wireTagInput(scopeEl) {
 function openBulkTagDialog(customerId, rt, ids, onDone) {
   openDialog(`
     <h2>Tags vergeben</h2>
-    <p class="muted">${ids.length} ${escapeHtml(rt.tabLabel)} ausgewählt.</p>
+    <p><strong>${ids.length} ${ids.length === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
+       <span class="muted">(${escapeHtml(rt.tabLabel)}).</span></p>
     <form id="bulk-tag-form">
       ${tagInputHtml([])}
       <label for="bulk-tag-remove">Tags entfernen (optional)</label>
@@ -3545,7 +4068,8 @@ function openBulkTagDialog(customerId, rt, ids, onDone) {
 function openBulkLocationDialog(customerId, ids, onDone) {
   openDialog(`
     <h2>Standort zuweisen</h2>
-    <p class="muted">${ids.length} Geräte ausgewählt.</p>
+    <p><strong>${ids.length} ${ids.length === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
+       <span class="muted">(Geräte). Der bisherige Standort wird überschrieben.</span></p>
     <form id="bulk-loc-form">
       <label for="bulk-loc-select">Standort</label>
       <select id="bulk-loc-select" name="location_id">
@@ -5503,7 +6027,12 @@ async function renderDuplicatesScreen(container, customerId, rt) {
 // --- Änderungsverlauf (audit log) ---
 const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted: "gelöscht", exported: "exportiert",
   denied: "abgelehnt", error: "fehlgeschlagen", enrolled: "registriert", received: "eingegangen", reviewed: "geprüft",
-  discarded: "verworfen", msi_downloaded: "Installationspaket geladen" };
+  discarded: "verworfen", msi_downloaded: "Installationspaket geladen",
+  // Neu 2026-09-22: der Agent meldet sich bei der Deinstallation selbst ab (AP-5), ein
+  // aufgedecktes Passwort hinterlässt eine Spur (AP-7), und der Massenwiderruf eines
+  // Enrollment-Profils ist eine eigene Handlung (AP-8).
+  deregistered: "abgemeldet", "secret-revealed": "Passwort angesehen", "revoke-agents": "Agenten gesperrt",
+  revoked: "widerrufen" };
 // Ergebnis eines Eintrags (seit Migration 006). "ok" wird nicht angezeigt — das ist der Normalfall.
 const AUDIT_RESULT_LABELS = { denied: "abgelehnt", error: "Fehler" };
 const AUDIT_ENTITY_LABELS = {
@@ -6038,11 +6567,16 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
         </dl>
         ${
           relations.length > 0
-            ? `<div class="dash-subsection"><h3>Beziehungen</h3>
+            ? `<div class="dash-subsection"><h3>Abhängigkeiten</h3>
                  <ul class="rel-list">${relations
                    .map(
-                     (r) => `<li class="rel-item"><span class="rel-verb">${escapeHtml(r.label)}</span>
-                       <a href="#/kunden/${customerId}/geraete/${r.related_device_id}">${escapeHtml(r.related_name)}</a></li>`
+                     // Richtung ausschreiben (Auftrag Punkt 6): „versorgt" heißt, dieses Gerät
+                     // trägt das andere; „hängt ab von" heißt, es ist umgekehrt. Ohne das Wort
+                     // liest sich eine Beziehungsliste in beide Richtungen gleich.
+                     (r) => `<li class="rel-item">
+                       <span class="rel-verb">${r.direction === "in" ? "hängt ab von" : "versorgt"}</span>
+                       <a href="#/kunden/${customerId}/geraete/${r.related_device_id}">${escapeHtml(r.related_name)}</a>
+                       ${r.label ? `<span class="muted">(${escapeHtml(r.label)})</span>` : ""}</li>`
                    )
                    .join("")}</ul>
                </div>`
@@ -6283,7 +6817,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
   }
 
   const mb = (n) => `${(n / 1048576).toFixed(0)} MB`;
-  const size = info.files.msi ? `, ${mb(info.files.msi.size)}` : "";
+  const size = info.files.msi ? mb(info.files.msi.size) : "";
   const list = locations || [];
 
   return `
@@ -6303,23 +6837,28 @@ function agentCardHtml(customerId, info, tokens, locations) {
         list.length === 0
           ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
                Dieser Kunde hat noch keinen Standort —
-               <a href="/api/customers/${customerId}/agent-msi" download>Datei ohne Standortbezug</a>.
+               <a class="btn btn-primary btn-sm" href="/api/customers/${customerId}/agent-paket" download>Paket ohne Standortbezug (ZIP)</a>
              </p>`
           : `<ul class="agent-loc-list">
                ${list
                  .map(
+                   // Standardweg ist das ZIP (AP-1): es enthält die unveränderte MSI, der Token
+                   // steckt im Installationsskript daneben. Die token-gepatchte MSI bleibt als
+                   // Zweitweg — nach dem nächsten Agent-Build fehlt ihr der Platzhalter und sie
+                   // antwortet mit einem Fehler statt mit einer kaputten Datei.
                    (l) => `<li class="agent-loc">
                      <span class="agent-loc-name">${escapeHtml(l.name)}</span>
-                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-msi" download>Installationsdatei</a>
+                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-paket" download>Paket (ZIP)</a>
+                     <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-msi" download
+                        title="Zweitweg: MSI mit eingebautem Token. Funktioniert nur mit älteren Agent-Ständen.">nur MSI</a>
                    </li>`
                  )
                  .join("")}
              </ul>`
       }
 
-      <p class="agent-hint">
-        Windows meldet beim Start „unbekannter Herausgeber" — die Datei ist noch nicht signiert${size}.
-      </p>
+      ${agentDownloadWarnungHtml()}
+      ${size ? `<p class="agent-hint">Dateigröße: ${escapeHtml(size)}.</p>` : ""}
 
       ${
         (tokens || []).length > 0 && meState.isAdmin
@@ -6349,6 +6888,56 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       if (reload) await reload();
     });
   });
+  // Massenwiderruf (AP-8 / Befund 1.9): einen Zugang zu widerrufen hindert nur NEUE
+  // Installationen. Ist der Token abgeflossen, laufen die damit registrierten Agenten weiter —
+  // dafür gab es bis jetzt keinen Hebel. Zwei Schritte: erst die Vorschau vom Server holen
+  // ("n Agenten betroffen"), dann bestätigen.
+  view.querySelectorAll(".token-revoke-agents-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      let preview;
+      try {
+        preview = await api(`/api/enrollment-profiles/${b.dataset.id}/revoke-agents`, { method: "POST", body: JSON.stringify({}) });
+      } catch (err) {
+        alert(err.message || "Vorschau fehlgeschlagen.");
+        return;
+      }
+      openDialog(`
+        <h2>Agenten dieses Zugangs sperren</h2>
+        <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
+          <strong>${preview.agents} ${preview.agents === 1 ? "Agent ist" : "Agenten sind"} betroffen</strong>
+          (Zugang „${escapeHtml(preview.profile.name)}"). Gesperrt heißt: das Credential ist sofort
+          ungültig, wartende Befehle werden abgebrochen. Entsperren ist nicht vorgesehen — ein
+          gesperrtes Gerät muss neu registriert werden.
+        </p>
+        ${
+          preview.hostnames.length
+            ? `<ul class="rel-list">${preview.hostnames.map((h) => `<li class="rel-item">${escapeHtml(h || "ohne Namen")}</li>`).join("")}
+               ${preview.agents > preview.hostnames.length ? `<li class="rel-item muted">… und ${preview.agents - preview.hostnames.length} weitere</li>` : ""}</ul>`
+            : `<p class="muted">Kein aktiver Agent hängt an diesem Zugang.</p>`
+        }
+        <label for="ra-reason">Begründung (steht im Änderungsverlauf)</label>
+        <input id="ra-reason" type="text" maxlength="300" placeholder="z. B. Token war auf einer öffentlichen Freigabe">
+        <div class="field-error" id="ra-error"></div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="ra-cancel">Abbrechen</button>
+          <button type="button" class="btn btn-danger" id="ra-go"${preview.agents === 0 ? " disabled" : ""}>${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} sperren</button>
+        </div>`);
+      document.getElementById("ra-cancel").addEventListener("click", closeDialog);
+      document.getElementById("ra-go").addEventListener("click", async () => {
+        try {
+          const result = await api(`/api/enrollment-profiles/${b.dataset.id}/revoke-agents`, {
+            method: "POST",
+            body: JSON.stringify({ confirm: true, reason: document.getElementById("ra-reason").value }),
+          });
+          closeDialog();
+          alert(`${result.revoked} Agent(en) gesperrt, ${result.cancelledCommands} Befehl(e) abgebrochen.`);
+          if (reload) await reload();
+        } catch (err) {
+          document.getElementById("ra-error").textContent = err.message;
+        }
+      });
+    });
+  });
 }
 
 // ============================================================================
@@ -6366,12 +6955,13 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
 
 async function renderAgentsView(customerId) {
   view.innerHTML = loadingHtml("Lädt Agenten...");
-  const [{ customer }, agentsRes, uploadsRes, devicesRes, reenrollRes] = await Promise.all([
+  const [{ customer }, agentsRes, uploadsRes, devicesRes, reenrollRes, flagState] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/agents`),
     api(`/api/customers/${customerId}/inventory-uploads`),
     api(`/api/customers/${customerId}/devices-overview`),
     api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })),
+    api("/api/rmm/flags").catch(() => null),
   ]);
   setHeaderPath([customer.name, `#/kunden/${customerId}`], "Agenten");
 
@@ -6396,6 +6986,8 @@ async function renderAgentsView(customerId) {
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
       </div>
     </div>
+
+    ${notausBannerHtml(flagState)}
 
     ${reenrollmentsSectionHtml(reenrollments)}
 
@@ -6484,14 +7076,26 @@ async function renderFeatureFlags() {
       const rows = items.filter((i) => i.flag === key);
       const global = rows.find((r) => r.scope === "global");
       const overrides = rows.filter((r) => r.scope !== "global");
+      // `defaultEnabled: true` gilt für den Notaus (agent_commands): ohne globale Zeile ist das
+      // Flag AN. Der Schalter muss diesen Standard abbilden, sonst zeigt er „aus" für einen
+      // Zustand, in dem Befehle sehr wohl ausgeliefert werden (Hinweis des RMM-Agenten, 6b).
+      const defaultOn = def.defaultEnabled === true;
+      const effectiveOn = global ? !!global.enabled : defaultOn;
       return `<section class="dash-card flag-card" data-flag="${key}">
         <header class="dash-card-head">
           <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
           <label class="flag-global">
-            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" ${global?.enabled ? "checked" : ""} ${editable ? "" : "disabled"}>
-            global ${global?.enabled ? "an" : "aus"}
+            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" data-default-on="${defaultOn ? "1" : "0"}" ${effectiveOn ? "checked" : ""} ${editable ? "" : "disabled"}>
+            global ${effectiveOn ? "an" : "aus"} <span class="muted">(Standard: ${defaultOn ? "an" : "aus"})</span>
           </label>
         </header>
+        ${
+          defaultOn && !effectiveOn
+            ? `<div class="callout callout-warn" role="status"><p><span aria-hidden="true">!</span>
+                 <strong>Befehlsauslieferung angehalten.</strong> Die Agenten melden weiter, holen aber
+                 keine Befehle mehr ab. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.</p></div>`
+            : ""
+        }
         <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
         ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="rel-item" style="gap:var(--space-3);">
             <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
@@ -6512,6 +7116,21 @@ async function renderFeatureFlags() {
 
   view.querySelectorAll(".flag-global-toggle").forEach((cb) =>
     cb.addEventListener("change", async () => {
+      // Ein Flag global AUSzuschalten, das standardmäßig an ist, ist der Notaus: er hält die
+      // Befehlsauslieferung für JEDES Gerät an. Vorher die Zahl der betroffenen Geräte zeigen
+      // (Sicherheitsbericht 4, Punkt 4 — „kein Modul zeigt, wie viele Objekte betroffen sind").
+      if (cb.dataset.defaultOn === "1" && !cb.checked) {
+        const overview = await api("/api/rmm/overview").catch(() => null);
+        const n = overview?.agents?.total ?? null;
+        const frage =
+          `Befehlsauslieferung für ALLE Agenten anhalten?\n\n` +
+          (n === null ? "" : `${n} ${n === 1 ? "Gerät ist" : "Geräte sind"} betroffen.\n\n`) +
+          `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist.`;
+        if (!confirm(frage)) {
+          cb.checked = true;
+          return;
+        }
+      }
       try {
         await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: cb.dataset.flag, scope: "global", enabled: cb.checked }) });
         await renderFeatureFlags();
@@ -6593,9 +7212,39 @@ function wireAlertActions(root, onDone) {
   );
 }
 
+// Notaus sichtbar machen (AP-2, Wunsch 6a des RMM-Agenten). `agent_commands` ist das einzige
+// Flag mit `defaultEnabled: true` — steht es global oder für einen Bereich auf AUS, holen die
+// betroffenen Agenten keine Befehle mehr ab. Das ist ein Zustand, in dem jemand auf einen
+// Neustart wartet, der nie kommt; er gehört auf jede Seite, auf der man Befehle auslöst. Wort
+// und Zeichen, nicht nur Farbe (Bauregel 21).
+function notausBannerHtml(flagState) {
+  if (!flagState || !flagState.items) return "";
+  const def = flagState.flags && flagState.flags.agent_commands;
+  if (!def) return "";
+  const rows = flagState.items.filter((i) => i.flag === "agent_commands");
+  const global = rows.find((r) => r.scope === "global");
+  const globalOff = global ? !global.enabled : def.defaultEnabled !== true;
+  const partial = rows.filter((r) => r.scope !== "global" && !r.enabled);
+  if (!globalOff && partial.length === 0) return "";
+  const wo = globalOff
+    ? "für <strong>alle Agenten</strong>"
+    : `für ${partial.length} ${partial.length === 1 ? "Bereich" : "Bereiche"} (${partial
+        .map((p) => escapeHtml(p.scope_name || `#${p.scope_id}`))
+        .join(", ")})`;
+  return `<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+    <p><span aria-hidden="true">!</span> <strong>Befehlsauslieferung angehalten</strong> ${wo}.
+    Die Agenten melden weiter, holen aber keine Befehle mehr ab; alles Wartende bleibt in der
+    Warteschlange stehen.${can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Feature Flags öffnen</a>` : ""}</p>
+  </div>`;
+}
+
 async function renderRmmOverview() {
   view.innerHTML = loadingHtml("Lädt RMM-Übersicht...");
-  const [o, alerts] = await Promise.all([api("/api/rmm/overview"), api("/api/rmm/alerts?limit=50")]);
+  const [o, alerts, flagState] = await Promise.all([
+    api("/api/rmm/overview"),
+    api("/api/rmm/alerts?limit=50"),
+    api("/api/rmm/flags").catch(() => null),
+  ]);
   setHeaderPath("RMM");
   const a = o.agents;
   const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
@@ -6609,6 +7258,7 @@ async function renderRmmOverview() {
         ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
       </div>
     </div>
+    ${notausBannerHtml(flagState)}
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
       ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/rmm", sub: "länger als 30 min", subClass: a.offline ? "is-warn" : "" })}
@@ -6855,7 +7505,7 @@ async function renderCustomerAlerts(customerId) {
 function reenrollmentsSectionHtml(items) {
   if (!items || items.length === 0) return "";
   const mayDecide = can("rmm.agent.link");
-  return `<section class="dash-card" style="border-left:3px solid var(--danger, #d0413b);">
+  return `<section class="dash-card is-danger-edge">
     <header class="dash-card-head">
       <h2>${items.length} ${items.length === 1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe</h2>
     </header>
@@ -6948,6 +7598,10 @@ function unlinkedAgentRowHtml(agent, devices) {
 // Aufgabe (alle 5 min). Text UND Farbe — nie nur der Punkt.
 function agentContact(agent) {
   if (agent.status === "revoked") return { dot: "is-never", label: "gesperrt" };
+  // Seit der sauberen Deinstallation (AP-5, RMM-Agent 2026-09-22) meldet sich ein Agent beim
+  // Abbau selbst ab und landet auf 'disabled'. Das ist der Normalfall dieses Status und heißt
+  // „abgemeldet", nicht „deaktiviert" — ein von Hand deaktivierter Agent ist die Ausnahme.
+  if (agent.status === "disabled") return { dot: "is-never", label: "abgemeldet (deinstalliert)" };
   const stamp = agent.service_mode && agent.last_heartbeat_at ? agent.last_heartbeat_at : agent.last_seen_at;
   if (!stamp) return { dot: "is-never", label: "noch nie gemeldet" };
   const ageMin = (Date.now() - new Date(stamp).getTime()) / 60000;
@@ -7278,8 +7932,8 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
 
         <div class="field-group">
           <label for="enroll-days">Gültig für (Tage)</label>
-          <input id="enroll-days" type="number" min="1" max="365" value="30">
-          <span class="field-hint">Leer lassen für unbegrenzt. Kürzer ist sicherer.</span>
+          <input id="enroll-days" type="number" min="1" max="90" value="30" required>
+          <span class="field-hint">Pflicht, 1 bis 90 Tage. Unbefristete Token gibt es nicht mehr — der Token liegt im Klartext im Installationspaket.</span>
         </div>
 
         <div class="field-group">
@@ -7306,7 +7960,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
         body: JSON.stringify({
           name: document.getElementById("enroll-name").value,
           locationId: document.getElementById("enroll-location").value || null,
-          expiresInDays: days ? Number(days) : null,
+          expiresInDays: days ? Number(days) : undefined,
           maxUses: max ? Number(max) : null,
         }),
       });
@@ -7319,6 +7973,20 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
 
 // Der Moment, in dem der Token sichtbar ist. Danach nie wieder — deshalb steht hier alles, was
 // man damit anfangen will, fertig zum Kopieren, statt nur der nackten Zeichenkette.
+// Hinweisleiste über jedem Installationsdownload. Wortlaut aus dem Sicherheitsbericht
+// 2026-09-22, Abschnitt 6 („Für die Oberfläche"). Die MSI mit Token bleibt erreichbar — sie zu
+// entfernen ist eine Eigentümerentscheidung, nicht die dieses Umbaus; sie steht nur nicht mehr
+// als erster Weg da (Paket-Weg ist der Standardknopf).
+function agentDownloadWarnungHtml() {
+  return `<div class="agent-warnleiste" role="note">
+    <p><strong>Diese Installationsdatei ist nicht digital signiert.</strong> Windows zeigt beim Start
+    eine SmartScreen-Warnung; der Kunde kann die Herkunft der Datei nicht prüfen.</p>
+    <p>Die Datei enthält den Zugangsschlüssel dieses Standorts im Klartext — nach dem Rollout von
+    der Freigabe entfernen.</p>
+    <p class="muted">Reifegrad: Pilotbetrieb, nicht freigegeben für Kundenverteilung in der Breite.</p>
+  </div>`;
+}
+
 function showEnrollToken(token, profileId, onCreated) {
   const msi = `msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=${token}`;
   const exe = `EmhaCollector.exe --setup --enroll ${token}`;
@@ -7330,6 +7998,8 @@ function showEnrollToken(token, profileId, onCreated) {
         Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopieren Sie die Zeile, die
         Sie brauchen — verloren heißt neu erzeugen, nicht nachschlagen.
       </p>
+
+      ${agentDownloadWarnungHtml()}
 
       <h3 class="enroll-step">Der Normalfall: ein Paket für diesen Standort</h3>
       <p class="muted" style="margin:4px 0 0; font-size:var(--fs-sm); max-width:58ch;">
@@ -7427,6 +8097,12 @@ function enrollTokenListHtml(tokens) {
                  <a class="btn btn-ghost btn-sm" href="/api/enrollment-profiles/${t.id}/script" download>nur Skript</a>
                  <button type="button" class="btn btn-ghost btn-sm token-revoke-btn"
                          data-id="${t.id}" data-name="${escapeHtml(t.name)}">Widerrufen</button>
+                 ${
+                   t.agent_count > 0
+                     ? `<button type="button" class="btn btn-ghost btn-sm token-revoke-agents-btn"
+                             data-id="${t.id}" data-name="${escapeHtml(t.name)}">Agenten sperren</button>`
+                     : ""
+                 }
                </span>`
         }
         <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)</span>

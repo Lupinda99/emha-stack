@@ -101,6 +101,27 @@ function fieldAad(table, field, customerId) {
   return Buffer.from(`${table}:${field}:${customerId}`, "utf8");
 }
 
+// Die Umkehrung für die Reveal-Auditierung (AP-7, Sicherheitsbericht 2026-09-22): server.js'
+// `decryptIfAllowed` bekommt nur die AAD in die Hand und muss daraus Entität, Feldname und Kunde
+// für den Verlaufseintrag gewinnen — ohne den Wert je anzufassen. `key` ist zugleich der Merker,
+// mit dem ein Aufruf entprellt wird: eine Listenansicht entschlüsselt dreißig Zeilen derselben
+// Tabelle und soll dafür EINE Zeile im Verlauf erzeugen, nicht dreißig.
+//
+// Ein Tabellenname mit Doppelpunkt gibt es nicht (Postgres-Bezeichner aus unserem eigenen
+// Registry-Code), der Kunde ist immer die letzte Komponente — deshalb wird von hinten getrennt,
+// nicht von vorn: so bliebe selbst ein Feldname mit Doppelpunkt eindeutig zuzuordnen.
+function aadParts(aad) {
+  const key = Buffer.isBuffer(aad) ? aad.toString("utf8") : String(aad || "");
+  if (!key) return null;
+  const parts = key.split(":");
+  if (parts.length < 3) return { key, table: key, field: "", customerId: null };
+  const customerRaw = parts[parts.length - 1];
+  const field = parts[parts.length - 2];
+  const table = parts.slice(0, parts.length - 2).join(":");
+  const customerId = Number.parseInt(customerRaw, 10);
+  return { key, table, field, customerId: Number.isInteger(customerId) ? customerId : null };
+}
+
 function keyFor(keyId) {
   if (keyId === CURRENT_KEY_ID) return currentKey();
   const key = parseRetiredKeys().get(keyId);
@@ -170,6 +191,6 @@ function decryptField(stored, aad) {
 }
 
 module.exports = {
-  encryptField, decryptField, fieldAad,
+  encryptField, decryptField, fieldAad, aadParts,
   isDecryptFailure, DECRYPT_FAILED, DECRYPT_FAILED_MESSAGE,
 };

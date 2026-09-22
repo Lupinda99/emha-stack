@@ -77,6 +77,23 @@ internal static class Modes
         {
             Console.Error.WriteLine($"Registrierung fehlgeschlagen: {result.Error}");
             Config.Log($"Registrierung fehlgeschlagen: {result.Error}");
+
+            // AP-1 (Sicherheitsbericht 1.8): endgültige Ablehnung → der Klartext-Token muss weg.
+            // 401 heißt „Token ungültig, abgelaufen, widerrufen oder verbraucht", 403 „für dieses
+            // Geraet gesperrt". In beiden Fällen wird aus diesem Token nie wieder eine
+            // Registrierung; liegen bleibt er nur noch als lesbares Geheimnis in HKLM. Der
+            // Installer laeuft mit Return="ignore" — ohne diese Zeilen blieb er nach einer
+            // gescheiterten Verteilung unbegrenzt stehen.
+            //
+            // Bei allem anderen (kein Netz, 5xx, Zeitüberschreitung) bleibt er: dann ist der Token
+            // in Ordnung, und der Dienst versucht es jede Minute erneut (AgentService.cs:59-67).
+            var code = (int)result.Status;
+            if (code == 401 || code == 403)
+            {
+                Console.Error.WriteLine("Dieser Zugangsschlüssel ist endgültig ungültig. In doku unter");
+                Console.Error.WriteLine("Kunde -> Agent installieren ein neues Paket erzeugen.");
+                Config.ClearEnrollmentToken($"endgültig abgelehnt, HTTP {code}");
+            }
             return 3;
         }
 
@@ -87,7 +104,7 @@ internal static class Modes
             Console.WriteLine("ungeschützt durch Dateirechte (DPAPI schützt es weiterhin). Für den");
             Console.WriteLine("Regelbetrieb --setup als Administrator ausführen.");
         }
-        Config.ClearEnrollmentToken();
+        Config.ClearEnrollmentToken("nach erfolgreicher Registrierung");
         Config.Log($"Registriert als {server.Hostname}, Gerät verknüpft: {result.DeviceLinked}");
 
         Console.WriteLine("Registrierung erfolgreich.");
@@ -251,11 +268,12 @@ internal static class Modes
     //      nicht loeschen; Windows verschiebt das Loeschen dann auf den naechsten Neustart.
     //   2. Aufgaben entfernen — sonst startet womoeglich mitten im Aufraeumen noch ein Lauf und
     //      legt gerade Geloeschtes wieder an.
-    //   3. Erst dann die Daten.
+    //   3. Abmelden, SOLANGE es noch ein Credential gibt (AP-5).
+    //   4. Erst dann die Daten.
     //
     // Der Rueckgabewert ist immer 0. Eine Deinstallation, die an einer gesperrten Datei scheitert,
     // waere fuer den Anwender deutlich aergerlicher als ein Rest, der beim naechsten Mal mitgeht.
-    public static int Uninstall(bool quiet)
+    public static async Task<int> UninstallAsync(bool quiet, string serverUrl)
     {
         void Report(string line) { if (!quiet) Console.WriteLine("  " + line); }
 
@@ -269,11 +287,43 @@ internal static class Modes
         ScheduledTasks.Remove();
         Report("Geplante Aufgaben entfernt.");
         RemoveStrayExports(Report);
+        await DeregisterAsync(serverUrl, Report);
         Config.RemoveDataDir(Report);
         Config.RemoveRegistry(Report);
 
         if (!quiet) Console.WriteLine("Fertig.");
         return 0;
+    }
+
+    // Dem Server sagen, dass dieses Geraet abgebaut wird (Sicherheitsbericht 1.19, AP-5).
+    //
+    // VOR Config.RemoveDataDir, weil genau dort das Credential liegt, mit dem wir uns ausweisen.
+    // Danach waere die Abmeldung unmoeglich — und genau das war der Zustand: ein deinstallierter
+    // Agent blieb 'active' in rmm_agents, bis der Offline-Check nach 30 Minuten einen Alarm
+    // oeffnete. Aus "abgebaut" wurde dauerhaft "gestoert".
+    //
+    // Ein Fehlschlag ist KEIN Fehler: eine Deinstallation ohne Netz (Geraet bereits vom Kunden
+    // abgeholt, Server nicht erreichbar) muss weiterhin sauber durchlaufen. Fuenf Sekunden sind
+    // die Obergrenze; laenger darf niemand auf eine Hoeflichkeit warten.
+    private static async Task DeregisterAsync(string serverUrl, Action<string> report)
+    {
+        if (serverUrl.Length == 0) { report("Abmeldung uebersprungen: keine Serveradresse."); return; }
+        var credential = Config.LoadCredential();
+        if (credential.Length == 0) { report("Abmeldung uebersprungen: nicht registriert."); return; }
+
+        try
+        {
+            var api = new ApiClient(serverUrl);
+            var ok = await api.DeregisterAsync(credential, TimeSpan.FromSeconds(5));
+            report(ok
+                ? "Beim Server abgemeldet."
+                : "Abmeldung beim Server nicht moeglich (offline?) — in doku bleibt der Agent stehen und muss dort gesperrt werden.");
+            Config.Log(ok ? "Beim Server abgemeldet (Deinstallation)" : "Abmeldung beim Server fehlgeschlagen (Deinstallation)");
+        }
+        catch (Exception ex)
+        {
+            report($"Abmeldung beim Server nicht moeglich: {ex.Message}");
+        }
     }
 
     // Das Tray-Symbol laeuft dauerhaft in der Sitzung des angemeldeten Benutzers. Aus dem

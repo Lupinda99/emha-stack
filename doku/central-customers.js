@@ -44,29 +44,78 @@ async function findLocalId(pool, centralId) {
 async function buildSummary(pool, centralId, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials } = {}) {
   const customerId = await findLocalId(pool, centralId);
   if (!customerId) return null;
-  const base = `https://doku.${domain}/#/kunden/${customerId}`;
-  const [devicesRes, locationsRes, alertsRes, documentsRes, assetItems, licenseRows, credentialRows] = await Promise.all([
+  // Deep-Link-Konvention der Ops-Console (Vertrag Punkt 4, Architektur Z5): jede URL, die diese
+  // App nach außen gibt, trägt die ZENTRALE ID im Query, nie die lokale — die lokale Zeile ist
+  // ein Cache und kann sich bei einer Neuanlage ändern. Die Hash-Route bleibt der vorhandene
+  // Kontextpfad, public/app.js löst `?customer=` beim Laden über central_id auf.
+  const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}#${hash}`;
+  const [devicesRes, locationsRes, alertsRes, documentsRes, offlineRes, assetItems, licenseRows, credentialRows] = await Promise.all([
     pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [customerId]),
     pool.query(`SELECT count(*)::int AS n FROM locations WHERE customer_id = $1`, [customerId]),
     pool.query(`SELECT count(*)::int AS n FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open', 'acknowledged')`, [customerId]),
     pool.query(`SELECT count(*)::int AS n FROM documents WHERE customer_id = $1 AND deleted_at IS NULL`, [customerId]),
+    // Einzelne offline-Agenten statt nur einer Zahl (Vertrag 2.2, `kind: "device"`): bis zu fünf,
+    // damit das Cockpit sagen kann WELCHER Rechner still ist, ohne zur Liste wechseln zu müssen.
+    pool.query(
+      `SELECT a.id, a.hostname, ${OFFLINE_CONTACT_SQL("a")} AS last_contact
+         FROM rmm_agents a
+        WHERE a.customer_id = $1 AND a.status <> 'revoked' AND ${OFFLINE_WHERE_SQL("a", "1 hour")}
+        ORDER BY last_contact ASC NULLS FIRST LIMIT 5`,
+      [customerId]
+    ),
     typeof expiringAssets === "function" ? expiringAssets(pool, { days: 90, customerId }) : Promise.resolve([]),
     typeof expiringLicenses === "function" ? expiringLicenses(90, customerId) : Promise.resolve([]),
     typeof expiringCredentials === "function" ? expiringCredentials(90, customerId) : Promise.resolve([]),
   ]);
+  const alerts = alertsRes.rows[0].n;
   return {
     items: [
-      { label: "Geräte", value: devicesRes.rows[0].n, url: `${base}/geraete` },
-      { label: "Standorte", value: locationsRes.rows[0].n, url: base },
-      { label: "Offene Alarme", value: alertsRes.rows[0].n, url: `${base}/agenten` },
-      { label: "Dokumente", value: documentsRes.rows[0].n, url: `${base}/dokumente` },
+      { kind: "count", label: "Geräte", value: devicesRes.rows[0].n, url: deep("/geraete") },
+      { kind: "count", label: "Standorte", value: locationsRes.rows[0].n, url: deep("/kunde") },
       {
+        kind: "alarm",
+        label: "Offene Alarme",
+        value: alerts,
+        url: deep("/agenten"),
+        ...(alerts > 0 ? { severity: "warning" } : {}),
+      },
+      { kind: "count", label: "Dokumente", value: documentsRes.rows[0].n, url: deep("/dokumente") },
+      {
+        kind: "license",
         label: "Abläufe (90 Tage)",
         value: assetItems.length + licenseRows.length + credentialRows.length,
-        url: `https://doku.${domain}/#/ablauf?kunde=${customerId}`,
+        url: deep("/ablauf"),
       },
+      ...offlineRes.rows.map((a) => ({
+        kind: "device",
+        label: a.hostname || `Agent ${a.id}`,
+        value: "nicht erreichbar",
+        severity: agentSeverity(a.last_contact),
+        url: deep("/agenten"),
+        meta: { since: a.last_contact ? new Date(a.last_contact).toISOString() : null },
+      })),
     ],
   };
+}
+
+// Derselbe Ausdruck, den rmm-routes.js für „zuletzt gesehen" benutzt (Dienstmodus meldet sich per
+// Heartbeat, sonst zählt der letzte Datenupload). Hier als Funktion, damit die Console-Endpunkte
+// unten ihn nicht ein zweites Mal abtippen — rmm-routes.js gehört einem anderen Agenten und bleibt
+// unberührt.
+function OFFLINE_CONTACT_SQL(alias) {
+  return `COALESCE(CASE WHEN ${alias}.service_mode THEN ${alias}.last_heartbeat_at ELSE ${alias}.last_seen_at END, ${alias}.last_seen_at)`;
+}
+function OFFLINE_WHERE_SQL(alias, interval) {
+  return `(${OFFLINE_CONTACT_SQL(alias)} < now() - interval '${interval}' OR ${alias}.last_seen_at IS NULL)`;
+}
+
+// Schwellen aus dem Auftrag: „critical > 24 h, warning > 1 h". Ein Agent, der sich noch nie
+// gemeldet hat (last_contact NULL), ist der schwerere Fall — er wurde installiert und ist nie
+// angekommen.
+function agentSeverity(lastContact) {
+  if (!lastContact) return "critical";
+  const ageMs = Date.now() - new Date(lastContact).getTime();
+  return ageMs > 24 * 3600 * 1000 ? "critical" : "warning";
 }
 
 // Geräte ohne Zugangsdaten (Auftrag Punkt 1: general_devices UND das feste Rack-Geräteinventar
@@ -89,6 +138,418 @@ async function buildDevices(pool, centralId) {
     ),
   ]);
   return { devices: [...rackRes.rows, ...generalRes.rows] };
+}
+
+// --- Console-Fan-out: /api/internal/attention, /api/internal/search, /api/internal/reconcile -----
+//
+// Vertrag 2.2 (docs/superpowers/specs/2026-09-22-ops-console-design.md). Alles hier ist LESEND
+// und liefert niemals ein Geheimnis: keine Passwörter, keine Chiffrate, keine Hardware-Kennungen
+// (machine_guid/smbios_uuid/serial), und bei den Zugangsdaten nicht einmal der Name der Anwendung
+// — „welche Systeme betreibt dieser Kunde" ist selbst schon eine Auskunft, die ein Nutzer mit
+// `doku-no-secrets` nicht über eine Suchleiste aufzählen können soll (Sicherheitsbericht 3.3).
+
+// Lokale id -> { centralId, name }. Ein einziger Durchlauf für alle Quellen unten, statt je
+// Befund eine Kundenzeile nachzuschlagen.
+async function customerIndex(pool) {
+  const { rows } = await pool.query(`SELECT id, name, central_id FROM customers WHERE deleted_at IS NULL`);
+  const byLocal = new Map();
+  for (const r of rows) byLocal.set(r.id, { id: r.central_id || null, name: r.name });
+  return byLocal;
+}
+
+function attentionCustomer(index, localId) {
+  const c = index.get(localId);
+  return c && c.id ? { id: c.id, name: c.name } : null;
+}
+
+// Alle Links nach außen tragen die zentrale ID (Vertrag Punkt 4). Ein Befund ohne central_id
+// (Kunde noch nicht übernommen) bekommt den Pfad ohne Kundenkontext — lieber ein Link auf die
+// Liste als einer, den die Console nicht auflösen kann.
+function deepLink(domain, index, localId, hash) {
+  const c = index.get(localId);
+  return c && c.id
+    ? `https://doku.${domain}/?customer=${encodeURIComponent(c.id)}#${hash}`
+    : `https://doku.${domain}/#${hash}`;
+}
+
+// Ablauffristen aus dem Auftrag: <= 30 Tage Warnung, <= 7 Tage kritisch.
+function expirySeverity(daysLeft) {
+  if (daysLeft === null || daysLeft === undefined) return "warning";
+  return daysLeft <= 7 ? "critical" : "warning";
+}
+
+function daysUntilIso(iso) {
+  if (!iso) return null;
+  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  const today = new Date();
+  const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+  return Math.round((d.getTime() - todayUtc) / 86400000);
+}
+
+const ALERT_SEVERITY_MAP = { critical: "critical", error: "critical", warning: "warning", info: "info" };
+
+async function buildAttention(pool, { domain = "localhost", expiringAssets, expiringLicenses, expiringCredentials } = {}) {
+  const index = await customerIndex(pool);
+  const items = [];
+
+  const [offline, alerts, suggestions, profiles, credentials, assetItems, licenseRows] = await Promise.all([
+    pool.query(
+      `SELECT a.id, a.hostname, a.customer_id, ${OFFLINE_CONTACT_SQL("a")} AS last_contact
+         FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE a.status <> 'revoked' AND ${OFFLINE_WHERE_SQL("a", "1 hour")}
+        ORDER BY last_contact ASC NULLS FIRST LIMIT 200`
+    ),
+    pool.query(
+      `SELECT al.id, al.customer_id, al.device_name, al.title, al.severity, al.opened_at, al.acknowledged_by
+         FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id AND c.deleted_at IS NULL
+        WHERE al.status IN ('open', 'acknowledged')
+          AND (al.suppressed_until IS NULL OR al.suppressed_until < now())
+        ORDER BY CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END,
+                 al.opened_at ASC LIMIT 200`
+    ),
+    pool.query(
+      `SELECT s.customer_id, count(*)::int AS n, min(s.created_at) AS oldest
+         FROM rmm_sync_suggestions s JOIN customers c ON c.id = s.customer_id AND c.deleted_at IS NULL
+        WHERE s.status = 'pending' GROUP BY s.customer_id`
+    ),
+    // Enrollment-Profile, die eine Handlung verlangen (Wunsch 7 des RMM-Agenten, AP-8):
+    //  - ohne Ablaufdatum: gilt bis jemand es widerruft (info),
+    //  - läuft in < 7 Tagen ab UND es hängen noch Agenten daran: das Rollout-Paket auf der
+    //    Freigabe wird unbrauchbar, sobald der Token abläuft (warning),
+    //  - älter als 30 Tage: das Paket auf der Freigabe trägt einen alten Token im Klartext,
+    //    Betriebsregel „Installationspakete nach spätestens 30 Tagen ersetzen" (info).
+    pool.query(
+      `SELECT p.id, p.name, p.customer_id, p.created_at, p.expires_at,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.profile_id = p.id AND a.status <> 'revoked') AS agent_count,
+              (p.expires_at IS NOT NULL AND p.expires_at < now() + interval '7 days')                       AS expires_soon,
+              (p.created_at < now() - interval '30 days')                                                   AS stale_package
+         FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
+        WHERE p.enabled AND p.revoked_at IS NULL
+          AND (p.expires_at IS NULL
+               OR p.expires_at < now() + interval '7 days'
+               OR p.created_at < now() - interval '30 days')
+        ORDER BY p.created_at ASC LIMIT 50`
+    ),
+    typeof expiringCredentials === "function" ? expiringCredentials(30, null) : Promise.resolve([]),
+    typeof expiringAssets === "function" ? expiringAssets(pool, { days: 30 }) : Promise.resolve([]),
+    typeof expiringLicenses === "function" ? expiringLicenses(30, null) : Promise.resolve([]),
+  ]);
+
+  for (const a of offline.rows) {
+    const since = a.last_contact ? new Date(a.last_contact).toISOString() : null;
+    items.push({
+      id: `doku:agent-offline:${a.id}`,
+      severity: agentSeverity(a.last_contact),
+      module: "doku",
+      customer: attentionCustomer(index, a.customer_id),
+      object: { type: "Agent", label: a.hostname || `Agent ${a.id}`, url: deepLink(domain, index, a.customer_id, "/agenten") },
+      problem: a.last_contact ? "Agent meldet sich nicht mehr" : "Agent hat sich nie gemeldet",
+      since,
+      impact: "Keine aktuellen Messwerte, keine Fernwartung auf diesem Gerät.",
+      owner: null,
+      action: { label: "Agenten ansehen", url: deepLink(domain, index, a.customer_id, "/agenten") },
+    });
+  }
+
+  for (const al of alerts.rows) {
+    items.push({
+      id: `doku:alert:${al.id}`,
+      severity: ALERT_SEVERITY_MAP[al.severity] || "warning",
+      module: "doku",
+      customer: attentionCustomer(index, al.customer_id),
+      object: { type: "Alarm", label: al.title, url: deepLink(domain, index, al.customer_id, "/alarme") },
+      problem: al.device_name ? `${al.title} — ${al.device_name}` : al.title,
+      since: al.opened_at ? new Date(al.opened_at).toISOString() : null,
+      impact: null,
+      owner: al.acknowledged_by || null,
+      action: { label: "Alarm öffnen", url: deepLink(domain, index, al.customer_id, "/alarme") },
+    });
+  }
+
+  for (const l of licenseRows) {
+    const daysLeft = daysUntilIso(l.ablaufdatum);
+    items.push({
+      id: `doku:license:${l.id}`,
+      severity: expirySeverity(daysLeft),
+      module: "doku",
+      customer: attentionCustomer(index, l.customer_id),
+      object: { type: "Lizenz", label: l.produkt || "Lizenz", url: deepLink(domain, index, l.customer_id, "/ablauf") },
+      problem: `Lizenz läuft ab am ${String(l.ablaufdatum).slice(0, 10)}`,
+      since: null,
+      impact: daysLeft !== null && daysLeft < 0 ? "Bereits abgelaufen." : null,
+      owner: null,
+      action: { label: "Abläufe ansehen", url: deepLink(domain, index, l.customer_id, "/ablauf") },
+    });
+  }
+
+  for (const a of assetItems) {
+    items.push({
+      id: `doku:asset:${a.id}:${a.field}`,
+      severity: expirySeverity(a.daysLeft),
+      module: "doku",
+      customer: attentionCustomer(index, a.customerId),
+      object: { type: a.typeName || "Asset", label: a.title, url: deepLink(domain, index, a.customerId, "/ablauf") },
+      problem: `${a.field} läuft ab am ${String(a.date).slice(0, 10)}`,
+      since: null,
+      impact: null,
+      owner: null,
+      action: { label: "Abläufe ansehen", url: deepLink(domain, index, a.customerId, "/ablauf") },
+    });
+  }
+
+  // Zugangsdaten: NUR Anzahl und Kunde. Kein `anwendung`, kein Benutzername, kein Wert
+  // (Sicherheitsbericht 3.3) — der Befund sagt „hier ist etwas überfällig", die Einzelheiten
+  // stehen hinter der regulären, rechtegeprüften Ansicht in doku.
+  const credentialsByCustomer = new Map();
+  for (const c of credentials) {
+    const entry = credentialsByCustomer.get(c.customer_id) || { n: 0, worst: null };
+    entry.n += 1;
+    const daysLeft = daysUntilIso(c.rotate_date);
+    if (entry.worst === null || (daysLeft !== null && daysLeft < entry.worst)) entry.worst = daysLeft;
+    credentialsByCustomer.set(c.customer_id, entry);
+  }
+  for (const [localId, entry] of credentialsByCustomer) {
+    items.push({
+      id: `doku:credentials-rotation:${localId}`,
+      severity: expirySeverity(entry.worst),
+      module: "doku",
+      customer: attentionCustomer(index, localId),
+      object: {
+        type: "Zugangsdaten",
+        label: `${entry.n} ${entry.n === 1 ? "Eintrag" : "Einträge"}`,
+        url: deepLink(domain, index, localId, "/zugangsdaten"),
+      },
+      problem: `${entry.n} ${entry.n === 1 ? "Zugangsdatensatz" : "Zugangsdatensätze"} zur Erneuerung fällig`,
+      since: null,
+      impact: null,
+      owner: null,
+      action: { label: "Zugangsdaten öffnen", url: deepLink(domain, index, localId, "/zugangsdaten") },
+    });
+  }
+
+  for (const s of suggestions.rows) {
+    items.push({
+      id: `doku:sync-suggestions:${s.customer_id}`,
+      severity: "info",
+      module: "doku",
+      customer: attentionCustomer(index, s.customer_id),
+      object: {
+        type: "Vorschlag",
+        label: `${s.n} ${s.n === 1 ? "Abgleich-Vorschlag" : "Abgleich-Vorschläge"}`,
+        url: deepLink(domain, index, s.customer_id, "/geraete"),
+      },
+      problem: `${s.n} ${s.n === 1 ? "Vorschlag wartet" : "Vorschläge warten"} auf Prüfung`,
+      since: s.oldest ? new Date(s.oldest).toISOString() : null,
+      impact: null,
+      owner: null,
+      action: { label: "Geräte ansehen", url: deepLink(domain, index, s.customer_id, "/geraete") },
+    });
+  }
+
+  for (const p of profiles.rows) {
+    const url = deepLink(domain, index, p.customer_id, "/agenten");
+    if (!p.expires_at) {
+      items.push({
+        id: `doku:enrollment-no-expiry:${p.id}`,
+        severity: "info",
+        module: "doku",
+        customer: attentionCustomer(index, p.customer_id),
+        object: { type: "Enrollment-Profil", label: p.name, url },
+        problem: "Enrollment-Token ohne Ablaufdatum",
+        since: p.created_at ? new Date(p.created_at).toISOString() : null,
+        impact: "Ein unbefristeter Token bleibt gültig, bis ihn jemand widerruft.",
+        owner: null,
+        action: { label: "Agenten ansehen", url },
+      });
+      continue;
+    }
+    // „Rollout-Paket erneuern": entweder der Token läuft demnächst ab (und Geräte hängen daran),
+    // oder das Paket auf der Freigabe ist älter als die 30-Tage-Regel.
+    const dringend = p.expires_soon && p.agent_count > 0;
+    if (!dringend && !p.stale_package) continue;
+    items.push({
+      id: `doku:enrollment-renew:${p.id}`,
+      severity: dringend ? "warning" : "info",
+      module: "doku",
+      customer: attentionCustomer(index, p.customer_id),
+      object: { type: "Enrollment-Profil", label: p.name, url },
+      problem: dringend
+        ? `Rollout-Paket erneuern — Token läuft am ${new Date(p.expires_at).toISOString().slice(0, 10)} ab, ${p.agent_count} ${
+            p.agent_count === 1 ? "Agent hängt" : "Agenten hängen"
+          } daran`
+        : "Rollout-Paket erneuern — älter als 30 Tage",
+      since: p.created_at ? new Date(p.created_at).toISOString() : null,
+      impact: dringend
+        ? "Nach Ablauf lehnt der Server neue Installationen aus diesem Paket ab."
+        : "Das Paket auf der Freigabe trägt einen alten Token im Klartext.",
+      owner: null,
+      action: { label: "Agenten ansehen", url },
+    });
+  }
+
+  return { items };
+}
+
+// --- Console-Suche ------------------------------------------------------------------------------
+//
+// Baut NICHT auf einer zweiten Suchimplementierung auf: server.js reicht seine eigene
+// globalSearch()-Funktion herein (dieselbe, die GET /api/search bedient). Hier passiert nur die
+// Redaktion — und die ist eine Positivliste, keine Ausschlussliste mit Lücken.
+const CONSOLE_SEARCH_DENY_TYPES = new Set(["Zugangsdaten"]);
+// Felder, die in keiner Antwort auftauchen dürfen (Sicherheitsbericht 3.3). Sie stehen heute gar
+// nicht in den Suchergebnissen — der Filter ist der Riegel dagegen, dass sie durch eine spätere
+// Erweiterung von globalSearch() unbemerkt hineinrutschen.
+const CONSOLE_SEARCH_DENY_FIELDS = ["machine_guid", "smbios_uuid", "serial", "passwort", "password", "token", "secret"];
+
+function consoleSearchResult(domain, r, index) {
+  const central = index && index.get(r.customerId);
+  const centralId = central && central.id ? central.id : null;
+  const url = centralId
+    ? `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}#${r.link}`
+    : `https://doku.${domain}/#${r.link}`;
+  return {
+    type: r.type,
+    label: r.label,
+    sub: r.customerName || null,
+    url,
+    customer: centralId ? { id: centralId, name: r.customerName } : null,
+    score: 1,
+  };
+}
+
+function redactConsoleSearch(results, domain, limit, index) {
+  const out = [];
+  for (const r of results || []) {
+    if (CONSOLE_SEARCH_DENY_TYPES.has(r.type)) continue;
+    // Letzte Bremse: ein Ergebnis, das eine verbotene Feldbezeichnung überhaupt mitbringt, fliegt
+    // KOMPLETT raus statt „bereinigt" zu werden. Geprüft wird der Rohsatz, nicht das gemappte
+    // Ergebnis — das Mapping wirft unbekannte Felder ohnehin weg, und genau deshalb wäre eine
+    // Prüfung erst danach wirkungslos: eine spätere Erweiterung von globalSearch(), die
+    // `serial` in `label` oder `sub` hineinschreibt, käme hier durch. Der Rohsatz ist die Stelle,
+    // an der so etwas auffällt.
+    const flat = JSON.stringify(r).toLowerCase();
+    if (CONSOLE_SEARCH_DENY_FIELDS.some((f) => flat.includes(`"${f}"`))) continue;
+    const mapped = consoleSearchResult(domain, r, index);
+    out.push(mapped);
+    if (out.length >= limit) break;
+  }
+  return { results: out };
+}
+
+// --- Abgleich für den Kundenstamm ---------------------------------------------------------------
+//
+// Antwort auf `refs: []` (Architektur Z2/Z4): welche lokalen Kunden hat doku noch nicht übernommen,
+// und welche Zeilen sind Quelle eines Merges im Kundenstamm und tragen trotzdem noch Datensätze.
+// Reine Auskunft — das Umhängen bleibt eine bewusste Handlung in dokus Oberfläche.
+const MERGE_COUNT_TABLES = [
+  ["general_devices", "Geräte"],
+  ["locations", "Standorte"],
+  ["racks", "Schränke"],
+  ["documents", "Dokumente"],
+  ["assets", "Assets"],
+  ["access_credentials", "Zugangsdaten"],
+  ["licenses", "Lizenzen"],
+  ["it_users", "Benutzer"],
+  ["providers", "Provider"],
+  ["vlans", "VLANs"],
+];
+// Tabellen mit eigenem Papierkorb — dort zählt nur, was nicht schon gelöscht ist.
+const MERGE_SOFT_DELETE_TABLES = new Set(["documents", "assets"]);
+
+// Zählt je Tabelle die Datensätze eines lokalen Kunden. Die Tabellennamen kommen ausschließlich
+// aus der Konstante oben (nie aus einer Anfrage) und werden deshalb als Text eingesetzt; der
+// Kunde selbst bleibt ein Platzhalter.
+async function countRowsFor(pool, localId) {
+  const parts = MERGE_COUNT_TABLES.map(
+    ([table]) =>
+      `(SELECT count(*)::int FROM ${table} WHERE customer_id = $1${
+        MERGE_SOFT_DELETE_TABLES.has(table) ? " AND deleted_at IS NULL" : ""
+      }) AS ${table}`
+  );
+  const { rows } = await pool.query(`SELECT ${parts.join(", ")}`, [localId]);
+  const counts = {};
+  let total = 0;
+  for (const [table, label] of MERGE_COUNT_TABLES) {
+    const n = rows[0][table] || 0;
+    counts[table] = { label, n };
+    total += n;
+  }
+  return { counts, total };
+}
+
+async function buildReconcile(pool) {
+  const [unadoptedRes, mergedRes] = await Promise.all([
+    pool.query(
+      `SELECT id, name FROM customers WHERE central_id IS NULL AND deleted_at IS NULL ORDER BY name`
+    ),
+    pool.query(
+      `SELECT src.id, src.name, src.central_id, src.merged_into_central_id, src.merge_seen_at,
+              tgt.id AS target_local_id, tgt.name AS target_name
+         FROM customers src
+         LEFT JOIN customers tgt ON tgt.central_id = src.merged_into_central_id AND tgt.deleted_at IS NULL
+        WHERE src.merged_into_central_id IS NOT NULL AND src.deleted_at IS NULL
+        ORDER BY src.merge_seen_at DESC NULLS LAST`
+    ),
+  ]);
+  const mergedSourcesWithData = [];
+  for (const row of mergedRes.rows) {
+    const { counts, total } = await countRowsFor(pool, row.id);
+    if (total === 0) continue;
+    mergedSourcesWithData.push({
+      localId: row.id,
+      centralId: row.central_id,
+      name: row.name,
+      mergedIntoCentralId: row.merged_into_central_id,
+      targetLocalId: row.target_local_id,
+      targetName: row.target_name,
+      seenAt: row.merge_seen_at ? new Date(row.merge_seen_at).toISOString() : null,
+      rows: total,
+      counts,
+    });
+  }
+  return {
+    unadopted: unadoptedRes.rows.length,
+    unadoptedNames: unadoptedRes.rows.map((r) => r.name).slice(0, 50),
+    mergedSourcesWithData,
+  };
+}
+
+// Die drei Console-Endpunkte, eingehängt unter /api/internal (VOR der App-eigenen
+// Internal-Auth-Sperre, gleiche Begründung wie beim Cockpit-Router unten). Alles, was nicht auf
+// einen der drei Pfade passt, geht per next() weiter — /api/internal/<sonstwas> bleibt damit
+// unverändert an der App-eigenen Sperre hängen.
+//
+// `X-Authentik-*` wird hier NIE gelesen (Vertrag 1.1): diese Routen hängen vor der
+// forward_auth-Strecke, ein gesetzter Header käme vom Aufrufer, nicht von Caddy. Der
+// Aufruferkontext kommt ausschließlich aus `X-Console-Groups`, und auch der entscheidet nichts —
+// er darf nur weiter einschränken. Für doku ist das Ergebnis identisch, weil die Suche ohnehin
+// keine Zugangsdaten liefert (Sicherheitsbericht 3.3).
+function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets, expiringLicenses, expiringCredentials }) {
+  return function internalConsoleMiddleware(req, res, next) {
+    if (req.method !== "GET") return next();
+    const path = req.path;
+    if (path !== "/attention" && path !== "/search" && path !== "/reconcile") return next();
+    if (!secretMatches(req, secret)) return res.status(404).end();
+    const pool = getPool();
+
+    if (path === "/reconcile") {
+      return buildReconcile(pool)
+        .then((data) => res.json(data))
+        .catch(next);
+    }
+    if (path === "/attention") {
+      return buildAttention(pool, { domain, expiringAssets, expiringLicenses, expiringCredentials })
+        .then((data) => res.json(data))
+        .catch(next);
+    }
+    const q = String(req.query.q || "").trim();
+    const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    if (q.length < 2) return res.json({ results: [] });
+    return Promise.all([Promise.resolve(search(q)), customerIndex(pool)])
+      .then(([results, index]) => res.json(redactConsoleSearch(results, domain, limit, index)))
+      .catch(next);
+  };
 }
 
 // Eigene, frühe Middleware+Routen NUR für /api/internal/customers/*: geprüft wird ausschließlich
@@ -183,4 +644,21 @@ async function reactivateCentral({ baseUrl, secret, centralId, actor, app = "dok
   return data.customer || null;
 }
 
-module.exports = { secretMatches, findLocalId, buildSummary, buildDevices, internalCustomersRouter, reactivateCentral };
+module.exports = {
+  secretMatches,
+  findLocalId,
+  buildSummary,
+  buildDevices,
+  internalCustomersRouter,
+  reactivateCentral,
+  // Console-Fan-out (Ops-Console 2026-09-22)
+  internalConsoleRouter,
+  buildAttention,
+  buildReconcile,
+  redactConsoleSearch,
+  countRowsFor,
+  agentSeverity,
+  expirySeverity,
+  daysUntilIso,
+  MERGE_COUNT_TABLES,
+};

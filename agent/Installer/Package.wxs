@@ -100,25 +100,34 @@
          übergibt keine Eigenschaften und bekommt den Vorgabewert unten. -->
     <Property Id="SERVER_URL" Value="https://doku.emha.app" />
 
-    <!-- Platzhalter fuer den Enrollment-Token, GENAU so lang wie ein echter (48 Zeichen:
-         "emha_" plus 43 Zeichen base64url). doku kopiert diese Datei und ersetzt die Zeichen
-         eins zu eins durch den Token des jeweiligen Standorts.
+    <!-- ENROLLMENT_TOKEN: KEINE Voreintragung mehr (Sicherheitsbericht 2026-09-22, 1.8 / AP-1).
+         Ab hier ist die MSI fuer alle Kunden byteidentisch.
 
-         Warum byteweise und nicht neu gebaut: doku laeuft in einem Container ohne Zugriff auf
-         Docker und kann wixl nicht aufrufen. Eine Ersetzung gleicher Laenge laesst Zeichenvorrat
-         und alle Offsets der MSI unangetastet — die Datei bleibt gueltig, ohne dass etwas neu
-         erzeugt werden muss. Eine Pruefung in doku bricht ab, wenn der Platzhalter nicht genau
-         einmal vorkommt, damit nie eine halb gepatchte Datei ausgeliefert wird. -->
-    <Property Id="ENROLLMENT_TOKEN" Value="emha_TOKENPLACEHOLDER000000000000000000000000000" />
+         Vorher stand hier ein Platzhalter von exakt 48 Zeichen, den doku nach dem Bauen byteweise
+         durch den Token des jeweiligen Standorts ersetzte (buildTokenizedMsi, server.js). Das hatte
+         vier Folgen, von denen jede fuer sich genuegt haette:
+           1. Der 30 Tage gueltige Standort-Token lag im Klartext in einer Datei, die auf einer
+              Kundenfreigabe liegt — lesbar fuer jeden, der die Freigabe lesen kann.
+           2. Er landete in HKLM\SOFTWARE\EMHA\Collector\EnrollmentToken, lesbar fuer JEDEN
+              angemeldeten Benutzer, und blieb dort stehen, wenn die Registrierung scheiterte
+              (RunSetup laeuft mit Return="ignore"). Config.ClearEnrollmentToken raeumt das jetzt
+              auch bei endgueltiger Ablehnung auf.
+           3. Er stand auf der msiexec-Kommandozeile und damit im MSI-Protokoll unter %TEMP% und
+              in der Prozessliste.
+           4. Das nachtraegliche Patchen der fertigen Datei macht JEDE Authenticode-Signatur
+              ungueltig. Solange gepatcht wird, ist ein Code-Signing-Zertifikat wertlos.
 
-    <!-- Der Enrollment-Token aus doku. Leer lassen und spaeter von Hand einrichten geht auch:
+         Der Weg ab jetzt: der Token kommt zur INSTALLATIONSZEIT als oeffentliche Eigenschaft
+         dazu — entweder aus dem Paket-ZIP (Installieren.ps1, das ihn neben die unveraenderte MSI
+         legt) oder von Hand:
              msiexec /i EmhaCollector.msi /qn ENROLLMENT_TOKEN=emha_...
-         Ohne ihn installiert das Paket nur die Dateien; die Registrierung holt man dann mit
-         dem Setup-Aufruf der EXE nach. -->
-    <!-- Bewusst OHNE Property-Element: eine Property-Zeile mit leerem Wert laesst den Build
+
+         Bewusst OHNE <Property>-Element: eine Property-Zeile mit leerem Wert laesst den Build
          scheitern (wixl meldet dazu nur ein nacktes "libmsi_query_execute"). Eine oeffentliche
-         Eigenschaft braucht ohnehin keine Voreintragung — auf der Kommandozeile uebergeben wirkt
-         sie so oder so, und ohne Uebergabe loest [ENROLLMENT_TOKEN] zu leer auf. -->
+         Eigenschaft braucht ohnehin keine Voreintragung — uebergeben wirkt sie so oder so, und
+         ohne Uebergabe loest [ENROLLMENT_TOKEN] zu leer auf. Dann installiert das Paket nur die
+         Dateien, und die Registrierung holt man mit "EmhaCollector.exe --setup --enroll emha_…"
+         nach. -->
 
     <!-- Takt der Messwerte in Minuten. Fuenf ist der Vorgabewert aus Kap. 101. -->
     <Property Id="METRICS_INTERVAL" Value="5" />
@@ -141,8 +150,15 @@
                 <RegistryValue Name="InstallPath" Type="string" Value="[INSTALLFOLDER]" />
                 <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
                 <RegistryValue Name="MetricsInterval" Type="string" Value="[METRICS_INTERVAL]" />
-                <!-- Nur voruebergehend: der erste Lauf von den Setup-Schalter entfernt diesen Wert wieder,
-                     sobald er gegen ein geraeteeigenes Credential getauscht ist. -->
+                <!-- Nur voruebergehend: der erste Lauf mit dem Setup-Schalter entfernt diesen Wert
+                     wieder, sobald er gegen ein geraeteeigenes Credential getauscht ist — seit
+                     AP-1 auch dann, wenn die Registrierung ENDGUELTIG abgelehnt wurde (401/403).
+                     Ohne Uebergabe von ENROLLMENT_TOKEN bleibt der Wert leer; das Paket
+                     installiert dann nur die Dateien.
+
+                     Offen (wixl-Faehigkeit nicht geprueft): ENROLLMENT_TOKEN gehoert zusaetzlich
+                     in MsiHiddenProperties, damit der Token nicht im msiexec-Protokoll unter
+                     %TEMP% landet. Siehe docs/betrieb/agent-sicherheit.md. -->
                 <RegistryValue Name="EnrollmentToken" Type="string" Value="[ENROLLMENT_TOKEN]" />
               </RegistryKey>
             </Component>

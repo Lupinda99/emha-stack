@@ -146,6 +146,33 @@ internal sealed class AgentLoop
             }
             _quarantined = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";
+
+            // Credential-Rotation (Sicherheitsbericht 1.4, AP-6). Der Server bietet in der
+            // Heartbeat-Antwort ein neues Credential an; das alte bleibt serverseitig noch 48
+            // Stunden gültig. Deshalb ist das Speichern hier ungefährlich: misslingt es (Datei
+            // gesperrt, Platte voll), läuft der Agent mit dem alten weiter und bekommt beim
+            // nächsten Heartbeat dasselbe Angebot noch einmal.
+            //
+            // Die Schleife liest das Credential zu Beginn jeder Runde neu aus der Datei — ein
+            // Ergebnis, das gerade unterwegs ist, wird deshalb noch mit dem alten gemeldet, und
+            // genau dafür gibt es das Überlappungsfenster.
+            if (root.TryGetProperty("rotate", out var rot) && rot.ValueKind == JsonValueKind.Object &&
+                rot.TryGetProperty("credential", out var nc))
+            {
+                var fresh = nc.GetString() ?? "";
+                if (fresh.Length > 0 && fresh != credential)
+                {
+                    try
+                    {
+                        Config.SaveCredential(fresh);
+                        Config.Log("Neues Credential vom Server übernommen (planmäßige Rotation).");
+                    }
+                    catch (Exception ex)
+                    {
+                        Config.Log($"Neues Credential konnte nicht gespeichert werden — das bisherige gilt weiter: {ex.Message}");
+                    }
+                }
+            }
             // Update nur melden (Kap. 96–98, Stufe 1). Installiert wird erst, wenn die MSI signiert
             // ist und der Agent die Signatur prüfen kann (Kap. 155.6).
             var updateText = "";
@@ -186,9 +213,13 @@ internal sealed class AgentLoop
             var id = c.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
             if (id.Length == 0 || _done.Contains(id)) continue;                          // Kap. 129: nie zweimal
 
+            DateTime? expiresAt = null;
             if (c.TryGetProperty("expiresAt", out var exp) &&
-                DateTime.TryParse(exp.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var expiresAt) &&
-                expiresAt < DateTime.UtcNow)
+                DateTime.TryParse(exp.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+            {
+                expiresAt = parsed;
+            }
+            if (expiresAt is { } due && due < DateTime.UtcNow)
             {
                 continue;                                                                  // Kap. 128: abgelaufen → nicht ausführen
             }
@@ -205,7 +236,20 @@ internal sealed class AgentLoop
             await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
             Config.Log($"Befehl {type} ({Short(id)}) gestartet");
 
-            var outcome = await CommandRunner.RunAsync(type, pars, _serverUrl);
+            // AP-4: Zeitgrenze aus expiresAt, gedeckelt durch die Obergrenze des Typs. Ohne den
+            // Deckel wäre RUN_INVENTORY 24 Stunden lang ohne Grenze; ohne expiresAt hinge ein
+            // Befehl auch dann noch, wenn er serverseitig längst abgelaufen ist. Mindestens 30
+            // Sekunden, damit ein knapp vor Ablauf abgeholter Befehl noch eine Chance bekommt.
+            var limit = CommandRunner.LimitFor(type);
+            if (expiresAt is { } deadline)
+            {
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining < limit) limit = remaining;
+            }
+            if (limit < TimeSpan.FromSeconds(30)) limit = TimeSpan.FromSeconds(30);
+
+            using var runCts = new CancellationTokenSource(limit);
+            var outcome = await CommandRunner.RunAsync(type, pars, _serverUrl, runCts.Token);
             var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
             await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
             {
@@ -214,7 +258,12 @@ internal sealed class AgentLoop
                 exitCode = outcome.ExitCode,
                 output,
             }));
-            Config.Log($"Befehl {type} ({Short(id)}): {(outcome.Ok ? "ok" : "fehlgeschlagen")} — {outcome.Output}");
+            // Gekürzt (Sicherheitsbericht 1.17c): bis hierher schrieb der Agent die VOLLSTÄNDIGE
+            // Ausgabe ins lokale Protokoll, auch wenn der Server sie auf 16 KB kürzt und seit
+            // AP-10 redigiert. Eine Ausgabe, die serverseitig bereinigt wird, soll nicht
+            // ungekürzt auf dem Endgerät liegen bleiben — und 512 KB Protokoll sind schnell voll.
+            var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
+            Config.Log($"Befehl {type} ({Short(id)}): {(outcome.Ok ? "ok" : "fehlgeschlagen")} — {logged}");
         }
     }
 

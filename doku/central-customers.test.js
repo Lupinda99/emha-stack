@@ -75,6 +75,9 @@ test("buildSummary: unbekannte central_id liefert null (404-Fall)", async () => 
 
 test("buildSummary: fünf Kacheln mit Werten und Links, Abläufe aus expiringAssets+expiringLicenses", async () => {
   const pool = fakePool([
+    // Die Agenten-Abfrage steht vor den Zählungen: ihr Muster muss zuerst greifen, sonst fängt
+    // /FROM customers/ (im JOIN) sie ab.
+    [/FROM rmm_agents/, []],
     [/FROM customers/, [{ id: 7 }]],
     [/FROM general_devices/, [{ n: 12 }]],
     [/FROM locations/, [{ n: 2 }]],
@@ -95,10 +98,17 @@ test("buildSummary: fünf Kacheln mit Werten und Links, Abläufe aus expiringAss
     [12, 2, 1, 5, 3]
   );
   assert.ok(summary.items.every((i) => i.url.startsWith("https://doku.example.test/")));
+  // Seit der Ops-Console (2026-09-22) trägt jede Kachel ein `kind` und jede URL die zentrale ID.
+  assert.deepEqual(
+    summary.items.map((i) => i.kind),
+    ["count", "count", "alarm", "count", "license"]
+  );
+  assert.ok(summary.items.every((i) => i.url.includes("?customer=central-x")));
 });
 
 test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kachel 0, statt zu werfen", async () => {
   const pool = fakePool([
+    [/FROM rmm_agents/, []],
     [/FROM customers/, [{ id: 7 }]],
     [/FROM general_devices/, [{ n: 0 }]],
     [/FROM locations/, [{ n: 0 }]],

@@ -62,7 +62,10 @@ internal sealed class ApiClient
 
     // --- Registrierung ------------------------------------------------------------------------
 
-    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error);
+    // Status wandert mit (AP-1): der Aufrufer muss „Token ist endgültig nichts mehr wert"
+    // (401/403) von „gerade kein Netz" unterscheiden können, um zu entscheiden, ob der
+    // Klartext-Token aus der Registry verschwinden muss.
+    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error, HttpStatusCode Status = 0);
 
     public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.NetworkInfo network, Model.ServerInfo server)
     {
@@ -84,7 +87,7 @@ internal sealed class ApiClient
         _ = network;
 
         var result = await PostWithRetryAsync("/api/agent/v1/enroll", payload, enrollmentToken);
-        if (!result.Ok) return new EnrollResult(false, "", false, Describe(result));
+        if (!result.Ok) return new EnrollResult(false, "", false, Describe(result), result.Status);
 
         try
         {
@@ -92,12 +95,37 @@ internal sealed class ApiClient
             var credential = doc.RootElement.GetProperty("credential").GetString() ?? "";
             var linked = doc.RootElement.TryGetProperty("deviceLinked", out var l) && l.ValueKind == JsonValueKind.True;
             return credential.Length > 0
-                ? new EnrollResult(true, credential, linked, "")
-                : new EnrollResult(false, "", false, "Antwort enthielt kein Credential");
+                ? new EnrollResult(true, credential, linked, "", result.Status)
+                : new EnrollResult(false, "", false, "Antwort enthielt kein Credential", result.Status);
         }
         catch (Exception ex)
         {
-            return new EnrollResult(false, "", false, $"Antwort nicht lesbar: {ex.Message}");
+            return new EnrollResult(false, "", false, $"Antwort nicht lesbar: {ex.Message}", result.Status);
+        }
+    }
+
+    // --- Abmeldung bei der Deinstallation (AP-5) -----------------------------------------------
+    //
+    // Eigener, kurzer Timeout statt der 60 Sekunden des geteilten HttpClient und ohne Retry: eine
+    // Deinstallation darf an einem nicht erreichbaren Server nicht hängen bleiben. Offline
+    // deinstallieren muss möglich bleiben — dann bleibt der Agent serverseitig eben 'active' und
+    // fällt in den Offline-Check, wie bisher auch.
+    public async Task<bool> DeregisterAsync(string credential, TimeSpan timeout)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/api/agent/v1/deregister")
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await _http.SendAsync(request, cts.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
         }
     }
 

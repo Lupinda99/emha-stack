@@ -63,6 +63,9 @@ if (!enabled) {
       syncSuggestions: require("./sync-suggestions"),
       commandState: require("./command-state"),
       metrics: metricsStub,
+      // Für GET /api/agent/v1/update (AP-3): currentMsi() liest die Datei und hasht sie. Welche
+      // Datei das ist, ist für den Test gleichgültig — es geht um den Zugang, nicht um den Inhalt.
+      agentFileInfo: (kind) => (kind === "msi" ? { full: __filename, size: 4711, mtime: 1, type: "application/octet-stream", file: "EmhaCollector.msi" } : null),
     });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -282,5 +285,309 @@ if (!enabled) {
     await json("POST", "/api/agent/v1/inventory", a.credential, { scriptVersion: 3, server: { hostname: "X" }, customer_id: c2, customerId: c2 });
     const up = (await db.pool.query(`SELECT customer_id FROM rmm_inventory_uploads WHERE agent_id = $1`, [a.agentId])).rows[0];
     assert.equal(up.customer_id, c1);
+  });
+
+  // --- AP-2: Notaus über das Flag agent_commands (Sicherheitsbericht 1.18) ------------------
+  //
+  // Die Prüfung sitzt im AUSLIEFERPFAD, nicht beim Anlegen. Deshalb legen diese Tests ihre Befehle
+  // direkt in die Tabelle (wie die übrigen auch) und schalten danach um — genau der Fall, den die
+  // bisherige Auswertung in server.js nicht abdeckte.
+
+  async function setFlag(scope, scopeId, enabled) {
+    if (scope === "global") {
+      await db.pool.query(`UPDATE rmm_feature_flags SET enabled = $1 WHERE flag = 'agent_commands' AND scope = 'global'`, [enabled]);
+    } else {
+      await db.pool.query(
+        // Der eindeutige Index aus Migration 010 ist PARTIELL (WHERE scope_id IS NOT NULL) —
+        // ohne dieselbe Bedingung im Konfliktziel findet Postgres ihn nicht.
+        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands', $1, $2, $3)
+         ON CONFLICT (flag, scope, scope_id) WHERE scope_id IS NOT NULL DO UPDATE SET enabled = EXCLUDED.enabled`,
+        [scope, scopeId, enabled]
+      );
+    }
+  }
+  async function clearFlags() {
+    await db.pool.query(`DELETE FROM rmm_feature_flags WHERE flag = 'agent_commands' AND scope <> 'global'`);
+    await setFlag("global", null, true);
+  }
+
+  test("Migration 017 setzt agent_commands global auf an", async () => {
+    const { rows } = await db.pool.query(`SELECT enabled FROM rmm_feature_flags WHERE flag = 'agent_commands' AND scope = 'global'`);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].enabled, true);
+  });
+
+  test("Notaus global: ein aktiver Agent bekommt keine Befehle mehr und meldet Quarantäne", async () => {
+    const c = await customer("NA1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId);
+    try {
+      await setFlag("global", null, false);
+      const cmds = await json("GET", "/api/agent/v1/commands", a.credential);
+      assert.deepEqual((await cmds.json()).commands, []);
+      const hb = await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "2.0.0" });
+      const body = await hb.json();
+      assert.equal(body.quarantined, true);
+      assert.equal(body.commandsHalted, true);
+      // Melden bleibt erlaubt — ein angehaltener Agent ist kein stummer Agent.
+      assert.equal((await json("POST", "/api/agent/v1/metrics", a.credential, {})).status < 400, true);
+      // Und der Befehl steht noch da: der Notaus verwirft nichts, er hält an.
+      assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status, "queued");
+    } finally {
+      await clearFlags();
+    }
+    const again = await json("GET", "/api/agent/v1/commands", a.credential);
+    assert.equal((await again.json()).commands.length, 1);
+  });
+
+  test("Notaus je Kunde trifft nur dessen Agenten", async () => {
+    const c1 = await customer("NA2"), c2 = await customer("NA3");
+    const a1 = await enroll(c1), a2 = await enroll(c2);
+    await queue(c1, a1.agentId);
+    await queue(c2, a2.agentId);
+    try {
+      await setFlag("customer", c1, false);
+      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", a1.credential)).json()).commands, []);
+      assert.equal((await (await json("GET", "/api/agent/v1/commands", a2.credential)).json()).commands.length, 1);
+      assert.equal((await (await json("POST", "/api/agent/v1/heartbeat", a2.credential, {})).json()).commandsHalted, false);
+    } finally {
+      await clearFlags();
+    }
+  });
+
+  test("Notaus je Gerät: die engste Ebene gewinnt, auch gegen einen globalen Halt", async () => {
+    const c = await customer("NA4");
+    await db.pool.query(`INSERT INTO general_devices (customer_id, name, machine_guid) VALUES ($1, 'NOTAUS-PC', 'GUID-NOTAUS')`, [c]);
+    const a = await enroll(c, { machineGuid: "guid-notaus" });
+    const dev = (await db.pool.query(`SELECT general_device_id FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].general_device_id;
+    assert.notEqual(dev, null);
+    await queue(c, a.agentId);
+    try {
+      await setFlag("global", null, false);
+      await setFlag("device", dev, true);
+      assert.equal((await (await json("GET", "/api/agent/v1/commands", a.credential)).json()).commands.length, 1);
+    } finally {
+      await clearFlags();
+    }
+  });
+
+  // --- AP-4: Zeitgrenzen (Sicherheitsbericht 1.11/1.13) ---------------------------------------
+
+  test("ein running-Zombie läuft nach der Karenz ab und gibt die Reboot-Bremse frei", async () => {
+    const c = await customer("ZO1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "REBOOT", "1 hour");
+    await db.pool.query(`UPDATE rmm_commands SET status = 'running', delivered_at = now() WHERE id = $1`, [id]);
+
+    // Noch innerhalb der Karenz: abgelaufen, aber noch keine 15 Minuten — bleibt running, sonst
+    // würde ein erfolgreicher Neustart regelmäßig als "expired" verbucht, kurz bevor sein
+    // Ergebnis eintrifft.
+    await db.pool.query(`UPDATE rmm_commands SET expires_at = now() - interval '5 minutes' WHERE id = $1`, [id]);
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status, "running");
+
+    // Nach der Karenz: expired.
+    await db.pool.query(`UPDATE rmm_commands SET expires_at = now() - interval '30 minutes' WHERE id = $1`, [id]);
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    const row = (await db.pool.query(`SELECT status, finished_at FROM rmm_commands WHERE id = $1`, [id])).rows[0];
+    assert.equal(row.status, "expired");
+    assert.notEqual(row.finished_at, null);
+
+    // Die Bremse in server.js zählt ('queued','delivered','running') je Kunde — danach 0.
+    const open = await db.pool.query(
+      `SELECT count(*)::int AS n FROM rmm_commands WHERE customer_id = $1 AND type = 'REBOOT' AND status IN ('queued','delivered','running')`, [c]);
+    assert.equal(open.rows[0].n, 0);
+  });
+
+  test("der Hintergrundjob räumt auch ohne Poll auf — der tote Agent fragt nie wieder", async () => {
+    const monitor = require("./rmm-monitor");
+    const c = await customer("ZO2");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "RESTART_SERVICE", "1 hour");
+    await db.pool.query(
+      `UPDATE rmm_commands SET status = 'running', expires_at = now() - interval '30 minutes' WHERE id = $1`, [id]);
+    const n = await monitor.expireStaleCommands(db.pool);
+    assert.equal(n >= 1, true);
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status, "expired");
+  });
+
+  // --- AP-5: Abmeldung bei der Deinstallation (Sicherheitsbericht 1.19) -----------------------
+
+  test("deregister: Agent ist disabled, offene Befehle abgebrochen, danach überall 401", async () => {
+    const c = await customer("DE1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId);
+    const r = await json("POST", "/api/agent/v1/deregister", a.credential, {});
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).cancelledCommands, 1);
+
+    const agent = (await db.pool.query(`SELECT status FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(agent.status, "disabled");
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status, "cancelled");
+    assert.equal(audit.some((e) => e.action === "deregistered" && e.agentId === a.agentId), true);
+
+    // Danach ist das Credential wertlos — und ein zweiter Aufruf (Deinstallation wiederholt)
+    // scheitert freundlich, statt irgendetwas kaputt zu machen.
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 401);
+    assert.equal((await json("POST", "/api/agent/v1/deregister", a.credential, {})).status, 401);
+    const creds = (await db.pool.query(
+      `SELECT count(*)::int AS n FROM rmm_agent_credentials WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`, [a.agentId]));
+    assert.equal(creds.rows[0].n, 0);
+  });
+
+  // --- AP-3: Update-Auskunft über das Agent-Credential ---------------------------------------
+
+  test("/update: ohne Credential 401, mit Credential 200, in Quarantäne weiterhin 200", async () => {
+    await db.pool.query(`UPDATE rmm_agent_versions SET current_version = '9.9.9' WHERE id = 1`);
+    const c = await customer("UP1");
+    const a = await enroll(c);
+    assert.equal((await json("GET", "/api/agent/v1/update", "emha_falsch")).status, 401);
+
+    const ok = await json("GET", "/api/agent/v1/update", a.credential);
+    assert.equal(ok.status, 200);
+    const up = (await ok.json()).update;
+    assert.equal(up.version, "9.9.9");
+    assert.equal(/^[0-9a-f]{64}$/.test(up.sha256), true);
+    // Solange nicht signiert ist, sagt die Antwort das ausdrücklich — der Agent soll nichts
+    // installieren, was er nicht prüfen kann.
+    assert.equal(up.signed, false);
+    assert.equal(up.installable, false);
+
+    await db.pool.query(`UPDATE rmm_agents SET status = 'quarantined' WHERE id = $1`, [a.agentId]);
+    assert.equal((await json("GET", "/api/agent/v1/update", a.credential)).status, 200);
+    await db.pool.query(`UPDATE rmm_agents SET status = 'revoked' WHERE id = $1`, [a.agentId]);
+    assert.equal((await json("GET", "/api/agent/v1/update", a.credential)).status, 401);
+    await db.pool.query(`UPDATE rmm_agent_versions SET current_version = '' WHERE id = 1`);
+  });
+
+  // --- AP-6: Credential-Rotation mit Überlappung (Sicherheitsbericht 1.4) ---------------------
+
+  test("Migration 018 hat den Bestand übernommen — jedes Credential hat seine Zeile", async () => {
+    const c = await customer("RO0");
+    const a = await enroll(c);
+    const { rows } = await db.pool.query(
+      `SELECT credential_hash, valid_until, reason FROM rmm_agent_credentials WHERE agent_id = $1`, [a.agentId]);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].credential_hash, agentApi.sha256(a.credential));
+    assert.equal(rows[0].valid_until, null);
+    assert.equal(rows[0].reason, "enroll");
+  });
+
+  test("Rotation: ein altes Credential wird getauscht, das alte gilt noch 48 h", async () => {
+    const c = await customer("RO1");
+    const a = await enroll(c);
+    // Frisch registriert wird nicht rotiert.
+    assert.equal((await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate, null);
+
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = now() - interval '31 days' WHERE agent_id = $1`, [a.agentId]);
+    const hb = await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "2.0.2" });
+    const body = await hb.json();
+    assert.equal(typeof body.rotate?.credential, "string");
+    assert.notEqual(body.rotate.credential, a.credential);
+
+    // Beide gelten: das neue sofort, das alte noch im Überlappungsfenster.
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.rotate.credential, {})).status, 200);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 200);
+
+    const rows = (await db.pool.query(
+      `SELECT credential_hash, valid_until, reason FROM rmm_agent_credentials WHERE agent_id = $1 ORDER BY id`, [a.agentId])).rows;
+    assert.equal(rows.length, 2);
+    assert.notEqual(rows[0].valid_until, null);
+    assert.equal(rows[1].valid_until, null);
+    assert.equal(rows[1].reason, "rotate");
+    // rmm_agents.credential_hash trägt das AKTUELLE — server.js und die Oberfläche lesen die Spalte.
+    const col = (await db.pool.query(`SELECT credential_hash FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(col.credential_hash, agentApi.sha256(body.rotate.credential));
+    assert.equal(audit.some((e) => e.action === "credential-rotated" && e.agentId === a.agentId && e.actor === "system"), true);
+
+    // Nach Ablauf des Fensters ist das alte wertlos.
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_until = now() - interval '1 minute' WHERE agent_id = $1 AND valid_until IS NOT NULL`, [a.agentId]);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 401);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.rotate.credential, {})).status, 200);
+  });
+
+  test("Rotation während eines laufenden Befehls verliert kein Ergebnis", async () => {
+    const c = await customer("RO2");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "RUN_INVENTORY", "2 hours");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential, { resultId: "run-1", status: "running" });
+
+    await db.pool.query(
+      `UPDATE rmm_agent_credentials SET valid_from = now() - interval '40 days' WHERE agent_id = $1 AND valid_until IS NULL`, [a.agentId]);
+    const rot = (await (await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).json()).rotate;
+    assert.equal(typeof rot?.credential, "string");
+
+    // Der laufende Befehl meldet sein Ergebnis noch mit dem ALTEN Credential — genau dafür gibt es
+    // das Überlappungsfenster.
+    const done = await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential, {
+      resultId: "run-2", status: "success", exitCode: 0, output: "Inventar gesendet",
+    });
+    assert.equal(done.status, 200);
+    const row = (await db.pool.query(`SELECT status, output FROM rmm_commands WHERE id = $1`, [id])).rows[0];
+    assert.equal(row.status, "success");
+    assert.equal(row.output, "Inventar gesendet");
+  });
+
+  test("Rückfall: ein Credential ohne Zeile (server.js-Freigabe) kommt herein und wird nachgetragen", async () => {
+    const c = await customer("RO3");
+    const a = await enroll(c);
+    // Genau das tut POST /api/agent-reenrollments/:id/decide in server.js: es schreibt die Spalte.
+    const fresh = agentApi.newToken();
+    await db.pool.query(`DELETE FROM rmm_agent_credentials WHERE agent_id = $1`, [a.agentId]);
+    await db.pool.query(`UPDATE rmm_agents SET credential_hash = $2 WHERE id = $1`, [a.agentId, agentApi.sha256(fresh)]);
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", fresh, {})).status, 200);
+    const rows = (await db.pool.query(`SELECT reason FROM rmm_agent_credentials WHERE agent_id = $1`, [a.agentId])).rows;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].reason, "nachgetragen");
+  });
+
+  // --- AP-8: Massenwiderruf je Enrollment-Profil (Sicherheitsbericht 1.9) ----------------------
+
+  test("Massenwiderruf: die Vorschau ändert nichts, die Ausführung sperrt alle Agenten des Profils", async () => {
+    const c = await customer("MW1");
+    const token = await profile(c);
+    const profileId = (await db.pool.query(`SELECT id FROM rmm_enrollment_profiles WHERE token_hash = $1`, [agentApi.sha256(token)])).rows[0].id;
+    const made = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await json("POST", "/api/agent/v1/enroll", token, { hostname: `MW-${i}`, machineGuid: `g-mw-${i}`, smbiosUuid: `u-mw-${i}` });
+      assert.equal(r.status, 200);
+      made.push(await r.json());
+    }
+    await queue(c, made[0].agentId, "REBOOT", "1 hour");
+
+    const preview = await agentApi.revokeAgentsByProfile(db.pool, profileId, { dryRun: true });
+    assert.equal(preview.total, 3);
+    assert.equal(preview.dryRun, true);
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM rmm_agents WHERE profile_id = $1 AND status = 'revoked'`, [profileId])).rows[0].n, 0);
+
+    const done = await agentApi.revokeAgentsByProfile(db.pool, profileId);
+    assert.equal(done.total, 3);
+    assert.equal(done.cancelledCommands, 1);
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM rmm_agents WHERE profile_id = $1 AND status = 'revoked'`, [profileId])).rows[0].n, 3);
+    for (const m of made) assert.equal((await json("POST", "/api/agent/v1/heartbeat", m.credential, {})).status, 401);
+
+    // Idempotent: ein zweiter Lauf findet nichts mehr und tut nichts.
+    assert.equal((await agentApi.revokeAgentsByProfile(db.pool, profileId)).total, 0);
+    assert.equal((await agentApi.revokeAgentsByProfile(db.pool, 0, { dryRun: true })).total, 0);
+  });
+
+  // --- AP-10: Redaktion (Sicherheitsbericht 1.17) ---------------------------------------------
+
+  test("die Ausgabe wird redigiert, BEVOR sie gespeichert wird", async () => {
+    const c = await customer("RD1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "RESTART_SERVICE", "1 hour");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential, {
+      resultId: "rd-1", status: "success", exitCode: 0,
+      output: "verbunden mit password=Sommer2026! und token emha_AbCdEf0123456789_-XyZabcdefgh",
+    });
+    const row = (await db.pool.query(`SELECT output FROM rmm_commands WHERE id = $1`, [id])).rows[0];
+    assert.equal(row.output.includes("Sommer2026!"), false);
+    assert.equal(row.output.includes("emha_AbCdEf"), false);
+    assert.match(row.output, /\[entfernt\]/);
   });
 }

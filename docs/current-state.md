@@ -45,10 +45,10 @@ Produktivstand nach Commit `f37c849` ff. Legende wie unten: EXISTS · PARTIAL ·
 | 10 | RBAC | EXISTS | `permissions.js`, `rmm-operator`/`rmm-admin`, serverseitig, Ablehnungen auditiert |
 | 11 | Kap.-34-Reste | EXISTS | Soft Delete (012), Rate-Limits je Nutzer, reproduzierbare Builds (Lockfiles, `ci.sh`) |
 | 16 | Geräteidentität | EXISTS | Migration 002 |
-| 18 | `rmm_*`-Tabellen | PARTIAL | 14 von 24: enrollment_profiles, agents, inventory_uploads, device_metrics(+hourly), sync_suggestions, sync_field_rules, commands, agent_versions, feature_flags, checks, check_state, alerts, device_groups. Fehlen: policies, jobs/job_runs/job_steps, scripts, remote_sessions, credential-Rotation |
+| 18 | `rmm_*`-Tabellen | PARTIAL | 15 von 24: enrollment_profiles, agents, **agent_credentials (018)**, inventory_uploads, device_metrics(+hourly), sync_suggestions, sync_field_rules, commands, agent_versions, feature_flags, checks, check_state, alerts, device_groups. Fehlen: policies, jobs/job_runs/job_steps, scripts, remote_sessions |
 | 20–24 | Matching, Sync Suggestions, RMM-Ist-Ebene | EXISTS | B1–B5 |
 | 25–31 | Windows-Agent, Enrollment, Per-Agent-Credential, Dedupe, Heartbeat/Poll mit Jitter, Offline-Queue | EXISTS | Agent 2.0.1 (Dienst); Full/Delta-Sync (#30): PARTIAL — Vollinventar täglich, kein Delta |
-| 32 | Auto-Update | PARTIAL | Server meldet Update + SHA-256, Agent zeigt es an; Installation erst nach Code-Signing (Entscheidung 4) |
+| 32 | Auto-Update | PARTIAL | Server meldet Update + SHA-256 im Heartbeat und auf `GET /api/agent/v1/update` (Agent-Credential, seit 2026-09-22), Agent zeigt es an; die Antwort trägt ausdrücklich `signed:false`/`installable:false`. Installation erst nach Code-Signing (Entscheidung 4) |
 | 35 | Geräterollen | MISSING | — |
 | 36 | Dynamische Gruppen | EXISTS | Regeln, Vorschau, Mitglieder; noch kein Aktionsziel |
 | 37/38 | Checks, Thresholds, Alerts | EXISTS | 7 Check-Typen, Zustandsmaschine; Templates/Remediation (70–72) MISSING |
@@ -69,6 +69,30 @@ Produktivstand nach Commit `f37c849` ff. Legende wie unten: EXISTS · PARTIAL ·
 | 67 | Backup | PARTIAL | Off-Site wartet auf Entscheidung 2; Restore-Test-Skript ist im Plan, nicht gebaut |
 | 69 | 3000 Geräte | EXISTS | Geräteliste seitenweise, Check-Job ohne N+1 |
 | 70 | API-Versionierung | EXISTS | `/v1/`, `schemaVersion`, `agentVersion`, Matrix, OpenAPI |
+
+## Reifegrad des Agenten (Stand 2026-09-22)
+
+> **Pilotbetrieb, nicht freigegeben für Kundenverteilung in der Breite.**
+> Der Agent ist funktional vollständig und auf echten Systemen erprobt. Zwei Voraussetzungen für
+> den Regelbetrieb fehlen: die Programmdateien sind nicht signiert (Code-Signing-Zertifikat
+> bestellt, nicht eingetroffen), und der Enrollment-Token wird noch im Installationspaket
+> mitgeliefert. Bis beides erledigt ist, gilt: Verteilung nur an Standorte, deren
+> Installationspaket wir selbst auf die Freigabe legen und nach dem Rollout wieder entfernen;
+> Installationspakete nach spätestens 30 Tagen ersetzen; kein automatisches Update.
+
+Die Worte „produktionsreif", „freigegeben", „sicher verteilbar", „Enterprise-ready" und
+„abgesichert" sind für den Agenten so lange gesperrt, bis EXE und MSI signiert sind.
+
+Die Härtungsrunde vom 2026-09-22 hat die Hebel nachgezogen, die ohne Zertifikat möglich waren:
+**Notaus** über das Flag `agent_commands` im Auslieferpfad (global/Kunde/Standort/Gerät,
+Migration 017), **Credential-Rotation mit 48-h-Überlappung** (Migration 018), **Abmeldung bei der
+Deinstallation** (`POST /api/agent/v1/deregister`), **Ablauf von `running`-Befehlen** mit 15 min
+Karenz (im Poll und im Hintergrundjob), **https-Zwang** im Agenten, **Update-Auskunft über das
+Agent-Credential** (`GET /api/agent/v1/update`, ausdrücklich `installable: false`),
+**Redaktion der Befehlsausgabe**, **`rmm.view` an den offenen RMM-Leserouten** und der
+**Platzhalter-Token raus aus der MSI** (`Package.wxs`). Einzelheiten, Notaus-Anleitung und
+Bestellliste für Zertifikat/HSM: [betrieb/agent-sicherheit.md](betrieb/agent-sicherheit.md);
+Analyse mit Belegstellen: [plans/2026-09-22-agent-sicherheit.md](plans/2026-09-22-agent-sicherheit.md).
 
 ## Was heute NICHT gebaut wurde (und warum)
 

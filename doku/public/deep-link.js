@@ -1,0 +1,68 @@
+// deep-link.js — die reine Auswertung der Deep-Link-Konvention der Ops-Console
+// (`?customer=<zentrale uuid>`, Vertrag Punkt 4 / Architektur Z5).
+//
+// Eigene Datei und nicht ein Block in app.js, damit der Parser prüfbar ist: app.js ist ein
+// 7500-Zeilen-Browser-Bundle, das beim Laden sofort ans DOM geht und deshalb in `node --test`
+// nicht ladbar wäre. Hier steht nur Logik ohne DOM, ohne fetch, ohne Zustand — deep-link.test.js
+// lädt sie unverändert, der Browser bekommt sie über `window.dokuDeepLink`.
+//
+// Warum überhaupt zwei ID-Welten: doku arbeitet intern mit einer lokalen, numerischen Kunden-ID
+// (sie steckt in Fremdschlüsseln, Exporten, PDFs und alten Lesezeichen; Architektur Z5 sagt
+// ausdrücklich, dass sie bleibt). Die Console kennt nur die zentrale uuid des Kundenstamms. Ein
+// Link von dort trägt deshalb die uuid und wird hier auf die lokale Route abgebildet.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.dokuDeepLink = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  // Hash-Routen ohne Kunden im Pfad. Genau diese Namen bauen `central-customers.js` (Summary,
+  // Attention, Suche) in ihre URLs ein — wer hier etwas ergänzt, ergänzt es dort mit.
+  const CUSTOMER_CONTEXT_ROUTES = {
+    "/kunde": (id) => `/kunden/${id}`,
+    "/geraete": (id) => `/kunden/${id}/geraete`,
+    "/dokumente": (id) => `/kunden/${id}/dokumente`,
+    "/assets": (id) => `/kunden/${id}/assets`,
+    "/agenten": (id) => `/kunden/${id}/agenten`,
+    "/alarme": (id) => `/kunden/${id}/alerts`,
+    "/it-doku": (id) => `/kunden/${id}/it-doku`,
+    // „Zugangsdaten öffnen" aus dem Kundenchip: die vorhandene Ansicht, nicht eine neue. Die
+    // Rechteprüfung bleibt serverseitig — dieser Link öffnet nur einen Reiter.
+    "/zugangsdaten": (id) => `/kunden/${id}/it-doku?tab=access-credentials`,
+    "/ablauf": (id) => `/ablauf?kunde=${id}`,
+  };
+
+  function looksLikeUuid(value) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ""));
+  }
+
+  // Liest `customer` aus beiden Stellen: der echten Query der Seite (`?customer=…#/…` — die Form,
+  // die die Console baut) und der Query hinter dem Hash (`#/…?customer=…` — die Form, die ein
+  // handgeschriebenes Lesezeichen haben kann). Die echte Query gewinnt.
+  function readCustomerParam(search, hashQuery) {
+    const fromSearch = new URLSearchParams(search || "").get("customer");
+    if (fromSearch) return fromSearch;
+    const fromHash = new URLSearchParams(hashQuery || "").get("customer");
+    return fromHash || "";
+  }
+
+  // Was mit einem Deep-Link zu tun ist, als reines Ergebnisobjekt:
+  //   { kind: "none" }      kein customer-Parameter — normal weiterrouten
+  //   { kind: "context" }   uuid da, aber die Route trägt den Kunden schon im Pfad: nur merken
+  //   { kind: "resolve" }   uuid + Kontextroute: lokale ID holen, dann `toHash(localId)`
+  // `kunde=<lokale id>` bleibt unangetastet — es ist kein `customer` und läuft hier nie durch.
+  function planDeepLink(hash, search, hashQuery) {
+    const raw = readCustomerParam(search, hashQuery);
+    if (!raw) return { kind: "none" };
+    // Eine reine Zahl ist eine LOKALE ID aus einem alten Link (z. B. tickets' `?customer=12`).
+    // Sie darf nicht als zentrale ID aufgelöst werden; sie bedeutet in doku nichts und wird
+    // ignoriert, statt auf einen fremden Kunden zu zeigen.
+    if (!looksLikeUuid(raw)) return { kind: "none", ignored: raw };
+    const route = CUSTOMER_CONTEXT_ROUTES[hash];
+    if (!route) return { kind: "context", centralId: raw };
+    return { kind: "resolve", centralId: raw, toHash: route };
+  }
+
+  return { CUSTOMER_CONTEXT_ROUTES, looksLikeUuid, readCustomerParam, planDeepLink };
+});

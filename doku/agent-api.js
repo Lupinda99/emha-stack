@@ -25,6 +25,10 @@
 // in command-state.js enthält nichts, womit sich ein Gerät fernsteuern ließe.
 
 const nodeCrypto = require("crypto");
+// Direkt geladen statt über register() hereingereicht: beide Module sind reine Nachbarn ohne
+// eigenen Zustand, und der Notaus (AP-2) soll nicht davon abhängen, dass jemand in server.js eine
+// Zeile ergänzt hat. Eine vergessene Abhängigkeit wäre hier ein stiller Ausfall der Sicherung.
+const featureFlags = require("./feature-flags");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -49,6 +53,18 @@ const ENROLL_LIMIT_PER_SOURCE_PER_MINUTE = 120;
 // ohne Rückfrage durchlaufen. Ein Rechner, der vor zehn Minuten noch Messwerte geschickt hat,
 // läuft; dass sich "derselbe" Rechner parallel neu anmeldet, ist dann begründungsbedürftig.
 const REENROLL_GRACE_MS = 24 * 60 * 60 * 1000;
+
+// --- Credential-Rotation (Sicherheitsbericht 1.4, AP-6, Migration 018) ------------------------
+//
+// Nach wie vielen Tagen der Server von sich aus ein neues Credential anbietet. 30 Tage ist der
+// Kompromiss zwischen „ein abgeflossenes Credential verfällt von selbst" und „ein Notebook, das
+// alle paar Wochen einmal an ist, verpasst keine Rotation" (es bekäme sie beim nächsten
+// Heartbeat, und bis dahin gilt sein altes weiter).
+const CREDENTIAL_MAX_AGE_DAYS = 30;
+// Wie lange das alte Credential nach der Rotation noch gilt. Die Heartbeat-Antwort mit dem neuen
+// Credential kann verloren gehen; ein laufender Befehl kann sein Ergebnis noch mit dem alten
+// melden. 48 Stunden decken beides mit Abstand ab.
+const CREDENTIAL_OVERLAP_HOURS = 48;
 
 function sha256(value) {
   return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -151,20 +167,95 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   // unten zwischen "Credential ungültig" (401) und "Kunde gelöscht" (410) unterscheiden kann —
   // ein Agent, dessen Kunde im Papierkorb liegt, soll eine andere Meldung bekommen als einer mit
   // falschem Token, sonst weiß der Collector im Log nie, was wirklich los ist.
+  //
+  // Seit Migration 018 steht die Wahrheit in rmm_agent_credentials: je Agent genau eine Zeile mit
+  // valid_until IS NULL (das aktuelle Credential) und während der Überlappung zusätzlich die
+  // vorige mit einem Datum in der Zukunft. Der RÜCKFALL auf rmm_agents.credential_hash bleibt,
+  // weil server.js die Spalte weiterhin schreibt (Freigabe einer Wiederanmeldung,
+  // POST /api/agent-reenrollments/:id/decide) — dieser Pfad liegt außerhalb dieser Runde, und ein
+  // Agent, der nach einer Freigabe nicht mehr hereinkäme, wäre ein Ausfall beim Kunden.
   async function agentFromToken(token) {
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
+    const hash = sha256(token);
     const { rows } = await pool.query(
-      `SELECT a.*, c.deleted_at AS customer_deleted_at
-         FROM rmm_agents a JOIN customers c ON c.id = a.customer_id
-        WHERE a.credential_hash = $1`,
-      [sha256(token)]
+      `SELECT a.*, c.deleted_at AS customer_deleted_at,
+              cr.id AS credential_id, cr.valid_from AS credential_valid_from,
+              cr.valid_until AS credential_valid_until
+         FROM rmm_agent_credentials cr
+         JOIN rmm_agents a ON a.id = cr.agent_id
+         JOIN customers c ON c.id = a.customer_id
+        WHERE cr.credential_hash = $1 AND (cr.valid_until IS NULL OR cr.valid_until > now())
+        LIMIT 1`,
+      [hash]
     );
-    const agent = rows[0];
+    let agent = rows[0];
+    if (!agent) {
+      const legacy = await pool.query(
+        `SELECT a.*, c.deleted_at AS customer_deleted_at,
+                NULL::integer AS credential_id, a.enrolled_at AS credential_valid_from,
+                NULL::timestamptz AS credential_valid_until
+           FROM rmm_agents a JOIN customers c ON c.id = a.customer_id
+          WHERE a.credential_hash = $1`,
+        [hash]
+      );
+      agent = legacy.rows[0];
+      // Einmal nachtragen, was fehlt. Danach läuft dieser Agent über den regulären Weg, und die
+      // Rotation rechnet ab jetzt auf einer Zeile statt auf einer Vermutung.
+      //
+      // Ohne Überlappung, und das ist wichtig: dieser Zweig bedeutet, dass jemand ANDERS die
+      // Spalte gesetzt hat — in der Praxis die Freigabe einer Wiederanmeldung in server.js. Dabei
+      // wird ein Zugang ersetzt, nicht abgelöst. Bliebe die alte Zeile unbefristet gültig, käme
+      // der bisherige Inhaber weiterhin herein; genau das soll eine Freigabe beenden.
+      if (agent) {
+        await recordCredential(pool, agent.id, hash, "nachgetragen", { overlapHours: 0 }).catch(() => {});
+      }
+    }
     if (!agent) return null;
     // quarantined darf weiterhin melden (Kap. 116) — alles andere nicht. Bewusst eine
     // Positivliste: ein künftiger neuer Status soll standardmäßig NICHT gelten dürfen.
     if (agent.status !== "active" && agent.status !== "quarantined") return null;
+    agent.presented_hash = hash;
     return agent;
+  }
+
+  // Ein frisch vergebenes Credential bekommt seine Zeile; das bisherige aktuelle wird sofort
+  // ungültig (Wiederanmeldung = Übernahme, kein Überlappungsfall) oder läuft aus (Rotation).
+  //
+  // Reihenfolge ist Pflicht, nicht Geschmack: Migration 018 hat einen partiellen eindeutigen Index
+  // auf (agent_id) WHERE valid_until IS NULL — höchstens EIN unbefristet gültiges Credential je
+  // Agent. Erst einfügen und dann das alte befristen, hieße für einen Augenblick zwei davon, und
+  // die Anweisung scheiterte. Also: altes befristen, neues einfügen, dann die Verkettung
+  // nachtragen.
+  async function recordCredential(db, agentId, hash, reason, { overlapHours = 0 } = {}) {
+    const prev = await db.query(
+      `UPDATE rmm_agent_credentials SET valid_until = now() + ($2 || ' hours')::interval
+        WHERE agent_id = $1 AND valid_until IS NULL RETURNING id`,
+      [agentId, String(overlapHours)]
+    );
+    const { rows } = await db.query(
+      `INSERT INTO rmm_agent_credentials (agent_id, credential_hash, reason)
+       VALUES ($1, $2, $3) RETURNING id`,
+      [agentId, hash, reason]
+    );
+    const newId = rows[0].id;
+    if (prev.rowCount > 0) {
+      await db.query(`UPDATE rmm_agent_credentials SET replaced_by = $2 WHERE id = ANY($1::int[])`,
+        [prev.rows.map((r) => r.id), newId]);
+    }
+    return newId;
+  }
+
+  // --- Notaus (Sicherheitsbericht 1.18, AP-2) ------------------------------------------------
+  //
+  // Ausgewertet im AUSLIEFERPFAD, nicht beim Anlegen: ein Befehl, der vor dem Umlegen des
+  // Schalters angelegt wurde, darf danach nicht mehr zugestellt werden. Genau das war die Lücke —
+  // server.js prüft das Flag beim Anlegen, und die Warteschlange lief davon unbeeindruckt weiter.
+  async function commandsAllowed(agent) {
+    return featureFlags.isEnabled(pool, "agent_commands", {
+      customerId: agent.customer_id,
+      locationId: agent.location_id,
+      deviceId: agent.general_device_id,
+    });
   }
 
   function requireAgent(handler) {
@@ -331,6 +422,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         ]
       );
       agent = rows[0];
+      // Ohne Überlappung: das alte Credential dieser Identität wird hier ersetzt, nicht abgelöst.
+      // Wer es noch hat, soll es nicht weitere 48 Stunden benutzen können — die Wiederanmeldung
+      // ist der Fall, in dem der bisherige Inhaber gerade NICHT mehr der ist, der senden soll.
+      await recordCredential(pool, agent.id, sha256(credential), "reenroll", { overlapHours: 0 });
       // (c) Jeder Credential-Tausch bekommt seinen eigenen Eintrag. Der allgemeine
       // "enrolled"-Eintrag unten sagt nicht, dass hier ein bestehender Zugang ersetzt wurde —
       // genau das ist aber das sicherheitsrelevante Ereignis.
@@ -373,6 +468,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         ]
       );
       agent = rows[0];
+      await recordCredential(pool, agent.id, sha256(credential), "enroll", { overlapHours: 0 });
     }
 
     await pool.query(
@@ -590,15 +686,131 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       let update = null;
       if (versionStatus !== "current" && matrix.current_version) {
         const msi = currentMsi();
+        // url bleibt die Installer-Route (Vertrag 1.2, unverändert). Die Auskunft unter
+        // /api/agent/v1/update liefert dasselbe noch einmal — für einen Agenten, der sie gezielt
+        // abfragt, ohne auf den nächsten Heartbeat zu warten.
         if (msi) update = { version: matrix.current_version, url: "/api/agent/v1/installer/msi", ...msi };
       }
+
+      // AP-2: der Notaus meldet sich als Quarantäne. Für den Agenten ist das dasselbe Verhalten
+      // (er pollt gar nicht erst, AgentService.cs:79) und dieselbe Anzeige im Symbol — und
+      // genau das ist gewollt: ein Agent muss nicht unterscheiden können, WARUM er gerade nichts
+      // ausführen soll.
+      const halted = !(await commandsAllowed(agent));
+
+      // AP-6: Rotation anbieten, wenn das vorgelegte Credential alt genug ist. Nur für das
+      // aktuelle (valid_until IS NULL) — meldet sich ein Agent noch mit dem Vorgänger aus dem
+      // Überlappungsfenster, hat er die Rotation schon bekommen und nur noch nicht übernommen.
+      let rotate = null;
+      const ageDays = agent.credential_valid_from
+        ? (Date.now() - new Date(agent.credential_valid_from).getTime()) / 86400000
+        : 0;
+      if (agent.credential_id && agent.credential_valid_until === null && ageDays >= CREDENTIAL_MAX_AGE_DAYS) {
+        const fresh = newToken();
+        try {
+          await recordCredential(pool, agent.id, sha256(fresh), "rotate", { overlapHours: CREDENTIAL_OVERLAP_HOURS });
+          // rmm_agents.credential_hash trägt weiterhin das aktuelle Credential — server.js und die
+          // Oberfläche lesen die Spalte, und der Rückfall in agentFromToken hängt daran.
+          await pool.query(`UPDATE rmm_agents SET credential_hash = $2 WHERE id = $1`, [agent.id, sha256(fresh)]);
+          rotate = { credential: fresh, previousValidHours: CREDENTIAL_OVERLAP_HOURS };
+          await logAudit(pool, {
+            customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
+            action: "credential-rotated", agentId: agent.id, deviceId: agent.general_device_id || undefined,
+            detail: `Planmäßige Rotation nach ${Math.round(ageDays)} Tagen; das bisherige Credential gilt noch ${CREDENTIAL_OVERLAP_HOURS} h`,
+            actor: "system",
+          });
+        } catch (err) {
+          // Scheitert die Rotation, bleibt alles beim Alten — das ist der ganze Sinn der
+          // Überlappung. Beim nächsten Heartbeat wird es erneut versucht.
+          rotate = null;
+          console.error("Credential-Rotation fehlgeschlagen:", err.message);
+        }
+      }
+
       res.json({
         ok: true,
         versionStatus,
         intervals: { heartbeatSeconds: 60, pollSeconds: 20, metricsSeconds: 300 },
-        quarantined: agent.status === "quarantined",
+        quarantined: agent.status === "quarantined" || halted,
+        commandsHalted: halted,
+        rotate,
         update,
       });
+    })
+  );
+
+  // --- Update-Auskunft (Sicherheitsbericht 1.3, AP-3) -----------------------------------------
+  //
+  // Bisher lief der Download der Installationsdatei ausschließlich über den ENROLLMENT-Token
+  // (server.js: GET /api/agent/v1/installer/:kind) — ein Token, den ein registrierter Agent gar
+  // nicht mehr hat (Config.ClearEnrollmentToken). Der Kanal für ein Selbstupdate existierte also
+  // gar nicht. Diese Route schließt ihn mit dem Agent-Credential.
+  //
+  // Sie liefert bewusst NUR die Auskunft, nicht die Datei: solange EXE und MSI unsigniert sind,
+  // darf kein Agent etwas herunterladen und ausführen, was er nicht prüfen kann. sha256 und size
+  // sind die Vorbereitung darauf, nicht der Ersatz dafür (siehe docs/betrieb/agent-sicherheit.md).
+  app.get(
+    "/api/agent/v1/update",
+    requireAgent(async (req, res) => {
+      const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0] || {};
+      const msi = currentMsi();
+      if (!msi || !matrix.current_version) return res.json({ update: null });
+      res.json({
+        update: {
+          version: matrix.current_version,
+          url: "/api/agent/v1/installer/msi",
+          sha256: msi.sha256,
+          size: msi.size,
+          // Ehrlich und maschinenlesbar: der Agent soll nicht selbst entscheiden müssen, ob er
+          // darf, und ein künftiges Update-Modul soll an dieser Stelle hängen bleiben.
+          signed: false,
+          installable: false,
+          reason: "Paket ist nicht signiert — Installation erst nach Code-Signing (Kap. 155.6).",
+        },
+      });
+    })
+  );
+
+  // --- Abmeldung bei der Deinstallation (Sicherheitsbericht 1.19, AP-5) -----------------------
+  //
+  // Ohne das blieb ein abgebauter Rechner 'active' in rmm_agents, bis der Offline-Check nach 30
+  // Minuten einen Alarm öffnete: aus „abgebaut" wurde dauerhaft „gestört", und irgendwann glaubt
+  // niemand mehr den offenen Alarmen.
+  //
+  // 'disabled', nicht 'revoked': revoked heißt „wir trauen diesem Gerät nicht mehr" und ist eine
+  // Entscheidung eines Menschen. Hier sagt das Gerät selbst „ich gehe" — mit einem Credential,
+  // das es ohnehin gleich löscht. Beides sperrt gleich hart (agentFromToken lässt nur 'active'
+  // und 'quarantined' durch), aber in der Liste steht der richtige Grund.
+  app.post(
+    "/api/agent/v1/deregister",
+    heartbeatBody,
+    requireAgent(async (req, res, agent) => {
+      await pool.query(`UPDATE rmm_agents SET status = 'disabled' WHERE id = $1`, [agent.id]);
+      // Wartendes wird abgebrochen (wie beim Widerruf in server.js). Ein Befehl, der schon LÄUFT,
+      // wird 'expired' und nicht 'cancelled': der Zustandsautomat in command-state.js kennt
+      // running → cancelled bewusst nicht ("läuft schon"), und was auf einem Rechner losgetreten
+      // wurde, nimmt eine Deinstallation nicht zurück.
+      const open = await pool.query(
+        `UPDATE rmm_commands
+            SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END,
+                finished_at = now()
+          WHERE agent_id = $1 AND status IN ('queued', 'delivered', 'running') RETURNING id`,
+        [agent.id]
+      );
+      // Auch die Credentials sofort ungültig — die Überlappung aus der Rotation soll eine
+      // Deinstallation nicht um 48 Stunden überleben.
+      await pool.query(
+        `UPDATE rmm_agent_credentials SET valid_until = now()
+          WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`,
+        [agent.id]
+      );
+      await logAudit(pool, {
+        customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
+        action: "deregistered", agentId: agent.id, deviceId: agent.general_device_id || undefined,
+        detail: `Agent hat sich bei der Deinstallation abgemeldet${open.rowCount > 0 ? `; ${open.rowCount} offene Befehle abgebrochen` : ""}`,
+        actor: "agent",
+      });
+      res.json({ ok: true, cancelledCommands: open.rowCount });
     })
   );
 
@@ -612,10 +824,17 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     "/api/agent/v1/commands",
     requireAgent(async (req, res, agent) => {
       if (agent.status === "quarantined") return res.json({ commands: [] }); // Kap. 116
+      // AP-2: Notaus. Vor dem Ablaufen, damit ein angehaltener Kunde seine Warteschlange behält —
+      // wird der Schalter in zehn Minuten zurückgelegt, sollen die Befehle noch da sein und nicht
+      // in der Zwischenzeit still verfallen sein.
+      if (!(await commandsAllowed(agent))) return res.json({ commands: [] });
       await pool.query(
         `UPDATE rmm_commands SET status = 'expired', finished_at = now()
-          WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at < now()`,
-        [agent.id]
+          WHERE agent_id = $1
+            AND ( (status IN ('queued', 'delivered') AND expires_at < now())
+               -- AP-4: der running-Zombie. Mit Karenz, siehe command-state.js.
+               OR (status = 'running' AND expires_at + ($2 || ' minutes')::interval < now()) )`,
+        [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
       );
       const { rows } = await pool.query(
         `UPDATE rmm_commands SET status = 'delivered', delivered_at = COALESCE(delivered_at, now())
@@ -646,7 +865,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (!commandState.canTransition(cur.status, next)) {
         return res.status(409).json({ error: `Übergang ${cur.status} → ${next} nicht erlaubt.` });
       }
-      const output = String(b.output || "").slice(0, MAX_OUTPUT_BYTES);
+      // AP-10: erst redigieren, dann kürzen. Andersherum könnte das Abschneiden ein Muster
+      // zerreißen ("password=ge" + Rest weg) und die Redaktion liefe ins Leere.
+      const output = commandState.redactOutput(String(b.output || "")).slice(0, MAX_OUTPUT_BYTES);
       await pool.query(
         `UPDATE rmm_commands
             SET status = $1, exit_code = $2, output = $3, result_id = $4,
@@ -669,4 +890,53 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   );
 }
 
-module.exports = { register, newToken, sha256, normalizeDisks };
+// --- Massenwiderruf je Enrollment-Profil (Sicherheitsbericht 1.9, AP-8) ----------------------
+//
+// Der Fall: ein Enrollment-Token ist abgeflossen (MSI lag zu lange auf einer Kundenfreigabe, ein
+// Paket ist in falsche Hände geraten). Heute müsste jeder damit registrierte Agent einzeln gesperrt
+// werden; rmm_agents.profile_id weiß längst, welche das sind.
+//
+// Bewusst als Funktion und nicht als Route: die Route gehört nach server.js (Recht
+// rmm.agent.revoke, Pflicht-Begründung im Audit) und damit in eine andere Dateihoheit. Sie ruft
+// diese Funktion zweimal auf — einmal mit dryRun für die Vorschau („37 Agenten betroffen", dasselbe
+// Muster wie /api/rmm/groups/preview), einmal ohne für die Ausführung.
+//
+// dryRun führt KEINE Änderung aus und liefert dieselbe Liste, die danach gesperrt würde — sonst
+// zeigte die Vorschau etwas anderes als die Ausführung tut.
+async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
+  const id = Number(profileId);
+  if (!Number.isInteger(id) || id <= 0) return { total: 0, agents: [], dryRun: dryRun === true };
+
+  const affected = await pool.query(
+    `SELECT a.id, a.hostname, a.customer_id, a.general_device_id, a.status, a.last_seen_at
+       FROM rmm_agents a
+      WHERE a.profile_id = $1 AND a.status <> 'revoked'
+      ORDER BY a.hostname`,
+    [id]
+  );
+  const agents = affected.rows;
+  if (dryRun || agents.length === 0) return { total: agents.length, agents, dryRun: dryRun === true };
+
+  const ids = agents.map((a) => a.id);
+  await pool.query(`UPDATE rmm_agents SET status = 'revoked', revoked_at = now() WHERE id = ANY($1::int[])`, [ids]);
+  // Wie beim Einzelwiderruf (server.js): was noch wartet, wird abgebrochen, damit ein später neu
+  // registrierter Agent nichts Altes vorfindet.
+  const cancelled = await pool.query(
+    `UPDATE rmm_commands
+        SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END,
+            finished_at = now()
+      WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered', 'running') RETURNING id`,
+    [ids]
+  );
+  await pool.query(
+    `UPDATE rmm_agent_credentials SET valid_until = now()
+      WHERE agent_id = ANY($1::int[]) AND (valid_until IS NULL OR valid_until > now())`,
+    [ids]
+  );
+  return { total: agents.length, agents, cancelledCommands: cancelled.rowCount, dryRun: false };
+}
+
+module.exports = {
+  register, newToken, sha256, normalizeDisks, revokeAgentsByProfile,
+  CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
+};

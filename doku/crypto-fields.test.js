@@ -89,3 +89,42 @@ test("ein zurückgezogener Schlüssel entschlüsselt weiter, ein unbekannter nic
   assert.equal(withKey(KEY_B, `v0:${KEY_A}`, () => crypto.decryptField(v0, aad)), "rotiert");
   assert.equal(crypto.isDecryptFailure(withKey(KEY_B, "", () => crypto.decryptField(v0, aad))), true);
 });
+
+// --- aadParts: Grundlage der Reveal-Auditierung (AP-7, Sicherheitsbericht 2026-09-22) ----------
+//
+// `decryptIfAllowed` in server.js bekommt nur die AAD in die Hand und muss daraus Entität,
+// Feldname und Kunde für den Verlaufseintrag gewinnen — nie den Wert. Geprüft wird hier genau
+// diese Umkehrung, inklusive der Entprellung: `key` ist der Merker, mit dem eine Listenansicht
+// EINE Verlaufszeile erzeugt statt einer je Datensatz.
+
+test("aadParts: zerlegt eine AAD in Tabelle, Feld und Kunde", () => {
+  const parts = crypto.aadParts(crypto.fieldAad("access_credentials", "passwort", 42));
+  assert.equal(parts.table, "access_credentials");
+  assert.equal(parts.field, "passwort");
+  assert.equal(parts.customerId, 42);
+  assert.equal(parts.key, "access_credentials:passwort:42");
+});
+
+test("aadParts: derselbe Datensatztyp ergibt denselben Merker (Entprellung je Anfrage)", () => {
+  const a = crypto.aadParts(crypto.fieldAad("it_users", "passwort", 7)).key;
+  const b = crypto.aadParts(crypto.fieldAad("it_users", "passwort", 7)).key;
+  const c = crypto.aadParts(crypto.fieldAad("it_users", "passwort", 8)).key;
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+});
+
+test("aadParts: leere oder unvollständige AAD wirft nicht", () => {
+  assert.equal(crypto.aadParts(""), null);
+  assert.equal(crypto.aadParts(null), null);
+  assert.equal(crypto.aadParts(undefined), null);
+  const kurz = crypto.aadParts("nurtabelle");
+  assert.equal(kurz.field, "");
+  assert.equal(kurz.customerId, null);
+});
+
+test("aadParts: ein Kunde ohne Zahl (NULL-Spalte) ergibt customerId null statt NaN", () => {
+  // logAudit schreibt customer_id direkt in die Datenbank — ein NaN wäre dort ein Typfehler.
+  const parts = crypto.aadParts(crypto.fieldAad("network_overview", "domaenen_admin_passwort", null));
+  assert.equal(parts.customerId, null);
+  assert.equal(parts.table, "network_overview");
+});

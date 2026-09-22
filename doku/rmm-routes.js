@@ -13,6 +13,17 @@ const ALERT_TRANSITIONS = {
   reopen:   { from: ["suppressed"], to: "open" },
 };
 
+// Lesen im RMM verlangt rmm.view (Sicherheitsbericht 1.14, AP-9).
+//
+// Heute ist das WIRKUNGSLOS: permissions.js gibt rmm.view jedem angemeldeten Nutzer bedingungslos.
+// Die Prüfungen stehen trotzdem hier, und zwar jetzt — sie sind die Stelle, an der eine künftige
+// Einschränkung greift. Wird rmm.view eines Tages über GROUP_GRANTS vergeben (offene
+// Eigentümerentscheidung), wirken diese Zeilen ohne weiteres Zutun; ohne sie müsste man in dem
+// Moment fünf Routen suchen und hoffen, keine zu übersehen.
+//
+// Was sie heute schon leisten: jede abgelehnte Prüfung landet im Audit (server.js:619-622), und
+// der Unterschied zwischen „ungeschützt" und „geschützt, aber jeder hat das Recht" ist im
+// Quelltext sichtbar statt nur in einem Dokument.
 function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const page = (req, max = 200) => ({
@@ -27,6 +38,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   const liveOrAll = (status) => (status === "all" ? "TRUE" : status === "resolved" ? "al.status = 'resolved'" : "al.status IN ('open','acknowledged','suppressed')");
 
   app.get("/api/customers/:id/alerts", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const { offset, limit } = page(req);
     const { rows } = await pool.query(
       `${ALERT_SELECT} WHERE al.customer_id = $1 AND ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id")}
@@ -37,6 +49,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   app.get("/api/rmm/alerts", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const { offset, limit } = page(req);
     const customerId = intId(req.query.customer_id);
     const { rows } = await pool.query(
@@ -73,6 +86,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // --- Checks (Kap. 66–68) ----------------------------------------------------------------------
   app.get("/api/rmm/checks", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
       `SELECT ck.*, COALESCE(c.name, '') AS customer_name,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts
@@ -134,6 +148,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // --- Gruppen (Kap. 63–65) ---------------------------------------------------------------------
   app.get("/api/rmm/groups", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
       `SELECT g.*, COALESCE(c.name, '') AS customer_name FROM rmm_device_groups g LEFT JOIN customers c ON c.id = g.customer_id
         WHERE ${aliveOrGlobal("g.customer_id")}
@@ -142,7 +157,11 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     res.json({ items: rows, fields: deviceGroups.FIELDS, operators: deviceGroups.OPERATORS });
   });
 
+  // Nicht im Auftrag genannt (der zählt :29, :39, :75, :136, :207), aber dieselbe Sorte Route:
+  // beide liefern Gerätelisten über alle Kunden. Sie hier auszulassen hieße, in einem halben Jahr
+  // dieselbe Suche noch einmal zu machen.
   app.get("/api/rmm/groups/:id/devices", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const group = (await pool.query(
       `SELECT g.* FROM rmm_device_groups g WHERE g.id = $1 AND ${aliveOrGlobal("g.customer_id")}`,
       [req.params.id]
@@ -158,6 +177,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // Vorschau ohne Speichern (Kap. 65: "37 Geräte betroffen" vor dem Ausführen).
   app.post("/api/rmm/groups/preview", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const err = deviceGroups.validateRules(req.body?.rules);
     if (err) return res.status(400).json({ error: err });
     const snapshots = await monitor.loadSnapshots(pool, intId(req.body?.customer_id));
@@ -205,6 +225,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
 
   // --- Globale Übersicht (Kap. 117) — fertige Zähler, keine Geräteliste ---------------------------
   app.get("/api/rmm/overview", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
     const [agents, alerts, groups, checksRes, matrix] = await Promise.all([
       pool.query(
         `SELECT count(*)::int AS total,

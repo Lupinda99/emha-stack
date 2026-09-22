@@ -87,7 +87,7 @@ internal static class Config
             {
                 using var key = OpenKey();
                 var url = key?.GetValue("ServerUrl")?.ToString()?.Trim() ?? "";
-                return url.TrimEnd('/');
+                return NormalizeServerUrl(url, "Registry");
             }
             catch
             {
@@ -95,6 +95,44 @@ internal static class Config
             }
         }
     }
+
+    // https-Zwang (Sicherheitsbericht 2026-09-22, Abschnitt 1.3 / AP-3).
+    //
+    // Bis hierher nahm der Collector jede Zeichenkette als Serveradresse — aus der Registry wie von
+    // der Kommandozeile. Ein "http://" durch Tippfehler, falsches GPO oder einen lokalen Angreifer
+    // mit Schreibrecht auf HKLM verschickte das Bearer-Credential im Klartext, ohne Warnung und
+    // ohne Spur. Genau die Sorte Fehler, die nie auffällt, weil danach alles funktioniert.
+    //
+    // Die einzige Ausnahme ist localhost: gegen eine lokale Testinstanz gibt es keine Leitung, auf
+    // der jemand mithören könnte, und ohne diese Ausnahme ließe sich der Agent nicht mehr gegen
+    // eine Entwicklungsumgebung laufen lassen.
+    //
+    // Abgelehnt heißt leer: der Aufrufer behandelt eine leere Adresse bereits als "keine
+    // Serveradresse" und bricht mit einer verständlichen Meldung ab. Der Grund steht im Protokoll.
+    public static string NormalizeServerUrl(string raw, string source)
+    {
+        var url = (raw ?? "").Trim().TrimEnd('/');
+        if (url.Length == 0) return "";
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            Log($"Serveradresse aus {source} abgelehnt: „{url}" ist keine vollständige Adresse (erwartet https://…).");
+            return "";
+        }
+        if (uri.Scheme == Uri.UriSchemeHttps) return url;
+        if (uri.Scheme == Uri.UriSchemeHttp && IsLocal(uri.Host))
+        {
+            Log($"Serveradresse aus {source}: unverschlüsseltes http nur wegen {uri.Host} zugelassen (lokaler Test).");
+            return url;
+        }
+        Log($"Serveradresse aus {source} ABGELEHNT: „{url}". Der Agent spricht ausschließlich über https; " +
+            "ein Credential darf nicht unverschlüsselt über das Netz gehen. Adresse korrigieren (https://…).");
+        return "";
+    }
+
+    private static bool IsLocal(string host) =>
+        string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+        host == "127.0.0.1" || host == "::1" || host == "[::1]";
 
     public static string ReadEnrollmentToken()
     {
@@ -112,19 +150,41 @@ internal static class Config
     // Nach erfolgreicher Registrierung wird der Klartext-Token entfernt. Er wird nicht mehr
     // gebraucht (Masterplan Kap. 49), und jede Minute, die er länger lesbar in der Registry steht,
     // ist eine Minute, in der ihn jemand abschreiben kann.
-    public static void ClearEnrollmentToken()
+    //
+    // Seit AP-1 (Sicherheitsbericht 1.8) auch bei ENDGÜLTIGER Ablehnung — 401/403 vom Server.
+    // Vorher lief das hier nur nach Erfolg, und weil RunSetup im MSI mit Return="ignore" läuft,
+    // blieb nach einer gescheiterten Registrierung (Token abgelaufen, Profil widerrufen) ein für
+    // jeden angemeldeten Benutzer lesbarer Klartext-Token unbegrenzt in HKLM stehen. Bei einem
+    // Netzfehler wird er NICHT gelöscht: dann ist der Token in Ordnung und der nächste Versuch
+    // braucht ihn.
+    //
+    // Der Fehlschlag wird ab jetzt protokolliert statt still geschluckt. Ein Token, den wir
+    // löschen wollten und nicht konnten, ist eine offene Sache und keine Nebensächlichkeit.
+    public static void ClearEnrollmentToken(string reason = "")
     {
         try
         {
             using var key = OpenKey(writable: true);
-            if (key?.GetValue(EnrollmentTokenValue) is not null) key.DeleteValue(EnrollmentTokenValue, throwOnMissingValue: false);
+            if (key is null)
+            {
+                Log($"Enrollment-Token konnte NICHT entfernt werden{Because(reason)}: Registrierungsschlüssel nicht lesbar.");
+                return;
+            }
+            if (key.GetValue(EnrollmentTokenValue) is null) return;
+            key.DeleteValue(EnrollmentTokenValue, throwOnMissingValue: false);
+            Log($"Enrollment-Token aus der Registry entfernt{Because(reason)}.");
         }
-        catch
+        catch (Exception ex)
         {
-            // Kein Schreibrecht auf die Registry — dann bleibt der Token stehen. Das ist
-            // unschön, aber kein Grund, den erfolgreichen Lauf als Fehler zu werten.
+            // Kein Schreibrecht auf die Registry — dann bleibt der Token stehen. Das ist kein
+            // Grund, den Lauf als Fehler zu werten, aber es muss jemand sehen können.
+            Log($"ACHTUNG: Enrollment-Token konnte NICHT aus der Registry entfernt werden{Because(reason)} — {ex.Message}. " +
+                $"Er steht weiterhin im Klartext unter HKLM\\{RegistryPath}\\{EnrollmentTokenValue} und ist für jeden " +
+                "angemeldeten Benutzer lesbar. Von Hand entfernen oder das Profil in doku widerrufen.");
         }
     }
+
+    private static string Because(string reason) => reason.Length > 0 ? $" ({reason})" : "";
 
     // --- Vollstaendiges Entfernen -------------------------------------------------------------
 

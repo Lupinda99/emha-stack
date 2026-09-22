@@ -347,7 +347,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   line-height: 1.5;
   text-decoration: none;
 }
-.device-know-link:hover { background: var(--accent); color: #fff; }
+.device-know-link:hover { background: var(--accent); color: var(--accent-contrast); }
 .device-label-btn {
   flex-shrink: 0;
   font-family: var(--font-mono);
@@ -393,11 +393,11 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
   flex-shrink: 0;
 }
 .port:hover { border-color: var(--accent-solid); color: var(--text); }
-.port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: #fff; }
+.port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .port.pending {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
   outline: 2px solid var(--accent-solid);
   outline-offset: 1px;
 }
@@ -1168,8 +1168,8 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 /* Verlauf: Ergebnis eines Eintrags (Migration 006). Text + Farbe, nie nur Farbe. */
 .audit-result { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
   font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; vertical-align: middle; }
-.audit-result-denied { background: color-mix(in srgb, var(--warning, #c98a00) 18%, transparent); color: var(--warning, #c98a00); }
-.audit-result-error  { background: color-mix(in srgb, var(--danger, #d0413b) 18%, transparent); color: var(--danger, #d0413b); }
+.audit-result-denied { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.audit-result-error  { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 .audit-trace a { color: inherit; text-decoration: underline dotted; }
 .audit-filter code { font-size: var(--fs-xs, 0.75rem); }
 
@@ -1185,7 +1185,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .sugg-new { font-weight: 600; overflow-wrap: anywhere; }
 .sugg-arrow { color: var(--text-muted); }
 .dev-item-badge { margin-left: auto; min-width: 1.4em; padding: 0 0.4em; border-radius: 999px; text-align: center;
-  font-size: var(--fs-xs, 0.75rem); font-weight: 700; line-height: 1.5; background: var(--accent); color: var(--accent-contrast, #fff); }
+  font-size: var(--fs-xs, 0.75rem); font-weight: 700; line-height: 1.5; background: var(--accent); color: var(--accent-contrast); }
 .live-inv h3 .muted { font-weight: 400; font-size: var(--fs-xs, 0.75rem); margin-left: var(--space-2); }
 @media (max-width: 720px) {
   .sugg-row { grid-template-columns: 1fr; gap: var(--space-2); }
@@ -1194,17 +1194,17 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 
 /* Agentenliste: Aktionen, Versionsstatus, Befehlshistorie (Kap. 120/153) */
 .agent-actions { display: flex; flex-wrap: wrap; gap: var(--space-1); justify-content: flex-end; }
-.agent-actions .btn[data-danger="1"] { color: var(--danger, #d0413b); }
+.agent-actions .btn[data-danger="1"] { color: var(--danger); }
 .ver-badge { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px);
-  font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; background: var(--surface-2, rgba(127,127,127,.15)); }
-.ver-badge.-warn   { background: color-mix(in srgb, var(--warning, #c98a00) 18%, transparent); color: var(--warning, #c98a00); }
-.ver-badge.-danger { background: color-mix(in srgb, var(--danger, #d0413b) 18%, transparent); color: var(--danger, #d0413b); }
-.agent-history-row td { padding: var(--space-2) var(--space-3) var(--space-3); background: var(--surface-2, rgba(127,127,127,.06)); }
+  font-size: var(--fs-xs, 0.75rem); font-weight: 600; line-height: 1.6; background: var(--surface-2); }
+.ver-badge.-warn   { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.ver-badge.-danger { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.agent-history-row td { padding: var(--space-2) var(--space-3) var(--space-3); background: var(--surface-2); }
 .cmd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 .cmd-row { display: grid; grid-template-columns: minmax(10rem, auto) minmax(6rem, auto) 1fr auto; gap: var(--space-2) var(--space-3); align-items: baseline; font-size: var(--fs-sm); }
 .cmd-row .cmd-output { grid-column: 1 / -1; font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
-.cmd-failed .cmd-status, .cmd-expired .cmd-status { color: var(--danger, #d0413b); }
-.cmd-success .cmd-status { color: var(--success, #2e9e5b); }
+.cmd-failed .cmd-status, .cmd-expired .cmd-status { color: var(--danger); }
+.cmd-success .cmd-status { color: var(--success); }
 .cmd-queued .cmd-status, .cmd-delivered .cmd-status, .cmd-running .cmd-status { color: var(--accent); }
 @media (max-width: 720px) { .cmd-row { grid-template-columns: 1fr; } }
 
@@ -1223,12 +1223,12 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .alert-main { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
 .alert-row .meta { grid-column: 1; grid-row: 2; font-size: var(--fs-xs); color: var(--text-muted); }
 .alert-actions { grid-column: 2; grid-row: 1 / span 2; }
-.alert-panel { border-left: 3px solid var(--danger, #d0413b); margin-bottom: var(--space-4); }
-.sev-badge { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; background: var(--surface-2, rgba(127,127,127,.15)); }
-.sev-warning  { background: color-mix(in srgb, var(--warning, #c98a00) 18%, transparent); color: var(--warning, #c98a00); }
-.sev-error, .sev-critical { background: color-mix(in srgb, var(--danger, #d0413b) 18%, transparent); color: var(--danger, #d0413b); }
-.kpi-sub.is-warn { color: var(--warning, #c98a00); }
-.kpi-sub.is-danger { color: var(--danger, #d0413b); }
+.alert-panel { border-left: 3px solid var(--danger); margin-bottom: var(--space-4); }
+.sev-badge { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; background: var(--surface-2); }
+.sev-warning  { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
+.sev-error, .sev-critical { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.kpi-sub.is-warn { color: var(--warning); }
+.kpi-sub.is-danger { color: var(--danger); }
 .rule-row { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .rule-row .rule-value { min-width: 8rem; }
 tr.is-disabled td { opacity: .55; }
@@ -1241,8 +1241,8 @@ tr.is-disabled td { opacity: .55; }
 /* Befund 7: ein Passwort, das sich mit dem hinterlegten Schluessel nicht entschluesseln laesst.
    Das Feld ist gesperrt und sichtbar kaputt — es soll NICHT wie ein normaler Wert aussehen, den
    man ueberschreiben oder mitspeichern koennte. */
-.pw-undecryptable { color: var(--danger, #d0413b); border-color: var(--danger, #d0413b); }
-.pw-undecryptable-note { margin: 4px 0 0; font-size: var(--fs-xs, 0.75rem); color: var(--danger, #d0413b); max-width: 62ch; }
+.pw-undecryptable { color: var(--danger); border-color: var(--danger); }
+.pw-undecryptable-note { margin: 4px 0 0; font-size: var(--fs-xs, 0.75rem); color: var(--danger); max-width: 62ch; }
 
 /* ============================================================================
    Kundendokumente (2026-09-21)
@@ -1265,7 +1265,7 @@ tr.is-disabled td { opacity: .55; }
 .doc-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-folder-count { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .doc-tags .section-label { margin-bottom: var(--space-2); }
-.doc-tag-btn.is-active { background: var(--accent-solid); color: #fff; border-color: var(--accent-solid); }
+.doc-tag-btn.is-active { background: var(--accent-solid); color: var(--accent-contrast); border-color: var(--accent-solid); }
 .doc-trash-btn { align-self: flex-start; }
 .doc-toolbar { justify-content: space-between; align-items: baseline; }
 .doc-hint { margin: 0 0 var(--space-3); }
@@ -1387,6 +1387,39 @@ tr.is-disabled td { opacity: .55; }
   .doc-side, .doc-aside { position: static; }
   .at-field-line .at-f-type { flex: 1 1 100%; }
   .at-f-key { margin-left: 0; flex: 1 1 100%; }
+}
+
+/* --- Ops-Console 2026-09-22 ------------------------------------------------------------------ */
+
+/* Risikozeile in der Kundenliste: steht zwischen Name und Bestand, weil sie zuerst gelesen werden
+   soll. Jede Angabe trägt ihr Wort und ein Zeichen; die Farbe ist nur die Zugabe (Bauregel 21). */
+.kunden-risiko { display: flex; flex-wrap: wrap; gap: var(--space-1) 0; align-items: baseline;
+  font-size: var(--fs-sm); margin: var(--space-1) 0; }
+.kunden-risiko-slot { min-height: 1.4em; }
+
+/* Bereichsgruppe der Kundenakte mit Zählern. */
+.akte-bereiche { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.bereich-zahl { display: inline-block; margin-left: var(--space-1); padding: 0 0.4em; border-radius: 999px;
+  background: var(--surface-2); font-size: var(--fs-xs, 0.75rem); font-weight: 700; }
+
+/* Ersetzt das frühere Inline-`style="border-left:3px solid …"` (Frontend-Befund 2). */
+.dash-card.is-danger-edge { border-left: 3px solid var(--danger); }
+
+/* Hinweisleiste über dem Installationsdownload (Sicherheitsbericht 6, „Für die Oberfläche"). */
+.agent-warnleiste { border: 1px solid var(--warning); border-left-width: 3px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border-radius: var(--radius-sm, 4px); padding: var(--space-3); margin: var(--space-3) 0;
+  font-size: var(--fs-sm); }
+.agent-warnleiste p { margin: 0 0 var(--space-2); max-width: 62ch; }
+.agent-warnleiste p:last-child { margin-bottom: 0; }
+
+/* Mobil: Tabellen scrollen innerhalb ihres Rahmens, nie die Seite (Auftrag Punkt 6). `.table-wrap`
+   aus tokens.css hat das overflow; was fehlte, war die Begrenzung auf die Spaltenbreite — ohne sie
+   wächst die Tabelle das Raster auf und die ganze Seite wird breiter als der Bildschirm. */
+.table-wrap { max-width: 100%; }
+@media (max-width: 720px) {
+  .view-header { flex-wrap: wrap; }
+  .kunden-risiko { gap: var(--space-1) var(--space-2); }
 }
 
 @media print {

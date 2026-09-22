@@ -42,6 +42,13 @@ Installiert nach `C:\Program Files\EMHA\Collector\` (per-machine), legt
 die beiden geplanten Aufgaben anlegen. Eine neue Version ersetzt die alte sauber, weil die
 UpgradeCode konstant bleibt.
 
+Seit 2026-09-22 (Sicherheitsbericht AP-1) trägt die gebaute MSI **keinen** Token mehr: der
+Platzhalter `emha_TOKENPLACEHOLDER…` ist aus `Installer/Package.wxs` entfernt. Die Datei ist damit
+für alle Kunden byteidentisch und signierbar — nachträglich in die Bytes geschriebene Zeichen
+machten jede Authenticode-Signatur ungültig. Der Token kommt jetzt ausschließlich zur
+Installationszeit dazu, über `ENROLLMENT_TOKEN=…` (so wie es das `Installieren.ps1` aus dem
+Paket-ZIP tut). Einzelheiten: `docs/betrieb/agent-sicherheit.md`.
+
 Schlägt die Registrierung fehl (Token abgelaufen, Server gerade nicht erreichbar), **gelingt die
 Installation trotzdem**. Die Dateien sind dann da, und der Setup-Aufruf holt es nach. Eine bei
 jedem Netzwerkhänger zurückgerollte GPO-Verteilung wäre deutlich ärgerlicher als ein Gerät, das
@@ -167,8 +174,24 @@ selbst), `REBOOT` (`shutdown /r /t 30`). Jede Befehls-ID wird VOR der Ausführun
 `C:\ProgramData\EMHA\Collector\commands.json` gemerkt (letzte 1000) — auch nach einem Neustart des
 Dienstes wird nichts doppelt ausgeführt. Abgelaufenes (`expiresAt`) wird nie ausgeführt.
 
-Update: der Server nennt im Heartbeat eine neuere MSI (Version, URL, SHA-256). Der Agent zeigt
-das im Symbol und Protokoll an, **installiert aber nicht** — erst mit signierter MSI (Kap. 155.6).
+Update: der Server nennt im Heartbeat eine neuere MSI (Version, URL, SHA-256), und
+`GET /api/agent/v1/update` liefert dasselbe auf Anfrage mit dem Agent-Credential. Beide Antworten
+tragen ausdrücklich `signed: false` und `installable: false`. Der Agent zeigt das im Symbol und
+Protokoll an, **installiert aber nicht** — erst mit signierter MSI (Kap. 155.6).
+
+Seit 2026-09-22 zusätzlich (Sicherheitsbericht 2026-09-22):
+
+- **https-Zwang**: `ServerUrl` aus der Registry und `--server` akzeptieren nur noch `https://`
+  (Ausnahme `http://localhost` für Tests). Ein abgelehnter Wert gilt als „keine Serveradresse",
+  der Grund steht im Protokoll.
+- **Zeitgrenze je Befehl**: die Ausführung läuft unter einem `CancellationToken` aus `expiresAt`,
+  gedeckelt je Typ (Inventar 30 min, Messwerte/Dienst 5 min, Neustart 2 min). Ein hängender Lauf
+  nimmt die Dienstschleife nicht mehr mit.
+- **Credential-Rotation**: bietet der Server in der Heartbeat-Antwort ein neues Credential an
+  (`rotate`), speichert der Agent es. Das bisherige bleibt serverseitig 48 h gültig; misslingt
+  das Speichern, läuft er mit dem alten weiter.
+- **Abmeldung**: `--uninstall` meldet sich vor dem Löschen des Credentials beim Server ab
+  (5 s Zeitlimit). Ohne Netz läuft die Deinstallation unverändert durch.
 
 Zum Zusehen: `EmhaCollector.exe --service-console` fährt dieselbe Schleife im Vordergrund.
 `--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.

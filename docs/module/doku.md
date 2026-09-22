@@ -28,7 +28,10 @@ der Wahrheit ist `doku/permissions.js`.
 
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
-| Kundenliste | `#/kunden` | alle Kunden, globale Suche, Papierkorb gelöschter Kunden, im Kundenstamm inaktive Kunden ein-/ausblendbar |
+| Kundenliste | `#/kunden` | alle Kunden mit Risikozeile (nicht erreichbare Agenten, offene Alarme, Abläufe, offene Vorschläge) und letzter Aktivität, darunter der Bestand; ein Suchfeld für Kundenfilter **und** Volltextsuche, im Kundenstamm inaktive Kunden ein-/ausblendbar |
+| **Verwaltung** | `#/verwaltung` | Papierkorb, Abgleich mit dem Kundenstamm, Asset-Typen, Änderungsverlauf |
+| **Papierkorb** | `#/verwaltung/papierkorb` | gelöschte Kunden 30 Tage lang zurückholen (nur `admins`) |
+| **Abgleich** | `#/verwaltung/abgleich` | nicht übernommene Kunden, Zusammenführungen des Kundenstamms mit Datenbestand, Übernahme mit Vorschau |
 | Kunden-Dashboard | `#/kunden/:id` | Kennzahlen, offene Alerts, ablaufende Lizenzen, letzte Änderungen |
 | **Dokumente** | `#/kunden/:id/dokumente` | Fließtext-Dokumente mit Ordnern, Schlagworten, Versionshistorie |
 | **Assets** | `#/kunden/:id/assets` | frei definierbare Datensatz-Arten (Drucker, Firewall, Domain, …) |
@@ -52,21 +55,128 @@ funktioniert wie vor der Anbindung — ohne den Dienst laufen alle bestehenden T
 
 - **Kundenliste**: zeigt die Kundennummer; ein im Kundenstamm deaktivierter Kunde erscheint mit dem
   Wort „inaktiv" (nie nur per Farbe) und ist über ein Kontrollkästchen ein-/ausblendbar.
-- **Kunde anlegen/bearbeiten**: nur noch der Name (plus eine rein lokale Notiz) — Anschrift und
+- **Kunde anbinden** (seit 22.09.2026, ersetzt „+ Neuer Kunde"): ein Kunde entsteht **immer** im
+  Kundenstamm. In doku wird er nur ausgewählt und angebunden — der Dialog listet die Kunden des
+  Stamms mit Nummer und dem Hinweis, ob in doku schon etwas dokumentiert ist, dazu den Link
+  „Neuen Kunden im Kundenstamm anlegen" (`customers.<domain>/#/kunden/neu`).
+  `POST /api/customers` antwortet ohne `CUSTOMERS_INTERNAL_SECRET` mit **503 „Kundenstamm nicht
+  konfiguriert"** statt still einen rein lokalen Kunden anzulegen; der frühere lokale Rückfall ist
+  weg, weil er genau die Dubletten erzeugte, die der Abgleich hinterher nicht auflösen kann.
+- **Kunde bearbeiten**: nur noch der Name (plus eine rein lokale Notiz) — Anschrift und
   Ansprechpartner gehören in den Kundenstamm, ein Hinweis samt Link im Dialog sagt das.
 - **Kundenakte öffnen**: Verknüpfung „Im Kundenstamm öffnen" auf dem Kunden-Dashboard führt zu
   `customers.<domain>#/kunden/<zentrale Kennung>`.
-- **Papierkorb**: Löschen deaktiviert zusätzlich zentral (Soft-Delete im Kundenstamm); dokus eigener
+- **Papierkorb** (seit 22.09.2026 unter `#/verwaltung/papierkorb`, nicht mehr unter der
+  Kundenliste): Löschen deaktiviert zusätzlich zentral (Soft-Delete im Kundenstamm); dokus eigener
   Papierkorb bleibt bestehen und ist weiterhin die verlässliche Quelle für 30-Tage-Wiederherstellung.
-  Führt der Kundenstamm zwei Kunden zusammen, hängen dokus Fremdschlüssel weiterhin an der
-  ursprünglichen Zeile (kein automatisches Umbiegen bei echten Kundendaten) — die Quellzeile wird
-  inaktiv gesetzt, und ein zusammengeführter Kunde wird im Log von doku als Warnung vermerkt: von
-  Hand im Ziel-Kunden nachziehen.
+- **Abgleich nach einer Zusammenführung** (`#/verwaltung/abgleich`, Migration
+  `019_customer_merge_reconcile.sql`): Führt der Kundenstamm zwei Kunden zusammen, hängen dokus
+  Fremdschlüssel weiterhin an der ursprünglichen Zeile (kein automatisches Umbiegen bei echten
+  Kundendaten). Die Quellzeile wird inaktiv gesetzt und trägt seit dem 22.09.2026 zusätzlich
+  `merged_into_central_id` + `merge_seen_at` — der Befund überlebt damit einen Neustart und steht
+  nicht mehr nur im Containerlog. In der Ansicht „Abgleich" steht je Befund, wie viele Datensätze
+  betroffen sind; die Aktion **„Datensätze übernehmen"** zeigt vorher die Zählung je Tabelle und
+  verlangt, dass der Name des Quellkunden abgetippt wird. Sie läuft in einer Transaktion, hängt
+  jede Tabelle mit `customer_id` um (Tabellenliste aus dem Systemkatalog, nicht von Hand gepflegt),
+  führt gleichnamige Tags zusammen und lässt den Quellkunden als inaktive Zeile stehen. Nicht
+  umgehängt werden `audit_log` (für die App-Rolle append-only und zeitpunktbezogen) und Zeilen,
+  die beim Ziel kollidieren würden — ein gleichnamiges Dokument bekommt ein Suffix, eine
+  kundenweite Sync-Feldregel des Ziels gewinnt. Nur `admins`.
 - **Cockpit des Kundenstamms**: `GET /api/internal/customers/:centralId/summary` (Geräte,
-  Standorte, offene Alarme, Dokumente, Abläufe in 90 Tagen) und `.../devices` (Bestand ohne
-  Zugangsdaten) — geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET`, nie gegen doku's
-  eigenes `INTERNAL_SECRET` (eigene, früh eingehängte Middleware in `doku/server.js`,
-  Logik in `doku/central-customers.js`).
+  Standorte, offene Alarme, Dokumente, Abläufe in 90 Tagen, dazu bis zu fünf einzelne nicht
+  erreichbare Agenten) und `.../devices` (Bestand ohne Zugangsdaten) — geprüft ausschließlich
+  gegen `CUSTOMERS_INTERNAL_SECRET`, nie gegen doku's eigenes `INTERNAL_SECRET` (eigene, früh
+  eingehängte Middleware in `doku/server.js`, Logik in `doku/central-customers.js`). Jede Kachel
+  trägt ein `kind` (`count`/`alarm`/`license`/`device`), jede URL die zentrale Kunden-ID.
+
+## Ops-Console: Fan-out-Endpunkte und Deep-Links (seit 22.09.2026)
+
+doku beantwortet drei weitere interne Anfragen des Kundenstamms. Alle drei prüfen
+ausschließlich `CUSTOMERS_INTERNAL_SECRET`, antworten bei jedem Fehlschlag mit **404** (nie 403)
+und werten `X-Authentik-*` **nicht** aus — sie hängen vor der forward_auth-Strecke.
+
+| Endpunkt | Liefert |
+|---|---|
+| `GET /api/internal/attention` | nicht erreichbare Agenten (kritisch > 24 h, Warnung > 1 h), offene RMM-Alarme nach Schwere, ablaufende Lizenzen und Assets (≤ 30 Tage Warnung, ≤ 7 Tage kritisch), fällige Zugangsdaten **nur als Anzahl je Kunde**, offene Sync-Vorschläge, Enrollment-Profile ohne Ablauf bzw. zum Erneuern |
+| `GET /api/internal/search?q=&limit=` | dieselbe Funktion wie `GET /api/search` (`globalSearch()` in `server.js`), danach redigiert |
+| `GET /api/internal/reconcile` | `{ unadopted, unadoptedNames, mergedSourcesWithData }` — die Antwort auf `refs: []` |
+
+**Was die Console nie zu sehen bekommt** (Sicherheitsbericht 2026-09-22, Abschnitt 3.3):
+Datensätze vom Typ `access_credentials` — auch nicht mit reinem Namen, denn „welche Anwendungen
+betreibt dieser Kunde" ist selbst schon eine Auskunft; `machine_guid`/`smbios_uuid`/`serial`;
+Chiffrate. Der Filter sitzt in `redactConsoleSearch` und wirft ein auffälliges Ergebnis
+**komplett** weg, statt es zu bereinigen. Beim Attention-Befund zu Zugangsdaten steht deshalb nur
+„n Einträge zur Erneuerung fällig", nie der Name der Anwendung.
+
+**Deep-Links.** Verbindliche Konvention ist `?customer=<zentrale uuid>` (Vertrag Punkt 4). doku
+liest den Parameter aus der echten Query **und** aus der Query hinter dem Hash, löst ihn über
+`central_id` auf die lokale ID auf und springt auf die vorhandene Ansicht:
+
+| Link | Öffnet |
+|---|---|
+| `?customer=<uuid>#/kunde` | Kunden-Dashboard |
+| `?customer=<uuid>#/geraete` · `#/dokumente` · `#/assets` · `#/agenten` · `#/alarme` · `#/it-doku` | die jeweilige Ansicht des Kunden |
+| `?customer=<uuid>#/zugangsdaten` | Reiter „Zugangsdaten" der IT-Dokumentation (Rechteprüfung bleibt serverseitig) |
+| `?customer=<uuid>#/ablauf` | Ablauf-Dashboard, vorgefiltert |
+
+`kunde=<lokale ID>` bleibt unverändert gültig. Eine reine Zahl in `?customer=` wird **ignoriert**
+statt geraten — sie wäre eine lokale ID einer anderen App und zeigte hier auf einen fremden Kunden.
+Die Auswertung steht in `doku/public/deep-link.js` (ohne DOM, geprüft von `doku/deep-link.test.js`).
+
+### Assistent
+
+`GET /api/assistant/profile` liefert dem Widget Titel („Dokumentations-Assistent"), Einleitung,
+Beispiele und die Fähigkeiten mit Risikostufe. Neu sind zwei **lesende** Fähigkeiten:
+Abhängigkeiten eines Geräts (`GET /api/general-devices/:id/relations`) und Lücken in der
+Dokumentation (`GET /api/customers/:id/doku-luecken` — Geräte ohne Standort/Typ/IP, Zugangsdaten
+ohne Erneuerungs-Intervall, Dokumente seit über einem Jahr unverändert, Standorte ohne Schrank).
+Eine Fernwartungsaktion ist ausschließlich ein **Vorschlag** mit Risiko `critical`; ausgeführt wird
+sie erst, wenn der Mensch im Widget „AUSFÜHREN" eingibt, und dann über die reguläre Route mit
+Recht, Feature Flag, Dienstmodus und Mengenbremse. Der Kontext, den der Assistent sieht, enthält
+weiterhin keine Zugangsdaten; der aktive Kunde der Console (`context.customer`, zentrale uuid)
+begrenzt ihn auf diesen einen Kunden.
+
+## RMM/Agent — Reifegrad (Stand 22.09.2026)
+
+> **Pilotbetrieb, nicht freigegeben für Kundenverteilung in der Breite.**
+> Der Agent ist funktional vollständig und auf echten Systemen erprobt. Zwei Voraussetzungen für
+> den Regelbetrieb fehlen: die Programmdateien sind nicht signiert (Code-Signing-Zertifikat
+> bestellt, nicht eingetroffen), und der Enrollment-Token wird noch im Installationspaket
+> mitgeliefert. Bis beides erledigt ist, gilt: Verteilung nur an Standorte, deren
+> Installationspaket wir selbst auf die Freigabe legen und nach dem Rollout wieder entfernen;
+> Installationspakete nach spätestens 30 Tagen ersetzen; kein automatisches Update.
+
+Dieselbe Aussage steht als Hinweisleiste über jedem Installationsdownload in der Oberfläche.
+Einzelheiten und das Bedrohungsmodell: [docs/betrieb/agent-sicherheit.md](../betrieb/agent-sicherheit.md).
+
+Was sich am 22.09.2026 dafür geändert hat:
+
+- **Enrollment-Token sind Pflicht befristet**, 1 bis 90 Tage (`POST
+  /api/customers/:id/enrollment-profiles` lehnt alles andere mit 400 ab). Unbefristete Zugänge gibt
+  es nicht mehr; vorhandene meldet die Attention-Queue.
+- **Standardweg ist das ZIP-Paket** (`/api/locations/:id/agent-paket`,
+  `/api/customers/:id/agent-paket`, `/api/enrollment-profiles/:id/package`): es enthält die
+  unveränderte MSI, der Token steckt im `Installieren.ps1` daneben. Die MSI mit eingebautem Token
+  bleibt als Zweitweg erreichbar (Eigentümerentscheidung, bewusst nicht entfernt) — sie verliert
+  nach dem nächsten `agent/build.sh` ihren Platzhalter und antwortet dann mit einem ehrlichen
+  Fehler statt mit einer beschädigten Datei.
+- **Massenwiderruf**: `POST /api/enrollment-profiles/:id/revoke-agents` sperrt alle Agenten eines
+  Zugangs. Zwei Schritte — ohne `confirm: true` kommt nur die Vorschau („n Agenten betroffen",
+  bis zu 20 Rechnernamen), mit `confirm` ist eine Begründung Pflicht und landet im Verlauf.
+  Die Zustandslogik ist `revokeAgentsByProfile()` aus `doku/agent-api.js`, dieselbe Funktion wie
+  bei der Abmeldung durch den Agenten.
+- **Notaus sichtbar**: steht das Feature Flag `agent_commands` (Standard **an**) irgendwo auf aus,
+  zeigen RMM-Überblick und Agentenliste die Leiste „Befehlsauslieferung angehalten" mit Wort und
+  Zeichen. Global auszuschalten verlangt eine Bestätigung mit der Zahl der betroffenen Geräte.
+- **Status `disabled`** heißt in der Agentenliste „abgemeldet (deinstalliert)" — der Agent meldet
+  sich beim sauberen Abbau selbst ab; `deregistered` erscheint im Änderungsverlauf.
+- **Aufgedeckte Passwörter hinterlassen eine Spur**: jeder erfolgreiche Reveal schreibt
+  `secret-revealed` in den Änderungsverlauf, mit Tabelle, Feld und Kunde — **nie** mit dem Wert.
+  Entprellt je Anfrage, damit eine Listenansicht eine Zeile erzeugt statt dreißig.
+- **`rmm.view`** wird jetzt auch an den sechs zuvor ungeprüften Leserouten verlangt
+  (`/api/agent/info`, `/api/agent/download/:kind`, `/api/customers/:id/agents`, `/api/rmm/flags`,
+  `/api/agents/:id/commands`, `/api/rmm/agent-versions`). Heute ohne praktische Wirkung — jeder
+  Angemeldete hat das Recht —, aber die Stelle existiert, bevor `rmm.view` je eingeschränkt wird.
 
 **Ein gelöschter Kunde ist auch im RMM-Bereich wirklich weg** (nachgezogen 21.09.2026, Befund: ein
 am 18.09.2026 gelöschter Kunde tauchte im RMM weiter auf): Agentenliste, Alerts, Checks, dynamische

@@ -8,9 +8,28 @@
 const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const retention = require("./retention");
+const commandState = require("./command-state");
 
 const LOCK_CHECKS = 7741;
 const LOCK_RETENTION = 7742;
+
+// --- Abgelaufene Befehle (Sicherheitsbericht 1.11/1.13, AP-4) ---------------------------------
+//
+// agent-api.js räumt beim Poll auf — aber genau der Fall, um den es geht, hat keinen Poll mehr:
+// ein Agent, der mitten in einem Befehl gestorben ist, fragt nie wieder. Sein Befehl bliebe für
+// immer 'running' und zählte für immer gegen die 20er-Reboot-Bremse seines Kunden.
+//
+// Deshalb derselbe Lauf hier, ohne den toten Agenten. Läuft im Check-Takt (eine Minute) unter
+// demselben Advisory-Lock wie die Checks; eine Anweisung, die in der Regel null Zeilen trifft.
+async function expireStaleCommands(db) {
+  const { rowCount } = await db.query(
+    `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+      WHERE ( (status IN ('queued', 'delivered') AND expires_at < now())
+           OR (status = 'running' AND expires_at + ($1 || ' minutes')::interval < now()) )`,
+    [String(commandState.RUNNING_GRACE_MINUTES)]
+  );
+  return rowCount;
+}
 
 // Geräte mit Agent, jeweils mit dem neuesten Messwert. customerId null = alle Kunden.
 async function loadSnapshots(pool, customerId) {
@@ -73,6 +92,17 @@ async function runChecks(pool, { logAudit } = {}) {
     const state = new Map(stateRows.rows.map((s) => [`${s.check_id}:${s.general_device_id}`, s]));
     let opened = 0, resolved = 0, evaluated = 0;
 
+    // AP-4: vor der Auswertung und AUSSERHALB der Transaktion unten — ein Fehler beim Aufräumen
+    // darf den Check-Lauf nicht mitnehmen (dieselbe Lehre wie bei runRetention, Befund 8).
+    // Bewusst hier und nicht in einem eigenen Intervall: server.js ruft runChecks() bereits jede
+    // Minute auf, und eine zweite Schleife für eine Anweisung wäre eine Schleife zu viel.
+    let expired = 0;
+    try {
+      expired = await expireStaleCommands(client);
+    } catch (err) {
+      console.error("Abgelaufene Befehle aufräumen fehlgeschlagen:", err.message);
+    }
+
     await client.query("BEGIN");
     try {
       for (const check of checkRows.rows) {
@@ -128,7 +158,7 @@ async function runChecks(pool, { logAudit } = {}) {
       await client.query("ROLLBACK").catch(() => {});
       throw e;
     }
-    return { evaluated, opened, resolved, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
+    return { evaluated, opened, resolved, expired, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
   });
 }
 
@@ -175,4 +205,4 @@ async function groupMembers(pool, group, customerId) {
 }
 function invalidateGroupCache() { groupCache.clear(); }
 
-module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache };
+module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands };
