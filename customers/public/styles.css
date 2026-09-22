@@ -6,6 +6,38 @@
 
 #view { margin-top: var(--space-5); }
 
+/* Sprungmarke zum Hauptinhalt (Vertrag 2.5). Bewusst mit :where() und damit ohne Gewicht:
+   sobald shared/app-shell.css geladen ist, gewinnt dessen Fassung ohne !important. */
+:where(.skip-link) {
+  position: absolute;
+  left: var(--space-3);
+  top: var(--space-3);
+  z-index: 100;
+  transform: translateY(-200%);
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--accent-solid);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  text-decoration: none;
+}
+:where(.skip-link):focus { transform: translateY(0); }
+
+/* Zähler am Reiter „Abgleich". Die Zahl steht als Text daneben, nicht nur als Farbfleck. */
+.tab-count {
+  display: inline-block;
+  margin-left: var(--space-2);
+  min-width: 1.4em;
+  padding: 0 .35em;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--warn);
+  color: var(--bg);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tab-count.hidden { display: none; }
+
 .small { font-size: var(--fs-xs); }
 .nowrap { white-space: nowrap; }
 .plain-list { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
@@ -40,6 +72,30 @@
 .cockpit-items { list-style: none; margin: 0; padding: 0; }
 .cockpit-items li { display: flex; gap: var(--space-2); align-items: baseline; justify-content: space-between; padding: 2px 0; }
 .cockpit-value { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+/* Typisierte Zeilen (kind aus dem Summary-Schema): eine Kachel mit einem kritischen Eintrag
+   bekommt einen roten Rand — das Wort daneben bleibt der eigentliche Träger der Aussage. */
+.cockpit-tile.is-critical { border-left-color: var(--danger); }
+.cockpit-tile.is-warning { border-left-color: var(--warn); }
+.cockpit-items li.item-critical .cockpit-value { color: var(--danger); }
+.cockpit-items li.item-warning .cockpit-value { color: var(--warn); }
+.cockpit-meta { display: block; color: var(--muted); font-size: var(--fs-xs); }
+
+/* Risiken-Callout im Kopf der Kundenakte: verdichtet, was die Module als kritisch melden. */
+.risk-callout { margin: var(--space-3) 0 0; }
+.risk-callout ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
+.risk-callout li { margin: 2px 0; }
+
+/* Abgleich: Befunde gruppiert nach Art, je Zeile Aktionen. Status immer mit Wort. */
+.finding-group { margin-top: var(--space-4); }
+.finding-group > h3 { margin: 0 0 var(--space-2); font-size: var(--fs-md); }
+.finding-row { align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+.finding-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.finding-detail { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.sync-table td.num { font-variant-numeric: tabular-nums; }
+
+/* Kritische Aktionen stehen sichtbar getrennt von den alltäglichen. */
+.danger-zone { display: flex; gap: var(--space-2); align-items: center; padding-left: var(--space-3); border-left: 1px solid var(--border); }
+@media (max-width: 560px) { .danger-zone { border-left: 0; padding-left: 0; border-top: 1px solid var(--border); padding-top: var(--space-2); width: 100%; } }
 
 /* Ansprechpartner stehen als Liste, nicht als Tabelle: sechs Spalten passen nicht in die
    schmale linke Spalte der Kundenakte, und eine waagerecht scrollende Tabelle versteckt die

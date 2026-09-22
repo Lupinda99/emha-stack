@@ -10,12 +10,14 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
+<link rel="stylesheet" href="/shared/app-shell.css">
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Zum Hauptinhalt</a>
   <header class="app-header">
     <span class="brand"><a href="#" data-link="dashboard" data-brand="wordmark">emha</a><span class="sep">/</span><a href="/">Kunden</a></span>
-    <nav>
+    <nav aria-label="Kontoaktionen">
       <a href="#" data-link="dashboard" class="btn btn-ghost">← Dashboard</a>
       <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
       <div class="account-menu">
@@ -35,12 +37,13 @@
     </nav>
   </header>
 
-  <main>
+  <main id="main">
     <div class="view-header">
       <h1>Kundenstamm</h1>
     </div>
     <div class="tabs no-print" role="tablist" aria-label="Bereich">
       <button type="button" role="tab" id="tab-kunden" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="kunden">Kunden</button>
+      <button type="button" role="tab" id="tab-abgleich" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="abgleich">Abgleich<span class="tab-count hidden" id="abgleich-count"></span></button>
       <button type="button" role="tab" id="tab-import" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="import">Import/Export</button>
       <button type="button" role="tab" id="tab-einstellungen" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="einstellungen">Einstellungen</button>
       <button type="button" role="tab" id="tab-papierkorb" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="papierkorb">Papierkorb</button>
@@ -50,6 +53,7 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/tablist.js"></script>
+  <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
   <script src="/app.js"></script>
 </body>

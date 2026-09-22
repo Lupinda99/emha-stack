@@ -1,0 +1,130 @@
+// Modultabelle der Operations Console: welche Module es gibt, wer sie sehen darf, welche
+// Fähigkeiten sie für den Fan-out anbieten und unter welcher Adresse sie laufen.
+//
+// WARUM IM CODE UND NICHT AUS AUTHENTIK: die Policies liegen nur als Blueprint-YAML vor
+// (`authentik/blueprints/access-control.yaml`), der Dienst hat keine API-Anbindung. Die Tabelle
+// hier ist deshalb die zweite Fassung derselben Wahrheit — und muss mit dem Blueprint synchron
+// bleiben. Genau das prüft `customers/test/console-modules.test.js`: jede Application aus dem
+// Blueprint muss hier stehen, mit derselben Gruppe und derselben Policy-Art.
+//
+// Rechteregel (Vertrag 1, Punkt 3):
+//   sichtbar, wenn groups.includes("admins") || policy === "open" || groups.includes(group)
+// Ein Modul, für das der Nutzer nicht berechtigt ist, wird NIE angefragt. Das ist nicht nur
+// Anzeige-Hygiene: sonst wäre die Console eine Umgehung der Authentik-Policy.
+"use strict";
+
+// policy: "open"   = Authentik-Ausdruck `return True` (jeder angemeldete Nutzer)
+//         "group"  = Superuser-Bypass + Gruppenmitgliedschaft
+// capabilities: interne Endpunkte, die die Console anfragen darf. Fehlt ein Endpunkt noch,
+//   antwortet das Modul mit 404 und landet im Negativ-Cache (5 min) — das ist der geplante Weg,
+//   damit Phase B Modul für Modul nachziehen kann, ohne diese Tabelle erneut anzufassen.
+const MODULES = [
+  { slug: "customers", label: "Kunden", group: "kunden", authGroup: "tool-customers", policy: "open", customerAware: true, capabilities: [] },
+  { slug: "doku", label: "Dokumentation", group: "kunden", authGroup: "tool-doku", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
+
+  { slug: "tickets", label: "Service Desk", group: "service", authGroup: "tool-tickets", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "runbooks", label: "Runbooks", group: "service", authGroup: "tool-runbooks", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
+  // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
+  { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"], searchPath: "/api/internal/console-search" },
+  { slug: "emergency", label: "Notfallkarte", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "search"] },
+
+  { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+
+  { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: true, capabilities: [] },
+  { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
+  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: [] },
+  { slug: "speak", label: "Ansagen", group: "toolbox", authGroup: "tool-speak", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
+  { slug: "convert", label: "Umwandeln", group: "toolbox", authGroup: "tool-convert", policy: "group", customerAware: false, capabilities: [] },
+  { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: [] },
+  { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "search"] },
+  { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: true, capabilities: [] },
+  // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
+  { slug: "profile", label: "Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
+];
+
+const GROUPS = ["kunden", "service", "infra", "toolbox"];
+const GROUP_LABELS = {
+  kunden: "Kunden & Dokumentation",
+  service: "Service & Prozesse",
+  infra: "Infrastruktur & Sicherheit",
+  toolbox: "Toolbox & Marketing",
+};
+
+// Die Suchgruppe, in der Treffer dieses Moduls landen, wenn das Modul selbst keinen bekannten
+// `type` mitschickt (Vertrag 2.1, Reihenfolge aus dem UX-Konzept Abschnitt 2).
+const SEARCH_GROUP_OF_MODULE = {
+  customers: "customers",
+  tickets: "tickets",
+  doku: "docs",
+  runbooks: "runbooks",
+  know: "knowledge",
+  status: "monitors",
+  emergency: "docs",
+  speak: "docs",
+  go: "docs",
+};
+
+function domainOf(env = process.env) {
+  if (env.DOMAIN) return String(env.DOMAIN);
+  // Rückfallebene: aus PUBLIC_BASE_URL die eigene Subdomain abschneiden.
+  try {
+    const host = new URL(env.PUBLIC_BASE_URL || "").hostname;
+    const parts = host.split(".");
+    return parts.length > 2 ? parts.slice(1).join(".") : host;
+  } catch {
+    return "localhost";
+  }
+}
+
+// Das Dashboard liegt auf der Basisdomain, jedes Modul auf seiner Subdomain. Kein Hostname steht
+// im Code (Bauregel 1) — er entsteht hier aus der Umgebung.
+function moduleUrl(slug, env = process.env) {
+  const domain = domainOf(env);
+  return slug === "dashboard" ? `https://${domain}` : `https://${slug}.${domain}`;
+}
+
+function bySlug(slug) {
+  return MODULES.find((m) => m.slug === slug) || null;
+}
+
+function isAllowed(mod, groups = []) {
+  if (!mod) return false;
+  if (groups.includes("admins")) return true;
+  if (mod.policy === "open") return true;
+  return !!mod.authGroup && groups.includes(mod.authGroup);
+}
+
+// Die Modulliste, wie sie `GET /api/console/nav` liefert: jedes Modul mit Adresse und Recht.
+function listModules(groups = [], env = process.env) {
+  return MODULES.map((m) => ({
+    slug: m.slug,
+    label: m.label,
+    group: m.group,
+    url: moduleUrl(m.slug, env),
+    allowed: isAllowed(m, groups),
+    customerAware: m.customerAware,
+    capabilities: m.capabilities.slice(),
+  }));
+}
+
+// Module, die der Nutzer sehen darf UND die die gefragte Fähigkeit anbieten. `customers` selbst
+// ist nie dabei: der Kundenstamm fragt sich nicht über das Netz selbst.
+function allowedWithCapability(capability, groups = []) {
+  return MODULES.filter((m) => m.slug !== "customers" && m.capabilities.includes(capability) && isAllowed(m, groups));
+}
+
+function allowedSlugs(groups = []) {
+  return MODULES.filter((m) => isAllowed(m, groups)).map((m) => m.slug);
+}
+
+// Interne Adresse im Docker-Netz `web` — nie über Caddy, nie mit TLS.
+function internalUrl(slug, pathname) {
+  return `http://${slug}:3000${pathname}`;
+}
+
+module.exports = {
+  MODULES, GROUPS, GROUP_LABELS, SEARCH_GROUP_OF_MODULE,
+  bySlug, isAllowed, listModules, allowedWithCapability, allowedSlugs,
+  moduleUrl, internalUrl, domainOf,
+};

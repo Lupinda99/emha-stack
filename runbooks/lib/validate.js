@@ -18,6 +18,8 @@ const LIMITS = {
   stepNote: 2000,
   skipReason: 500,
   customerName: 120,
+  ticketRef: 120,
+  proofUrl: 500,
 };
 
 function str(v) {
@@ -143,6 +145,11 @@ function validateRunPatch(body) {
     const subject = str(body.subject).trim();
     if (subject.length > LIMITS.subject) return { error: tooLong("Betreff", LIMITS.subject) };
     out.subject = subject;
+  }
+  if (body.ticketRef !== undefined) {
+    const ticketRef = str(body.ticketRef).trim();
+    if (ticketRef.length > LIMITS.ticketRef) return { error: tooLong("Ticket", LIMITS.ticketRef) };
+    out.ticketRef = ticketRef;
   }
   if (Object.keys(out).length === 0) return { error: "Nichts zu ändern" };
   return { value: out };

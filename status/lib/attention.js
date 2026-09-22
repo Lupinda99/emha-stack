@@ -1,0 +1,293 @@
+// Was gerade Aufmerksamkeit braucht — einmal berechnet, zweifach verwendet: für den internen
+// Fan-out der Operations Console (`GET /api/internal/attention`, Schema AttentionItem aus
+// docs/superpowers/specs/2026-09-22-ops-console-design.md 2.2) und für die eigene Übersicht, die
+// dieselben Alarme als Karten zeigt (UX-Konzept Abschnitt 7).
+//
+// Die Sammelfunktion liefert absichtlich mehr Felder als der Vertrag kennt (Quittierung,
+// Wartungsfenster, letzte erfolgreiche Prüfung, Abhängigkeit): die Übersicht braucht sie, der
+// Fan-out lässt sie beim Abbilden fallen. So gibt es genau eine Stelle, die entscheidet, was ein
+// Alarm ist und wie schlimm er ist — nicht zwei, die auseinanderlaufen.
+"use strict";
+
+const { loadActiveWindows, isInMaintenance } = require("./maintenance");
+const { visibleCustomerSql } = require("./customer-visibility");
+
+// Fristen für Zertifikate und Domains. Beides sind Kalenderereignisse, keine Ausfälle: drei Tage
+// vorher ist es kritisch (danach steht der Dienst still), vierzehn Tage vorher eine Warnung.
+const CRITICAL_DAYS = 3;
+const WARNING_DAYS = 14;
+
+// „Gleiche Ursache" heißt hier: gleicher Host bzw. gleicher Kunde UND Zustandsbeginn im selben
+// Zwei-Minuten-Fenster. Mehr Heuristik wäre geraten — echte Abhängigkeiten stehen als Folgeticket
+// im Vertrag (Abschnitt 5).
+const GROUP_WINDOW_MS = 2 * 60 * 1000;
+
+const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 };
+
+function parseJson(raw) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+// Der Host, auf den ein Monitor zeigt — Grundlage der Gruppierung. `example.com:443` und
+// `https://example.com/health` sollen denselben Schlüssel ergeben.
+function hostOf(target) {
+  if (!target) return null;
+  let raw = String(target).trim();
+  if (!raw) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `x://${raw}`;
+  try {
+    const host = new URL(withScheme).hostname;
+    if (host) return host.toLowerCase();
+  } catch {
+    /* kein URL-förmiges Ziel — unten weiter */
+  }
+  raw = raw.replace(/^\[|\]$/g, "");
+  return raw.split("/")[0].split(":")[0].toLowerCase() || null;
+}
+
+function customerOf(row) {
+  if (row.customer_id == null) return null;
+  return {
+    id: row.central_id || null,
+    localId: row.customer_id,
+    name: row.customer_name || "Unbekannter Kunde",
+    number: row.customer_number || null,
+  };
+}
+
+// Absolute URLs mit `?customer=<centralId>` (Vertrag 2.2). Der Monitor-Parameter öffnet die
+// Detailansicht direkt, der Kunde setzt zusätzlich den Filter der Liste.
+function monitorUrl(baseUrl, monitorId, customer) {
+  const params = new URLSearchParams();
+  if (monitorId != null) params.set("monitor", String(monitorId));
+  if (customer && customer.id) params.set("customer", customer.id);
+  const q = params.toString();
+  return `${baseUrl}/#/monitors${q ? `?${q}` : ""}`;
+}
+function incidentUrl(baseUrl, customer) {
+  const q = customer && customer.id ? `?customer=${encodeURIComponent(customer.id)}` : "";
+  return `${baseUrl}/#/maintenance${q}`;
+}
+
+function daysWord(days) {
+  const n = Math.max(0, Math.round(days));
+  if (n === 0) return "heute";
+  return n === 1 ? "in 1 Tag" : `in ${n} Tagen`;
+}
+
+function loadAcks(db, now) {
+  const map = new Map();
+  for (const row of db.prepare("SELECT * FROM alert_acks").all()) {
+    if (row.until != null && row.until <= now) continue; // abgelaufen — zählt nicht mehr
+    map.set(row.monitor_id, { by: row.acked_by, at: row.acked_at, note: row.note || null, until: row.until ?? null });
+  }
+  return map;
+}
+
+// Ein quittierter oder in einem Wartungsfenster stehender Alarm verschwindet nicht, er wird
+// leiser: severity `info`, und im Problemtext steht, wer ihn quittiert hat.
+function applySuppression(alert) {
+  if (alert.ack) {
+    alert.severity = "info";
+    alert.problem = `${alert.problem} (quittiert von ${alert.ack.by})`;
+  } else if (alert.maintenanceActive) {
+    alert.severity = "info";
+    alert.problem = `${alert.problem} (Wartungsfenster aktiv)`;
+  }
+  return alert;
+}
+
+function monitorRowsWithState(db) {
+  return db
+    .prepare(
+      `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.escalated_at, m.escalated_to, m.ticket_ref,
+              s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
+              c.central_id, c.name AS customer_name, c.number AS customer_number
+         FROM monitors m
+         LEFT JOIN monitor_state s ON s.monitor_id = m.id
+         LEFT JOIN customers c ON c.id = m.customer_id
+        WHERE m.active = 1 AND ${visibleCustomerSql("m.customer_id")}
+        ORDER BY m.sort_order ASC, m.id ASC`
+    )
+    .all();
+}
+
+const OBJECT_TYPE_BY_KIND = { heartbeat: "backup", tls: "certificate", domain: "domain" };
+
+/**
+ * Alle offenen Befunde als reiche Alarmobjekte. `now` und `baseUrl` werden hereingereicht, damit
+ * die Funktion ohne Uhr und ohne Umgebungsvariablen testbar bleibt.
+ */
+function collectAlerts(db, { now = Date.now(), baseUrl = "" } = {}) {
+  const windows = loadActiveWindows(db);
+  const acks = loadAcks(db, now);
+  const alerts = [];
+
+  for (const row of monitorRowsWithState(db)) {
+    const meta = parseJson(row.last_meta);
+    const config = parseJson(row.config) || {};
+    const customer = customerOf(row);
+    const maintenanceActive = isInMaintenance(windows, row.id, row.customer_id, now);
+    const base = {
+      id: `status:monitor-${row.id}`,
+      monitorId: row.id,
+      kind: row.kind,
+      objectType: OBJECT_TYPE_BY_KIND[row.kind] || "monitor",
+      label: row.name,
+      customer,
+      host: hostOf(row.target),
+      lastOkAt: row.last_ok_at ?? null,
+      lastCheckAt: row.last_check_at ?? null,
+      maintenanceActive,
+      // Nur übernehmen, was wirklich gepflegt ist — nichts erfinden (Auftrag Punkt 3).
+      dependsOn: typeof config.dependsOn === "string" && config.dependsOn.trim() ? config.dependsOn.trim() : null,
+      owner: row.owner || null,
+      escalatedAt: row.escalated_at ?? null,
+      escalatedTo: row.escalated_to || null,
+      ticketRef: row.ticket_ref || null,
+      ack: acks.get(row.id) || null,
+      detail: row.last_detail || null,
+      url: monitorUrl(baseUrl, row.id, customer),
+    };
+
+    if (row.state === "down") {
+      alerts.push(
+        applySuppression({
+          ...base,
+          severity: row.kind === "heartbeat" ? "critical" : "critical",
+          objectType: row.kind === "heartbeat" ? "backup" : base.objectType,
+          problem:
+            row.kind === "heartbeat"
+              ? `Kein Signal — ${row.last_detail || "überfällig"}`
+              : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`,
+          since: row.last_change_at ?? row.last_check_at ?? null,
+        })
+      );
+      continue;
+    }
+    if (row.state === "flapping") {
+      alerts.push(
+        applySuppression({
+          ...base,
+          severity: "warning",
+          problem: `Instabil — wechselt ständig zwischen erreichbar und gestört (${row.last_detail || "zuletzt unklar"})`,
+          since: row.last_change_at ?? row.last_check_at ?? null,
+        })
+      );
+      continue;
+    }
+
+    // Erreichbar, aber mit Frist- oder Sicherheitswarnung: Zertifikat/Domain laufen ab,
+    // Blacklist-Eintrag, E-Mail-Sicherheit unvollständig.
+    if (meta && meta.warn === true) {
+      const days = typeof meta.daysRemaining === "number" ? meta.daysRemaining : null;
+      const severity = days != null && days <= CRITICAL_DAYS ? "critical" : "warning";
+      const problem =
+        days != null
+          ? `${row.kind === "domain" ? "Domain" : "Zertifikat"} läuft ${daysWord(days)} ab`
+          : `${row.last_detail || "Warnung der letzten Prüfung"}`;
+      alerts.push(applySuppression({ ...base, severity, problem, since: row.last_check_at ?? null }));
+    }
+  }
+
+  // Offene manuelle Störungsmeldungen — kein Monitor dahinter, deshalb ohne Quittierung.
+  const incidents = db
+    .prepare(
+      `SELECT i.id, i.title, i.status, i.created_at, i.customer_id,
+              c.central_id, c.name AS customer_name, c.number AS customer_number
+         FROM manual_incidents i
+         LEFT JOIN customers c ON c.id = i.customer_id
+        WHERE i.status != 'resolved' AND ${visibleCustomerSql("i.customer_id")}
+        ORDER BY i.created_at DESC`
+    )
+    .all();
+  for (const row of incidents) {
+    const customer = customerOf(row);
+    alerts.push({
+      id: `status:incident-${row.id}`,
+      monitorId: null,
+      kind: "incident",
+      objectType: "incident",
+      label: row.title,
+      customer,
+      host: null,
+      severity: "warning",
+      problem: `Offene Störungsmeldung (${row.status})`,
+      since: row.created_at,
+      lastOkAt: null,
+      lastCheckAt: null,
+      maintenanceActive: false,
+      dependsOn: null,
+      owner: null,
+      escalatedAt: null,
+      escalatedTo: null,
+      ticketRef: null,
+      ack: null,
+      detail: null,
+      url: incidentUrl(baseUrl, customer),
+    });
+  }
+
+  alerts.sort((a, b) => {
+    const s = SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity];
+    if (s !== 0) return s;
+    return (a.since || 0) - (b.since || 0); // älteste zuerst: was am längsten steht, drängt am meisten
+  });
+  return alerts;
+}
+
+// Gleiche Ursache zusammenfassen: gleicher Host (oder, ohne Host, gleicher Kunde) und
+// Zustandsbeginn im selben Zwei-Minuten-Fenster. Der erste Alarm der Gruppe führt, der Rest
+// hängt als `others` daran und wird in der Karte als „n weitere" gezeigt.
+function groupAlerts(alerts) {
+  const groups = [];
+  for (const alert of alerts) {
+    const key = alert.host || (alert.customer ? `customer:${alert.customer.localId}` : null);
+    const lead =
+      key == null
+        ? null
+        : groups.find(
+            (g) =>
+              g.groupKey === key &&
+              g.severity === alert.severity &&
+              Math.abs((g.since || 0) - (alert.since || 0)) <= GROUP_WINDOW_MS
+          );
+    if (lead) {
+      lead.others.push(alert);
+      continue;
+    }
+    groups.push({ ...alert, groupKey: key, others: [] });
+  }
+  return groups;
+}
+
+// Abbildung auf den Vertrag (2.2). Alles, was der Vertrag nicht kennt, bleibt hier liegen.
+function toAttentionItems(alerts) {
+  return alerts.map((a) => ({
+    id: a.id,
+    severity: a.severity,
+    module: "status",
+    customer: a.customer ? { id: a.customer.id, name: a.customer.name } : null,
+    object: { type: a.objectType, label: a.label, url: a.url },
+    problem: a.problem,
+    since: a.since ? new Date(a.since).toISOString() : null,
+    impact: a.dependsOn ? `Hängt ab von: ${a.dependsOn}` : null,
+    owner: a.ack ? a.ack.by : a.owner || null,
+    action: { label: "Monitor öffnen", url: a.url },
+  }));
+}
+
+module.exports = {
+  collectAlerts,
+  groupAlerts,
+  toAttentionItems,
+  hostOf,
+  CRITICAL_DAYS,
+  WARNING_DAYS,
+  GROUP_WINDOW_MS,
+};

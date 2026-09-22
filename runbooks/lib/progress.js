@@ -82,6 +82,14 @@ function applyStepPatch(step, patch, { by, now = Date.now() } = {}) {
     out.note = note;
   }
 
+  // Nachweis-Link statt Datei-Upload (Anhänge fehlen im Datenmodell) — keine Formatprüfung über die
+  // Länge hinaus, ein Link genügt als Verweis (Ticket, Dateiablage, Screenshot anderswo).
+  if (patch.proofUrl !== undefined) {
+    const proofUrl = String(patch.proofUrl == null ? "" : patch.proofUrl).trim();
+    if (proofUrl.length > LIMITS.proofUrl) return { error: `Nachweis-Link darf höchstens ${LIMITS.proofUrl} Zeichen lang sein` };
+    out.proof_url = proofUrl;
+  }
+
   if (Object.keys(out).length === 0) return { error: "Nichts zu ändern" };
   return { value: out };
 }

@@ -119,13 +119,28 @@ function showFormError(scope, message) {
 }
 
 // --- Routing --------------------------------------------------------------------------------------
-const TABS = ["kunden", "import", "einstellungen", "papierkorb"];
+const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
 let activeTab = "kunden";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function parseHash() {
-  const h = location.hash.replace(/^#\/?/, "");
+  const h = location.hash.replace(/^#\/?/, "").split("?")[0];
   const [tab, id] = h.split("/");
   return { tab: TABS.includes(tab) ? tab : "kunden", id: id || null };
+}
+
+// Deep-Link-Konvention der Console: `?customer=<centralId>` (uuid) führt in die Kundenakte.
+// Der Parameter wird EINMAL beim Laden in die bestehende Hash-Route übersetzt und dann aus der
+// Adresse entfernt — bliebe er stehen, zöge er jeden späteren Reiterwechsel wieder in die Akte.
+function adoptCustomerParam() {
+  const params = new URLSearchParams(location.search);
+  const id = params.get("customer");
+  if (!id || !UUID_RE.test(id)) return false;
+  params.delete("customer");
+  const query = params.toString();
+  history.replaceState(null, "", `${location.pathname}${query ? "?" + query : ""}#/kunden/${id}`);
+  return true;
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -166,6 +181,7 @@ async function render() {
     await loadTags();
     if (tab === "kunden" && id) await renderCustomerDetail(id);
     else if (tab === "kunden") await renderCustomers();
+    else if (tab === "abgleich") await renderReconcile();
     else if (tab === "import") await renderImport();
     else if (tab === "einstellungen") await renderSettings();
     else if (tab === "papierkorb") await renderTrash();
@@ -225,7 +241,8 @@ async function renderCustomers() {
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <thead><tr><th>Nummer</th><th>Name</th><th>Ort</th><th>Ansprechpartner</th><th>Tags</th><th>Status</th></tr></thead>
+    <caption class="sr-only">Kundenliste, ${data.customers.length} Einträge — Zeile öffnet die Kundenakte</caption>
+    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Ansprechpartner</th><th scope="col">Tags</th><th scope="col">Status</th></tr></thead>
     <tbody>${data.customers.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" tabindex="0">
       <td class="mono num-cell">${escapeHtml(c.number || "—")}</td>
       <td><strong>${escapeHtml(c.name)}</strong>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>
@@ -282,11 +299,14 @@ async function renderCustomerDetail(id) {
       <span class="spacer"></span>
       <div class="cluster no-print">
         ${!c.purgedAt ? `<button type="button" class="btn btn-ghost btn-sm" id="edit-btn">Bearbeiten</button>` : ""}
-        ${me.isAdmin && !c.deletedAt ? `<button type="button" class="btn btn-ghost btn-sm" id="merge-btn">${MERGE_ICON} Zusammenführen</button>` : ""}
-        ${me.isAdmin && !c.deletedAt ? `<button type="button" class="btn btn-danger btn-sm" id="delete-btn">Deaktivieren</button>` : ""}
-        ${me.isAdmin && c.deletedAt && !c.purgedAt ? `<button type="button" class="btn btn-danger btn-sm" id="purge-btn">Jetzt endgültig löschen</button>` : ""}
+        ${me.isAdmin && !c.purgedAt ? `<span class="danger-zone" role="group" aria-label="Kritische Aktionen">
+          ${!c.deletedAt ? `<button type="button" class="btn btn-danger btn-sm" id="merge-btn">${MERGE_ICON} Zusammenführen</button>` : ""}
+          ${!c.deletedAt ? `<button type="button" class="btn btn-danger btn-sm" id="delete-btn">Deaktivieren</button>` : ""}
+          ${c.deletedAt ? `<button type="button" class="btn btn-danger btn-sm" id="purge-btn">Jetzt endgültig löschen</button>` : ""}
+        </span>` : ""}
       </div>
     </div>
+    <div id="risk-callout"></div>
     <div class="detail-layout">
       <div class="stack">
         <section class="card">
@@ -323,6 +343,13 @@ async function renderCustomerDetail(id) {
           <div id="cockpit-body">${c.deletedAt
             ? `<p class="muted">Im Papierkorb — Cockpit ausgesetzt.</p>`
             : `<div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h3>Ereignisse</h3><span class="muted small">Anzeige-Ebene, kein Protokoll</span></div>
+          <div id="events-body">${c.deletedAt
+            ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
+            : `<div class="loading-state" role="status"><span class="sr-only">Ereignisse laden …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`}</div>
         </section>
       </div>
       <aside class="stack">
@@ -364,7 +391,59 @@ async function renderCustomerDetail(id) {
     render();
   }));
 
-  if (!c.deletedAt) loadCockpit(c.id);
+  if (!c.deletedAt) {
+    loadCockpit(c.id);
+    loadEvents(c.id);
+    rememberCustomer(c);
+  }
+}
+
+// „Zuletzt geöffnet" der Console. Läuft über /api/console/*, das nur hinter Caddy erreichbar ist
+// (dort setzt das Snippet das Console-Geheimnis). Ohne Caddy — lokale Prüfung — scheitert der
+// Aufruf still; er ist Beiwerk, keine Voraussetzung für die Kundenakte.
+function rememberCustomer(c) {
+  fetch("/api/console/recent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ customer: { id: c.id, name: c.name, number: c.number } }),
+  }).catch(() => {});
+}
+
+// Zeichen und Wort je Zustand — die Farbe kommt nur dazu (Bauregel 21).
+const KIND_SIGN = { alarm: "!", backup: "◱", device: "▣", license: "⧗", ticket: "◧", runbook: "☑", contract: "§", change: "↻", count: "" };
+const SEVERITY_SIGN = { critical: "✕", warning: "!", info: "•" };
+
+function cockpitItem(item) {
+  const sign = SEVERITY_SIGN[item.severity] || KIND_SIGN[item.kind] || "";
+  const cls = item.severity === "critical" ? "item-critical" : item.severity === "warning" ? "item-warning" : "";
+  const label = item.url
+    ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.label)} ${EXTERNAL_ICON}</a>`
+    : escapeHtml(item.label);
+  const meta = item.meta
+    ? `<span class="cockpit-meta">${Object.entries(item.meta).map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(String(v))}`).join(" · ")}</span>`
+    : "";
+  return `<li class="${cls}"><span>${label}${meta}</span><span class="cockpit-value ${item.kind === "device" || item.kind === "count" ? "mono" : ""}">${sign ? `${sign} ` : ""}${escapeHtml(String(item.value))}</span></li>`;
+}
+
+function renderRisks(apps) {
+  const box = document.getElementById("risk-callout");
+  if (!box) return;
+  const risks = [];
+  for (const a of apps) {
+    if (!a.ok || !a.items) continue;
+    for (const i of a.items) {
+      if (i.severity === "critical" || i.severity === "warning") risks.push({ app: a.label, ...i });
+    }
+  }
+  if (!risks.length) {
+    box.innerHTML = "";
+    return;
+  }
+  const worst = risks.some((r) => r.severity === "critical");
+  box.innerHTML = `<div class="callout ${worst ? "callout-danger" : "callout-warn"} risk-callout" role="status">
+    <strong>${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</strong>
+    <ul>${risks.slice(0, 6).map((r) => `<li>${escapeHtml(r.label)}: <strong>${escapeHtml(String(r.value))}</strong> <span class="muted">· ${escapeHtml(r.app)}</span></li>`).join("")}</ul>
+  </div>`;
 }
 
 async function loadCockpit(id) {
@@ -385,7 +464,53 @@ async function loadCockpit(id) {
   body.innerHTML = `<ul class="cockpit-grid">${data.apps.map((a) => {
     if (!a.ok) return `<li class="cockpit-tile is-down"><span class="cockpit-app">${escapeHtml(a.label)}</span><span class="status-unknown">✕ nicht erreichbar</span></li>`;
     if (!a.items.length) return `<li class="cockpit-tile"><span class="cockpit-app">${escapeHtml(a.label)}</span><span class="is-empty">keine Einträge</span></li>`;
-    return `<li class="cockpit-tile"><span class="cockpit-app">${escapeHtml(a.label)}</span><ul class="cockpit-items">${a.items.map((i) => `<li>${i.url ? `<a href="${escapeHtml(i.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(i.label)} ${EXTERNAL_ICON}</a>` : escapeHtml(i.label)}<span class="cockpit-value">${escapeHtml(String(i.value))}</span></li>`).join("")}</ul></li>`;
+    const worst = a.items.some((i) => i.severity === "critical") ? " is-critical" : a.items.some((i) => i.severity === "warning") ? " is-warning" : "";
+    return `<li class="cockpit-tile${worst}"><span class="cockpit-app">${escapeHtml(a.label)}</span><ul class="cockpit-items">${a.items.map(cockpitItem).join("")}</ul></li>`;
+  }).join("")}</ul>`;
+  renderRisks(data.apps);
+}
+
+const EVENT_LABELS = {
+  "customer.created": "Kunde angelegt",
+  "customer.updated": "Kunde geändert",
+  "customer.merged": "Kunde zusammengeführt",
+  "customer.deleted": "In den Papierkorb gelegt",
+  "customer.restored": "Wiederhergestellt",
+  "customer.purged": "Endgültig gelöscht",
+  "ticket.created": "Ticket angelegt",
+  "ticket.closed": "Ticket geschlossen",
+  "ticket.sla_at_risk": "SLA in Gefahr",
+  "monitor.failed": "Monitor meldet Ausfall",
+  "monitor.recovered": "Monitor wieder in Ordnung",
+  "backup.heartbeat.missed": "Backup ohne Signal",
+};
+
+// Die Timeline läuft über /api/console/timeline und ist deshalb nur hinter Caddy erreichbar.
+// Fällt sie aus, sagt die Karte das — die Kundenakte bleibt vollständig nutzbar.
+async function loadEvents(id) {
+  const body = document.getElementById("events-body");
+  if (!body) return;
+  let data;
+  try {
+    const res = await fetch(`/api/console/timeline?customer=${encodeURIComponent(id)}&limit=25`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+  } catch {
+    body.innerHTML = `<p class="muted">Timeline nicht verfügbar.</p>`;
+    return;
+  }
+  if (!document.getElementById("events-body")) return;
+  if (!data.events || !data.events.length) {
+    body.innerHTML = `<p class="muted">Noch keine Ereignisse zu diesem Kunden.</p>`;
+    return;
+  }
+  body.innerHTML = `<ul class="timeline">${data.events.map((e) => {
+    const label = EVENT_LABELS[e.type] || e.type;
+    const subject = e.subject && e.subject.label
+      ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(e.subject.label)} ${EXTERNAL_ICON}</a>` : ` ${escapeHtml(e.subject.label)}`)
+      : "";
+    const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
+    return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.app)}</span></span></li>`;
   }).join("")}</ul>`;
 }
 
@@ -532,7 +657,7 @@ function openTagsDialog(customer) {
   });
 }
 
-async function openMergeDialog(customer) {
+async function openMergeDialog(customer, preselectTarget = "") {
   const all = (await api("/api/customers")).customers.filter((c) => c.id !== customer.id);
   const overlay = openDialog(`
     <h2>Zusammenführen</h2>
@@ -551,7 +676,14 @@ async function openMergeDialog(customer) {
   const preview = overlay.querySelector("#merge-preview");
   const submit = overlay.querySelector("#mf-submit");
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-  target.addEventListener("change", async () => {
+  target.addEventListener("change", loadPreview);
+  // Aus dem Abgleich heraus ist das Ziel schon bekannt — die Vorschau bleibt trotzdem Pflicht.
+  if (preselectTarget && all.some((c) => c.id === preselectTarget)) {
+    target.value = preselectTarget;
+    loadPreview();
+  }
+
+  async function loadPreview() {
     submit.disabled = true;
     preview.innerHTML = "";
     if (!target.value) return;
@@ -571,7 +703,7 @@ async function openMergeDialog(customer) {
     } catch (err) {
       showFormError(overlay, err.message);
     }
-  });
+  }
   overlay.querySelector("#merge-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     if (!target.value) return;
@@ -583,6 +715,134 @@ async function openMergeDialog(customer) {
       showFormError(overlay, err.message);
     }
   });
+}
+
+// --- Abgleich -----------------------------------------------------------------------------------------
+// Befunde sind Hinweise. Es gibt kein Auto-Merge: „Zusammenführen" führt in die bestehende
+// Merge-Vorschau, die das einzige Tor bleibt.
+const FINDING_TEXT = {
+  "dubletten-verdacht": "Zwei Kunden sehen fast gleich aus. Prüfen und — wenn es wirklich derselbe ist — zusammenführen.",
+  "sync-fehler": "Der Abgleich einer App meldet einen Fehler. Solange er besteht, arbeitet die App mit ihrem letzten Stand.",
+  "merge-nicht-nachgezogen": "Eine Zusammenführung ist in einer App nicht angekommen. Die Datensätze hängen dort noch am alten Kunden.",
+  unadoptiert: "Eine App führt Kunden, die dem Kundenstamm nicht zugeordnet sind.",
+  waise: "Ein Datensatz zeigt auf einen Kunden, den es im Kundenstamm nicht (mehr) gibt.",
+};
+
+function appUrl(slug) {
+  try {
+    return window.stack && typeof window.stack.url === "function" ? window.stack.url(slug) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderReconcile() {
+  const data = await api("/api/reconcile");
+  updateReconcileCount(data.open);
+
+  const byKind = new Map();
+  for (const f of data.findings) {
+    if (!byKind.has(f.kind)) byKind.set(f.kind, []);
+    byKind.get(f.kind).push(f);
+  }
+
+  const states = data.syncStates || [];
+  view.innerHTML = `
+    <div class="toolbar" style="margin-bottom:var(--space-3);">
+      <h2 style="margin:0;">Abgleich <span class="muted">(${data.open} offen)</span></h2>
+      <span class="spacer"></span>
+      ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" id="rc-run">Jetzt prüfen</button>` : ""}
+    </div>
+    <p class="muted">Hier steht, wo Kundenzuordnungen auseinanderlaufen: fast gleiche Namen, Apps mit Abgleichfehlern, nicht übernommene Zeilen. <strong>Nichts davon wird automatisch zusammengeführt</strong> — jeder Befund ist ein Vorschlag, den ein Mensch entscheidet.</p>
+    <div id="findings">${
+      data.findings.length === 0
+        ? `<div class="empty-state"><h2>✓ Keine offenen Befunde</h2><p>Alle Apps melden einen sauberen Abgleich, und im Kundenstamm gibt es keine verdächtig ähnlichen Namen.</p></div>`
+        : [...byKind.entries()].map(([kind, list]) => `
+            <section class="finding-group">
+              <h3>${escapeHtml(data.kindLabels[kind] || kind)} <span class="muted">(${list.length})</span></h3>
+              <p class="muted small">${escapeHtml(FINDING_TEXT[kind] || "")}</p>
+              <ul class="list">${list.map((f) => renderFindingRow(f)).join("")}</ul>
+            </section>`).join("")
+    }</div>
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h3>Abgleich-Zustand der Apps</h3></div>
+      ${states.length === 0
+        ? `<p class="muted">Noch keine Meldung. Jede App meldet ihren Stand nach dem nächsten Abgleich (spätestens nach einer Minute).</p>`
+        : `<div class="table-wrap"><table class="data-table sync-table">
+            <caption class="sr-only">Zuletzt gemeldeter Abgleich-Zustand je App</caption>
+            <thead><tr><th scope="col">App</th><th scope="col">Zustand</th><th scope="col">Letzter Abgleich</th><th scope="col" class="num">Ohne Zuordnung</th></tr></thead>
+            <tbody>${states.map((s) => `<tr>
+              <td>${escapeHtml(s.app)}</td>
+              <td>${s.lastError
+                ? `<span class="badge badge-danger">✕ Fehler</span> <span class="muted small">${escapeHtml(s.lastError)}</span>`
+                : `<span class="badge badge-ok">✓ In Ordnung</span>`}</td>
+              <td>${s.lastPullAt ? fmtDate(s.lastPullAt) : '<span class="is-empty">—</span>'}</td>
+              <td class="num">${s.unadopted || 0}</td>
+            </tr>`).join("")}</tbody>
+          </table></div>`}
+    </section>
+  `;
+
+  document.getElementById("rc-run")?.addEventListener("click", async () => {
+    await api("/api/reconcile/run", { method: "POST" });
+    renderReconcile();
+  });
+  view.querySelectorAll(".rc-ignore").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmDialog(`Befund „${b.dataset.label}“ ignorieren? Er verschwindet aus der Liste und kommt nicht wieder — die Daten selbst bleiben unverändert.`, "Ignorieren"))) return;
+    try {
+      await api(`/api/reconcile/${encodeURIComponent(b.dataset.id)}/ignore`, { method: "POST" });
+      renderReconcile();
+    } catch (err) {
+      view.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
+  }));
+  view.querySelectorAll(".rc-merge").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await api(`/api/customers/${encodeURIComponent(b.dataset.source)}`);
+      openMergeDialog(r.customer, b.dataset.target);
+    } catch (err) {
+      view.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+    }
+  }));
+}
+
+function renderFindingRow(f) {
+  const cand = (f.detail && Array.isArray(f.detail.candidates) ? f.detail.candidates : []).slice(0, 2);
+  const target = f.app && f.app !== "customers" ? appUrl(f.app) : null;
+  const detailText = f.detail && f.detail.reason ? f.detail.reason
+    : f.detail && f.detail.lastError ? f.detail.lastError
+    : f.detail && f.detail.unadopted ? `${f.detail.unadopted} Zeile(n) ohne central_id`
+    : "";
+  return `<li class="list-row finding-row">
+    <div class="finding-main">
+      <span><strong>${escapeHtml(f.subjectLabel || f.kindLabel)}</strong>${f.app ? ` <span class="muted small">· ${escapeHtml(f.app)}</span>` : ""}</span>
+      ${detailText ? `<span class="finding-detail">${escapeHtml(detailText)}</span>` : ""}
+      ${cand.length === 2 ? `<span class="finding-detail">${cand.map((c) => `${escapeHtml(c.name)}${c.number ? ` (${escapeHtml(c.number)})` : ""}`).join(" ↔ ")}</span>` : ""}
+      <span class="muted small">Zuerst gesehen ${fmtDate(f.firstSeen)} · zuletzt ${fmtDate(f.lastSeen)}</span>
+    </div>
+    <span class="spacer"></span>
+    <div class="cluster">
+      ${cand.length === 2 && me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${MERGE_ICON} Zusammenführen</button>` : ""}
+      ${cand.length >= 1 ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` : ""}
+      ${target ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}" target="_blank" rel="noopener noreferrer">In App öffnen ${EXTERNAL_ICON}</a>` : ""}
+      ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` : ""}
+    </div>
+  </li>`;
+}
+
+function updateReconcileCount(open) {
+  const el = document.getElementById("abgleich-count");
+  if (!el) return;
+  el.textContent = String(open || 0);
+  el.classList.toggle("hidden", !open);
+  const tab = document.getElementById("tab-abgleich");
+  if (tab) tab.setAttribute("aria-label", open ? `Abgleich, ${open} offene Befunde` : "Abgleich");
+}
+
+async function loadReconcileCount() {
+  try {
+    updateReconcileCount((await api("/api/reconcile")).open);
+  } catch { /* Zähler ist Beiwerk */ }
 }
 
 // --- Import / Export ---------------------------------------------------------------------------------
@@ -633,7 +893,8 @@ async function renderImport() {
           <span class="muted">(${r.rows} Zeilen, Trennzeichen „${r.delimiter === "\t" ? "Tabulator" : escapeHtml(r.delimiter)}“)</span>
         </div>
         <div class="table-wrap"><table class="data-table">
-          <thead><tr><th>Zeile</th><th>Name</th><th>Ergebnis</th></tr></thead>
+          <caption class="sr-only">Ergebnis je Zeile der eingelesenen CSV-Datei</caption>
+          <thead><tr><th scope="col">Zeile</th><th scope="col">Name</th><th scope="col">Ergebnis</th></tr></thead>
           <tbody>${r.messages.map((m) => `<tr><td class="num">${m.line}</td><td>${escapeHtml(m.name || "—")}</td><td><span class="badge ${m.level === "error" ? "badge-danger" : m.level === "skip" ? "badge-warn" : "badge-ok"}">${m.level === "error" ? "✕ Fehler" : m.level === "skip" ? "– übersprungen" : "✓ ok"}</span> ${escapeHtml(m.text)}</td></tr>`).join("")}</tbody>
         </table></div>`;
       if (!r.dryRun && r.created > 0) await loadTags();
@@ -754,7 +1015,8 @@ async function renderTrash() {
     </div>
     <p class="muted">Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Nummer</th><th>Name</th><th>Ort</th><th>Deaktiviert am</th><th>Papierkorb-Frist</th><th></th></tr></thead>
+      <caption class="sr-only">Papierkorb, ${data.customers.length} Kunden mit Frist zum endgültigen Löschen</caption>
+      <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Deaktiviert am</th><th scope="col">Papierkorb-Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.customers.map((c) => `<tr class="${c.purgedAt ? "is-purged" : ""}">
         <td class="mono">${escapeHtml(c.number || "—")}</td>
         <td><a href="#/kunden/${escapeHtml(c.id)}">${escapeHtml(c.name)}</a></td>
@@ -796,6 +1058,7 @@ async function renderTrash() {
     meta = { ...meta, ...mt };
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  if (!location.hash) history.replaceState(null, "", "#/kunden");
+  loadReconcileCount();
+  if (!adoptCustomerParam() && !location.hash) history.replaceState(null, "", "#/kunden");
   render();
 })();

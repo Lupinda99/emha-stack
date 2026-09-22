@@ -1,0 +1,86 @@
+// Ereignisse nach `stack.event/1` (Vertrag 2.3). Die Bibliothek dafür — `lib/stack-events.js`,
+// byte-identische Kopie aus `customers/client/` — gehört dem Customers-Agenten.
+//
+// Diese dünne Hülle lädt die Kopie, wenn es sie gibt, und ist sonst ein vollständiger No-op. Die
+// Prüfschleife ruft `emit()` bedingungslos auf; ob am Ende etwas gesendet wird, entscheidet
+// allein, ob die Datei und `CUSTOMERS_INTERNAL_SECRET` da sind. So bleibt der Scheduler frei von
+// Fallunterscheidungen, und eine fehlende Kopie legt den Dienst nicht lahm.
+"use strict";
+
+const crypto = require("crypto");
+
+let emitter;
+let loaded = false;
+
+function loadEmitter(db) {
+  if (loaded) return emitter;
+  loaded = true;
+  emitter = null;
+  const secret = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  if (!secret) return emitter;
+  let lib;
+  try {
+    // Absichtlich dynamisch: die Datei darf fehlen, ohne dass der Dienst kippt.
+    lib = require("./stack-events");
+  } catch {
+    return emitter; // Bibliothek noch nicht ausgerollt — Ereignisse bleiben aus, alles andere läuft
+  }
+  try {
+    emitter = lib.createEventEmitter({
+      app: "status",
+      baseUrl: process.env.CUSTOMERS_URL || "http://customers:3000",
+      secret,
+      adapter: lib.sqliteOutbox(db),
+    });
+    // start() legt die Outbox-Tabelle an (adapter.init()) und startet den Versandtimer; ohne den
+    // Aufruf liefe jedes emit() in einen „no such table"-Fehler. Nicht awaiten — der Aufrufer ist
+    // die Prüfschleife, die auf kein Netzwerkgespräch warten darf; der Timer ist unref'd.
+    Promise.resolve(emitter.start()).catch((err) => console.warn("stack-events (status): Start fehlgeschlagen —", err.message));
+  } catch (err) {
+    console.warn("stack-events (status): Emitter konnte nicht erstellt werden —", err.message);
+    emitter = null;
+  }
+  return emitter;
+}
+
+// Für den geordneten Abbau (Tests, Shutdown): stoppt den Versandtimer, falls einer läuft.
+function stopEmitter() {
+  if (emitter && typeof emitter.stop === "function") emitter.stop();
+}
+
+/**
+ * Ein Ereignis in die Outbox legen. Fehler werden geschluckt und geloggt: ein Ereignis darf nie
+ * einen Prüflauf abbrechen.
+ */
+function emitStackEvent(db, { type, customerId = null, subject, data = {}, ts = Date.now() }) {
+  const target = loadEmitter(db);
+  if (!target || typeof target.emit !== "function") return false;
+  try {
+    target.emit({
+      schema: "stack.event/1",
+      event_id: crypto.randomUUID(),
+      type,
+      ts: new Date(ts).toISOString(),
+      customer_id: customerId,
+      actor: { kind: "system", name: "status" },
+      subject,
+      data,
+    });
+    return true;
+  } catch (err) {
+    console.warn("stack-events (status): Ereignis konnte nicht abgelegt werden —", err.message);
+    return false;
+  }
+}
+
+// Nur für Tests: erzwingt, dass beim nächsten Aufruf erneut geladen wird.
+function resetEmitterForTests() {
+  loaded = false;
+  emitter = null;
+}
+
+function emitterAvailable(db) {
+  return !!loadEmitter(db);
+}
+
+module.exports = { emitStackEvent, emitterAvailable, stopEmitter, resetEmitterForTests };

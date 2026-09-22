@@ -22,6 +22,10 @@ const { mergeCustomers, mergePreview, parseTags } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const V = require("./lib/validate");
+const { createConsoleRouter, createInternalConsoleRouter } = require("./console-api");
+const { createCache } = require("./lib/console/cache");
+const { recordEvent, purgeOldEvents } = require("./lib/console/events");
+const reconcile = require("./lib/reconcile");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -106,6 +110,22 @@ function createApp(options = {}) {
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
+  // --- Operations Console -------------------------------------------------------------------------
+  // `/api/internal/events` und `/api/internal/sync-status` hängen am Kundenstamm-Secret wie alle
+  // internen Routen. `/api/console/*` verlangt ZUSÄTZLICH das Console-Geheimnis, das nur Caddy
+  // kennt — die Router dürfen deshalb nicht vertauscht werden (siehe Kopf von console-api.js).
+  const consoleCache = options.consoleCache || createCache();
+  app.use("/api/internal", createInternalConsoleRouter({ db, headerUtf8 }));
+  app.use("/api/console", createConsoleRouter({
+    db,
+    secret: INTERNAL_SECRET,
+    consoleSecret: () => (options.consoleSecret !== undefined ? options.consoleSecret : (process.env.CONSOLE_PROXY_SECRET || "")),
+    fetchImpl,
+    timeoutMs: options.consoleTimeoutMs || cockpitTimeoutMs,
+    cache: consoleCache,
+    authUser,
+  }));
+
   function requireAdmin(req, res, next) {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
     next();
@@ -176,6 +196,22 @@ function createApp(options = {}) {
     };
   }
 
+  // --- Ereignisse ---------------------------------------------------------------------------------
+  // customers ist Erzeuger UND Speicher der Ereignisbasis und braucht deshalb keine Outbox: es
+  // schreibt direkt in `events`, innerhalb der Transaktion des Aufrufers. Ein Ereignis darf eine
+  // Fachänderung nie scheitern lassen — recordEvent() wirft nicht, es verwirft und protokolliert.
+  // `events` ist die ANZEIGE-Ebene (Timeline, Attention Queue); das Protokoll bleibt `changes`.
+  function emitCustomerEvent(type, row, { actor = null } = {}, data = {}) {
+    if (!row) return;
+    recordEvent(db, {
+      type,
+      customer_id: row.id,
+      actor: { kind: actor ? "user" : "system", name: actor },
+      subject: { type: "customer", id: row.id, label: row.name, url: `${PUBLIC_BASE_URL}/#/kunden/${encodeURIComponent(row.id)}` },
+      data,
+    });
+  }
+
   // Tag-Vorschlagsliste ergänzen, damit ein per API oder Import vergebener Tag im Filter auftaucht.
   const upsertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, 'grau') ON CONFLICT(name) DO NOTHING");
   function rememberTags(tags) {
@@ -199,7 +235,9 @@ function createApp(options = {}) {
     }
     const now = Date.now();
     const id = newId();
-    const row = db.transaction(() => {
+    let row;
+    try {
+      row = db.transaction(() => {
       let num = number;
       if (num && db.prepare("SELECT 1 FROM customers WHERE number = ?").get(num)) num = null;
       insertCustomerStmt.run({
@@ -227,8 +265,20 @@ function createApp(options = {}) {
         version: nextVersion(db),
       });
       logChange(db, id, { actor, app, ts: now, summary: `Kunde angelegt: ${value.name}` });
-      return q.customer.get(id);
-    })();
+      const created = q.customer.get(id);
+      emitCustomerEvent("customer.created", created, { actor }, { originApp, number: created.number });
+      return created;
+      })();
+    } catch (err) {
+      // Seit dem partiellen UNIQUE-Index auf name_norm (lib/db.js) gewinnt die Datenbank das
+      // Rennen zwischen Prüfung und Anlage — zwei Apps, die beim Start gleichzeitig adoptieren,
+      // sind genau dieser Fall. Der Verlierer bekommt den Bestandskunden, keinen Fehler.
+      if (err && String(err.code || "").startsWith("SQLITE_CONSTRAINT")) {
+        const again = findByNormalizedName(db, value.name);
+        if (again) return { status: 409, error: "Kunde mit diesem Namen existiert bereits", existing: { id: again.id, name: again.name, number: again.number } };
+      }
+      throw err;
+    }
     rememberTags(value.tags);
     return { customer: row };
   }
@@ -270,7 +320,9 @@ function createApp(options = {}) {
       params.push(now, nextVersion(db), row.id);
       db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
       logChange(db, row.id, { actor, app, ts: now, summary: `Geändert: ${changed.join(", ")}` });
-      return q.customer.get(row.id);
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.updated", next, { actor }, { fields: changed });
+      return next;
     })();
     rememberTags(value.tags);
     return { customer: updated, changed };
@@ -281,7 +333,9 @@ function createApp(options = {}) {
     return db.transaction(() => {
       db.prepare("UPDATE customers SET deleted_at = ?, updated_at = ?, version = ? WHERE id = ?").run(now, now, nextVersion(db), row.id);
       logChange(db, row.id, { actor, app, ts: now, summary: "In den Papierkorb gelegt" });
-      return q.customer.get(row.id);
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.deleted", next, { actor });
+      return next;
     })();
   }
 
@@ -290,7 +344,9 @@ function createApp(options = {}) {
     return db.transaction(() => {
       db.prepare("UPDATE customers SET deleted_at = NULL, updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), row.id);
       logChange(db, row.id, { actor, app, ts: now, summary: "Aus dem Papierkorb wiederhergestellt" });
-      return q.customer.get(row.id);
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.restored", next, { actor });
+      return next;
     })();
   }
 
@@ -588,7 +644,11 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!row.deleted_at) return res.status(409).json({ error: "Kunde liegt nicht im Papierkorb" });
     if (row.purged_at) return res.status(409).json({ error: "Kunde wurde bereits endgültig gelöscht" });
-    const updated = db.transaction(() => purgeCustomerRow(db, row, { actor: ctx.actor, app: "customers" }))();
+    const updated = db.transaction(() => {
+      const purged = purgeCustomerRow(db, row, { actor: ctx.actor, app: "customers" });
+      emitCustomerEvent("customer.purged", purged, { actor: ctx.actor });
+      return purged;
+    })();
     res.json({ customer: customerOut(updated) });
   });
 
@@ -758,7 +818,38 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     const result = mergeCustomers(db, { sourceId: req.params.id, targetId: String(req.body?.targetId || ""), actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(400).json({ error: result.error });
-    res.json({ customer: customerOut(result.value.target), plan: result.value.plan });
+    const target = result.value.target;
+    emitCustomerEvent("customer.merged", target, { actor: ctx.actor }, { sourceId: req.params.id, sourceName: result.value.plan?.source?.name || null });
+    // Ein Merge-Befund des Abgleichs ist damit erledigt — der Hinweis soll nicht stehen bleiben,
+    // nachdem der Mensch ihn abgearbeitet hat.
+    reconcile.closeFinding(db, { kind: "dubletten-verdacht", app: "customers", subjectId: [req.params.id, target.id].sort().join("|") });
+    res.json({ customer: customerOut(target), plan: result.value.plan });
+  });
+
+  // --- Abgleich (Reconciliation) ----------------------------------------------------------------------
+  // Befunde sind Hinweise, keine Aktionen: es gibt bewusst KEIN Auto-Merge. Der einzige Weg in
+  // eine Zusammenführung bleibt die bestehende Merge-Vorschau.
+  app.get("/api/reconcile", (req, res) => {
+    res.json({
+      findings: reconcile.listFindings(db, { includeResolved: req.query.all === "1" }),
+      syncStates: reconcile.syncStates(db),
+      open: reconcile.countOpen(db),
+      kindLabels: reconcile.KIND_LABELS,
+    });
+  });
+
+  app.post("/api/reconcile/:id/ignore", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const result = reconcile.resolveFinding(db, Number(req.params.id));
+    if (result.error) return res.status(404).json({ error: result.error });
+    logChange(db, result.value.customerId, { actor: ctx.actor, app: "customers", summary: `Abgleich-Befund ignoriert: ${result.value.kindLabel}` });
+    res.json({ finding: result.value });
+  });
+
+  // Erneut prüfen, ohne auf den stündlichen Lauf zu warten.
+  app.post("/api/reconcile/run", requireAdmin, (req, res) => {
+    const r = reconcile.findSimilarNames(db);
+    res.json({ ...r, open: reconcile.countOpen(db) });
   });
 
   // --- Import und Export ----------------------------------------------------------------------------
@@ -857,7 +948,10 @@ function start() {
   const app = createApp();
   // Papierkorb-Aufräumung: einmal sofort, danach alle 24 h (unref, siehe lib/trash.js). getDb()
   // liefert dieselbe Instanz, die createApp() gerade schon geöffnet hat (Singleton in lib/db.js).
-  schedulePurge(getDb());
+  // Im selben Takt läuft die Aufbewahrungsfrist der Ereignisbasis (180 Tage).
+  schedulePurge(getDb(), { extra: (db) => purgeOldEvents(db) });
+  // Abgleich: stündlich nach fast gleichen Namen suchen (nur Vorschläge, nie eine Änderung).
+  reconcile.scheduleReconcile(getDb());
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`customers listening on ${PORT}`));

@@ -105,6 +105,52 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
+// Tabellen der Operations Console (Migrationsschritt 3):
+//   reconcile_findings — Befunde des Kundenstamm-Abgleichs (Dubletten, Syncfehler, Waisen).
+//   events             — Ereignisbasis `stack.event/1`, ANZEIGE-Ebene, kein Audit-Ersatz.
+//   console_prefs      — Einstellungen je Nutzer (Favoriten, Zuletzt, aktiver Kunde).
+// Der eindeutige Schlüssel der Befunde ist (kind, app, subject_id); `app`/`subject_id` werden
+// als '' statt NULL geschrieben, weil SQLite NULLs in einem UNIQUE-Index als verschieden zählt
+// und derselbe Befund sonst bei jedem Lauf ein zweites Mal entstünde.
+const CONSOLE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS reconcile_findings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  app TEXT NOT NULL DEFAULT '',
+  subject_id TEXT NOT NULL DEFAULT '',
+  subject_label TEXT,
+  customer_id TEXT,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_findings_key ON reconcile_findings(kind, app, subject_id);
+CREATE INDEX IF NOT EXISTS idx_findings_open ON reconcile_findings(resolved_at, last_seen);
+
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  received_at INTEGER NOT NULL,
+  customer_id TEXT,
+  actor_kind TEXT, actor_name TEXT,
+  subject_type TEXT, subject_id TEXT, subject_label TEXT, subject_url TEXT,
+  app TEXT NOT NULL,
+  data_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_events_customer_ts ON events(customer_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events(type, id DESC);
+CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at);
+
+CREATE TABLE IF NOT EXISTS console_prefs (
+  username TEXT PRIMARY KEY,
+  json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`;
+
 // Nummerierte, idempotente Schritte für spätere ALTER-Änderungen. Version 1 ist das Grundschema
 // oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
 const MIGRATIONS = [
@@ -112,7 +158,66 @@ const MIGRATIONS = [
   // Papierkorb mit Frist: wann ein Kunde endgültig gelöscht wurde (lib/trash.js). NULL = noch nicht
   // gepurgt, auch wenn er schon länger im Papierkorb (deleted_at) liegt.
   { version: 2, up: (db) => { db.exec("ALTER TABLE customers ADD COLUMN purged_at INTEGER"); } },
+  { version: 3, up: (db) => { db.exec(CONSOLE_SCHEMA); } },
 ];
+
+// Befund des Abgleichs anlegen oder auffrischen. Ein bereits als „Ignorieren" abgehakter Befund
+// (resolved_at gesetzt) bleibt abgehakt — sonst käme derselbe Hinweis bei jedem Lauf zurück.
+function upsertFinding(db, { kind, app = "", subjectId = "", subjectLabel = null, customerId = null, detail = {}, now = Date.now() } = {}) {
+  db.prepare(
+    `INSERT INTO reconcile_findings (kind, app, subject_id, subject_label, customer_id, detail_json, first_seen, last_seen)
+     VALUES (@kind, @app, @subject_id, @subject_label, @customer_id, @detail_json, @now, @now)
+     ON CONFLICT(kind, app, subject_id) DO UPDATE SET
+       subject_label = excluded.subject_label,
+       customer_id = excluded.customer_id,
+       detail_json = excluded.detail_json,
+       last_seen = excluded.last_seen`
+  ).run({
+    kind: String(kind),
+    app: String(app || ""),
+    subject_id: String(subjectId || ""),
+    subject_label: subjectLabel == null ? null : String(subjectLabel).slice(0, 200),
+    customer_id: customerId || null,
+    detail_json: JSON.stringify(detail || {}),
+    now,
+  });
+}
+
+// Dublettenschutz auf DB-Ebene (Architektur Z1). Partiell, damit Tombstones und endgültig
+// Gelöschte den Namen freigeben — genau die Semantik, die findByNormalizedName() in JS abbildet.
+//
+// Läuft bei JEDEM Start, nicht als einmaliger Migrationsschritt: stehen schon Dubletten in der
+// Datenbank, wird der Index NICHT angelegt (ein Dienst, der wegen Altdaten nicht startet, ist bei
+// echten Kundendaten das schlechtere Übel) und die Dubletten werden als Befund geschrieben. Sind
+// sie zusammengeführt, entsteht der Index beim nächsten Start von selbst.
+function ensureNameUniqueIndex(db, { now = Date.now() } = {}) {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ux_customers_norm_live'").get();
+  if (exists) return { created: false, duplicates: 0 };
+  const dupes = db
+    .prepare(
+      `SELECT name_norm, COUNT(*) AS n, MIN(id) AS first_id FROM customers
+        WHERE merged_into IS NULL AND purged_at IS NULL
+        GROUP BY name_norm HAVING COUNT(*) > 1`
+    )
+    .all();
+  if (dupes.length) {
+    for (const d of dupes) {
+      const rows = db.prepare("SELECT id, name, number FROM customers WHERE name_norm = ? AND merged_into IS NULL AND purged_at IS NULL ORDER BY created_at ASC").all(d.name_norm);
+      upsertFinding(db, {
+        kind: "dubletten-verdacht",
+        app: "customers",
+        subjectId: d.name_norm,
+        subjectLabel: rows[0] ? rows[0].name : d.name_norm,
+        customerId: d.first_id,
+        detail: { reason: "gleicher normalisierter Name", candidates: rows.map((r) => ({ id: r.id, name: r.name, number: r.number })) },
+        now,
+      });
+    }
+    return { created: false, duplicates: dupes.length };
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_customers_norm_live ON customers(name_norm) WHERE merged_into IS NULL AND purged_at IS NULL");
+  return { created: true, duplicates: 0 };
+}
 
 function migrate(db) {
   db.exec(SCHEMA);
@@ -125,6 +230,7 @@ function migrate(db) {
       insert.run(m.version, Date.now());
     })();
   }
+  ensureNameUniqueIndex(db);
 }
 
 let dbInstance = null;
@@ -184,4 +290,5 @@ function findByNormalizedName(db, name) {
 module.exports = {
   getDb, openDb, migrate, dataDir,
   getMeta, setMeta, currentVersion, nextVersion, newId, logChange, findByNormalizedName,
+  upsertFinding, ensureNameUniqueIndex,
 };

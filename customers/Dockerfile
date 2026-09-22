@@ -10,7 +10,7 @@ FROM node:20-alpine
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
-COPY server.js seed-demo.js ./
+COPY server.js console-api.js seed-demo.js ./
 COPY lib ./lib
 COPY client ./client
 COPY public ./public

@@ -11,6 +11,24 @@ const { isInMaintenance, loadActiveWindows } = require("./maintenance");
 const { compact } = require("./availability");
 const { sendToChannel } = require("./alerts");
 const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
+const { emitStackEvent } = require("./events");
+
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${process.env.DOMAIN || "localhost"}`;
+
+// Ein Ereignis je Zustandswechsel, nie je Prüflauf — `transition` aus lib/state.js ist genau
+// dieser Wechsel. Ein Heartbeat-Monitor meldet den Ausfall als `backup.heartbeat.missed`, weil
+// die Console daraus ihre Backup-Kachel baut (Vertrag 2.3).
+function emitTransitionEvent(db, monitor, transition, detail, now) {
+  const customer = monitor.customer_id == null ? null : db.prepare("SELECT central_id FROM customers WHERE id = ?").get(monitor.customer_id);
+  const type = transition === "up" ? "monitor.recovered" : monitor.kind === "heartbeat" ? "backup.heartbeat.missed" : "monitor.failed";
+  emitStackEvent(db, {
+    type,
+    ts: now,
+    customerId: customer ? customer.central_id || null : null,
+    subject: { type: monitor.kind === "heartbeat" ? "backup" : "monitor", id: String(monitor.id), label: monitor.name, url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${monitor.id}` },
+    data: { kind: monitor.kind, detail: detail || null },
+  });
+}
 
 const TICK_MS = 20000;
 const MAX_CONCURRENT = 8;
@@ -196,6 +214,9 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     db.prepare("UPDATE monitor_state SET last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ? WHERE monitor_id = ?").run(
       now, result.up ? 1 : 0, result.latencyMs, result.detail || null, monitor.id
     );
+    // Eine gute Prüfung im Wartungsfenster zählt zwar nicht für die Verfügbarkeit, ist aber
+    // sehr wohl der Beleg „zuletzt lief es" — genau das zeigt die Alarmkarte an.
+    if (result.up) db.prepare("UPDATE monitor_state SET last_ok_at = ? WHERE monitor_id = ?").run(now, monitor.id);
     return;
   }
 
@@ -207,11 +228,21 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     `UPDATE monitor_state SET state = ?, consecutive_fail = ?, consecutive_ok = ?, last_change_at = ?, last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ?, flap_transitions = ? WHERE monitor_id = ?`
   ).run(next.state, next.consecutiveFail, next.consecutiveOk, next.lastChangeAt || null, now, result.up ? 1 : 0, result.latencyMs, result.detail || null, result.meta ? JSON.stringify(result.meta) : null, JSON.stringify(next.flapTransitions), monitor.id);
 
+  // „Letzte erfolgreiche Prüfung" der Alarmkarte: eigener Zeitstempel statt einer Rückrechnung
+  // über checks_raw, die nach dreißig Tagen Aufbewahrung nichts mehr fände.
+  if (result.up) db.prepare("UPDATE monitor_state SET last_ok_at = ? WHERE monitor_id = ?").run(now, monitor.id);
+
   if (transition === "down") {
     db.prepare("INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)").run(monitor.id, now, result.detail || null);
+    emitTransitionEvent(db, monitor, "down", result.detail, now);
     await dispatchAlerts(db, monitor, "down", result.detail, now);
   } else if (transition === "up") {
     db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
+    // Eine Quittierung gilt für genau diesen Ausfall — ist der Monitor wieder da, ist sie
+    // verbraucht. Sonst bliebe der nächste Ausfall desselben Monitors stumm auf „info".
+    db.prepare("DELETE FROM alert_acks WHERE monitor_id = ?").run(monitor.id);
+    db.prepare("UPDATE monitors SET escalated_at = NULL, escalated_to = NULL WHERE id = ?").run(monitor.id);
+    emitTransitionEvent(db, monitor, "up", result.detail, now);
     await dispatchAlerts(db, monitor, "up", result.detail, now);
   }
 

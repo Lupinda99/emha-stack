@@ -107,6 +107,17 @@ const MIGRATIONS = [
         CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id);
       `),
   },
+  {
+    // Ops-Console-Runde: verknüpftes Ticket am Durchlauf (`ticket_ref`, freier Text oder Link) und
+    // Nachweis-Link je Schritt (`proof_url`) — Anhänge fehlen im Datenmodell, deshalb ein Link statt
+    // eines echten Datei-Uploads (kein Fake-Upload).
+    version: 3,
+    up: (db) =>
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN ticket_ref TEXT NOT NULL DEFAULT '';
+        ALTER TABLE run_steps ADD COLUMN proof_url TEXT NOT NULL DEFAULT '';
+      `),
+  },
 ];
 
 function migrate(db) {

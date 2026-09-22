@@ -5,6 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
 const { ensureCertMonitorsSeeded, ensureBackupHeartbeatSeeded } = require("./seed");
+const { INTERNAL_SERVICES } = require("./internal-checks");
 
 const DATA_DIR = process.env.STATUS_DATA_DIR || "/data";
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -185,6 +186,36 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Ops-Console-Runde (docs/superpowers/specs/2026-09-22-ops-console-design.md): Alarme bekommen
+    // eine Bearbeitung — Quittierung, Zuständigkeit, Eskalation, Ticketbezug — und der Zustand
+    // merkt sich, wann er zuletzt gut war. Rein additiv: keine bestehende Spalte ändert sich.
+    version: 4,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS alert_acks (
+          monitor_id INTEGER PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,
+          acked_by TEXT NOT NULL,
+          acked_at INTEGER NOT NULL,
+          note TEXT,
+          until INTEGER
+        );
+        ALTER TABLE monitors ADD COLUMN owner TEXT;
+        ALTER TABLE monitors ADD COLUMN escalated_at INTEGER;
+        ALTER TABLE monitors ADD COLUMN escalated_to TEXT;
+        ALTER TABLE monitors ADD COLUMN ticket_ref TEXT;
+        ALTER TABLE monitor_state ADD COLUMN last_ok_at INTEGER;
+      `);
+      // „Letzte erfolgreiche Prüfung" ist eine Karteangabe der Alarmkarte — ohne Rückfüllung
+      // stünde dort bei jedem bestehenden Monitor bis zum nächsten guten Lauf „unbekannt",
+      // obwohl die Rohdaten es hergeben.
+      db.exec(`
+        UPDATE monitor_state SET last_ok_at = (
+          SELECT MAX(ts) FROM checks_raw WHERE checks_raw.monitor_id = monitor_state.monitor_id AND up = 1
+        )
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne
@@ -250,6 +281,15 @@ const LEGACY_LABELS = {
   pass: "pass", share: "share", labels: "labels", go: "go", profile: "profile", "rmm-queue": "doku Befehlswarteschlange",
 };
 
+// Welche Stack-Dienste als fester Monitor angelegt werden, steht in lib/internal-checks.js —
+// dort und nur dort. LEGACY_LABELS bleibt daneben stehen, weil der einmalige Import der alten
+// history.json genau die damaligen Schlüssel braucht; es liefert hier nur noch die
+// Zusatzkachel „rmm-queue", die keine eigene URL hat.
+const INTERNAL_MONITOR_LABELS = {
+  ...Object.fromEntries(INTERNAL_SERVICES.map((s) => [s.name, s.label])),
+  "rmm-queue": LEGACY_LABELS["rmm-queue"],
+};
+
 // Runs on every start (idempotent via INSERT OR IGNORE) so a fresh install without any legacy
 // history.json still gets the fixed internal-services group.
 function ensureInternalMonitorsSeeded(db) {
@@ -261,8 +301,8 @@ function ensureInternalMonitorsSeeded(db) {
   const insertState = db.prepare(`INSERT OR IGNORE INTO monitor_state (monitor_id) SELECT id FROM monitors WHERE target = ? AND kind = 'internal'`);
   let order = 0;
   const tx = db.transaction(() => {
-    for (const svcName of Object.keys(LEGACY_LABELS)) {
-      insertMonitor.run(LEGACY_LABELS[svcName], svcName, order++, now, now);
+    for (const svcName of Object.keys(INTERNAL_MONITOR_LABELS)) {
+      insertMonitor.run(INTERNAL_MONITOR_LABELS[svcName], svcName, order++, now, now);
       insertState.run(svcName);
     }
   });

@@ -1,0 +1,206 @@
+// Abgleich des Kundenstamms: sichtbar machen, wo Zuordnungen auseinanderlaufen.
+//
+// Drei Quellen (Architektur Z2):
+//   Push  — jede App meldet ihren Sync-Zustand über `POST /api/internal/sync-status`
+//           (aus `customers-sync.js` am Ende von safePull()): Fehler und nicht übernommene Zeilen.
+//   Lokal — stündlicher Lauf über die eigenen Namen: fast gleiche Schreibweisen (Levenshtein ≤ 2
+//           auf `name_norm`) sind ein VORSCHLAG, nie eine Aktion.
+//   Migration — schon vorhandene Namensdubletten aus `ensureNameUniqueIndex()` (lib/db.js).
+//
+// KEIN AUTO-MERGE. Die Namensheuristik ist zu grob und jeder Merge ist für bereits umgebogene
+// Fremdschlüssel unumkehrbar. Der einzige Weg bleibt die bestehende Merge-Vorschau.
+"use strict";
+
+const { upsertFinding } = require("./db");
+
+const KINDS = ["dubletten-verdacht", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
+const KIND_LABELS = {
+  "dubletten-verdacht": "Dubletten-Verdacht",
+  "sync-fehler": "Syncfehler",
+  "merge-nicht-nachgezogen": "Zusammenführung nicht nachgezogen",
+  unadoptiert: "Nicht übernommen",
+  waise: "Ohne Gegenstück",
+};
+const MAX_NAMES = 2000;
+const DISTANCE_THRESHOLD = 2;
+const HOUR_MS = 60 * 60 * 1000;
+
+// Levenshtein mit früher Abbruchgrenze: zwei Zeilen genügen, mehr als `max` interessiert nicht.
+function distance(a, b, max = DISTANCE_THRESHOLD) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = new Array(b.length + 1);
+  let cur = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    let best = cur[0];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    const tmp = prev;
+    prev = cur;
+    cur = tmp;
+  }
+  return prev[b.length];
+}
+
+function pairKey(a, b) {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+// Lokaler Lauf: fast gleiche Namen finden. Reiner Vorschlag — der Befund nennt beide Kunden und
+// führt in der Oberfläche in die Merge-Vorschau.
+function findSimilarNames(db, { now = Date.now(), threshold = DISTANCE_THRESHOLD } = {}) {
+  const rows = db
+    .prepare("SELECT id, name, name_norm, number FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL ORDER BY name_norm ASC LIMIT ?")
+    .all(MAX_NAMES);
+  let found = 0;
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i];
+      const b = rows[j];
+      if (Math.abs(a.name_norm.length - b.name_norm.length) > threshold) continue;
+      const d = distance(a.name_norm, b.name_norm, threshold);
+      if (d === 0 || d > threshold) continue;
+      upsertFinding(db, {
+        kind: "dubletten-verdacht",
+        app: "customers",
+        subjectId: pairKey(a.id, b.id),
+        subjectLabel: `${a.name} ↔ ${b.name}`,
+        customerId: a.id,
+        detail: {
+          reason: `Namen unterscheiden sich in ${d} Zeichen`,
+          distance: d,
+          candidates: [
+            { id: a.id, name: a.name, number: a.number },
+            { id: b.id, name: b.name, number: b.number },
+          ],
+        },
+        now,
+      });
+      found++;
+    }
+  }
+  return { found, compared: rows.length };
+}
+
+// Ein Befund, der nicht mehr zutrifft, wird geschlossen — aber nur, wenn ihn niemand von Hand
+// abgehakt hat (dann steht resolved_at schon).
+function closeFinding(db, { kind, app, subjectId, now = Date.now() }) {
+  db.prepare("UPDATE reconcile_findings SET resolved_at = ? WHERE kind = ? AND app = ? AND subject_id = ? AND resolved_at IS NULL")
+    .run(now, kind, String(app || ""), String(subjectId || ""));
+}
+
+// Push aus einer App (`POST /api/internal/sync-status`). Liefert { error } oder { value }.
+function recordSyncStatus(db, body, { app, now = Date.now() } = {}) {
+  const slug = String((body && body.app) || app || "").trim().slice(0, 60);
+  if (!slug) return { error: "Feld app erforderlich" };
+  const lastError = body && body.lastError ? String(body.lastError).slice(0, 300) : null;
+  const lastPullAt = Number(body && body.lastPullAt) || null;
+  const version = Number(body && body.version) || 0;
+  const unadopted = Math.max(0, Math.min(100000, Number(body && body.unadopted) || 0));
+
+  if (lastError) {
+    upsertFinding(db, {
+      kind: "sync-fehler", app: slug, subjectId: "pull",
+      subjectLabel: `${slug}: Abgleich fehlgeschlagen`,
+      detail: { lastError, lastPullAt, version }, now,
+    });
+  } else {
+    closeFinding(db, { kind: "sync-fehler", app: slug, subjectId: "pull", now });
+  }
+
+  if (unadopted > 0) {
+    upsertFinding(db, {
+      kind: "unadoptiert", app: slug, subjectId: "unadopted",
+      subjectLabel: `${slug}: ${unadopted} Kunde(n) ohne Zuordnung`,
+      detail: { unadopted, lastPullAt, version }, now,
+    });
+  } else {
+    closeFinding(db, { kind: "unadoptiert", app: slug, subjectId: "unadopted", now });
+  }
+
+  db.prepare(
+    `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(`sync_status:${slug}`, JSON.stringify({ lastPullAt, lastError, version, unadopted, receivedAt: now }));
+
+  return { value: { app: slug, unadopted, lastError } };
+}
+
+function syncStates(db) {
+  const rows = db.prepare("SELECT key, value FROM meta WHERE key LIKE 'sync_status:%'").all();
+  return rows.map((r) => {
+    let value = {};
+    try {
+      value = JSON.parse(r.value || "{}");
+    } catch { /* kaputter Eintrag zählt als unbekannt */ }
+    return { app: r.key.slice("sync_status:".length), ...value };
+  }).sort((a, b) => a.app.localeCompare(b.app));
+}
+
+function findingOut(row) {
+  let detail = {};
+  try {
+    detail = JSON.parse(row.detail_json || "{}");
+  } catch { /* s. o. */ }
+  return {
+    id: row.id,
+    kind: row.kind,
+    kindLabel: KIND_LABELS[row.kind] || row.kind,
+    app: row.app || null,
+    subjectId: row.subject_id || null,
+    subjectLabel: row.subject_label || null,
+    customerId: row.customer_id || null,
+    detail,
+    firstSeen: row.first_seen,
+    lastSeen: row.last_seen,
+    resolvedAt: row.resolved_at,
+  };
+}
+
+function listFindings(db, { includeResolved = false, limit = 200 } = {}) {
+  const where = includeResolved ? "1 = 1" : "resolved_at IS NULL";
+  const rows = db.prepare(`SELECT * FROM reconcile_findings WHERE ${where} ORDER BY resolved_at IS NOT NULL ASC, last_seen DESC LIMIT ?`).all(limit);
+  return rows.map(findingOut);
+}
+
+function countOpen(db) {
+  try {
+    return db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE resolved_at IS NULL").get().n;
+  } catch {
+    return 0;
+  }
+}
+
+function resolveFinding(db, id, { now = Date.now() } = {}) {
+  const row = db.prepare("SELECT * FROM reconcile_findings WHERE id = ?").get(id);
+  if (!row) return { error: "Nicht gefunden" };
+  db.prepare("UPDATE reconcile_findings SET resolved_at = ? WHERE id = ?").run(now, id);
+  return { value: findingOut(db.prepare("SELECT * FROM reconcile_findings WHERE id = ?").get(id)) };
+}
+
+// Stündlicher Lauf. `unref()`, damit der Timer den Prozess nicht am Leben hält.
+function scheduleReconcile(db, { intervalMs = HOUR_MS, log = console } = {}) {
+  function run() {
+    try {
+      const r = findSimilarNames(db);
+      if (r.found) log.log(`customers: Abgleich — ${r.found} Befund(e) mit ähnlichen Namen`);
+    } catch (err) {
+      log.error("customers: Abgleich fehlgeschlagen:", err && err.message);
+    }
+  }
+  run();
+  const timer = setInterval(run, intervalMs);
+  timer.unref();
+  return timer;
+}
+
+module.exports = {
+  KINDS, KIND_LABELS, DISTANCE_THRESHOLD, HOUR_MS,
+  distance, findSimilarNames, recordSyncStatus, syncStates,
+  listFindings, countOpen, resolveFinding, closeFinding, findingOut, scheduleReconcile,
+};

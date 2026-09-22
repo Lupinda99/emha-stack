@@ -78,13 +78,22 @@ function purgeExpired(db, now = Date.now()) {
 
 // Beim Start einmal laufen lassen und danach alle 24 h — `unref()`, damit der Timer den Prozess
 // nicht am Beenden hindert (Tests rufen diese Funktion nie auf, sie nutzen purgeExpired direkt).
-function schedulePurge(db, { intervalMs = DAY_MS, log = console } = {}) {
+// `extra` hängt weitere Aufräumarbeiten an denselben Takt (Aufbewahrungsfrist der Ereignisbasis,
+// lib/console/events.js). Ein Fehler dort darf die Papierkorb-Aufräumung nicht mitreißen.
+function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null } = {}) {
   function run() {
     try {
       const result = purgeExpired(db);
       if (result.purged) log.log(`customers: ${result.purged} Kunde(n) endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
     } catch (err) {
       log.error("customers: purgeExpired fehlgeschlagen:", err);
+    }
+    if (typeof extra === "function") {
+      try {
+        extra(db);
+      } catch (err) {
+        log.error("customers: zusätzliche Aufräumung fehlgeschlagen:", err);
+      }
     }
   }
   run();

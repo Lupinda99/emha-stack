@@ -16,6 +16,14 @@ const INTERNAL_SERVICES = [
   { name: "labels", label: "labels", url: "http://labels:3000/healthz" },
   { name: "go", label: "go", url: "http://go:3000/readyz" },
   { name: "profile", label: "profile", url: "http://profile:3000/readyz" },
+  // Seit der Verkaufsreife-Runde (21.09.) laufen vier weitere Dienste im Stack, die bis zur
+  // Ops-Console-Runde von niemandem überwacht wurden (Architekturbericht, Wunsch 5).
+  // Pfad je Dienst geprüft: nur runbooks hat ein /readyz, die anderen drei antworten auf
+  // /healthz (customers/server.js:94, tickets/server.js:125, emergency/server.js:98).
+  { name: "customers", label: "customers (Kundenstamm)", url: "http://customers:3000/healthz" },
+  { name: "tickets", label: "tickets", url: "http://tickets:3000/healthz" },
+  { name: "runbooks", label: "runbooks", url: "http://runbooks:3000/readyz" },
+  { name: "emergency", label: "emergency", url: "http://emergency:3000/healthz" },
 ];
 
 async function checkOne(svc) {

@@ -213,7 +213,9 @@ test("ensureFresh holt erst nach Ablauf der Frist nach", async () => {
     adapter: sqliteAdapter(appDb, { table: "customers" }),
     freshMs: 80,
     log: { warn() {} },
-    fetchImpl: async (url, opts) => { calls++; return globalThis.fetch(url, opts); },
+    // Nur die Pull-Aufrufe zählen: safePull() meldet danach zusätzlich seinen Zustand an
+    // /api/internal/sync-status, das ist hier nicht gemeint.
+    fetchImpl: async (url, opts) => { if (String(url).includes("/api/internal/customers?since=")) calls++; return globalThis.fetch(url, opts); },
   });
   await counting.pull();
   const afterFirst = calls;

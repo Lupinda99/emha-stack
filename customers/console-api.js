@@ -1,0 +1,209 @@
+// Console-API: die Operations Console lebt im Dienst `customers` (kein neuer Dienst, kein
+// Broker). Caddy reicht `/api/console/*` von JEDEM App-Host hierher weiter, damit die App-Shell
+// überall same-origin arbeitet — CSP bleibt `'self'`, kein CORS, kein Hostname im Code.
+//
+// ZWEI VERTRAUENSMODELLE AUF EINEM PORT, strikt getrennt:
+//   /api/internal/*  vertraut dem geteilten Kundenstamm-Secret und IGNORIERT alle X-Authentik-*.
+//   /api/console/*   vertraut den Identitätsheadern — aber nur, wenn die Anfrage das DRITTE
+//                    Geheimnis `CONSOLE_PROXY_SECRET` trägt, das ausschließlich Caddy kennt.
+// Ohne diese Trennung könnte jeder Container im Netz `web`, der das Kundenstamm-Secret kennt,
+// sich selbst `X-Authentik-Groups: admins` setzen und wäre Administrator der ganzen Console
+// (Sicherheitsbericht 3.1). Es gibt deshalb KEINE Oder-Verknüpfung der beiden Geheimnisse; eine
+// leere Variable schließt die Console (503), sie öffnet sie nicht.
+//
+// Rechte: `admins` sieht alles, `return True`-Module sehen alle, sonst entscheidet `tool-<slug>`.
+// Ein Modul, für das der Nutzer nicht berechtigt ist, wird NIE angefragt.
+"use strict";
+
+const express = require("express");
+const crypto = require("crypto");
+
+const { listModules, allowedSlugs, bySlug, isAllowed, moduleUrl } = require("./lib/console/modules");
+const { createCache } = require("./lib/console/cache");
+const { attention } = require("./lib/console/attention");
+const { search } = require("./lib/console/search");
+const { readPrefs, mergePrefs, pushRecent } = require("./lib/console/prefs");
+const { timeline } = require("./lib/console/timeline");
+const { ingest } = require("./lib/console/events");
+const { recordSyncStatus } = require("./lib/reconcile");
+
+const QUICK_TTL_MS = 15000;
+
+function timingSafeEqual(got, want) {
+  const a = Buffer.from(got || "");
+  const b = Buffer.from(want || "");
+  if (b.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// `credentials` ist die einzige Schnellaktion mit einer feineren Rechtestufe als „Modul sichtbar":
+// sie setzt doku-Recht voraus und fällt weg, sobald der Nutzer in `doku-no-secrets` steht.
+function maySeeCredentials(groups) {
+  if (groups.includes("doku-no-secrets")) return false;
+  return groups.includes("admins") || groups.includes("tool-doku");
+}
+
+function quickActions(customerId, groups, env) {
+  const out = [];
+  const add = (key, slug, label, url) => {
+    if (!isAllowed(bySlug(slug), groups)) return;
+    out.push({ key, label, url });
+  };
+  const id = encodeURIComponent(customerId);
+  add("ticket", "tickets", "Ticket anlegen", `${moduleUrl("tickets", env)}/#/new?customer=${id}`);
+  add("devices", "doku", "Geräte", `${moduleUrl("doku", env)}/?customer=${id}#/geraete`);
+  add("doku", "doku", "Dokumentation", `${moduleUrl("doku", env)}/?customer=${id}#/kunden`);
+  add("runbook", "runbooks", "Runbooks", `${moduleUrl("runbooks", env)}/#/runs?customer=${id}`);
+  add("monitoring", "status", "Monitoring", `${moduleUrl("status", env)}/#/monitors?customer=${id}`);
+  if (maySeeCredentials(groups)) add("credentials", "doku", "Zugangsdaten", `${moduleUrl("doku", env)}/?customer=${id}#/kunden`);
+  return out;
+}
+
+// Der aktive Kunde aus den Prefs ist ein ANZEIGE-Zustand. Er darf nie eine Rechteentscheidung
+// tragen; jede Prüfung leitet den Kunden aus dem eigenen Pfad-/Query-Parameter ab.
+function activeCustomerOf(db, username) {
+  const prefs = readPrefs(db, username);
+  return prefs.activeCustomer;
+}
+
+function liveCustomer(db, id) {
+  const row = db.prepare("SELECT * FROM customers WHERE id = ?").get(String(id || ""));
+  if (!row || row.merged_into || row.purged_at) return null;
+  return row;
+}
+
+function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, env = process.env, cache = createCache(), authUser } = {}) {
+  const router = express.Router();
+
+  // Fail-closed: ohne konfiguriertes Console-Geheimnis antwortet die Console gar nicht. Das ist
+  // der Zustand vor dem Caddy-Rollout — besser eine klare Absage als eine offene Tür.
+  router.use((req, res, next) => {
+    const want = typeof consoleSecret === "function" ? consoleSecret() : consoleSecret;
+    if (!want) return res.status(503).json({ error: "Console nicht konfiguriert" });
+    if (!timingSafeEqual(req.header("X-Console-Auth"), want)) return res.status(401).json({ error: "Nicht berechtigt" });
+    next();
+  });
+
+  const ctx = (req) => {
+    const user = authUser(req);
+    return { user, groups: user.groups, username: user.username };
+  };
+  const fanoutOpts = (c) => ({ secret, fetchImpl, cache, timeoutMs, env, groups: c.groups, actor: c.username });
+
+  router.get("/nav", (req, res) => {
+    const c = ctx(req);
+    res.json({
+      user: { username: c.user.username, name: c.user.name, email: c.user.email, isAdmin: c.user.isAdmin },
+      modules: listModules(c.groups, env),
+      prefs: readPrefs(db, c.username),
+    });
+  });
+
+  router.get("/attention", async (req, res) => {
+    const c = ctx(req);
+    const result = await attention(db, {
+      ...fanoutOpts(c),
+      customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
+      mine: req.query.mine === "1" || req.query.mine === "true",
+      username: c.username,
+    });
+    res.json(result);
+  });
+
+  router.get("/search", async (req, res) => {
+    const c = ctx(req);
+    // Der Kunde kommt aus dem Query, sonst aus den Prefs — in beiden Fällen nur als Vorfilter
+    // der Anzeige. Die Zielroute prüft ihr Recht selbst.
+    const queryCustomer = req.query.customer ? String(req.query.customer).slice(0, 64) : null;
+    let active = null;
+    if (queryCustomer) {
+      const row = liveCustomer(db, queryCustomer);
+      active = row ? { id: row.id, name: row.name, number: row.number } : null;
+    } else {
+      active = activeCustomerOf(db, c.username);
+    }
+    const result = await search(db, { ...fanoutOpts(c), q: req.query.q, limit: req.query.limit, customer: active });
+    res.json(result);
+  });
+
+  router.get("/customers/:id/quick", (req, res) => {
+    const c = ctx(req);
+    const row = liveCustomer(db, req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const key = `quick:${row.id}`;
+    let base = cache.get(key);
+    if (base === undefined) {
+      const contact = db
+        .prepare("SELECT name, email, phone, mobile FROM contacts WHERE customer_id = ? AND deleted_at IS NULL ORDER BY is_primary DESC, created_at ASC LIMIT 1")
+        .get(row.id);
+      base = {
+        customer: { id: row.id, name: row.name, number: row.number, status: row.status, city: row.city },
+        primaryContact: contact ? { name: contact.name, email: contact.email, phone: contact.phone || contact.mobile } : null,
+      };
+      cache.set(key, base, QUICK_TTL_MS);
+    }
+    res.json({ ...base, actions: quickActions(row.id, c.groups, env) });
+  });
+
+  router.get("/prefs", (req, res) => {
+    res.json({ prefs: readPrefs(db, ctx(req).username) });
+  });
+
+  router.put("/prefs", (req, res) => {
+    const c = ctx(req);
+    if (!c.username) return res.status(400).json({ error: "Kein Benutzer im Kontext" });
+    res.json({ prefs: mergePrefs(db, c.username, req.body) });
+  });
+
+  router.post("/recent", (req, res) => {
+    const c = ctx(req);
+    if (!c.username) return res.status(400).json({ error: "Kein Benutzer im Kontext" });
+    const b = req.body || {};
+    const result = pushRecent(db, c.username, { customer: b.customer, module: b.module, groups: c.groups });
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json({ prefs: result.value });
+  });
+
+  router.get("/timeline", (req, res) => {
+    const c = ctx(req);
+    res.json(timeline(db, {
+      customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
+      limit: req.query.limit,
+      groups: c.groups,
+    }));
+  });
+
+  // Modulliste für Debug-Zwecke der Shell: welche Module sieht dieser Nutzer überhaupt.
+  router.get("/modules", (req, res) => {
+    const c = ctx(req);
+    res.json({ modules: listModules(c.groups, env), allowed: allowedSlugs(c.groups) });
+  });
+
+  router.use((req, res) => res.status(404).json({ error: "Nicht gefunden" }));
+  return router;
+}
+
+// Interne Endpunkte der Console-Grundlage. Sie hängen am Kundenstamm-Secret wie `summary` und
+// ignorieren jeden Identitätsheader — hier spricht eine App, kein Mensch.
+function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
+  const router = express.Router();
+
+  router.post("/events", (req, res) => {
+    const app = headerUtf8(req, "X-Origin-App");
+    const result = ingest(db, req.body, { app });
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json(result.value);
+  });
+
+  router.post("/sync-status", (req, res) => {
+    const app = headerUtf8(req, "X-Origin-App");
+    const result = recordSyncStatus(db, req.body, { app });
+    if (result.error) return res.status(400).json({ error: result.error });
+    if (result.value.lastError) log.warn(`customers: ${result.value.app} meldet Syncfehler: ${result.value.lastError}`);
+    res.json({ ok: true });
+  });
+
+  return router;
+}
+
+module.exports = { createConsoleRouter, createInternalConsoleRouter, quickActions, maySeeCredentials, timingSafeEqual, QUICK_TTL_MS };

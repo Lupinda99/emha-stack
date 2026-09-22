@@ -3,10 +3,13 @@
 //
 //   GET http://<slug>:3000/api/internal/customers/<centralId>/summary
 //   Header: X-Internal-Auth: <CUSTOMERS_INTERNAL_SECRET>
-//   Antwort: { items: [{ label: "Offene Tickets", value: 3, url: "https://tickets.<domain>/…" }] }
+//   Antwort: { items: [{ kind: "count", label: "Offene Tickets", value: 3, url: "https://tickets.<domain>/…" }] }
 //
 // Die App kennt den Kunden über ihre Spalte `central_id`. Antwortet sie nicht, fehlerhaft oder zu
 // langsam, zeigt die Kachel "nicht erreichbar" — nie ein Fehler der ganzen Seite.
+//
+// Die Rechte- und Fähigkeitentabelle der Operations Console steht in lib/console/modules.js;
+// diese Liste hier ist nur die Reihenfolge der Kacheln in der Kundenakte.
 "use strict";
 
 const COCKPIT_APPS = [
@@ -17,14 +20,21 @@ const COCKPIT_APPS = [
   { slug: "emergency", label: "Notfallkarte" },
   { slug: "know", label: "Wissen" },
   { slug: "go", label: "Kampagnen" },
+  // speak hat seit dem 21.09. einen funktionierenden summary-Endpunkt (speak/server.js), war
+  // aber nie verdrahtet (Architektur Z6).
+  { slug: "speak", label: "Ansagen" },
 ];
 
+function summaryPath(centralId) {
+  return `/api/internal/customers/${encodeURIComponent(centralId)}/summary`;
+}
+
 function summaryUrl(slug, centralId) {
-  return `http://${slug}:3000/api/internal/customers/${encodeURIComponent(centralId)}/summary`;
+  return `http://${slug}:3000${summaryPath(centralId)}`;
 }
 
 function appBySlug(slug) {
   return COCKPIT_APPS.find((a) => a.slug === slug) || null;
 }
 
-module.exports = { COCKPIT_APPS, summaryUrl, appBySlug };
+module.exports = { COCKPIT_APPS, summaryUrl, summaryPath, appBySlug };

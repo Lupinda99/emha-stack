@@ -388,6 +388,34 @@ function createCustomerSync({
     return { matched, created, mergedLocally };
   }
 
+  // Zustandsmeldung an den Kundenstamm (Abgleich-Dashboard, `reconcile_findings`): nach jedem
+  // Abgleichlauf. Bewusst NICHT über call(): ein Fehler dieser Meldung darf `state.lastError`
+  // nicht überschreiben, sonst stünde in der Oberfläche ein Fehler, den es gar nicht gab.
+  // Ein Kundenstamm ohne diesen Endpunkt (404) ist kein Fehler — dann bleibt es beim alten Stand.
+  async function reportStatus() {
+    let unadopted = 0;
+    try {
+      const rows = await localRows();
+      for (const r of rows) if (!r.central_id) unadopted++;
+    } catch {
+      unadopted = 0;
+    }
+    const controller = new AbortController();
+    const timerId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      await doFetch(root + "/api/internal/sync-status", {
+        method: "POST",
+        headers: { ...headers(), "content-type": "application/json" },
+        body: JSON.stringify({ app, lastPullAt: state.lastPullAt, lastError: state.lastError, version: state.version, unadopted }),
+        signal: controller.signal,
+      });
+    } catch {
+      // Der Kundenstamm ist ohnehin gerade nicht erreichbar — das steht schon in state.lastError.
+    } finally {
+      clearTimeout(timerId);
+    }
+  }
+
   // Fehler beim Hintergrund-Abgleich werden geloggt, nicht geworfen: der Cache bleibt stehen und
   // die App bedient weiter Anfragen.
   async function safePull(reason) {
@@ -400,6 +428,7 @@ function createCustomerSync({
         if (log && typeof log.warn === "function") log.warn(`customers-sync (${app}): Abgleich fehlgeschlagen (${reason}): ${state.lastError}`);
         return null;
       } finally {
+        await reportStatus();
         running = null;
       }
     })();
