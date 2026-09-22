@@ -137,6 +137,23 @@ const CHUNK_SESSION_MAX_AGE_MS = 24 * 3600e3;
 
 const notifier = createNotifier();
 
+// Benachrichtigung an den Ersteller einer Freigabe (share.activity). Mit Umgebungs-SMTP geht sie
+// wie bisher direkt an seine Adresse, sonst über settings an seinen Benutzernamen. Kurz, deutsch,
+// mit Link zur App; nie mit Dateiinhalten. `dedupeKey` bremst eine Download-Serie auf eine Mail
+// je Freigabe und 10 Minuten.
+const ACTIVITY_BUCKET_MS = 10 * 60 * 1000;
+function notifyCreator(entry, { subject, text, dedupeKey }) {
+  const url = PUBLIC_BASE_URL;
+  return notifier.notify({
+    to: entry.createdByEmail,
+    username: entry.createdByUsername,
+    subject,
+    text: `${text}\n\nZur Übersicht: ${url}\n\n${BRAND_NAME}`,
+    url,
+    dedupeKey,
+  });
+}
+
 function freeDiskBytes() {
   const stat = fs.statfsSync(FILES_DIR);
   return stat.bavail * stat.bsize;
@@ -436,6 +453,8 @@ app.post("/api/shares", async (req, res) => {
     message: String(message || "").slice(0, 2000),
     createdBy: requesterOf(req),
     createdByEmail: headerUtf8(req, "X-Authentik-Email"),
+    // Für Benachrichtigungen über settings (adressiert Benutzernamen, nicht Adressen).
+    createdByUsername: headerUtf8(req, "X-Authentik-Username"),
     createdByName: headerUtf8(req, "X-Authentik-Name"),
     createdAt: now,
     expiresAt: now + (TTL_MS[ttl] || TTL_MS["24h"]),
@@ -716,8 +735,12 @@ async function registerDownloadEvent(shareId, fileIds) {
     }
     return target;
   });
-  if (entry && entry.notifyOnDownload && entry.createdByEmail) {
-    notifier.notify({ to: entry.createdByEmail, subject: `Freigabe „${entry.title}“ wurde heruntergeladen`, text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.\n\n${PUBLIC_BASE_URL}` });
+  if (entry && entry.notifyOnDownload) {
+    notifyCreator(entry, {
+      subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,
+      text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
+      dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
+    });
   }
 }
 
@@ -951,8 +974,12 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
     fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
     return res.status(404).json({ error: "Anfrage nicht mehr vorhanden." });
   }
-  if (entry.notifyOnUpload && entry.createdByEmail) {
-    notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei bei „${entry.title}“`, text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}\n\n${PUBLIC_BASE_URL}` });
+  if (entry.notifyOnUpload) {
+    notifyCreator(entry, {
+      subject: `Neue Datei bei „${entry.title}“`,
+      text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}`,
+      dedupeKey: `share.activity:${entry.id}:upload:${file.id}`,
+    });
   }
   res.status(201).json({ ok: true });
 });
@@ -1012,8 +1039,12 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
       for (const a of accepted) fs.unlink(path.join(FILES_DIR, a.storedName), () => {});
       return res.status(404).send(render.invalidPage({}));
     }
-    if (entry.notifyOnUpload && entry.createdByEmail) {
-      notifier.notify({ to: entry.createdByEmail, subject: `Neue Datei(en) bei „${entry.title}“`, text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.\n\n${PUBLIC_BASE_URL}` });
+    if (entry.notifyOnUpload) {
+      notifyCreator(entry, {
+        subject: `Neue Datei(en) bei „${entry.title}“`,
+        text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.`,
+        dedupeKey: `share.activity:${entry.id}:upload:${accepted[0].id}`,
+      });
     }
     res.send(render.requestPage({ entry: { token: entry.token, title: entry.title }, done: true }));
   }
@@ -1071,5 +1102,8 @@ app.use((err, req, res, next) => {
 process.on("unhandledRejection", (err) => {
   console.error("Unhandled rejection (outside any request, service kept running):", err);
 });
+
+// Zentraler Konnektor: Zustand im Minutentakt merken (nur ohne Umgebungs-SMTP und mit Secret).
+if (typeof notifier.start === "function") notifier.start();
 
 app.listen(3000, () => console.log("share listening on 3000"));
