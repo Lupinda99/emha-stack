@@ -619,9 +619,6 @@ function route() {
 }
 
 function routeAfterCustomer(hash, parts, query, queryString) {
-  // Nur die Kundenliste blendet die Kopfzeilen-Suche aus (sie hat ein eigenes, größeres Feld) —
-  // überall sonst ist sie der einzige Sucheinstieg und muss wieder da sein.
-  setHeaderSearchVisible(true);
   if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
     window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
   }
@@ -712,81 +709,63 @@ function routeAfterCustomer(hash, parts, query, queryString) {
 }
 window.addEventListener("hashchange", route);
 
-// Closes whichever page's "Werkzeuge" dropdown (see toolsMenuHtml/wireToolsMenu below) is open on
-// an outside click or Escape. Registered once here, looked up live by id each time, rather than
-// inside each render function — every page using toolsMenuHtml recreates the dropdown's DOM from
-// scratch on its own navigation, so attaching this per-render would stack a new document-level
-// listener on every visit instead of just one.
-// Bis Runde 3 trug jede Seite höchstens EIN Werkzeuge-Menü, und die feste id "tools-dropdown"
-// reichte. Die IT-Dokumentation hat jetzt zwei (Kopfzeile mit dem Papierkorb + das der
-// Datensatzliste darunter), deshalb wird hier jedes vorhandene Menü über sein Datenattribut
-// geschlossen statt eine feste id.
-function closeAllToolsMenus() {
-  document.querySelectorAll("[data-tools-dropdown]").forEach((dd) => {
-    dd.classList.add("hidden");
-    document.getElementById(dd.dataset.toolsDropdown)?.setAttribute("aria-expanded", "false");
-  });
+// --- „⋯ Mehr"-Menü (Übersicht-Runde 2026-09-22, Vertrag Regel 1) ---------------------------------
+//
+// Bis zur Übersicht-Runde trug jede Seite ein eigenes „Werkzeuge"-Aufklappmenü (account-menu-
+// Markup, eigenes Öffnen/Schließen hier). Jetzt gibt es im ganzen Stack genau EIN Menü für
+// Seltenes: shared/more-menu.js. Es arbeitet deklarativ über Ereignisdelegation am document —
+// öffnen, schließen, Esc, Pfeiltasten, Klick daneben erledigt es selbst. toolsMenuHtml baut nur
+// noch dessen Markup; die bisherigen Aufrufer (Einträge mit `href` oder `id`) bleiben unverändert.
+//
+// Einträge: {label, href} ist ein echter Link, {label, id} ein Knopf, dessen Klick der Aufrufer
+// per document.getElementById(id) selbst verdrahtet. `danger: true` färbt wie eine Löschaktion,
+// `newTab: true` öffnet ein Ziel außerhalb der App (Notfallblatt) in einem neuen Tab.
+// Gliederung: {group: "Überschrift"} setzt eine Zwischenüberschrift, {sep: true} eine Linie.
+// `options.id` gibt dem Menü eigene Kennungen ("<id>-btn"/"<id>-dropdown"), `options.label` die
+// Knopfbeschriftung (Vorgabe „Mehr"), `options.slotId` einen leeren Bereich am Ende der Liste, den
+// eine Ansicht später selbst füllt (Reiter-Aktionen der Kundenseite).
+const MORE_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg>';
+function moreMenuItemHtml(it) {
+  if (it.sep) return '<div class="menu-sep" role="separator"></div>';
+  if (it.group) return `<div class="menu-label" role="presentation">${escapeHtml(it.group)}</div>`;
+  const cls = `menu-item${it.danger ? " is-danger" : ""}`;
+  if (it.href) {
+    return `<a class="${cls}" role="menuitem" href="${escapeHtml(it.href)}"${it.id ? ` id="${it.id}"` : ""}${
+      it.newTab ? ` target="_blank" rel="noopener"` : ""
+    }>${escapeHtml(it.label)}</a>`;
+  }
+  return `<button type="button" class="${cls}" role="menuitem"${it.id ? ` id="${it.id}"` : ""}>${escapeHtml(it.label)}</button>`;
 }
-document.addEventListener("click", closeAllToolsMenus);
-document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape") return;
-  closeAllToolsMenus();
-});
-
-// Reusable overflow menu for a page's rarely-used actions (import/export/history/delete, ...) —
-// keeps the primary view header down to the 2-3 things actually reached for often. Same
-// .account-menu/.account-dropdown/.account-item classes (from the shared header's own Konto-Menü
-// and the Kunden page's original Werkzeuge menu) so every page's overflow menu looks and behaves
-// identically rather than a bespoke dropdown per page. `items`: {label, href} for a real link, or
-// {label, id} for an action wired separately by the caller via document.getElementById(id) — see
-// wireToolsMenu, which auto-preventDefaults and closes the menu for any href="#" item so callers
-// never have to remember to do that themselves. `danger: true` colors an item like a delete action.
-// `options.id` gibt dem Menü eigene Kennungen ("<id>-btn"/"<id>-dropdown") — nötig, seit die
-// IT-Dokumentation neben dem Menü ihrer Datensatzliste ein zweites in der Kopfzeile trägt. Ohne
-// Angabe bleibt es bei den bisherigen festen ids, also bei genau dem Verhalten von vorher.
 function toolsMenuHtml(items, options) {
   const key = (options && options.id) || "tools";
-  const btnId = `${key}-btn`;
-  const ddId = `${key}-dropdown`;
-  return `<div class="account-menu">
-    <button type="button" class="btn btn-ghost" id="${btnId}" aria-haspopup="true" aria-expanded="false">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px;margin-right:0.3rem"><circle cx="12" cy="5" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="12" cy="19" r="1.5"></circle></svg>Werkzeuge
-    </button>
-    <div class="account-dropdown hidden" id="${ddId}" data-tools-dropdown="${btnId}">
-      ${items
-        .map(
-          (it) =>
-            // `newTab: true` für Ziele, die keine Ansicht dieser App sind (Notfallblatt): eine
-            // serverseitig gerenderte Seite soll die Dokumentation nicht aus dem Fenster schieben.
-            `<a class="account-item${it.danger ? " is-danger" : ""}" href="${it.href || "#"}"${
-              it.id ? ` id="${it.id}"` : ""
-            }${it.newTab ? ` target="_blank" rel="noopener"` : ""}>${escapeHtml(it.label)}</a>`
-        )
-        .join("")}
+  const label = (options && options.label) || "Mehr";
+  const slot = options && options.slotId ? `<div id="${options.slotId}" role="none"></div>` : "";
+  // Eine Überschrift oder Linie ganz am Anfang/Ende oder doppelt hintereinander (weil ein Eintrag
+  // dazwischen nur mit einem Recht erscheint) wäre ein leerer Abschnitt — weg damit.
+  const clean = [];
+  for (const it of items) {
+    if (it.sep && (clean.length === 0 || clean[clean.length - 1].sep)) continue;
+    if (it.group && clean.length && clean[clean.length - 1].group) clean.pop();
+    if (it.group && clean.length && !clean[clean.length - 1].sep) clean.push({ sep: true });
+    clean.push(it);
+  }
+  while (clean.length && (clean[clean.length - 1].sep || clean[clean.length - 1].group)) clean.pop();
+  return `<div class="more-menu">
+    <button type="button" class="btn btn-secondary" id="${key}-btn" data-more-menu
+            aria-haspopup="true" aria-expanded="false" aria-controls="${key}-dropdown">${MORE_ICON} ${escapeHtml(label)}</button>
+    <div class="menu more-menu-list" id="${key}-dropdown" role="menu" hidden>
+      ${clean.map(moreMenuItemHtml).join("")}${slot}
     </div>
   </div>`;
 }
+// Früher verdrahtete diese Funktion Öffnen/Schließen. Das tut jetzt shared/more-menu.js; sie
+// bleibt, weil viele Ansichten sie aufrufen, und verhindert nur noch das Springen an den
+// Seitenanfang bei einem Eintrag, der versehentlich href="#" trägt.
 function wireToolsMenu(id) {
-  const key = id || "tools";
-  const btn = document.getElementById(`${key}-btn`);
-  const dd = document.getElementById(`${key}-dropdown`);
-  if (!btn || !dd) return;
-  btn.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    // Erst alles zu, dann dieses eine auf: der Klick auf Menü B soll Menü A schließen, und
-    // ev.stopPropagation() verhindert genau dafür den Dokument-Zuhörer oben.
-    const willOpen = dd.classList.contains("hidden");
-    closeAllToolsMenus();
-    if (willOpen) dd.classList.remove("hidden");
-    btn.setAttribute("aria-expanded", String(willOpen));
-  });
-  dd.querySelectorAll(".account-item").forEach((a) => {
-    a.addEventListener("click", (ev) => {
-      if (a.getAttribute("href") === "#") ev.preventDefault();
-      dd.classList.add("hidden");
-      btn.setAttribute("aria-expanded", "false");
-    });
-  });
+  const dd = document.getElementById(`${id || "tools"}-dropdown`);
+  if (!dd) return;
+  dd.querySelectorAll('a.menu-item[href="#"]').forEach((a) => a.addEventListener("click", (ev) => ev.preventDefault()));
 }
 
 // Notfallblatt (Spec §6.3) — dieselben ein bis zwei Einträge im Werkzeuge-Menü des
@@ -817,75 +796,10 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") closeRowMoreMenu();
 });
 
-// --- Globale Kopfzeilen-Suche: von jeder Seite aus erreichbar, nicht nur von der Kundenliste ---
-// Wired once here (the header markup lives statically in index.html, outside #view, so it never
-// gets re-created on navigation) rather than inside any per-view render function.
-{
-  const headerSearchInput = document.getElementById("header-search-input");
-  const headerSearchResults = document.getElementById("header-search-results");
-  let headerSearchTimeout;
-  headerSearchInput.addEventListener("input", () => {
-    clearTimeout(headerSearchTimeout);
-    const q = headerSearchInput.value.trim();
-    if (q.length < 2) {
-      headerSearchResults.classList.add("hidden");
-      headerSearchResults.innerHTML = "";
-      return;
-    }
-    headerSearchTimeout = setTimeout(() => runHeaderSearch(q), 300);
-  });
-  headerSearchInput.addEventListener("focus", () => {
-    if (headerSearchResults.innerHTML) headerSearchResults.classList.remove("hidden");
-  });
-  document.addEventListener("click", (ev) => {
-    if (!document.getElementById("header-search-wrap").contains(ev.target)) {
-      headerSearchResults.classList.add("hidden");
-    }
-  });
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") headerSearchResults.classList.add("hidden");
-  });
-
-  async function runHeaderSearch(q) {
-    headerSearchResults.classList.remove("hidden");
-    headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Suche...</p>`;
-    const { results } = await api(`/api/search?q=${encodeURIComponent(q)}`);
-    if (headerSearchInput.value.trim() !== q) return; // a newer keystroke already superseded this
-    if (results.length === 0) {
-      headerSearchResults.innerHTML = `<p class="muted" style="padding:0.5rem 0.6rem;">Keine Treffer.</p>`;
-      return;
-    }
-    headerSearchResults.innerHTML = results
-      .slice(0, 20)
-      .map(
-        (r) => `
-      <a class="hsr-row" href="#${r.link}">
-        <div class="hsr-type">${escapeHtml(r.type)}</div>
-        <div class="hsr-label">${escapeHtml(r.label)}</div>
-        <div class="hsr-meta">${escapeHtml(r.customerName)}</div>
-      </a>`
-      )
-      .join("");
-    headerSearchResults.querySelectorAll(".hsr-row").forEach((a) => {
-      a.addEventListener("click", () => {
-        headerSearchResults.classList.add("hidden");
-        headerSearchInput.value = "";
-      });
-    });
-  }
-}
-
 // --- Kundenliste ---
 // showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
 // die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
 let kundenShowInactive = false;
-// Das Suchfeld in der Kopfzeile und das große auf der Kundenseite taten dasselbe — zwei Felder
-// nebeneinander, die dieselbe Route abfragen (UX-Konzept, Auftrag Punkt 1: „doppelte Suchfelder
-// in der Kundenübersicht zusammenführen"). Auf der Kundenliste bleibt nur das große; überall
-// sonst bleibt das in der Kopfzeile, weil es dort das einzige ist.
-function setHeaderSearchVisible(visible) {
-  document.getElementById("header-search-wrap")?.classList.toggle("hidden", !visible);
-}
 
 // Eine Risikozeile je Kunde (Auftrag Punkt 1). Status nie nur farbig — jede Angabe trägt ihr
 // Wort, und die Zeichen ✕ / ! / – stehen zusätzlich davor (Bauregel 21).
@@ -915,7 +829,6 @@ function lastActivityHtml(risk) {
 
 async function renderCustomerList() {
   setHeaderPath();
-  setHeaderSearchVisible(false);
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
   const { customers: allCustomers } = await api("/api/customers");
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
