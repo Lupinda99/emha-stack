@@ -21,7 +21,7 @@
   gap: var(--space-1);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-left: 4px solid var(--kpi-color, var(--accent-solid));
+  border-left: 3px solid var(--kpi-color, var(--accent));
   border-radius: var(--radius-md);
   background: var(--card);
   box-shadow: var(--shadow-sm);
@@ -64,6 +64,13 @@
 .data-table td .row-title { font-weight: var(--fw-semibold); }
 .data-table td .row-sub { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .data-table td.actions { white-space: nowrap; text-align: right; }
+
+/* Filterzeile: runbooks baut sie mit dem allgemeinen .toolbar-Primitiv aus tokens.css statt mit
+   der lokalen .filter-bar-Klasse, die in customers/tickets/doku/go dafuer sorgt. Ohne eigene
+   Regel unterschreiten Select und Suchfeld dort das Fingerziel (WCAG 2.5.8) -- am 22.9. live
+   gemessen: 39,6px statt 44px, derselbe Fehler wie zuvor in know/.filterbar-group select. */
+.toolbar select,
+.toolbar input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
 
 /* --- Durchlauf-Kopf --------------------------------------------------------------------------- */
 .run-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
