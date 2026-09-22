@@ -1,0 +1,132 @@
+// Kacheln „auf einen Blick" der Kundenakte (public/kpi.js) und die Tätigkeiten-Kappung im
+// Cockpit (lib/cockpit.js). Die Kacheln leiten sich nur aus der Cockpit-Antwort ab — geprüft wird,
+// dass jeder Zustand ein Zeichen UND ein Wort trägt und die Deep-Links den Kunden mitnehmen.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { buildKpis, activityItems, KPI_TILES } = require("../public/kpi");
+const { sanitizeItems, MAX_ITEMS, MAX_ACTIVITIES } = require("../lib/cockpit");
+
+const ID = "11111111-2222-4333-8444-555555555555";
+const appUrl = (slug) => `https://${slug}.example`;
+
+const tickets = {
+  slug: "tickets", label: "Service Desk", ok: true, known: true,
+  items: [
+    { kind: "count", label: "Offene Tickets", value: 4, url: `https://tickets.example/#/tickets?customer=${ID}` },
+    { kind: "count", label: "Tickets gesamt", value: 17, url: null },
+    { kind: "count", label: "Aktive Verträge", value: 2, url: `https://tickets.example/#/contracts?customer=${ID}` },
+    { kind: "ticket", label: "T-1 · Drucker", value: "Offen", severity: "critical" },
+    { kind: "ticket", label: "T-2 · VPN", value: "Offen" },
+    { kind: "contract", label: "Wartung Basis", value: "3.5 h übrig" },
+    { kind: "contract", label: "MSP Plus", value: "1.0 h über Kontingent", severity: "warning" },
+  ],
+};
+const doku = {
+  slug: "doku", label: "Dokumentation", ok: true, known: true,
+  items: [
+    { kind: "count", label: "Geräte", value: 12, url: "https://doku.example/#/kunden/3/geraete" },
+    { kind: "count", label: "Reifegrad", value: "68 %", url: "https://doku.example/#/kunden/3/reifegrad" },
+  ],
+};
+const status = {
+  slug: "status", label: "Monitoring", ok: true, known: true,
+  items: [{ kind: "count", label: "Überwachte Dienste", value: 5, url: `https://status.example/#/monitors?customer=${ID}` }],
+};
+
+function byKey(tiles) {
+  return Object.fromEntries(tiles.map((t) => [t.key, t]));
+}
+
+test("vier Kacheln in fester Reihenfolge", () => {
+  const tiles = buildKpis([tickets, doku, status], { centralId: ID, appUrl });
+  assert.deepEqual(tiles.map((t) => t.label), KPI_TILES.map((t) => t.label));
+  assert.deepEqual(tiles.map((t) => t.label), ["Offene Tickets", "Doku-Reifegrad", "Monitoring", "Verträge/Kontingent"]);
+});
+
+test("Offene Tickets: Zahl, SLA-Verletzung als Zeichen und Wort, Link der Modulantwort", () => {
+  const t = byKey(buildKpis([tickets], { centralId: ID, appUrl })).tickets;
+  assert.equal(t.value, "4");
+  assert.equal(t.state, "crit");
+  assert.equal(t.sign, "✕");
+  assert.match(t.sub, /SLA verletzt/);
+  assert.equal(t.url, `https://tickets.example/#/tickets?customer=${ID}`);
+});
+
+test("Offene Tickets: nichts offen ist ein ✓, keine leere Kachel", () => {
+  const quiet = { ...tickets, items: [{ kind: "count", label: "Offene Tickets", value: 0 }, { kind: "count", label: "Tickets gesamt", value: 3 }] };
+  const t = byKey(buildKpis([quiet], { centralId: ID, appUrl })).tickets;
+  assert.equal(t.state, "ok");
+  assert.equal(t.sign, "✓");
+  assert.equal(t.value, "0");
+  // Ohne Link in der Antwort: Startseite des Moduls mit ?customer=<uuid>.
+  assert.equal(t.url, `https://tickets.example/?customer=${ID}`);
+});
+
+test("Doku-Reifegrad: Wert aus der Modulantwort, sonst ehrlich „nicht gemeldet“", () => {
+  const withMaturity = byKey(buildKpis([doku], { centralId: ID, appUrl })).doku;
+  assert.equal(withMaturity.value, "68 %");
+  assert.match(withMaturity.sub, /12 Geräte/);
+  assert.equal(withMaturity.url, "https://doku.example/#/kunden/3/reifegrad");
+
+  const without = byKey(buildKpis([{ ...doku, items: [doku.items[0]] }], { centralId: ID, appUrl })).doku;
+  assert.equal(without.value, "—");
+  assert.match(without.sub, /Reifegrad nicht gemeldet/);
+  assert.equal(without.url, "https://doku.example/#/kunden/3/geraete");
+});
+
+test("Monitoring: Störungen zählen, sonst „in Ordnung“ mit ✓", () => {
+  const ok = byKey(buildKpis([status], { centralId: ID, appUrl })).monitoring;
+  assert.equal(ok.state, "ok");
+  assert.equal(ok.sign, "✓");
+  assert.equal(ok.value, "in Ordnung");
+  assert.match(ok.sub, /5 überwachte Dienste/);
+
+  const down = { ...status, items: [...status.items, { kind: "alarm", label: "Mailserver", value: "down", severity: "critical", url: "https://status.example/#/m/1" }, { kind: "backup", label: "NAS", value: "kein Signal", severity: "warning" }] };
+  const bad = byKey(buildKpis([down], { centralId: ID, appUrl })).monitoring;
+  assert.equal(bad.state, "crit");
+  assert.equal(bad.sign, "✕");
+  assert.equal(bad.value, "2 Störungen");
+  assert.equal(bad.url, "https://status.example/#/m/1");
+});
+
+test("Verträge/Kontingent: Überzug zuerst, als ! mit Wort", () => {
+  const c = byKey(buildKpis([tickets], { centralId: ID, appUrl })).contracts;
+  assert.equal(c.state, "warn");
+  assert.equal(c.sign, "!");
+  assert.equal(c.value, "1.0 h über Kontingent");
+  assert.match(c.sub, /2 aktive Verträge · MSP Plus/);
+  assert.equal(c.url, `https://tickets.example/#/contracts?customer=${ID}`);
+
+  const none = { ...tickets, items: [{ kind: "count", label: "Aktive Verträge", value: 0 }] };
+  assert.equal(byKey(buildKpis([none], { centralId: ID, appUrl })).contracts.value, "kein Vertrag");
+});
+
+test("nicht erreichbar vs. kein Zugriff vs. nicht angebunden bleiben unterscheidbar", () => {
+  const tiles = byKey(buildKpis([{ slug: "tickets", label: "Service Desk", ok: false, items: [] }, { slug: "status", ok: true, known: false, items: [] }], { centralId: ID, appUrl }));
+  assert.equal(tiles.tickets.sub, "nicht erreichbar");
+  assert.equal(tiles.tickets.sign, "✕");
+  assert.equal(tiles.contracts.sub, "nicht erreichbar");
+  assert.equal(tiles.doku.sub, "kein Zugriff"); // doku fehlt in der Antwort = nicht freigegeben
+  assert.equal(tiles.doku.url, null);
+  assert.equal(tiles.monitoring.sub, "nicht angebunden");
+  for (const t of Object.values(tiles)) assert.ok(t.sign, `${t.key} braucht ein Zeichen`);
+});
+
+test("Tätigkeiten nur aus tickets und nur kind=activity", () => {
+  const withActs = { ...tickets, items: [...tickets.items, { kind: "activity", label: "Drucker neu eingerichtet", value: "AZ0 · 0:30", meta: { date: "22.09.", author: "Anna" } }] };
+  assert.deepEqual(activityItems([withActs]).map((i) => i.label), ["Drucker neu eingerichtet"]);
+  assert.deepEqual(activityItems([tickets]), []);
+  assert.deepEqual(activityItems([{ ...doku, items: [{ kind: "activity", label: "x", value: 1 }] }]), []);
+});
+
+test("Cockpit-Kappung: Tätigkeiten verdrängen keine Kachelzeilen", () => {
+  const rows = Array.from({ length: MAX_ITEMS }, (_, i) => ({ kind: "count", label: `Zeile ${i}`, value: i }));
+  const acts = Array.from({ length: 7 }, (_, i) => ({ kind: "activity", label: `Tätigkeit ${i}`, value: "AZ0 · 0:15" }));
+  const out = sanitizeItems({ items: [...rows.slice(0, 3), ...acts.slice(0, 2), ...rows.slice(3), ...acts.slice(2)] });
+  assert.equal(out.filter((i) => i.kind !== "activity").length, MAX_ITEMS);
+  // Das rohe Fenster ist MAX_ITEMS + MAX_ACTIVITIES breit: hier fallen die letzten Tätigkeiten
+  // heraus, nie eine Kachelzeile.
+  assert.ok(out.filter((i) => i.kind === "activity").length <= MAX_ACTIVITIES);
+  assert.equal(out.find((i) => i.kind === "activity").label, "Tätigkeit 0");
+});

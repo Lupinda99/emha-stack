@@ -11,8 +11,8 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css">
-<link rel="stylesheet" href="/redesign.css?v=20260922-1">
+<link rel="stylesheet" href="/styles.css?v=20260922-4">
+<link rel="stylesheet" href="/redesign.css?v=20260922-4">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -39,23 +39,22 @@
   </header>
 
   <main id="main">
-    <div class="view-header">
-      <h1>Kundenstamm</h1>
-    </div>
-    <div class="tabs no-print" role="tablist" aria-label="Bereich">
-      <button type="button" role="tab" id="tab-kunden" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="kunden">Kunden</button>
-      <button type="button" role="tab" id="tab-abgleich" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="abgleich">Abgleich<span class="tab-count hidden" id="abgleich-count"></span></button>
-      <button type="button" role="tab" id="tab-import" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="import">Import/Export</button>
-      <button type="button" role="tab" id="tab-einstellungen" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="einstellungen">Einstellungen</button>
-      <button type="button" role="tab" id="tab-papierkorb" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="papierkorb">Papierkorb</button>
+    <!-- Standardaufbau (docs/superpowers/specs/2026-09-22-uebersicht-design.md, Abschnitt 1):
+         Kopf mit Brotkrume + H1 links, Hauptaktion + genau EIN Mehr-Menü rechts. app.js füllt
+         den Kopf je Ansicht neu (renderHead). Abgleich, Import/Export, Einstellungen und
+         Papierkorb sind keine Reiter mehr, sondern Einträge im Mehr-Menü; eine Reiterleiste gibt
+         es in customers nicht (Entscheidung Übersicht-Runde: Kopf + Werkzeugleiste reichen). -->
+    <div class="view-header" id="view-head">
+      <div class="view-title"><h1 id="view-title">Kunden</h1></div>
     </div>
     <div id="view"></div>
   </main>
 
   <script src="/shared/account-menu.js"></script>
-  <script src="/shared/tablist.js"></script>
+  <script src="/shared/more-menu.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js"></script>
+  <script src="/kpi.js?v=20260922-4"></script>
+  <script src="/app.js?v=20260922-4"></script>
 </body>
 </html>

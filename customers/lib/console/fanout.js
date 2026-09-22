@@ -23,7 +23,10 @@ const MAX_ATTENTION_ITEMS = 50;
 const MAX_ATTENTION_RAW = 500;
 const SEVERITIES = ["critical", "warning", "info"];
 const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 };
-const SUMMARY_KINDS = ["ticket", "device", "alarm", "backup", "license", "runbook", "contract", "change", "count"];
+// `activity` (seit der Übersicht-Runde 2026-09-22): eine erfasste Tätigkeit aus tickets für
+// „Letzte Tätigkeiten" in der Kundenakte — label = Beschreibung, value = Zeitart + Dauer,
+// meta = { date, author, ticket }. Das Cockpit führt sie mit eigener Obergrenze (lib/cockpit.js).
+const SUMMARY_KINDS = ["ticket", "device", "alarm", "backup", "license", "runbook", "contract", "change", "count", "activity"];
 
 function text(value, max) {
   if (value == null) return null;
