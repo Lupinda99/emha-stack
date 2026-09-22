@@ -314,6 +314,58 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     res.json({ document: updated });
   });
 
+  // --- Aufgabe abhaken/öffnen ---------------------------------------------------------------------
+  //
+  // Eigener, schmaler Endpunkt statt über das generische PATCH: die Oberfläche kennt hier nur den
+  // Index einer Checkbox (data-task-index aus public/markdown.js), nicht den vollen Text — ein
+  // gleichzeitig bearbeitendes zweites Browserfenster soll durch einen Klick auf eine Checkbox
+  // nicht den ganzen body_md des anderen Fensters überschreiben. Ändert IMMER body_md (die Zeile
+  // mit dem Kästchen), zählt also wie jede inhaltliche Änderung die Fassung hoch — Klicken einer
+  // Checkbox ist wie jede andere Textänderung nachvollziehbar in der Historie.
+  app.post("/api/documents/:id/task", async (req, res) => {
+    const doc = await loadDocument(req.params.id);
+    if (!doc) return res.status(404).json({ error: "Dokument nicht gefunden" });
+
+    const index = req.body.index;
+    const checked = req.body.checked;
+    if (!Number.isInteger(index) || index < 0 || typeof checked !== "boolean") {
+      return res.status(400).json({ error: "Ungültige Anfrage: index (Zahl ≥ 0) und checked (Ja/Nein) werden gebraucht." });
+    }
+
+    const body = docs.toggleTask(doc.body_md, index, checked);
+    if (body === null) return res.status(404).json({ error: "Aufgabe nicht gefunden" });
+
+    const actor = currentUser(req);
+    const summary = checked ? "Aufgabe abgehakt" : "Aufgabe geöffnet";
+    const nextVersion = doc.version + 1;
+
+    const client = await pool.connect();
+    let updated;
+    try {
+      await client.query("BEGIN");
+      const upd = await client.query(
+        `UPDATE documents SET body_md = $1, version = $2, updated_by = $3, updated_at = now()
+          WHERE id = $4 RETURNING *`,
+        [body, nextVersion, actor, doc.id]
+      );
+      updated = upd.rows[0];
+      await saveVersion(client, updated, summary, actor);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    await auditDoc(doc.customer_id, doc.title, "updated", via(req, summary), actor);
+    const [links, versions] = await Promise.all([
+      resolveLinks(updated.id),
+      pool.query(`SELECT count(*)::int AS n FROM document_versions WHERE document_id = $1`, [updated.id]),
+    ]);
+    res.json({ document: updated, links, versionCount: versions.rows[0].n });
+  });
+
   // --- Löschen und Wiederherstellen -------------------------------------------------------------
   //
   // Gleiches Muster wie beim Kunden seit 012: markieren, nicht entfernen. Ein Dokument ist oft die

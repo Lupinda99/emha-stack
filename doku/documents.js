@@ -68,6 +68,32 @@ function normalizeBody(value) {
   return str(value, MAX_BODY).replace(/\r\n?/g, "\n");
 }
 
+// Muss dieselbe Zählweise treffen wie der Renderer (public/markdown.js, data-task-index): beide
+// zählen Aufgabenzeilen ("- [ ] "/"- [x] ", auch "*"/"+" als Marker, auch eingerückt) in
+// Dokumentreihenfolge von 0. Anders als der Renderer arbeitet toggleTask direkt auf dem Rohtext
+// und ersetzt NUR das Kästchen-Zeichen der getroffenen Zeile — Einrückung, Markerzeichen und der
+// übrige Zeilentext bleiben byteidentisch erhalten. Ergebnis null heißt: dieser Index existiert
+// nicht (mehr) in diesem Dokument, z. B. weil zwischenzeitlich jemand die Aufgabe entfernt hat.
+const RE_TASK_LINE = /^(\s*[-*+]\s+)\[( |x|X)\]\s/;
+
+function toggleTask(bodyMd, index, checked) {
+  if (!Number.isInteger(index) || index < 0) return null;
+  const lines = normalizeBody(bodyMd).split("\n");
+  let n = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(RE_TASK_LINE);
+    if (!m) continue;
+    n++;
+    if (n !== index) continue;
+    const mark = checked ? "x" : " ";
+    // m[0] endet auf genau das eine Leerzeichen nach der schließenden Klammer — alles davor
+    // (Einrückung + Marker + "[x]") wird ersetzt, alles ab diesem Leerzeichen bleibt stehen.
+    lines[i] = `${m[1]}[${mark}]${lines[i].slice(m[0].length - 1)}`;
+    return lines.join("\n");
+  }
+  return null;
+}
+
 function normalizeSummary(value) {
   return str(value, MAX_SUMMARY).replace(/\s+/g, " ").trim();
 }
@@ -169,6 +195,7 @@ module.exports = {
   normalizeTags,
   normalizeBody,
   normalizeSummary,
+  toggleTask,
   slugify,
   excerpt,
   folderTree,

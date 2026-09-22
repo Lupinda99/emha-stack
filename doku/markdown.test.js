@@ -158,6 +158,48 @@ test("--- ergibt eine Trennlinie, nicht eine Liste", () => {
   assert.ok(md.render("oben\n\n---\n\nunten").includes('<hr class="md-hr">'));
 });
 
+// --- Aufgabenzeilen (Task-Listen) -----------------------------------------------------------
+//
+// Eine "- [ ] "/"- [x] "-Zeile innerhalb einer Liste wird zur (deaktivierten) Checkbox mit
+// data-task-index — das Klicken selbst verdrahtet eine spätere Aufgabe (Task 10), hier entsteht
+// nur das Markup und der Index, unter dem die API (documents-routes.js, POST .../task) dieselbe
+// Zeile im Rohtext wiederfindet.
+
+test("eine offene Aufgabenzeile [ ] wird zur unmarkierten Checkbox", () => {
+  const html = md.render("- [ ] Sichern");
+  assert.ok(html.includes('<li class="task">'), "kein Aufgaben-Listenpunkt");
+  assert.match(html, /<input type="checkbox" data-task-index="0" disabled>/);
+  assert.ok(!html.includes("checked"), "eine offene Aufgabe darf nicht als abgehakt gelten");
+  assert.ok(html.includes("<span>Sichern</span>"), "der Text steht in einem span, nicht im Attribut");
+});
+
+test("eine abgehakte Aufgabenzeile [x] wird zur markierten Checkbox", () => {
+  const html = md.render("- [x] Fertig");
+  assert.match(html, /<input type="checkbox" data-task-index="0" checked disabled>/);
+  assert.ok(html.includes("<span>Fertig</span>"));
+});
+
+test("eine Aufgabenzeile, verschachtelt unter einem normalen Punkt, bleibt eine normale Liste — nur der Punkt selbst wird zur Aufgabe", () => {
+  const html = md.render("- normaler Punkt\n  - [ ] verschachtelte Aufgabe");
+  assert.ok(html.startsWith('<ul class="md-list">'), "die äußere Liste bleibt eine normale Liste");
+  assert.ok(html.includes("<li>normaler Punkt"), "der äußere Punkt bleibt ein normaler Listenpunkt");
+  assert.ok(!/normaler Punkt<\/span>/.test(html), "der äußere Punkt darf nicht zur Aufgabe werden");
+  assert.ok(html.includes('<li class="task">'), "der innere Punkt wird zur Aufgabe");
+  assert.match(html, /<input type="checkbox" data-task-index="0" disabled>/);
+});
+
+test("Aufgaben-Indizes zählen über das gesamte Dokument fort, auch über mehrere Listen und Absätze hinweg", () => {
+  const html = md.render("- [ ] eins\n- [x] zwei\n\nText dazwischen\n\n- [ ] drei");
+  const idx = [...html.matchAll(/data-task-index="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(idx, [0, 1, 2]);
+});
+
+test("eine eckige Klammer in einem normalen Absatz wird nicht zur Aufgabe", () => {
+  const html = md.render("[ ] das ist kein Listenpunkt");
+  assert.ok(!html.includes('class="task"'));
+  assert.ok(!html.includes("data-task-index"));
+});
+
 test("fett, kursiv, durchgestrichen — und snake_case bleibt heil", () => {
   assert.ok(md.render("**fett**").includes("<strong>fett</strong>"));
   assert.ok(md.render("__auch fett__").includes("<strong>auch fett</strong>"));
@@ -278,4 +320,36 @@ test("der Listenauszug ist Klartext ohne Markdown-Zeichen", () => {
   assert.ok(!text.includes("*"));
   assert.ok(!text.includes("#"));
   assert.ok(text.startsWith("Das Backup läuft täglich."));
+});
+
+// --- toggleTask: die n-te Aufgabenzeile im Rohtext -----------------------------------------
+//
+// Arbeitet bewusst auf dem Rohtext, nicht über markdown.blocks(): der Index, den die Oberfläche
+// über data-task-index schickt, muss derselbe sein, den der Renderer vergeben hat — beide zählen
+// Aufgabenzeilen in Dokumentreihenfolge von 0 (siehe markdown.test.js weiter oben).
+
+test("toggleTask hakt genau die n-te Aufgabenzeile ab, der Rest bleibt unverändert", () => {
+  const out = docs.toggleTask("- [ ] Eins\n- [ ] Zwei\n- [ ] Drei", 1, true);
+  assert.equal(out, "- [ ] Eins\n- [x] Zwei\n- [ ] Drei");
+});
+
+test("toggleTask öffnet eine abgehakte Aufgabe wieder", () => {
+  const out = docs.toggleTask("- [x] Erledigt", 0, false);
+  assert.equal(out, "- [ ] Erledigt");
+});
+
+test("toggleTask erhält Einrückung, Markerzeichen und den restlichen Zeilentext", () => {
+  const out = docs.toggleTask("Text\n\n  * [ ] Eingerückt mit Sternchen", 0, true);
+  assert.equal(out, "Text\n\n  * [x] Eingerückt mit Sternchen");
+});
+
+test("toggleTask liefert null, wenn der Index nicht existiert", () => {
+  assert.equal(docs.toggleTask("- [ ] Einzige Aufgabe", 1, true), null);
+  assert.equal(docs.toggleTask("Kein Markdown-Text ohne Aufgaben", 0, true), null);
+  assert.equal(docs.toggleTask("", 0, true), null);
+});
+
+test("toggleTask zählt nur echte Aufgabenzeilen, keine normalen Listenpunkte oder Absätze", () => {
+  const out = docs.toggleTask("- normaler Punkt\n- [ ] echte Aufgabe", 0, true);
+  assert.equal(out, "- normaler Punkt\n- [x] echte Aufgabe");
 });

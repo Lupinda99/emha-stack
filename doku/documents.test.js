@@ -404,6 +404,69 @@ if (!enabled) {
     assert.ok(buf.length > 800, "das PDF ist verdächtig klein");
   });
 
+  // --- Aufgaben (Checkboxen im Dokument) -------------------------------------------------------
+
+  test("eine Aufgabe abhaken legt eine neue Fassung an, ein zweites Mal öffnet sie wieder", async () => {
+    const cid = await customer("Doku-Test Aufgaben");
+    const doc = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Checkliste", body_md: "# Checkliste\n\n- [ ] Erstens\n- [ ] Zweitens",
+    })).body.document;
+    assert.equal(doc.version, 1);
+
+    const on = await json("POST", `/api/documents/${doc.id}/task`, { index: 0, checked: true });
+    assert.equal(on.status, 200);
+    assert.equal(on.body.document.version, 2);
+    assert.ok(on.body.document.body_md.includes("- [x] Erstens"));
+    assert.ok(on.body.document.body_md.includes("- [ ] Zweitens"), "die andere Aufgabe bleibt unberührt");
+    assert.ok(Array.isArray(on.body.links), "die Antwort sieht aus wie GET /api/documents/:id");
+    assert.equal(typeof on.body.versionCount, "number");
+
+    const versionsAfterOn = await json("GET", `/api/documents/${doc.id}/versions`);
+    assert.equal(versionsAfterOn.body.items.length, 2);
+    assert.match(versionsAfterOn.body.items[0].summary, /abgehakt/);
+
+    const off = await json("POST", `/api/documents/${doc.id}/task`, { index: 0, checked: false });
+    assert.equal(off.status, 200);
+    assert.equal(off.body.document.version, 3);
+    assert.ok(off.body.document.body_md.includes("- [ ] Erstens"));
+
+    const versionsAfterOff = await json("GET", `/api/documents/${doc.id}/versions`);
+    assert.equal(versionsAfterOff.body.items.length, 3);
+    assert.match(versionsAfterOff.body.items[0].summary, /geöffnet/);
+    assert.ok(audit.some((a) => a.entityName === "Checkliste" && a.action === "updated" && /abgehakt/.test(a.detail)));
+  });
+
+  test("ein Index außerhalb der vorhandenen Aufgaben ist ein 404", async () => {
+    const cid = await customer("Doku-Test Aufgaben außerhalb");
+    const doc = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Ohne Aufgaben", body_md: "Nur Text, keine Aufgabe.",
+    })).body.document;
+    const zuHoch = await json("POST", `/api/documents/${doc.id}/task`, { index: 0, checked: true });
+    assert.equal(zuHoch.status, 404);
+
+    const mitEiner = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Eine Aufgabe", body_md: "- [ ] Einzige",
+    })).body.document;
+    const zweiteFehlt = await json("POST", `/api/documents/${mitEiner.id}/task`, { index: 1, checked: true });
+    assert.equal(zweiteFehlt.status, 404);
+  });
+
+  test("ein ungültiger Body an /task ist ein 400", async () => {
+    const cid = await customer("Doku-Test Aufgaben ungültig");
+    const doc = (await json("POST", `/api/customers/${cid}/documents`, {
+      title: "Mit Aufgabe", body_md: "- [ ] Eins",
+    })).body.document;
+    assert.equal((await json("POST", `/api/documents/${doc.id}/task`, { checked: true })).status, 400);
+    assert.equal((await json("POST", `/api/documents/${doc.id}/task`, { index: "0", checked: true })).status, 400);
+    assert.equal((await json("POST", `/api/documents/${doc.id}/task`, { index: 0 })).status, 400);
+    assert.equal((await json("POST", `/api/documents/${doc.id}/task`, { index: -1, checked: true })).status, 400);
+    assert.equal((await json("POST", `/api/documents/${doc.id}/task`, { index: 0, checked: "ja" })).status, 400);
+  });
+
+  test("ein unbekanntes Dokument ist bei /task ein 404", async () => {
+    assert.equal((await json("POST", "/api/documents/999999/task", { index: 0, checked: true })).status, 404);
+  });
+
   // --- Verlauf -------------------------------------------------------------------------------------
 
   test("jede Änderung steht im Verlauf — angelegt, geändert, gelöscht, exportiert", async () => {
