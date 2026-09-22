@@ -625,6 +625,7 @@ async function loadFormats() {
   } catch {
     formats = [];
   }
+  formatSelect.removeAttribute("aria-busy");
   refilterFormatsForType();
 }
 

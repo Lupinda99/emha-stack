@@ -130,12 +130,16 @@
 
   const overlay = document.getElementById("dialog-overlay");
   const dialogContent = document.getElementById("dialog-content");
+  let dialogPreviouslyFocused = null;
   function closeDialog() {
     overlay.classList.add("hidden");
     dialogContent.innerHTML = "";
+    if (dialogPreviouslyFocused && dialogPreviouslyFocused.focus) dialogPreviouslyFocused.focus();
+    dialogPreviouslyFocused = null;
   }
   function confirmDelete(slug, label) {
     return new Promise((resolve) => {
+      dialogPreviouslyFocused = document.activeElement;
       dialogContent.innerHTML = `
         <h2>Kunde loeschen?</h2>
         <p>Kunde <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) wird
@@ -153,6 +157,14 @@
       input.focus();
       document.getElementById("confirm-cancel").addEventListener("click", () => { closeDialog(); resolve(false); });
       delBtn.addEventListener("click", () => { closeDialog(); resolve(true); });
+      const onKeydown = (ev) => {
+        if (ev.key !== "Escape") return;
+        ev.preventDefault();
+        overlay.removeEventListener("keydown", onKeydown);
+        closeDialog();
+        resolve(false);
+      };
+      overlay.addEventListener("keydown", onKeydown);
     });
   }
   overlay.addEventListener("click", (ev) => { if (ev.target === overlay) closeDialog(); });
@@ -196,7 +208,8 @@
       })
       .join("");
     listBody.innerHTML = `<div class="table-wrap"><table class="table">
-      <thead><tr><th>Kunde</th><th>Link</th><th>Angelegt</th><th>Status</th><th>Passwort</th><th></th></tr></thead>
+      <caption class="sr-only">Kundenliste</caption>
+      <thead><tr><th scope="col">Kunde</th><th scope="col">Link</th><th scope="col">Angelegt</th><th scope="col">Status</th><th scope="col">Passwort</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 

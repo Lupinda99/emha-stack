@@ -641,7 +641,8 @@ function renderBatchTable(el, results, checks) {
   el.innerHTML = `
     <div class="batch-table-wrap">
     <table class="batch-table">
-      <thead><tr><th>Domain</th>${cols.map((c) => `<th>${c.label}</th>`).join("")}</tr></thead>
+      <caption class="sr-only">Ergebnisse der Stapelprüfung</caption>
+      <thead><tr><th scope="col">Domain</th>${cols.map((c) => `<th scope="col">${c.label}</th>`).join("")}</tr></thead>
       <tbody>
         ${results
           .map(
@@ -1474,7 +1475,8 @@ function renderPathDiagnosisResult(el, data) {
       data.mtrError
         ? `<p class="muted">${escapeHtml(data.mtrError)}</p>`
         : `<div class="batch-table-wrap"><table class="batch-table">
-      <thead><tr><th>Hop</th><th>Host</th><th>Verlust</th><th>Latenz (avg)</th><th>Ort</th></tr></thead>
+      <caption class="sr-only">Pfad-Diagnose (Traceroute)</caption>
+      <thead><tr><th scope="col">Hop</th><th scope="col">Host</th><th scope="col">Verlust</th><th scope="col">Latenz (avg)</th><th scope="col">Ort</th></tr></thead>
       <tbody>
         ${data.hops
           .map(

@@ -28,7 +28,7 @@
   height: 140px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface-raised);
   padding: 8px;
   margin-bottom: var(--space-3);
 }

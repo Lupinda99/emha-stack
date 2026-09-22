@@ -16,6 +16,8 @@ function escapeHtml(str) {
 async function load() {
   const res = await fetch("/api/profile");
   const data = await res.json();
+  nameEl.removeAttribute("aria-busy");
+  emailEl.removeAttribute("aria-busy");
   nameEl.textContent = data.name || "-";
   emailEl.textContent = data.email || "-";
   strasseEl.value = data.strasse || "";
@@ -52,6 +54,8 @@ async function loadVcard() {
   try {
     const res = await fetch("/api/vcard-qr");
     const data = await res.json();
+    area.removeAttribute("role");
+    area.removeAttribute("aria-busy");
     if (!res.ok) {
       area.innerHTML = `<p class="muted">${data.error || "Nicht verfügbar"}</p>`;
       return;
@@ -79,6 +83,8 @@ async function loadVcard() {
       window.print();
     });
   } catch (err) {
+    area.removeAttribute("role");
+    area.removeAttribute("aria-busy");
     area.innerHTML = `<p class="muted">Fehler beim Laden.</p>`;
   }
 }
