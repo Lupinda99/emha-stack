@@ -91,3 +91,26 @@ Screenshots in `doku/dev/screenshots/`, jeweils hell und dunkel, 1280 und 390 px
    - `.more-menu-list` sollte in sich scrollen (`max-height: min(75vh, 40rem); overflow-y: auto`). doku setzt das bis dahin selbst in `styles.css`, weil das Menü der Kundenseite auf 390 px sonst unten aus dem Fenster läuft.
    - `more-menu.js` könnte Einträge `role="menuitem"` auch in Unter-Containern (`role="none"`) finden. Das tut es schon, der Hinweis ist nur fürs Protokoll: doku nutzt das für die Reiter-Gruppe.
 7. **`.tmp/`** im Worktree enthält nur Hilfsskripte zum Einspleißen, ist nicht committet und kann weg.
+
+## Nachtrag: offene Punkte (nach `git merge fix/offene-punkte`)
+
+| Auftrag | Umsetzung |
+|---|---|
+| 1. Interne Endpunkte und zentraler Papierkorb | `summary`, `devices` und `users` behandeln einen Kunden mit `active = false` wie einen unbekannten und antworten mit 404. Technisch: `findLocalId(pool, id, { activeOnly: true })`. Die übrigen Aufrufer in server.js bleiben bewusst ohne Filter:<br>– Die Deep-Link-Auflösung `by-central` muss inaktive Kunden weiter finden, weil die Kundenliste sie auf Wunsch zeigt.<br>– Die Eingrenzung des Assistenten fiele sonst auf „alle Kunden" zurück.<br>– `anbinden` bleibt unverändert.<br>Tests: Ein Pool-Double spielt die Datenbank mit einer inaktiven Zeile; `findLocalId` ohne und mit `activeOnly`, alle drei Builder liefern null. |
+| 2. Ein Menümuster | Auf der Kundenseite setzen „Verträge & Dienste" (Asset anlegen, CSV der gewählten Art, Asset-Typen verwalten) und „Dokumente" (Hauptaktion „Dokument anlegen", „Vorlagen verwalten") ihre Einträge als eigene Gruppen ins Mehr-Menü des Seitenkopfs. Die inneren Knöpfe entfallen dort. Die Gruppen sind nach Schlüssel abgelegt, damit sich die beiden Abschnitte des Reiters „Lizenzen & Verträge" nicht gegenseitig überschreiben. Das Gerätemenü im Schrank nutzt jetzt `menu-item` mit `role=menuitem` und Pfeiltasten statt des alten `account-item`-Markups. Auf den eigenständigen Seiten `#/kunden/:id/assets` und `/dokumente` stehen die Knöpfe weiter im Inhalt; es gibt dort keinen Seitenkopf mit Reitern. |
+| 3. Netzwerk-Stammdaten | Die Stammdaten erscheinen zuerst als Leseansicht: eine Definitionsliste mit den drei Gruppen nebeneinander (bei schmalem Schirm untereinander), dazu „n von 14 Feldern ausgefüllt". Das Passwort ist maskiert, mit Aufdecken und Kopieren; der Telefonanlagen-Link steht als „Öffnen" daneben. „Bearbeiten" öffnet das Formular mit „Abbrechen" und „Speichern". Das Speichern schickt wegen des Voll-Ersatzes bei `PUT` immer alle 15 Felder; im Browser nachgeprüft, der Request hatte 15 Schlüssel.<br>Dabei gefunden und behoben: Ein gespeicherter Auswahlwert außerhalb der festen Liste (z. B. „3CX (Cloud)") wurde im Formular als „—" angezeigt und wäre beim nächsten Speichern gelöscht worden. Er bleibt jetzt als zusätzliche Option erhalten; im Browser geprüft, der PUT enthielt „3CX (Cloud)". |
+| 4. Überlauf bei 390 px | Die Kunden-Übersicht lief 16 px über. Ursache waren Grid-Spuren `1fr` und nicht umbrechende Kartenköpfe (Standorte). Behoben mit `minmax(0,1fr)` und `.dash-card-head { flex-wrap: wrap }`. Geprüft wurden 24 doku-Ansichten, jeweils hell und dunkel bei 1280 und 390 px: 0 px Überlauf, keine Seitenfehler. Einschränkung: Die Attrappe liefert für viele Ansichten nur leere Listen. Überlauf durch lange echte Inhalte ist damit nicht abschließend ausgeschlossen, Tabellen stecken aber in `.table-wrap`. |
+
+Tests: `node --test` in doku 334 Tests, 323 bestanden, 0 fehlgeschlagen, 11 übersprungen.
+
+Neue Screenshots, jeweils hell und dunkel, 1280 und 390 px:
+- `kundenseite-netzwerk-*` (Leseansicht)
+- `kundenseite-lizenzen-mehr-offen-*`
+- `uebersicht-*`
+- `kundenseite-netzwerk-bearbeiten-1280-hell.png`
+
+Hinweis zu den Commits: Der JS-Teil der Netzwerk-Leseansicht steckt versehentlich schon im Menü-Commit `fc34f18`, das CSS dazu in `90d567c`.
+
+Weiter offen:
+- Das Zeilen-„⋯" der Datensatzlisten ist ein Detail-Popover mit Feldern, kein Aktionsmenü. Es behält sein eigenes Aussehen (`.menu row-more-menu`).
+- Staging-Prüfung mit echten Daten steht aus.
