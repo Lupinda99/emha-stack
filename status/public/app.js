@@ -1962,7 +1962,10 @@ function applyDeepLink() {
   pendingCustomerParam = params.get("customer") || "";
   const monitor = params.get("monitor");
   pendingMonitorId = monitor && /^\d+$/.test(monitor) ? Number(monitor) : null;
-  if (pendingCustomerParam) activeTab = activeTab === "overview" ? "monitors" : activeTab;
+  // Bewusst KEIN Sprung auf „Monitore", nur weil ?customer= dabei ist: die Shell hängt den aktiven
+  // Kunden an jeden Navigationslink, und wer „Monitoring" anklickt, will die Übersicht mit den
+  // Alarmkarten sehen (QA 2026-09-22). Der Kundenfilter wird beim ersten Öffnen von „Monitore"
+  // übernommen; Cockpit-Links zeigen ohnehin direkt auf #/monitors?customer=.
 }
 
 // Nach dem Laden des Kundencaches: uuid auflösen und den Filter setzen. Wird von renderMonitors()

@@ -1,0 +1,14 @@
+{
+  "ticketdetail.primaryAction": "Lösen",
+  "ticketdetail.commentDraftRestored": "QA-Entwurf 1790063410533",
+  "ticketNew.deepLinkPrefill": {
+    "title": "Monitor down",
+    "hasCustomerField": true
+  },
+  "ticketNew.consoleErrors": [],
+  "runbooksNew.overflow": {
+    "scrollWidth": 1366,
+    "innerWidth": 1366
+  },
+  "status.ackButtonFound": null
+}
