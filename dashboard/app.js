@@ -107,13 +107,15 @@
     $("module-search").focus();
   });
 
+  const STAR_ICON_OUTLINE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
+  const STAR_ICON_FILLED = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>';
   function renderFavorites() {
     document.querySelectorAll("[data-favorite]").forEach(button => {
       const slug = button.dataset.favorite, isFavorite = favorites.includes(slug), name = nameOf(bySlug.get(slug));
       button.setAttribute("aria-pressed", String(isFavorite));
       button.setAttribute("aria-label", name + (isFavorite ? " aus Favoriten entfernen" : " als Favorit speichern"));
       button.title = isFavorite ? "Aus Favoriten entfernen" : "Als Favorit speichern";
-      button.firstElementChild.textContent = isFavorite ? "★" : "☆";
+      button.firstElementChild.innerHTML = isFavorite ? STAR_ICON_FILLED : STAR_ICON_OUTLINE;
       button.disabled = saving;
     });
   }
