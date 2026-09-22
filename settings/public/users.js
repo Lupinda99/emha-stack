@@ -1,0 +1,575 @@
+// Reiter „Benutzer & Rechte“ des Einstellungen-Portals (Vertrag Abschnitt 6 und 8).
+//
+//   window.settingsUsers.render(container, ctx)
+//     container  leeres Element im Reiter; wird vollständig von hier gefüllt
+//     ctx        optional: { toast(text, kind?), apiBase = "/api/users" }
+//
+// Bausteine aus /shared: tokens.css (.toolbar, .data-table, .sidepanel, .badge, .field …),
+// dialog.js (window.stackDialog.trap/release). Status nie nur per Farbe (Zeichen + Wort).
+(function () {
+  "use strict";
+
+  const ICON = {
+    plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>',
+    close: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
+    eye: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
+  };
+
+  // Nur was tokens.css nicht hat: Modulraster im Panel und schmale Tabellen (390 px).
+  const STYLE = `
+.su-modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-2) var(--space-4); }
+.su-modules label { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--fs-sm); cursor: pointer; }
+.su-modules label input { margin-top: 3px; }
+.su-hint { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.su-mods { display: flex; flex-wrap: wrap; gap: 4px; }
+.su-table tbody tr { cursor: pointer; }
+.su-table tbody tr:hover { background: var(--hover, color-mix(in srgb, var(--accent) 6%, transparent)); }
+.su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.su-section + .su-section { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border-default, var(--border)); }
+.su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
+.su-toolbar .field { min-width: 0; }
+.su-search { flex: 1 1 220px; max-width: 480px; }
+.su-open { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-weight: var(--fw-semibold); color: inherit; text-align: left; cursor: pointer; }
+.su-open:hover { color: var(--accent); text-decoration: underline; }
+.su-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.su-nowrap { white-space: nowrap; }
+.su-result:not(:empty) { margin-bottom: var(--space-4); }
+@media (max-width: 640px) {
+  .su-col-email, .su-col-login, .su-col-user { display: none; }
+  .su-search { flex-basis: 100%; max-width: none; }
+}`;
+
+  function injectStyle() {
+    if (document.getElementById("settings-users-style")) return;
+    const el = document.createElement("style");
+    el.id = "settings-users-style";
+    el.textContent = STYLE;
+    document.head.appendChild(el);
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "nie";
+    const d = new Date(iso);
+    if (isNaN(d)) return "–";
+    return d.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+
+  // „Dora Neu“ → „d.neu“ (Vorschlag, solange der Benutzername nicht selbst getippt wurde).
+  function suggestUsername(name) {
+    const map = { ä: "ae", ö: "oe", ü: "ue", ß: "ss" };
+    const parts = String(name || "")
+      .toLowerCase()
+      .replace(/[äöüß]/g, (c) => map[c])
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .replace(/[^a-z0-9\s-]/g, "")
+      .split(/\s+/)
+      .filter(Boolean);
+    if (!parts.length) return "";
+    if (parts.length === 1) return parts[0];
+    return `${parts[0][0]}.${parts[parts.length - 1]}`;
+  }
+
+  function render(container, ctx) {
+    ctx = ctx || {};
+    const apiBase = ctx.apiBase || "/api/users";
+    injectStyle();
+
+    const state = { data: null, q: "", status: "alle", module: "", internal: false, error: null };
+    let panel = null;
+
+    function toast(text, kind) {
+      if (typeof ctx.toast === "function") return ctx.toast(text, kind);
+      const region = container.querySelector(".su-live");
+      if (region) region.textContent = text;
+    }
+
+    async function api(path, opts) {
+      opts = opts || {};
+      const res = await fetch(apiBase + path, {
+        method: opts.method || "GET",
+        headers: opts.body ? { "content-type": "application/json" } : undefined,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        credentials: "same-origin",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.message || data.error || `Fehler (${res.status})`);
+        err.status = res.status;
+        err.code = data.error;
+        err.fields = data.fields;
+        throw err;
+      }
+      return data;
+    }
+
+    container.innerHTML = `
+      <div class="stack">
+        <div class="su-callouts"></div>
+        <div class="toolbar su-toolbar" role="search">
+          <div class="field su-search">
+            <label class="sr-only" for="su-q">Nutzer suchen</label>
+            <input id="su-q" type="search" placeholder="Name, Benutzername oder E-Mail" autocomplete="off">
+          </div>
+          <div class="field">
+            <label class="sr-only" for="su-status">Status</label>
+            <select id="su-status">
+              <option value="alle">Alle Status</option>
+              <option value="aktiv">Aktiv</option>
+              <option value="inaktiv">Inaktiv</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="sr-only" for="su-module">Modul</label>
+            <select id="su-module"><option value="">Alle Module</option></select>
+          </div>
+          <label class="cluster su-internal-toggle"><input type="checkbox" id="su-internal"> Interne Konten</label>
+          <button type="button" class="btn btn-ghost btn-sm su-reset hidden">Zurücksetzen</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-primary su-new">${ICON.plus} Nutzer anlegen</button>
+        </div>
+        <p class="muted su-count" aria-live="polite"></p>
+        <div class="su-list"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Nutzer werden aus Authentik geladen …</div></div>
+        <div class="sr-only su-live" role="status" aria-live="polite"></div>
+      </div>`;
+
+    const $ = (sel) => container.querySelector(sel);
+    $("#su-q").addEventListener("input", (e) => {
+      state.q = e.target.value.trim().toLowerCase();
+      renderList();
+    });
+    $("#su-status").addEventListener("change", (e) => {
+      state.status = e.target.value;
+      renderList();
+    });
+    $("#su-module").addEventListener("change", (e) => {
+      state.module = e.target.value;
+      renderList();
+    });
+    $("#su-internal").addEventListener("change", (e) => {
+      state.internal = e.target.checked;
+      load();
+    });
+    $(".su-reset").addEventListener("click", () => {
+      state.q = "";
+      state.status = "alle";
+      state.module = "";
+      $("#su-q").value = "";
+      $("#su-status").value = "alle";
+      $("#su-module").value = "";
+      renderList();
+    });
+    $(".su-new").addEventListener("click", (e) => openPanel(null, e.currentTarget));
+
+    function moduleLabel(slug) {
+      const m = state.data && state.data.modules.find((x) => x.slug === slug);
+      return m ? m.label : slug;
+    }
+
+    function renderCallouts() {
+      const box = $(".su-callouts");
+      const parts = [];
+      if (state.error) {
+        parts.push(`<div class="callout callout-danger" role="alert"><strong>! Authentik:</strong> ${esc(state.error)}</div>`);
+      } else if (state.data && state.data.mailConfigured === false) {
+        parts.push(
+          `<div class="callout">i Kein E-Mail-Konnektor eingerichtet: Einladungen und Passwort-Links werden nach dem Anlegen einmalig angezeigt und müssen von Hand weitergegeben werden.</div>`
+        );
+      }
+      box.innerHTML = parts.join("");
+    }
+
+    function filtered() {
+      if (!state.data) return [];
+      return state.data.users.filter((u) => {
+        if (state.status === "aktiv" && !u.active) return false;
+        if (state.status === "inaktiv" && u.active) return false;
+        if (state.module === "__admin" && !u.admin) return false;
+        if (state.module && state.module !== "__admin" && !u.modules.includes(state.module)) return false;
+        if (state.q) {
+          const hay = `${u.name} ${u.username} ${u.email}`.toLowerCase();
+          if (!hay.includes(state.q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function statusCell(u) {
+      return u.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>';
+    }
+
+    function modsCell(u) {
+      const chips = [];
+      if (u.admin) chips.push('<span class="badge badge-info">Administrator</span>');
+      else if (u.superuser) chips.push('<span class="badge badge-info">Superuser</span>');
+      for (const s of u.modules) chips.push(`<span class="badge">${esc(moduleLabel(s))}</span>`);
+      if (!chips.length) chips.push('<span class="muted">keine</span>');
+      return `<div class="su-mods">${chips.join("")}</div>`;
+    }
+
+    function renderList() {
+      const list = $(".su-list");
+      const active = state.q || state.status !== "alle" || state.module;
+      $(".su-reset").classList.toggle("hidden", !active);
+      if (!state.data) return;
+      const rows = filtered();
+      const total = state.data.users.length;
+      $(".su-count").textContent = rows.length === total ? `${total} Nutzer` : `${rows.length} von ${total} Nutzern`;
+      if (!rows.length) {
+        list.innerHTML = `<div class="empty-state"><p>${total ? "Kein Nutzer passt zu den Filtern." : "Noch keine Nutzer."}</p></div>`;
+        return;
+      }
+      list.innerHTML = `
+        <div class="table-wrap">
+          <table class="data-table su-table">
+            <caption class="sr-only">Nutzer mit Status, letztem Login und freigeschalteten Modulen</caption>
+            <thead><tr>
+              <th scope="col">Name</th><th scope="col" class="su-col-user">Benutzername</th><th scope="col" class="su-col-email">E-Mail</th>
+              <th scope="col">Status</th><th scope="col" class="su-col-login">Letzter Login</th><th scope="col">Module</th>
+            </tr></thead>
+            <tbody>
+              ${rows
+                .map(
+                  (u) => `<tr data-pk="${esc(u.pk)}">
+                <th scope="row"><button type="button" class="su-open" data-pk="${esc(u.pk)}">${esc(u.name || u.username)}</button>${u.readonly ? ' <span class="badge">nur lesend</span>' : ""}</th>
+                <td class="mono su-col-user">${esc(u.username)}</td>
+                <td class="su-col-email">${esc(u.email) || '<span class="muted">–</span>'}</td>
+                <td class="su-nowrap">${statusCell(u)}</td>
+                <td class="su-col-login su-nowrap">${esc(fmtDate(u.lastLogin))}</td>
+                <td>${modsCell(u)}</td>
+              </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>`;
+      list.querySelectorAll("tbody tr").forEach((tr) => {
+        tr.addEventListener("click", (e) => {
+          if (e.target.closest("button") && !e.target.closest(".su-open")) return;
+          const u = state.data.users.find((x) => String(x.pk) === tr.dataset.pk);
+          if (u) openPanel(u, tr.querySelector(".su-open"));
+        });
+      });
+    }
+
+    function fillModuleFilter() {
+      const sel = $("#su-module");
+      const keep = state.module;
+      sel.innerHTML =
+        '<option value="">Alle Module</option><option value="__admin">Administratoren</option>' +
+        state.data.modules.map((m) => `<option value="${esc(m.slug)}">${esc(m.label)}</option>`).join("");
+      sel.value = keep;
+    }
+
+    async function load() {
+      try {
+        state.data = await api(state.internal ? "/?internal=1" : "/");
+        state.error = null;
+        fillModuleFilter();
+      } catch (err) {
+        state.error = err.message;
+        state.data = state.data || null;
+        if (!state.data) $(".su-list").innerHTML = "";
+      }
+      renderCallouts();
+      renderList();
+    }
+
+    // --- Panel: Nutzer anlegen / bearbeiten -------------------------------------------------
+    function closePanel() {
+      if (!panel) return;
+      panel.overlay.remove();
+      panel.el.remove();
+      panel = null;
+      if (window.stackDialog) window.stackDialog.release();
+    }
+
+    function fieldHtml(id, label, value, attrs) {
+      return `<div class="field">
+        <label for="${id}">${label}</label>
+        <input id="${id}" name="${id.replace(/^su-f-/, "")}" value="${esc(value || "")}" ${attrs || ""} aria-describedby="${id}-err">
+        <p class="field-error" id="${id}-err"></p>
+      </div>`;
+    }
+
+    function modulesHtml(u, disabled) {
+      const me = state.data.me;
+      const ag = state.data.adminGroup;
+      const isSelf = u && me && u.username.toLowerCase() === String(me.username).toLowerCase();
+      const adminLocked = disabled || (ag.superuser && !me.superuser) || (isSelf && u.admin) || !ag.exists;
+      const adminHint = !ag.exists
+        ? "Gruppe „admins“ fehlt in Authentik."
+        : isSelf && u && u.admin
+          ? "Eigene Administratorrechte lassen sich nicht entziehen."
+          : ag.superuser && !me.superuser
+            ? "Nur Superuser können Administratoren ernennen."
+            : "Voller Zugriff auf alle Module und die Authentik-Verwaltung.";
+      const mods = state.data.modules
+        .map((m) => {
+          const on = u ? u.modules.includes(m.slug) : false;
+          return `<label><input type="checkbox" name="module" value="${esc(m.slug)}" ${on ? "checked" : ""} ${disabled ? "disabled" : ""}>
+            <span>${esc(m.label)}${m.open ? '<span class="su-hint">für alle offen</span>' : ""}</span></label>`;
+        })
+        .join("");
+      return `<fieldset class="field-group">
+          <legend>Module</legend>
+          <div class="su-modules">${mods || '<p class="muted">Keine Modulgruppen (tool-*) in Authentik gefunden.</p>'}</div>
+          ${state.data.modules.some((m) => m.open) ? '<p class="hint">„für alle offen“: Zugang haben alle Mitarbeiter; die Gruppe steuert Zuständigkeit und Benachrichtigungen.</p>' : ""}
+          <p class="field-error" id="su-f-modules-err"></p>
+        </fieldset>
+        <label class="cluster"><input type="checkbox" name="admin" ${u && u.admin ? "checked" : ""} ${adminLocked ? "disabled" : ""}>
+          <span><strong>Administrator</strong><span class="su-hint">${esc(adminHint)}</span></span></label>`;
+    }
+
+    function linkBoxHtml(invite, kind) {
+      if (!invite) return "";
+      if (invite.sent) return `<div class="callout callout-ok" role="status">✓ ${kind === "reset" ? "Link zum Zurücksetzen" : "Einladung"} per E-Mail an ${esc(invite.to)} gesendet.</div>`;
+      if (invite.error) return `<div class="callout callout-danger" role="alert">! ${esc(invite.error)}</div>`;
+      const why = invite.reason === "kein-konnektor" ? "Kein E-Mail-Konnektor eingerichtet." : invite.reason === "keine-adresse" ? "Keine E-Mail-Adresse hinterlegt." : "Die E-Mail konnte nicht gesendet werden.";
+      return `<div class="callout callout-warn" role="status">
+          <p>! ${why} Diesen Link jetzt kopieren und sicher weitergeben — er wird nur einmal angezeigt (${kind === "reset" ? "24 Stunden" : "7 Tage"} gültig).</p>
+          <div class="input-with-actions">
+            <label class="sr-only" for="su-link">Einmal-Link</label>
+            <input id="su-link" type="password" class="mono" readonly value="${esc(invite.link)}">
+            <button type="button" class="btn-icon su-reveal" aria-label="Link anzeigen" aria-pressed="false" title="Anzeigen">${ICON.eye}</button>
+            <button type="button" class="btn-icon su-copy" aria-label="Link kopieren" title="Kopieren">${ICON.copy}</button>
+          </div>
+        </div>`;
+    }
+
+    function wireLinkBox(scope) {
+      const input = scope.querySelector("#su-link");
+      if (!input) return;
+      scope.querySelector(".su-reveal").addEventListener("click", (e) => {
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        e.currentTarget.setAttribute("aria-pressed", String(show));
+        e.currentTarget.setAttribute("aria-label", show ? "Link verbergen" : "Link anzeigen");
+      });
+      scope.querySelector(".su-copy").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        try {
+          await navigator.clipboard.writeText(input.value);
+          btn.innerHTML = ICON.check;
+          toast("Link kopiert.");
+          setTimeout(() => (btn.innerHTML = ICON.copy), 1500);
+        } catch {
+          input.type = "text";
+          input.select();
+          toast("Kopieren nicht möglich – Link ist markiert.", "warn");
+        }
+      });
+    }
+
+    function showFieldErrors(scope, fields) {
+      scope.querySelectorAll(".field-error").forEach((p) => (p.textContent = ""));
+      scope.querySelectorAll("[aria-invalid]").forEach((el) => el.removeAttribute("aria-invalid"));
+      let first = null;
+      for (const [k, msg] of Object.entries(fields || {})) {
+        const p = scope.querySelector(`#su-f-${k}-err`);
+        if (p) p.textContent = msg;
+        const input = scope.querySelector(`#su-f-${k}`);
+        if (input) {
+          input.setAttribute("aria-invalid", "true");
+          first = first || input;
+        }
+      }
+      if (first) first.focus();
+    }
+
+    function readAccess(scope) {
+      return {
+        modules: [...scope.querySelectorAll('input[name="module"]:checked')].map((i) => i.value),
+        admin: Boolean(scope.querySelector('input[name="admin"]') && scope.querySelector('input[name="admin"]').checked),
+      };
+    }
+
+    // resultHtml: Meldung, die oben im Panel stehen soll (z. B. Einladungslink nach dem Anlegen).
+    function openPanel(user, opener, resultHtml) {
+      closePanel();
+      if (!state.data) return;
+      const isNew = !user;
+      const me = state.data.me;
+      const readonly = Boolean(user && user.readonly);
+      const isSelf = user && me && user.username.toLowerCase() === String(me.username).toLowerCase();
+      const overlay = document.createElement("div");
+      overlay.className = "sidepanel-overlay";
+      const el = document.createElement("aside");
+      el.className = "sidepanel";
+      el.setAttribute("role", "dialog");
+      el.setAttribute("aria-modal", "true");
+      el.setAttribute("aria-labelledby", "su-panel-title");
+      const title = isNew ? "Nutzer anlegen" : user.name || user.username;
+      el.innerHTML = `
+        <div class="sidepanel-head">
+          <h2 id="su-panel-title">${esc(title)}</h2>
+          <button type="button" class="icon-btn su-close" aria-label="Schließen">${ICON.close}</button>
+        </div>
+        <div class="sidepanel-body">
+          <div class="su-result"></div>
+          ${
+            isNew
+              ? `<form class="su-section su-create stack" novalidate>
+                  ${fieldHtml("su-f-name", "Name", "", 'autocomplete="off" required')}
+                  ${fieldHtml("su-f-username", "Benutzername", "", 'class="mono" autocomplete="off" spellcheck="false" required')}
+                  ${fieldHtml("su-f-email", "E-Mail", "", 'type="email" autocomplete="off" required')}
+                  ${modulesHtml(null, false)}
+                  <p class="hint">${state.data.mailConfigured === false ? "Nach dem Anlegen wird ein Einladungslink angezeigt (kein E-Mail-Konnektor)." : "Der neue Nutzer bekommt eine Einladung per E-Mail und legt darüber sein Passwort fest."}</p>
+                  <div class="su-actions"><button type="submit" class="btn btn-primary">Nutzer anlegen</button></div>
+                </form>`
+              : `
+                ${readonly ? `<div class="callout">i ${user.internal ? "Internes Konto bzw. Dienstkonto – hier nur lesend." : "Superuser können nur von Superusern geändert werden."}</div>` : ""}
+                <dl class="facts">
+                  <div><dt>Benutzername</dt><dd class="mono">${esc(user.username)}</dd></div>
+                  <div><dt>Status</dt><dd>${statusCell(user)}</dd></div>
+                  <div><dt>Letzter Login</dt><dd>${esc(fmtDate(user.lastLogin))}</dd></div>
+                </dl>
+                <form class="su-section su-edit stack" novalidate>
+                  <h3>Stammdaten</h3>
+                  ${fieldHtml("su-f-name", "Name", user.name, readonly ? "disabled" : 'autocomplete="off"')}
+                  ${fieldHtml("su-f-email", "E-Mail", user.email, readonly ? "disabled" : 'type="email" autocomplete="off"')}
+                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Stammdaten speichern</button></div>'}
+                </form>
+                <form class="su-section su-access stack" novalidate>
+                  <h3>Rechte</h3>
+                  ${modulesHtml(user, readonly)}
+                  ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rechte speichern</button></div>'}
+                </form>
+                ${
+                  readonly
+                    ? ""
+                    : `<div class="su-section">
+                  <h3>Konto</h3>
+                  <div class="su-actions">
+                    ${user.active ? '<button type="button" class="btn btn-secondary su-reset-pw">Passwort zurücksetzen</button>' : ""}
+                    ${user.active ? (isSelf ? "" : '<button type="button" class="btn btn-danger su-toggle">Deaktivieren</button>') : '<button type="button" class="btn btn-secondary su-toggle">Aktivieren</button>'}
+                  </div>
+                  <p class="hint">${isSelf ? "Das eigene Konto lässt sich hier nicht deaktivieren." : user.active ? "Deaktivieren sperrt die Anmeldung sofort und beendet laufende Sitzungen. Gelöscht wird niemand." : "Das Konto ist gesperrt. Aktivieren erlaubt die Anmeldung wieder."}</p>
+                </div>`
+                }`
+          }
+        </div>`;
+      document.body.appendChild(overlay);
+      document.body.appendChild(el);
+      panel = { el, overlay, user, opener };
+      overlay.addEventListener("click", closePanel);
+      el.querySelector(".su-close").addEventListener("click", closePanel);
+      if (window.stackDialog) window.stackDialog.trap(el, { onClose: closePanel });
+      else el.addEventListener("keydown", (e) => e.key === "Escape" && closePanel());
+
+      const result = el.querySelector(".su-result");
+      const setResult = (html) => {
+        result.innerHTML = html;
+        wireLinkBox(result);
+        if (html) result.scrollIntoView({ block: "nearest" });
+      };
+      const busy = async (btn, fn) => {
+        if (btn) btn.disabled = true;
+        try {
+          await fn();
+        } catch (err) {
+          if (err.fields) showFieldErrors(el, err.fields);
+          setResult(`<div class="callout callout-danger" role="alert">! ${esc(err.message)}</div>`);
+        } finally {
+          if (btn && btn.isConnected) btn.disabled = false;
+        }
+      };
+      const afterChange = async (updated) => {
+        await load();
+        const fresh = state.data && state.data.users.find((x) => x.pk === (updated && updated.pk));
+        return fresh || updated;
+      };
+
+      if (isNew) {
+        const form = el.querySelector(".su-create");
+        const nameIn = form.querySelector("#su-f-name");
+        const userIn = form.querySelector("#su-f-username");
+        let touched = false;
+        userIn.addEventListener("input", () => (touched = userIn.value !== ""));
+        nameIn.addEventListener("input", () => {
+          if (!touched) userIn.value = suggestUsername(nameIn.value);
+        });
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const btn = form.querySelector('button[type="submit"]');
+          busy(btn, async () => {
+            const body = { name: nameIn.value, username: userIn.value, email: form.querySelector("#su-f-email").value, ...readAccess(form) };
+            const r = await api("/", { method: "POST", body });
+            toast(`${r.user.name || r.user.username} angelegt.`);
+            const fresh = await afterChange(r.user);
+            openPanel(fresh, opener, linkBoxHtml(r.invite, "invite"));
+          });
+        });
+        nameIn.focus();
+        return;
+      }
+
+      const edit = el.querySelector(".su-edit");
+      if (edit && !readonly) {
+        edit.addEventListener("submit", (e) => {
+          e.preventDefault();
+          busy(edit.querySelector('button[type="submit"]'), async () => {
+            const body = { name: edit.querySelector("#su-f-name").value, email: edit.querySelector("#su-f-email").value };
+            const r = await api(`/${user.pk}`, { method: "PATCH", body });
+            showFieldErrors(el, {});
+            toast("Stammdaten gespeichert.");
+            panel.user = await afterChange(r.user);
+            el.querySelector("#su-panel-title").textContent = panel.user.name || panel.user.username;
+            setResult('<div class="callout callout-ok" role="status">✓ Stammdaten gespeichert.</div>');
+          });
+        });
+      }
+      const access = el.querySelector(".su-access");
+      if (access && !readonly) {
+        access.addEventListener("submit", (e) => {
+          e.preventDefault();
+          busy(access.querySelector('button[type="submit"]'), async () => {
+            const r = await api(`/${user.pk}/access`, { method: "PUT", body: readAccess(access) });
+            toast("Rechte gespeichert.");
+            panel.user = await afterChange(r.user);
+            setResult('<div class="callout callout-ok" role="status">✓ Rechte gespeichert. Sie gelten ab der nächsten Anmeldung bzw. Sitzungserneuerung.</div>');
+          });
+        });
+      }
+      const resetBtn = el.querySelector(".su-reset-pw");
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          if (!window.confirm(`Neuen Link zum Festlegen des Passworts für ${user.name || user.username} erzeugen?`)) return;
+          busy(resetBtn, async () => {
+            const r = await api(`/${user.pk}/reset-password`, { method: "POST" });
+            setResult(linkBoxHtml(r.invite, "reset"));
+            const linkInput = el.querySelector("#su-link");
+            if (linkInput) linkInput.focus();
+          });
+        });
+      }
+      const toggle = el.querySelector(".su-toggle");
+      if (toggle) {
+        toggle.addEventListener("click", () => {
+          const deactivate = user.active;
+          if (deactivate && !window.confirm(`${user.name || user.username} deaktivieren? Die Anmeldung wird sofort gesperrt.`)) return;
+          busy(toggle, async () => {
+            const r = await api(`/${user.pk}/${deactivate ? "deactivate" : "activate"}`, { method: "POST" });
+            toast(deactivate ? "Nutzer deaktiviert." : "Nutzer aktiviert.");
+            const fresh = await afterChange(r.user);
+            openPanel(fresh, opener);
+          });
+        });
+      }
+      if (resultHtml) setResult(resultHtml);
+      const first = el.querySelector("#su-link") || el.querySelector("#su-f-name:not([disabled])") || el.querySelector(".su-close");
+      first.focus();
+    }
+
+    load();
+    return { reload: load, destroy: closePanel };
+  }
+
+  window.settingsUsers = { render, _suggestUsername: suggestUsername };
+})();
