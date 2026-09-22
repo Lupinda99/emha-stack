@@ -1,0 +1,90 @@
+/* settings — nur was es ausschließlich hier gibt. Seitenrahmen, .card, .data-table, .badge, .tabs,
+   .field, .callout, .fold, .facts, .toast usw. kommen aus shared/tokens.css (shared/design.html).
+   Farben nur über Tokens, nie als Hex-Wert — so stimmen hell und dunkel ohne eigenen Block. */
+
+:root { --page-max: var(--w-page); }
+
+#view { margin-top: var(--space-5); }
+#view:focus { outline: none; }
+#view .stack-lg { display: flex; flex-direction: column; gap: var(--space-5); }
+
+:where(.skip-link) {
+  position: absolute;
+  left: var(--space-3);
+  top: var(--space-3);
+  z-index: 100;
+  transform: translateY(-200%);
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--accent-solid);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  text-decoration: none;
+}
+:where(.skip-link):focus { transform: translateY(0); }
+
+.view-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.view-actions .btn { min-height: 44px; }
+.view-actions svg, .form-actions svg { vertical-align: -3px; }
+
+.small { font-size: var(--fs-xs); }
+.nowrap { white-space: nowrap; }
+
+/* Ankreuzfelder mit Beschriftung in einer Zeile (Formularfelder selbst brauchen keine Klasse). */
+.check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); min-height: 32px; }
+.check[hidden] { display: none; }
+.kind-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+
+.form-actions { display: flex; gap: var(--space-2); }
+.form-actions .btn { min-height: 44px; }
+.form-error[hidden] { display: none; }
+section[hidden], .imap-fields[hidden] { display: none; }
+
+/* Mein Konto: Gruppenzeilen der Ereignistabelle. */
+.notify-table .group-row th {
+  background: var(--surface-subtle);
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-secondary);
+}
+.state-word { min-width: 2.2em; display: inline-block; }
+.notify-table td, .defaults-table td { vertical-align: middle; }
+
+/* Geschäftszeiten: kompakte Zeitfelder. */
+.hours-table input[type="time"] { width: auto; min-width: 7.5rem; }
+.hours-table td, .hours-table th { vertical-align: middle; }
+
+/* Anleitung M365 */
+.guide { margin: var(--space-2) 0 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); font-size: var(--fs-sm); max-width: var(--measure); }
+.guide code { font-size: .92em; overflow-wrap: anywhere; }
+
+.test-result:empty { display: none; }
+
+/* Protokoll: vorher/nachher nebeneinander, auf dem Telefon untereinander. */
+.audit-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-3); margin-top: var(--space-2); }
+.audit-diff pre {
+  margin: 0;
+  max-height: 20rem;
+  overflow: auto;
+  font-size: var(--fs-xs);
+  background: var(--surface-subtle);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-table td { vertical-align: top; }
+
+.empty-state svg { color: var(--text-secondary); }
+
+@media (max-width: 640px) {
+  /* Geschäftszeiten auf dem Telefon: je Tag zwei Zeilen (Tag + geschlossen, darunter von/bis). */
+  .hours-table, .hours-table tbody { display: block; }
+  .hours-table thead { display: none; }
+  .hours-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+  .hours-table th, .hours-table td { display: block; border: 0; padding: 0; }
+  .hours-table input[type="time"] { width: 100%; min-width: 0; }
+  .view-actions { width: 100%; }
+  .view-actions .btn { flex: 1 1 auto; }
+}

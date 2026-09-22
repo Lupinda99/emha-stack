@@ -1,0 +1,611 @@
+// settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
+// (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
+// Benutzer & Rechte · Protokoll (nur Administratoren; der Server prüft jede Admin-Route selbst).
+//
+// Benutzer & Rechte baut routes/users.js + public/users.js (eigener Teil, Vertrag Abschnitt 8):
+// diese Datei lädt /users.js nach und ruft window.settingsUsers.render(container, ctx). Fehlt die
+// Datei, zeigt der Reiter einen leeren Zustand.
+(function () {
+  "use strict";
+
+  const view = document.getElementById("view");
+  const tabsEl = document.getElementById("tabs");
+  const titleEl = document.getElementById("view-title");
+  const actionsEl = document.getElementById("view-actions");
+  let me = { username: "", name: "", email: "", isAdmin: false, mailConfigured: false, usersModule: false, domain: "", brandName: "" };
+
+  // --- Hilfen -----------------------------------------------------------------------------------
+  function escapeHtml(str) {
+    const d = document.createElement("div");
+    d.textContent = str == null ? "" : String(str);
+    return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+  function fmtDate(ts) {
+    return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+  }
+  async function api(path, opts) {
+    const o = opts || {};
+    const res = await fetch(path, {
+      method: o.method || "GET",
+      headers: o.body !== undefined ? { "content-type": "application/json" } : undefined,
+      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || "Fehler (" + res.status + ")");
+      err.status = res.status;
+      err.fields = data.fields || null;
+      err.data = data;
+      throw err;
+    }
+    return data;
+  }
+  function toast(message, variant) {
+    if (window.stackShell && typeof window.stackShell.toast === "function") return window.stackShell.toast(message, variant);
+    const region = document.getElementById("toast-region");
+    if (!region) return;
+    const t = document.createElement("div");
+    t.className = "toast" + (variant === "warn" ? " toast-warn" : variant === "danger" ? " toast-danger" : "");
+    t.textContent = message;
+    region.appendChild(t);
+    setTimeout(() => t.remove(), 5000);
+  }
+
+  // Inline-SVG im Stil der übrigen Apps (24er Raster, currentColor), nie Emoji.
+  const ICON = {
+    eye: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+    plug: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6"></path><path d="M15 2v6"></path><path d="M6 8h12v4a6 6 0 0 1-12 0z"></path><path d="M12 18v4"></path></svg>',
+    mail: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22 6 12 13 2 6"></polyline></svg>',
+    users: '<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
+  };
+
+  // Status nie nur per Farbe: Zeichen + Wort.
+  function stateBadge(ok, yes, no) {
+    return ok ? '<span class="badge badge-ok">✓ ' + escapeHtml(yes) + "</span>" : '<span class="badge">– ' + escapeHtml(no) + "</span>";
+  }
+
+  // Felder mit Fehlermeldungen des Servers versehen (fields: { "smtp.host": "…" }).
+  function showFieldErrors(form, fields) {
+    form.querySelectorAll(".field-error[data-generated]").forEach((e) => e.remove());
+    form.querySelectorAll("[aria-invalid]").forEach((e) => e.removeAttribute("aria-invalid"));
+    let first = null;
+    Object.entries(fields || {}).forEach(([name, msg]) => {
+      const input = form.querySelector('[name="' + CSS.escape(name) + '"]') || form.querySelector('[data-error-for="' + CSS.escape(name) + '"]');
+      const host = input ? input.closest(".field") || input.closest("fieldset") || input.parentElement : form;
+      const err = document.createElement("span");
+      err.className = "field-error";
+      err.dataset.generated = "1";
+      err.textContent = msg;
+      host.appendChild(err);
+      if (input && input.matches("input,select,textarea")) {
+        input.setAttribute("aria-invalid", "true");
+        if (!first) first = input;
+      }
+    });
+    if (first) first.focus();
+  }
+  function formError(form, message) {
+    const el = form.querySelector(".form-error");
+    if (!el) return;
+    el.textContent = message || "";
+    el.hidden = !message;
+  }
+
+  // Passwort-/Geheimnisfeld (Bauregel 4): maskiert, Auge zum Aufdecken, Kopieren. Gespeicherte
+  // Werte kommen nie zurück — das Feld zeigt nur „gespeichert", leer lassen = unverändert.
+  function secretField(name, label, isSet, clearName) {
+    const id = "f-" + name.replace(/\W/g, "-");
+    return (
+      '<div class="field">' +
+      '<label for="' + id + '">' + escapeHtml(label) + "</label>" +
+      '<div class="input-with-actions">' +
+      '<input id="' + id + '" name="' + escapeHtml(name) + '" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
+      (isSet ? "gespeichert — leer lassen = unverändert" : "noch nicht gesetzt") + '">' +
+      '<button type="button" class="btn-icon" data-reveal="' + id + '" aria-label="' + escapeHtml(label) + ' anzeigen" aria-pressed="false">' + ICON.eye + "</button>" +
+      '<button type="button" class="btn-icon" data-copy="' + id + '" aria-label="' + escapeHtml(label) + ' kopieren">' + ICON.copy + "</button>" +
+      "</div>" +
+      '<span class="hint">' + (isSet ? "✓ Gespeichert (verschlüsselt). Wird nie wieder angezeigt." : "– Noch nicht gespeichert.") + "</span>" +
+      (isSet && clearName ? '<label class="check"><input type="checkbox" name="' + escapeHtml(clearName) + '"> Gespeicherten Wert entfernen</label>' : "") +
+      "</div>"
+    );
+  }
+  document.addEventListener("click", (ev) => {
+    const reveal = ev.target.closest("[data-reveal]");
+    if (reveal) {
+      const input = document.getElementById(reveal.dataset.reveal);
+      if (!input) return;
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      reveal.setAttribute("aria-pressed", show ? "true" : "false");
+      reveal.innerHTML = show ? ICON.eyeOff : ICON.eye;
+      return;
+    }
+    const copy = ev.target.closest("[data-copy]");
+    if (copy) {
+      const input = document.getElementById(copy.dataset.copy);
+      if (!input) return;
+      if (!input.value) {
+        toast("Nichts zu kopieren — gespeicherte Werte werden nicht angezeigt.", "warn");
+        return;
+      }
+      navigator.clipboard.writeText(input.value).then(
+        () => toast("In die Zwischenablage kopiert."),
+        () => toast("Kopieren nicht möglich.", "warn")
+      );
+    }
+  });
+
+  // --- Reiter und Routen ------------------------------------------------------------------------
+  const TABS = [
+    { id: "konto", label: "Mein Konto", admin: false, render: renderKonto },
+    { id: "unternehmen", label: "Unternehmen", admin: true, render: renderCompany },
+    { id: "email", label: "E-Mail", admin: true, render: renderMail },
+    { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
+    { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
+  ];
+  function visibleTabs() {
+    return TABS.filter((t) => !t.admin || me.isAdmin);
+  }
+  function currentTab() {
+    const id = (location.hash.replace(/^#\/?/, "").split("/")[0] || "konto").toLowerCase();
+    return visibleTabs().find((t) => t.id === id) || visibleTabs()[0];
+  }
+  function renderTabs(active) {
+    tabsEl.innerHTML = visibleTabs()
+      .map((t) => '<button type="button" class="tab-btn" role="tab" id="tab-' + t.id + '" aria-controls="view" aria-selected="' + (t.id === active.id) + '" tabindex="' + (t.id === active.id ? "0" : "-1") + '" data-tab="' + t.id + '">' + escapeHtml(t.label) + "</button>")
+      .join("");
+    view.setAttribute("aria-labelledby", "tab-" + active.id);
+    if (typeof window.wireTablist === "function") {
+      window.wireTablist(tabsEl, (tab) => {
+        location.hash = "#/" + tab.dataset.tab;
+      });
+    }
+    tabsEl.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { location.hash = "#/" + b.dataset.tab; }));
+  }
+  async function route() {
+    const tab = currentTab();
+    renderTabs(tab);
+    titleEl.textContent = "Einstellungen";
+    actionsEl.innerHTML = "";
+    view.innerHTML = '<div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div>';
+    try {
+      await tab.render();
+    } catch (err) {
+      view.innerHTML = '<div class="callout callout-danger">! ' + escapeHtml(err.status === 403 ? "Dieser Bereich ist Administratoren vorbehalten." : err.message) + "</div>";
+    }
+  }
+  window.addEventListener("hashchange", () => {
+    route().then(() => {
+      const t = document.getElementById("tab-" + currentTab().id);
+      if (t && document.activeElement && document.activeElement.closest && document.activeElement.closest("#tabs")) t.focus();
+    });
+  });
+
+  // --- Mein Konto -------------------------------------------------------------------------------
+  async function renderKonto() {
+    const data = await api("/api/me/notifications");
+    const groups = {};
+    data.events.forEach((e) => { (groups[e.appLabel] = groups[e.appLabel] || []).push(e); });
+    const rows = Object.entries(groups)
+      .map(([app, list]) =>
+        '<tr class="group-row"><th colspan="3" scope="colgroup">' + escapeHtml(app) + "</th></tr>" +
+        list
+          .map((e) => {
+            const id = "n-" + e.event.replace(/\W/g, "-");
+            const hint = e.own === null ? "Vorgabe" : "eigene Wahl";
+            return (
+              "<tr>" +
+              '<td><label for="' + id + '">' + escapeHtml(e.label) + "</label></td>" +
+              '<td class="muted">' + escapeHtml(e.audience) + "</td>" +
+              '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-event="' + escapeHtml(e.event) + '"' + (e.mail ? " checked" : "") + '> <span class="state-word">' + (e.mail ? "an" : "aus") + "</span></label>" +
+              ' <span class="small muted">(' + hint + ")</span>" +
+              (e.own !== null ? ' <button type="button" class="btn btn-ghost btn-sm" data-reset="' + escapeHtml(e.event) + '">Zurück zur Vorgabe</button>' : "") +
+              "</td></tr>"
+            );
+          })
+          .join("")
+      )
+      .join("");
+    view.innerHTML =
+      '<section class="card stack">' +
+      "<h2>Benachrichtigungen per E-Mail</h2>" +
+      (data.email
+        ? '<p class="muted">Mails gehen an <strong>' + escapeHtml(data.email) + '</strong> — die Adresse aus Ihrem Konto. <a href="#" data-link="profile">Profil bearbeiten</a></p>'
+        : '<div class="callout callout-warn">! Für Ihr Konto ist keine E-Mail-Adresse hinterlegt. <a href="#" data-link="profile">Profil bearbeiten</a></div>') +
+      (data.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Ihre Auswahl bleibt gespeichert.</div>') +
+      '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Wer bekommt es</th><th scope="col">Per E-Mail</th></tr></thead><tbody>' +
+      rows +
+      "</tbody></table></div>" +
+      '<p class="small muted">Über Ihre eigenen Aktionen bekommen Sie keine Mail. Die Glocke in den Apps bleibt davon unberührt.</p>' +
+      "</section>";
+    if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
+    view.querySelectorAll("[data-event]").forEach((cb) =>
+      cb.addEventListener("change", async () => {
+        cb.disabled = true;
+        try {
+          await api("/api/me/notifications", { method: "PUT", body: { [cb.dataset.event]: cb.checked } });
+          toast("Gespeichert.");
+          await renderKonto();
+          document.getElementById(cb.id)?.focus();
+        } catch (err) {
+          cb.checked = !cb.checked;
+          cb.disabled = false;
+          toast(err.message, "danger");
+        }
+      })
+    );
+    view.querySelectorAll("[data-reset]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/me/notifications", { method: "PUT", body: { [b.dataset.reset]: null } });
+          toast("Auf Vorgabe zurückgesetzt.");
+          await renderKonto();
+        } catch (err) {
+          toast(err.message, "danger");
+        }
+      })
+    );
+  }
+
+  // --- Unternehmen ------------------------------------------------------------------------------
+  const DAYS = [["mon", "Montag"], ["tue", "Dienstag"], ["wed", "Mittwoch"], ["thu", "Donnerstag"], ["fri", "Freitag"], ["sat", "Samstag"], ["sun", "Sonntag"]];
+  function textField(name, label, value, opts) {
+    const o = opts || {};
+    const id = "f-" + name.replace(/\W/g, "-");
+    return (
+      '<div class="field"><label for="' + id + '">' + escapeHtml(label) + (o.required ? " *" : "") + "</label>" +
+      '<input id="' + id + '" name="' + name + '" type="' + (o.type || "text") + '" value="' + escapeHtml(value || "") + '"' +
+      (o.autocomplete ? ' autocomplete="' + o.autocomplete + '"' : "") + (o.placeholder ? ' placeholder="' + escapeHtml(o.placeholder) + '"' : "") + (o.inputmode ? ' inputmode="' + o.inputmode + '"' : "") + ">" +
+      (o.hint ? '<span class="hint">' + escapeHtml(o.hint) + "</span>" : "") +
+      "</div>"
+    );
+  }
+  async function renderCompany() {
+    const { company: c, brand } = await api("/api/company");
+    const hours = DAYS.map(([d, label]) => {
+      const h = (c.hours && c.hours[d]) || { closed: true };
+      return (
+        '<tr data-day="' + d + '"><th scope="row">' + label + "</th>" +
+        '<td><label class="check"><input type="checkbox" name="hours.' + d + '.closed"' + (h.closed ? " checked" : "") + "> geschlossen</label></td>" +
+        '<td><label class="sr-only" for="h-' + d + '-from">' + label + " von</label><input id=\"h-" + d + '-from" name="hours.' + d + '.from" type="time" value="' + escapeHtml(h.from || "") + '"' + (h.closed ? " disabled" : "") + "></td>" +
+        '<td><label class="sr-only" for="h-' + d + '-to">' + label + " bis</label><input id=\"h-" + d + '-to" name="hours.' + d + '.to" type="time" value="' + escapeHtml(h.to || "") + '"' + (h.closed ? " disabled" : "") + "></td></tr>"
+      );
+    }).join("");
+    view.innerHTML =
+      '<form class="stack-lg" id="company-form" novalidate>' +
+      '<section class="card stack"><h2>Firma</h2>' +
+      textField("name", "Firmenname", c.name, { required: true, autocomplete: "organization" }) +
+      '<div class="field-row">' + textField("street", "Straße und Hausnummer", c.street, { autocomplete: "street-address" }) + "</div>" +
+      '<div class="field-row">' + textField("zip", "PLZ", c.zip, { autocomplete: "postal-code", inputmode: "numeric" }) + textField("city", "Ort", c.city, { autocomplete: "address-level2" }) + textField("country", "Land", c.country, { autocomplete: "country-name" }) + "</div>" +
+      '<div class="field-row">' + textField("phone", "Telefon", c.phone, { type: "tel", autocomplete: "tel" }) + textField("email", "E-Mail", c.email, { type: "email", autocomplete: "email" }) + "</div>" +
+      '<div class="field-row">' + textField("website", "Website", c.website, { placeholder: "https://www.beispiel.de" }) + textField("vatId", "USt-ID", c.vatId, { placeholder: "DE123456789" }) + "</div>" +
+      "</section>" +
+      '<section class="card stack"><h2>Geschäftszeiten</h2><p class="muted small">Zeitzone Europe/Berlin.</p>' +
+      '<div class="table-wrap"><table class="data-table hours-table" data-error-for="hours"><thead><tr><th scope="col">Tag</th><th scope="col">Status</th><th scope="col">von</th><th scope="col">bis</th></tr></thead><tbody>' + hours + "</tbody></table></div>" +
+      '<div class="hours-errors" data-error-for="hours.mon"></div>' +
+      "</section>" +
+      '<section class="card stack"><h2>Absender für Mails</h2>' +
+      textField("senderName", "Absendername", c.senderName, { hint: "Steht in jeder Mail als Absender, z. B. „Muster IT Service“." }) +
+      '<div class="field"><label for="f-signature">E-Mail-Signatur</label><textarea id="f-signature" name="signature" rows="5">' + escapeHtml(c.signature || "") + '</textarea><span class="hint">Nur Text. Die Apps hängen sie an, wo es passt (z. B. Ticketantworten).</span></div>' +
+      "</section>" +
+      '<section class="card stack"><h2>Marke und Domain</h2><p class="muted small">Kommen aus der Installation (.env) und lassen sich hier nicht ändern.</p>' +
+      '<dl class="facts"><div class="fact"><dt>Marke</dt><dd>' + escapeHtml(brand.brandName) + '</dd></div><div class="fact"><dt>Domain</dt><dd class="mono">' + escapeHtml(brand.domain) + "</dd></div></dl>" +
+      "</section>" +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
+      "</form>";
+    const form = document.getElementById("company-form");
+    form.querySelectorAll('input[name$=".closed"]').forEach((cb) =>
+      cb.addEventListener("change", () => {
+        const row = cb.closest("tr");
+        row.querySelectorAll('input[type="time"]').forEach((t) => {
+          t.disabled = cb.checked;
+          if (!cb.checked && !t.value) t.value = t.name.endsWith(".from") ? "08:00" : "17:00";
+        });
+      })
+    );
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = new FormData(form);
+      const body = { hours: {} };
+      ["name", "street", "zip", "city", "country", "phone", "email", "website", "vatId", "senderName", "signature"].forEach((k) => { body[k] = f.get(k) || ""; });
+      DAYS.forEach(([d]) => {
+        body.hours[d] = { closed: !!form.querySelector('[name="hours.' + d + '.closed"]').checked, from: form.querySelector('[name="hours.' + d + '.from"]').value, to: form.querySelector('[name="hours.' + d + '.to"]').value };
+      });
+      formError(form, "");
+      try {
+        await api("/api/company", { method: "PUT", body });
+        toast("Unternehmensdaten gespeichert.");
+        await renderCompany();
+      } catch (err) {
+        formError(form, err.message);
+        if (err.fields) {
+          // Geschäftszeiten-Fehler an die Tageszeile hängen.
+          const mapped = {};
+          Object.entries(err.fields).forEach(([k, v]) => { mapped[k.startsWith("hours.") ? k + ".from" : k] = v; });
+          showFieldErrors(form, mapped);
+        }
+      }
+    });
+  }
+
+  // --- E-Mail-Konnektor -------------------------------------------------------------------------
+  let mailState = null;
+  function kindLabel(kind) {
+    return kind === "smtp" ? "SMTP/IMAP" : kind === "m365" ? "Microsoft 365" : "keiner";
+  }
+  function mailStatusCard(v) {
+    const st = v.status;
+    const rt = v.runtime || {};
+    const errLine = (label, msg, at) => (msg ? '<div class="fact"><dt>' + label + '</dt><dd><span class="badge badge-danger">! Fehler</span> ' + escapeHtml(msg) + ' <span class="muted small">(' + fmtDate(at) + ")</span></dd></div>" : "");
+    return (
+      '<section class="card stack" aria-labelledby="mail-status-h"><h2 id="mail-status-h">Status</h2><dl class="facts">' +
+      '<div class="fact"><dt>Konnektor</dt><dd>' + stateBadge(st.configured, "eingerichtet: " + kindLabel(st.kind), "nicht eingerichtet") + "</dd></div>" +
+      (st.from ? '<div class="fact"><dt>Absender</dt><dd>' + escapeHtml((v.senderName ? v.senderName + " " : "") + "<" + st.from + ">") + "</dd></div>" : "") +
+      '<div class="fact"><dt>Zuletzt gesendet</dt><dd>' + fmtDate(rt.lastSentAt) + "</dd></div>" +
+      '<div class="fact"><dt>Eingang Service Desk</dt><dd>' + (v.inboundLockedByEnv ? '<span class="badge badge-info">• durch Umgebung belegt</span>' : stateBadge(st.inbound, "aktiv", "aus")) + (rt.lastFetchAt ? ' <span class="muted small">zuletzt abgeholt ' + fmtDate(rt.lastFetchAt) + "</span>" : "") + "</dd></div>" +
+      '<div class="fact"><dt>Letzter Verbindungstest</dt><dd>' + (rt.lastVerifiedAt ? "✓ " + fmtDate(rt.lastVerifiedAt) : "—") + "</dd></div>" +
+      errLine("Letzter Sendefehler", rt.lastSendError, rt.lastSendErrorAt) +
+      errLine("Letzter Abruffehler", rt.lastFetchError, rt.lastFetchErrorAt) +
+      errLine("Letzter Testfehler", rt.lastVerifyError, rt.lastVerifyErrorAt) +
+      '</dl><p class="test-result" role="status" aria-live="polite"></p></section>'
+    );
+  }
+  const M365_GUIDE =
+    '<details class="fold"><summary>Einrichtung in Microsoft Entra ID (Anleitung)</summary><ol class="guide">' +
+    "<li>Im Entra Admin Center unter <em>App-Registrierungen</em> → <em>Neue Registrierung</em> eine App anlegen (Name z. B. „Werkzeug-Stack Mail“, nur dieses Verzeichnis, <strong>keine</strong> Umleitungs-URI).</li>" +
+    "<li>Auf der Übersichtsseite <em>Verzeichnis-ID (Mandant)</em> und <em>Anwendungs-ID (Client)</em> kopieren und hier eintragen.</li>" +
+    "<li>Unter <em>Zertifikate &amp; Geheimnisse</em> einen <em>geheimen Clientschlüssel</em> erstellen und den <strong>Wert</strong> (nicht die ID) hier eintragen. Ablaufdatum notieren.</li>" +
+    "<li>Unter <em>API-Berechtigungen</em> → <em>Microsoft Graph</em> → <em>Anwendungsberechtigungen</em>: <code>Mail.Send</code>, für den Eingang zusätzlich <code>Mail.ReadWrite</code>. Danach <em>Administratorzustimmung erteilen</em>.</li>" +
+    "<li>Empfohlen: die App auf genau dieses Postfach begrenzen — per Exchange-Online-PowerShell <code>New-ApplicationAccessPolicy -AccessRight RestrictAccess -AppId &lt;Client-ID&gt; -PolicyScopeGroupId &lt;Postfach oder E-Mail-aktivierte Sicherheitsgruppe&gt;</code> oder mit <em>RBAC for Applications</em> (Management Scope + Rolle „Application Mail.Send“).</li>" +
+    "<li>Speichern, dann „Verbindung testen“ und „Testmail an mich“.</li>" +
+    "</ol></details>";
+
+  function mailForm(v) {
+    const c = v.config || {};
+    const s = c.smtp || { security: "starttls" };
+    const i = c.imap || {};
+    const m = c.m365 || {};
+    const kind = c.kind || "none";
+    const radio = (val, label) => '<label class="check"><input type="radio" name="kind" value="' + val + '"' + (kind === val ? " checked" : "") + "> " + label + "</label>";
+    const secOpt = (val, label) => '<option value="' + val + '"' + (s.security === val ? " selected" : "") + ">" + label + "</option>";
+    return (
+      '<form class="stack-lg" id="mail-form" novalidate autocomplete="off">' +
+      '<section class="card stack"><h2>Art des Konnektors</h2>' +
+      '<fieldset class="kind-choice" data-error-for="kind"><legend class="sr-only">Art des Konnektors</legend>' +
+      radio("none", "Kein Konnektor") + radio("smtp", "SMTP/IMAP (eigener Mailserver)") + radio("m365", "Microsoft 365 (OAuth)") +
+      "</fieldset>" +
+      '<p class="muted small">Ein zentrales Postfach für den ganzen Stack. Apps mit eigenem SMTP in der Umgebung (z. B. TICKETS_SMTP_*) nutzen weiterhin ihren eigenen Versand.</p>' +
+      "</section>" +
+      // SMTP / IMAP
+      '<section class="card stack" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Ausgang (SMTP)</h2>" +
+      '<div class="field-row">' + textField("smtp.host", "Server", s.host, { placeholder: "smtp.firma.de" }) + textField("smtp.port", "Port", s.port, { inputmode: "numeric", placeholder: "587" }) + "</div>" +
+      '<div class="field"><label for="f-smtp-security">Verschlüsselung</label><select id="f-smtp-security" name="smtp.security">' +
+      secOpt("starttls", "STARTTLS (Port 587)") + secOpt("tls", "TLS (Port 465)") + secOpt("none", "keine") + "</select></div>" +
+      '<label class="check plain-relay"' + (s.security === "none" ? "" : " hidden") + '><input type="checkbox" name="smtp.allowPlain"' + (s.allowPlain ? " checked" : "") + '> internes Relay ohne Verschlüsselung (nur im eigenen Netz)</label>' +
+      '<div class="field-row">' + textField("smtp.user", "Benutzer", s.user, { autocomplete: "off" }) + "</div>" +
+      secretField("smtp.password", "Passwort", s.password && s.password.set, "smtp.clearPassword") +
+      textField("smtp.from", "Absenderadresse", s.from, { type: "email", placeholder: "service@firma.de", hint: "Der Absendername kommt aus „Unternehmen“." }) +
+      "</section>" +
+      '<section class="card stack" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Eingang (IMAP, optional)</h2>" +
+      '<label class="check"><input type="checkbox" name="imap.enabled"' + (i.enabled ? " checked" : "") + "> Eingang über IMAP abrufen</label>" +
+      '<div class="stack imap-fields"' + (i.enabled ? "" : " hidden") + ">" +
+      '<div class="field-row">' + textField("imap.host", "Server", i.host, { placeholder: "imap.firma.de" }) + textField("imap.port", "Port", i.port, { inputmode: "numeric", placeholder: "993" }) + "</div>" +
+      '<label class="check"><input type="checkbox" name="imap.tls"' + (i.tls !== false ? " checked" : "") + "> TLS</label>" +
+      '<div class="field-row">' + textField("imap.user", "Benutzer", i.user) + textField("imap.folder", "Ordner", i.folder || "INBOX") + "</div>" +
+      secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
+      "</div></section>" +
+      // Microsoft 365
+      '<section class="card stack" data-kind="m365"' + (kind === "m365" ? "" : " hidden") + "><h2>Microsoft 365</h2>" +
+      M365_GUIDE +
+      '<div class="field-row">' + textField("m365.tenantId", "Verzeichnis-ID (Mandant)", m.tenantId, { placeholder: "GUID oder firma.onmicrosoft.com" }) + textField("m365.clientId", "Anwendungs-ID (Client)", m.clientId, { placeholder: "GUID" }) + "</div>" +
+      secretField("m365.clientSecret", "Geheimer Clientschlüssel", m.clientSecret && m.clientSecret.set, "m365.clearSecret") +
+      textField("m365.mailbox", "Postfach", m.mailbox, { type: "email", placeholder: "service@firma.de", hint: "UPN eines Benutzers oder ein freigegebenes Postfach." }) +
+      '<label class="check"><input type="checkbox" name="m365.inbound"' + (m.inbound ? " checked" : "") + "> Posteingang lesen (braucht Mail.ReadWrite)</label>" +
+      "</section>" +
+      // Service Desk
+      '<section class="card stack" data-kind-any' + (kind === "none" ? " hidden" : "") + "><h2>Service Desk</h2>" +
+      '<label class="check"><input type="checkbox" name="inboundToTickets"' + (c.inboundToTickets ? " checked" : "") + (v.inboundLockedByEnv ? " disabled" : "") + "> Eingehende Mails als Tickets übernehmen</label>" +
+      (v.inboundLockedByEnv
+        ? '<p class="callout">• Durch Umgebung belegt: tickets ruft sein Postfach selbst ab (TICKETS_IMAP_* ist gesetzt). Ein zweiter Abruf ist gesperrt.</p>'
+        : '<p class="muted small">Holt alle 60 Sekunden ungelesene Mails ab und legt daraus Tickets oder Kommentare an. Erst nach erfolgreicher Übernahme wird die Mail als gelesen markiert, gelöscht wird nie.</p>') +
+      "</section>" +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
+      "</form>"
+    );
+  }
+  function defaultsCard(events) {
+    return (
+      '<details class="fold card"><summary>Vorgaben für Benachrichtigungen <span class="fold-count">' + events.filter((e) => e.mail).length + " von " + events.length + " an</span></summary>" +
+      '<p class="muted small">Gilt für alle, die selbst nichts gewählt haben. Jeder kann es unter „Mein Konto“ für sich ändern.</p>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Modul</th><th scope="col">Vorgabe</th></tr></thead><tbody>' +
+      events
+        .map((e) => {
+          const id = "d-" + e.event.replace(/\W/g, "-");
+          return '<tr><td><label for="' + id + '">' + escapeHtml(e.label) + '</label><div class="small muted">' + escapeHtml(e.audience) + "</div></td><td>" + escapeHtml(e.appLabel) + '</td><td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-default="' + escapeHtml(e.event) + '"' + (e.mail ? " checked" : "") + '> <span class="state-word">' + (e.mail ? "an" : "aus") + "</span></label></td></tr>";
+        })
+        .join("") +
+      "</tbody></table></div></details>"
+    );
+  }
+  async function renderMail() {
+    const [v, d] = await Promise.all([api("/api/mail"), api("/api/notifications/defaults")]);
+    mailState = v;
+    actionsEl.innerHTML =
+      '<button type="button" class="btn btn-secondary" id="btn-verify">' + ICON.plug + " Verbindung testen</button>" +
+      '<button type="button" class="btn btn-secondary" id="btn-testmail">' + ICON.mail + " Testmail an mich</button>";
+    view.innerHTML =
+      '<div class="stack-lg">' +
+      (v.keyAvailable ? "" : '<div class="callout callout-danger">! SETTINGS_ENCRYPTION_KEY fehlt auf dem Server. Passwörter und Schlüssel können erst gespeichert werden, wenn er gesetzt ist.</div>') +
+      mailStatusCard(v) +
+      mailForm(v) +
+      defaultsCard(d.events) +
+      "</div>";
+    wireMailForm();
+    document.getElementById("btn-verify").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/verify", "Verbindung wird geprüft …"));
+    document.getElementById("btn-testmail").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/test-send", "Testmail wird gesendet …"));
+    view.querySelectorAll("[data-default]").forEach((cb) =>
+      cb.addEventListener("change", async () => {
+        try {
+          await api("/api/notifications/defaults", { method: "PUT", body: { [cb.dataset.default]: cb.checked } });
+          cb.parentElement.querySelector(".state-word").textContent = cb.checked ? "an" : "aus";
+          toast("Vorgabe gespeichert.");
+        } catch (err) {
+          cb.checked = !cb.checked;
+          toast(err.message, "danger");
+        }
+      })
+    );
+  }
+  async function runMailAction(btn, url, busyText) {
+    const out = view.querySelector(".test-result");
+    btn.disabled = true;
+    out.textContent = busyText;
+    try {
+      const r = await api(url, { method: "POST", body: {} });
+      if (r.ok === false) throw Object.assign(new Error(r.error || "Fehlgeschlagen"), { data: r });
+      out.innerHTML = '<span class="badge badge-ok">✓ Erfolgreich</span> ' + escapeHtml(r.detail || (r.to ? "Testmail an " + r.to + " gesendet." : ""));
+      toast(r.to ? "Testmail an " + r.to + " gesendet." : "Verbindung in Ordnung.");
+    } catch (err) {
+      out.innerHTML = '<span class="badge badge-danger">! Fehlgeschlagen</span> ' + escapeHtml(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  function wireMailForm() {
+    const form = document.getElementById("mail-form");
+    const syncKind = () => {
+      const kind = (form.querySelector('[name="kind"]:checked') || {}).value || "none";
+      form.querySelectorAll("[data-kind]").forEach((s) => { s.hidden = s.dataset.kind !== kind; });
+      form.querySelectorAll("[data-kind-any]").forEach((s) => { s.hidden = kind === "none"; });
+    };
+    form.querySelectorAll('[name="kind"]').forEach((r) => r.addEventListener("change", syncKind));
+    const sec = form.querySelector('[name="smtp.security"]');
+    sec.addEventListener("change", () => {
+      form.querySelector(".plain-relay").hidden = sec.value !== "none";
+      const port = form.querySelector('[name="smtp.port"]');
+      if (!port.value || port.value === "587" || port.value === "465" || port.value === "25") port.value = sec.value === "tls" ? "465" : sec.value === "none" ? "25" : "587";
+    });
+    const imapOn = form.querySelector('[name="imap.enabled"]');
+    imapOn.addEventListener("change", () => { form.querySelector(".imap-fields").hidden = !imapOn.checked; });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const val = (n) => (form.querySelector('[name="' + n + '"]') || {}).value || "";
+      const chk = (n) => !!(form.querySelector('[name="' + n + '"]') || {}).checked;
+      const kind = (form.querySelector('[name="kind"]:checked') || {}).value || "none";
+      const body = { kind, inboundToTickets: chk("inboundToTickets") };
+      if (kind === "smtp") {
+        body.smtp = { host: val("smtp.host"), port: val("smtp.port"), security: val("smtp.security"), allowPlain: chk("smtp.allowPlain"), user: val("smtp.user"), password: val("smtp.password"), from: val("smtp.from"), clearPassword: chk("smtp.clearPassword") };
+        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), tls: chk("imap.tls"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
+      }
+      if (kind === "m365") {
+        body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), clearSecret: chk("m365.clearSecret") };
+      }
+      formError(form, "");
+      try {
+        await api("/api/mail", { method: "PUT", body });
+        toast("E-Mail-Konnektor gespeichert.");
+        await renderMail();
+      } catch (err) {
+        formError(form, err.message);
+        if (err.fields) showFieldErrors(form, err.fields);
+      }
+    });
+  }
+
+  // --- Benutzer & Rechte (Teil B) ---------------------------------------------------------------
+  let usersScript = null;
+  function loadUsersScript() {
+    if (window.settingsUsers) return Promise.resolve(true);
+    if (!me.usersModule) return Promise.resolve(false);
+    if (!usersScript) {
+      usersScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/users.js?v=20260923-1";
+        s.onload = () => resolve(!!window.settingsUsers);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return usersScript;
+  }
+  async function renderUsers() {
+    const ok = await loadUsersScript();
+    if (!ok || !window.settingsUsers || typeof window.settingsUsers.render !== "function") {
+      view.innerHTML =
+        '<div class="empty-state">' + ICON.users +
+        "<h2>Benutzer &amp; Rechte</h2>" +
+        "<p>Die Benutzerverwaltung ist in dieser Installation noch nicht eingerichtet. Bis dahin werden Benutzer und Gruppen im Authentik-Admin-Panel gepflegt.</p>" +
+        '<p><a class="btn btn-secondary" href="#" data-link="admin" target="_blank" rel="noopener">Admin-Panel öffnen</a></p>' +
+        "</div>";
+      if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
+      return;
+    }
+    view.innerHTML = "";
+    await window.settingsUsers.render(view, { api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
+  }
+
+  // --- Protokoll --------------------------------------------------------------------------------
+  const ACTION_LABELS = {
+    "company.update": "Unternehmen geändert",
+    "mail.update": "E-Mail-Konnektor geändert",
+    "mail.verify": "Verbindung getestet",
+    "mail.test_send": "Testmail gesendet",
+    "mail.inbound.rejected": "Eingangsmail abgelehnt",
+    "mail.inbound.skipped": "Eingangsmail übersprungen",
+    "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
+  };
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"]];
+  function auditRows(entries) {
+    return entries
+      .map((e) => {
+        const detail = e.before || e.after
+          ? '<details><summary>Details</summary><div class="audit-diff">' +
+            (e.before ? '<div><div class="small muted">vorher</div><pre>' + escapeHtml(JSON.stringify(e.before, null, 2)) + "</pre></div>" : "") +
+            (e.after ? '<div><div class="small muted">nachher</div><pre>' + escapeHtml(JSON.stringify(e.after, null, 2)) + "</pre></div>" : "") +
+            "</div></details>"
+          : "—";
+        return "<tr><td class=\"nowrap\">" + fmtDate(e.ts) + "</td><td>" + escapeHtml(e.actor) + "</td><td>" + escapeHtml(ACTION_LABELS[e.action] || e.action) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
+      })
+      .join("");
+  }
+  async function renderAudit(filter) {
+    const f = typeof filter === "string" ? filter : "";
+    const data = await api("/api/audit?limit=100" + (f ? "&action=" + encodeURIComponent(f) : ""));
+    let entries = data.entries;
+    view.innerHTML =
+      '<div class="toolbar"><label for="audit-filter" class="sr-only">Bereich</label><select id="audit-filter">' +
+      AUDIT_FILTERS.map(([v, l]) => '<option value="' + v + '"' + (v === f ? " selected" : "") + ">" + l + "</option>").join("") +
+      "</select></div>" +
+      (entries.length
+        ? '<div class="table-wrap"><table class="data-table audit-table"><thead><tr><th scope="col">Wann</th><th scope="col">Wer</th><th scope="col">Was</th><th scope="col">Ziel</th><th scope="col">Vorher / nachher</th></tr></thead><tbody id="audit-body">' +
+          auditRows(entries) +
+          "</tbody></table></div>" +
+          (entries.length >= 100 ? '<p><button type="button" class="btn btn-secondary" id="audit-more">Ältere laden</button></p>' : "")
+        : '<div class="empty-state"><p>Noch keine Einträge.</p></div>');
+    document.getElementById("audit-filter").addEventListener("change", (ev) => renderAudit(ev.target.value).catch((err) => toast(err.message, "danger")));
+    const more = document.getElementById("audit-more");
+    if (more) {
+      more.addEventListener("click", async () => {
+        const last = entries[entries.length - 1];
+        const next = await api("/api/audit?limit=100&before=" + last.id + (f ? "&action=" + encodeURIComponent(f) : ""));
+        entries = entries.concat(next.entries);
+        document.getElementById("audit-body").insertAdjacentHTML("beforeend", auditRows(next.entries));
+        if (next.entries.length < 100) more.remove();
+      });
+    }
+  }
+
+  // --- Start ------------------------------------------------------------------------------------
+  api("/api/me")
+    .then((data) => {
+      me = data;
+      route();
+    })
+    .catch((err) => {
+      view.innerHTML = '<div class="callout callout-danger">! Einstellungen konnten nicht geladen werden: ' + escapeHtml(err.message) + "</div>";
+    });
+})();
