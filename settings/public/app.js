@@ -1,6 +1,8 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
 // (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Benutzer & Rechte · Protokoll (nur Administratoren; der Server prüft jede Admin-Route selbst).
+// Benutzer & Rechte · Werkzeuge · Protokoll (nur Administratoren; der Server prüft jede Admin-Route
+// selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
+// als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
 //
 // Benutzer & Rechte baut routes/users.js + public/users.js (eigener Teil, Vertrag Abschnitt 8):
 // diese Datei lädt /users.js nach und ruft window.settingsUsers.render(container, ctx). Fehlt die
@@ -143,6 +145,7 @@
     { id: "unternehmen", label: "Unternehmen", admin: true, render: renderCompany },
     { id: "email", label: "E-Mail", admin: true, render: renderMail },
     { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
+    { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
   function visibleTabs() {
@@ -563,6 +566,221 @@
     await window.settingsUsers.render(view, { api, me, escapeHtml, toast, fmtDate, secretField, showFieldErrors, actionsEl, mailConfigured: me.mailConfigured });
   }
 
+  // --- Werkzeuge --------------------------------------------------------------------------------
+  // Kundenstamm direkt hier (Server: /api/tools/customers → customers /api/internal/*). Die übrigen
+  // Apps behalten ihre Einstellungsseiten; die Karte springt dorthin. links.js löst nur Hostlabels
+  // auf (data-link="app:x"), deshalb stack.url(app) + Hash-Route.
+  const TOOL_LINKS = [
+    {
+      app: "tickets", title: "Service Desk",
+      text: "SLA-Standardwerte, E-Mail-Konto und Signatur; dazu Zeitarten, Kategorien, Gruppen, Tags, Vorlagen, Automationen und Wartungspläne.",
+      links: [["#/admin", "Einstellungen"], ["#/zeitarten", "Zeitarten"], ["#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen"], ["#/automationen", "Automationen"], ["#/wartungsplaene", "Wartungspläne"], ["#/email", "E-Mail-Eingang"]],
+    },
+    {
+      app: "doku", title: "Dokumentation",
+      text: "RMM-Einstellungen (Checks, Gruppen, Agent-Versionen, Feature Flags) und die Asset-Typen der IT-Dokumentation.",
+      links: [["#/rmm/checks", "RMM-Checks"], ["#/rmm/gruppen", "RMM-Gruppen"], ["#/rmm/agent-versionen", "Agent-Versionen"], ["#/rmm/flags", "Feature Flags"], ["#/verwaltung/asset-typen", "Asset-Typen"]],
+    },
+    {
+      app: "go", title: "Kampagnen",
+      text: "Aufbewahrung von IP-Adressen und Koordinaten sowie der Datenschutztext der Tracking-Links.",
+      links: [["#/settings", "Einstellungen"]],
+    },
+    {
+      app: "know", title: "Wissen",
+      text: "Prüfintervalle je Kategorie. In der App über „Mehr“ → „Prüfintervalle“ erreichbar.",
+      links: [["", "Wissen öffnen"]],
+    },
+  ];
+  function appHref(app, hash) {
+    const base = window.stack && typeof window.stack.url === "function" ? window.stack.url(app) : "";
+    return base ? base + "/" + (hash || "") : "#";
+  }
+  function toolCard(t) {
+    const [first, ...rest] = t.links;
+    return (
+      '<section class="card stack tool-card" aria-labelledby="tool-' + t.app + '-h">' +
+      '<div class="card-head"><h3 id="tool-' + t.app + '-h">' + escapeHtml(t.title) + '</h3><span class="muted small mono">' + escapeHtml(t.app) + "</span></div>" +
+      '<p class="muted small">' + escapeHtml(t.text) + "</p>" +
+      (rest.length ? '<ul class="tool-links">' + rest.map(([hash, label]) => '<li><a href="' + escapeHtml(appHref(t.app, hash)) + '">' + escapeHtml(label) + "</a></li>").join("") + "</ul>" : "") +
+      '<div class="form-actions"><a class="btn btn-secondary" href="' + escapeHtml(appHref(t.app, first[0])) + '">Öffnen<span class="sr-only">: ' + escapeHtml(t.title + " – " + first[1]) + "</span></a></div>" +
+      "</section>"
+    );
+  }
+
+  let customersTags = [];
+  let customersColors = [];
+  async function renderTools() {
+    view.innerHTML =
+      '<div class="stack-lg">' +
+      '<section class="card stack" id="tool-customers" aria-labelledby="tool-customers-h">' +
+      '<div class="card-head"><h2 id="tool-customers-h">Kunden</h2><a class="btn btn-ghost btn-sm" href="' + escapeHtml(appHref("customers", "")) + '">Kundenstamm öffnen</a></div>' +
+      '<div id="customers-tool-body"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Wird geladen …</div></div>' +
+      "</section>" +
+      '<div><h2 class="tools-heading">Weitere Werkzeuge</h2><p class="muted small">Diese Apps pflegen ihre Einstellungen selbst. „Öffnen“ springt direkt dorthin.</p></div>' +
+      '<div class="tool-grid">' + TOOL_LINKS.map(toolCard).join("") + "</div>" +
+      "</div>";
+    await loadCustomersTool();
+  }
+
+  async function loadCustomersTool() {
+    const body = document.getElementById("customers-tool-body");
+    if (!body) return;
+    let data;
+    try {
+      data = await api("/api/tools/customers");
+    } catch (err) {
+      body.innerHTML = '<div class="callout callout-danger">! Kundenstamm-Einstellungen konnten nicht geladen werden: ' + escapeHtml(err.message) + "</div>";
+      return;
+    }
+    const s = data.settings;
+    customersTags = data.tags;
+    customersColors = s.tagColors || ["grau"];
+    body.innerHTML =
+      '<div class="tool-columns">' +
+      '<form class="stack" id="customers-settings-form" novalidate>' +
+      "<h3>Nummernkreis und Papierkorb</h3>" +
+      '<p class="muted small">Jeder neue Kunde bekommt eine fortlaufende Nummer mit diesem Präfix. Vergebene Nummern bleiben unverändert und werden nie erneut vergeben.</p>' +
+      textField("numberPrefix", "Präfix", s.numberPrefix, { placeholder: "K-", hint: "Nächste Nummer: " + s.nextNumberExample }) +
+      '<div class="field"><label for="f-trashDays">Papierkorb-Frist (Tage)</label><input id="f-trashDays" name="trashDays" type="number" inputmode="numeric" min="' + s.trashDaysMin + '" max="' + s.trashDaysMax + '" step="1" value="' + escapeHtml(String(s.trashDays)) + '">' +
+      '<span class="hint">Gelöschte Kunden werden nach so vielen Tagen endgültig gelöscht — systemweit, in allen Werkzeugen (' + s.trashDaysMin + "–" + s.trashDaysMax + ").</span></div>" +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
+      "</form>" +
+      '<div class="stack">' +
+      "<h3>Tags</h3>" +
+      '<p class="muted small">Tags ordnen Kunden nach Branche, Vertragsart oder Bedeutung. Die Farbe ist nur Beiwerk — gelesen wird der Name. Umbenennen und Löschen wirken auf alle Kunden mit diesem Tag.</p>' +
+      '<form class="tag-new" id="tag-new-form" novalidate>' +
+      '<div class="field"><label for="tag-new-name">Neuer Tag</label><input id="tag-new-name" name="name" maxlength="40" required></div>' +
+      '<div class="field"><label for="tag-new-color">Farbe</label>' + colorSelect("tag-new-color", "grau") + "</div>" +
+      '<button type="submit" class="btn btn-secondary">Anlegen</button>' +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      "</form>" +
+      '<div id="tag-list"></div>' +
+      "</div>" +
+      "</div>";
+    wireCustomersSettings();
+    renderTagList();
+  }
+
+  function colorSelect(id, current) {
+    return '<select id="' + id + '" name="color">' + customersColors.map((c) => '<option value="' + escapeHtml(c) + '"' + (c === current ? " selected" : "") + ">" + escapeHtml(c) + "</option>").join("") + "</select>";
+  }
+
+  function wireCustomersSettings() {
+    const form = document.getElementById("customers-settings-form");
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      formError(form, "");
+      try {
+        await api("/api/tools/customers/settings", {
+          method: "PUT",
+          body: { numberPrefix: form.elements.numberPrefix.value, trashDays: Number(form.elements.trashDays.value) },
+        });
+        toast("Kundenstamm-Einstellungen gespeichert.");
+        await loadCustomersTool();
+      } catch (err) {
+        formError(form, err.message);
+      }
+    });
+    const tagForm = document.getElementById("tag-new-form");
+    tagForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      formError(tagForm, "");
+      const name = tagForm.elements.name.value.trim();
+      if (!name) return formError(tagForm, "Bitte einen Namen eingeben.");
+      try {
+        await api("/api/tools/customers/tags", { method: "POST", body: { name, color: tagForm.elements.color.value } });
+        toast("Tag „" + name + "“ angelegt.");
+        await reloadTags();
+        tagForm.reset();
+        tagForm.elements.name.focus();
+      } catch (err) {
+        formError(tagForm, err.message);
+      }
+    });
+  }
+
+  async function reloadTags() {
+    customersTags = (await api("/api/tools/customers")).tags;
+    renderTagList();
+  }
+
+  function renderTagList() {
+    const list = document.getElementById("tag-list");
+    if (!list) return;
+    if (!customersTags.length) {
+      list.innerHTML = '<p class="muted">Noch keine Tags angelegt.</p>';
+      return;
+    }
+    list.innerHTML =
+      '<ul class="list tag-rows">' +
+      customersTags
+        .map((t, i) =>
+          '<li class="list-row" data-index="' + i + '">' +
+          '<span class="tag-row-main"><span class="chip tag-' + escapeHtml(t.color || "grau") + '">' + escapeHtml(t.name) + "</span>" +
+          '<span class="muted small nowrap">' + t.count + (t.count === 1 ? " Kunde" : " Kunden") + "</span></span>" +
+          '<span class="actions">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-tag-edit="' + i + '">Bearbeiten<span class="sr-only">: ' + escapeHtml(t.name) + "</span></button>" +
+          '<button type="button" class="btn btn-ghost btn-sm" data-tag-delete="' + i + '">Löschen<span class="sr-only">: ' + escapeHtml(t.name) + "</span></button>" +
+          "</span></li>"
+        )
+        .join("") +
+      "</ul>";
+    list.querySelectorAll("[data-tag-edit]").forEach((b) => b.addEventListener("click", () => editTagRow(Number(b.dataset.tagEdit))));
+    list.querySelectorAll("[data-tag-delete]").forEach((b) => b.addEventListener("click", () => deleteTag(customersTags[Number(b.dataset.tagDelete)])));
+  }
+
+  // Bearbeiten direkt in der Zeile: Name + Farbe, Speichern/Abbrechen. Escape bricht ab.
+  function editTagRow(i) {
+    const t = customersTags[i];
+    const row = document.querySelector('#tag-list [data-index="' + i + '"]');
+    if (!t || !row) return;
+    row.innerHTML =
+      '<form class="tag-edit" novalidate>' +
+      '<div class="field"><label for="tag-edit-name-' + i + '">Name</label><input id="tag-edit-name-' + i + '" name="name" maxlength="40" required value="' + escapeHtml(t.name) + '"></div>' +
+      '<div class="field"><label for="tag-edit-color-' + i + '">Farbe</label>' + colorSelect("tag-edit-color-" + i, t.color || "grau") + "</div>" +
+      '<button type="submit" class="btn btn-primary btn-sm">Speichern</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-cancel>Abbrechen</button>' +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      "</form>";
+    const form = row.querySelector("form");
+    const nameInput = form.elements.name;
+    nameInput.focus();
+    nameInput.select();
+    const cancel = () => {
+      renderTagList();
+      document.querySelector('[data-tag-edit="' + i + '"]')?.focus();
+    };
+    form.querySelector("[data-cancel]").addEventListener("click", cancel);
+    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      formError(form, "");
+      try {
+        await api("/api/tools/customers/tags/" + encodeURIComponent(t.name), { method: "PUT", body: { name: nameInput.value.trim(), color: form.elements.color.value } });
+        toast("Tag gespeichert.");
+        await reloadTags();
+      } catch (err) {
+        formError(form, err.message);
+      }
+    });
+  }
+
+  async function deleteTag(t) {
+    if (!t) return;
+    const who = t.count ? " Er wird bei " + t.count + " Kunden entfernt." : "";
+    if (!window.confirm("Tag „" + t.name + "“ löschen?" + who)) return;
+    try {
+      await api("/api/tools/customers/tags/" + encodeURIComponent(t.name), { method: "DELETE" });
+      toast("Tag „" + t.name + "“ gelöscht.");
+      await reloadTags();
+      document.getElementById("tag-new-name")?.focus();
+    } catch (err) {
+      toast(err.message, "danger");
+    }
+  }
+
   // --- Protokoll --------------------------------------------------------------------------------
   const ACTION_LABELS = {
     "company.update": "Unternehmen geändert",
@@ -573,8 +791,12 @@
     "mail.inbound.skipped": "Eingangsmail übersprungen",
     "mail.inbound.poison": "Eingangsmail nach 3 Fehlversuchen übersprungen",
     "notifications.defaults": "Benachrichtigungs-Vorgaben geändert",
+    "tools.customers.settings": "Kundenstamm: Nummernkreis/Papierkorb geändert",
+    "tools.customers.tag.create": "Kundenstamm: Tag angelegt",
+    "tools.customers.tag.update": "Kundenstamm: Tag geändert",
+    "tools.customers.tag.delete": "Kundenstamm: Tag gelöscht",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"]];
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"]];
   function auditRows(entries) {
     return entries
       .map((e) => {

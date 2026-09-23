@@ -78,6 +78,32 @@ section[hidden], .imap-fields[hidden] { display: none; }
 
 .empty-state svg { color: var(--text-secondary); }
 
+/* Werkzeuge: Kundenstamm (Einstellungen links, Tags rechts; schmal untereinander) und darunter
+   die Karten der übrigen Apps. */
+.tool-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-6); align-items: start; }
+.tool-columns h3, .tool-card h3 { margin: 0; font-size: var(--fs-md); }
+.tools-heading { margin: 0; font-size: var(--fs-lg); }
+.tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-4); align-items: stretch; }
+.tool-card { display: flex; flex-direction: column; }
+.tool-card > .form-actions { margin-top: auto; padding-top: var(--space-3); }
+.tool-links { margin: 0; padding-left: var(--space-5); font-size: var(--fs-sm); display: grid; gap: var(--space-1); }
+.tool-columns .stack, .tool-card { --stack-gap: var(--space-3); }
+.tag-new, .tag-edit { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-3); }
+.tag-new .field, .tag-edit .field { flex: 1 1 10rem; margin: 0; }
+.tag-new .btn, .tag-edit .btn { min-height: 40px; align-self: flex-end; }
+.tag-rows { margin: 0; padding: 0; list-style: none; }
+.tag-new .form-error, .tag-edit .form-error { flex-basis: 100%; margin: 0; }
+.tag-edit { width: 100%; }
+.tag-rows .list-row { flex-wrap: wrap; min-height: 0; padding: var(--space-2) var(--space-3); }
+.tag-rows .list-row:hover { border-color: var(--border); background: var(--card); }
+.tag-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.tag-row-main .chip { overflow-wrap: anywhere; }
+/* Tag-Farben wie im Kundenstamm: die Farbe trägt nur mit, der Name steht immer daneben. */
+.chip.tag-blau { border-color: var(--accent); color: var(--accent); }
+.chip.tag-gruen { border-color: var(--ok); color: var(--ok); }
+.chip.tag-gelb { border-color: var(--warn); color: var(--warn); }
+.chip.tag-rot { border-color: var(--danger); color: var(--danger); }
+
 @media (max-width: 640px) {
   /* Geschäftszeiten auf dem Telefon: je Tag zwei Zeilen (Tag + geschlossen, darunter von/bis). */
   .hours-table, .hours-table tbody { display: block; }

@@ -702,7 +702,12 @@ function createApp(options = {}) {
     res.json({ ok: true });
   });
 
-  // --- Oberfläche: Tags und Einstellungen -----------------------------------------------------------
+  // --- Tags und Einstellungen ---------------------------------------------------------------------
+  // Seit 2026-09-23 werden Nummernkreis, Papierkorb-Frist und Tags in den zentralen Einstellungen
+  // gepflegt (settings, Reiter „Werkzeuge"). settings prüft dort selbst, ob der Nutzer Administrator
+  // ist (frische Authentik-Auskunft), und ruft dann die Spiegelrouten unter /api/internal/* mit
+  // X-Actor = echter Benutzername auf — so steht im Änderungsprotokoll der Mensch, nicht „settings".
+  // Unter /api/* bleiben dieselben Handler für die eigene Oberfläche (lesen: alle, ändern: nur admins).
   function tagUsage() {
     const counts = new Map();
     for (const row of db.prepare("SELECT tags_json FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").all()) {
@@ -713,40 +718,39 @@ function createApp(options = {}) {
     }
     return counts;
   }
+  const tagExists = (name) => db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(name);
 
-  app.get("/api/tags", (req, res) => {
+  function listTags(req, res) {
     const counts = tagUsage();
     const rows = db.prepare("SELECT name, color FROM tags ORDER BY name COLLATE NOCASE ASC").all();
     res.json({ tags: rows.map((t) => ({ name: t.name, color: t.color || "grau", count: counts.get(t.name.toLowerCase()) || 0 })) });
-  });
+  }
 
-  app.post("/api/tags", (req, res) => {
+  function createTag(req, res) {
     const v = V.validateTag(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    if (db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(v.value.name)) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
+    if (tagExists(v.value.name)) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
     db.prepare("INSERT INTO tags (name, color) VALUES (?, ?)").run(v.value.name, v.value.color);
     res.status(201).json({ tag: { ...v.value, count: 0 } });
-  });
+  }
 
   // Umbenennen schreibt den Tag in jedem Kunden mit, sonst zeigte die Akte einen Namen, den es in
   // der Vorschlagsliste nicht mehr gibt. Jeder betroffene Kunde bekommt dabei eine neue Version.
-  app.put("/api/tags/:name", (req, res) => {
+  function updateTag(req, res) {
     const old = db.prepare("SELECT * FROM tags WHERE name = ?").get(req.params.name);
     if (!old) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateTag({ name: req.body?.name ?? old.name, color: req.body?.color ?? old.color });
     if (v.error) return res.status(400).json({ error: v.error });
-    if (v.value.name !== old.name && db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE").get(v.value.name)) {
-      return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
-    }
+    if (v.value.name !== old.name && tagExists(v.value.name)) return res.status(409).json({ error: "Diesen Tag gibt es bereits" });
     const ctx = ctxOf(req);
     db.transaction(() => {
       db.prepare("UPDATE tags SET name = ?, color = ? WHERE name = ?").run(v.value.name, v.value.color, old.name);
       if (v.value.name !== old.name) renameTagOnCustomers(old.name, v.value.name, ctx);
     })();
     res.json({ tag: v.value });
-  });
+  }
 
-  app.delete("/api/tags/:name", (req, res) => {
+  function deleteTag(req, res) {
     const old = db.prepare("SELECT * FROM tags WHERE name = ?").get(req.params.name);
     if (!old) return res.status(404).json({ error: "Nicht gefunden" });
     const ctx = ctxOf(req);
@@ -755,7 +759,7 @@ function createApp(options = {}) {
       renameTagOnCustomers(old.name, null, ctx);
     })();
     res.json({ ok: true });
-  });
+  }
 
   function renameTagOnCustomers(from, to, ctx) {
     const now = Date.now();
@@ -770,44 +774,63 @@ function createApp(options = {}) {
         if (value && !next.some((x) => x.toLowerCase() === value.toLowerCase())) next.push(value);
       }
       stmt.run(JSON.stringify(next), now, nextVersion(db), row.id);
-      logChange(db, row.id, { actor: ctx.actor, app: "customers", ts: now, summary: to ? `Tag „${from}“ heißt jetzt „${to}“` : `Tag „${from}“ entfernt` });
+      logChange(db, row.id, { actor: ctx.actor, app: ctx.app || "customers", ts: now, summary: to ? `Tag „${from}“ heißt jetzt „${to}“` : `Tag „${from}“ entfernt` });
     }
   }
 
-  app.get("/api/settings", (req, res) => {
-    res.json({
+  function settingsOut() {
+    return {
       numberPrefix: numberPrefix(db),
       nextNumberExample: `${numberPrefix(db)}${Number(getMeta(db, "number_seq") || 1000) + 1}`,
       trashDays: trashDays(db),
       trashDaysMin: TRASH_DAYS_MIN,
       trashDaysMax: TRASH_DAYS_MAX,
-    });
-  });
+      tagColors: V.TAG_COLORS,
+    };
+  }
+
+  function getSettings(req, res) {
+    res.json(settingsOut());
+  }
 
   // Beide Felder sind unabhängig optional (partial), damit ein Aufrufer, der nur das eine ändert,
-  // das andere nicht versehentlich zurücksetzt.
-  app.put("/api/settings", (req, res) => {
+  // das andere nicht versehentlich zurücksetzt. Erst beide prüfen, dann schreiben (Bauregel 16):
+  // ein ungültiges zweites Feld darf das erste nicht halb gespeichert zurücklassen.
+  function putSettings(req, res) {
     const b = req.body || {};
     const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+    const prefix = has("numberPrefix") ? validatePrefix(b.numberPrefix) : null;
+    if (prefix && prefix.error) return res.status(400).json({ error: prefix.error });
+    const days = has("trashDays") ? validateTrashDays(b.trashDays) : null;
+    if (days && days.error) return res.status(400).json({ error: days.error });
     const ctx = ctxOf(req);
-    if (has("numberPrefix")) {
-      const v = validatePrefix(b.numberPrefix);
-      if (v.error) return res.status(400).json({ error: v.error });
-      if (v.value !== numberPrefix(db)) {
-        setNumberPrefix(db, v.value);
-        logChange(db, null, { actor: ctx.actor, app: "customers", summary: `Nummernkreis-Präfix auf „${v.value}“ gesetzt` });
-      }
+    const origin = ctx.app || "customers";
+    if (prefix && prefix.value !== numberPrefix(db)) {
+      setNumberPrefix(db, prefix.value);
+      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Nummernkreis-Präfix auf „${prefix.value}“ gesetzt` });
     }
-    if (has("trashDays")) {
-      const v = validateTrashDays(b.trashDays);
-      if (v.error) return res.status(400).json({ error: v.error });
-      if (v.value !== trashDays(db)) {
-        setTrashDays(db, v.value);
-        logChange(db, null, { actor: ctx.actor, app: "customers", summary: `Papierkorb-Frist auf ${v.value} Tage gesetzt` });
-      }
+    if (days && days.value !== trashDays(db)) {
+      setTrashDays(db, days.value);
+      logChange(db, null, { actor: ctx.actor, app: origin, summary: `Papierkorb-Frist auf ${days.value} Tage gesetzt` });
     }
-    res.json({ numberPrefix: numberPrefix(db), trashDays: trashDays(db) });
-  });
+    res.json(settingsOut());
+  }
+
+  // Oberfläche: lesen darf jeder (Filter, Tag-Dialog), ändern nur admins.
+  app.get("/api/tags", listTags);
+  app.post("/api/tags", requireAdmin, createTag);
+  app.put("/api/tags/:name", requireAdmin, updateTag);
+  app.delete("/api/tags/:name", requireAdmin, deleteTag);
+  app.get("/api/settings", getSettings);
+  app.put("/api/settings", requireAdmin, putSettings);
+  // Intern (settings, Reiter „Werkzeuge"): settings hat die Admin-Prüfung schon gemacht und
+  // schickt den echten Nutzer als X-Actor. Caddy beantwortet /api/internal/* von außen mit 404.
+  app.get("/api/internal/tags", listTags);
+  app.post("/api/internal/tags", createTag);
+  app.put("/api/internal/tags/:name", updateTag);
+  app.delete("/api/internal/tags/:name", deleteTag);
+  app.get("/api/internal/settings", getSettings);
+  app.put("/api/internal/settings", putSettings);
 
   app.get("/api/changes", (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));

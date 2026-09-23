@@ -1,6 +1,8 @@
 // settings — Einstellungen des Werkzeug-Stacks: persönliche Benachrichtigungen, Unternehmensdaten,
 // zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte (über die
-// Authentik-API, routes/users.js), Protokoll. Vertrag: docs/superpowers/specs/2026-09-23-einstellungen-design.md
+// Authentik-API, routes/users.js), Werkzeuge (Kundenstamm-Einstellungen über lib/customers.js,
+// Verweise in die Einstellungen der übrigen Apps), Protokoll.
+// Vertrag: docs/superpowers/specs/2026-09-23-einstellungen-design.md
 //
 // PUBLIC PATHS: keine. Jeder Pfad (außer /healthz) verlangt X-Internal-Auth.
 //
@@ -30,6 +32,7 @@ const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
 const { getCompany, saveCompany, brandInfo } = require("./lib/company");
 const { createLimiter } = require("./lib/ratelimit");
+const { createCustomersClient } = require("./lib/customers");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -346,6 +349,52 @@ function createApp(options = {}) {
     audit(req, { action: "notifications.defaults", target: "Benachrichtigungs-Vorgaben", before, after });
     const d = after;
     res.json({ events: EVENTS.map((e) => ({ ...e, appLabel: APP_LABELS[e.app] || e.app, catalogDefault: e.mail, mail: d[e.event] })) });
+  });
+
+  // --- Werkzeuge: Kundenstamm (lib/customers.js) ---------------------------------------------------
+  // Nummernkreis, Papierkorb-Frist und Tags des Kundenstamms, zentral gepflegt. Admin prüft settings
+  // hier selbst; customers bekommt den echten Nutzer als X-Actor für sein Änderungsprotokoll.
+  // Nur bekannte Felder gehen weiter, validiert wird im Kundenstamm (dort lebt die Regel).
+  const customers = options.customersClient || createCustomersClient();
+  const pick = (body, keys) => Object.fromEntries(keys.filter((k) => body && Object.prototype.hasOwnProperty.call(body, k)).map((k) => [k, body[k]]));
+  function relay(res, r) {
+    return res.status(r.status).json(r.data);
+  }
+
+  app.get("/api/tools/customers", requireAdmin, async (req, res) => {
+    const [s, t] = await Promise.all([customers.settings(), customers.tags()]);
+    const failed = [s, t].find((r) => r.status !== 200);
+    if (failed) return relay(res, failed);
+    res.json({ settings: s.data, tags: t.data.tags || [] });
+  });
+
+  app.put("/api/tools/customers/settings", requireAdmin, async (req, res) => {
+    const body = pick(req.body, ["numberPrefix", "trashDays"]);
+    const before = await customers.settings();
+    const r = await customers.saveSettings(body, actorOf(req));
+    if (r.status === 200) {
+      const b = before.data || {};
+      audit(req, { action: "tools.customers.settings", target: "Kundenstamm", before: { numberPrefix: b.numberPrefix, trashDays: b.trashDays }, after: { numberPrefix: r.data.numberPrefix, trashDays: r.data.trashDays } });
+    }
+    relay(res, r);
+  });
+
+  app.post("/api/tools/customers/tags", requireAdmin, async (req, res) => {
+    const r = await customers.createTag(pick(req.body, ["name", "color"]), actorOf(req));
+    if (r.status === 201) audit(req, { action: "tools.customers.tag.create", target: `Tag „${r.data.tag.name}“`, after: r.data.tag });
+    relay(res, r);
+  });
+
+  app.put("/api/tools/customers/tags/:name", requireAdmin, async (req, res) => {
+    const r = await customers.updateTag(req.params.name, pick(req.body, ["name", "color"]), actorOf(req));
+    if (r.status === 200) audit(req, { action: "tools.customers.tag.update", target: `Tag „${req.params.name}“`, after: r.data.tag });
+    relay(res, r);
+  });
+
+  app.delete("/api/tools/customers/tags/:name", requireAdmin, async (req, res) => {
+    const r = await customers.deleteTag(req.params.name, actorOf(req));
+    if (r.status === 200) audit(req, { action: "tools.customers.tag.delete", target: `Tag „${req.params.name}“` });
+    relay(res, r);
   });
 
   app.get("/api/audit", requireAdmin, (req, res) => {
