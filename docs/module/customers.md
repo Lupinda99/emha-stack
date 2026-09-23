@@ -52,7 +52,7 @@ Administratoren stellen ihn im Reiter **Papierkorb** wieder her — solange er d
 endgültig gelöscht wurde (siehe nächster Abschnitt).
 
 ### Papierkorb und endgültiges Löschen
-Ein Kunde im Papierkorb wird nach einer Frist (Vorgabe **30 Tage**, in **Einstellungen** unter
+Ein Kunde im Papierkorb wird nach einer Frist (Vorgabe **30 Tage**, in **Einstellungen → Werkzeuge → Kunden** unter
 „Papierkorb-Frist (Tage)“ zwischen 7 und 365 Tagen änderbar) **automatisch endgültig gelöscht** —
 ein täglicher Job (beim Start des Dienstes und danach alle 24 h) prüft, wessen Frist abgelaufen
 ist. Administratoren können das im Papierkorb je Kunde auch sofort auslösen: **„Jetzt endgültig
@@ -100,6 +100,14 @@ Die Vorschau nennt vor dem Klick genau das, was passieren wird.
 Nummernkreis-Präfix (Vorgabe `K-`, höchstens 8 Zeichen), Papierkorb-Frist (Vorgabe 30 Tage, 7–365
 Tage) und die Tag-Vorschlagsliste mit Farbe. Vergebene Nummern bleiben unverändert und werden nie
 erneut vergeben.
+
+Seit 2026-09-23 werden sie zentral gepflegt: **Einstellungen → Werkzeuge → Kunden** (App settings,
+nur Administratoren). Der Mehr-Menü-Eintrag „Einstellungen" im Kundenstamm führt dorthin, die alte
+Adresse `#/einstellungen` leitet weiter. settings prüft Admin selbst (frische Authentik-Auskunft)
+und ruft dann `GET/PUT /api/internal/settings` bzw. `GET/POST/PUT/DELETE /api/internal/tags[/:name]`
+mit `CUSTOMERS_INTERNAL_SECRET` und `X-Actor` = echter Benutzer auf; das Änderungsprotokoll zeigt den
+Menschen als Akteur und `settings` als Herkunft. Die Oberflächenrouten `PUT /api/settings` und
+`POST/PUT/DELETE /api/tags` gibt es weiter, aber nur für die Gruppe admins.
 
 ## Für App-Entwickler: Integration in sechs Schritten
 

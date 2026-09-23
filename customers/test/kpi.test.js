@@ -94,7 +94,7 @@ test("Verträge/Kontingent: Überzug zuerst, als ! mit Wort", () => {
   const c = byKey(buildKpis([tickets], { centralId: ID, appUrl })).contracts;
   assert.equal(c.state, "warn");
   assert.equal(c.sign, "!");
-  assert.equal(c.value, "1.0 h über Kontingent");
+  assert.equal(c.value, "1,0 h über Kontingent", "deutsches Dezimalkomma");
   assert.match(c.sub, /2 aktive Verträge · MSP Plus/);
   assert.equal(c.url, `https://tickets.example/#/contracts?customer=${ID}`);
 

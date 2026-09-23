@@ -783,6 +783,10 @@ services:
       AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
+      # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber
+      # die interne API von customers, nach eigener Admin-Pruefung (settings/lib/customers.js).
+      CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      CUSTOMERS_URL: http://customers:3000
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
     volumes:
       - settings_data:/data

@@ -1,11 +1,11 @@
 // customers — Oberfläche des zentralen Kundenstamms. Vanilla JS, kein Build-Schritt, keine
 // Inline-Skripte (CSP script-src 'self'). Ansichten: Kundenliste, Kundenakte (#/kunden/:id),
-// Import/Export, Einstellungen, Papierkorb.
+// Import/Export, Papierkorb. Die Einstellungen liegen zentral in settings (Reiter „Werkzeuge").
 const view = document.getElementById("view");
 let me = { username: "", name: "", email: "", isAdmin: false, brandName: "" };
 let meta = { statuses: ["aktiv", "inaktiv", "interessent"], statusLabels: {}, tagColors: ["grau"], industries: [], apps: [], numberPrefix: "K-", trashDays: 30 };
 let tagsCache = [];
-const { KPI_TILES, buildKpis, activityItems } = window.customersKpi;
+const { KPI_TILES, buildKpis, activityItems, cockpitRow, riskItems } = window.customersKpi;
 
 // textContent/innerHTML escaped nur & < > — Anführungszeichen bleiben stehen. Die Formularfelder
 // setzen Fremddaten aber in value="…", wo ein " aus dem Attribut ausbräche; deshalb hier beide.
@@ -120,11 +120,18 @@ function showFormError(scope, message) {
 }
 
 // --- Routing --------------------------------------------------------------------------------------
-// Keine Reiterleiste mehr: die Kundenliste ist die Startansicht; Abgleich, Import/Export,
-// Einstellungen und Papierkorb sind seltene Seiten im Mehr-Menü (Vertrag Übersicht-Runde, Abschnitt 4). Ihre Hash-Adressen
+// Keine Reiterleiste mehr: die Kundenliste ist die Startansicht; Abgleich, Import/Export und
+// Papierkorb sind seltene Seiten im Mehr-Menü (Vertrag Übersicht-Runde, Abschnitt 4). Ihre Hash-Adressen
 // bleiben gültig — Lesezeichen und Verweise aus anderen Apps laufen weiter.
+// Die Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) leben seit 2026-09-23 zentral in der
+// App settings, Reiter „Werkzeuge"; die alte Adresse #/einstellungen leitet dorthin weiter.
 const TABS = ["kunden", "abgleich", "import", "einstellungen", "papierkorb"];
-const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", einstellungen: "Einstellungen", papierkorb: "Papierkorb" };
+const PAGE_TITLES = { abgleich: "Abgleich", import: "Import/Export", papierkorb: "Papierkorb" };
+
+function settingsHref() {
+  const base = appUrl("settings");
+  return base ? `${base}/#/werkzeuge` : null;
+}
 let activeTab = "kunden";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -196,7 +203,8 @@ function moreMenuHtml(extraGroups = []) {
     ] },
     { label: "Verwaltung", items: [
       { href: "#/abgleich", text: "Abgleich", hint: reconcileHint(), hintId: "more-abgleich-hint", current: page === "abgleich" },
-      { href: "#/einstellungen", text: "Einstellungen", hint: "Nummernkreis, Papierkorb-Frist, Tags", current: page === "einstellungen" },
+      // Nur Administratoren: der Reiter „Werkzeuge" in settings ist ihnen vorbehalten.
+      ...(me.isAdmin && settingsHref() ? [{ href: settingsHref(), text: "Einstellungen", hint: "zentral: Nummernkreis, Papierkorb-Frist, Tags" }] : []),
       { href: "#/papierkorb", text: "Papierkorb", current: page === "papierkorb" },
     ] },
   ];
@@ -250,6 +258,14 @@ async function loadTags() {
 
 async function render() {
   const { tab, id } = parseHash();
+  // Alte Adresse der Einstellungen: weiter in die zentralen Einstellungen (replace, damit „Zurück"
+  // nicht wieder hierher und sofort erneut weiter führt).
+  if (tab === "einstellungen") {
+    const href = settingsHref();
+    if (href) location.replace(href);
+    else navigate("#/kunden");
+    return;
+  }
   activeTab = tab;
   document.querySelectorAll(".overlay").forEach((o) => o.remove());
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
@@ -260,7 +276,6 @@ async function render() {
     else if (tab === "kunden") await renderCustomers();
     else if (tab === "abgleich") await renderReconcile();
     else if (tab === "import") await renderImport();
-    else if (tab === "einstellungen") await renderSettings();
     else if (tab === "papierkorb") await renderTrash();
   } catch (err) {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
@@ -439,16 +454,16 @@ async function renderCustomerDetail(id) {
       ? `<div class="callout callout-warn"><strong>Im Papierkorb.</strong> Dieser Kunde ist für die Apps inaktiv und wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}. Im Papierkorb (Menü „Mehr“) lässt er sich wiederherstellen.</div>`
       : ""}
     ${c.mergedInto ? `<div class="callout"><strong>Zusammengeführt.</strong> Dieser Kunde wurde in einen anderen überführt.</div>` : ""}
-    <div id="risk-callout"></div>
-    <section class="kpi-section" aria-labelledby="kpi-heading">
-      <h2 class="sr-only" id="kpi-heading">Auf einen Blick</h2>
+    <section class="card overview-card" data-fold="overview" aria-labelledby="overview-heading">
+      <div class="card-head"><h2 id="overview-heading">Überblick</h2><span class="muted small" id="overview-note"></span></div>
       ${paused
         ? `<p class="muted">Im Papierkorb — Cockpit ausgesetzt.</p>`
-        : `<ul class="kpi-row" id="kpi-row" aria-busy="true">${KPI_TILES.map((t) => `<li class="kpi-tile is-loading"><span class="kpi-body"><span class="kpi-label">${escapeHtml(t.label)}</span><span class="skeleton-line"></span></span></li>`).join("")}</ul>`}
+        : `<ul class="kpi-row" id="kpi-row" aria-busy="true">${KPI_TILES.map((t) => `<li class="kpi-tile is-loading"><span class="kpi-body"><span class="kpi-label">${escapeHtml(t.label)}</span><span class="skeleton-line"></span></span></li>`).join("")}</ul>
+          <div id="risk-list" class="risk-block"></div>`}
     </section>
     <div class="detail-layout">
       <div class="stack">
-        <section class="card">
+        <section class="card" data-fold="contacts">
           <div class="card-head"><h2>Ansprechpartner</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="new-contact-btn">${PLUS_ICON} Hinzufügen</button>`}</div>
           ${data.contacts.length === 0
             ? `<p class="muted">Noch keine Ansprechpartner. Der Hauptkontakt erscheint in der Kundenliste und in den Apps.</p>`
@@ -464,25 +479,25 @@ async function renderCustomerDetail(id) {
               </li>`).join("")}</ul>`}
         </section>
 
-        <section class="card">
+        <section class="card" data-fold="masterdata">
           <div class="card-head"><h2>Stammdaten</h2></div>
           <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-          <div class="field" style="margin-top:var(--space-4);">
+          <div class="field masterdata-tags">
             <span class="field-label">Tags</span>
             <div class="cluster">${tagChips(c.tags)}${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="tags-btn">Tags ändern</button>`}</div>
           </div>
-          <div class="field" style="margin-top:var(--space-3);">
+          <div class="field masterdata-notes">
             <span class="field-label">Notizen</span>
             <p class="notes">${c.notes ? escapeHtml(c.notes) : '<span class="is-empty">Keine Notizen.</span>'}</p>
           </div>
         </section>
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
-        <section class="card card-sm" id="activities-card" hidden>
+        <section class="card card-sm" id="activities-card" data-fold="activities" hidden>
           <div class="card-head"><h2>Letzte Tätigkeiten</h2></div>
           <div id="activities-body"></div>
         </section>
-        <section class="card card-sm">
+        <section class="card card-sm" data-fold="events">
           <div class="card-head"><h2>Ereignisse</h2><span class="muted small">aus allen Modulen</span></div>
           <div id="events-body">${paused
             ? `<p class="muted">Im Papierkorb — Ereignisse ausgesetzt.</p>`
@@ -509,6 +524,10 @@ async function renderCustomerDetail(id) {
     </div>
   `;
 
+  // Überblick, Ansprechpartner, Stammdaten, Tätigkeiten und Ereignisse lassen sich einklappen
+  // (shared/fold.js, Zustand je Browser). Die Ladefunktionen unten schreiben in die Körper hinein —
+  // die IDs bleiben beim Verdrahten erhalten, fold.js verschiebt die Knoten nur.
+  window.stackFold?.wire(view, { storageKey: "customers.folds" });
   document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   view.querySelectorAll(".contact-edit").forEach((b) => b.addEventListener("click", () => openContactDialog(c.id, data.contacts.find((k) => k.id === b.dataset.id))));
@@ -549,46 +568,51 @@ function rememberCustomer(c) {
   }).catch(() => {});
 }
 
-// Zeichen und Wort je Zustand — die Farbe kommt nur dazu (Bauregel 21).
-const KIND_SIGN = { alarm: "!", backup: "◱", device: "▣", license: "⧗", ticket: "◧", runbook: "☑", contract: "§", change: "↻", count: "" };
-const SEVERITY_SIGN = { critical: "✕", warning: "!", info: "•" };
-
-function cockpitItem(item) {
-  const sign = SEVERITY_SIGN[item.severity] || KIND_SIGN[item.kind] || "";
-  const cls = item.severity === "critical" ? "item-critical" : item.severity === "warning" ? "item-warning" : "";
-  const label = item.url
-    ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.label)} ${EXTERNAL_ICON}</a>`
-    : escapeHtml(item.label);
-  const meta = item.meta
-    ? `<span class="cockpit-meta">${Object.entries(item.meta).map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(String(v))}`).join(" · ")}</span>`
+// Eine Zeile in den Werkzeug-Kacheln und in der Risikoliste: zweispaltiges Raster, Bezeichnung
+// links, kurzer Wert rechtsbündig (tabular-nums), darunter über die ganze Breite die Etiketten
+// und die Metazeile. Aufbereitung (Übersetzung der Modul-`meta`) in kpi.js → cockpitRow().
+// Zustand immer als Zeichen + Wort, die Farbe kommt nur dazu (Bauregel 21).
+function cockpitRowHtml(item, { app = "" } = {}) {
+  const r = cockpitRow(item);
+  const label = r.url
+    ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.label)} ${EXTERNAL_ICON}</a>`
+    : escapeHtml(r.label);
+  const signed = (text) => `${r.sign ? `<span aria-hidden="true">${r.sign}</span> ` : ""}${escapeHtml(text)}`;
+  const badges = r.badges.map((b) => `<span class="badge${b.tone ? ` badge-${b.tone}` : ""}">${escapeHtml(b.text)}</span>`).join("");
+  const meta = [r.meta, app].filter(Boolean).map(escapeHtml).join(" · ");
+  const sub = badges || r.detail || meta
+    ? `<span class="cockpit-sub">${badges}${r.detail ? `<span class="cockpit-detail">${signed(r.detail)}</span>` : ""}${meta ? `<span class="cockpit-meta">${meta}</span>` : ""}</span>`
     : "";
-  return `<li class="${cls}"><span>${label}${meta}</span><span class="cockpit-value ${item.kind === "device" || item.kind === "count" ? "mono" : ""}">${sign ? `${sign} ` : ""}${escapeHtml(String(item.value))}</span></li>`;
+  return `<li class="cockpit-row${r.tone ? ` is-${r.tone}` : ""}"><span class="cockpit-label">${label}</span>${r.value ? `<span class="cockpit-value">${signed(r.value)}</span>` : ""}${sub}</li>`;
 }
 
+// Risiken im Überblick: was die Module als kritisch/Warnung melden, kritisch zuerst, höchstens 6.
 function renderRisks(apps) {
-  const box = document.getElementById("risk-callout");
+  const box = document.getElementById("risk-list");
   if (!box) return;
-  const risks = [];
-  for (const a of apps) {
-    if (!a.ok || !a.items) continue;
-    for (const i of a.items) {
-      if (i.severity === "critical" || i.severity === "warning") risks.push({ app: a.label, ...i });
-    }
-  }
+  const risks = riskItems(apps);
   if (!risks.length) {
-    box.innerHTML = "";
+    box.innerHTML = `<p class="risk-none"><span class="badge badge-ok">✓ Keine Risiken</span> <span class="muted small">Kein Modul meldet etwas Kritisches.</span></p>`;
     return;
   }
   const worst = risks.some((r) => r.severity === "critical");
-  box.innerHTML = `<div class="callout ${worst ? "callout-danger" : "callout-warn"} risk-callout" role="status">
-    <strong>${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</strong>
-    <ul>${risks.slice(0, 6).map((r) => `<li>${escapeHtml(r.label)}: <strong>${escapeHtml(String(r.value))}</strong> <span class="muted">· ${escapeHtml(r.app)}</span></li>`).join("")}</ul>
-  </div>`;
+  const more = risks.length > 6 ? `<p class="muted small">… und ${risks.length - 6} weitere unter „Alle Werkzeuge“.</p>` : "";
+  box.innerHTML = `<h3 class="risk-head"><span class="badge ${worst ? "badge-danger" : "badge-warn"}">${worst ? "✕" : "!"} ${risks.length} ${risks.length === 1 ? "Risiko" : "Risiken"}</span></h3>
+    <ul class="cockpit-items risk-items">${risks.slice(0, 6).map((r) => cockpitRowHtml(r, { app: r.app })).join("")}</ul>${more}`;
+}
+
+function toolTileHtml(a) {
+  const head = `<span class="cockpit-app">${escapeHtml(a.label)}</span>`;
+  if (!a.ok) return `<li class="cockpit-tile is-down">${head}<span class="status-unknown">✕ nicht erreichbar</span></li>`;
+  if (!a.items.length) return `<li class="cockpit-tile">${head}<span class="is-empty">keine Einträge</span></li>`;
+  const worst = a.items.some((i) => i.severity === "critical") ? " is-critical" : a.items.some((i) => i.severity === "warning") ? " is-warning" : "";
+  return `<li class="cockpit-tile${worst}">${head}<ul class="cockpit-items">${a.items.map((i) => cockpitRowHtml(i)).join("")}</ul></li>`;
 }
 
 async function loadCockpit(id) {
   const body = document.getElementById("cockpit-body");
   const note = document.getElementById("cockpit-note");
+  const overviewNote = document.getElementById("overview-note");
   const kpiRow = document.getElementById("kpi-row");
   if (!body) return;
   let data;
@@ -610,14 +634,10 @@ async function loadCockpit(id) {
   renderActivities(activityItems(data.apps));
   const reachable = apps.filter((a) => a.ok).length;
   if (note) note.textContent = `${reachable} von ${apps.length} Werkzeugen erreichbar · Stand ${fmtDate(data.checkedAt)}`;
+  if (overviewNote) overviewNote.textContent = `Stand ${fmtDate(data.checkedAt)}`;
   const count = document.getElementById("tools-count");
   if (count) count.textContent = reachable === apps.length ? `(${apps.length})` : `(${apps.length}, ${apps.length - reachable} nicht erreichbar)`;
-  body.innerHTML = `<ul class="cockpit-grid">${apps.map((a) => {
-    if (!a.ok) return `<li class="cockpit-tile is-down"><span class="cockpit-app">${escapeHtml(a.label)}</span><span class="status-unknown">✕ nicht erreichbar</span></li>`;
-    if (!a.items.length) return `<li class="cockpit-tile"><span class="cockpit-app">${escapeHtml(a.label)}</span><span class="is-empty">keine Einträge</span></li>`;
-    const worst = a.items.some((i) => i.severity === "critical") ? " is-critical" : a.items.some((i) => i.severity === "warning") ? " is-warning" : "";
-    return `<li class="cockpit-tile${worst}"><span class="cockpit-app">${escapeHtml(a.label)}</span><ul class="cockpit-items">${a.items.map(cockpitItem).join("")}</ul></li>`;
-  }).join("")}</ul>`;
+  body.innerHTML = `<ul class="cockpit-grid">${apps.map(toolTileHtml).join("")}</ul>`;
   renderRisks(apps);
 }
 
@@ -820,7 +840,7 @@ function openTagsDialog(customer) {
   const overlay = openDialog(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>
     <form id="tags-form" class="stack">
-      ${tagsCache.length === 0 ? '<p class="muted">Es gibt noch keine Tags. Unter „Mehr → Einstellungen“ lassen sich welche anlegen — oder hier einfach eintragen.</p>' : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
+      ${tagsCache.length === 0 ? '<p class="muted">Es gibt noch keine Tags. Administratoren legen sie zentral an (Einstellungen → Werkzeuge → Kunden) — oder hier einfach eintragen.</p>' : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
       ${field(`<label for="tf-extra">Weitere Tags (mit Komma getrennt)</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml((customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase())).join(", "))}">`)}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -1100,101 +1120,6 @@ async function renderImport() {
   }
   form.addEventListener("submit", (e) => { e.preventDefault(); send(true); });
   document.getElementById("im-go").addEventListener("click", () => send(false));
-}
-
-// --- Einstellungen -------------------------------------------------------------------------------------
-async function renderSettings() {
-  const settings = await api("/api/settings");
-  view.innerHTML = `
-    <div class="grid-two">
-      <section class="card">
-        <div class="card-head"><h2>Nummernkreis und Papierkorb</h2></div>
-        <p class="muted">Jeder neue Kunde bekommt eine fortlaufende Nummer. Das Präfix steht davor; vergebene Nummern bleiben unverändert und werden nie erneut vergeben.</p>
-        <form id="settings-form" class="stack">
-          ${field(`<label for="st-prefix">Präfix</label>`, `<input id="st-prefix" maxlength="8" value="${escapeHtml(settings.numberPrefix)}" placeholder="K-">`, `<span class="hint">Nächste Nummer: <span class="mono" id="st-preview">${escapeHtml(settings.nextNumberExample)}</span></span>`)}
-          ${field(`<label for="st-trash">Papierkorb-Frist (Tage)</label>`, `<input id="st-trash" type="number" min="${settings.trashDaysMin}" max="${settings.trashDaysMax}" step="1" value="${escapeHtml(String(settings.trashDays))}">`, `<span class="hint">Gelöschte Kunden werden nach so vielen Tagen endgültig gelöscht — systemweit, in allen Werkzeugen (${settings.trashDaysMin}–${settings.trashDaysMax}).</span>`)}
-          <p class="field-error form-error" hidden></p>
-          <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
-        </form>
-      </section>
-      <section class="card">
-        <div class="card-head"><h2>Tags</h2><button type="button" class="btn btn-ghost btn-sm" id="new-tag-btn">${PLUS_ICON} Tag anlegen</button></div>
-        <p class="muted">Tags ordnen Kunden nach Branche, Vertragsart oder Bedeutung. Die Farbe ist nur Beiwerk — gelesen wird der Name.</p>
-        <div id="tags-body"></div>
-      </section>
-    </div>
-  `;
-  const form = document.getElementById("settings-form");
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try {
-      const r = await api("/api/settings", {
-        method: "PUT",
-        body: { numberPrefix: document.getElementById("st-prefix").value, trashDays: Number(document.getElementById("st-trash").value) },
-      });
-      meta.numberPrefix = r.numberPrefix;
-      meta.trashDays = r.trashDays;
-      showFormError(form, "");
-      renderSettings();
-    } catch (err) {
-      showFormError(form, err.message);
-    }
-  });
-  document.getElementById("new-tag-btn").addEventListener("click", () => openTagEditor(null));
-  renderTagList();
-}
-
-function renderTagList() {
-  const body = document.getElementById("tags-body");
-  if (!body) return;
-  if (tagsCache.length === 0) {
-    body.innerHTML = `<p class="muted">Noch keine Tags angelegt.</p>`;
-    return;
-  }
-  body.innerHTML = `<ul class="list">${tagsCache.map((t) => `<li class="list-row">
-    <span class="chip tag-${escapeHtml(t.color || "grau")}">${escapeHtml(t.name)}</span>
-    <span class="muted nowrap">${t.count} Kunde(n)</span>
-    <span class="spacer"></span>
-    <button type="button" class="btn btn-ghost btn-sm tag-edit" data-name="${escapeHtml(t.name)}">Bearbeiten</button>
-    <button type="button" class="btn btn-ghost btn-sm tag-delete" data-name="${escapeHtml(t.name)}">Löschen</button>
-  </li>`).join("")}</ul>`;
-  body.querySelectorAll(".tag-edit").forEach((b) => b.addEventListener("click", () => openTagEditor(tagsCache.find((t) => t.name === b.dataset.name))));
-  body.querySelectorAll(".tag-delete").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Tag „${b.dataset.name}“ löschen? Er wird auch bei allen Kunden entfernt.`))) return;
-    await api(`/api/tags/${encodeURIComponent(b.dataset.name)}`, { method: "DELETE" });
-    await loadTags();
-    renderTagList();
-  }));
-}
-
-function openTagEditor(existing) {
-  const t = existing || { name: "", color: "grau" };
-  const overlay = openDialog(`
-    <h2>${existing ? "Tag bearbeiten" : "Tag anlegen"}</h2>
-    <form id="tag-form" class="stack">
-      ${field(`<label for="tg-name">Name <span aria-hidden="true">*</span></label>`, `<input id="tg-name" required maxlength="40" value="${escapeHtml(t.name)}">`)}
-      ${field(`<label for="tg-color">Farbe</label>`, `<select id="tg-color">${meta.tagColors.map((c) => `<option value="${c}" ${t.color === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select>`, `<span class="hint">Die Farbe ersetzt nie den Namen — sie steht nur daneben.</span>`)}
-      <p class="field-error form-error" hidden></p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Speichern</button>
-      </div>
-    </form>
-  `);
-  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
-  overlay.querySelector("#tag-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const body = { name: overlay.querySelector("#tg-name").value, color: overlay.querySelector("#tg-color").value };
-    try {
-      if (existing) await api(`/api/tags/${encodeURIComponent(existing.name)}`, { method: "PUT", body });
-      else await api("/api/tags", { method: "POST", body });
-      overlay.remove();
-      await loadTags();
-      renderTagList();
-    } catch (err) {
-      showFormError(overlay, err.message);
-    }
-  });
 }
 
 // --- Papierkorb -----------------------------------------------------------------------------------------

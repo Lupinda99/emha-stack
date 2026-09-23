@@ -1,4 +1,6 @@
-// Kacheln „auf einen Blick" der Kundenakte (Vertrag Übersicht-Runde 2026-09-22, Abschnitt 4):
+// Überblick der Kundenakte: Kacheln „auf einen Blick", Risikoliste und die Zeilen der
+// Werkzeug-Kacheln (lesbare Metazeile statt roher Schlüssel, seit 2026-09-23).
+// Kacheln „auf einen Blick" (Vertrag Übersicht-Runde 2026-09-22, Abschnitt 4):
 // Offene Tickets · Doku-Reifegrad · Monitoring · Verträge/Kontingent. Sie werden aus derselben
 // Cockpit-Antwort abgeleitet, die auch die Werkzeug-Kacheln füllt (/api/customers/:id/cockpit) —
 // kein zusätzlicher Aufruf, keine neuen Endpunkte in den Modulen.
@@ -128,8 +130,8 @@
     const over = contracts.find((c) => c.severity === "warning" || c.severity === "critical");
     const first = over || contracts[0];
     const sub = [plural(n, "aktiver Vertrag", "aktive Verträge"), first ? first.label : ""].filter(Boolean).join(" · ");
-    if (over) return { state: "warn", sign: "!", value: String(over.value), sub, url };
-    return { state: "neutral", sign: "", value: first ? String(first.value) : plural(n, "Vertrag", "Verträge"), sub, url };
+    if (over) return { state: "warn", sign: "!", value: valueText(over), sub, url };
+    return { state: "neutral", sign: "", value: first ? valueText(first) : plural(n, "Vertrag", "Verträge"), sub, url };
   }
 
   const BUILDERS = { tickets: ticketsTile, doku: dokuTile, monitoring: monitoringTile, contracts: contractsTile };
@@ -152,7 +154,82 @@
     return itemsOfKind(app, ["activity"]);
   }
 
-  const api = { KPI_TILES, buildKpis, activityItems };
+  // --- Zeilen der Werkzeug-Kacheln und der Risikoliste --------------------------------------------
+  // Die Module liefern je Eintrag {kind, label, value, url, severity, meta}. `meta` ist ein rohes
+  // Objekt (tickets: priority/status bzw. minutesUsed/includedMinutes/percent; status und doku:
+  // since). Früher stand es 1:1 als „priority: niedrig · status: neu" in der Kachel — hier wird es
+  // zu lesbarem Deutsch. Unbekannte Schlüssel bleiben weg: ein roher Schlüssel hilft niemandem.
+  const SEVERITY_SIGN = { critical: "✕", warning: "!", info: "•" };
+  const PRIORITY_WORDS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
+  // Kurze Werte stehen rechtsbündig neben der Bezeichnung, längere darunter — sonst drückt ein
+  // „letztes Signal 23.09.2026, 14:03:22" die Bezeichnung auf eine Handbreite zusammen.
+  const SHORT_VALUE = 16;
+
+  function hoursMinutes(minutes) {
+    const m = Math.round(Math.abs(Number(minutes) || 0));
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+  }
+  function decimalDe(value) {
+    return Number(value).toLocaleString("de-DE", { maximumFractionDigits: 1 });
+  }
+  function whenDe(iso) {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  }
+
+  function metaText(item) {
+    const m = item && item.meta && typeof item.meta === "object" ? item.meta : {};
+    const parts = [];
+    if (m.priority) parts.push(`Priorität ${PRIORITY_WORDS[m.priority] || m.priority}`);
+    if (m.minutesUsed != null) {
+      const used = `${hoursMinutes(m.minutesUsed)} h`;
+      if (m.includedMinutes == null) parts.push(`${used} erfasst`);
+      else parts.push(`${used} von ${hoursMinutes(m.includedMinutes)} h${m.percent != null ? ` (${decimalDe(m.percent)} %)` : ""}`);
+    }
+    if (m.since) {
+      const when = whenDe(m.since);
+      if (when) parts.push(`seit ${when}`);
+    }
+    return parts.join(" · ");
+  }
+
+  // tickets liefert Kontingente als „7.3 h übrig" (englischer Dezimalpunkt) — hier deutsch.
+  function valueText(item) {
+    const v = String(item.value ?? "");
+    return item.kind === "contract" ? v.replace(/(\d)\.(\d)/g, "$1,$2") : v;
+  }
+
+  // Aufbereitete Zeile: { label, url, tone, sign, value, badges, meta }. `value` ist nur gesetzt,
+  // wenn er kurz genug für die rechte Spalte ist; sonst steht er als `detail` unter der Bezeichnung.
+  // Tickets: Status als Etikett in eigener Zeile, dazu ein SLA-Etikett (Zeichen + Wort).
+  function cockpitRow(item) {
+    const tone = item.severity === "critical" ? "danger" : item.severity === "warning" ? "warn" : "";
+    const sign = SEVERITY_SIGN[item.severity] || "";
+    const value = valueText(item);
+    const row = { label: String(item.label ?? ""), url: item.url || null, tone, sign, value: "", detail: "", badges: [], meta: metaText(item) };
+    if (item.kind === "ticket") {
+      if (value) row.badges.push({ tone: "", text: value });
+      if (item.severity === "critical") row.badges.push({ tone: "danger", text: "✕ SLA verletzt" });
+      else if (item.severity === "warning") row.badges.push({ tone: "warn", text: "! SLA bald fällig" });
+    } else if (value.length <= SHORT_VALUE) {
+      row.value = value;
+    } else {
+      row.detail = value;
+    }
+    return row;
+  }
+
+  // Risiken für den Überblick: alles, was ein Modul als kritisch oder Warnung meldet, kritisch zuerst.
+  function riskItems(apps) {
+    const out = [];
+    for (const a of Array.isArray(apps) ? apps : []) {
+      if (!a || !a.ok || !Array.isArray(a.items)) continue;
+      for (const i of a.items) if (i.severity === "critical" || i.severity === "warning") out.push({ app: a.label, ...i });
+    }
+    return out.sort((x, y) => (x.severity === y.severity ? 0 : x.severity === "critical" ? -1 : 1));
+  }
+
+  const api = { KPI_TILES, buildKpis, activityItems, cockpitRow, metaText, riskItems };
   root.customersKpi = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,0 +1,60 @@
+// Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) für den Reiter „Werkzeuge".
+//
+// settings spricht customers ausschließlich über dessen interne API im Docker-Netz an
+// (http://customers:3000/api/internal/{settings,tags}, Header X-Internal-Auth =
+// CUSTOMERS_INTERNAL_SECRET — dasselbe Geheimnis, mit dem schon tickets, doku, status … den
+// Kundenstamm abgleichen). Die Admin-Prüfung macht settings VORHER selbst (requireAdmin, frische
+// Authentik-Auskunft); customers vertraut dem Aufrufer und schreibt X-Actor als Akteur ins
+// Änderungsprotokoll. Caddy beantwortet /api/internal/* von außen mit 404.
+"use strict";
+
+const TIMEOUT_MS = 5000;
+
+// HTTP-Header sind Latin-1; customers dekodiert sie mit headerUtf8() zurück (Bauregel 11).
+function latin1(value) {
+  return Buffer.from(String(value || ""), "utf8").toString("latin1");
+}
+
+// Liefert { status, data }. Nicht eingerichtet → 503, nicht erreichbar → 502; Fehlertexte von
+// customers (400/404/409: deutsche Validierungsmeldungen) werden durchgereicht, 5xx nie.
+function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = TIMEOUT_MS } = {}) {
+  const f = fetchImpl || ((...a) => globalThis.fetch(...a));
+  const urlOf = () => (baseUrl !== undefined ? baseUrl : process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, "");
+  const secretOf = () => (secret !== undefined ? secret : process.env.CUSTOMERS_INTERNAL_SECRET || "");
+
+  async function request(method, path, { actor = "", body } = {}) {
+    const key = secretOf();
+    if (!key) return { status: 503, data: { error: "Kundenstamm nicht angebunden (CUSTOMERS_INTERNAL_SECRET fehlt bei settings)." } };
+    const headers = { "x-internal-auth": key, "x-origin-app": "settings", accept: "application/json" };
+    if (actor) headers["x-actor"] = latin1(actor);
+    if (body !== undefined) headers["content-type"] = "application/json";
+    let res;
+    try {
+      res = await f(`${urlOf()}/api/internal${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      return { status: 502, data: { error: "Kundenstamm nicht erreichbar." } };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.status >= 500 || res.status === 403) {
+      // 403 heißt hier: Geheimnis passt nicht — ein Einrichtungsfehler, kein Rechteproblem des Nutzers.
+      return { status: 502, data: { error: res.status === 403 ? "Kundenstamm lehnt settings ab (CUSTOMERS_INTERNAL_SECRET verschieden)." : "Kundenstamm meldet einen Fehler." } };
+    }
+    return { status: res.status, data: data && typeof data === "object" ? data : {} };
+  }
+
+  return {
+    settings: () => request("GET", "/settings"),
+    saveSettings: (body, actor) => request("PUT", "/settings", { body, actor }),
+    tags: () => request("GET", "/tags"),
+    createTag: (body, actor) => request("POST", "/tags", { body, actor }),
+    updateTag: (name, body, actor) => request("PUT", `/tags/${encodeURIComponent(name)}`, { body, actor }),
+    deleteTag: (name, actor) => request("DELETE", `/tags/${encodeURIComponent(name)}`, { actor }),
+  };
+}
+
+module.exports = { createCustomersClient };

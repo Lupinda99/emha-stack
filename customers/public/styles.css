@@ -68,11 +68,18 @@
 .detail-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: var(--space-5); margin-top: var(--space-5); }
 .fold-stack { margin-top: var(--space-5); --stack-gap: var(--space-3); }
 
+/* Überblick: EINE Karte (Hintergrund und Rand wie Ansprechpartner) mit den Kennzahlen als Reihe
+   und darunter den Risiken als Liste. Einklappbar über shared/fold.js (data-fold="overview"). */
+.overview-card { margin-top: var(--space-4); }
+.risk-block:not(:empty) { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.risk-head { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
+.risk-none { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+
 /* Kacheln „auf einen Blick" (public/kpi.js): Offene Tickets · Doku-Reifegrad · Monitoring ·
    Verträge/Kontingent. Jede Kachel ist ganz ein Link ins Modul. Der Zustand steht als Zeichen +
-   Wort in der Kachel; der farbige Rand links trägt nur mit. */
-.kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); list-style: none; margin: var(--space-4) 0 0; padding: 0; }
-@media (max-width: 900px) { .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+   Wort in der Kachel; der farbige Rand links trägt nur mit. Vier nebeneinander, schmaler zwei,
+   auf dem Telefon untereinander — die Spaltenzahl folgt der Breite, nichts wird gequetscht. */
+.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
 .kpi-tile { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 0 var(--radius-md) var(--radius-md) 0; background: var(--card); min-width: 0; }
 .kpi-body { display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4); height: 100%; color: inherit; text-decoration: none; min-height: 44px; }
 a.kpi-link:hover { background: var(--accent-wash); }
@@ -97,27 +104,31 @@ a.kpi-link:focus-visible { outline: 2px solid var(--accent-solid); outline-offse
 
 .grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-5); align-items: start; }
 
-/* Cockpit-Kacheln: je App eine Kachel mit Zahlen und Link. Eine nicht erreichbare App sagt das
-   als Wort, nicht nur über die Farbe. */
-.cockpit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
-.cockpit-tile { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--card); padding: var(--space-3); font-size: var(--fs-sm); }
+/* Werkzeug-Kacheln („Alle Werkzeuge"): je App eine Kachel, mindestens 280 px breit — vorher
+   190 px, da brachen Ticket-Titel über vier Zeilen. Eine nicht erreichbare App sagt das als Wort. */
+.cockpit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; align-items: start; }
+.cockpit-tile { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: var(--card); padding: var(--space-3); font-size: var(--fs-sm); min-width: 0; }
 .cockpit-tile.is-down { border-left-color: var(--border); }
-.cockpit-app { display: block; font-weight: var(--fw-semibold); margin-bottom: var(--space-2); }
-.cockpit-items { list-style: none; margin: 0; padding: 0; }
-.cockpit-items li { display: flex; gap: var(--space-2); align-items: baseline; justify-content: space-between; padding: 2px 0; }
-.cockpit-value { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
-/* Typisierte Zeilen (kind aus dem Summary-Schema): eine Kachel mit einem kritischen Eintrag
-   bekommt einen roten Rand — das Wort daneben bleibt der eigentliche Träger der Aussage. */
 .cockpit-tile.is-critical { border-left-color: var(--danger); }
 .cockpit-tile.is-warning { border-left-color: var(--warn); }
-.cockpit-items li.item-critical .cockpit-value { color: var(--danger); }
-.cockpit-items li.item-warning .cockpit-value { color: var(--warn); }
-.cockpit-meta { display: block; color: var(--muted); font-size: var(--fs-xs); }
+.cockpit-app { display: block; font-weight: var(--fw-semibold); margin-bottom: var(--space-1); }
+/* Jede Zeile ein zweispaltiges Raster: Bezeichnung links (bricht um, nie abgeschnitten), kurzer
+   Wert rechtsbündig mit gleich breiten Ziffern, beides oben ausgerichtet. Darunter über die ganze
+   Breite Etiketten (Ticketstatus, SLA) und die übersetzte Metazeile (kpi.js → cockpitRow). */
+.cockpit-items { list-style: none; margin: 0; padding: 0; font-size: var(--fs-sm); }
+.cockpit-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); row-gap: var(--space-1); align-items: start; padding: var(--space-2) 0; border-top: 1px solid var(--border); }
+.cockpit-row:first-child { border-top: 0; }
+.cockpit-label { min-width: 0; overflow-wrap: anywhere; }
+.cockpit-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); }
+.cockpit-sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.cockpit-detail { overflow-wrap: anywhere; }
+.cockpit-meta { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.cockpit-row.is-danger .cockpit-value, .cockpit-row.is-danger .cockpit-detail { color: var(--danger); }
+.cockpit-row.is-warn .cockpit-value, .cockpit-row.is-warn .cockpit-detail { color: var(--warn); }
 
-/* Risiken-Callout im Kopf der Kundenakte: verdichtet, was die Module als kritisch melden. */
-.risk-callout { margin: var(--space-3) 0 0; }
-.risk-callout ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
-.risk-callout li { margin: 2px 0; }
+/* Stammdaten: Abstand über Tags und Notizen (vorher Inline-Styles). */
+.masterdata-tags { margin-top: var(--space-4); }
+.masterdata-notes { margin-top: var(--space-3); }
 
 /* Abgleich: Befunde gruppiert nach Art, je Zeile Aktionen. Status immer mit Wort. */
 .finding-group { margin-top: var(--space-4); }

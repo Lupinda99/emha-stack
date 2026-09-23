@@ -11,7 +11,7 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260923-2">
+<link rel="stylesheet" href="/styles.css?v=20260923-3">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -41,7 +41,7 @@
   <main id="main">
     <!-- Standardaufbau (docs/superpowers/specs/2026-09-22-uebersicht-design.md, Abschnitt 1):
          Kopf mit Brotkrume + H1 links, Hauptaktion + genau EIN Mehr-Menü rechts. app.js füllt
-         den Kopf je Ansicht neu (renderHead). Abgleich, Import/Export, Einstellungen und
+         den Kopf je Ansicht neu (renderHead). Abgleich, Import/Export, Einstellungen (zentral in settings) und
          Papierkorb sind keine Reiter mehr, sondern Einträge im Mehr-Menü; eine Reiterleiste gibt
          es in customers nicht (Entscheidung Übersicht-Runde: Kopf + Werkzeugleiste reichen). -->
     <div class="view-header" id="view-head">
@@ -52,9 +52,10 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
+  <script src="/shared/fold.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/kpi.js?v=20260922-4"></script>
-  <script src="/app.js?v=20260923-1"></script>
+  <script src="/kpi.js?v=20260923-1"></script>
+  <script src="/app.js?v=20260923-2"></script>
 </body>
 </html>
