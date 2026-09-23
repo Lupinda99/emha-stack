@@ -1,0 +1,322 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.ServiceProcess;
+using System.Text;
+using System.Text.Json;
+
+namespace Emha.Collector;
+
+// Selbstupdate (Masterplan Kap. 24, 96–98).
+//
+// Ablauf, jeder Schritt ein Tor — scheitert eines, bleibt alles, wie es ist:
+//   1. Angebot aus der Heartbeat-Antwort: Manifest + Signatur
+//   2. Signatur des Manifests gegen den eingebauten öffentlichen Schlüssel (UpdateKeys.cs)
+//   3. Manifest passt: Produkt, neuere Version, Kanal der Richtlinie, nicht abgelaufen
+//   4. MSI laden, Größe und SHA-256 gegen das Manifest
+//   5. Authenticode-Signatur der MSI gültig (WinVerifyTrust) — PFLICHT, ohne sie keine Installation
+//      (Nutzerentscheidung 2026-09-23); optional zusätzlich der erwartete Herausgeber
+//   6. Rückfallpaket sichern (die MSI der laufenden Version)
+//   7. Der Updater — eine Kopie dieser EXE außerhalb des Programmordners — installiert, prüft die
+//      Gesundheit (Dienst läuft, neue Version meldet sich) und rollt sonst zurück (Kap. 98)
+[SupportedOSPlatform("windows")]
+internal static class Updater
+{
+    private static string Dir => Path.Combine(Config.DataDir, "updates");
+    private static string CurrentMsi => Path.Combine(Dir, "current.msi");
+    private static string PreviousMsi => Path.Combine(Dir, "previous.msi");
+    private static readonly object Gate = new();
+    private static string _handled = "";   // Version, die in diesem Prozess schon behandelt wurde
+    private static bool _busy;
+
+    public static void HandleOffer(ApiClient api, string credential, JsonElement offer)
+    {
+        if (offer.ValueKind != JsonValueKind.Object) return;
+        var version = offer.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
+        lock (Gate)
+        {
+            if (_busy || version.Length == 0 || version == _handled) return;
+            _busy = true;
+            _handled = version;
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await ProcessOfferAsync(api, credential, offer, version); }
+            catch (Exception ex) { await Report(api, credential, version, "failed", ex.Message); }
+            finally { lock (Gate) _busy = false; }
+        });
+    }
+
+    private static async Task ProcessOfferAsync(ApiClient api, string credential, JsonElement offer, string version)
+    {
+        var manifestText = offer.TryGetProperty("manifest", out var m) ? m.GetString() ?? "" : "";
+        var signature = offer.TryGetProperty("signature", out var s) ? s.GetString() ?? "" : "";
+        var url = offer.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+
+        // 2. Signatur
+        if (!VerifyManifest(manifestText, signature))
+        {
+            await Report(api, credential, version, "blocked", "Manifest-Signatur ungültig — Angebot verworfen");
+            return;
+        }
+        // 3. Inhalt
+        using var doc = JsonDocument.Parse(manifestText);
+        var root = doc.RootElement;
+        string Get(string n) => root.TryGetProperty(n, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() ?? "" : "";
+        var size = root.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var l) ? l : -1;
+        if (Get("product") != "EmhaCollector" || Get("version") != version)
+        {
+            await Report(api, credential, version, "blocked", "Manifest passt nicht zum Angebot");
+            return;
+        }
+        if (Compare(version, Program.Version) <= 0)
+        {
+            await Report(api, credential, version, "blocked", $"Version {version} ist nicht neuer als {Program.Version}");
+            return;
+        }
+        var channel = Policy.Text("updateChannel");
+        if (channel.Length > 0 && Get("channel") != channel)
+        {
+            await Report(api, credential, version, "blocked", $"Kanal {Get("channel")} statt {channel}");
+            return;
+        }
+        if (DateTime.TryParse(Get("notAfter"), null, System.Globalization.DateTimeStyles.RoundtripKind, out var notAfter) && notAfter.ToUniversalTime() < DateTime.UtcNow)
+        {
+            await Report(api, credential, version, "blocked", "Manifest abgelaufen");
+            return;
+        }
+        // 4. Paket
+        Directory.CreateDirectory(Dir);
+        var package = Path.Combine(Dir, $"{version}.msi");
+        var dl = await api.DownloadToFileAsync(credential, url, package);
+        if (!dl.Ok) { await Report(api, credential, version, "failed", $"Download: {ApiClient.Describe(dl)}"); return; }
+        var info = new FileInfo(package);
+        string hash;
+        await using (var fs = info.OpenRead()) hash = Convert.ToHexString(await SHA256.HashDataAsync(fs)).ToLowerInvariant();
+        if (info.Length != size || hash != Get("sha256"))
+        {
+            File.Delete(package);
+            await Report(api, credential, version, "blocked", "Prüfsumme oder Größe des Pakets stimmt nicht mit dem Manifest überein");
+            return;
+        }
+        // 5. Authenticode — Pflicht.
+        var trust = VerifyAuthenticode(package);
+        if (trust.Length > 0)
+        {
+            File.Delete(package);
+            Config.Log($"Update {version} nicht installiert: {trust}");
+            await Report(api, credential, version, "blocked", trust);
+            return;
+        }
+        // 6. Rückfallpaket
+        if (!File.Exists(CurrentMsi))
+        {
+            var cur = await api.DownloadToFileAsync(credential, "/api/agent/v1/update/current-package", CurrentMsi + ".part");
+            if (cur.Ok) File.Move(CurrentMsi + ".part", CurrentMsi, true);
+            else { try { File.Delete(CurrentMsi + ".part"); } catch { } }
+        }
+        // 7. Updater starten — als Kopie außerhalb des Programmordners, denn die Installation ersetzt
+        // genau die Datei, aus der dieser Prozess läuft, und hält den Dienst an.
+        var updaterDir = Path.Combine(Dir, "updater");
+        Directory.CreateDirectory(updaterDir);
+        var updaterExe = Path.Combine(updaterDir, "EmhaUpdater.exe");
+        File.Copy(Environment.ProcessPath!, updaterExe, true);
+        await Report(api, credential, version, "installing", $"Paket geprüft (SHA-256 {hash[..16]}…, signiert)");
+        var psi = new ProcessStartInfo(updaterExe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = updaterDir };
+        psi.ArgumentList.Add("--update-run");
+        psi.ArgumentList.Add(package);
+        psi.ArgumentList.Add(File.Exists(CurrentMsi) ? CurrentMsi : "-");
+        psi.ArgumentList.Add(version);
+        Process.Start(psi);
+        Config.Log($"Update auf {version} an den Updater übergeben");
+    }
+
+    // --- Updater-Prozess (--update-run <neu.msi> <rückfall.msi|-> <version>) ---------------------
+
+    public static async Task<int> RunInstallerAsync(string[] args)
+    {
+        if (args.Length < 3) return 2;
+        var package = args[0];
+        var rollback = args[1] == "-" ? "" : args[1];
+        var version = args[2];
+        var serverUrl = Config.ServerUrl;
+        var credential = Config.LoadCredential();
+        var api = new ApiClient(serverUrl);
+        var started = DateTime.Now;
+        Config.Log($"Updater: installiere {version}");
+
+        var code = RunMsi(package, Path.Combine(Dir, $"install-{version}.log"));
+        if (code is 0 or 3010 && await HealthyAsync(version, started))
+        {
+            // Rückfall rotiert: das neue Paket ist ab jetzt "current".
+            try
+            {
+                if (File.Exists(CurrentMsi)) File.Move(CurrentMsi, PreviousMsi, true);
+                File.Move(package, CurrentMsi, true);
+            }
+            catch { }
+            await Report(api, credential, version, "installed", $"msiexec {code}, Dienst läuft, neue Version meldet sich");
+            return 0;
+        }
+        Config.Log($"Updater: {version} nicht gesund (msiexec {code}) — Rückfall");
+        if (rollback.Length > 0 && File.Exists(rollback))
+        {
+            var back = RunMsi(rollback, Path.Combine(Dir, $"rollback-{version}.log"));
+            await Report(api, credential, version, "rolled_back", $"Installation msiexec {code} oder Gesundheitsprüfung gescheitert; Rückfall msiexec {back}");
+            return 1;
+        }
+        await Report(api, credential, version, "failed", $"msiexec {code} und kein Rückfallpaket vorhanden");
+        return 1;
+    }
+
+    private static int RunMsi(string msi, string log)
+    {
+        var psi = new ProcessStartInfo("msiexec.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var a in new[] { "/i", msi, "/qn", "/norestart", "/l*v", log }) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi)!;
+        if (!p.WaitForExit((int)TimeSpan.FromMinutes(20).TotalMilliseconds)) { try { p.Kill(); } catch { } return -1; }
+        return p.ExitCode;
+    }
+
+    // Gesund = Dienst läuft, die installierte EXE hat die neue Version, und der neue Dienst hat sich
+    // nach dem Start beim Server gemeldet (Statusdatei "ok" nach dem Startzeitpunkt).
+    private static async Task<bool> HealthyAsync(string version, DateTime since)
+    {
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EMHA", "Collector", "EmhaCollector.exe");
+        for (var i = 0; i < 36; i++)
+        {
+            await Task.Delay(5000);
+            try
+            {
+                using var sc = new ServiceController(ServiceInstaller.Name);
+                if (sc.Status != ServiceControllerStatus.Running)
+                {
+                    if (sc.Status == ServiceControllerStatus.Stopped && i == 6) sc.Start();   // nach 30 s einmal anstoßen
+                    continue;
+                }
+                var fileVersion = FileVersionInfo.GetVersionInfo(exe).FileVersion ?? "";
+                if (!fileVersion.StartsWith(version, StringComparison.Ordinal)) continue;
+                var status = Config.ReadStatus();
+                if (status is not null && status.Ok && File.GetLastWriteTime(Config.StatusFile) > since && status.At > since.AddSeconds(-5)) return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    // --- Prüfungen -----------------------------------------------------------------------------
+
+    internal static bool VerifyManifest(string text, string signatureB64)
+    {
+        try
+        {
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportFromPem(UpdateKeys.PublicKeyPem);
+            return ecdsa.VerifyData(Encoding.UTF8.GetBytes(text), Convert.FromBase64String(signatureB64),
+                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // Leer = in Ordnung, sonst der Grund.
+    internal static string VerifyAuthenticode(string file)
+    {
+        var fileInfo = new WINTRUST_FILE_INFO { cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(), pcwszFilePath = file };
+        var fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
+        try
+        {
+            Marshal.StructureToPtr(fileInfo, fileInfoPtr, false);
+            var data = new WINTRUST_DATA
+            {
+                cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
+                dwUIChoice = 2,              // WTD_UI_NONE
+                fdwRevocationChecks = 0,     // WTD_REVOKE_NONE (Sperrlisten sind vom Dienst aus oft nicht erreichbar)
+                dwUnionChoice = 1,           // WTD_CHOICE_FILE
+                pFile = fileInfoPtr,
+                dwStateAction = 0,
+                dwProvFlags = 0x00000080,    // WTD_CACHE_ONLY_URL_RETRIEVAL
+            };
+            var result = WinVerifyTrust(IntPtr.Zero, WINTRUST_ACTION_GENERIC_VERIFY_V2, ref data);
+            if (result != 0)
+            {
+                return unchecked((uint)result) switch
+                {
+                    0x800B0100 => "Paket ist nicht signiert (Authenticode) — Installation erst mit Code-Signing-Zertifikat",
+                    0x800B0109 => "Signatur stammt von keiner vertrauenswürdigen Stelle",
+                    0x80096010 => "Signatur ungültig — Paket verändert",
+                    _ => $"Authenticode-Prüfung fehlgeschlagen (0x{unchecked((uint)result):X8})",
+                };
+            }
+            if (UpdateKeys.ExpectedPublishers.Length > 0)
+            {
+#pragma warning disable SYSLIB0057
+                var subject = X509Certificate.CreateFromSignedFile(file).Subject;
+#pragma warning restore SYSLIB0057
+                if (!UpdateKeys.ExpectedPublishers.Any(p => subject.Contains(p, StringComparison.OrdinalIgnoreCase)))
+                    return $"Signiert von „{subject}“, erwartet wird EMHA";
+            }
+            return "";
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileInfoPtr);
+        }
+    }
+
+    private static async Task Report(ApiClient api, string credential, string version, string status, string detail)
+    {
+        Config.Log($"Update {version}: {status} — {detail}");
+        if (credential.Length == 0) return;
+        await api.PostJsonAsync(credential, "/api/agent/v1/update/result", JsonSerializer.Serialize(new { version, status, detail }));
+    }
+
+    private static int Compare(string a, string b)
+    {
+        var pa = a.Split('.').Select(x => int.TryParse(x, out var n) ? n : 0).ToArray();
+        var pb = b.Split('.').Select(x => int.TryParse(x, out var n) ? n : 0).ToArray();
+        for (var i = 0; i < 3; i++)
+        {
+            var x = i < pa.Length ? pa[i] : 0;
+            var y = i < pb.Length ? pb[i] : 0;
+            if (x != y) return x.CompareTo(y);
+        }
+        return 0;
+    }
+
+    private static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WINTRUST_FILE_INFO
+    {
+        public uint cbStruct;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WINTRUST_DATA
+    {
+        public uint cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public uint dwUIChoice;
+        public uint fdwRevocationChecks;
+        public uint dwUnionChoice;
+        public IntPtr pFile;
+        public uint dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszURLReference;
+        public uint dwProvFlags;
+        public uint dwUIContext;
+        public IntPtr pSignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, ref WINTRUST_DATA pWVTData);
+}

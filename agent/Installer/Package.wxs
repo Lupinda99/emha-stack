@@ -59,6 +59,12 @@
           Minimum="0.0.0" IncludeMinimum="yes"
           Maximum="$(var.Version)" IncludeMaximum="no"
           Property="OLDERVERSIONBEINGUPGRADED" />
+      <!-- Rückfall beim Selbstupdate (Kap. 98): ein älteres Paket ersetzt ein neueres. Ohne diese
+           Zeile bliebe die neuere Version stehen, und beide lägen nebeneinander. Beim Ersetzen ist
+           UPGRADINGPRODUCTCODE gesetzt, die Abmeldung (RunUninstall) läuft also nicht. -->
+      <UpgradeVersion
+          Minimum="$(var.Version)" IncludeMinimum="no"
+          Property="NEWERVERSIONBEINGREPLACED" />
     </Upgrade>
     <InstallExecuteSequence>
       <!-- Feste Nummer statt After="InstallInitialize": wixl wertet das Attribut nicht aus und

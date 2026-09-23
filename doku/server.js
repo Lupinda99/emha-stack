@@ -4103,6 +4103,9 @@ require("./terminal-routes").register(app, { pool, express, requirePermission, l
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });
+require("./agent-releases").register(app, {
+  pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR, multer,
+});
 setInterval(() => {
   fileTransfers.purgeExpired().catch((err) => console.error("Übertragungen aufräumen:", err.message));
 }, 10 * 60 * 1000).unref();

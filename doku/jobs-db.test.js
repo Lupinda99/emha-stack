@@ -36,6 +36,7 @@ if (!enabled) {
     };
     require("./terminal-routes").register(app, sso);
     require("./files-routes").register(app, { ...sso, uploadDir: require("os").tmpdir() });
+    require("./agent-releases").register(app, { ...sso, uploadDir: require("os").tmpdir(), multer: require("multer") });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
   });
@@ -392,6 +393,27 @@ if (!enabled) {
     assert.equal((await (await call("GET", `/api/agent/v1/terminal/${sessionId}/input`, other.credential)).json()).closed, true);
     await browser("POST", `/api/terminal/${sessionId}/close`);
     assert.ok((await db.pool.query(`SELECT closed_at FROM rmm_terminal_sessions WHERE id = $1`, [sessionId])).rows[0].closed_at);
+  });
+
+  test("Selbstupdate: Angebot nur für neuere Version, passenden Kanal und erreichten Ring", async () => {
+    const { credential } = await setup("U1");
+    const rel = require("./agent-releases");
+    assert.equal(rel.verifyManifest('{"a":1}', "AAAA"), false);
+    await db.pool.query(
+      `INSERT INTO rmm_agent_releases (version, channel, sha256, size, manifest, signature, rollout_ring)
+       VALUES ('2.9.0', 'stable', 'x', 1, '{}', 'sig', 0), ('3.0.0', 'beta', 'x', 1, '{}', 'sig', 3), ('2.1.0', 'stable', 'x', 1, '{}', 'sig', 3)`);
+    const hb = async () => (await (await call("POST", "/api/agent/v1/heartbeat", credential, { agentVersion: "2.2.0", serviceMode: true })).json()).agentUpdate;
+    // Standard-Ring 3, Release erst bis Ring 0 freigegeben → kein Angebot; 2.1.0 ist älter.
+    assert.equal(await hb(), null);
+    await db.pool.query(`UPDATE rmm_agent_releases SET rollout_ring = 3 WHERE version = '2.9.0'`);
+    const offer = await hb();
+    assert.equal(offer.version, "2.9.0");
+    assert.match(offer.url, /^\/api\/agent\/v1\/update\/package\/\d+$/);
+    // Zurückgezogen → nicht mehr angeboten.
+    await db.pool.query(`UPDATE rmm_agent_releases SET withdrawn_at = now() WHERE version = '2.9.0'`);
+    assert.equal(await hb(), null);
+    const r = await call("POST", "/api/agent/v1/update/result", credential, { version: "2.9.0", status: "blocked", detail: "nicht signiert" });
+    assert.equal(r.status, 200);
   });
 
   test("Heartbeat: Überwachungsliste aus den Checks des Kunden", async () => {

@@ -8300,7 +8300,10 @@ async function renderAgentVersions() {
           <span class="muted" style="font-size:var(--fs-xs);">${m.updated_by ? `Zuletzt ${new Date(m.updated_at).toLocaleString("de-DE")} · ${escapeHtml(m.updated_by)}` : ""}</span>
         </div>
       </form>
-    </section>`;
+    </section>
+    <div id="agent-releases"></div>`;
+  // Selbstupdate (rmm-patches-ui.js)
+  mountAgentReleases(document.getElementById("agent-releases"));
   document.getElementById("ver-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
