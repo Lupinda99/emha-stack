@@ -1640,7 +1640,9 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 /* Einklappbare Karte (shared/fold.js): <section class="card" data-fold="…">.
    Kopf bleibt stehen, Knopf mit Chevron rechts; eingeklappt verschwindet die
    Trennlinie unter dem Kopf. Vorher nur in tickets, seit 2026-09-23 für alle. */
-.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: nowrap; }
+/* Die Überschrift gibt nach, Knöpfe im Kopf und der Klappknopf bleiben in der Zeile. */
+.fold-head > :where(h2, h3) { flex: 1 1 auto; min-width: 0; }
 .fold-head > .fold-toggle { margin-left: auto; }
 .fold-head > .fold-title { cursor: pointer; }
 section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
