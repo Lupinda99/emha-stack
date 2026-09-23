@@ -584,6 +584,13 @@ button.summary-row:hover { background: var(--accent-wash); }
    zusätzlich zu dem des Knopfes darin, sichtbar als etwa 20px Versatz zwischen
    Kopf und Spalte. Deshalb hier ebenfalls zweistufig qualifiziert. */
 .data-table.sortable-table th { padding: 0; }
+/* Auswahlspalte: Kopf- und Zeilenhäkchen mittig auf derselben Achse. Der Kopf
+   braucht hier seinen Innenabstand zurück — ohne ihn klebte das Häkchen oben
+   links an der Zellkante und wurde vom Rahmen der Tabelle angeschnitten. */
+.data-table .select-cell { width: 48px; text-align: center; }
+.data-table.sortable-table th.select-cell { padding: 0.5rem 0.6rem; vertical-align: middle; }
+.data-table .select-cell input[type="checkbox"] { margin: 0; vertical-align: middle; }
+.data-table td.select-cell input[type="checkbox"] { margin-top: 2px; }
 .sortable-table th .th-sort {
   display: flex;
   align-items: center;

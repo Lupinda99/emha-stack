@@ -5069,7 +5069,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
             </div>`
         : `<div class="table-wrap"><table class="data-table sortable-table" id="rt-table">
       <thead><tr>
-        ${meState.canWrite ? `<th><input type="checkbox" id="rt-select-all" title="Alle auswählen"></th>` : ""}
+        ${meState.canWrite ? `<th class="select-cell"><input type="checkbox" id="rt-select-all" title="Alle auswählen" aria-label="Alle auswählen"></th>` : ""}
         ${columns
           .map((c) =>
             c.sortable
@@ -5108,7 +5108,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       .map(
         (item) => `
         <tr data-id="${item.id}">
-          ${meState.canWrite ? `<td><input type="checkbox" class="rt-select"></td>` : ""}
+          ${meState.canWrite ? `<td class="select-cell"><input type="checkbox" class="rt-select"></td>` : ""}
           ${columns.map((c) => cellHtml(c.field, item)).join("")}
           <td style="white-space:nowrap;">
             ${
