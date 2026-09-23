@@ -37,6 +37,14 @@ async function buildContext(mailing) {
   return { baseUrl: BASE_URL, pixelToken, linksByCode, imagesByToken, filesByToken };
 }
 
+// Zelle fuer empfaenger.csv: Trennzeichen raus, und ein Wert, der mit = + - @ beginnt, bekommt
+// ein fuehrendes Hochkomma — Excel/LibreOffice werten ihn sonst als Formel aus (CSV-Injektion
+// ueber importierte Empfaengernamen).
+function csvCell(c) {
+  const v = String(c).replace(/;/g, ",").replace(/[\r\n]+/g, " ");
+  return /^[=+\-@\t]/.test(v) ? `'${v}` : v;
+}
+
 // Für Unterrouten eines Mailings (Empfänger): gehört es einem Kunden im Papierkorb, 404 mit Hinweis.
 // Ein unbekanntes Mailing lässt die Route selbst mit ihrer eigenen Meldung scheitern.
 async function mailingVisible(id, res) {
@@ -193,9 +201,13 @@ function mount(app) {
     const rq = rid
       ? await pool.query("SELECT * FROM mailing_recipients WHERE id = $1 AND mailing_id = $2", [rid, req.params.id])
       : await pool.query("SELECT * FROM mailing_recipients WHERE mailing_id = $1 ORDER BY id LIMIT 1", [req.params.id]);
-    const recipient = rq.rows[0] || { email: "beispiel@kunde.de", name: "Beispiel", token: "VORSCHAU", fields: {} };
+    const real = rq.rows[0] || { email: "beispiel@kunde.de", name: "Beispiel", fields: {} };
+    // Felder des echten Empfaengers fuer die Anzeige, aber nie sein Token: die Vorschau laedt
+    // Bilder/Links in der Oberflaeche, jeder Abruf mit ?r=<Token> zaehlte sonst als Treffer
+    // dieses Empfaengers (falsche Oeffnungen/Klicks in seiner Zeitleiste).
+    const recipient = { ...real, token: "VORSCHAU" };
     const ctx = await buildContext(m.rows[0]);
-    const { html, unknown } = renderMailing({ ...ctx, bodyHtml: m.rows[0].body_html, recipient });
+    const { html, unknown } = renderMailing({ ...ctx, bodyHtml: m.rows[0].body_html, recipient, preview: true });
     res.json({ html, unknown, subject: m.rows[0].subject || "" });
   });
 
@@ -217,11 +229,11 @@ function mount(app) {
       const safe = String(recipient.email).replace(/[^\w.@-]+/g, "_");
       zip.append(html, { name: `${String(idx + 1).padStart(3, "0")}-${safe}.html` });
       const urls = recipientUrls({ ...ctx, recipient });
-      csvRows.push([recipient.email, recipient.name || "", recipient.token, urls.pixel || "", Object.values(urls.links).join(" ")].map((c) => String(c).replace(/;/g, ",")).join(";"));
+      csvRows.push([recipient.email, recipient.name || "", recipient.token, urls.pixel || "", Object.values(urls.links).join(" ")].map(csvCell).join(";"));
     });
     zip.append("﻿" + csvRows.join("\r\n"), { name: "empfaenger.csv" });
     zip.finalize();
   });
 }
 
-module.exports = { mount, buildContext };
+module.exports = { mount, buildContext, csvCell };

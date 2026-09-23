@@ -16,6 +16,11 @@ test("replaces all placeholder kinds with r-token", () => {
   assert.equal(html, "Hallo Anna &lt;B&gt; (a@b.de) von ACME &amp; Co: https://go.emha.app/angebot?r=r1 https://go.emha.app/i/img1.png?r=r1 https://go.emha.app/f/f1/Preisliste%202026.pdf?r=r1 <img src=\"https://go.emha.app/px/px123.png?r=r1\" width=\"1\" height=\"1\" alt=\"\" style=\"display:none\">");
   assert.deepEqual(unknown, []);
 });
+test("preview mode drops the open pixel", () => {
+  const { html, unknown } = renderMailing({ ...ctx, preview: true, bodyHtml: "A{{pixel}}B" });
+  assert.equal(html, "AB");
+  assert.deepEqual(unknown, []);
+});
 test("unknown placeholders stay and are reported", () => {
   const { html, unknown } = renderMailing({ ...ctx, bodyHtml: "{{nope}} {{link:missing}} {{name}}" });
   assert.equal(html, "{{nope}} {{link:missing}} Anna &lt;B&gt;");

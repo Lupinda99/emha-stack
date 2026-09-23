@@ -18,7 +18,9 @@ function recipientUrls({ baseUrl, recipient, pixelToken, linksByCode, imagesByTo
   return { pixel: pixelToken ? `${baseUrl}/px/${pixelToken}.png${r}` : null, links, images, files };
 }
 
-function renderMailing({ bodyHtml, recipient, pixelToken, linksByCode, imagesByToken, filesByToken, baseUrl }) {
+// `preview: true` (Vorschau in der Oberflaeche): kein Oeffnungs-Pixel — das Anzeigen der Vorschau
+// wuerde sonst beim Empfaenger als echte Oeffnung gezaehlt.
+function renderMailing({ bodyHtml, recipient, pixelToken, linksByCode, imagesByToken, filesByToken, baseUrl, preview = false }) {
   const urls = recipientUrls({ baseUrl, recipient, pixelToken, linksByCode, imagesByToken, filesByToken });
   const unknown = [];
   const fields = recipient.fields && typeof recipient.fields === "object" ? recipient.fields : {};
@@ -26,6 +28,7 @@ function renderMailing({ bodyHtml, recipient, pixelToken, linksByCode, imagesByT
     if (!arg) {
       if (name === "name") return escapeHtml(recipient.name || "");
       if (name === "email") return escapeHtml(recipient.email || "");
+      if (name === "pixel" && preview) return "";
       if (name === "pixel") return urls.pixel ? `<img src="${urls.pixel}" width="1" height="1" alt="" style="display:none">` : whole;
       if (Object.prototype.hasOwnProperty.call(fields, name)) return escapeHtml(fields[name]);
     } else {

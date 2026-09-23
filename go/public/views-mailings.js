@@ -77,7 +77,22 @@
     const preview = async () => {
       try {
         const pv = await g.api("POST", `/api/mailings/${id}/preview`, {});
-        document.getElementById("preview").innerHTML = pv.html || `<p class="muted">—</p>`;
+        // Die Vorlage ist fremdes HTML (oft aus einem Mailprogramm eingefügt): in einem
+        // abgeschotteten iframe statt direkt ins DOM, damit ihr <style> nicht die Oberfläche
+        // umgestaltet und kein Formular/Markup im App-Kontext landet.
+        const box = document.getElementById("preview");
+        if (!pv.html) {
+          box.innerHTML = `<p class="muted">—</p>`;
+        } else {
+          const frame = document.createElement("iframe");
+          // Ohne allow-scripts/allow-forms: kein Skript, kein Formularversand. allow-same-origin
+          // nur, damit die Bilder der Vorlage (go-eigene /i/-Adressen) unter img-src 'self' laden.
+          frame.setAttribute("sandbox", "allow-same-origin");
+          frame.setAttribute("title", "Vorschau der Mailing-Vorlage");
+          frame.className = "preview-frame";
+          frame.srcdoc = pv.html;
+          box.replaceChildren(frame);
+        }
         document.getElementById("unknown-slot").innerHTML = pv.unknown.length ? `<p class="field-error">Unbekannte Platzhalter: ${pv.unknown.map(esc).join(", ")}</p>` : "";
       } catch (e) {
         document.getElementById("preview").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
