@@ -21,14 +21,14 @@ test("toCsv: BOM, CRLF, Semikolon-Trenner, Escaping, gruppiert nach Zeitart mit 
   // Der Zeilenumbruch in der Beschreibung steht in Anführungszeichen und bleibt ein einziger Datensatz.
   const rows = csv.slice(1).split(/\r\n(?=(?:[^"]*"[^"]*")*[^"]*$)/).filter(Boolean);
   assert.equal(rows[0], CSV_HEADER.join(";"));
-  assert.equal(rows[1], 'AZ0;AZ0 – Normale Arbeit;T-1001;"Server; ""Backup"" steht";2026-09-21;Anna Schmidt;SRV-01;vor Ort;"Zeile 1\nZeile 2";30;30;abrechenbar');
-  assert.equal(rows[2], "AZ0;Summe AZ0 – Normale Arbeit;;;;;;;;30;30;abrechenbar");
+  assert.equal(rows[1], 'AZ0;AZ0 – Normale Arbeit;T-1001;"Server; ""Backup"" steht";2026-09-21;Anna Schmidt;SRV-01;vor Ort;"Zeile 1\nZeile 2";30;30;abrechenbar;taetigkeit');
+  assert.equal(rows[2], "AZ0;Summe AZ0 – Normale Arbeit;;;;;;;;30;30;abrechenbar;taetigkeit");
   // Nicht abrechenbar: keine abgerechneten Minuten, Wort „ohne Berechnung".
-  assert.equal(rows[3], 'AZOB;AZ ohne Berechnung;T-1001;"Server; ""Backup"" steht";2026-09-21;"Ben; Keller";;remote;;15;;ohne Berechnung');
-  assert.equal(rows[4], "AZOB;Summe AZ ohne Berechnung;;;;;;;;15;;ohne Berechnung");
-  assert.equal(rows[5], "Summe;;;;;;;;;45;30;");
-  assert.equal(rows[6], "Summe abrechenbar;;;;;;;;;30;30;abrechenbar");
-  assert.equal(rows[7], "Summe ohne Berechnung;;;;;;;;;15;;ohne Berechnung");
+  assert.equal(rows[3], 'AZOB;AZ ohne Berechnung;T-1001;"Server; ""Backup"" steht";2026-09-21;"Ben; Keller";;remote;;15;;ohne Berechnung;taetigkeit');
+  assert.equal(rows[4], "AZOB;Summe AZ ohne Berechnung;;;;;;;;15;;ohne Berechnung;taetigkeit");
+  assert.equal(rows[5], "Summe;;;;;;;;;45;30;;taetigkeit");
+  assert.equal(rows[6], "Summe abrechenbar;;;;;;;;;30;30;abrechenbar;taetigkeit");
+  assert.equal(rows[7], "Summe ohne Berechnung;;;;;;;;;15;;ohne Berechnung;taetigkeit");
   assert.equal(rows.length, 8);
 });
 

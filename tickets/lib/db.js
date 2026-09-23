@@ -434,6 +434,36 @@ const MIGRATIONS = [
       DEFAULT_TEAMS.forEach((name, i) => insert.run(name, (i + 1) * 10, now));
     },
   },
+  // 2026-09-23: Materialien je Ticket (Vorbild Altsystem Docbee, Block „Materialien"). Kein
+  // Artikelstamm — Vorschläge kommen aus den zuletzt benutzten Kombinationen (siehe
+  // GET /api/materials/suggest). customer_id ist wie bei time_entries denormalisiert und folgt dem
+  // Ticket bei Kundenwechsel/Zusammenführen (server.js). unit_price_cents ist NETTO in Cent und darf
+  // NULL sein ("Preis offen") — Geldbeträge nie als Float speichern.
+  {
+    version: 8,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_materials (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          article_no TEXT,
+          quantity REAL NOT NULL,
+          unit TEXT NOT NULL DEFAULT 'Stk',
+          unit_price_cents INTEGER,
+          serial_no TEXT,
+          note TEXT,
+          used_on TEXT,
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_materials_ticket ON ticket_materials(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_materials_customer ON ticket_materials(customer_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

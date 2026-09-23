@@ -577,6 +577,11 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .act-actions { width: 1%; white-space: nowrap; }
 .act-actions .btn-icon { position: relative; z-index: 1; }
 .act-empty { margin: 0; }
+
+/* --- Materialien -------------------------------------------------------------------------------
+   Teilt sich die Tabellenzellen-Klassen mit der Tätigkeiten-Tabelle (.act-desc-cell, .act-meta,
+   .act-note, .act-actions, .act-table) — dasselbe Bild, nur eigene Spalten. */
+.mat-sum { margin: 0 0 var(--space-3); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 tr.is-inactive td { color: var(--muted); }
 .at-table td { white-space: nowrap; }
 .cross-table tbody th[scope="row"] { font-weight: var(--fw-medium); text-align: left; text-transform: none; letter-spacing: normal; font-size: inherit; color: var(--text); background: transparent; }

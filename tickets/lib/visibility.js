@@ -55,6 +55,7 @@ const CUSTOMER_REFS = [
   ["tickets", "customer_id"],
   ["contracts", "customer_id"],
   ["time_entries", "customer_id"],
+  ["ticket_materials", "customer_id"],
   ["recurring_tickets", "customer_id"],
 ];
 
