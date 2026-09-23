@@ -575,6 +575,11 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .act-table td.num strong { font-variant-numeric: tabular-nums; }
 /* Lange Gerätenamen (PC-BEHANDLUNG-2) und Beschreibungen umbrechen statt die Tabelle seitlich scrollen zu lassen. */
 .act-table td { overflow-wrap: anywhere; }
+/* Kein Scrollkasten um die Tätigkeiten (Nutzerwunsch 2026-09-23: „die Seite muss einfach länger
+   werden"). .table-wrap setzt overflow-x:auto — damit wird auch senkrecht gescrollt, sobald das
+   Zeilenmenü (⋯) der letzten Zeile unten übersteht. Die Tabelle bricht Text um und wird auf
+   schmalen Schirmen zu Karten (is-cards), braucht den waagerechten Scroller also nicht. */
+.table-wrap:has(> .act-table) { overflow: visible; }
 .act-billed { display: block; font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-normal); }
 /* width: 100% ist ein Trick für die Auto-Tabelle: die schmalen Spalten (Datum, Zeitart, Dauer, …)
    behalten ihre Inhaltsbreite, die Beschreibung bekommt den ganzen Rest (Nutzerwunsch 2026-09-23). */
