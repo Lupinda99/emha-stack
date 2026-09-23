@@ -15,6 +15,9 @@ const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const commandState = require("./command-state");
+const commandBus = require("./lib/command-bus");
+const policyStore = require("./policy-store");
+const policies = require("./policies");
 const featureFlags = require("./feature-flags");
 const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
@@ -3286,6 +3289,9 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   const type = String(req.body?.type || "");
   const def = Object.prototype.hasOwnProperty.call(commandState.COMMAND_TYPES, type) ? commandState.COMMAND_TYPES[type] : null;
   if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
+  // Skripte laufen über ihre eigene Route (scripts-routes.js): nur dort werden Version, Hash und
+  // geheime Parameter geprüft.
+  if (def.dedicatedRoute) return res.status(400).json({ error: "Dieser Befehl wird über die Skriptbibliothek gestartet." });
   if (!requirePermission(req, res, def.permission)) return;
   const paramError = commandState.validateParams(type, req.body?.params);
   if (paramError) return res.status(400).json({ error: paramError });
@@ -3296,9 +3302,15 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") {
     return res.status(409).json({ error: "Dieser Agent läuft nur als geplante Aufgabe — für diesen Befehl ist der Dienst-Modus nötig." });
   }
+  if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
+    return res.status(409).json({
+      error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) kennt „${def.label}" noch nicht — nötig ist ${def.minAgent} oder neuer.`,
+    });
+  }
   // Feature Flag (Kap. 154): der Neustart ist standardmäßig aus und wird je Kunde, Standort oder
-  // Gerät freigeschaltet. Zusätzlich zum Recht — beides muss stimmen.
-  const flagFor = { REBOOT: "reboot_command", RESTART_SERVICE: "service_restart_command" }[type];
+  // Gerät freigeschaltet. Zusätzlich zum Recht — beides muss stimmen. Welcher Typ an welchem Flag
+  // hängt, steht seit dem Agent-Ausbau im Katalog (def.flag), nicht mehr hier.
+  const flagFor = def.flag;
   if (flagFor) {
     const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
     if (!(await featureFlags.isEnabled(pool, flagFor, ctx))) {
@@ -3307,21 +3319,43 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
       return res.status(403).json({ error: "Diese Funktion ist für dieses Gerät nicht freigeschaltet (Feature Flag)." });
     }
   }
+  // Geräterichtlinie (Kap. 109/110): zweite, vom Nutzerrecht unabhängige Ebene. Skripte, Dateien,
+  // Registry sind je Richtlinie aus, bis sie jemand für diesen Kunden/Standort/dieses Gerät
+  // einschaltet. Der Agent prüft dasselbe noch einmal (CommandRunner.cs) — beide Seiten müssen
+  // zustimmen.
+  if (def.capability) {
+    const eff = await policyStore.effectiveForAgent(pool, agent);
+    const v = eff.values[def.capability];
+    if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) {
+      await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
+        action: "denied", detail: `${type}: Richtlinie ${def.capability}=${JSON.stringify(v)} (${eff.sources[def.capability]?.label || "Standard"})`,
+        actor: currentUser(req), result: "denied" });
+      return res.status(403).json({
+        error: `Die Richtlinie dieses Geräts erlaubt das nicht (${def.capability}, gesetzt durch: ${eff.sources[def.capability]?.label || "Standard"}).`,
+        policy: def.capability,
+      });
+    }
+  }
   // Massenschaden-Bremse (Kap. 162): nicht mehr als 20 offene Neustarts je Kunde.
-  if (type === "REBOOT") {
+  if (type === "REBOOT" || type === "SHUTDOWN") {
     const open = (await pool.query(
       `SELECT count(*)::int AS n FROM rmm_commands
-        WHERE customer_id = $1 AND type = 'REBOOT' AND status IN ('queued', 'delivered', 'running')`,
+        WHERE customer_id = $1 AND type IN ('REBOOT', 'SHUTDOWN') AND status IN ('queued', 'delivered', 'running')`,
       [agent.customer_id]
     )).rows[0].n;
     if (open >= 20) return res.status(429).json({ error: "Zu viele offene Neustarts für diesen Kunden." });
   }
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
   const { rows } = await pool.query(
-    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at)
-     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval)
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds)
+     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7)
      RETURNING id, expires_at`,
-    [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req), String(def.expiresMinutes)]
+    [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req),
+     // Befehle mit eigenem Zeitlimit (RUN_POWERSHELL/RUN_CMD) laufen mindestens so lange wie dieses
+     // plus zehn Minuten — sonst verfiele ein planmäßig laufender Befehl (Review 2026-09-23).
+     String(Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0)),
+     // Laufzeitgrenze getrennt vom Startfenster (Migration 024).
+     Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0)]
   );
   await logAudit(pool, {
     customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
@@ -3329,7 +3363,50 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
     detail: `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`,
     actor: currentUser(req),
   });
+  // Den wartenden Long-Poll dieses Agenten wecken (lib/command-bus.js).
+  commandBus.notifyAgent(agent.id);
+
+  // wait (Sekunden, max 30): für die Werkzeuge der Geräteansicht. Der Techniker klickt „Dienste"
+  // und will die Liste sehen, nicht eine Befehls-ID. Kommt in der Zeit nichts, liefert die Antwort
+  // den aktuellen Zustand, und die Oberfläche fragt über GET /api/commands/:id weiter.
+  const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
+  if (wait > 0) {
+    await commandBus.waitForCommand(rows[0].id, wait * 1000);
+    return res.json(await commandForClient(rows[0].id));
+  }
   res.json({ id: rows[0].id, expiresAt: rows[0].expires_at });
+});
+
+// Ein Befehl mit Ergebnis, so wie ihn die Oberfläche braucht.
+async function commandForClient(id) {
+  const { rows } = await pool.query(
+    `SELECT id, agent_id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at,
+            exit_code, output, result
+       FROM rmm_commands WHERE id = $1`,
+    [id]
+  );
+  const c = rows[0];
+  if (!c) return null;
+  return { ...c, expiresAt: c.expires_at, done: ["success", "failed", "expired", "cancelled"].includes(c.status) };
+}
+
+// Nachfragen, ob ein Befehl fertig ist (Oberfläche, nachdem `wait` abgelaufen war). Mit
+// ?wait=N wartet auch diese Route bis zu N Sekunden auf das Ergebnis.
+app.get("/api/commands/:id", async (req, res) => {
+  if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Befehl nicht gefunden." });
+  if (!requirePermission(req, res, "rmm.view")) return;
+  let c = await commandForClient(req.params.id);
+  if (!c) return res.status(404).json({ error: "Befehl nicht gefunden." });
+  // Das Ergebnis (Prozessliste mit Befehlszeilen, Ereignistexte, Skriptausgabe) sieht nur, wer den
+  // Befehl auch hätte anlegen dürfen (Review 2026-09-23, Befund 3) — rmm.view hat jeder.
+  const def = commandState.commandDef(c.type);
+  if (def && !requirePermission(req, res, def.permission)) return;
+  const wait = Math.min(30, Math.max(0, parseInt(req.query.wait, 10) || 0));
+  if (!c.done && wait > 0) {
+    await commandBus.waitForCommand(c.id, wait * 1000);
+    c = await commandForClient(c.id);
+  }
+  res.json(c);
 });
 
 app.get("/api/agents/:id/commands", async (req, res) => {
@@ -3340,7 +3417,12 @@ app.get("/api/agents/:id/commands", async (req, res) => {
        FROM rmm_commands WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [req.params.id, limit]
   );
-  res.json({ items: rows, types: commandState.COMMAND_TYPES });
+  // Ausgaben nur für Typen, die der Nutzer selbst anlegen dürfte (siehe GET /api/commands/:id).
+  for (const r of rows) {
+    const def = commandState.commandDef(r.type);
+    if (def && !hasPermission(req, def.permission)) r.output = r.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
+  }
+  res.json({ items: rows, types: commandState.publicCatalog() });
 });
 
 app.post("/api/commands/:id/cancel", async (req, res) => {
@@ -4010,7 +4092,11 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
-rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq });
+rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
+require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
+require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 
 // --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------
 // Beides im doku-Prozess per Intervall, mit Advisory-Lock in rmm-monitor.js. Ein eigener Worker
@@ -4044,6 +4130,27 @@ setInterval(async () => {
     console.error("Check-Lauf fehlgeschlagen:", err.message);
   }
 }, CHECK_INTERVAL_MS).unref();
+// Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
+const jobEngine = require("./job-engine");
+setInterval(async () => {
+  try {
+    const r = await jobEngine.tick(pool, { logAudit, groupMembers: rmmMonitor.groupMembers });
+    if (r && r.started) console.log(`Jobs: ${r.started} per Zeitplan gestartet`);
+  } catch (err) {
+    console.error("Job-Lauf fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref();
+// Windows Update (patch-engine.js): alle fünf Minuten fällige Suchen anstoßen und im Wartungsfenster
+// installieren.
+const patchEngine = require("./patch-engine");
+setInterval(async () => {
+  try {
+    const r = await patchEngine.tick(pool, { logAudit });
+    if (r && (r.scans || r.installs)) console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen`);
+  } catch (err) {
+    console.error("Patch-Lauf fehlgeschlagen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
 setInterval(async () => {
   // Der Papierkorb-Lauf bekommt ein EIGENES try/catch (Review Runde 1, Befund wichtig 2): scheitert
   // er (z. B. ein einzelner kaputter Dateiname beim Unlink), dürfen rmmMonitor.runRetention() und

@@ -46,9 +46,44 @@ internal static class MetricsCollector
             () => FillUptime(m),
             () => FillLoggedOnUser(m),
             () => FillPendingReboot(m),
-            () => FillSecurity(m));
+            () => FillSecurity(m),
+            () => FillWatch(m));
 
         return m;
+    }
+
+    // Überwachte Dienste und Prozesse (Checks service_running/process_running). Welche, sagt der
+    // Server in der Heartbeat-Antwort (Watch.cs); ohne Liste bleibt das Feld weg.
+    private static void FillWatch(MetricsPayload m)
+    {
+        var (services, processes) = Watch.Current();
+        if (services.Count == 0 && processes.Count == 0) return;
+        var w = new WatchInfo();
+        foreach (var name in services)
+        {
+            try
+            {
+                using var sc = new System.ServiceProcess.ServiceController(name);
+                w.Services[name] = sc.Status.ToString();
+            }
+            catch (InvalidOperationException)
+            {
+                w.Services[name] = "Missing";   // Dienst gibt es auf diesem Rechner nicht
+            }
+        }
+        if (processes.Count > 0)
+        {
+            var running = new HashSet<string>(System.Diagnostics.Process.GetProcesses().Select(p =>
+            {
+                try { return p.ProcessName; } catch { return ""; } finally { p.Dispose(); }
+            }), StringComparer.OrdinalIgnoreCase);
+            foreach (var name in processes)
+            {
+                var bare = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+                w.Processes[name] = running.Contains(bare);
+            }
+        }
+        m.Watch = w;
     }
 
     // Ein einzelner nicht verfügbarer Anbieter darf nicht das ganze Paket kosten — dann käme ein
@@ -234,6 +269,13 @@ public sealed class MetricsPayload
     [JsonPropertyName("defenderOk")] public bool? DefenderOk { get; set; }
     [JsonPropertyName("firewallOk")] public bool? FirewallOk { get; set; }
     [JsonPropertyName("bitlocker")] public string BitLocker { get; set; } = "";
+    [JsonPropertyName("watch")] public WatchInfo? Watch { get; set; }
+}
+
+public sealed class WatchInfo
+{
+    [JsonPropertyName("services")] public Dictionary<string, string> Services { get; set; } = new();
+    [JsonPropertyName("processes")] public Dictionary<string, bool> Processes { get; set; } = new();
 }
 
 public sealed class DiskInfo

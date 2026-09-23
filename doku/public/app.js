@@ -651,6 +651,13 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
   if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
+  // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
+  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(renderRmmPolicies());
+  // rmm-automation-ui.js: Skriptbibliothek, Jobs, Läufe
+  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(renderRmmScripts(parts[2] || null));
+  if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(renderRmmJobRun(parts[3]));
+  if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));
+  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -850,7 +857,7 @@ function dokuStartTabsHtml(active) {
 
 // Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
 function dokuStartMoreMenuHtml() {
-  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit");
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit") || can("rmm.patch.approve");
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
@@ -861,6 +868,10 @@ function dokuStartMoreMenuHtml() {
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
     { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
     ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
+    ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
+    ...(can("rmm.script.run") || can("rmm.scripts.edit") ? [{ label: "Skriptbibliothek", href: "#/rmm/skripte" }] : []),
+    ...(can("rmm.jobs.edit") ? [{ label: "Jobs und Massenaktionen", href: "#/rmm/jobs" }] : []),
+    ...(can("rmm.patch.approve") ? [{ label: "Windows Update", href: "#/rmm/updates" }] : []),
     ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
     ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
     ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
@@ -7186,8 +7197,13 @@ async function renderDeviceDetail(deviceId, keepTab) {
   const tabs = [
     { key: "ueberblick", label: "Überblick" },
     { key: "inventar", label: "Inventar" },
+    // Fernwartung (rmm-tools-ui.js): nur mit Agent. Richtlinie gibt es auch ohne — sie sagt, was
+    // gälte, sobald einer installiert ist.
+    ...(data.agent ? [{ key: "werkzeuge", label: "Werkzeuge" }] : []),
+    { key: "richtlinie", label: "Richtlinie" },
     { key: "verlauf", label: "Verlauf" },
   ];
+  if (!tabs.some((t) => t.key === deviceTab)) deviceTab = "ueberblick";
 
   target.innerHTML = `
     <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
@@ -7232,6 +7248,10 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   wireAlertActions(target, () => renderDeviceDetail(deviceId, true));
 
+  // Nur im jeweiligen Reiter vorhanden; ohne Behälter steigen beide von selbst aus.
+  mountDeviceTools(document.getElementById("rmm-tools"), data);
+  mountDevicePolicy(document.getElementById("rmm-policy"), data);
+
   // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
   // mountRelations steigt dann von selbst aus.
   mountRelations(document.getElementById("dev-relations"), {
@@ -7270,6 +7290,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
 function deviceTabPanelHtml(data, customerId) {
   if (deviceTab === "inventar") return deviceInventarHtml(data, customerId);
   if (deviceTab === "verlauf") return deviceVerlaufHtml(data, customerId);
+  if (deviceTab === "werkzeuge") return deviceToolsHtml(data);
+  if (deviceTab === "richtlinie") return devicePolicyHtml(data);
   return deviceUeberblickHtml(data, customerId);
 }
 
@@ -8105,11 +8127,12 @@ async function renderRmmChecks() {
     <p class="muted" style="max-width:62ch;">Ein Check stellt jede Minute eine Frage an jedes Gerät mit Agent. Erst nach der eingestellten Zahl
       aufeinanderfolgender Fehlschläge entsteht ein Alert (Kap. 68); ist der Wert wieder gut, löst er sich von selbst auf.</p>
     <section class="dash-card">
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Offen</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Behebung</th><th>Offen</th><th></th></tr></thead>
       <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}">
         <td>${escapeHtml(c.name)}</td><td>${escapeHtml(types[c.type]?.label || c.type)}</td>
         <td class="mono">${escapeHtml(JSON.stringify(c.params))}</td><td>${severityBadgeHtml(c.severity)}</td>
         <td>${c.failure_threshold}×</td><td>${c.customer_name ? escapeHtml(c.customer_name) : "<span class='muted'>alle Kunden</span>"}</td>
+        <td>${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : "<span class='muted'>–</span>"}</td>
         <td>${c.open_alerts || ""}</td>
         <td style="text-align:right;">${editable ? `<button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
           <button type="button" class="btn btn-ghost btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button>` : ""}</td>
@@ -8126,6 +8149,9 @@ async function renderRmmChecks() {
         <div class="form-field"><label for="ck-sev">Schwere</label><select id="ck-sev" name="severity">${severities.map((s) => `<option value="${s}" ${s === "warning" ? "selected" : ""}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
         <div class="form-field"><label for="ck-th">Fehlschläge bis Alert</label><input id="ck-th" name="failure_threshold" type="number" min="1" max="100" value="3"></div>
         <div class="form-field"><label for="ck-cust">Gilt für</label><select id="ck-cust" name="customer_id"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        ${can("rmm.automation.edit") ? `<div class="form-field"><label for="ck-rem">Automatische Behebung (JSON, optional)</label>
+          <input id="ck-rem" name="remediation" class="mono" placeholder='{"type":"SERVICE_START","params":{"service":"Spooler"}}'>
+          <span class="muted" style="font-size:var(--fs-xs);">Ein Befehl, der beim Öffnen des Alerts läuft — nur wo das Feature Flag „Automatische Behebung" an ist. Skript: {"type":"RUN_SCRIPT","scriptVersionId":12}</span></div>` : ""}
         <div class="cluster"><button type="submit" class="btn btn-primary">Check anlegen</button></div>
       </form>
     </section>` : ""}`;
@@ -8137,10 +8163,13 @@ async function renderRmmChecks() {
     document.getElementById("check-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
-      let params;
+      let params, remediation = null;
       try { params = JSON.parse(f.get("params") || "{}"); } catch { alert("Parameter sind kein gültiges JSON."); return; }
+      if (f.get("remediation")) {
+        try { remediation = JSON.parse(f.get("remediation")); } catch { alert("Die Behebung ist kein gültiges JSON."); return; }
+      }
       try {
-        await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null }) });
+        await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null, remediation }) });
         await renderRmmChecks();
       } catch (err) { alert(err.message || "Konnte nicht angelegt werden."); }
     });

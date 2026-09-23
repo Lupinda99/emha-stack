@@ -1,0 +1,84 @@
+// Tests für policies.js — Vererbung der Richtlinien (Masterplan Kap. 58–62).
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const p = require("./policies");
+
+test("ohne Ebenen gelten die Standardwerte — Skripte, Terminal, Dateien, Registry sind aus", () => {
+  const { values, sources } = p.effectivePolicy([]);
+  assert.equal(values.scriptsEnabled, false);
+  assert.equal(values.terminalEnabled, false);
+  assert.equal(values.filesAccess, "none");
+  assert.equal(values.registryAccess, "none");
+  assert.equal(values.toolsEnabled, true);
+  assert.equal(sources.scriptsEnabled.scope, "default");
+});
+
+test("die spezifischste Ebene gewinnt, unabhängig von der Reihenfolge der Eingabe", () => {
+  const layers = [
+    { scope: "device", label: "Gerät X", settings: { patchHour: 3 } },
+    { scope: "global", label: "Global", settings: { patchHour: 22, scriptsEnabled: true } },
+    { scope: "customer", label: "Kunde A", settings: { patchHour: 20 } },
+    { scope: "role", label: "Rolle Server", settings: { rebootPolicy: "never" } },
+  ];
+  const { values, sources } = p.effectivePolicy(layers);
+  assert.equal(values.patchHour, 3);
+  assert.equal(sources.patchHour.label, "Gerät X");
+  assert.equal(sources.patchHour.overrides, true);          // Kap. 60: "Overridden"
+  assert.equal(values.scriptsEnabled, true);
+  assert.equal(sources.scriptsEnabled.label, "Global");
+  assert.equal(sources.scriptsEnabled.overrides, false);    // erste Ebene mit Wert: "Inherited"
+  assert.equal(values.rebootPolicy, "never");
+});
+
+test("null in einer Ebene überschreibt nicht", () => {
+  const { values } = p.effectivePolicy([
+    { scope: "global", settings: { patchHour: 21 } },
+    { scope: "location", settings: { patchHour: null } },
+  ]);
+  assert.equal(values.patchHour, 21);
+});
+
+test("validateLayer lehnt Unbekanntes und Falsches ab", () => {
+  assert.match(p.validateLayer({ scriptEnabled: true }).error, /Unbekannte Einstellung/);
+  assert.match(p.validateLayer({ scriptsEnabled: "ja" }).error, /ja oder nein/);
+  assert.match(p.validateLayer({ patchHour: 24 }).error, /0 bis 23/);
+  assert.match(p.validateLayer({ patchHour: 2.5 }).error, /ganze Zahl/);
+  assert.match(p.validateLayer({ filesAccess: "alles" }).error, /unzulässig/);
+  assert.match(p.validateLayer(null).error, /fehlen/);
+  assert.match(p.validateLayer({ __proto__: { x: 1 }, constructor: 1 }).error, /Unbekannte/);
+  assert.deepEqual(p.validateLayer({ patchHour: 4, scriptsEnabled: true, filesAccess: "read", patchDay: null }).settings,
+    { patchHour: 4, scriptsEnabled: true, filesAccess: "read" });
+});
+
+test("agentView liefert nur, was der Agent braucht", () => {
+  const { values } = p.effectivePolicy([]);
+  const v = p.agentView(values);
+  assert.equal(v.scriptsEnabled, false);
+  assert.equal("patchAutoApprove" in v, false); // wertet nur der Server aus
+});
+
+test("Rolle: ausdrücklich gewinnt, sonst aus OS, Gerätetyp und Serverrollen", () => {
+  assert.equal(p.deriveRole({ explicitRole: "terminal-server", os: "Windows 11" }), "terminal-server");
+  assert.equal(p.deriveRole({ explicitRole: "quatsch", os: "Windows 11 Pro" }), "windows-workstation");
+  assert.equal(p.deriveRole({ os: "Windows 11 Pro", deviceType: "Notebook" }), "windows-notebook");
+  assert.equal(p.deriveRole({ os: "Microsoft Windows Server 2022 Standard" }), "windows-server");
+  assert.equal(p.deriveRole({ os: "Windows Server 2019", serverRoles: ["AD-Domain-Services", "DNS"] }), "domain-controller");
+  assert.equal(p.deriveRole({ os: "Windows Server 2019", serverRoles: ["Hyper-V"] }), "hyper-v-host");
+  assert.equal(p.deriveRole({}), "windows-workstation");
+  // Review 2026-09-23: so meldet der Agent die Rollen wirklich (Anzeigenamen, lokalisiert).
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Active Directory Domain Services", "DNS Server"] }), "domain-controller");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Active Directory-Domänendienste"] }), "domain-controller");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Remotedesktop-Sitzungshost"] }), "terminal-server");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Hyper-V-Verwaltungstools", "Hyper-V-Modul für Windows PowerShell"] }), "windows-server");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", deviceType: "Domain Controller" }), "domain-controller");
+});
+
+test("Wartungsfenster: Samstag 22 Uhr + 4 h reicht bis Sonntag 2 Uhr", () => {
+  const v = { patchDay: "sat", patchHour: 22, patchHours: 4 };
+  // 2026-09-26 ist ein Samstag.
+  assert.equal(p.inMaintenanceWindow(v, new Date(2026, 8, 26, 21, 59)), false);
+  assert.equal(p.inMaintenanceWindow(v, new Date(2026, 8, 26, 22, 0)), true);
+  assert.equal(p.inMaintenanceWindow(v, new Date(2026, 8, 27, 1, 59)), true);
+  assert.equal(p.inMaintenanceWindow(v, new Date(2026, 8, 27, 2, 0)), false);
+  assert.equal(p.inMaintenanceWindow({ patchDay: "daily", patchHour: 3, patchHours: 1 }, new Date(2026, 8, 23, 3, 30)), true);
+});

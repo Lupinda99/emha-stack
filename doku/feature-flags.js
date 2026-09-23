@@ -15,8 +15,8 @@
 // Notaus ausdrücklich, durch eine Zeile mit enabled = false.
 const FLAGS = {
   reboot_command:          { label: "Neustart-Befehl",       description: "REBOOT über die Agentenliste erlauben. Standard aus." },
-  service_restart_command: { label: "Dienst-Neustart",       description: "RESTART_SERVICE über die Agentenliste erlauben." },
-  auto_remediation:        { label: "Automatische Behebung", description: "Checks dürfen Tasks auslösen (Kap. 71). Geplant, noch ohne Wirkung.", planned: true },
+  service_restart_command: { label: "Dienste steuern",       description: "Dienste neu starten, starten, anhalten und ihren Starttyp ändern (Agentenliste und Werkzeuge am Gerät)." },
+  auto_remediation:        { label: "Automatische Behebung", description: "Checks mit hinterlegter Behebung dürfen beim Öffnen eines Alerts selbst einen Befehl auslösen (Kap. 71). Standard aus." },
   // Notaus (Sicherheitsbericht 2026-09-22, 1.18 / AP-2). Wird NICHT beim Anlegen eines Befehls
   // ausgewertet, sondern im Auslieferpfad (agent-api.js: GET /commands, Heartbeat). Auf
   // scope='global' auf false gesetzt hält er die gesamte Flotte an, ohne dass ein einzelner Agent

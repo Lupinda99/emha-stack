@@ -13,13 +13,14 @@ namespace Emha.Collector;
 // jetzt eine Schleife, die dauerhaft läuft:
 //
 //   Heartbeat   alle 60 s ± 25 %    "ich lebe, so geht es mir, welche Version bin ich"
-//   Befehle     alle 20 s ± 25 %    abholen, ausführen, Ergebnis melden
+//   Befehle     Long-Poll (seit 2.1) der Server hält die Anfrage bis zu 25 s offen und antwortet,
+//                                   sobald ein Befehl anliegt; eigene Schleife, zwei Spuren
+//                                   (Werkzeuge parallel, Jobs nacheinander)
 //   Messwerte   alle 5 min ± 10 %   wie bisher
 //   Inventar    täglich um 03:xx    wie bisher, Minute aus dem Rechnernamen
 //
 // Der Jitter (Kap. 102) verhindert, dass 3000 Geräte nach einem gemeinsamen Neustart im Gleichtakt
-// senden. Die Intervalle kommen vom Server (Heartbeat-Antwort) und lassen sich dort später je
-// Policy ändern, ohne den Agent anzufassen.
+// senden. Die Intervalle kommen vom Server (Heartbeat-Antwort, aus der effektiven Richtlinie).
 //
 // Was hier NICHT passiert: irgendetwas ausführen, das nicht in CommandRunner.cs steht. Und ein
 // Befehl wird genau einmal ausgeführt — die Liste der erledigten IDs liegt auf der Platte, damit
@@ -29,16 +30,25 @@ internal sealed class AgentLoop
 {
     private readonly string _serverUrl;
     private readonly Random _rnd = new();
-    private int _heartbeatSec = 60, _pollSec = 20, _metricsSec = 300;
-    private DateTime _nextHeartbeat = DateTime.MinValue, _nextPoll = DateTime.MinValue, _nextMetrics = DateTime.MinValue;
+    private int _heartbeatSec = 60, _pollSec = 20, _pollWaitSec = 0, _metricsSec = 300;
+    private DateTime _nextHeartbeat = DateTime.MinValue, _nextMetrics = DateTime.MinValue;
     private DateTime _nextInventory;
     private readonly HashSet<string> _done;
-    private bool _quarantined;
+    private readonly object _doneGate = new();
+    private volatile bool _quarantined;
     private string _announcedUpdate = "";
+
+    // Zwei Spuren (seit 2.1): Werkzeug-Abfragen laufen zu viert parallel, alles andere strikt
+    // nacheinander. Eine Prozessliste soll nicht warten, bis ein Inventarlauf fertig ist; zwei
+    // Installationen gleichzeitig oder ein Neustart mitten in einem Skript dürfen nie passieren.
+    private readonly SemaphoreSlim _interactive = new(4);
+    private readonly SemaphoreSlim _jobs = new(1);
 
     public AgentLoop(string serverUrl)
     {
         _serverUrl = serverUrl;
+        Policy.Load();
+        Tools.PatchTools.ClearRebootMarkerIfBooted();
         _nextInventory = NextDaily();
         _done = Config.LoadCommandHistory();
     }
@@ -53,6 +63,9 @@ internal sealed class AgentLoop
             return;
         }
         var api = new ApiClient(_serverUrl);
+        // Befehle holt eine eigene Schleife ab: der Long-Poll wartet bis zu 25 s auf dem Server,
+        // und in der Zeit sollen Heartbeat und Messwerte nicht stehen.
+        var poller = Task.Run(() => PollLoopAsync(api, ct));
 
         while (!ct.IsCancellationRequested)
         {
@@ -74,11 +87,6 @@ internal sealed class AgentLoop
                     await HeartbeatAsync(api, credential);
                     _nextHeartbeat = now.AddSeconds(Jitter(_heartbeatSec, 0.25));
                 }
-                if (now >= _nextPoll)
-                {
-                    if (!_quarantined) await PollAsync(api, credential);
-                    _nextPoll = now.AddSeconds(Jitter(_pollSec, 0.25));
-                }
                 if (now >= _nextMetrics)
                 {
                     await Modes.SendMetricsAsync(_serverUrl);
@@ -99,7 +107,57 @@ internal sealed class AgentLoop
 
             await Delay(TimeSpan.FromSeconds(5), ct);
         }
+        try { await poller; } catch { }
         Config.Log("Dienst beendet");
+    }
+
+    // Befehle abholen. Mit Long-Poll (der Server meldet pollWaitSeconds) kommt ein neuer Befehl
+    // binnen einer Sekunde an; ohne fällt die Schleife auf das alte 20-Sekunden-Nachfragen zurück.
+    private async Task PollLoopAsync(ApiClient api, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            var credential = Config.LoadCredential();
+            if (credential.Length == 0 || _quarantined)
+            {
+                await Delay(TimeSpan.FromSeconds(30), ct);
+                continue;
+            }
+            var wait = _pollWaitSec;
+            var started = DateTime.UtcNow;
+            int fresh;
+            try
+            {
+                fresh = await PollAsync(api, credential, wait, ct);
+            }
+            catch (Exception ex)
+            {
+                Config.Log($"Befehlsabruf: {ex.Message}");
+                fresh = -1;
+            }
+            if (fresh < 0)
+            {
+                // Server weg oder Fehler: nicht im Kreis fragen.
+                await Delay(TimeSpan.FromSeconds(Jitter(15, 0.5)), ct);
+            }
+            else if (wait == 0)
+            {
+                await Delay(TimeSpan.FromSeconds(Jitter(_pollSec, 0.25)), ct);
+            }
+            else if (fresh == 0 && (DateTime.UtcNow - started).TotalSeconds < 1)
+            {
+                // Sofort zurückgekommen, aber nichts Neues dabei: der Server wartet nicht wie
+                // angekündigt (älterer Stand, Proxy dazwischen) oder bietet nur schon Bekanntes an.
+                // Dann nicht im Kreis fragen — sonst frisst die Schleife das Ratenlimit, und
+                // Heartbeat und Ergebnisse bekommen 429 (Review 2026-09-23, Befund 1).
+                await Delay(TimeSpan.FromSeconds(Jitter(10, 0.25)), ct);
+            }
+            else if (fresh > 0)
+            {
+                // Neue Befehle kamen: gleich wieder abholen, es liegt oft ein zweiter dahinter.
+                await Delay(TimeSpan.FromMilliseconds(200), ct);
+            }
+        }
     }
 
     private static async Task Delay(TimeSpan span, CancellationToken ct)
@@ -110,12 +168,13 @@ internal sealed class AgentLoop
     private double Jitter(int baseSec, double fraction) =>
         baseSec * (1 + (_rnd.NextDouble() * 2 - 1) * fraction);
 
-    // 03:00 plus eine Minute aus dem Rechnernamen — derselbe Versatz wie bei der geplanten
-    // Aufgabe, damit ein Umstieg auf den Dienst die Nachtlast nicht verschiebt.
+    // Stunde aus der Richtlinie (Standard 03:00) plus eine Minute aus dem Rechnernamen — derselbe
+    // Versatz wie bei der geplanten Aufgabe, damit ein Umstieg auf den Dienst die Nachtlast nicht
+    // verschiebt.
     private static DateTime NextDaily()
     {
         var minute = Math.Abs(Environment.MachineName.GetHashCode()) % 60;
-        var local = DateTime.Now.Date.AddHours(3).AddMinutes(minute);
+        var local = DateTime.Now.Date.AddHours(Math.Clamp(Policy.Int("inventoryHour"), 0, 23)).AddMinutes(minute);
         if (local <= DateTime.Now) local = local.AddDays(1);
         return local.ToUniversalTime();
     }
@@ -142,7 +201,17 @@ internal sealed class AgentLoop
             {
                 _heartbeatSec = Clamp(iv, "heartbeatSeconds", 60, 15, 600);
                 _pollSec = Clamp(iv, "pollSeconds", 20, 5, 300);
+                _pollWaitSec = Clamp(iv, "pollWaitSeconds", 0, 0, 25);
                 _metricsSec = Clamp(iv, "metricsSeconds", 300, 60, 3600);
+            }
+            // Kap. 61: die effektive Richtlinie. Ändert sich die Inventar-Stunde, gilt sie ab dem
+            // nächsten Lauf.
+            if (root.TryGetProperty("watch", out var watch)) Watch.Apply(watch);
+            if (root.TryGetProperty("policy", out var pol) && pol.ValueKind == JsonValueKind.Object)
+            {
+                var hourBefore = Policy.Int("inventoryHour");
+                Policy.Apply(pol.GetRawText());
+                if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
             }
             _quarantined = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";
@@ -207,17 +276,19 @@ internal sealed class AgentLoop
         return Math.Clamp(value, min, max);
     }
 
-    private async Task PollAsync(ApiClient api, string credential)
+    // Liefert die Zahl NEUER Befehle (0 = nichts Neues) oder -1 bei einem Fehler.
+    private async Task<int> PollAsync(ApiClient api, string credential, int waitSeconds, CancellationToken ct)
     {
-        var r = await api.PollCommandsAsync(credential);
-        if (!r.Ok) return;
+        var r = await api.PollCommandsAsync(credential, waitSeconds);
+        if (!r.Ok) return -1;
         using var doc = JsonDocument.Parse(r.Body);
-        if (!doc.RootElement.TryGetProperty("commands", out var list)) return;
+        if (!doc.RootElement.TryGetProperty("commands", out var list)) return 0;
+        var fresh = 0;
 
         foreach (var c in list.EnumerateArray())
         {
             var id = c.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-            if (id.Length == 0 || _done.Contains(id)) continue;                          // Kap. 129: nie zweimal
+            if (id.Length == 0) continue;
 
             DateTime? expiresAt = null;
             if (c.TryGetProperty("expiresAt", out var exp) &&
@@ -232,45 +303,86 @@ internal sealed class AgentLoop
 
             // VOR der Ausführung als erledigt merken. Stirbt der Prozess mittendrin, wird der
             // Befehl beim Neustart nicht wiederholt — lieber ein verlorener Neustart als zwei.
-            _done.Add(id);
-            Config.SaveCommandHistory(_done);
-
-            var type = c.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
-            var pars = c.TryGetProperty("params", out var p) ? p : default;
-            var resultId = Guid.NewGuid().ToString("N");
-
-            await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
-            Config.Log($"Befehl {type} ({Short(id)}) gestartet");
-
-            // AP-4: Zeitgrenze aus expiresAt, gedeckelt durch die Obergrenze des Typs. Ohne den
-            // Deckel wäre RUN_INVENTORY 24 Stunden lang ohne Grenze; ohne expiresAt hinge ein
-            // Befehl auch dann noch, wenn er serverseitig längst abgelaufen ist. Mindestens 30
-            // Sekunden, damit ein knapp vor Ablauf abgeholter Befehl noch eine Chance bekommt.
-            var limit = CommandRunner.LimitFor(type);
-            if (expiresAt is { } deadline)
+            lock (_doneGate)
             {
-                var remaining = deadline - DateTime.UtcNow;
-                if (remaining < limit) limit = remaining;
+                if (_done.Contains(id)) continue;                                          // Kap. 129: nie zweimal
+                _done.Add(id);
+                Config.SaveCommandHistory(_done);
             }
-            if (limit < TimeSpan.FromSeconds(30)) limit = TimeSpan.FromSeconds(30);
 
-            using var runCts = new CancellationTokenSource(limit);
-            var outcome = await CommandRunner.RunAsync(type, pars, _serverUrl, runCts.Token);
-            var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
-            await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
+            fresh++;
+            var type = c.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+            var pars = c.TryGetProperty("params", out var p) ? p.Clone() : default;
+            var command = c.Clone();
+            var interactive = CommandRunner.IsInteractive(type);
+            var gate = interactive ? _interactive : _jobs;
+            // Nicht abwarten: die Spur arbeitet im Hintergrund, der Abruf geht sofort weiter. Die
+            // Semaphore sorgt für die Reihenfolge bzw. die Parallelitätsgrenze.
+            _ = Task.Run(async () =>
             {
-                resultId,
-                status = outcome.Ok ? "success" : "failed",
-                exitCode = outcome.ExitCode,
-                output,
-            }));
-            // Gekürzt (Sicherheitsbericht 1.17c): bis hierher schrieb der Agent die VOLLSTÄNDIGE
-            // Ausgabe ins lokale Protokoll, auch wenn der Server sie auf 16 KB kürzt und seit
-            // AP-10 redigiert. Eine Ausgabe, die serverseitig bereinigt wird, soll nicht
-            // ungekürzt auf dem Endgerät liegen bleiben — und 512 KB Protokoll sind schnell voll.
-            var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
-            Config.Log($"Befehl {type} ({Short(id)}): {(outcome.Ok ? "ok" : "fehlgeschlagen")} — {logged}");
+                await gate.WaitAsync(ct);
+                try { await ExecuteAsync(api, credential, id, type, pars, command, expiresAt, interactive); }
+                catch (Exception ex) { Config.Log($"Befehl {type} ({Short(id)}): {ex.Message}"); }
+                finally { gate.Release(); }
+            }, ct);
         }
+        return fresh;
+    }
+
+    private async Task ExecuteAsync(ApiClient api, string credential, string id, string type, JsonElement pars, JsonElement command, DateTime? expiresAt, bool interactive)
+    {
+        var resultId = Guid.NewGuid().ToString("N");
+        // Die Job-Spur kann warten (ein Inventarlauf vorneweg dauert Minuten). Ist der Befehl in der
+        // Zeit abgelaufen, NICHT mehr ausführen — der Server hat ihn schon als "abgelaufen"
+        // verbucht, und ein Neustart zwanzig Minuten zu spät ist schlimmer als keiner
+        // (Review 2026-09-23, Befund 2).
+        if (expiresAt is { } due && due < DateTime.UtcNow)
+        {
+            Config.Log($"Befehl {type} ({Short(id)}) abgelaufen, bevor er an der Reihe war — nicht ausgeführt");
+            return;
+        }
+        // Für Werkzeug-Abfragen kein Zwischenstand "läuft": sie dauern Sekunden, und die zusätzliche
+        // Anfrage wäre bei einem Techniker, der durch die Reiter klickt, die Hälfte des Verkehrs.
+        if (!interactive)
+        {
+            var started = await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
+            // 409: der Server kennt den Befehl als abgebrochen oder abgelaufen; 404: gar nicht
+            // (mehr). In beiden Fällen gilt die Entscheidung des Servers, nicht der lokale Stand.
+            if ((int)started.Status is 404 or 409)
+            {
+                Config.Log($"Befehl {type} ({Short(id)}) vom Server zurückgezogen ({(int)started.Status}) — nicht ausgeführt");
+                return;
+            }
+            Config.Log($"Befehl {type} ({Short(id)}) gestartet");
+        }
+
+        // AP-4: Zeitgrenze aus expiresAt, gedeckelt durch die Obergrenze des Typs. Mindestens 30
+        // Sekunden, damit ein knapp vor Ablauf abgeholter Befehl noch eine Chance bekommt.
+        var limit = CommandRunner.LimitFor(type);
+        // Skripte und Update-Installationen laufen über das Startfenster hinaus (eigene
+        // Laufzeitgrenze am Server, Migration 024); alles andere endet spätestens mit expiresAt.
+        if (expiresAt is { } deadline && !CommandRunner.RunsPastExpiry(type))
+        {
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining < limit) limit = remaining;
+        }
+        if (limit < TimeSpan.FromSeconds(30)) limit = TimeSpan.FromSeconds(30);
+
+        using var runCts = new CancellationTokenSource(limit);
+        var outcome = await CommandRunner.RunAsync(type, pars, command, _serverUrl, runCts.Token);
+        var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
+        await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
+        {
+            resultId,
+            status = outcome.Ok ? "success" : "failed",
+            exitCode = outcome.ExitCode,
+            output,
+            data = outcome.Data,
+        }));
+        // Gekürzt (Sicherheitsbericht 1.17c): die vollständige Ausgabe gehört nicht ins lokale
+        // Protokoll, und strukturierte Listen erst recht nicht.
+        var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
+        Config.Log($"Befehl {type} ({Short(id)}): {(outcome.Ok ? "ok" : "fehlgeschlagen")} — {logged}");
     }
 
     private static string Short(string id) => id.Length > 8 ? id[..8] : id;

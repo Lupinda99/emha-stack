@@ -5,6 +5,11 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
+const commandState = require("./command-state");
+const jobEngine = require("./job-engine");
+// Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
+// Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
+const { invalidateWatchCache } = require("./agent-api");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -24,7 +29,7 @@ const ALERT_TRANSITIONS = {
 // Was sie heute schon leisten: jede abgelehnte Prüfung landet im Audit (server.js:619-622), und
 // der Unterschied zwischen „ungeschützt" und „geschützt, aber jeder hat das Recht" ist im
 // Quelltext sichtbar statt nur in einem Dokument.
-function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq }) {
+function register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const page = (req, max = 200) => ({
     offset: Math.max(0, parseInt(req.query.offset, 10) || 0),
@@ -107,7 +112,49 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       failure_threshold: Number.isInteger(Number(b.failure_threshold)) ? Number(b.failure_threshold) : 3,
       enabled: b.enabled !== false,
       customer_id: b.customer_id === null || b.customer_id === undefined || b.customer_id === "" ? null : intId(b.customer_id),
+      remediation: b.remediation && typeof b.remediation === "object" ? b.remediation : null,
     };
+  }
+
+  // Automatische Behebung (Kap. 71): ein einzelner Schritt wie in einem Job. Braucht das Recht,
+  // Automatik zu bearbeiten, UND das Recht des Schritts selbst — die Behebung läuft später ohne
+  // Menschen, also zählt die Prüfung jetzt. Geheime Parameter gehen hier nicht: eine Behebung
+  // wird bei jedem Alarm neu erzeugt und hätte keinen Ort, an dem der Wert sicher wartet.
+  // Prüfskript eines script_check (Review 2026-09-23, Befund 8): dieselben Regeln wie für Skripte
+  // in Jobs und Behebungen — Version vorhanden und nicht archiviert, kundeneigenes Skript nur im
+  // Check desselben Kunden, Recht zum Ausführen. Pflichtparameter ohne Vorgabe gehen nicht: ein
+  // Prüflauf hat niemanden, der sie ausfüllt.
+  async function checkScriptCheck(req, c) {
+    if (c.type !== "script_check") return null;
+    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht rmm.script.run.", status: 403 };
+    const v = (await pool.query(
+      `SELECT v.parameters, s.customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+      [Number(c.params.versionId)])).rows[0];
+    if (!v) return { error: "Skriptversion nicht gefunden." };
+    if (v.archived_at) return { error: "Das Skript ist archiviert." };
+    if (v.customer_id && v.customer_id !== c.customer_id) return { error: "Ein kundeneigenes Skript geht nur in einem Check desselben Kunden." };
+    const missing = (v.parameters || []).filter((p) => p.required && p.default === undefined);
+    if (missing.length) return { error: `Das Prüfskript hat Pflichtparameter ohne Vorgabe (${missing.map((p) => p.name).join(", ")}).` };
+    return null;
+  }
+
+  async function prepareRemediation(req, raw, customerId) {
+    if (!raw) return { remediation: null };
+    if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht (rmm.automation.edit).", status: 403 };
+    const versionLookup = async (id) => (id ? (await pool.query(
+      `SELECT v.*, s.customer_id AS script_customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+      [id])).rows[0] || null : null);
+    const prepared = await jobEngine.prepareSteps([raw], versionLookup, commandState);
+    if (prepared.error) return { error: prepared.error.replace("Schritt 1: ", "Behebung: ") };
+    if (Object.keys(prepared.secrets).length) return { error: "Behebung: geheime Parameter sind hier nicht möglich." };
+    const step = prepared.steps[0];
+    const def = commandState.commandDef(step.type);
+    if (!hasPermission(req, def.permission)) return { error: `Für die Behebung „${def.label}" fehlt das Recht.`, status: 403 };
+    if (step.type === "RUN_SCRIPT") {
+      const v = await versionLookup(step.params.versionId);
+      if (v.script_customer_id && v.script_customer_id !== customerId) return { error: "Behebung: kundeneigenes Skript passt nicht zum Check." };
+    }
+    return { remediation: step };
   }
 
   app.post("/api/rmm/checks", async (req, res) => {
@@ -115,11 +162,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = checkBody(req);
     const err = checks.validateCheck(c);
     if (err) return res.status(400).json({ error: err });
+    const sc = await checkScriptCheck(req, c);
+    if (sc) return res.status(sc.status || 400).json({ error: sc.error });
+    const rem = await prepareRemediation(req, c.remediation, c.customer_id);
+    if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
     const { rows } = await pool.query(
-      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req)]
+      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
+       rem.remediation ? JSON.stringify(rem.remediation) : null]
     );
+    invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
     res.json(rows[0]);
   });
@@ -131,10 +184,24 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
     const err = checks.validateCheck(c);
     if (err) return res.status(400).json({ error: err });
+    if (req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id"))) {
+      const sc = await checkScriptCheck(req, c);
+      if (sc) return res.status(sc.status || 400).json({ error: sc.error });
+    }
+    // Nur prüfen, wenn die Behebung mitgeschickt wurde — ein Umschalten "aktiv/aus" soll nicht an
+    // einem Recht scheitern, das der Nutzer für die bestehende Behebung nicht hat.
+    let remediation = cur.remediation;
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, "remediation")) {
+      const rem = await prepareRemediation(req, c.remediation, c.customer_id);
+      if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
+      remediation = rem.remediation;
+    }
     const { rows } = await pool.query(
-      `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8 WHERE id=$1 RETURNING *`,
-      [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled]
+      `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9 WHERE id=$1 RETURNING *`,
+      [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
+       remediation ? JSON.stringify(remediation) : null]
     );
+    invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: c.enabled ? "aktiv" : "deaktiviert", actor: currentUser(req) });
     res.json(rows[0]);
   });
@@ -143,6 +210,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const { rows } = await pool.query(`DELETE FROM rmm_checks WHERE id = $1 RETURNING name, customer_id`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Check nicht gefunden." });
+    invalidateWatchCache();
     await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_checks", entityName: rows[0].name, action: "deleted", detail: "offene Alerts bleiben, verlieren aber ihren Check", actor: currentUser(req) });
     res.status(204).end();
   });

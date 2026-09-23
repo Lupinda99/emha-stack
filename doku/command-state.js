@@ -3,12 +3,114 @@
 // Rein und datenbankfrei. Der Katalog ist bewusst kurz: was nicht hier steht, kann kein Techniker
 // anlegen und kein Agent ausführen — auch dann nicht, wenn jemand die Datenbank direkt beschreibt,
 // denn der Agent kennt dieselbe Liste (CommandRunner.cs) und lehnt Unbekanntes ab.
+//
+// Seit dem Agent-Ausbau (2026-09-23, Masterplan Kap. 79–85) sind hier auch die Hintergrund-
+// Werkzeuge: Dienste, Prozesse, Ereignisanzeige. Jeder Eintrag sagt zusätzlich:
+//
+//   lane        "interactive" — kurze Abfrage, die ein Techniker in der Geräteansicht auslöst und
+//               auf deren Antwort er wartet; der Agent führt davon mehrere parallel aus.
+//               "job" — alles, was dauern oder den Rechner verändern kann; der Agent arbeitet
+//               diese Spur strikt nacheinander ab.
+//   capability  Name einer Richtlinien-Einstellung (policies.js), die für das Zielgerät wahr bzw.
+//               nicht "none" sein muss. Geprüft beim Anlegen (server.js) UND auf dem Agenten
+//               (CommandRunner.cs) — Kap. 109: Nutzerrecht und Geräterichtlinie sind zwei
+//               unabhängige Ebenen.
+//   audit       "write" (Standard) — jedes Ergebnis landet im Audit.
+//               "read" — nur das Anlegen und Fehlschläge; eine Prozessliste, die ein Techniker
+//               fünfmal hintereinander aktualisiert, soll das Protokoll nicht fluten.
+//   result      true — der Agent liefert strukturierte Daten (Listen) statt nur Text zurück.
+//
+// Parameter: "string" (Pflicht-Text) oder ein Objekt {kind, optional, max, min, values, re}.
+const SERVICE_NAME_SPEC = { kind: "service" };
 const COMMAND_TYPES = {
-  RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory" },
-  RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory" },
-  RESTART_SERVICE: { label: "Dienst neu starten",  expiresMinutes: 30,      params: { service: "string" }, permission: "rmm.command.service" },
-  REBOOT:          { label: "Neustart",            expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot" },
+  RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
+  RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
+  RESTART_SERVICE: { label: "Dienst neu starten",  expiresMinutes: 30,      params: { service: "string" }, permission: "rmm.command.service", lane: "interactive", flag: "service_restart_command" },
+  REBOOT:          { label: "Neustart",            expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot", lane: "job", flag: "reboot_command" },
+  SHUTDOWN:        { label: "Herunterfahren",      expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot", lane: "job", flag: "reboot_command" },
+  COLLECT_LOGS:    { label: "Agent-Protokoll holen", expiresMinutes: 30,    params: {},                    permission: "rmm.command.inventory", lane: "interactive", audit: "read" },
+
+  // Dienste (Kap. 84). Steuern hängt am selben Feature Flag wie der bisherige Dienst-Neustart
+  // (service_restart_command, Review 2026-09-23): Anhalten darf nicht offen sein, wenn Neustarten
+  // gesperrt ist.
+  SERVICE_LIST:    { label: "Dienste anzeigen",    expiresMinutes: 5,  params: {}, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
+  SERVICE_START:   { label: "Dienst starten",      expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command" },
+  SERVICE_STOP:    { label: "Dienst anhalten",     expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command" },
+  SERVICE_SET_STARTUP: {
+    label: "Starttyp ändern", expiresMinutes: 30, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command",
+    params: { service: SERVICE_NAME_SPEC, startup: { kind: "enum", values: ["auto", "delayed", "manual", "disabled"] } },
+  },
+
+  // Prozesse (Kap. 83)
+  PROCESS_LIST:    { label: "Prozesse anzeigen",   expiresMinutes: 5,  params: {}, permission: "rmm.process.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
+  PROCESS_KILL: {
+    label: "Prozess beenden", expiresMinutes: 10, permission: "rmm.process.kill", lane: "interactive", capability: "toolsEnabled",
+    params: { pid: { kind: "int", min: 1, max: 2147483647 }, tree: { kind: "bool", optional: true } },
+  },
+
+  // Ereignisanzeige (Kap. 85): nur auf Abruf, nie als Dauerstrom in die Datenbank.
+  EVENTLOG_QUERY: {
+    label: "Ereignisse abfragen", expiresMinutes: 5, permission: "rmm.eventlog.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
+    params: {
+      log: { kind: "text", max: 120, re: /^[A-Za-z0-9 _./\-]{1,120}$/ },
+      level: { kind: "enum", values: ["all", "critical", "error", "warning", "info"], optional: true },
+      eventId: { kind: "int", min: 0, max: 65535, optional: true },
+      source: { kind: "text", max: 120, optional: true },
+      text: { kind: "text", max: 200, optional: true },
+      sinceHours: { kind: "int", min: 1, max: 24 * 30, optional: true },
+      max: { kind: "int", min: 1, max: 500, optional: true },
+    },
+  },
+  EVENTLOG_LOGS:   { label: "Protokolle auflisten", expiresMinutes: 5, params: {}, permission: "rmm.eventlog.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
+
+  // Skripte und Befehle (Kap. 20, 86 Job Mode, 87). Führen Code als SYSTEM aus — deshalb eigene
+  // Rechte je Shell und die Richtlinie scriptsEnabled, die standardmäßig AUS ist.
+  //
+  // RUN_SCRIPT läuft NICHT über die allgemeine Befehlsroute (dedicatedRoute): Version, Hash und
+  // geheime Parameter prüft scripts-routes.js; die allgemeine Route würde geheime Werte in params
+  // schreiben, wo sie jeder mit rmm.view sieht.
+  RUN_SCRIPT: {
+    label: "Skript ausführen", expiresMinutes: 60, permission: "rmm.script.run", lane: "job", capability: "scriptsEnabled", dedicatedRoute: true,
+    params: {
+      versionId: { kind: "int", min: 1, max: 2147483647 },
+      sha256: { kind: "text", max: 64, re: /^[0-9a-f]{64}$/ },
+      args: { kind: "args", optional: true },
+    },
+  },
+  RUN_POWERSHELL: {
+    label: "PowerShell-Befehl", expiresMinutes: 30, permission: "rmm.terminal.powershell", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+  },
+  RUN_CMD: {
+    label: "CMD-Befehl", expiresMinutes: 30, permission: "rmm.terminal.cmd", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+  },
+
+  // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von
+  // Hand ebenso (ein Techniker entscheidet ausdrücklich), automatisch nur mit approve/auto
+  // (patch-engine.js). runLimitSeconds: darf über das Startfenster hinaus fertig werden (Migration 024).
+  PATCH_SCAN: {
+    label: "Nach Updates suchen", expiresMinutes: 120, permission: "rmm.patch.scan", lane: "job", capability: "patchMode",
+    audit: "read", result: true, runLimitSeconds: 35 * 60, params: {},
+  },
+  PATCH_INSTALL: {
+    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode",
+    result: true, runLimitSeconds: 3 * 3600 + 600,
+    params: {
+      updateIds: { kind: "list", maxItems: 200, item: { kind: "text", max: 36, re: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/ } },
+      reboot: { kind: "enum", values: ["never", "window", "notify", "force_after_deadline"] },
+      deadlineHours: { kind: "int", min: 1, max: 720, optional: true },
+    },
+  },
 };
+
+// Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
+// andere kam mit dem Ausbau. Der Server lehnt einen Befehl an einen zu alten Agenten mit einer
+// verständlichen Meldung ab, statt ihn als "Unbekannter Befehlstyp" scheitern zu lassen.
+const LEGACY_TYPES = new Set(["RUN_INVENTORY", "RUN_METRICS", "RESTART_SERVICE", "REBOOT"]);
+for (const [type, def] of Object.entries(COMMAND_TYPES)) {
+  if (!def.minAgent) def.minAgent = LEGACY_TYPES.has(type) ? "2.0.0" : "2.1.0";
+}
 
 // Kap. 103. Abgeschlossene Zustände sind final — ein "success" wird nie wieder "running".
 const TRANSITIONS = {
@@ -26,17 +128,113 @@ function canTransition(from, to) {
 const SERVICE_NAME = /^[A-Za-z0-9_.\-]{1,80}$/;
 const MAX_PARAMS_BYTES = 4096;
 
+function commandDef(type) {
+  return Object.prototype.hasOwnProperty.call(COMMAND_TYPES, type) ? COMMAND_TYPES[type] : null;
+}
+
+// Ein Parameter gegen seine Beschreibung. Fehlertext oder null.
+function checkParam(name, spec, value) {
+  const s = typeof spec === "string" ? { kind: spec === "string" && name === "service" ? "service" : "text" } : spec;
+  if (value === undefined || value === null || value === "") {
+    return s.optional ? null : `Parameter ${name} fehlt.`;
+  }
+  switch (s.kind) {
+    case "service":
+      return typeof value === "string" && SERVICE_NAME.test(value) ? null : "Ungültiger Dienstname.";
+    case "text":
+      if (typeof value !== "string") return `Parameter ${name} muss Text sein.`;
+      if (value.length > (s.max || 1000)) return `Parameter ${name} ist zu lang.`;
+      if (s.re && !s.re.test(value)) return `Parameter ${name} enthält unzulässige Zeichen.`;
+      // Steuerzeichen haben in keinem Parameter etwas verloren (Zeilenumbruch nur, wo ausdrücklich
+      // erlaubt — Skripte kommen nicht über diesen Weg).
+      if (!s.multiline && /[\u0000-\u001f]/.test(value)) return `Parameter ${name} enthält Steuerzeichen.`;
+      if (s.multiline && /\u0000/.test(value)) return `Parameter ${name} enthält ein Nullzeichen.`;
+      return null;
+    case "int": {
+      if (typeof value !== "number" || !Number.isInteger(value)) return `Parameter ${name} muss eine ganze Zahl sein.`;
+      if (s.min !== undefined && value < s.min) return `Parameter ${name} ist zu klein.`;
+      if (s.max !== undefined && value > s.max) return `Parameter ${name} ist zu groß.`;
+      return null;
+    }
+    case "bool":
+      return typeof value === "boolean" ? null : `Parameter ${name} muss wahr oder falsch sein.`;
+    case "enum":
+      return s.values.includes(value) ? null : `Parameter ${name} hat einen unzulässigen Wert.`;
+    case "args": {
+      // Nicht-geheime Skriptparameter: flaches Objekt aus Text/Zahl/Wahrheitswert. Die genaue
+      // Prüfung gegen die Parameter der Version macht scripts.js; hier nur die Form.
+      if (typeof value !== "object" || Array.isArray(value)) return `Parameter ${name} muss ein Objekt sein.`;
+      const entries = Object.entries(value);
+      if (entries.length > 20) return `Parameter ${name} hat zu viele Einträge.`;
+      for (const [k, v] of entries) {
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k)) return `Parameter ${name}: ungültiger Name.`;
+        if (!["string", "number", "boolean"].includes(typeof v)) return `Parameter ${name}.${k}: ungültiger Wert.`;
+        if (typeof v === "string" && v.length > 4000) return `Parameter ${name}.${k} ist zu lang.`;
+      }
+      return null;
+    }
+    case "list": {
+      if (!Array.isArray(value)) return `Parameter ${name} muss eine Liste sein.`;
+      if (value.length > (s.maxItems || 100)) return `Parameter ${name} hat zu viele Einträge.`;
+      for (const item of value) {
+        const err = checkParam(name, s.item, item);
+        if (err) return err;
+      }
+      return null;
+    }
+    default:
+      return `Parameter ${name}: unbekannte Art.`;
+  }
+}
+
 // Liefert einen deutschen Fehlertext oder null, wenn die Parameter zum Typ passen.
 function validateParams(type, params) {
-  const def = Object.prototype.hasOwnProperty.call(COMMAND_TYPES, type) ? COMMAND_TYPES[type] : null;
+  const def = commandDef(type);
   if (!def) return `Unbekannter Befehlstyp: ${String(type).slice(0, 40)}`;
   const p = params && typeof params === "object" && !Array.isArray(params) ? params : {};
-  for (const [name, kind] of Object.entries(def.params)) {
-    if (kind === "string" && typeof p[name] !== "string") return `Parameter ${name} fehlt.`;
-    if (name === "service" && !SERVICE_NAME.test(p[name])) return "Ungültiger Dienstname.";
+  for (const [name, spec] of Object.entries(def.params)) {
+    const err = checkParam(name, spec, p[name]);
+    if (err) return err;
   }
-  for (const k of Object.keys(p)) if (!(k in def.params)) return `Unbekannter Parameter: ${k}`;
-  if (JSON.stringify(p).length > MAX_PARAMS_BYTES) return "Parameter zu groß.";
+  for (const k of Object.keys(p)) if (!Object.prototype.hasOwnProperty.call(def.params, k)) return `Unbekannter Parameter: ${k}`;
+  if (JSON.stringify(p).length > (def.maxParamsBytes || MAX_PARAMS_BYTES)) return "Parameter zu groß.";
+  return null;
+}
+
+// Was im Katalog an den Browser geht: ohne RegExp-Objekte (die JSON nicht kennt) und ohne
+// interne Felder, die dort nichts zu suchen haben.
+function publicCatalog() {
+  const out = {};
+  for (const [type, def] of Object.entries(COMMAND_TYPES)) {
+    out[type] = {
+      label: def.label, permission: def.permission, lane: def.lane || "job",
+      capability: def.capability || null, result: def.result === true, expiresMinutes: def.expiresMinutes,
+    };
+  }
+  return out;
+}
+
+// Strukturierte Ergebnisse (Listen aus dem Agenten) durch dieselbe Redaktion schicken wie den
+// Text — eine Prozess-Befehlszeile mit "-p Geheim" ist in einer Liste genauso heikel wie in einer
+// Textausgabe. Tiefe und Größe sind begrenzt, damit ein böswilliger Agent den Server nicht mit
+// einem verschachtelten Monstrum beschäftigt.
+const MAX_RESULT_BYTES = 1024 * 1024;
+function redactData(value, depth = 0) {
+  if (depth > 8) return null;
+  if (typeof value === "string") return redactOutput(value).slice(0, 8000);
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean" || value === null) return value;
+  if (Array.isArray(value)) return value.slice(0, 5000).map((v) => redactData(v, depth + 1));
+  if (typeof value === "object") {
+    const out = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(value)) {
+      if (++n > 200) break;
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      out[String(k).slice(0, 80)] = redactData(v, depth + 1);
+    }
+    return out;
+  }
   return null;
 }
 
@@ -111,6 +309,6 @@ function versionStatus(agentVersion, matrix) {
 }
 
 module.exports = {
-  COMMAND_TYPES, canTransition, validateParams, compareVersions, versionStatus,
-  MAX_PARAMS_BYTES, RUNNING_GRACE_MINUTES, redactOutput,
+  COMMAND_TYPES, commandDef, canTransition, validateParams, compareVersions, versionStatus,
+  MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
 };

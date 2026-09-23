@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>2.0.2</Version>
+    <Version>2.1.0</Version>
     <Product>EMHA Collector</Product>
     <Company>EMHA</Company>
     <AssemblyTitle>EMHA Collector</AssemblyTitle>
@@ -74,6 +74,7 @@
     <TrimmerRootAssembly Include="System.Management" />
     <TrimmerRootAssembly Include="System.ServiceProcess.ServiceController" />
     <TrimmerRootAssembly Include="System.DirectoryServices" />
+    <TrimmerRootAssembly Include="System.Diagnostics.EventLog" />
     <TrimmerRootAssembly Include="System.CodeDom" />
     <!-- WmiNetUtilsHelper erzeugt seine COM-Aufrufe zur Laufzeit per Reflection.Emit. Werden
          diese Baugruppen wegoptimiert, wirft schon der Typinitialisierer — und damit faellt
@@ -109,6 +110,9 @@
          kein Microsoft.Extensions.Hosting — das zöge das halbe Framework in eine EXE, die
          genau eine Schleife fahren soll. -->
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
+    <!-- Ereignisanzeige lesen (EVENTLOG_QUERY, Kap. 85). Kommt ohnehin als Abhängigkeit des
+         ServiceControllers mit; ausdrücklich genannt, damit es nicht an dessen Version hängt. -->
+    <PackageReference Include="System.Diagnostics.EventLog" Version="8.0.0" />
   </ItemGroup>
 
 </Project>

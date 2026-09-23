@@ -32,15 +32,22 @@ internal static class PowerShellRunner
     // Gibt immer ein JSON-Array zurück (oder null bei einem Fehlschlag). Das @() um das Ergebnis ist
     // nicht kosmetisch: ConvertTo-Json macht aus einem einzelnen Objekt ein Objekt und aus mehreren
     // ein Array — ohne die Vereinheitlichung müsste jeder Aufrufer beide Formen behandeln.
-    public static JsonElement? Run(string script)
+    public static JsonElement? Run(string script) => Run(script, Timeout, out _);
+
+    // Mit eigener Zeitgrenze und Fehlertext (Windows Update braucht für eine Suche gern mehrere
+    // Minuten, für eine Installation eine Stunde). Die Ausgabe ist UTF-8 — ohne die erste Zeile
+    // käme sie in der OEM-Codepage, und jeder Umlaut in einem Update-Titel wäre verstümmelt.
+    public static JsonElement? Run(string script, TimeSpan timeout, out string error, CancellationToken ct = default)
     {
+        error = "";
         var wrapped =
+            "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;" +
             "$ErrorActionPreference='Stop';" +
             "$ProgressPreference='SilentlyContinue';" +
             "try {" +
             $"  $result = @({script});" +
-            "  ConvertTo-Json -InputObject $result -Depth 4 -Compress" +
-            "} catch { Write-Error $_.Exception.Message; exit 1 }";
+            "  ConvertTo-Json -InputObject $result -Depth 6 -Compress" +
+            "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
 
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapped));
 
@@ -55,31 +62,42 @@ internal static class PowerShellRunner
             UseShellExecute = false,
             CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
 
         try
         {
             using var proc = Process.Start(psi);
-            if (proc is null) return null;
+            if (proc is null) { error = "powershell.exe ließ sich nicht starten"; return null; }
 
             var stdout = proc.StandardOutput.ReadToEndAsync();
             var stderr = proc.StandardError.ReadToEndAsync();
 
-            if (!proc.WaitForExit((int)Timeout.TotalMilliseconds))
+            var deadline = DateTime.UtcNow + timeout;
+            while (!proc.WaitForExit(500))
             {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                return null;
+                if (DateTime.UtcNow > deadline || ct.IsCancellationRequested)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    error = ct.IsCancellationRequested ? "abgebrochen" : $"Zeitgrenze {timeout.TotalSeconds:0} s erreicht";
+                    return null;
+                }
             }
 
             var text = stdout.GetAwaiter().GetResult().Trim();
-            _ = stderr;
-            if (proc.ExitCode != 0 || text.Length == 0) return null;
+            var err = stderr.GetAwaiter().GetResult().Trim();
+            if (proc.ExitCode != 0 || text.Length == 0)
+            {
+                error = err.Length > 0 ? (err.Length > 2000 ? err[..2000] : err) : $"Exitcode {proc.ExitCode}";
+                return null;
+            }
 
             using var doc = JsonDocument.Parse(text);
             return doc.RootElement.Clone();
         }
-        catch
+        catch (Exception ex)
         {
+            error = ex.Message;
             return null;
         }
     }

@@ -1,0 +1,249 @@
+// Jobs und Massenaktionen (Masterplan Kap. 65, 67, 73, 89, 93, 126, 162).
+//
+//   rmm.view       Jobs und Läufe ansehen (Ausgaben nur mit dem Recht des jeweiligen Befehls)
+//   rmm.jobs.edit  anlegen, ändern, löschen, von Hand starten, Massenaktion
+//
+// Wer einen Job anlegt, braucht zusätzlich das Recht JEDES Schritts (einen Neustart-Schritt nur mit
+// rmm.command.reboot usw.). Läuft der Job später per Zeitplan, gibt es keinen Request mehr, gegen
+// den man prüfen könnte — die Prüfung beim Anlegen ist die, die zählt.
+const commandState = require("./command-state");
+const jobEngine = require("./job-engine");
+const schedule = require("./job-schedule");
+const rmmMonitor = require("./rmm-monitor");
+
+const MAX_TARGETS_WITHOUT_CONFIRM = 50;
+
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+  const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  const versionLookup = async (id) => (id ? (await pool.query(
+    `SELECT v.*, s.language, s.archived_at, s.customer_id AS script_customer_id FROM rmm_script_versions v
+       JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [id])).rows[0] || null : null);
+
+  function validateTarget(t, customerId) {
+    if (!t || typeof t !== "object") return { error: "Ziel fehlt." };
+    if (Array.isArray(t.agentIds)) {
+      const ids = [...new Set(t.agentIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 5000);
+      if (ids.length === 0) return { error: "Keine Geräte gewählt." };
+      return { target: { agentIds: ids } };
+    }
+    if (intId(t.groupId)) return { target: { groupId: intId(t.groupId) } };
+    if (intId(t.customerId)) {
+      if (customerId && intId(t.customerId) !== customerId) return { error: "Ziel gehört zu einem anderen Kunden als der Job." };
+      return { target: { customerId: intId(t.customerId), locationId: intId(t.locationId) || undefined } };
+    }
+    return { error: "Ziel: Geräte, Gruppe oder Kunde angeben." };
+  }
+
+  // Liest und prüft einen Job aus dem Request. Liefert die Spalten oder {error, status}.
+  // existing: {steps, secrets} des bisherigen Jobs beim Bearbeiten (siehe job-engine prepareSteps).
+  async function readJob(req, body = req.body, existing = null) {
+    const b = body || {};
+    const name = String(b.name || "").trim().slice(0, 120);
+    if (!name) return { error: "Name fehlt." };
+    const customerId = intId(b.customerId);
+    if (customerId) {
+      const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
+      if (!c.rowCount) return { error: "Kunde nicht gefunden.", status: 404 };
+    }
+    const prepared = await jobEngine.prepareSteps(b.steps, versionLookup, commandState, { existing });
+    if (prepared.error) return { error: prepared.error };
+    for (const s of prepared.steps) {
+      const def = commandState.commandDef(s.type);
+      if (!hasPermission(req, def.permission)) return { error: `Für den Schritt „${def.label}" fehlt das Recht (${def.permission}).`, status: 403 };
+      if (s.type === "RUN_SCRIPT") {
+        const v = await versionLookup(s.params.versionId);
+        if (v.archived_at) return { error: "Ein Schritt nutzt ein archiviertes Skript." };
+        if (v.script_customer_id && v.script_customer_id !== customerId) return { error: "Ein kundeneigenes Skript geht nur in einem Job desselben Kunden." };
+      }
+    }
+    const target = validateTarget(b.target, customerId);
+    if (target.error) return target;
+    const sched = schedule.validateSchedule(b.schedule || { kind: "manual" });
+    if (sched.error) return sched;
+    const windowMinutes = b.windowMinutes === undefined ? 480 : Number(b.windowMinutes);
+    if (!Number.isInteger(windowMinutes) || windowMinutes < 5 || windowMinutes > 10080) return { error: "Zeitfenster: 5 Minuten bis 7 Tage." };
+    return {
+      name, description: String(b.description || "").slice(0, 2000), customerId,
+      steps: prepared.steps, secrets: prepared.secrets, target: target.target, schedule: sched.schedule,
+      windowMinutes, enabled: b.enabled !== false,
+    };
+  }
+
+  app.get("/api/rmm/jobs", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = intId(req.query.customerId);
+    const { rows } = await pool.query(
+      `SELECT j.id, j.customer_id, j.name, j.description, j.steps, j.target, j.schedule, j.window_minutes, j.enabled,
+              j.next_run_at, j.last_run_at, j.created_by, j.updated_at, c.name AS customer_name,
+              r.id AS last_run_id, r.finished_at AS last_run_finished,
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS last_run_counts
+         FROM rmm_jobs j
+         LEFT JOIN customers c ON c.id = j.customer_id
+         LEFT JOIN LATERAL (SELECT * FROM rmm_job_runs WHERE job_id = j.id ORDER BY started_at DESC LIMIT 1) r ON true
+        WHERE ($1::int IS NULL OR j.customer_id IS NULL OR j.customer_id = $1)
+        ORDER BY lower(j.name)`,
+      [customerId]);
+    res.json({ items: rows.map((j) => ({ ...j, scheduleText: schedule.describe(j.schedule) })), catalog: commandState.publicCatalog() });
+  });
+
+  app.get("/api/rmm/jobs/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    const job = id ? (await pool.query(
+      `SELECT j.*, c.name AS customer_name FROM rmm_jobs j LEFT JOIN customers c ON c.id = j.customer_id WHERE j.id = $1`, [id])).rows[0] : null;
+    if (!job) return res.status(404).json({ error: "Job nicht gefunden." });
+    // Welche geheimen Parameter gespeichert sind (Namen, nie Werte) — die Oberfläche zeigt dann
+    // "gespeichert" statt eines leeren Pflichtfelds.
+    const stored = jobEngine.openJobSecrets(job);
+    delete job.secret_args;
+    // Skript-Schritte mit Name, Parametern und der neuesten Version anreichern: der Editor kennt
+    // sonst nur die neueste Version jedes Skripts und fände eine ältere nicht wieder (Review,
+    // Befund 3).
+    const versionIds = job.steps.filter((s) => s.type === "RUN_SCRIPT").map((s) => Number(s.params && s.params.versionId)).filter(Boolean);
+    if (versionIds.length) {
+      const { rows: vs } = await pool.query(
+        `SELECT v.id, v.version, v.parameters, s.name, s.id AS script_id,
+                (SELECT id FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) AS latest_id,
+                (SELECT max(version) FROM rmm_script_versions WHERE script_id = s.id) AS latest_version
+           FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = ANY($1::int[])`, [versionIds]);
+      const byId = new Map(vs.map((v) => [v.id, v]));
+      for (const s of job.steps) {
+        const v = s.type === "RUN_SCRIPT" ? byId.get(Number(s.params && s.params.versionId)) : null;
+        if (v) s.script = { name: v.name, version: v.version, parameters: v.parameters, latestId: v.latest_id, latestVersion: v.latest_version };
+        if (s.key && stored[s.key]) s.storedSecrets = Object.keys(stored[s.key]);
+      }
+    }
+    const runs = (await pool.query(
+      `SELECT r.id, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at,
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
+         FROM rmm_job_runs r WHERE r.job_id = $1 ORDER BY r.started_at DESC LIMIT 20`, [id])).rows;
+    res.json({ ...job, scheduleText: schedule.describe(job.schedule), runs });
+  });
+
+  app.post("/api/rmm/jobs", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const j = await readJob(req);
+    if (j.error) return res.status(j.status || 400).json({ error: j.error });
+    const next = schedule.nextRunAt(j.schedule, new Date());
+    const { rows } = await pool.query(
+      `INSERT INTO rmm_jobs (customer_id, name, description, steps, target, schedule, window_minutes, enabled, next_run_at,
+                             secret_args, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id`,
+      [j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
+       j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, j.secrets), currentUser(req)]);
+    await logAudit(pool, {
+      customerId: j.customerId || undefined, entityType: "rmm_jobs", entityName: j.name, action: "created",
+      detail: `${j.steps.map((s) => s.type).join(" → ")}; ${schedule.describe(j.schedule)}`, actor: currentUser(req),
+    });
+    res.json({ id: rows[0].id });
+  });
+
+  app.put("/api/rmm/jobs/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    const cur = id ? (await pool.query(`SELECT * FROM rmm_jobs WHERE id = $1`, [id])).rows[0] : null;
+    if (!cur) return res.status(404).json({ error: "Job nicht gefunden." });
+    // Geheime Werte, die im Formular nicht erneut eingegeben wurden, bleiben erhalten — der Browser
+    // bekommt sie nie zurück. Übernommen wird nur, was zum selben Schritt (Schlüssel) und demselben
+    // Skript gehört; prepareSteps entscheidet das und liefert die fertige Zuordnung.
+    const j = await readJob(req, req.body, { steps: cur.steps, secrets: jobEngine.openJobSecrets(cur) });
+    if (j.error) return res.status(j.status || 400).json({ error: j.error });
+    const merged = j.secrets;
+    const next = schedule.nextRunAt(j.schedule, new Date());
+    await pool.query(
+      `UPDATE rmm_jobs SET customer_id = $2, name = $3, description = $4, steps = $5, target = $6, schedule = $7,
+              window_minutes = $8, enabled = $9, next_run_at = $10, secret_args = $11, updated_by = $12, updated_at = now()
+        WHERE id = $1`,
+      [id, j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
+       j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, merged), currentUser(req)]);
+    await logAudit(pool, {
+      customerId: j.customerId || undefined, entityType: "rmm_jobs", entityName: j.name, action: "updated",
+      detail: `${j.steps.map((s) => s.type).join(" → ")}; ${schedule.describe(j.schedule)}${j.enabled ? "" : " (aus)"}`, actor: currentUser(req),
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/rmm/jobs/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    const { rows } = id ? await pool.query(`DELETE FROM rmm_jobs WHERE id = $1 RETURNING name, customer_id`, [id]) : { rows: [] };
+    if (!rows[0]) return res.status(404).json({ error: "Job nicht gefunden." });
+    await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_jobs", entityName: rows[0].name, action: "deleted", actor: currentUser(req) });
+    res.status(204).end();
+  });
+
+  // Vorschau: welche Geräte würde der Job jetzt erreichen?
+  app.post("/api/rmm/jobs/preview-targets", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const t = validateTarget(req.body?.target, intId(req.body?.customerId));
+    if (t.error) return res.status(400).json({ error: t.error });
+    const agents = await jobEngine.resolveTargets(pool, { customer_id: intId(req.body?.customerId), target: t.target }, { groupMembers: rmmMonitor.groupMembers });
+    res.json({ total: agents.length, sample: agents.slice(0, 20).map((a) => ({ id: a.id, hostname: a.hostname })) });
+  });
+
+  app.post("/api/rmm/jobs/:id/run", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    const job = id ? (await pool.query(`SELECT * FROM rmm_jobs WHERE id = $1`, [id])).rows[0] : null;
+    if (!job) return res.status(404).json({ error: "Job nicht gefunden." });
+    for (const s of job.steps) {
+      const def = commandState.commandDef(s.type);
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+    }
+    const out = await jobEngine.startRun(pool, job, { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers });
+    res.json({ runId: out.run.id, targets: out.targets });
+  });
+
+  // Massenaktion (Kap. 65): EIN Befehl an viele Geräte, ohne vorher einen Job anzulegen. Intern ein
+  // Lauf ohne Job, damit Fortschritt und Ergebnis genauso nachvollziehbar sind. Mehr als 50 Geräte
+  // nur mit ausdrücklicher Bestätigung (confirm: true) — die Oberfläche zeigt vorher die Zahl.
+  app.post("/api/rmm/mass-action", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const b = req.body || {};
+    const customerId = intId(b.customerId);
+    const fake = { ...b, name: String(b.name || "").trim() || "Massenaktion", steps: [{ type: b.type, params: b.params, scriptVersionId: b.scriptVersionId, args: b.args }] };
+    const j = await readJob(req, fake);
+    if (j.error) return res.status(j.status || 400).json({ error: j.error });
+    const agents = await jobEngine.resolveTargets(pool, { customer_id: customerId, target: j.target }, { groupMembers: rmmMonitor.groupMembers });
+    if (agents.length > MAX_TARGETS_WITHOUT_CONFIRM && b.confirm !== true) {
+      return res.status(409).json({ error: `Das trifft ${agents.length} Geräte. Bitte ausdrücklich bestätigen.`, needsConfirm: true, total: agents.length });
+    }
+    const def = commandState.commandDef(b.type);
+    const job = {
+      id: null, customer_id: customerId, name: `${j.name}: ${def.label}`, steps: j.steps, target: j.target,
+      window_minutes: j.windowMinutes, secret_args: jobEngine.sealJobSecrets(customerId, j.secrets),
+    };
+    const out = await jobEngine.startRun(pool, job, { trigger: "mass-action", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers });
+    res.json({ runId: out.run.id, targets: out.targets });
+  });
+
+  app.get("/api/rmm/job-runs/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    const run = id ? (await pool.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [id])).rows[0] : null;
+    if (!run) return res.status(404).json({ error: "Lauf nicht gefunden." });
+    const targets = (await pool.query(
+      `SELECT t.*, c.type AS command_type, c.status AS command_status, c.exit_code, c.output, c.finished_at AS command_finished_at,
+              a.general_device_id, a.customer_id
+         FROM rmm_job_run_targets t
+         LEFT JOIN rmm_commands c ON c.id = t.command_id
+         LEFT JOIN rmm_agents a ON a.id = t.agent_id
+        WHERE t.run_id = $1 ORDER BY t.status, lower(t.hostname)`, [id])).rows;
+    for (const t of targets) {
+      const def = commandState.commandDef(t.command_type);
+      if (def && !hasPermission(req, def.permission)) t.output = t.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
+    }
+    res.json({ ...run, targets });
+  });
+
+  app.get("/api/rmm/job-runs", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const { rows } = await pool.query(
+      `SELECT r.id, r.job_id, r.job_name, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at, r.customer_id,
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
+         FROM rmm_job_runs r ORDER BY r.started_at DESC LIMIT 50`);
+    res.json({ items: rows });
+  });
+}
+
+module.exports = { register };

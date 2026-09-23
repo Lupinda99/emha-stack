@@ -11,7 +11,8 @@ test("Audit wird nie aufgeräumt, Messwerte roh 30 Tage, Aggregate zuerst", () =
 
 test("jede Löschanweisung hat ein WHERE mit Zeitbezug — nie ein nacktes DELETE", () => {
   for (const x of r.RETENTION) {
-    assert.match(x.sql, /^DELETE FROM \w+ WHERE .*now\(\) - interval/);
+    // Neben DELETE gibt es genau eine Form: eine Spalte leeren (Werkzeug-Ergebnisse, Migration 022).
+    assert.match(x.sql, /^(DELETE FROM \w+|UPDATE \w+ SET \w+ = NULL) WHERE .*now\(\) - interval/);
   }
 });
 

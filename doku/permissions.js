@@ -14,12 +14,29 @@
 //   rmm-operator     darf Agenten zuordnen und Inventar/Messwerte/Dienst-Neustart anstoßen
 //   rmm-admin        zusätzlich Neustart, Sperren, Quarantäne, Versionsmatrix, Feature Flags,
 //                    Checks und Alerts
+// Agent-Ausbau (2026-09-23, Kap. 78 "Remote-Funktionen fein berechtigen"): jedes Werkzeug hat sein
+// eigenes Recht. Der Operator darf ANSEHEN (Dienste, Prozesse, Ereignisse, Dateien, Registry,
+// Updates) und Dienste steuern; alles, was Code ausführt, Daten verändert oder löscht, bleibt beim
+// Admin. Ob ein Werkzeug auf einem Gerät überhaupt geht, entscheidet zusätzlich dessen Richtlinie
+// (policies.js) — Nutzerrecht und Geräterichtlinie sind zwei unabhängige Ebenen (Kap. 109).
+const OPERATOR_TOOLS = [
+  "rmm.service.read", "rmm.service.control", "rmm.process.read", "rmm.eventlog.read",
+  "rmm.files.read", "rmm.registry.read", "rmm.patch.scan", "rmm.software.read",
+];
+const ADMIN_TOOLS = [
+  ...OPERATOR_TOOLS,
+  "rmm.process.kill", "rmm.files.write", "rmm.files.delete", "rmm.registry.write",
+  "rmm.terminal.powershell", "rmm.terminal.cmd", "rmm.script.run", "rmm.scripts.edit",
+  "rmm.policies.edit", "rmm.patch.approve", "rmm.patch.install", "rmm.jobs.edit",
+  "rmm.software.install", "rmm.remote.desktop", "rmm.agent.update", "rmm.automation.edit",
+];
 const GROUP_GRANTS = {
-  "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link"],
+  "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link", ...OPERATOR_TOOLS],
   "rmm-admin": [
     "rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.command.reboot",
     "rmm.agent.link", "rmm.agent.revoke", "rmm.agent.quarantine", "rmm.enrollment.manage",
     "rmm.versions.edit", "rmm.flags.edit", "rmm.checks.edit", "rmm.alerts.ack",
+    ...ADMIN_TOOLS,
   ],
 };
 
