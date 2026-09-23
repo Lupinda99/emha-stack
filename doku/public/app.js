@@ -4397,8 +4397,8 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   };
   const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => String(overview[f.name] || "").trim()).length;
   container.innerHTML = `
-    <section class="netz-stamm" aria-labelledby="netz-stamm-title">
-      <div class="netz-stamm-head">
+    <section class="netz-stamm" data-fold="netz-stamm" aria-labelledby="netz-stamm-title">
+      <div class="netz-stamm-head card-head">
         <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="netz-edit-btn">Bearbeiten</button>` : ""}
         <span id="no-saved" class="status-ok" role="status" hidden><span aria-hidden="true">✓</span> Gespeichert</span>
@@ -4418,6 +4418,8 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
       </div>
     </section>`;
   wireSensitiveDisplays(container, (field) => overview[field] || "");
+  // Einklappbar wie WLAN/IP-Plan/VLANs (Nutzerwunsch 2026-09-23), Zustand je Browser.
+  if (window.stackFold) window.stackFold.wire(container, { storageKey: "doku.folds" });
   if (opts.saved) {
     const saved = container.querySelector("#no-saved");
     saved.hidden = false;
