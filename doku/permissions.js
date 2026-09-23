@@ -21,7 +21,7 @@
 // (policies.js) — Nutzerrecht und Geräterichtlinie sind zwei unabhängige Ebenen (Kap. 109).
 const OPERATOR_TOOLS = [
   "rmm.service.read", "rmm.service.control", "rmm.process.read", "rmm.eventlog.read",
-  "rmm.files.read", "rmm.registry.read", "rmm.patch.scan", "rmm.software.read",
+  "rmm.files.read", "rmm.registry.read", "rmm.patch.scan", "rmm.software.read", "rmm.power.wake",
 ];
 const ADMIN_TOOLS = [
   ...OPERATOR_TOOLS,
@@ -29,6 +29,7 @@ const ADMIN_TOOLS = [
   "rmm.terminal.powershell", "rmm.terminal.cmd", "rmm.script.run", "rmm.scripts.edit",
   "rmm.policies.edit", "rmm.patch.approve", "rmm.patch.install", "rmm.jobs.edit",
   "rmm.software.install", "rmm.remote.desktop", "rmm.agent.update", "rmm.automation.edit",
+  "rmm.software.catalog", "rmm.network.scan",
 ];
 const GROUP_GRANTS = {
   "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link", ...OPERATOR_TOOLS],

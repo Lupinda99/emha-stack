@@ -252,6 +252,7 @@ internal static class Updater
                     0x800B0100 => "Paket ist nicht signiert (Authenticode) — Installation erst mit Code-Signing-Zertifikat",
                     0x800B0109 => "Signatur stammt von keiner vertrauenswürdigen Stelle",
                     0x80096010 => "Signatur ungültig — Paket verändert",
+                    0x800B0003 => "Paket ist kein prüfbares Windows-Installationspaket",
                     _ => $"Authenticode-Prüfung fehlgeschlagen (0x{unchecked((uint)result):X8})",
                 };
             }

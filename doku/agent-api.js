@@ -37,6 +37,7 @@ const jobEngine = require("./job-engine");
 const patchEngine = require("./patch-engine");
 const agentReleases = require("./agent-releases");
 const remoteRoutes = require("./remote-routes");
+const networkRoutes = require("./network-routes");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -399,6 +400,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           parameters: (v.parameters || []).map((p) => ({ name: p.name, type: p.type })),
         };
       }
+      const secrets = commandQueue.openSecrets(c);
+      if (Object.keys(secrets).length) out.secrets = secrets;
+    }
+    // SNMP-Community der Netzwerksuche: ebenso ein Geheimnis, das nicht in params gehört.
+    if (c.type === "NETWORK_SCAN") {
       const secrets = commandQueue.openSecrets(c);
       if (Object.keys(secrets).length) out.secrets = secrets;
     }
@@ -1200,6 +1206,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "PATCH_SCAN" && next === "success") await patchEngine.ingestScan(pool, agent, b.data);
           if (cur.type === "PATCH_INSTALL") await patchEngine.ingestInstall(pool, agent, { ...cur, status: next, output }, b.data);
           if (cur.type === "REMOTE_INSTALL" || cur.type === "REMOTE_UNINSTALL") await remoteRoutes.ingestResult(pool, agent, cur, next, b.data);
+          if (cur.type === "NETWORK_SCAN" && next === "success") await networkRoutes.ingestScan(pool, agent, cur, b.data);
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }

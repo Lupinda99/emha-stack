@@ -658,6 +658,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(renderRmmJobRun(parts[3]));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
+  // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(renderRmmSoftwareCatalog());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -682,6 +684,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "agenten")
     return dispatchRoute(renderAgentsView(parts[1]));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "bericht")
+    return dispatchRoute(renderRmmReport(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alerts")
     return dispatchRoute(renderCustomerAlerts(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
@@ -872,6 +876,7 @@ function dokuStartMoreMenuHtml() {
     ...(can("rmm.script.run") || can("rmm.scripts.edit") ? [{ label: "Skriptbibliothek", href: "#/rmm/skripte" }] : []),
     ...(can("rmm.jobs.edit") ? [{ label: "Jobs und Massenaktionen", href: "#/rmm/jobs" }] : []),
     ...(can("rmm.patch.approve") ? [{ label: "Windows Update", href: "#/rmm/updates" }] : []),
+    ...(can("rmm.software.read") ? [{ label: "Softwarekatalog", href: "#/rmm/software" }] : []),
     ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
     ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
     ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
@@ -7811,6 +7816,7 @@ async function renderAgentsView(customerId) {
       <div class="cluster">
         ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
         ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/bericht">Compliance-Bericht</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
         <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
       </div>

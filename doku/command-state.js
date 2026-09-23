@@ -28,6 +28,8 @@ const WIN_PATH_SPEC = { kind: "text", max: 1024, re: /^(?:[A-Za-z]:\\|\\\\[^\\/:
 const UUID_SPEC = { kind: "text", max: 36, re: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ };
 const REG_HIVE_SPEC = { kind: "enum", values: ["HKLM", "HKCU", "HKCR", "HKU", "HKCC"] };
 const REG_PATH_SPEC = { kind: "text", max: 1024, re: /^[^\u0000-\u001f]*$/ };
+// WinGet-Paket-ID (Publisher.Name[.Variante]) — dieselbe Form, die SoftwareTools.cs annimmt.
+const WINGET_ID_SPEC = { kind: "text", max: 122, re: /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/ };
 const COMMAND_TYPES = {
   RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
@@ -158,6 +160,30 @@ const COMMAND_TYPES = {
 
   TERMINAL_OPEN: { label: "Live-Terminal öffnen", expiresMinutes: 2, permission: "rmm.terminal.powershell", lane: "interactive", capability: "terminalEnabled", dedicatedRoute: true,
                    params: { sessionId: UUID_SPEC, shell: { kind: "enum", values: ["powershell", "cmd"] } } },
+
+  // Software (Kap. 21, 95). Ansehen ist ein Werkzeug wie Dienste; Installieren/Aktualisieren/
+  // Entfernen über WinGet braucht die Richtlinie softwareEnabled. Installieren geht nur aus dem
+  // Softwarekatalog (software-routes.js) — daher dedicatedRoute.
+  SOFTWARE_LIST:     { label: "Programme anzeigen", expiresMinutes: 5, permission: "rmm.software.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
+                       minAgent: "2.5.0", params: {} },
+  SOFTWARE_UPGRADES: { label: "Verfügbare Aktualisierungen", expiresMinutes: 10, permission: "rmm.software.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
+                       minAgent: "2.5.0", params: {} },
+  WINGET_INSTALL:    { label: "Software installieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled", dedicatedRoute: true,
+                       runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC, version: { kind: "text", max: 60, re: /^[A-Za-z0-9._+-]*$/, optional: true } } },
+  WINGET_UPGRADE:    { label: "Software aktualisieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
+                       runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: { ...WINGET_ID_SPEC, re: /^(?:--all|[A-Za-z0-9][A-Za-z0-9.+_-]{1,120})$/ } } },
+  WINGET_UNINSTALL:  { label: "Software entfernen", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
+                       runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC } },
+
+  // Netzwerk-Knoten (Kap. 106–108): ein Agent am Standort weckt ein anderes Gerät bzw. sucht das
+  // lokale Netz ab. WAKE_ON_LAN legt network-routes.js an (Ziel ist ein ANDERES Gerät).
+  WAKE_ON_LAN:  { label: "Gerät aufwecken (Wake-on-LAN)", expiresMinutes: 10, permission: "rmm.power.wake", lane: "interactive", capability: "toolsEnabled", dedicatedRoute: true,
+                  minAgent: "2.5.0", params: { mac: { kind: "text", max: 17, re: /^([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2}$/ } } },
+  // Die SNMP-Community ist ein Geheimnis: sie geht als secret_params mit (network-routes.js), nie
+  // in params.
+  NETWORK_SCAN: { label: "Netzwerk absuchen", expiresMinutes: 30, permission: "rmm.network.scan", lane: "job", capability: "toolsEnabled", result: true,
+                  dedicatedRoute: true, runLimitSeconds: 20 * 60, minAgent: "2.5.0",
+                  params: { cidr: { kind: "text", max: 18, re: /^(?:\d{1,3}\.){3}\d{1,3}\/(?:2[2-9]|30)$/, optional: true } } },
 };
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
