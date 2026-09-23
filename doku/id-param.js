@@ -9,7 +9,8 @@
 // Agent-API /api/agent/v1/commands/:id/result. Beide prüfen ihr Format selbst und werden hier
 // bewusst übersprungen; die Agent-API insgesamt bleibt unangetastet.
 const MAX_PG_INTEGER = 2147483647;
-const UUID_ID_PREFIXES = ["/api/commands/", "/api/agent/v1/"];
+// Seit dem Agent-Ausbau auch die Dateiübertragungen (/api/transfers/:id, rmm_file_transfers.id).
+const UUID_ID_PREFIXES = ["/api/commands/", "/api/agent/v1/", "/api/transfers/"];
 
 function isValidId(value) {
   if (typeof value !== "string" || !/^[1-9]\d{0,9}$/.test(value)) return false;
