@@ -837,11 +837,20 @@ function openContactDialog(customerId, existing) {
 
 function openTagsDialog(customer) {
   const current = new Set((customer.tags || []).map((t) => t.toLowerCase()));
+  // Tags außerhalb des Katalogs (Altbestand/Import). Neue legen nur Administratoren an — normale
+  // Nutzer sehen das Freitextfeld nur, damit vorhandene Sondertags nicht verloren gehen.
+  const extras = (customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase()));
+  const adminHint = '<p class="hint">Fehlt ein Tag? Neue Tags legt die Administration unter Einstellungen → Werkzeuge → Kunden an.</p>';
+  const extraField = me.isAdmin
+    ? field(`<label for="tf-extra">Neue oder weitere Tags (mit Komma getrennt)</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`)
+    : extras.length
+      ? field(`<label for="tf-extra">Bereits vergebene Sondertags</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`) + adminHint
+      : adminHint;
   const overlay = openDialog(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>
     <form id="tags-form" class="stack">
-      ${tagsCache.length === 0 ? '<p class="muted">Es gibt noch keine Tags. Administratoren legen sie zentral an (Einstellungen → Werkzeuge → Kunden) — oder hier einfach eintragen.</p>' : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
-      ${field(`<label for="tf-extra">Weitere Tags (mit Komma getrennt)</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml((customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase())).join(", "))}">`)}
+      ${tagsCache.length === 0 ? (me.isAdmin ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Werkzeuge → Kunden anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
+      ${extraField}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -853,7 +862,8 @@ function openTagsDialog(customer) {
   overlay.querySelector("#tags-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const picked = [...overlay.querySelectorAll('.chip-check input[type="checkbox"]')].filter((i) => i.checked).map((i) => i.value);
-    const extra = overlay.querySelector("#tf-extra").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const extraInput = overlay.querySelector("#tf-extra");
+    const extra = extraInput ? extraInput.value.split(",").map((s) => s.trim()).filter(Boolean) : [];
     try {
       await api(`/api/customers/${encodeURIComponent(customer.id)}`, { method: "PUT", body: { tags: picked.concat(extra) } });
       overlay.remove();

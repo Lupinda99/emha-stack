@@ -235,6 +235,18 @@ function createApp(options = {}) {
     for (const t of tags || []) upsertTag.run(t);
   }
 
+  // Neue Katalog-Tags legen nur Administratoren an (Nutzerentscheidung 2026-09-23). Ein normaler
+  // Nutzer darf am Kunden nur Tags aus dem Katalog vergeben — und Tags behalten, die der Kunde schon
+  // trägt (Altbestand, per Import vergeben). Eigener, ablehnender Schritt VOR dem Speichern.
+  const tagInCatalog = db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE");
+  function rejectUnknownTags(req, tags, row) {
+    if (tags === undefined || authUser(req).isAdmin) return null;
+    const had = new Set(parseTags(row && row.tags_json).map((t) => t.toLowerCase()));
+    const unknown = (tags || []).filter((t) => !had.has(String(t).toLowerCase()) && !tagInCatalog.get(t));
+    if (!unknown.length) return null;
+    return `Tag „${unknown.join("“, „")}“ gibt es noch nicht. Neue Tags legt die Administration unter Einstellungen → Werkzeuge an.`;
+  }
+
   // --- Schreibpfade -------------------------------------------------------------------------------
   const insertCustomerStmt = db.prepare(
     `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
@@ -617,6 +629,8 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    const tagError = rejectUnknownTags(req, v.value.tags, null);
+    if (tagError) return res.status(400).json({ error: tagError });
     const result = insertCustomer(v.value, { originApp: "customers", actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.status(201).json({ customer: customerOut(result.customer) });
@@ -628,6 +642,8 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
+    const tagError = rejectUnknownTags(req, v.value.tags, row);
+    if (tagError) return res.status(400).json({ error: tagError });
     const result = updateCustomer(row, v.value, { actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.json({ customer: customerOut(result.customer) });
