@@ -768,7 +768,8 @@ textarea.inline-editor { resize: vertical; }
 @media (max-width: 640px) {
   /* Nur noch drei Knöpfe plus Mehr-Menü (Nutzerwunsch 2026-09-23): passt jetzt mit Ticketnummer in
      eine Zeile, statt sie wie zuvor bei acht Knöpfen zu verstecken. */
-  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; flex-wrap: nowrap; overflow-x: auto; }
+  /* Kein overflow-x: das würde auch senkrecht beschneiden und das nach oben öffnende Mehr-Menü kappen. */
+  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; flex-wrap: nowrap; }
   .detail-bar .btn, .detail-bar .more-menu { flex: none; }
   .detail-bar-label { flex: none; }
 }

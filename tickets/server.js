@@ -2796,7 +2796,6 @@ function createApp() {
     const u = authUser(req);
     const current = timerRow(u.username);
     if (!current) return res.status(404).json({ error: "Es läuft keine Zeitmessung" });
-    db.prepare("DELETE FROM time_timers WHERE username = ?").run(u.username);
     // Auf ganze Minuten aufgerundet, mindestens 1 — eine Messung mit „0 Minuten" wäre kein
     // erfassbarer Eintrag und die Validierung lehnte sie ab.
     const minutes = Math.max(1, Math.min(1440, Math.round(current.elapsedMs / 60000)));
@@ -2805,7 +2804,14 @@ function createApp() {
     // laden, auch nicht, wenn der Timer auf einer anderen Seite als der Akte gestoppt wurde.
     const stoppedTicket = q.ticket.get(current.ticketId);
     const stoppedContract = stoppedTicket && stoppedTicket.contract_id ? q.contract.get(stoppedTicket.contract_id) : null;
-    const activityDefault = AT.defaultFor(db, { contract: stoppedContract, username: u.username });
+    let activityDefault = null;
+    try {
+      activityDefault = AT.defaultFor(db, { contract: stoppedContract, username: u.username });
+    } catch (err) {
+      console.error(JSON.stringify({ at: "timer.stop.activityDefault", error: err.message }));
+    }
+    // Erst jetzt löschen: scheitert oben etwas, bleibt der Timer stehen statt samt Minuten zu verschwinden.
+    db.prepare("DELETE FROM time_timers WHERE username = ?").run(u.username);
     res.json({ stopped: { ...current, minutes, activityDefault } });
   });
 

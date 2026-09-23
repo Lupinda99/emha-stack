@@ -238,11 +238,13 @@ function createApp(options = {}) {
   // Neue Katalog-Tags legen nur Administratoren an (Nutzerentscheidung 2026-09-23). Ein normaler
   // Nutzer darf am Kunden nur Tags aus dem Katalog vergeben — und Tags behalten, die der Kunde schon
   // trägt (Altbestand, per Import vergeben). Eigener, ablehnender Schritt VOR dem Speichern.
-  const tagInCatalog = db.prepare("SELECT 1 FROM tags WHERE name = ? COLLATE NOCASE");
+  const allTagNames = db.prepare("SELECT name FROM tags");
   function rejectUnknownTags(req, tags, row) {
     if (tags === undefined || authUser(req).isAdmin) return null;
-    const had = new Set(parseTags(row && row.tags_json).map((t) => t.toLowerCase()));
-    const unknown = (tags || []).filter((t) => !had.has(String(t).toLowerCase()) && !tagInCatalog.get(t));
+    // Vergleich in JS: SQLite-NOCASE kennt nur ASCII („Büro" ≠ „BÜRO").
+    const known = new Set(allTagNames.all().map((r) => r.name.toLowerCase()));
+    for (const t of parseTags(row && row.tags_json)) known.add(t.toLowerCase());
+    const unknown = (tags || []).filter((t) => !known.has(String(t).toLowerCase()));
     if (!unknown.length) return null;
     return `Tag „${unknown.join("“, „")}“ gibt es noch nicht. Neue Tags legt die Administration unter Einstellungen → Werkzeuge an.`;
   }

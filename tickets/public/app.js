@@ -359,7 +359,12 @@ function openDialog(html) {
 // Ein Ansichtswechsel räumt alle Ebenen ab — sonst bliebe die Falle an einem Panel hängen, das
 // nicht mehr im Dokument steht.
 function closeAllDialogs() {
-  while (dialogStack.length) dialogStack[dialogStack.length - 1].overlay.remove();
+  // forceRemove: ein Dialog darf sein normales remove() mit einer Rückfrage belegen (Zeitmessung) —
+  // hier muss er trotzdem sicher zugehen, sonst schiebt die Rückfrage sich endlos neu auf den Stapel.
+  while (dialogStack.length) {
+    const top = dialogStack[dialogStack.length - 1].overlay;
+    (top.forceRemove || top.remove).call(top);
+  }
   document.querySelectorAll(".overlay").forEach((o) => o.remove());
 }
 function confirmDialog(message, confirmLabel = "Löschen") {
@@ -3257,20 +3262,32 @@ async function refreshTimerBar() {
 // Die gemessene Zeit darf nicht still verloren gehen: der Timer ist beim Stoppen serverseitig schon
 // beendet. Deshalb bleibt die Vorbelegung in diesem Browser gespeichert, bis die Tätigkeit erfasst
 // oder ausdrücklich verworfen ist — auch über Seitenwechsel und Neuladen hinweg.
-const TIMER_PENDING_KEY = "tickets.timerPending";
-let pendingTimerPrefill = readPendingTimer(); // { ticketId, minutes, activityType, workedOn?, startedAt?, endedAt? }
-function readPendingTimer() {
-  try { return JSON.parse(localStorage.getItem(TIMER_PENDING_KEY) || "null"); } catch { return null; }
-}
-function setPendingTimer(prefill) {
-  pendingTimerPrefill = prefill;
+// Je Ticket eine Vorbelegung: wer A stoppt, nicht erfasst und später B stoppt, verliert A nicht.
+const TIMER_PENDING_KEY = "tickets.timerPendingByTicket";
+let pendingTimers = readPendingTimers(); // { [ticketId]: { ticketId, minutes, activityType, workedOn? } }
+function readPendingTimers() {
   try {
-    if (prefill) localStorage.setItem(TIMER_PENDING_KEY, JSON.stringify(prefill));
+    const v = JSON.parse(localStorage.getItem(TIMER_PENDING_KEY) || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+function savePendingTimers() {
+  try {
+    if (Object.keys(pendingTimers).length) localStorage.setItem(TIMER_PENDING_KEY, JSON.stringify(pendingTimers));
     else localStorage.removeItem(TIMER_PENDING_KEY);
   } catch { /* privates Fenster: nur diese Sitzung */ }
 }
+function setPendingTimer(prefill) {
+  if (!prefill || prefill.ticketId == null) return;
+  const prev = pendingTimers[prefill.ticketId];
+  // Zweimal dasselbe Ticket gestoppt, ohne zu erfassen: die Minuten addieren sich, nichts geht verloren.
+  pendingTimers[prefill.ticketId] = prev ? { ...prefill, minutes: Math.min(1440, prev.minutes + prefill.minutes) } : prefill;
+  savePendingTimers();
+}
 function clearPendingTimer(ticketId) {
-  if (pendingTimerPrefill && pendingTimerPrefill.ticketId === ticketId) setPendingTimer(null);
+  if (!(ticketId in pendingTimers)) return;
+  delete pendingTimers[ticketId];
+  savePendingTimers();
 }
 
 // `thenOpenTicket: false` ist der Sonderfall der Ticketliste (Zeitmessung auf ein anderes Ticket
@@ -3282,8 +3299,10 @@ async function stopTimerAndLog({ thenOpenTicket = true } = {}) {
   paintTimerBar();
   const stopped = r.stopped;
   const stoppedAt = Date.now();
+  // Nur das Datum: die gemessene Dauer bleibt führend. Mit vorbelegtem Von–Bis rechnete das Formular
+  // die Dauer aus den Uhrzeiten neu (±1 min, bei < 1 min sogar „Bis nach Von"-Fehler).
   const sameDay = localIsoDay(new Date(stopped.startedAt)) === localIsoDay(new Date(stoppedAt));
-  const extras = sameDay ? { workedOn: localIsoDay(new Date(stopped.startedAt)), startedAt: apptClock(stopped.startedAt), endedAt: apptClock(stoppedAt) } : {};
+  const extras = sameDay ? { workedOn: localIsoDay(new Date(stopped.startedAt)) } : {};
   const activityType = stopped.activityDefault && stopped.activityDefault.code;
   const prefill = { ticketId: stopped.ticketId, minutes: stopped.minutes, activityType, ...extras };
   if (activeTicketId === stopped.ticketId) {
@@ -3309,15 +3328,16 @@ async function stopTimerAndLog({ thenOpenTicket = true } = {}) {
 // der Aufrufer (renderTicketDetail) braucht sie VOR dem Zeichnen, damit Dauer/Zeitart/Von–Bis
 // gleich im ersten HTML stehen statt hinterher per JS nachgetragen zu werden.
 function timerPrefillFor(ticketId) {
-  if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return {};
-  return { ...pendingTimerPrefill, openExtras: !!(pendingTimerPrefill.startedAt || pendingTimerPrefill.endedAt) };
+  const p = pendingTimers[ticketId];
+  return p ? { ...p, openExtras: false } : {};
 }
 
 // Lenkt nach dem Zeichnen auf die Beschreibung — die fehlt dann noch. Die Vorbelegung bleibt stehen,
 // bis erfasst (clearPendingTimer im onSaved) oder hier ausdrücklich verworfen wurde.
 function applyPendingTimerPrefill(ticketId) {
-  if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return;
-  const { minutes } = pendingTimerPrefill;
+  const pending = pendingTimers[ticketId];
+  if (!pending) return;
+  const { minutes } = pending;
   const desc = document.getElementById("act-desc");
   if (!desc) return;
   const status = document.getElementById("act-status");
@@ -3330,7 +3350,7 @@ function applyPendingTimerPrefill(ticketId) {
     discard.textContent = "Gemessene Zeit verwerfen";
     discard.addEventListener("click", async () => {
       if (!(await confirmDialog(`Gemessene Zeit (${fmtHm(minutes)} h) verwerfen? Sie wird nicht erfasst.`, "Verwerfen"))) return;
-      setPendingTimer(null);
+      clearPendingTimer(ticketId);
       render();
     });
     status.appendChild(discard);

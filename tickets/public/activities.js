@@ -429,12 +429,22 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
     overlay.remove = () => {
       confirmDialog("Gemessene Zeit verwerfen?", "Verwerfen").then((ok) => { if (ok) closeOverlay(); });
     };
+    // Ansichtswechsel (closeAllDialogs): ohne Rückfrage schließen, die Zeit aber als Vorbelegung
+    // der Akte aufheben (app.js setPendingTimer) — sie ist serverseitig schon gestoppt.
+    overlay.forceRemove = () => {
+      if (typeof setPendingTimer === "function" && prefill.minutes) {
+        setPendingTimer({ ticketId, minutes: prefill.minutes, activityType: prefill.activityType, workedOn: prefill.workedOn });
+      }
+      closeOverlay();
+    };
   }
   wireDialogForm(overlay, "#actd-form", async () => {
     const r = readActivity(overlay, "actd");
     if (r.error) { showFormError(overlay, r.error); return; }
     if (entry) await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
     else await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
+    // Eine vorbelegte gemessene Zeit dieses Tickets ist damit erfasst (egal über welchen Weg).
+    if (!entry && typeof clearPendingTimer === "function") clearPendingTimer(ticketId);
     if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
     closeOverlay();
     if (onSaved) onSaved();

@@ -83,6 +83,7 @@ test("Textvorlage: Validierung lehnt ab", async () => {
     { kind: "reply", title: "Tab\tim Titel", body: "Y" },
     { kind: "reply", title: "X", body: "   " },
     { kind: "reply", title: "X", body: "y".repeat(4001) },
+    { kind: "activity", title: "X", body: "y".repeat(2001) },
     { kind: "reply", title: "X", body: "Null\u0000byte" },
     { kind: "reply", title: "X", body: 42 },
   ];
@@ -91,6 +92,8 @@ test("Textvorlage: Validierung lehnt ab", async () => {
     assert.equal(r.status, 400, `sollte abgelehnt werden: ${JSON.stringify(b).slice(0, 80)}`);
   }
   // Grenzwerte gehen durch.
-  const edge = await call("POST", "/api/text-templates", { headers: BEN, body: { kind: "activity", title: "t".repeat(80), body: "b".repeat(4000) } });
+  const edge = await call("POST", "/api/text-templates", { headers: BEN, body: { kind: "reply", title: "t".repeat(80), body: "b".repeat(4000) } });
   assert.equal(edge.status, 201);
+  const edgeAct = await call("POST", "/api/text-templates", { headers: BEN, body: { kind: "activity", title: "u".repeat(80), body: "b".repeat(2000) } });
+  assert.equal(edgeAct.status, 201);
 });

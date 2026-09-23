@@ -16,6 +16,7 @@
 const KINDS = ["reply", "activity"];
 const TITLE_MAX = 80;
 const BODY_MAX = 4000;
+const ACTIVITY_BODY_MAX = 2000;
 const MAX_TOTAL = 500;
 
 // Eigener, ablehnender Prüfschritt vor jedem Schreiben.
@@ -29,7 +30,9 @@ function validateTextTemplate(body) {
   if (/[\u0000-\u001f\u007f]/.test(title)) return { error: "Titel enthält Steuerzeichen" };
   const text = typeof b.body === "string" ? b.body.replace(/\r\n?/g, "\n").trim() : "";
   if (!text) return { error: "Text erforderlich" };
-  if (text.length > BODY_MAX) return { error: `Text höchstens ${BODY_MAX} Zeichen` };
+  // Tätigkeitsbeschreibungen haben maxlength=2000 — eine längere Vorlage würde beim Einfügen still gekürzt.
+  const max = kind === "activity" ? ACTIVITY_BODY_MAX : BODY_MAX;
+  if (text.length > max) return { error: `Text höchstens ${max} Zeichen` };
   // Zeilenumbruch und Tab sind im Text erlaubt, andere Steuerzeichen nicht.
   if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text)) return { error: "Text enthält Steuerzeichen" };
   return { value: { kind, title, body: text } };
