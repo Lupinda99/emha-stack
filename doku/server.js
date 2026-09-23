@@ -3293,7 +3293,7 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
   // Skripte laufen über ihre eigene Route (scripts-routes.js): nur dort werden Version, Hash und
   // geheime Parameter geprüft.
-  if (def.dedicatedRoute) return res.status(400).json({ error: "Dieser Befehl wird über die Skriptbibliothek gestartet." });
+  if (def.dedicatedRoute) return res.status(400).json({ error: "Dieser Befehl hat eine eigene Oberfläche (Skriptbibliothek, Softwarekatalog, Dateien, Terminal, Fernsteuerung, Netzwerk) und lässt sich hier nicht direkt anlegen." });
   if (!requirePermission(req, res, def.permission)) return;
   const paramError = commandState.validateParams(type, req.body?.params);
   if (paramError) return res.status(400).json({ error: paramError });
