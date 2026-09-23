@@ -2002,7 +2002,13 @@ async function onActivityRowAction(ev) {
   const entry = t.timeEntries.find((e) => String(e.id) === (edit ? edit.dataset.actEdit : del.dataset.actDel));
   if (!entry) return;
   if (edit) {
-    openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, entry, onSaved: () => { flash("Tätigkeit gespeichert."); render(); } });
+    // Reisezeit hat einen eigenen Dialog (Reiseart, km) — der normale Tätigkeitsdialog kennt
+    // diese Felder nicht und würde sie beim Speichern stillschweigend verlieren.
+    if (entry.activityType === TRAVEL_TYPE_CODE) {
+      openTravelDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, entry, onSaved: () => { flash("Reisezeit gespeichert."); render(); } });
+    } else {
+      openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, entry, onSaved: () => { flash("Tätigkeit gespeichert."); render(); } });
+    }
     return;
   }
   // Abrechnungsrelevant und ohne Papierkorb: die Frage nennt Dauer, Tag, Zeitart und Mitarbeiter.
@@ -2185,6 +2191,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="btn btn-secondary btn-sm" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Stoppen" : "Zeit messen"}</button>
     <button type="button" class="btn btn-ghost btn-sm" data-bar="top">Nach oben</button>
   </div>`;
@@ -2214,6 +2221,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
   return `
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
     <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-travel">Reisezeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
     <div class="menu-sep" role="separator"></div>
@@ -2454,12 +2462,15 @@ async function renderTicketDetail(id) {
 
   // --- Aktionsleiste unten ---
   wireDetailBar();
+  // Aktionsleiste und Mehr-Menü öffnen denselben Reisezeit-Dialog.
+  const openNewTravel = () => openTravelDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Reisezeit erfasst."); render(); } });
   document.getElementById("detail-bar").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-bar]");
     if (!b) return;
     const act = b.dataset.bar;
     if (act === "status") patch({ status: b.dataset.status });
     else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
+    else if (act === "travel") openNewTravel();
     else if (act === "timer") document.getElementById("hdr-timer").click();
     else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     else if (act === "comment") {
@@ -2499,6 +2510,7 @@ async function renderTicketDetail(id) {
     }
   });
   document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
+  document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-link").addEventListener("click", () => {
     const fold = document.getElementById("fold-links");

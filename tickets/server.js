@@ -482,6 +482,8 @@ function createApp() {
       endedAt: e.ended_at || null,
       location: e.location || "remote",
       internalNote: e.internal_note || null,
+      km: e.km != null ? e.km : null,
+      travelMode: e.travel_mode || null,
       subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
       contractId: e.contract_id,
       createdAt: e.created_at,
@@ -502,6 +504,8 @@ function createApp() {
       location: e.location,
       internalNote: e.internal_note,
       subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
+      km: e.km != null ? e.km : null,
+      travelMode: e.travel_mode || null,
     };
   }
 
@@ -539,12 +543,13 @@ function createApp() {
     const info = db
       .prepare(
         `INSERT INTO time_entries (ticket_id, customer_id, contract_id, author, minutes, billable, description, worked_on, created_at,
-           activity_type, started_at, ended_at, location, internal_note, subject_kind, subject_ref_json, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           activity_type, started_at, ended_at, location, internal_note, subject_kind, subject_ref_json, created_by, km, travel_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         ticket.id, ticket.customer_id, ticket.contract_id, v.author, v.minutes, v.billable, v.description, v.workedOn || todayIso(now), now,
-        v.activityType, v.startedAt, v.endedAt, v.location, v.internalNote, v.subject ? v.subject.kind : null, v.subjectJson, actor || v.author
+        v.activityType, v.startedAt, v.endedAt, v.location, v.internalNote, v.subject ? v.subject.kind : null, v.subjectJson, actor || v.author,
+        v.km, v.travelMode
       );
     db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
     // Zeitbuchungen sind abrechnungsrelevant: jede steht im Verlauf des Tickets, mit Vermerk, wenn
@@ -1870,6 +1875,8 @@ function createApp() {
     t.totalMinutes = t.timeEntries.reduce((s, e) => s + e.minutes, 0);
     t.billableMinutes = t.timeEntries.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0);
     t.billedMinutes = t.timeEntries.reduce((s, e) => s + e.billedMinutes, 0);
+    // Reisezeit-Kilometer der Summenzeile — nur ausgeben, wenn wirklich welche erfasst sind.
+    t.totalKm = Math.round(t.timeEntries.reduce((s, e) => s + (e.km || 0), 0) * 10) / 10;
     t.activitySummary = AT.summarize(t.timeEntries, types);
     t.activityDefault = AT.defaultFor(db, { contract, username: u.username });
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
@@ -2638,9 +2645,9 @@ function createApp() {
     db.transaction(() => {
       db.prepare(
         `UPDATE time_entries SET minutes = ?, billable = ?, description = ?, worked_on = ?, activity_type = ?, started_at = ?, ended_at = ?,
-           location = ?, internal_note = ?, subject_kind = ?, subject_ref_json = ?, author = ? WHERE id = ?`
+           location = ?, internal_note = ?, subject_kind = ?, subject_ref_json = ?, author = ?, km = ?, travel_mode = ? WHERE id = ?`
       ).run(x.minutes, x.billable, x.description, x.workedOn || row.worked_on, x.activityType, x.startedAt, x.endedAt,
-        x.location, x.internalNote, x.subject ? x.subject.kind : null, x.subjectJson, x.author, row.id);
+        x.location, x.internalNote, x.subject ? x.subject.kind : null, x.subjectJson, x.author, x.km, x.travelMode, row.id);
       // Auch eine Änderung ist abrechnungsrelevant: vorher/nachher im Verlauf.
       addEvent(row.ticket_id, u.username, "time_changed", {
         minutes: row.minutes !== x.minutes ? { from: row.minutes, to: x.minutes } : undefined,
