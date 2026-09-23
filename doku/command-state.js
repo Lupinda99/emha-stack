@@ -156,8 +156,12 @@ const COMMAND_TYPES = {
 // andere kam mit dem Ausbau. Der Server lehnt einen Befehl an einen zu alten Agenten mit einer
 // verständlichen Meldung ab, statt ihn als "Unbekannter Befehlstyp" scheitern zu lassen.
 const LEGACY_TYPES = new Set(["RUN_INVENTORY", "RUN_METRICS", "RESTART_SERVICE", "REBOOT"]);
+// Dateien, Registry und Live-Terminal kamen mit 2.2.
+const V22_PREFIXES = ["FILE_", "REG_", "TERMINAL_"];
 for (const [type, def] of Object.entries(COMMAND_TYPES)) {
-  if (!def.minAgent) def.minAgent = LEGACY_TYPES.has(type) ? "2.0.0" : "2.1.0";
+  if (!def.minAgent) {
+    def.minAgent = LEGACY_TYPES.has(type) ? "2.0.0" : V22_PREFIXES.some((p) => type.startsWith(p)) ? "2.2.0" : "2.1.0";
+  }
 }
 
 // Kap. 103. Abgeschlossene Zustände sind final — ein "success" wird nie wieder "running".
