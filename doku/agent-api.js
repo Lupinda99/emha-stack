@@ -35,6 +35,7 @@ const commandBus = require("./lib/command-bus");
 const commandQueue = require("./command-queue");
 const jobEngine = require("./job-engine");
 const patchEngine = require("./patch-engine");
+const agentReleases = require("./agent-releases");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -988,6 +989,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // Dienste/Prozesse, deren Zustand Checks dieses Kunden sehen wollen (service_running,
         // process_running). Der Agent meldet sie mit den Messwerten.
         watch: await watchListFor(agent.customer_id),
+        // Kap. 96: Selbstupdate-Angebot (signiertes Manifest). Der Agent entscheidet selbst, ob er
+        // ihm traut — Signatur, Prüfsumme, Authenticode.
+        agentUpdate: await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
+          .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
         quarantined: agent.status === "quarantined" || halted,
         commandsHalted: halted,
         rotate,

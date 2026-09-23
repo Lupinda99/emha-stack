@@ -207,6 +207,8 @@ internal sealed class AgentLoop
             // Kap. 61: die effektive Richtlinie. Ändert sich die Inventar-Stunde, gilt sie ab dem
             // nächsten Lauf.
             if (root.TryGetProperty("watch", out var watch)) Watch.Apply(watch);
+            // Kap. 96: Selbstupdate-Angebot. Updater.cs prüft Signatur, Prüfsumme und Authenticode.
+            if (root.TryGetProperty("agentUpdate", out var au) && au.ValueKind == JsonValueKind.Object) Updater.HandleOffer(api, credential, au);
             if (root.TryGetProperty("policy", out var pol) && pol.ValueKind == JsonValueKind.Object)
             {
                 var hourBefore = Policy.Int("inventoryHour");

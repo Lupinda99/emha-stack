@@ -42,6 +42,10 @@ internal static class Program
 
     private static async Task<int> RunAsync(string[] args)
     {
+        // Updater-Lauf (Updater.cs): eine Kopie dieser EXE außerhalb des Programmordners installiert
+        // das neue Paket und prüft danach die Gesundheit. Vor allem anderen, ohne Konsole.
+        if (args.Length > 0 && args[0] == "--update-run") return await Updater.RunInstallerAsync(args[1..]);
+
         var options = Options.Parse(args);
 
         // Als Dienst gestartet: sofort beim Dienstmanager melden, bevor irgendetwas die Konsole
