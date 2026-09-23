@@ -100,7 +100,8 @@
   flex-shrink: 0;
   gap: 6px;
   min-height: 44px;
-  padding: 0 var(--space-2);
+  /* 6px statt 8px: auf 1568px mit Glocke (tickets) fehlten sonst 22px zur einen Zeile. */
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: none;

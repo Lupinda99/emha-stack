@@ -787,6 +787,9 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+    /* Einzeilig wie der native Knopf: ein langer Eintrag wird abgeschnitten, nicht zweizeilig. */
+    white-space: nowrap;
+    overflow: hidden;
   }
   select:where(:not([multiple]):not([size]))::picker-icon {
     content: "";
