@@ -12,7 +12,7 @@ const LIMITS = {
   category: 100,
   context: 20000,
   step: 10000,
-  steps: 100,
+  steps: 1000, // das Frontend macht aus jeder Zeile einen Schritt (eingefügte Skripte/Konfigurationen)
   tag: 60,
   tags: 5,
   rawInput: 20000,

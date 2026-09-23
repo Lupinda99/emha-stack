@@ -160,7 +160,10 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
-  app.use(sameOriginGuard());
+  // /h/<token> ist ein Heartbeat-Empfänger für fremde Systeme (cron, Uptime-Tools, auch ein
+  // fetch() aus einer Kundenseite): dort gibt es keine Sitzung zu schützen, der Token ist das Recht.
+  const originGuard = sameOriginGuard();
+  app.use((req, res, next) => (req.path.startsWith("/h/") ? next() : originGuard(req, res, next)));
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
