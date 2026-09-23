@@ -61,8 +61,36 @@ volumes:
   emergency_data:
   # Einstellungen (2026-09-23): Unternehmen, Mail-Konnektor (Geheimnisse verschluesselt), Prefs, Protokoll.
   settings_data:
+  # Fernsteuerung (MeshCentral): Datenbank, Zertifikate der Agenten, Sitzungsaufzeichnungen.
+  remote_data:
 
 services:
+  # Fernsteuerung (Masterplan Kap. 26, 74–78; Nutzerentscheidung 2026-09-23): MeshCentral, selbst
+  # gehostet hinter remote.<DOMAIN>. Eigener Dienst und eigene Ebene (Remote Plane, Kap. 74) — nicht
+  # im doku-Prozess. Konfiguration aus remote/emha-init.sh; Ersteinrichtung scripts/remote-setup.sh.
+  remote:
+    <<: *service-hardening
+    image: ghcr.io/ylianst/meshcentral:1.2.5
+    restart: unless-stopped
+    logging: *default-logging
+    entrypoint: ["/bin/bash", "/emha-init.sh"]
+    environment:
+      <<: *branding-env
+      DYNAMIC_CONFIG: "false"
+      REMOTE_HOST: remote.${DOMAIN}
+      REMOTE_LOGIN_KEY: ${REMOTE_LOGIN_KEY:-}
+    volumes:
+      - remote_data:/opt/meshcentral/meshcentral-data
+      - ./remote/emha-init.sh:/emha-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4430/health.ashx >/dev/null 2>&1 || wget -qO- http://localhost:4430/ >/dev/null"]
+      start_period: 60s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    networks:
+      - web
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -348,6 +376,12 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
       PUBLIC_BASE_URL: https://doku.${DOMAIN}
+      # Fernsteuerung (remote-routes.js): Login-Token fuer MeshCentral und die beiden Gerätegruppen.
+      # Leer = Fernsteuerung aus (Kundeninstallation ohne remote-Dienst).
+      REMOTE_HOST: remote.${DOMAIN}
+      REMOTE_LOGIN_KEY: ${REMOTE_LOGIN_KEY:-}
+      REMOTE_MESH_UNATTENDED: ${REMOTE_MESH_UNATTENDED:-}
+      REMOTE_MESH_CONSENT: ${REMOTE_MESH_CONSENT:-}
     volumes:
       - doku_uploads:/app/uploads
       # Die gebauten Collector-Dateien, nur lesbar. Als Bind-Mount statt im Image, damit ein neuer

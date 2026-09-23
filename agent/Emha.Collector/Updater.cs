@@ -34,6 +34,9 @@ internal static class Updater
     public static void HandleOffer(ApiClient api, string credential, JsonElement offer)
     {
         if (offer.ValueKind != JsonValueKind.Object) return;
+        // Kopie: das Angebot stammt aus dem JsonDocument der Heartbeat-Antwort, das freigegeben ist,
+        // bevor die Prüfung im Hintergrund anläuft.
+        offer = offer.Clone();
         var version = offer.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "";
         lock (Gate)
         {

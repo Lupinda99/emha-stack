@@ -381,7 +381,67 @@ function renderTerminalTool(panel, agent) {
   });
 }
 
+// --- Fernsteuerung (MeshCentral, Kap. 26, 74–78) --------------------------------------------------
+
+const CONSENT_TEXT = {
+  unattended: "ohne Rückfrage", "user-consent": "immer mit Zustimmung",
+  "user-consent-if-logged-in": "mit Zustimmung, wenn jemand angemeldet ist", disabled: "gesperrt",
+};
+
+function renderRemoteTool(panel, agent) {
+  async function load() {
+    panel.innerHTML = loadingHtml("Lädt …");
+    let r;
+    try { r = await api(`/api/agents/${agent.id}/remote`); } catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
+    const may = can("rmm.remote.desktop");
+    const disabled = r.consent === "disabled";
+    const cmd = r.lastCommand;
+    panel.innerHTML = `
+      <section class="card stack">
+        <div class="toolbar">
+          <div><strong>Fernsteuerung</strong> ${r.installed ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("info", "nicht eingerichtet")}
+            <div class="muted" style="font-size:var(--fs-sm);">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (${escapeHtml(r.consentSource)})</div></div>
+          <span class="spacer"></span>
+          ${may && r.installed && !disabled ? `<button type="button" class="btn btn-primary btn-sm" data-open="desktop">Bildschirm</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-open="terminal">Konsole</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-open="files">Dateien</button>` : ""}
+          ${may && !disabled ? `<button type="button" class="btn btn-ghost btn-sm" data-install>${r.installed ? "Neu einrichten" : "Einrichten"}</button>` : ""}
+          ${may && r.installed ? `<button type="button" class="btn btn-ghost btn-sm" data-uninstall>Entfernen</button>` : ""}
+        </div>
+        ${!r.configured ? `<div class="callout callout-warn">Auf diesem Server ist die Fernsteuerung noch nicht eingerichtet (scripts/remote-setup.sh).</div>` : ""}
+        ${disabled ? `<div class="callout">Die Richtlinie sperrt die Fernsteuerung für dieses Gerät.</div>` : ""}
+        ${cmd && !["success", "failed", "expired", "cancelled"].includes(cmd.status) ? `<p class="muted" role="status" style="margin:0;">${escapeHtml(cmd.type === "REMOTE_INSTALL" ? "Einrichtung" : "Entfernen")} läuft …</p>` : ""}
+        ${cmd && cmd.status === "failed" ? rmmErrorHtml(`Letzter Versuch fehlgeschlagen: ${cmd.output || ""}`, false) : ""}
+        <p class="hint" style="margin:0;">Die Sitzung öffnet sich in einem neuen Fenster auf remote-Server. Jede Sitzung wird protokolliert${r.consent !== "unattended" ? "; der angemeldete Benutzer muss zustimmen" : ""}.</p>
+      </section>
+      ${r.sessions.length ? `<section class="card" style="margin-top:var(--space-4);"><h3 style="margin-top:0;">Letzte Sitzungen</h3>
+        <ul class="run-list">${r.sessions.map((s) => `<li>${escapeHtml(new Date(s.opened_at).toLocaleString("de-DE"))} · ${escapeHtml(s.opened_by)} · ${escapeHtml(s.mode)}</li>`).join("")}</ul></section>` : ""}`;
+    panel.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", async () => {
+      // Das Fenster sofort öffnen (sonst blockiert der Browser es als Popup), die Adresse folgt.
+      const win = window.open("about:blank", "_blank");
+      try {
+        const s = await api(`/api/agents/${agent.id}/remote/session`, { method: "POST", body: JSON.stringify({ mode: b.dataset.open }) });
+        if (win) { win.opener = null; win.location.href = s.url; } else location.href = s.url;
+      } catch (err) {
+        if (win) win.close();
+        alert(err.message);
+      }
+    }));
+    panel.querySelector("[data-install]")?.addEventListener("click", async () => {
+      try { await api(`/api/agents/${agent.id}/remote/install`, { method: "POST" }); } catch (err) { alert(err.message); }
+      setTimeout(load, 1500);
+    });
+    panel.querySelector("[data-uninstall]")?.addEventListener("click", async () => {
+      if (!confirm("Fernsteuerung von diesem Gerät entfernen?")) return;
+      try { await api(`/api/agents/${agent.id}/remote/uninstall`, { method: "POST" }); } catch (err) { alert(err.message); }
+      setTimeout(load, 1500);
+    });
+  }
+  load();
+}
+
 RMM_TOOLS.push(
+  { key: "fernsteuerung", label: "Fernsteuerung", group: "Zugriff", perm: "rmm.view", render: renderRemoteTool },
   { key: "dateien", label: "Dateien", group: "Zugriff", perm: "rmm.files.read", render: renderFilesTool },
   { key: "registry", label: "Registry", group: "Zugriff", perm: "rmm.registry.read", render: renderRegistryTool },
   { key: "terminal", label: "Terminal", group: "Zugriff", perm: "rmm.terminal.powershell", render: renderTerminalTool },

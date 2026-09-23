@@ -36,6 +36,7 @@ const commandQueue = require("./command-queue");
 const jobEngine = require("./job-engine");
 const patchEngine = require("./patch-engine");
 const agentReleases = require("./agent-releases");
+const remoteRoutes = require("./remote-routes");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -1198,6 +1199,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         try {
           if (cur.type === "PATCH_SCAN" && next === "success") await patchEngine.ingestScan(pool, agent, b.data);
           if (cur.type === "PATCH_INSTALL") await patchEngine.ingestInstall(pool, agent, { ...cur, status: next, output }, b.data);
+          if (cur.type === "REMOTE_INSTALL" || cur.type === "REMOTE_UNINSTALL") await remoteRoutes.ingestResult(pool, agent, cur, next, b.data);
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }
