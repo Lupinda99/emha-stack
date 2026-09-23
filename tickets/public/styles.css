@@ -813,6 +813,29 @@ textarea.inline-editor { resize: vertical; }
   .plan-grid { min-width: 0; }
 }
 
+/* --- Einsatzprotokoll (public/protocol.js) ---------------------------------------------------
+   Unterschriftsfeld: volle Breite, touch-action: none, damit Finger und Stift zeichnen statt die
+   Seite zu scrollen. Die Tinte folgt `color` (Theme), der Grund ist die Fläche des Dialogs. */
+.prot-actions, .prot-label { white-space: nowrap; }
+.prot-actions { text-align: right; }
+.prot-group { margin-bottom: var(--space-4); }
+.prot-pick { display: grid; gap: var(--space-1); max-height: 14rem; overflow-y: auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.prot-pick-item { align-items: flex-start; min-height: 32px; cursor: pointer; }
+.prot-pick-item input[type="checkbox"] { margin-top: 2px; }
+.prot-pick-item span { overflow-wrap: anywhere; }
+.sig-pad { position: relative; margin-top: var(--space-2); border: 2px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--surface); }
+.sig-canvas { display: block; width: 100%; height: 180px; touch-action: none; cursor: crosshair; color: var(--text); border-radius: var(--radius-md); }
+.sig-hint { position: absolute; left: var(--space-3); bottom: var(--space-2); font-size: var(--fs-sm); color: var(--muted); pointer-events: none; }
+.sig-pad.is-disabled { border-style: solid; background: var(--surface-2); }
+.sig-pad.is-disabled .sig-canvas { cursor: not-allowed; opacity: 0.4; }
+.sig-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.prot-done .badge svg, .prot-actions svg { vertical-align: -2px; }
+@media (max-width: 640px) {
+  .prot-dialog { padding: var(--space-4); }
+  .sig-canvas { height: 200px; }
+  .prot-actions { text-align: left; white-space: normal; }
+}
+
 @media print {
   .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .board-card-actions, .detail-bar { display: none !important; }
   #view { margin-top: 0; }

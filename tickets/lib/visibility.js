@@ -48,7 +48,7 @@ function guardCustomer(db, customerId, res) {
 // Tabellen mit einer Kundenkennung — die Liste, die customers-sync als `refs` bekommt. Beim
 // endgültigen Löschen werden genau diese Zeilen entfernt, bevor der Kunde selbst verschwindet.
 // Kindtabellen ohne eigene customer_id (ticket_comments, ticket_events, ticket_tags,
-// ticket_checklist, attachments, ticket_watchers, notifications, ticket_links, time_timers,
+// ticket_checklist, ticket_protocols, attachments, ticket_watchers, notifications, ticket_links, time_timers,
 // automation_runs) hängen über ON DELETE CASCADE an `tickets` und gehen dabei mit; mail_messages
 // hängt mit ON DELETE SET NULL daran und behält nur noch die Message-ID zur Dublettenerkennung.
 const CUSTOMER_REFS = [

@@ -48,6 +48,7 @@ const anthropicGuard = require("./lib/anthropic-guard");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
+const PROT = require("./lib/protocols");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -254,6 +255,9 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
+  // Einsatzprotokoll: die Unterschrift (PNG bis 200 KB) kommt base64 im JSON — nur diese eine Route
+  // bekommt einen größeren Rumpf; der allgemeine Parser danach lässt den gelesenen Rumpf stehen.
+  app.post("/api/tickets/:id/protocols", express.json({ limit: PROT.BODY_LIMIT }));
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
@@ -2006,6 +2010,8 @@ function createApp() {
     t.appointments = APPT.forTicket(db, row.id, names);
     // Materialien (Karte „Materialien" direkt unter „Tätigkeiten").
     Object.assign(t, ticketMaterials(row.id, names));
+    // Einsatzprotokolle (Karte „Protokolle" unter „Materialien"), ohne Unterschriftsbild.
+    t.protocols = PROT.forTicket(db, row.id, names);
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -2874,6 +2880,8 @@ function createApp() {
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
+  // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
+  PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName: BRAND_NAME, todayIso });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
