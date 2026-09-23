@@ -36,13 +36,17 @@ meshctrl() {
     "cd /opt/meshcentral && node meshcentral/meshctrl.js --url ws://127.0.0.1:4430 --loginuser emha --loginpass \"\$P\" $*"
 }
 
-if ! meshctrl serverinfo >/dev/null 2>&1; then
+# meshctrl endet auch bei falscher Anmeldung mit 0 — deshalb an der Ausgabe erkennen.
+logged_in() { ! meshctrl serverinfo 2>&1 | grep -qiE "invalid login|unable to connect|error"; }
+
+if ! logged_in; then
   echo "== Dienstkonto anlegen"
   docker compose stop remote >/dev/null
   docker compose run --rm --no-deps --entrypoint sh -e P="$REMOTE_ADMIN_PASS" remote -c \
     'cd /opt/meshcentral && node meshcentral/meshcentral --configfile meshcentral-data/config.json --createaccount emha --pass "$P" --email emha@localhost >/dev/null 2>&1; node meshcentral/meshcentral --configfile meshcentral-data/config.json --adminaccount emha >/dev/null 2>&1' || true
   docker compose start remote >/dev/null
-  for i in $(seq 1 60); do meshctrl serverinfo >/dev/null 2>&1 && break; sleep 3; done
+  for i in $(seq 1 60); do logged_in && break; sleep 3; done
+  logged_in || { echo "Dienstkonto lässt sich nicht anmelden" >&2; exit 1; }
 fi
 
 group() {
@@ -51,6 +55,10 @@ group() {
   local id
   id="$(meshctrl adddevicegroup --name "\"$name\"" --consent "$consent" | sed -n 's#^ok mesh//##p' | tr -d '\r')"
   [ -n "$id" ] || { echo "Gerätegruppe $name ließ sich nicht anlegen" >&2; exit 1; }
+  # MeshCentral-IDs enthalten $ und @. In .env wären $ Variablen (Compose und bash) — deshalb
+  # URL-kodiert ablegen; genau so kommt die ID ohnehin in die Download-Adresse.
+  id="${id//\$/%24}"
+  id="${id//@/%40}"
   sed -i "/^${var}=/d" .env
   printf '%s=%s\n' "$var" "$id" >> .env
   echo "  ${var} angelegt"
