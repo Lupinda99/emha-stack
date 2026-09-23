@@ -1,0 +1,455 @@
+// Planung: Termine am Ticket (Karte „Planung" in der Akte, Dialog „Termin planen") und die
+// Wochenansicht nach Technikern (Reiter „Planung", #/planung).
+//
+// Vorbild ist das Altsystem: am Ticket der Block „Planungs-Zeiten" (Hinzufügen / Kalender /
+// Mitarbeiter), daneben eine Kalenderseite. Wie activities.js ohne Module: globale Funktionen, die
+// app.js aufruft; umgekehrt nutzt diese Datei die Bausteine aus app.js (api, openDialog, field …),
+// die zur Laufzeit längst stehen.
+//
+// Zeiten rechnet der Browser in seiner Ortszeit in ms um — der Server läuft in UTC und bekommt nie
+// eine Uhrzeit ohne Zone.
+
+const APPT_STATUS = {
+  geplant: { sign: "○", word: "geplant", badge: "badge-info" },
+  erledigt: { sign: "✓", word: "erledigt", badge: "badge-ok" },
+  abgesagt: { sign: "✕", word: "abgesagt", badge: "" },
+};
+const APPT_WEEKDAYS = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+const PLAN_CAL_ICON =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>';
+const PLAN_PREV_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>';
+const PLAN_NEXT_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+// --- Zeit-Helfer (Ortszeit des Browsers) -----------------------------------------------------------
+function apptClock(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function apptDayShort(ts) {
+  const d = new Date(ts);
+  return `${APPT_WEEKDAYS[d.getDay()]} ${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.`;
+}
+function apptDayLong(ts) {
+  return `${apptDayShort(ts)}${new Date(ts).getFullYear()}`;
+}
+// „Mo 28.09. 09:00–11:00"; über Mitternacht mit dem Endtag.
+function apptSpan(a) {
+  const sameDay = localIsoDay(new Date(a.startsAt)) === localIsoDay(new Date(a.endsAt - 1));
+  return `${apptDayShort(a.startsAt)} ${apptClock(a.startsAt)}–${sameDay ? "" : `${apptDayShort(a.endsAt)} `}${apptClock(a.endsAt)}`;
+}
+function apptWho(a) {
+  return a.userName || a.username || a.teamName || "Gruppe";
+}
+function apptLocationWord(loc) {
+  return loc === "remote" ? "remote" : "vor Ort";
+}
+function apptStatusHtml(status) {
+  const s = APPT_STATUS[status] || { sign: "", word: status, badge: "" };
+  return `<span class="badge ${s.badge} appt-status">${s.sign} ${s.word}</span>`;
+}
+// Tag als Date um 00:00 Ortszeit.
+function planDayDate(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+function planAddDays(iso, n) {
+  const d = planDayDate(iso);
+  return localIsoDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+}
+function planMonday(iso) {
+  const d = planDayDate(iso);
+  return planAddDays(iso, -((d.getDay() + 6) % 7));
+}
+function planIsoWeek(iso) {
+  const d = planDayDate(iso);
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - y0) / 86400000 + 1) / 7);
+}
+
+// --- Ticketliste: kleiner Hinweis unter dem Titel ------------------------------------------------
+// „Termin Mo 14:00 · Bernd Keller" — innerhalb der nächsten sechs Tage reicht der Wochentag,
+// danach steht das Datum dabei, sonst wäre „Mo" mehrdeutig.
+function nextAppointmentHtml(t) {
+  if (!t || !t.nextAppointmentAt) return "";
+  const soon = t.nextAppointmentAt - Date.now() < 6 * 24 * 3600 * 1000;
+  const when = soon ? `${APPT_WEEKDAYS[new Date(t.nextAppointmentAt).getDay()]} ${apptClock(t.nextAppointmentAt)}` : `${apptDayShort(t.nextAppointmentAt)} ${apptClock(t.nextAppointmentAt)}`;
+  return `<span class="next-appt">${PLAN_CAL_ICON}Termin ${escapeHtml(when)}${t.nextAppointmentWho ? ` · ${escapeHtml(t.nextAppointmentWho)}` : ""}</span>`;
+}
+
+// --- Verlauf -------------------------------------------------------------------------------------
+function appointmentEventText(e) {
+  const p = e.payload || {};
+  const span = p.startsAt && p.endsAt ? apptSpan(p) : "";
+  const who = p.userName || p.username || p.teamName || "";
+  const tail = `${span}${who ? ` · ${who}` : ""}${p.location ? ` (${apptLocationWord(p.location)})` : ""}`;
+  if (e.kind === "appointment_added") return `Termin geplant: ${tail}`;
+  if (e.kind === "appointment_deleted") return `Termin gelöscht: ${tail}`;
+  const from = p.from || {};
+  if (from.status && from.status !== p.status) return `Termin ${(APPT_STATUS[p.status] || { word: p.status }).word}: ${tail}`;
+  if (from.startsAt && (from.startsAt !== p.startsAt || from.endsAt !== p.endsAt)) return `Termin verschoben: ${apptSpan(from)} → ${tail}`;
+  if ((from.username || null) !== (p.username || null)) return `Termin umgeplant: ${from.userName || from.username || "Gruppe"} → ${tail}`;
+  return `Termin geändert: ${tail}`;
+}
+
+// --- Karte „Planung" in der Ticketakte -----------------------------------------------------------
+function mayEditAppointment(a) {
+  return me.isAdmin || (a.createdBy && a.createdBy === me.username) || (a.username && a.username === me.username);
+}
+
+function appointmentItemHtml(a) {
+  const conflict = a.conflictCount > 0
+    ? `<span class="badge badge-warn appt-conflict" title="Der Techniker hat zur selben Zeit einen anderen Termin">! Überschneidung${a.conflictCount > 1 ? ` (${a.conflictCount})` : ""}</span>`
+    : "";
+  const actions = mayEditAppointment(a) ? `<div class="more-menu">
+      <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="apm-${a.id}" aria-label="Aktionen für den Termin ${escapeHtml(apptSpan(a))}">${DOTS_ICON}</button>
+      <div class="menu more-menu-list" id="apm-${a.id}" role="menu" hidden>
+        <button type="button" class="menu-item" role="menuitem" data-appt-edit="${a.id}">Bearbeiten</button>
+        ${a.status !== "erledigt" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="erledigt" data-id="${a.id}">Erledigt</button>` : ""}
+        ${a.status !== "abgesagt" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="abgesagt" data-id="${a.id}">Absagen</button>` : ""}
+        ${a.status !== "geplant" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="geplant" data-id="${a.id}">Wieder auf geplant</button>` : ""}
+        <button type="button" class="menu-item is-critical" role="menuitem" data-appt-del="${a.id}">Löschen</button>
+      </div>
+    </div>` : "";
+  return `<li class="appt-item is-${escapeHtml(a.status)}">
+    <div class="appt-main">
+      <p class="appt-when"><strong>${escapeHtml(apptDayLong(a.startsAt))}</strong> <span class="appt-clock">${apptClock(a.startsAt)}–${localIsoDay(new Date(a.startsAt)) === localIsoDay(new Date(a.endsAt - 1)) ? "" : `${escapeHtml(apptDayShort(a.endsAt))} `}${apptClock(a.endsAt)}</span></p>
+      <p class="appt-who">${escapeHtml(a.userName || a.username || "")}${a.teamName ? teamBadgeHtml(a.teamName) : ""}${!a.username && !a.teamName ? '<span class="muted">Gruppe gelöscht</span>' : ""} <span class="muted">· ${apptLocationWord(a.location)}</span></p>
+      <p class="appt-state">${apptStatusHtml(a.status)} ${conflict}</p>
+      ${a.note ? `<p class="appt-note">${escapeHtml(a.note)}</p>` : ""}
+    </div>
+    <div class="appt-actions no-print">
+      ${a.status === "erledigt" ? `<button type="button" class="btn btn-secondary btn-sm" data-appt-log="${a.id}">${PLUS_ICON} Als Tätigkeit erfassen</button>` : ""}
+      ${actions}
+    </div>
+  </li>`;
+}
+
+function appointmentCardHtml(t) {
+  const list = t.appointments || [];
+  return `<section class="card" id="planning" data-fold="planning" aria-labelledby="h-plan">
+    <div class="card-head"><h2 class="card-title" id="h-plan">Planung <span class="muted">(${list.length})</span></h2></div>
+    <div class="appt-toolbar no-print">
+      <button type="button" class="btn btn-secondary btn-sm" id="appt-new">${PLAN_CAL_ICON} Termin planen</button>
+      <a class="btn btn-ghost btn-sm" href="#/planung">Wochenplan</a>
+    </div>
+    ${list.length === 0 ? '<p class="muted appt-empty">Noch kein Termin geplant.</p>' : `<ul class="appt-list">${list.map(appointmentItemHtml).join("")}</ul>`}
+  </section>`;
+}
+
+// Meldet eine Überschneidung nach dem Speichern — mit Zeichen und Wort, nicht nur als Farbe.
+function flashAppointmentConflicts(conflicts, okText) {
+  if (conflicts && conflicts.length) {
+    const list = conflicts.slice(0, 3).map((c) => `T-${c.ticketNumber} ${apptClock(c.startsAt)}–${apptClock(c.endsAt)}`).join(", ");
+    flash(`! Überschneidung: ${conflicts[0].userName || "Der Techniker"} hat zur selben Zeit schon ${conflicts.length === 1 ? "einen Termin" : `${conflicts.length} Termine`} (${list}${conflicts.length > 3 ? ", …" : ""}). ${okText}`, "warn");
+  } else flash(okText);
+}
+
+function wireAppointmentCard(t) {
+  const section = document.getElementById("planning");
+  if (!section) return;
+  const byId = (id) => (t.appointments || []).find((a) => a.id === Number(id));
+  section.querySelector("#appt-new")?.addEventListener("click", () => openAppointmentDialog({ ticket: t }));
+  section.addEventListener("click", async (ev) => {
+    const edit = ev.target.closest("[data-appt-edit]");
+    const st = ev.target.closest("[data-appt-status]");
+    const del = ev.target.closest("[data-appt-del]");
+    const log = ev.target.closest("[data-appt-log]");
+    if (edit) openAppointmentDialog({ ticket: t, appointment: byId(edit.dataset.apptEdit) });
+    else if (st) {
+      try {
+        const r = await api(`/api/appointments/${st.dataset.id}`, { method: "PATCH", body: { status: st.dataset.apptStatus } });
+        flashAppointmentConflicts(r.conflicts, `Termin ${APPT_STATUS[st.dataset.apptStatus].word}.`);
+        render();
+      } catch (err) {
+        flash(err.message, "warn");
+        render();
+      }
+    } else if (del) {
+      const a = byId(del.dataset.apptDel);
+      if (!a || !(await confirmDialog(`Termin ${apptSpan(a)} (${apptWho(a)}) löschen?`))) return;
+      try {
+        await api(`/api/appointments/${a.id}`, { method: "DELETE" });
+        flash("Termin gelöscht.");
+      } catch (err) {
+        flash(err.message, "warn");
+      }
+      render();
+    } else if (log) {
+      const a = byId(log.dataset.apptLog);
+      if (a) openActivityFromAppointment(t, a);
+    }
+  });
+}
+
+// „Als Tätigkeit erfassen": Tätigkeitsdialog mit Datum, Von/Bis, Dauer, Mitarbeiter und Ort aus dem
+// Termin. Über Mitternacht bleibt Von/Bis leer (die Tätigkeit kennt nur einen Tag), die Dauer steht.
+function openActivityFromAppointment(t, a) {
+  const minutes = Math.round((a.endsAt - a.startsAt) / 60000);
+  const sameDay = localIsoDay(new Date(a.startsAt)) === localIsoDay(new Date(a.endsAt - 1)) && apptClock(a.endsAt) !== "00:00";
+  openActivityDialog({
+    ticketId: t.id,
+    ticketLabel: `${t.label} · ${t.title}`,
+    prefill: {
+      minutes,
+      workedOn: localIsoDay(new Date(a.startsAt)),
+      startedAt: sameDay ? apptClock(a.startsAt) : "",
+      endedAt: sameDay ? apptClock(a.endsAt) : "",
+      author: a.username || me.username,
+      location: a.location,
+      note: `aus Termin ${apptSpan(a)}`,
+    },
+    onSaved: () => { flash("Tätigkeit aus dem Termin erfasst."); render(); },
+  });
+}
+
+// --- Dialog „Termin planen" / „Termin bearbeiten" ------------------------------------------------
+function apptTechOptionsHtml(selected) {
+  const list = usersCache.length ? usersCache : [{ username: me.username, name: me.name }];
+  const known = list.some((u) => u.username === selected);
+  return `<option value="">— nur Gruppe —</option>` +
+    (selected && !known ? `<option value="${escapeHtml(selected)}" selected>${escapeHtml(selected)}</option>` : "") +
+    list.map((u) => `<option value="${escapeHtml(u.username)}" ${u.username === selected ? "selected" : ""}>${escapeHtml(u.name || u.username)}${u.username === me.username ? " (ich)" : ""}</option>`).join("");
+}
+
+async function openAppointmentDialog({ ticket, appointment = null, onSaved = null }) {
+  await Promise.all([usersCache.length ? null : loadUsers().catch(() => []), teamsCache.length ? null : loadTeams().catch(() => [])]);
+  const a = appointment;
+  // Vorschlag für einen neuen Termin: nächste volle Stunde, eine Stunde lang, beim Zuständigen des
+  // Tickets (sonst bei mir); hat das Ticket nur eine Gruppe, gilt der Termin der Gruppe.
+  const nextHour = new Date();
+  nextHour.setMinutes(0, 0, 0);
+  nextHour.setHours(nextHour.getHours() + 1);
+  const startsAt = a ? a.startsAt : nextHour.getTime();
+  const endsAt = a ? a.endsAt : startsAt + 3600 * 1000;
+  const tech = a ? a.username || "" : ticket.assignee || (ticket.teamId ? "" : me.username);
+  const teamId = a ? a.teamId || "" : ticket.assignee ? "" : ticket.teamId || "";
+  const overlay = openDialog(`
+    <h2>${a ? "Termin bearbeiten" : "Termin planen"}</h2>
+    <p class="muted">${escapeHtml(`${ticket.label} · ${ticket.title}`)}</p>
+    <form id="apd-form" class="stack" novalidate>
+      <div class="field-row">
+        ${field('<label for="apd-date">Datum <span aria-hidden="true">*</span></label>', `<input id="apd-date" type="date" required value="${localIsoDay(new Date(startsAt))}">`)}
+        ${field('<label for="apd-from">Von <span aria-hidden="true">*</span></label>', `<input id="apd-from" type="time" required step="300" value="${apptClock(startsAt)}">`)}
+        ${field('<label for="apd-to">Bis <span aria-hidden="true">*</span></label>', `<input id="apd-to" type="time" required step="300" value="${apptClock(endsAt)}">`)}
+      </div>
+      <p class="hint" id="apd-span-hint">Endet „Bis" vor „Von", gilt der Folgetag (z. B. Nachtarbeit 22:00–02:00). Höchstens 24 Stunden.</p>
+      <div class="field-row">
+        ${field('<label for="apd-user">Techniker</label>', `<select id="apd-user">${apptTechOptionsHtml(tech)}</select>`)}
+        ${teamsCache.length ? field('<label for="apd-team">Gruppe</label>', `<select id="apd-team">${teamOptionsHtml(teamId, { empty: "— keine Gruppe —" })}</select>`) : ""}
+      </div>
+      <div class="field-row">
+        ${locationFieldHtml("apd", a ? a.location : "vor_ort")}
+        ${a ? field('<label for="apd-status">Status</label>', `<select id="apd-status">${Object.entries(APPT_STATUS).map(([k, s]) => `<option value="${k}" ${a.status === k ? "selected" : ""}>${s.sign} ${s.word}</option>`).join("")}</select>`) : ""}
+      </div>
+      ${field('<label for="apd-note">Notiz</label>', `<textarea id="apd-note" rows="2" maxlength="2000" placeholder="z. B. Ansprechpartner, Zugang, mitzubringen">${escapeHtml(a && a.note ? a.note : "")}</textarea>`)}
+      <p class="field-error form-error" hidden></p>
+      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${a ? "Speichern" : "Termin planen"}</button></div>
+    </form>
+  `);
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
+  wireDialogForm(overlay, "#apd-form", async () => {
+    const val = (id) => overlay.querySelector(`#${id}`)?.value ?? "";
+    const date = val("apd-date");
+    const from = val("apd-from");
+    const to = val("apd-to");
+    if (!date || !from || !to) { showFormError(overlay, "Datum, Von und Bis angeben."); return; }
+    const start = new Date(`${date}T${from}:00`).getTime();
+    let end = new Date(`${date}T${to}:00`).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end)) { showFormError(overlay, "Datum oder Uhrzeit ungültig."); return; }
+    if (end <= start) end = new Date(`${planAddDays(date, 1)}T${to}:00`).getTime();
+    const username = val("apd-user");
+    const team = val("apd-team");
+    if (!username && !team) { showFormError(overlay, "Techniker oder Gruppe wählen."); return; }
+    const loc = overlay.querySelector('input[name="apd-loc"]:checked');
+    const body = {
+      startsAt: start,
+      endsAt: end,
+      username: username || null,
+      teamId: team ? Number(team) : null,
+      location: loc ? loc.value : "vor_ort",
+      note: val("apd-note").trim(),
+    };
+    if (a) body.status = val("apd-status") || a.status;
+    const r = a
+      ? await api(`/api/appointments/${a.id}`, { method: "PATCH", body })
+      : await api(`/api/tickets/${ticket.id}/appointments`, { method: "POST", body });
+    overlay.remove();
+    flashAppointmentConflicts(r.conflicts, a ? "Termin gespeichert." : `Termin ${apptSpan(r.appointment)} geplant.`);
+    if (onSaved) onSaved(r);
+    else render();
+  });
+}
+
+// --- Wochenansicht (#/planung) ------------------------------------------------------------------
+const PLAN_FILTER_KEY = "tickets.planning.filter.v1";
+let planWeekStart = null;
+// Merkt die Auswahl auch dann für diese Sitzung, wenn localStorage gesperrt ist (privates Fenster).
+let planFilterMem = null;
+
+function planFilterLoad() {
+  if (planFilterMem) return new Set(planFilterMem);
+  try {
+    const raw = JSON.parse(localStorage.getItem(PLAN_FILTER_KEY) || "[]");
+    planFilterMem = Array.isArray(raw) ? raw.filter((k) => typeof k === "string").slice(0, 100) : [];
+  } catch {
+    planFilterMem = [];
+  }
+  return new Set(planFilterMem);
+}
+function planFilterSave(set) {
+  planFilterMem = [...set];
+  try { localStorage.setItem(PLAN_FILTER_KEY, JSON.stringify(planFilterMem)); } catch { /* nur diese Sitzung */ }
+}
+
+// Zeilenschlüssel eines Termins: Person, sonst Gruppe, sonst „ohne Zuordnung" (Gruppe gelöscht).
+function planRowKey(a) {
+  if (a.username) return `user:${a.username}`;
+  if (a.teamId != null) return `team:${a.teamId}`;
+  return "none";
+}
+
+function planCardHtml(a, { withWho = false } = {}) {
+  const s = APPT_STATUS[a.status] || APPT_STATUS.geplant;
+  const prio = a.priority === "hoch" || a.priority === "kritisch" ? `<span class="plan-prio" title="Priorität ${escapeHtml(PRIORITY_LABELS[a.priority])}">${PRIORITY_SIGN[a.priority]}<span class="sr-only"> Priorität ${escapeHtml(PRIORITY_LABELS[a.priority])}</span></span>` : "";
+  const title = a.ticketTitle.length > 48 ? `${a.ticketTitle.slice(0, 46)}…` : a.ticketTitle;
+  return `<a class="plan-card is-${escapeHtml(a.status)}" href="#/tickets/${a.ticketId}" title="${escapeHtml(`${a.ticketLabel} · ${a.ticketTitle} · ${s.word}`)}">
+    <span class="plan-card-top"><span class="plan-card-time">${apptClock(a.startsAt)}–${apptClock(a.endsAt)}</span><span class="plan-card-status" aria-hidden="true">${s.sign}</span><span class="sr-only">${s.word}</span>${prio}</span>
+    <span class="plan-card-ticket"><strong>${escapeHtml(a.ticketLabel)}</strong> · ${escapeHtml(a.customerName || "—")}</span>
+    <span class="plan-card-title">${escapeHtml(title)}</span>
+    <span class="plan-card-meta">${apptLocationWord(a.location)}${withWho ? ` · ${escapeHtml(apptWho(a))}` : ""}</span>
+  </a>`;
+}
+
+async function renderPlanning() {
+  if (!planWeekStart) planWeekStart = planMonday(todayIso());
+  const from = planWeekStart;
+  const to = planAddDays(from, 6);
+  const [data] = await Promise.all([
+    api(`/api/appointments?${new URLSearchParams({ from, to })}`),
+    usersCache.length ? null : loadUsers().catch(() => []),
+    teamsCache.length ? null : loadTeams().catch(() => []),
+  ]);
+  const appts = data.appointments || [];
+  const selected = planFilterLoad();
+  const days = Array.from({ length: 7 }, (_, i) => planAddDays(from, i));
+  const today = todayIso();
+
+  // Zähler je Zeile (für die Chips) über ALLE Termine der Woche — gefiltert wird erst danach.
+  const counts = new Map([["all", appts.length]]);
+  for (const a of appts) counts.set(planRowKey(a), (counts.get(planRowKey(a)) || 0) + 1);
+
+  // Zeilen: „Meine" immer; Personen mit Terminen in der Woche; je Gruppe eine Zeile für ihre
+  // Gruppentermine (ohne Person). Ein gewählter Filter schränkt auf die gewählten Zeilen ein.
+  const names = new Map(usersCache.map((u) => [u.username, u.name || u.username]));
+  for (const a of appts) if (a.username && a.userName) names.set(a.username, a.userName);
+  const rows = [];
+  if (me.username) rows.push({ key: `user:${me.username}`, label: `Meine (${names.get(me.username) || me.name || me.username})` });
+  const people = [...new Set(appts.filter((a) => a.username && a.username !== me.username).map((a) => a.username))]
+    .sort((x, y) => (names.get(x) || x).localeCompare(names.get(y) || y, "de"));
+  for (const u of people) rows.push({ key: `user:${u}`, label: names.get(u) || u });
+  const teamIds = [...new Set(appts.filter((a) => !a.username && a.teamId != null).map((a) => a.teamId))];
+  for (const id of teamIds) {
+    const team = teamsCache.find((x) => x.id === id);
+    rows.push({ key: `team:${id}`, label: `Gruppe ${team ? team.name : appts.find((a) => a.teamId === id).teamName || id}`, isTeam: true });
+  }
+  if (appts.some((a) => planRowKey(a) === "none")) rows.push({ key: "none", label: "Ohne Zuordnung", isTeam: true });
+  // Gewählte Personen/Gruppen ohne Termine diese Woche trotzdem zeigen — sonst wirkte der Filter kaputt.
+  for (const key of selected) {
+    if (rows.some((r) => r.key === key)) continue;
+    if (key.startsWith("user:")) rows.push({ key, label: names.get(key.slice(5)) || key.slice(5) });
+    else if (key.startsWith("team:")) {
+      const team = teamsCache.find((x) => String(x.id) === key.slice(5));
+      if (team) rows.push({ key, label: `Gruppe ${team.name}`, isTeam: true });
+    }
+  }
+  const shownRows = selected.size ? rows.filter((r) => selected.has(r.key)) : rows;
+  const shownKeys = new Set(shownRows.map((r) => r.key));
+  const shown = appts.filter((a) => shownKeys.has(planRowKey(a)));
+
+  const dayIndex = (ts) => {
+    const i = days.indexOf(localIsoDay(new Date(ts)));
+    return i >= 0 ? i : ts < planDayDate(from).getTime() ? 0 : -1;
+  };
+  const cell = new Map(); // "rowKey|dayIdx" → Termine
+  for (const a of shown) {
+    const i = dayIndex(a.startsAt);
+    if (i < 0) continue;
+    const k = `${planRowKey(a)}|${i}`;
+    if (!cell.has(k)) cell.set(k, []);
+    cell.get(k).push(a);
+  }
+
+  const chip = (key, label) => barChipHtml(key, label, counts.get(key) || 0, key === "all" ? selected.size === 0 : selected.has(key));
+  const others = usersCache.filter((u) => u.username !== me.username);
+  const teams = teamsCache.filter((t) => t.active || selected.has(`team:${t.id}`));
+  const dayHead = (iso) => {
+    const d = planDayDate(iso);
+    const isToday = iso === today;
+    return `${APPT_WEEKDAYS[d.getDay()]} ${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${isToday ? ' <span class="plan-today">heute</span>' : ""}`;
+  };
+  const week = planIsoWeek(from);
+  const rangeText = `${planDayDate(from).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}–${planDayDate(to).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}`;
+
+  view.innerHTML = `
+    <div class="plan-toolbar no-print" role="group" aria-label="Woche wählen">
+      <button type="button" class="btn btn-secondary btn-sm" id="plan-prev" aria-label="Vorige Woche">${PLAN_PREV_ICON} Zurück</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="plan-today"${from === planMonday(today) ? ' aria-pressed="true"' : ""}>Heute</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="plan-next" aria-label="Nächste Woche">Weiter ${PLAN_NEXT_ICON}</button>
+      <h2 class="plan-week" id="plan-week" aria-live="polite">KW ${week} <span class="muted">· ${rangeText}</span></h2>
+    </div>
+    <div class="bar-row resp-bar plan-filter no-print" role="group" aria-label="Personen und Gruppen (Mehrfachauswahl)">
+      <span class="chip-group-label">Zeigen</span>
+      ${chip("all", "Alle")}
+      ${me.username ? chip(`user:${me.username}`, "Meine") : ""}
+      ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
+      ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((u) => chip(`user:${u.username}`, u.name || u.username)).join("")}` : ""}
+    </div>
+    <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"} in KW ${week}${selected.size ? " (gefiltert)" : ""}</p>
+    ${shownRows.length === 0
+      ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Gruppe.</p></div>'
+      : `<div class="plan-scroll"><table class="plan-grid">
+      <caption class="sr-only">Termine KW ${week}, ${rangeText}, je Techniker und Wochentag</caption>
+      <thead><tr><th scope="col" class="plan-who-head">Techniker</th>${days.map((iso) => `<th scope="col" class="plan-day-head${iso === today ? " is-today" : ""}">${dayHead(iso)}</th>`).join("")}</tr></thead>
+      <tbody>${shownRows.map((r) => `<tr class="${r.isTeam ? "is-team" : ""}">
+        <th scope="row" class="plan-who">${escapeHtml(r.label)} <span class="chip-count">${counts.get(r.key) || 0}</span></th>
+        ${days.map((iso, i) => {
+          const list = cell.get(`${r.key}|${i}`) || [];
+          return `<td class="plan-cell${iso === today ? " is-today" : ""}">${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a)}</li>`).join("")}</ul>` : '<span class="sr-only">frei</span>'}</td>`;
+        }).join("")}
+      </tr>`).join("")}</tbody>
+    </table></div>
+    <div class="plan-days">${days.map((iso, i) => {
+      const list = shown.filter((a) => dayIndex(a.startsAt) === i);
+      return `<section class="plan-day${iso === today ? " is-today" : ""}" aria-labelledby="pd-${iso}">
+        <h3 id="pd-${iso}">${dayHead(iso)}</h3>
+        ${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a, { withWho: true })}</li>`).join("")}</ul>` : '<p class="muted">Keine Termine.</p>'}
+      </section>`;
+    }).join("")}</div>`}
+    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt. Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
+  `;
+
+  // Über render(): Ladezustand, Fehleranzeige und Kopf kommen so vom selben Weg wie beim Reiterwechsel.
+  const go = (iso) => {
+    planWeekStart = iso;
+    render().then(() => document.getElementById(iso === planMonday(todayIso()) ? "plan-today" : iso < from ? "plan-prev" : "plan-next")?.focus());
+  };
+  document.getElementById("plan-prev").addEventListener("click", () => go(planAddDays(from, -7)));
+  document.getElementById("plan-next").addEventListener("click", () => go(planAddDays(from, 7)));
+  document.getElementById("plan-today").addEventListener("click", () => go(planMonday(todayIso())));
+  view.querySelectorAll(".plan-filter [data-key]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const key = b.dataset.key;
+      const next = planFilterLoad();
+      if (key === "all") next.clear();
+      else if (next.has(key)) next.delete(key);
+      else next.add(key);
+      planFilterSave(next);
+      render().then(() => document.querySelector(`.plan-filter [data-key="${CSS.escape(key)}"]`)?.focus());
+    })
+  );
+}

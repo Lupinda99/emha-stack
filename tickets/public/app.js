@@ -425,7 +425,7 @@ function drainFlash() {
 // Mehr-Menü im Kopf, mit Brotkrume „Service Desk / ‹Seite›" und ohne aktiven Reiter. Die alten
 // Adressen bleiben gültig: #/contracts, #/customers, #/report, #/stats, #/admin, und #/verwaltung
 // (früherer Sammelreiter) führt zum Leistungsnachweis.
-const DAILY_TABS = ["overview", "tickets", "board"];
+const DAILY_TABS = ["overview", "tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
   report: { title: "Leistungsnachweis", group: "Abrechnung" },
@@ -610,7 +610,7 @@ async function render() {
   syncTabAttrs();
   // Arbeitsansichten (Liste, Board, Akte) nutzen die volle Breite großer Bildschirme — dort will
   // man alles auf einen Blick; Formularseiten bleiben schmal.
-  document.documentElement.classList.toggle("is-wide", tab === "tickets" || tab === "board");
+  document.documentElement.classList.toggle("is-wide", tab === "tickets" || tab === "board" || tab === "planung");
   // In der Ticketakte führt die Brotkrume „Tickets / T-…" zurück; die Reiter darunter standen dort
   // nur verloren zwischen Titel und Inhalt.
   const tablist = document.querySelector('.tabs[role="tablist"]');
@@ -626,6 +626,7 @@ async function render() {
       setModuleHeader();
       if (tab === "tickets") await renderTickets();
       else if (tab === "board") await renderBoard();
+      else if (tab === "planung") await renderPlanning(); // planning.js
       else await renderOverview();
     } else if (PAGES[tab]) {
       if (PAGES[tab].adminOnly && !me.isAdmin) {
@@ -788,7 +789,7 @@ function ticketCellHtml(col, t, { actions = false } = {}) {
       <button type="button" class="icon-btn row-act" data-act="timer" data-id="${t.id}" aria-label="Zeit für ${escapeHtml(t.label)} messen" title="Zeit messen">${CLOCK_ICON}</button></span>`;
   }
   if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
-  if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}`;
+  if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}${nextAppointmentHtml(t)}`;
   if (col.key === "customer") return escapeHtml(t.customerName || "—");
   if (col.key === "status") return statusBadge(t.status);
   if (col.key === "priority") return priorityBadge(t.priority);
@@ -2028,6 +2029,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
+  if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   return e.kind;
 }
 
@@ -2230,6 +2232,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Stoppen" : "Zeit messen"}</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="plan">${PLAN_CAL_ICON} Termin planen</button>
     <button type="button" class="btn btn-ghost btn-sm" data-bar="top">Nach oben</button>
   </div>`;
 }
@@ -2258,6 +2261,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
   return `
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
     <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-complaint">Reklamation anlegen …<span class="menu-hint">neues Ticket, verknüpft</span></button>
@@ -2345,6 +2349,8 @@ async function renderTicketDetail(id) {
             ? `<div class="ticket-description desc-clamp inline-field" id="desc-text" ${inlineAttrs("description")}>${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
             : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
         </section>
+
+        ${appointmentCardHtml(t)}
 
         <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
           <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
@@ -2471,6 +2477,7 @@ async function renderTicketDetail(id) {
     ${detailBarHtml(t, timerRunning)}
   `;
   wireCollapsibleCards(view);
+  wireAppointmentCard(t); // planning.js
 
   const statusError = document.getElementById("status-error");
   const showStatusError = (msg) => { statusError.textContent = msg || ""; statusError.hidden = !msg; };
@@ -2509,6 +2516,7 @@ async function renderTicketDetail(id) {
     if (act === "status") patch({ status: b.dataset.status });
     else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
     else if (act === "timer") document.getElementById("hdr-timer").click();
+    else if (act === "plan") openAppointmentDialog({ ticket: t });
     else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     else if (act === "comment") {
       openFoldedCard("comm");
@@ -2549,6 +2557,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
   document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
+  document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {
     const fold = document.getElementById("fold-links");
     fold.open = true;

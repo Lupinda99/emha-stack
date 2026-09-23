@@ -47,6 +47,7 @@ const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
+const APPT = require("./lib/appointments");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -1795,8 +1796,13 @@ function createApp() {
       for (const m of db.prepare(`SELECT ticket_id AS id, SUM(minutes) AS n FROM time_entries WHERE ticket_id IN (${rows.map(() => "?").join(",")}) GROUP BY ticket_id`).all(...rows.map((r) => r.id))) minutes.set(m.id, m.n);
     }
     for (const r of rows) r.total_minutes = minutes.get(r.id) || 0;
+    // Planung: nächster geplanter Termin je Zeile (nur hier in der Liste, nicht in ticketRow).
+    const nextAppt = APPT.nextForTickets(db, rows.map((r) => r.id), now, names);
     const out = {
-      tickets: rows.map((r) => ({ ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [] })),
+      tickets: rows.map((r) => {
+        const next = nextAppt.get(r.id);
+        return { ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [], ...(next ? { nextAppointmentAt: next.at, nextAppointmentWho: next.who } : {}) };
+      }),
       total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     };
     // Zähler für die Leisten der Ticketliste: je Status (ohne Statusfilter) und je Zuständigkeit
@@ -1927,6 +1933,7 @@ function createApp() {
     t.billedMinutes = t.timeEntries.reduce((s, e) => s + e.billedMinutes, 0);
     t.activitySummary = AT.summarize(t.timeEntries, types);
     t.activityDefault = AT.defaultFor(db, { contract, username: u.username });
+    t.appointments = APPT.forTicket(db, row.id, names);
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -2386,6 +2393,8 @@ function createApp() {
       // Zeiteinträge tragen Kunde und Vertrag denormalisiert; im Ziel gelten dessen Werte.
       const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
         .run(target.id, target.customer_id, target.contract_id, source.id).changes;
+      // Geplante Termine gehören zur Arbeit, nicht zur Nummer — sie ziehen ins Ziel mit.
+      db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id);
       // Beobachter der Quelle beobachten künftig das Ziel. Der Melder der Quelle kommt dazu,
       // sofern es zu seiner Adresse einen bekannten Benutzer gibt — Beobachter sind Benutzernamen,
       // eine reine E-Mail-Adresse lässt sich nicht eintragen.
@@ -2781,6 +2790,9 @@ function createApp() {
     })();
     res.json({ ok: true });
   });
+
+  // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
+  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
 
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------
   app.get("/api/recurring", (req, res) => {

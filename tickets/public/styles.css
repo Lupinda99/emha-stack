@@ -731,6 +731,83 @@ textarea.inline-editor { resize: vertical; }
   .detail-bar-label { display: none; }
 }
 
+/* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
+   Status steht immer als Zeichen + Wort (bzw. Zeichen mit sr-only-Wort auf den Kärtchen); die
+   Farbe der linken Kante verstärkt nur. */
+.appt-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.appt-toolbar .btn svg, .next-appt svg { flex: none; }
+.appt-empty { margin: 0; }
+.appt-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.appt-item {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: var(--space-2) var(--space-3); background: var(--card);
+}
+.appt-item.is-erledigt { border-left-color: var(--ok); }
+.appt-item.is-abgesagt { border-left-color: var(--border); }
+.appt-item.is-abgesagt .appt-when, .appt-item.is-abgesagt .appt-who { text-decoration: line-through; color: var(--muted); }
+.appt-main { min-width: 0; flex: 1 1 260px; }
+.appt-main p { margin: 0; }
+.appt-when { font-variant-numeric: tabular-nums; }
+.appt-who, .appt-note { font-size: var(--fs-sm); }
+.appt-main .appt-state { margin-top: var(--space-1); display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.appt-main .appt-note { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--space-1); }
+.appt-actions { display: flex; align-items: center; gap: var(--space-2); }
+.next-appt { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.plan-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+.plan-toolbar .btn { display: inline-flex; align-items: center; gap: 4px; }
+.plan-week { margin: 0 0 0 var(--space-2); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.plan-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.plan-grid { width: 100%; min-width: 980px; border-collapse: collapse; table-layout: fixed; }
+.plan-grid th, .plan-grid td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: var(--space-2); vertical-align: top; text-align: left; }
+.plan-grid tr > :last-child { border-right: 0; }
+.plan-grid tbody tr:last-child > * { border-bottom: 0; }
+.plan-grid thead th { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); background: var(--bg); position: sticky; top: 0; }
+.plan-who-head, .plan-who { width: 170px; }
+.plan-who { font-size: var(--fs-sm); font-weight: var(--fw-semibold); background: var(--bg); overflow-wrap: anywhere; }
+.plan-who .chip-count { font-weight: var(--fw-normal); color: var(--muted); }
+.plan-grid tr.is-team .plan-who { font-style: italic; }
+.plan-grid .is-today { background: var(--accent-wash); }
+.plan-grid thead .is-today { color: var(--text); }
+.plan-today { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.plan-cell { min-height: 56px; }
+.plan-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.plan-card {
+  display: grid; gap: 1px; padding: 6px var(--space-2); font-size: var(--fs-xs); line-height: 1.35;
+  color: var(--text); text-decoration: none; background: var(--card);
+  border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  min-height: 44px;
+}
+.plan-card:hover { background: var(--accent-wash); }
+.plan-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plan-card.is-erledigt { border-left-color: var(--ok); }
+.plan-card.is-abgesagt { border-left-color: var(--border); color: var(--muted); }
+.plan-card.is-abgesagt .plan-card-title { text-decoration: line-through; }
+.plan-card-top { display: flex; align-items: center; gap: 6px; }
+.plan-card-time { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+.plan-card-status { margin-left: auto; font-weight: var(--fw-semibold); }
+.plan-prio { font-weight: var(--fw-semibold); color: var(--warn); }
+.plan-card-ticket, .plan-card-title, .plan-card-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-card-meta { color: var(--muted); }
+.plan-days { display: none; }
+.plan-day { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); padding: var(--space-3); }
+.plan-day.is-today { border-color: var(--accent); }
+.plan-day h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
+.plan-day p { margin: 0; font-size: var(--fs-sm); }
+.plan-day .plan-card { font-size: var(--fs-sm); }
+.plan-day .plan-card-title { white-space: normal; }
+@media (max-width: 640px) {
+  .plan-scroll { display: none; }
+  .plan-days { display: grid; gap: var(--space-2); }
+  .plan-week { margin-left: 0; flex-basis: 100%; }
+}
+
+@media print {
+  .plan-scroll { overflow: visible; border: 0; }
+  .plan-grid { min-width: 0; }
+}
+
 @media print {
   .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .board-card-actions, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
