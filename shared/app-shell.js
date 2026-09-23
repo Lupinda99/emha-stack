@@ -51,6 +51,16 @@
 (function () {
   "use strict";
 
+  // Gemeinsame Bausteine, die jede Seite braucht, ohne dass jede index.html sie einzeln einbinden
+  // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js).
+  (function loadCommon() {
+    if (document.querySelector('script[src^="/shared/combobox.js"]')) return;
+    const s = document.createElement("script");
+    s.src = "/shared/combobox.js";
+    s.defer = true;
+    document.head.appendChild(s);
+  })();
+
   // --- Bereiche ------------------------------------------------------------
   // Die Reihenfolge ist der Arbeitstag: erst was anliegt (Übersicht), dann für
   // wen (Kunden), dann die Arbeit selbst. "Dokumentation" und nicht "doku/RMM":

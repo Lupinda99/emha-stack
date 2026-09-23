@@ -296,9 +296,16 @@
         <div class="field"><label for="d4">Suche</label><input id="d4" type="search" placeholder="Suchfeld"></div>
       </div>
       <div class="field"><label for="d5">Textbereich</label><textarea id="d5" placeholder="Mehrzeilig"></textarea></div>
-      <label style="display:flex; gap:8px; align-items:center; font-size:var(--fs-sm)">
-        <input type="checkbox" checked> Ankreuzfeld
-      </label>
+      <div class="field"><label for="d7">Eingabe mit Vorschlägen</label>
+        <input id="d7" list="d7-list" placeholder="Freitext oder Vorschlag"><datalist id="d7-list"><option value="Handwerk"><option value="Handel"><option value="Arztpraxis"></datalist>
+        <span class="hint"><code>&lt;input list&gt;</code> + <code>&lt;datalist&gt;</code>. Die Liste zeichnet shared/combobox.js — nie eine eigene bauen.</span>
+      </div>
+      <div class="cluster" style="font-size:var(--fs-sm)">
+        <label style="display:flex; gap:8px; align-items:center"><input type="checkbox"> Ankreuzfeld</label>
+        <label style="display:flex; gap:8px; align-items:center"><input type="checkbox" checked> gewählt</label>
+        <label style="display:flex; gap:8px; align-items:center"><input type="radio" name="d8"> Auswahlknopf</label>
+        <label style="display:flex; gap:8px; align-items:center"><input type="radio" name="d8" checked> gewählt</label>
+      </div>
       <fieldset class="field-group">
         <legend>Thematische Gruppe</legend>
         <div class="field"><label for="d6">Feld in der Gruppe</label><input id="d6" type="text"></div>
@@ -311,10 +318,34 @@
   &lt;span class="field-error"&gt;…&lt;/span&gt;   &lt;!-- + aria-invalid am Feld --&gt;
 &lt;/div&gt;</pre>
     <div class="callout">
+      <strong>Auswahllisten:</strong> immer ein normales <code>&lt;select&gt;</code>. Knopf und
+      aufgeklappte Liste (Rand, Schatten, Haken am gewählten Eintrag) gestaltet tokens.css zentral
+      (<code>appearance: base-select</code>, Chrome/Edge; Firefox/Safari zeigen ihre eigene Liste).
+      Keine app-eigenen Dropdown-Bausteine, keine Segmentleisten für mehr als drei Werte.
+    </div>
+    <div class="callout">
       Ein Fehler sagt, was schiefging und wie man es behebt. Er entschuldigt sich nicht und bleibt
       nie vage. Das <code>!</code> davor kommt aus dem System, damit die Aussage auch ohne
       Farbwahrnehmung ankommt.
     </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="klappkarten">
+    <h2>Einklappbare Karten</h2>
+    <p>Jede größere Karte einer Ansicht lässt sich einklappen; der Zustand bleibt je Browser.
+      Selten Gebrauchtes startet zu (<code>data-fold-default="closed"</code>).</p>
+    <div class="demo block">
+      <section class="card stack" data-fold="demo-offen"><h2>Offen</h2><p>Inhalt der Karte.</p></section>
+      <section class="card stack" data-fold="demo-zu" data-fold-default="closed"><h2>Startet eingeklappt</h2><p>Inhalt der Karte.</p></section>
+    </div>
+<pre>&lt;script src="/shared/fold.js"&gt;&lt;/script&gt;
+&lt;section class="card" data-fold="schluessel" [data-fold-default="closed"]&gt;
+  &lt;div class="card-head"&gt;&lt;h2&gt;Titel&lt;/h2&gt;…&lt;/div&gt;   &lt;!-- oder direkt &lt;h2&gt; --&gt;
+  …
+&lt;/section&gt;
+// nach jedem Rendern:
+stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
   </section>
 
   <!-- ================================================================== -->
@@ -766,6 +797,8 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
   </section>
 
 </main>
-
+<script src="/shared/fold.js"></script>
+<script src="/shared/combobox.js"></script>
+<script src="/shared/design.js"></script>
 </body>
 </html>

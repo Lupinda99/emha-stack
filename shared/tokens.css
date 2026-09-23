@@ -1600,6 +1600,36 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .fold-count { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
 .fold > .fold-body { padding: 0 var(--space-4) var(--space-4); }
 
+/* Vorschlagsliste für <input list> (shared/combobox.js, geladen von app-shell.js).
+   Sieht aus wie die aufgeklappte <select>-Liste: Karte, Rand, Schatten, Zeilen
+   mit Hover- und Tastaturmarkierung. popover = Top-Layer, liegt auch über Dialogen. */
+.combo-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--fs-base);
+}
+.combo-opt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.combo-opt:hover, .combo-opt.is-active { background: var(--accent-wash-strong); }
+.combo-opt.is-active { outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.combo-hint { font-size: var(--fs-xs); color: var(--muted); }
+
 /* Einklappbare Karte (shared/fold.js): <section class="card" data-fold="…">.
    Kopf bleibt stehen, Knopf mit Chevron rechts; eingeklappt verschwindet die
    Trennlinie unter dem Kopf. Vorher nur in tickets, seit 2026-09-23 für alle. */
@@ -1612,6 +1642,9 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 .fold-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) { .fold-toggle svg { transition: none; } }
 @media print { .fold-card-body[hidden] { display: block !important; } }
+/* In einer .stack-Karte wandert der Inhalt in .fold-card-body; der Abstand
+   zwischen den Kindern muss dort weitergelten. */
+.stack > .fold-card-body > * + * { margin-top: var(--stack-gap, var(--space-4)); }
 
 
 /* ============================================================================
