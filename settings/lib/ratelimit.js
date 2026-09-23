@@ -10,8 +10,16 @@
 function createLimiter({ perApp = 60, total = 300, windowMs = 60 * 1000, now = () => Date.now() } = {}) {
   const hits = new Map(); // key -> [timestamps]
 
+  // `app` ist eine Selbstauskunft des Aufrufers: jeder neue Name legte bisher einen Schlüssel an,
+  // der nie wieder verschwand. Ab 1000 Schlüsseln werden abgelaufene Fenster entfernt.
+  function prune(t) {
+    if (hits.size < 1000) return;
+    for (const [k, list] of hits) if (!list.length || list[list.length - 1] <= t - windowMs) hits.delete(k);
+  }
+
   function take(key, limit) {
     const t = now();
+    prune(t);
     const list = (hits.get(key) || []).filter((x) => x > t - windowMs);
     if (list.length >= limit) {
       hits.set(key, list);
@@ -29,7 +37,7 @@ function createLimiter({ perApp = 60, total = 300, windowMs = 60 * 1000, now = (
     return take(`${route}:${app || "?"}`, perApp);
   }
 
-  return { check };
+  return { check, size: () => hits.size };
 }
 
 module.exports = { createLimiter };

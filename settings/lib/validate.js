@@ -117,6 +117,14 @@ function forbiddenHost(host) {
   if (h === "localhost" || h.endsWith(".localhost")) return true;
   const bare = h.replace(/^(stack|staging)[-_]/, "").replace(/[-_]\d+$/, "");
   if (STACK_SERVICES.has(h) || STACK_SERVICES.has(bare)) return true;
+  // Rein numerische Namen löst getaddrinfo als IPv4 in Kurz-/Oktal-/Hex-Schreibweise auf
+  // („127.1“, „2130706433“, „0x7f.1“, „0177.0.0.1“ → 127.0.0.1) — die Loopback-Prüfung unten
+  // sähe sie nicht. Nur die kanonische Form (vier Dezimal-Oktette ohne führende Null) ist erlaubt.
+  const labels = h.split(".");
+  if (labels.every((l) => /^(0x[0-9a-f]*|\d+)$/.test(l))) {
+    const canonical = labels.length === 4 && labels.every((l) => /^(0|[1-9]\d{0,2})$/.test(l) && Number(l) <= 255);
+    if (!canonical) return true;
+  }
   const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
     const [a, b] = [Number(v4[1]), Number(v4[2])];

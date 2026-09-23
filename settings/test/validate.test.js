@@ -98,7 +98,11 @@ test("Server: Docker-Dienste, localhost, Loopback, Link-Local gesperrt; LAN erla
     const r = V.validateMailConfig({ kind: "smtp", smtp: { host: h, security: "tls", from: "a@b.de" } });
     assert.ok(r.errors && r.errors["smtp.host"], h);
   }
-  for (const h of ["10.0.0.5", "192.168.1.20", "172.16.0.9", "mailrelay", "smtp.office365.com"]) {
+  // Numerische Kurzschreibweisen, die getaddrinfo als 127.0.0.1 auflöst.
+  for (const h of ["127.1", "2130706433", "0x7f.1", "0x7f000001", "0177.0.0.1", "127.0.0.01", "10.0.0.256"]) {
+    assert.equal(V.forbiddenHost(h), true, h);
+  }
+  for (const h of ["10.0.0.5", "192.168.1.20", "172.16.0.9", "mailrelay", "smtp.office365.com", "0.de", "mx1.example.com"]) {
     assert.equal(V.forbiddenHost(h), false, h);
   }
 });
