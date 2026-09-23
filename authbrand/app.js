@@ -6,10 +6,10 @@ function el(html) {
   return div.firstElementChild;
 }
 
+// Auch Anführungszeichen maskieren: die Werte landen in Attributen (value="…", name="…",
+// placeholder="…" der Prompt-Felder), und textContent→innerHTML maskiert nur & < >.
 function escapeHtml(str) {
-  const d = document.createElement("div");
-  d.textContent = str ?? "";
-  return d.innerHTML;
+  return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
 // The identification stage's query string carries the OAuth `redirect_uri` of the app that
@@ -58,7 +58,14 @@ function getCookie(name) {
   return match ? decodeURIComponent(match[1]) : "";
 }
 
+// Nur Authentik-Slugs (SlugField: Buchstaben, Ziffern, - und _). Der Slug stammt aus dem Pfad
+// eines womöglich fremden Links und wandert in die API-Adresse — kein ../ oder %2F dorthin.
+const SLUG_RE = /^[A-Za-z0-9_-]{1,100}$/;
+
+// Liefert die JSON-Antwort oder null (ungültiger Slug, Netzfehler, keine JSON-Antwort): step()
+// zeigt dann den Fehlerbildschirm statt einer endlos drehenden Ladeanzeige.
 async function executorRequest(slug, query, body) {
+  if (!SLUG_RE.test(slug || "")) return null;
   const url = `/api/v3/flows/executor/${slug}/?query=${encodeURIComponent(query || "")}`;
   const opts = body
     ? {
@@ -67,8 +74,23 @@ async function executorRequest(slug, query, body) {
         body: JSON.stringify(body),
       }
     : { method: "GET" };
-  const res = await fetch(url, opts);
-  return res.json();
+  try {
+    const res = await fetch(url, opts);
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
+}
+
+// Ziel einer Weiterleitung aus einer Serverantwort: nur http(s), sonst null. Ein javascript:-URL
+// in location.href liefe sonst im Kontext der Anmeldeseite.
+function safeHttpUrl(raw) {
+  try {
+    const u = new URL(String(raw || ""), window.location.origin);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 // Authentiks eigene Flow-Oberfläche für denselben Flow: gleicher Pfad, gleiche Query, dazu die
@@ -314,7 +336,8 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
   // leaves the browser via any third-party request) plus a manual-entry fallback.
   function renderTotpSetup(data) {
     app.innerHTML = "";
-    const configUrl = data.config_url || "";
+    // Nur otpauth:// — der Wert steht als href in einem Link.
+    const configUrl = /^otpauth:\/\//i.test(data.config_url || "") ? data.config_url : "";
     let qrSvg = "";
     try {
       const qr = qrcode(0, "M");
@@ -405,7 +428,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
         <h1>${escapeHtml(data.flow_info?.title || "Eingabe erforderlich")}</h1>
         ${nonFieldErrors(data)}
         <form id="prompt-form">
-          ${data.fields.map(renderField).join("")}
+          ${(data.fields || []).map(renderField).join("")}
           <button type="submit" class="btn btn-primary">Weiter</button>
         </form>
       </div>
@@ -415,7 +438,7 @@ async function runFlow(slug, initialQuery, onRedirect, opts = {}) {
       ev.preventDefault();
       const fd = new FormData(ev.target);
       const body = {};
-      for (const f of data.fields) body[f.field_key] = fd.get(f.field_key) ?? f.initial_value ?? "";
+      for (const f of data.fields || []) body[f.field_key] = fd.get(f.field_key) ?? f.initial_value ?? "";
       renderLoading("Speichere...");
       const next = await executorRequest(slug, initialQuery, body);
       if (next.component === "xak-flow-redirect" && opts.onPromptDone) {
@@ -479,7 +502,7 @@ if (path.startsWith("/if/flow/")) {
     runFlow(slug, query, showPasswordChanged, { onPromptDone: showPasswordChanged });
   } else {
     runFlow(slug, query, (to) => {
-      goto(new URL(to, window.location.origin).href);
+      goto(safeHttpUrl(to) || DASHBOARD_URL);
     });
   }
 } else if (path.startsWith("/logout")) {

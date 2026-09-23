@@ -13,7 +13,19 @@
 		}
 	}
 
+	# Eigene Sicherheits-Header am Ursprung (Bauregel 10): der äußere Caddy setzt auf auth.<domain>
+	# bewusst nur HSTS, weil Authentik seine Header selbst mitbringt — für die Seiten, die authbrand
+	# ausliefert (Anmeldung, Passwort ändern, Abmelden, Konto), kam dadurch bisher KEIN Schutz an:
+	# weder CSP noch Rahmenverbot, die Anmeldeseite ließ sich in fremde Seiten einbetten
+	# (Clickjacking). Nur in diesem Zweig — die Durchreiche oben behält Authentiks eigene Header.
+	# style-src braucht 'unsafe-inline' wie überall im Stack (<style> in index.html).
 	handle {
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+			X-Frame-Options "DENY"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "same-origin"
+		}
 		try_files {path} /index.html
 		file_server
 	}
