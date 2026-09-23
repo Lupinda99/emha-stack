@@ -37,26 +37,9 @@ function parseUrl(target) {
 // passed to undici's Agent, which forwards it to the underlying net/tls connect) while keeping
 // the original hostname for the Host header and TLS SNI — closes the DNS-rebinding gap a
 // resolve-then-fetch-by-name approach would leave open.
-async function checkHttp(target, config = {}) {
-  const startedAt = Date.now();
-  const url = parseUrl(target);
-  if (!url || !/^https?:$/.test(url.protocol)) return { up: false, latencyMs: null, detail: "Ungültige URL", meta: null };
-
-  let pinnedIp;
-  try {
-    pinnedIp = await resolveGuardedTarget(url.hostname);
-  } catch (err) {
-    if (err instanceof BlockedTargetError) return blockedResult(err);
-    return { up: false, latencyMs: null, detail: "Ziel nicht auflösbar", meta: null };
-  }
-
-  const timeoutMs = Math.min(Math.max(config.timeoutMs || 8000, 1000), 20000);
-  const headers = {};
-  if (config.basicAuthUser) {
-    headers.authorization = "Basic " + Buffer.from(`${config.basicAuthUser}:${config.basicAuthPass || ""}`).toString("base64");
-  }
+function pinnedAgent(pinnedIp, timeoutMs) {
   const pinnedFamily = net.isIPv6(pinnedIp) ? 6 : 4;
-  const agent = new Agent({
+  return new Agent({
     // Node 18+'s net.connect does Happy Eyeballs by default and calls `lookup` with
     // `{ all: true }`, expecting back an array of { address, family } instead of the classic
     // (err, address, family) triple — miss that and every connection fails with
@@ -68,14 +51,53 @@ async function checkHttp(target, config = {}) {
     bodyTimeout: timeoutMs,
     headersTimeout: timeoutMs,
   });
+}
+
+const MAX_HTTP_REDIRECTS = 3;
+
+async function checkHttp(target, config = {}, deps = {}) {
+  const startedAt = Date.now();
+  const doRequest = deps.request || undiciRequest;
+  const guard = deps.resolveTarget || resolveGuardedTarget;
+  let url = parseUrl(target);
+  if (!url || !/^https?:$/.test(url.protocol)) return { up: false, latencyMs: null, detail: "Ungültige URL", meta: null };
+
+  const timeoutMs = Math.min(Math.max(config.timeoutMs || 8000, 1000), 20000);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const headers = {};
+  if (config.basicAuthUser) {
+    headers.authorization = "Basic " + Buffer.from(`${config.basicAuthUser}:${config.basicAuthPass || ""}`).toString("base64");
+  }
+  const agents = [];
   try {
-    const res = await undiciRequest(url, {
-      method: config.method || "GET",
-      headers,
-      dispatcher: agent,
-      maxRedirections: 3,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    // Weiterleitungen folgen wir selbst, Sprung für Sprung durch den SSRF-Guard. Vorher folgte
+    // undici (`maxRedirections: 3`) allein: der gepinnte `lookup` greift nur bei Hostnamen, ein
+    // `Location: http://127.0.0.1:…/` (IP-Literal) wurde also ungeprüft angewählt (Audit 2026-09-23).
+    let res;
+    for (let hop = 0; ; hop++) {
+      let pinnedIp;
+      try {
+        pinnedIp = await guard(url.hostname);
+      } catch (err) {
+        if (err instanceof BlockedTargetError) return blockedResult(err);
+        return { up: false, latencyMs: null, detail: hop ? "Weiterleitungsziel nicht auflösbar" : "Ziel nicht auflösbar", meta: null };
+      }
+      const agent = pinnedAgent(pinnedIp, timeoutMs);
+      agents.push(agent);
+      res = await doRequest(url, {
+        method: config.method || "GET",
+        // Zugangsdaten nie an einen fremden Host weiterreichen.
+        headers: hop && url.origin !== new URL(target).origin ? {} : headers,
+        dispatcher: agent,
+        signal,
+      });
+      const location = res.statusCode >= 300 && res.statusCode < 400 ? res.headers.location : null;
+      if (!location || hop >= MAX_HTTP_REDIRECTS) break;
+      const next = parseUrl(new URL(String(location), url).href);
+      if (!next || !/^https?:$/.test(next.protocol)) break;
+      await res.body.dump().catch(() => {});
+      url = next;
+    }
     // Destroying (or early-breaking out of) a response body that hasn't finished can emit an
     // async 'error' event with no listener, which crashes the whole process — swallow it here,
     // once, for whichever path below ends up discarding the body.
@@ -104,12 +126,12 @@ async function checkHttp(target, config = {}) {
     else if (!latencyOk) detail = `Antwortzeit ${latencyMs} ms über Schwelle (${config.maxLatencyMs} ms)`;
     return { up, latencyMs, detail, meta: { statusCode: res.statusCode } };
   } catch (err) {
-    if (err.name === "AbortError" || err.code === "UND_ERR_HEADERS_TIMEOUT" || err.code === "UND_ERR_BODY_TIMEOUT") {
+    if (err.name === "AbortError" || err.name === "TimeoutError" || err.code === "UND_ERR_HEADERS_TIMEOUT" || err.code === "UND_ERR_BODY_TIMEOUT") {
       return timeoutResult(startedAt);
     }
     return { up: false, latencyMs: Date.now() - startedAt, detail: "nicht erreichbar", meta: null };
   } finally {
-    agent.close().catch(() => {});
+    for (const agent of agents) agent.close().catch(() => {});
   }
 }
 

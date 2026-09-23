@@ -1482,7 +1482,7 @@ async function renderAlerts() {
           .map(
             (c) => `<tr>
           <td>${escapeHtml(c.name)}${c.active ? "" : ` <span class="badge">inaktiv</span>`}</td>
-          <td>${CHANNEL_TYPE_LABELS[c.type] || c.type}</td>
+          <td>${escapeHtml(CHANNEL_TYPE_LABELS[c.type] || c.type)}</td>
           <td data-label="Ziel">${c.config.url ? maskedFieldHtml(`ch-url-${c.id}`, c.config.url, `Webhook-Adresse von ${c.name}`) : escapeHtml(c.config.to || "—")}</td>
           <td><button class="btn btn-sm ch-test-btn" data-id="${c.id}">Test</button> ${me.isAdmin ? `<button class="btn btn-sm ch-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</td>
         </tr>`
@@ -1652,8 +1652,8 @@ async function renderMaintenance() {
           : incidents.incidents
               .map(
                 (i) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
-          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${INCIDENT_STATUS_LABELS[i.status] || i.status}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${me.isAdmin && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
-          <div class="stack-sm" style="margin-top:var(--space-2);">${i.updates.map((u) => `<div class="muted mono" style="font-size:var(--fs-xs);">${fmtDate(u.ts)} — ${INCIDENT_STATUS_LABELS[u.status] || u.status}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
+          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${me.isAdmin && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
+          <div class="stack-sm" style="margin-top:var(--space-2);">${i.updates.map((u) => `<div class="muted mono" style="font-size:var(--fs-xs);">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
         </div>`
               )
               .join("")
