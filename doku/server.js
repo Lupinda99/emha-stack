@@ -217,6 +217,19 @@ app.use((req, res, next) => {
   return res.status(403).json({ error: "Ohne angemeldete Sitzung nicht erlaubt." });
 });
 
+// CSRF-Schutz (Audit 2026-09-23, Muster aus settings/server.js): jede ändernde Anfrage muss aus
+// derselben Origin kommen. Ohne diese Sperre genügte eine Seite auf einer anderen Subdomain derselben
+// Site (Cookies mit SameSite=Lax gehen dorthin mit) für ein Formular-POST ohne Body — etwa auf
+// /api/customers-deleted/purge oder einen Anhang-Upload. Sec-Fetch-Site kann eine Webseite nicht
+// fälschen; fehlt er, entscheidet Origin gegen den weitergereichten Host. Ausgenommen ist nur die
+// Agent-API: sie hat ihr eigenes Bearer-Credential und kommt nie aus einem Browser.
+app.use((req, res, next) => {
+  if (!WRITE_METHODS.has(req.method)) return next();
+  if (req.path.startsWith("/api/agent/v1/")) return next();
+  if (requestContext.sameOrigin(req)) return next();
+  return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+});
+
 // Nur für status.emha.app (interner Aufruf ohne Authentik-Identität). Ein angemeldeter Nutzer
 // bekommt hier bewusst nichts — Betriebszahlen sind kein Doku-Inhalt.
 app.get("/metrics", async (req, res) => {
@@ -1610,7 +1623,13 @@ app.get("/api/wlans/:id/qrcode.svg", async (req, res) => {
   const { rows } = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
   if (rows.length === 0) return res.status(404).end();
   const loc = await locationInfo(rows[0].location_id);
-  const passwort = decryptField(rows[0].passwort, fieldAad("wlans", "passwort", loc ? loc.customer_id : rows[0].location_id));
+  const qrAad = fieldAad("wlans", "passwort", loc ? loc.customer_id : rows[0].location_id);
+  const passwort = decryptField(rows[0].passwort, qrAad);
+  // Audit 2026-09-23: der QR-Code enthält das WLAN-Passwort im Klartext — er ist ein Reveal wie
+  // jeder andere und bekommt denselben Verlaufseintrag (AP-7). Ein nicht entschlüsselbarer Wert
+  // wird nicht als Schrott-QR ausgeliefert.
+  if (isDecryptFailure(passwort)) return res.status(409).type("text/plain").send("Passwort nicht entschlüsselbar");
+  if (rows[0].passwort) auditSecretReveal(req, qrAad);
   const payload = wifiQrPayload(rows[0].ssid, passwort, rows[0].verschluesselung);
   const svg = await QRCode.toString(payload, { type: "svg", margin: 1, width: 220, color: { dark: "#171b20", light: "#ffffff" } });
   res.type("image/svg+xml").send(svg);
@@ -1807,7 +1826,7 @@ app.get("/api/customers/:id/tags", async (req, res) => {
 // delete already uses). `add` and `remove` are applied in that order; ids are filtered against the
 // customer's own rows first, so a manipulated request can't tag another customer's records.
 app.post("/api/customers/:id/tags/bulk", async (req, res) => {
-  const spec = TAGGABLE_TYPES[req.body.entity_type];
+  const spec = Object.prototype.hasOwnProperty.call(TAGGABLE_TYPES, String(req.body.entity_type)) ? TAGGABLE_TYPES[req.body.entity_type] : null;
   if (!spec) return res.status(400).json({ error: "Unbekannter Eintragstyp." });
   const ids = (Array.isArray(req.body.ids) ? req.body.ids : [])
     .map((v) => parseInt(v, 10))
@@ -2321,6 +2340,11 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     const newPasswordValue = String(body[encryptedField] || "").trim();
     const rotates = rt.rotationTracking && !!newPasswordValue;
     const values = fields.map((f) => {
+      // Audit 2026-09-23: ein Feld, das gar nicht mitgeschickt wird, bleibt stehen. Vorher wurde es
+      // zu "" — ein Teil-PATCH (Assistent, älteres Frontend, Formular ohne dieses Feld) löschte so
+      // still Inhalte, beim verschlüsselten Feld sogar das Passwort. Wer leeren will, schickt "".
+      // Verknüpfungs- und Auswahlfelder haben oben schon ihre eigene Regel.
+      if (body[f] === undefined && !(f in fkValues) && !(f in enumValues)) return existing[f];
       if (f === rt.urlField) return safeUrl(body[f]);
       if (f in fkValues) return fkValues[f];
       if (f in enumValues) return enumValues[f];
@@ -3260,7 +3284,7 @@ app.delete("/api/rmm/flags/:id", async (req, res) => {
 
 app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUser), async (req, res) => {
   const type = String(req.body?.type || "");
-  const def = commandState.COMMAND_TYPES[type];
+  const def = Object.prototype.hasOwnProperty.call(commandState.COMMAND_TYPES, type) ? commandState.COMMAND_TYPES[type] : null;
   if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
   if (!requirePermission(req, res, def.permission)) return;
   const paramError = commandState.validateParams(type, req.body?.params);
@@ -5274,7 +5298,7 @@ function enumPreviewErrors(target, rows) {
   return out;
 }
 
-app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, uploadScan.single("file"), async (req, res) => {
+app.post(`/api/customers/:id/bulk-import/:urlSegment/preview`, rateLimit.perUser(10, "import-preview", currentUser), uploadScan.single("file"), async (req, res) => {
   const target = bulkImportTarget(req.params.urlSegment);
   if (!target) return res.status(404).json({ error: "Unbekannter Datentyp" });
   if (!req.file) return res.status(400).json({ error: "Keine Datei hochgeladen" });
@@ -5407,7 +5431,8 @@ async function expiringCredentialRows(days, customerId) {
 // sitzt danach in central-customers.js' redactConsoleSearch, nicht in einer Parallelabfrage.
 async function globalSearch(q) {
   if (String(q || "").trim().length < 2) return [];
-  const like = `%${String(q).trim()}%`;
+  // Audit 2026-09-23: % und _ aus der Eingabe sind Text, keine Platzhalter; Länge begrenzt.
+  const like = `%${String(q).trim().slice(0, 200).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
   const results = [];
 
   const customerRows = await pool.query(
@@ -5899,10 +5924,14 @@ setInterval(() => {
   }
 }, ASSISTANT_RATE_WINDOW_MS).unref();
 
+// Obergrenze je Nachricht (und je Verlaufseintrag) an den Assistenten — eine Anfrage ist ein Satz,
+// kein Dokument; ohne Grenze bezahlte jede Anfrage bis zu 1 MB Eingabetokens.
+const ASSISTANT_MAX_CHARS = 4000;
 app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   if (!anthropicGuard.requireConfigured(req, res)) return;
-  const message = (req.body.message || "").trim();
+  const message = String(req.body.message || "").trim();
   if (!message) return res.status(400).json({ error: "Nachricht fehlt" });
+  if (message.length > ASSISTANT_MAX_CHARS) return res.status(400).json({ error: "Nachricht ist zu lang." });
   if (assistantRateLimited(req)) {
     return res.status(429).json({ error: "Zu viele Anfragen an den Assistenten. Bitte kurz warten und erneut versuchen." });
   }
@@ -5923,9 +5952,12 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
     }
     const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
-    const history = (req.body.history || [])
+    // Audit 2026-09-23: history kam ungeprüft durch — kein Array ergab einen TypeError, ein Objekt
+    // als content einen 400 der API, und die Länge war nur durch die 1-MB-Grenze gedeckelt (Kosten).
+    const history = (Array.isArray(req.body.history) ? req.body.history : [])
       .slice(-6)
-      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+      .filter((m) => m && typeof m.content === "string" && m.content.trim())
+      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, ASSISTANT_MAX_CHARS) }));
 
     const msg = await anthropic.messages.create({
       model: "claude-haiku-4-5-20251001",
@@ -5981,7 +6013,7 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       });
     }
 
-    if (parsed.understood && parsed.action && ASSISTANT_ACTIONS[parsed.action]) {
+    if (parsed.understood && typeof parsed.action === "string" && Object.prototype.hasOwnProperty.call(ASSISTANT_ACTIONS, parsed.action)) {
       const endpoint = ASSISTANT_ACTIONS[parsed.action];
       const validParams = ASSISTANT_PARAM_VALIDATORS[parsed.action](
         parsed.params && typeof parsed.params === "object" ? parsed.params : {}
@@ -6688,6 +6720,16 @@ app.get("*", sendIndexHtml);
 app.use((err, req, res, next) => {
   console.error("Unhandled route error:", err);
   if (res.headersSent) return next(err);
+  // Audit 2026-09-23: Upload-Grenzen von multer (Datei > 5 MB, unerwartetes Dateifeld) tragen kein
+  // err.status und endeten deshalb als "interner Fehler" samt Verlaufseintrag — es ist aber eine
+  // abgelehnte Eingabe, und der Nutzer soll erfahren, woran es lag.
+  if (err && err.name === "MulterError") {
+    const tooLarge = err.code === "LIMIT_FILE_SIZE";
+    return res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge ? "Datei ist zu groß (höchstens 5 MB)." : "Upload abgelehnt.",
+      requestId: requestContext.current().requestId,
+    });
+  }
   // A malformed request body (express.json()'s own parse-failure error, the one case reaching this
   // handler that isn't "our" bug) already carries a meaningful 4xx via err.status — keep that
   // instead of flattening every error to 500.

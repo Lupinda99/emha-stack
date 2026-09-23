@@ -43,4 +43,20 @@ function current() {
   return store.getStore() || { requestId: "", sourceIp: "", sessionId: "" };
 }
 
-module.exports = { contextOf, middleware, current };
+// Same-Origin-Prüfung für ändernde Anfragen (Audit 2026-09-23, Muster aus settings/server.js).
+// Sec-Fetch-Site kann eine Webseite nicht fälschen (Forbidden Header); fehlt er (alter Browser,
+// Werkzeug), muss Origin zum Host passen, den Caddy weiterreicht. Ohne beides: abgelehnt.
+function sameOrigin(req) {
+  const site = String(req.get("sec-fetch-site") || "").toLowerCase();
+  if (site) return site === "same-origin";
+  const origin = req.get("origin");
+  if (!origin) return false;
+  try {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    return !!host && new URL(origin).host.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { contextOf, middleware, current, sameOrigin };

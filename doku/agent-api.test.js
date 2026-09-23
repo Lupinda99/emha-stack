@@ -38,6 +38,14 @@ test("Laufwerke: alles, was kein Objekt-Array ist, fällt weg; höchstens 16 Ein
   assert.equal(normalizeDisks(Array.from({ length: 40 }, (_, i) => ({ drive: `D${i}:` }))).length, 16);
 });
 
+test("collectedAt: Unbrauchbares und Zukunft werden NULL, gültige Zeit bleibt", () => {
+  const { collectedAtOrNull } = require("./agent-api");
+  assert.equal(collectedAtOrNull("kaputt"), null);
+  assert.equal(collectedAtOrNull(12345), null);
+  assert.equal(collectedAtOrNull(new Date(Date.now() + 86400000).toISOString()), null);
+  assert.equal(collectedAtOrNull("2026-09-23T10:00:00Z"), "2026-09-23T10:00:00.000Z");
+});
+
 test("Laufwerke: der Laufwerksbuchstabe wird gekürzt und bleibt Text", () => {
   const out = normalizeDisks([{ drive: "X".repeat(500) }]);
   assert.equal(out[0].drive.length, 20);
@@ -110,6 +118,18 @@ if (!enabled) {
     assert.equal(first.status, 200);
     const second = await json("POST", "/api/agent/v1/enroll", token, { hostname: "Y", machineGuid: "g-y", smbiosUuid: "u-y" });
     assert.equal(second.status, 401);
+  });
+
+  // Audit 2026-09-23: max_uses wurde nur lesend geprüft — gleichzeitige Anmeldungen kamen alle durch.
+  test("Enrollment: max_uses = 1 hält auch bei gleichzeitigen Anmeldungen", async () => {
+    const c = await customer("A2");
+    const token = await profile(c, "max_uses=1");
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5].map((i) => json("POST", "/api/agent/v1/enroll", token, { hostname: `P${i}`, machineGuid: `g-par-${i}`, smbiosUuid: `u-par-${i}` }))
+    );
+    assert.equal(results.filter((r) => r.status === 200).length, 1);
+    const agents = await db.pool.query(`SELECT count(*)::int AS n FROM rmm_agents WHERE customer_id = $1`, [c]);
+    assert.equal(agents.rows[0].n, 1);
   });
 
   test("Enrollment: abgelaufenes Token → 401", async () => {

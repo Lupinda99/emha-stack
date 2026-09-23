@@ -369,6 +369,8 @@ module.exports = function registerRackRoutes(app, deps) {
     if (!name) return res.status(400).json({ error: "Name fehlt" });
     if (!DEVICE_TYPES.includes(type)) return res.status(400).json({ error: "Ungültiger Typ" });
     if (!Number.isInteger(positionU) || positionU <= 0) return res.status(400).json({ error: "Ungültige Position" });
+    // Audit 2026-09-23: "|| 1" fängt nur 0/NaN ab — eine negative Höhe lief bis ins INSERT durch.
+    if (!Number.isInteger(heightU) || heightU <= 0) return res.status(400).json({ error: "Ungültige Höhe" });
     const portError = portCountError(portCount, sfpPortCount);
     if (portError) return res.status(400).json({ error: portError });
     if (positionU + heightU - 1 > rackHeight) {
@@ -812,6 +814,10 @@ module.exports = function registerRackRoutes(app, deps) {
 
     const vlan = req.body.vlan === "" || req.body.vlan == null ? null : parseInt(req.body.vlan, 10);
     const trunk = !!req.body.trunk;
+    // Audit 2026-09-23: ein nicht numerisches VLAN wurde NaN und endete als 500 aus Postgres.
+    if (vlan !== null && (!Number.isInteger(vlan) || vlan < 1 || vlan > 4094)) {
+      return res.status(400).json({ error: "VLAN muss eine Zahl zwischen 1 und 4094 sein" });
+    }
     const taggedVlans = trunk ? parseVlanList(req.body.tagged_vlans) : "";
     const { rows } = await pool.query(
       `INSERT INTO connections (port_a_id, port_b_id, vlan, cable_type, speed, note, created_by, trunk, tagged_vlans)

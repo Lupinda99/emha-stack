@@ -845,7 +845,13 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users)$/.exec(req.path);
     if (!m) return next();
     if (!secretMatches(req, secret)) return res.status(404).end();
-    const centralId = decodeURIComponent(m[1]);
+    // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
+    let centralId;
+    try {
+      centralId = decodeURIComponent(m[1]);
+    } catch {
+      return res.status(404).end();
+    }
     const pool = getPool();
     const work =
       m[2] === "summary"

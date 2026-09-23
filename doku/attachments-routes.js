@@ -132,7 +132,17 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
         // transaction holding a single fixed advisory lock: concurrent uploads serialize here, so
         // two requests can never both read "there's still room" for the same free space and both
         // commit.
-        const client = await pool.connect();
+        // pool.connect() steht mit im Fehlerpfad (Audit 2026-09-23): außerhalb des try wäre eine
+        // nicht erreichbare Datenbank hier eine lose Ablehnung — die Anfrage hinge, die Datei bliebe.
+        let client;
+        let committed = false;
+        try {
+          client = await pool.connect();
+        } catch (e) {
+          fs.unlink(req.file.path, () => {});
+          console.error("attachment upload error", e);
+          return res.status(503).json({ error: "Upload fehlgeschlagen." });
+        }
         try {
           await client.query("BEGIN");
           await client.query("SELECT pg_advisory_xact_lock($1)", [ATTACHMENT_QUOTA_LOCK_KEY]);
@@ -148,6 +158,7 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
             [entityType, req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size, currentUser(req)]
           );
           await client.query("COMMIT");
+          committed = true;
           await auditAttachment("attached", entityType, owner, entityLabel, currentUser(req), req.file.originalname);
           res.status(201).json(result.rows[0]);
         } catch (e) {
@@ -155,6 +166,9 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
           // would become a detached, un-awaited rejection the Express error pipeline never sees
           // (the request would just hang), so this has to answer the response itself.
           await client.query("ROLLBACK").catch(() => {});
+          // Ohne Zeile in attachments ist die Datei ein Waisenkind, das die Quote nie mehr sieht.
+          // Nach einem COMMIT (Fehler erst im Verlauf) bleibt sie dagegen liegen — sie gehört dann zur Zeile.
+          if (!committed) fs.unlink(req.file.path, () => {});
           console.error("attachment upload error", e);
           if (!res.headersSent) res.status(500).json({ error: "Upload fehlgeschlagen." });
         } finally {

@@ -62,7 +62,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   app.post("/api/alerts/:id/:action", async (req, res) => {
-    const t = ALERT_TRANSITIONS[req.params.action];
+    // hasOwnProperty: "constructor"/"__proto__" als :action trafen sonst den Objekt-Prototyp (Audit 2026-09-23).
+    const t = Object.prototype.hasOwnProperty.call(ALERT_TRANSITIONS, req.params.action) ? ALERT_TRANSITIONS[req.params.action] : null;
     if (!t) return res.status(404).json({ error: "Unbekannte Aktion." });
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
     const actor = currentUser(req);

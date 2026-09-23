@@ -3,6 +3,13 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const cs = require("./command-state");
 
+// Audit 2026-09-23: Schlüssel des Objekt-Prototyps sind keine Befehlstypen.
+test("validateParams: constructor/__proto__/toString sind unbekannte Typen", () => {
+  for (const t of ["constructor", "__proto__", "toString"]) {
+    assert.match(cs.validateParams(t, {}), /Unbekannter Befehlstyp/);
+  }
+});
+
 test("Zustandsübergänge folgen Kap. 103", () => {
   assert.equal(cs.canTransition("queued", "delivered"), true);
   assert.equal(cs.canTransition("delivered", "running"), true);

@@ -16,6 +16,7 @@
 
 const assets = require("./assets");
 const docs = require("./documents");
+const { attachmentHeader } = require("./lib/content-disposition");
 
 // Muss WÖRTLICH dem Indexausdruck aus 015_assets_relations.sql entsprechen, sonst liest Postgres
 // die Tabelle vollständig statt den GIN-Index zu benutzen (dieselbe Falle wie DOC_TSVECTOR).
@@ -576,7 +577,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     for (const [key, target] of resolved) refNames.set(key, target.name);
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${assets.csvFilename(customerName, type.name)}"`);
+    res.setHeader("Content-Disposition", attachmentHeader(assets.csvFilename(customerName, type.name)));
     await auditAsset(customerId, type.name, "exported", via(req, `${rows.length} Assets als CSV`), currentUser(req));
     res.send(assets.toCsv(type.fields_json, rows, refNames));
   });
