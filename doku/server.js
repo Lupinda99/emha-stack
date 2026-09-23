@@ -256,6 +256,8 @@ app.get("/metrics", async (req, res) => {
 const globalJson = express.json({ limit: "1mb" });
 app.use((req, res, next) => {
   if (req.path === "/api/agent/v1/inventory") return next();
+  // Werkzeug-Ergebnisse (Prozesslisten, Ereignisse) bringen ihre eigene Grenze von 2 MB mit.
+  if (/^\/api\/agent\/v1\/commands\/[^/]+\/result$/.test(req.path)) return next();
   return globalJson(req, res, next);
 });
 
@@ -4091,12 +4093,19 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
+const agentChannels = agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
 require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
+const fileTransfers = require("./files-routes").register(app, {
+  pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
+});
+setInterval(() => {
+  fileTransfers.purgeExpired().catch((err) => console.error("Übertragungen aufräumen:", err.message));
+}, 10 * 60 * 1000).unref();
 
 // --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------
 // Beides im doku-Prozess per Intervall, mit Advisory-Lock in rmm-monitor.js. Ein eigener Worker

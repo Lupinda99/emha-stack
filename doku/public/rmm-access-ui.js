@@ -1,0 +1,388 @@
+// Dateien, Registry und Live-Terminal am Gerät (Masterplan Kap. 80–82, 86). Agent-Ausbau 2026-09-23.
+//
+// Geladen nach rmm-tools-ui.js; nutzt dessen Helfer (rmmRun, rmmDialog, rmmStatusBadge,
+// rmmErrorHtml, rmmFailureText, RMM_TOOLS).
+"use strict";
+
+const FOLDER_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>';
+// FILE_ICON kommt aus app.js.
+const DRIVE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="13" width="18" height="7" rx="2"></rect><path d="M5 13l2-8h10l2 8"></path><path d="M17 17h.01"></path></svg>';
+
+function fmtBytes(n) {
+  if (n == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0, v = Number(n);
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return `${v.toLocaleString("de-DE", { maximumFractionDigits: i ? 1 : 0 })} ${u[i]}`;
+}
+
+// --- Dateien ------------------------------------------------------------------------------------
+
+function renderFilesTool(panel, agent) {
+  let current = "";
+  const mayWrite = can("rmm.files.write");
+  const mayDelete = can("rmm.files.delete");
+
+  async function open(path) {
+    panel.innerHTML = loadingHtml("Lädt Ordner …");
+    let c;
+    try { c = await rmmRun(agent.id, "FILE_LIST", path ? { path } : {}); }
+    catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
+    if (c.status !== "success" || !c.result) {
+      panel.innerHTML = rmmErrorHtml(rmmFailureText(c));
+      panel.querySelector("[data-tool-retry]")?.addEventListener("click", () => open(path));
+      return;
+    }
+    current = c.result.path || "";
+    draw(c.result);
+  }
+
+  function crumbs(path) {
+    if (!path) return `<strong>Laufwerke</strong>`;
+    const parts = path.replace(/\\+$/, "").split("\\");
+    let acc = "";
+    const links = parts.map((p, i) => {
+      acc = i === 0 ? `${p}\\` : `${acc}${i > 1 ? "\\" : ""}${p}`;
+      return `<button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(acc)}">${escapeHtml(p || "\\")}</button>`;
+    });
+    return `<button type="button" class="btn btn-ghost btn-sm" data-go="">Laufwerke</button> › ${links.join(" › ")}`;
+  }
+
+  function draw(result) {
+    const entries = result.entries || [];
+    const isDrives = !result.path;
+    panel.innerHTML = `
+      <div class="toolbar">
+        <nav aria-label="Pfad" class="cluster" style="gap:var(--space-1);">${crumbs(result.path)}</nav>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost btn-sm" data-reload>Aktualisieren</button>
+        ${!isDrives && mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-mkdir>Neuer Ordner …</button>
+          <label class="btn btn-ghost btn-sm" style="cursor:pointer;">Hochladen …<input type="file" data-upload hidden></label>` : ""}
+      </div>
+      <p class="muted" style="font-size:var(--fs-sm); margin:var(--space-2) 0;">${entries.length} Einträge · Zugriff als SYSTEM</p>
+      <div class="table-scroll">
+      <table class="data-table is-compact is-cards">
+        <caption class="sr-only">${isDrives ? "Laufwerke" : `Inhalt von ${escapeHtml(result.path)}`}</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col" class="num">Größe</th><th scope="col">Geändert</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>
+          ${result.parent !== undefined && result.path ? `<tr><th scope="row" data-label="Name"><button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(result.parent)}">${FOLDER_ICON} ..</button></th><td></td><td></td><td></td></tr>` : ""}
+          ${entries.map((e) => `<tr>
+            <th scope="row" data-label="Name">${e.type === "file"
+              ? `<span class="cluster" style="gap:var(--space-1);">${FILE_ICON} ${escapeHtml(e.name)}</span>`
+              : `<button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(e.path)}">${e.type === "drive" ? DRIVE_ICON : FOLDER_ICON} ${escapeHtml(e.name)}${e.label ? ` (${escapeHtml(e.label)})` : ""}</button>`}
+              ${e.hidden || e.system || e.link ? `<span class="muted" style="font-size:var(--fs-xs);">${[e.hidden && "versteckt", e.system && "System", e.link && "Verknüpfung"].filter(Boolean).join(", ")}</span>` : ""}</th>
+            <td data-label="Größe" class="num">${e.type === "drive" ? `${fmtBytes(e.free)} frei von ${fmtBytes(e.size)}` : e.type === "file" ? fmtBytes(e.size) : ""}</td>
+            <td data-label="Geändert" style="font-size:var(--fs-xs);">${e.modified ? escapeHtml(new Date(e.modified).toLocaleString("de-DE")) : ""}</td>
+            <td data-label="Aktionen"><div class="cluster">
+              ${e.type === "file" ? `<button type="button" class="btn btn-ghost btn-sm" data-download="${escapeHtml(e.path)}">Herunterladen</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-hash="${escapeHtml(e.path)}">SHA-256</button>` : ""}
+              ${e.type !== "drive" && mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-rename="${escapeHtml(e.path)}" data-name="${escapeHtml(e.name)}">Umbenennen</button>` : ""}
+              ${e.type !== "drive" && mayDelete ? `<button type="button" class="btn btn-ghost btn-sm" data-delete="${escapeHtml(e.path)}" data-dir="${e.type === "dir" ? 1 : 0}">Löschen</button>` : ""}
+            </div></td>
+          </tr>`).join("")}
+        </tbody>
+      </table>
+      </div>
+      <p id="files-status" role="status" class="muted" style="font-size:var(--fs-sm);"></p>`;
+    const status = panel.querySelector("#files-status");
+    panel.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => open(b.dataset.go)));
+    panel.querySelector("[data-reload]").addEventListener("click", () => open(current));
+    panel.querySelector("[data-mkdir]")?.addEventListener("click", async () => {
+      const name = prompt("Name des neuen Ordners:");
+      if (!name) return;
+      await simple("FILE_MKDIR", { path: `${current.replace(/\\$/, "")}\\${name}` });
+    });
+    panel.querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
+      const newName = prompt("Neuer Name:", b.dataset.name);
+      if (!newName || newName === b.dataset.name) return;
+      await simple("FILE_RENAME", { path: b.dataset.rename, newName });
+    }));
+    panel.querySelectorAll("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
+      const dir = b.dataset.dir === "1";
+      if (!confirm(`${dir ? "Ordner samt Inhalt" : "Datei"} löschen?\n\n${b.dataset.delete}\n\nDas lässt sich nicht rückgängig machen.`)) return;
+      await simple("FILE_DELETE", { path: b.dataset.delete, recursive: dir });
+    }));
+    panel.querySelectorAll("[data-hash]").forEach((b) => b.addEventListener("click", async () => {
+      status.textContent = "Berechnet …";
+      const c = await rmmRun(agent.id, "FILE_HASH", { path: b.dataset.hash });
+      status.textContent = c.status === "success" ? `${b.dataset.hash}: ${c.result.sha256}` : rmmFailureText(c);
+    }));
+    panel.querySelectorAll("[data-download]").forEach((b) => b.addEventListener("click", () => download(b.dataset.download, status)));
+    panel.querySelector("[data-upload]")?.addEventListener("change", (e) => upload(e.target.files[0], status));
+  }
+
+  async function simple(type, params) {
+    try {
+      const c = await rmmRun(agent.id, type, params);
+      if (c.status !== "success") alert(rmmFailureText(c));
+    } catch (err) { alert(err.message); }
+    open(current);
+  }
+
+  // Herunterladen: der Agent schickt die Datei in Blöcken an den Server; sobald sie dort
+  // vollständig und geprüft ist, holt der Browser sie.
+  async function download(path, status) {
+    status.textContent = `Holt ${path} vom Gerät …`;
+    try {
+      const t = await api(`/api/agents/${agent.id}/files/pull`, { method: "POST", body: JSON.stringify({ path }) });
+      for (let i = 0; i < 600; i++) {
+        const s = await api(`/api/transfers/${t.transferId}`);
+        if (s.status === "ready" || s.status === "done") {
+          status.textContent = `${s.file_name}: ${fmtBytes(s.size)}, SHA-256 ${s.sha256.slice(0, 16)}… — Download startet.`;
+          const a = document.createElement("a");
+          a.href = `/api/transfers/${t.transferId}/file`;
+          a.download = s.file_name;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return;
+        }
+        if (s.status === "failed" || s.status === "expired") { status.textContent = `Fehlgeschlagen: ${s.detail || s.status}`; return; }
+        status.textContent = `Überträgt … ${fmtBytes(s.received)}`;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    } catch (err) { status.textContent = err.message; }
+  }
+
+  async function upload(file, status) {
+    if (!file) return;
+    if (file.size > 512 * 1024 * 1024) { alert("Höchstens 512 MB."); return; }
+    const target = `${current.replace(/\\$/, "")}\\${file.name}`;
+    const overwrite = confirm(`„${file.name}" nach ${current} hochladen?\n\nOK = hochladen und eine vorhandene Datei gleichen Namens ersetzen.\nAbbrechen = nicht hochladen.`);
+    if (!overwrite) return;
+    status.textContent = `Lädt ${file.name} auf den Server …`;
+    try {
+      const res = await fetch(`/api/agents/${agent.id}/files/push?path=${encodeURIComponent(target)}&overwrite=1`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `Fehler ${res.status}`);
+      status.textContent = "Auf dem Server — das Gerät holt die Datei …";
+      const c = await api(`/api/commands/${body.commandId}?wait=25`);
+      status.textContent = c.done ? (c.status === "success" ? c.output : rmmFailureText(c)) : "Das Gerät arbeitet noch daran — später aktualisieren.";
+      open(current);
+    } catch (err) { status.textContent = err.message; }
+  }
+
+  open("");
+}
+
+// --- Registry ------------------------------------------------------------------------------------
+
+function renderRegistryTool(panel, agent) {
+  let hive = "HKLM", path = "";
+  const mayWrite = can("rmm.registry.write");
+
+  async function open(h, p) {
+    hive = h; path = p;
+    panel.innerHTML = loadingHtml("Lädt Schlüssel …");
+    let c;
+    try { c = await rmmRun(agent.id, "REG_LIST", p ? { hive: h, path: p } : { hive: h }); }
+    catch (err) { panel.innerHTML = rmmErrorHtml(err.message, false); return; }
+    if (c.status !== "success" || !c.result) {
+      panel.innerHTML = rmmErrorHtml(rmmFailureText(c));
+      panel.querySelector("[data-tool-retry]")?.addEventListener("click", () => open(h, p));
+      return;
+    }
+    draw(c.result);
+  }
+
+  function draw(r) {
+    const parts = r.path ? r.path.split("\\") : [];
+    panel.innerHTML = `
+      <div class="toolbar">
+        <label class="sr-only" for="reg-hive">Zweig</label>
+        <select id="reg-hive">${["HKLM", "HKCU", "HKCR", "HKU", "HKCC"].map((x) => `<option ${x === hive ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <input type="text" id="reg-path" class="mono" aria-label="Pfad" value="${escapeHtml(r.path)}" style="flex:1; min-width:16rem;">
+        <button type="button" class="btn btn-ghost btn-sm" data-goto>Öffnen</button>
+        ${mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-newkey>Neuer Schlüssel …</button><button type="button" class="btn btn-ghost btn-sm" data-newval>Neuer Wert …</button>` : ""}
+      </div>
+      <p class="muted" style="font-size:var(--fs-sm);">HKCU ist die Registry des Agenten (SYSTEM). Die Einstellungen angemeldeter Benutzer stehen unter HKU\\&lt;SID&gt;.</p>
+      <div class="grid-auto" style="grid-template-columns:minmax(12rem,1fr) 2fr; align-items:start;">
+        <section class="card">
+          <h3 style="margin-top:0;">Schlüssel</h3>
+          <ul class="run-list">
+            ${parts.length ? `<li><button type="button" class="btn btn-ghost btn-sm" data-key="${escapeHtml(parts.slice(0, -1).join("\\"))}">..</button></li>` : ""}
+            ${r.subkeys.map((k) => `<li><button type="button" class="btn btn-ghost btn-sm" data-key="${escapeHtml(r.path ? `${r.path}\\${k}` : k)}">${FOLDER_ICON} ${escapeHtml(k)}</button></li>`).join("") || '<li class="muted">keine Unterschlüssel</li>'}
+          </ul>
+          ${mayWrite && r.path ? `<button type="button" class="btn btn-ghost btn-sm" data-delkey>Diesen Schlüssel löschen …</button>` : ""}
+        </section>
+        <section class="card">
+          <h3 style="margin-top:0;">Werte</h3>
+          <div class="table-scroll"><table class="data-table is-compact is-cards">
+            <caption class="sr-only">Werte</caption>
+            <thead><tr><th scope="col">Name</th><th scope="col">Typ</th><th scope="col">Daten</th>${mayWrite ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
+            <tbody>${r.values.map((v) => `<tr>
+              <th scope="row" data-label="Name" class="mono">${escapeHtml(v.name || "(Standard)")}</th>
+              <td data-label="Typ" class="mono" style="font-size:var(--fs-xs);">${escapeHtml(v.type)}</td>
+              <td data-label="Daten" class="mono" style="font-size:var(--fs-xs); word-break:break-all;">${escapeHtml(v.data)}</td>
+              ${mayWrite ? `<td data-label="Aktionen"><div class="cluster"><button type="button" class="btn btn-ghost btn-sm" data-edit="${escapeHtml(v.name)}" data-type="${escapeHtml(v.type)}">Ändern …</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-delval="${escapeHtml(v.name)}">Löschen</button></div></td>` : ""}
+            </tr>`).join("") || `<tr><td colspan="4" class="muted">keine Werte</td></tr>`}</tbody>
+          </table></div>
+        </section>
+      </div>`;
+    panel.querySelector("#reg-hive").addEventListener("change", (e) => open(e.target.value, ""));
+    panel.querySelector("[data-goto]").addEventListener("click", () => open(panel.querySelector("#reg-hive").value, panel.querySelector("#reg-path").value.replace(/^\\+|\\+$/g, "")));
+    panel.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => open(hive, b.dataset.key)));
+    const write = async (type, params, question) => {
+      if (question && !confirm(question)) return;
+      try {
+        const c = await rmmRun(agent.id, type, { hive, ...params });
+        if (c.status !== "success") alert(rmmFailureText(c));
+      } catch (err) { alert(err.message); }
+    };
+    panel.querySelector("[data-newkey]")?.addEventListener("click", async () => {
+      const name = prompt("Name des neuen Unterschlüssels:");
+      if (!name) return;
+      await write("REG_CREATE_KEY", { path: r.path ? `${r.path}\\${name}` : name });
+      open(hive, r.path);
+    });
+    panel.querySelector("[data-delkey]")?.addEventListener("click", async () => {
+      await write("REG_DELETE_KEY", { path: r.path }, `Schlüssel ${hive}\\${r.path} samt allen Unterschlüsseln löschen?`);
+      open(hive, parts.slice(0, -1).join("\\"));
+    });
+    const editValue = async (name, type, data) => {
+      const answer = await rmmDialog(`
+        <h2>${name === null ? "Neuer Wert" : `Wert ${escapeHtml(name || "(Standard)")}`}</h2>
+        <form id="rv-form" class="stack">
+          <div class="field"><label for="rv-name">Name</label><input id="rv-name" class="mono" value="${escapeHtml(name || "")}" ${name !== null ? "readonly" : ""}></div>
+          <div class="field"><label for="rv-type">Typ</label><select id="rv-type">${["REG_SZ", "REG_EXPAND_SZ", "REG_DWORD", "REG_QWORD", "REG_MULTI_SZ", "REG_BINARY"].map((t) => `<option ${t === type ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+          <div class="field"><label for="rv-data">Daten</label><textarea id="rv-data" rows="4" class="mono">${escapeHtml(data || "")}</textarea>
+            <p class="hint">DWORD/QWORD dezimal oder 0x…; Mehrfachzeichenfolge: eine Zeile je Eintrag; Binär: Hex-Ziffern.</p></div>
+          <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+        </form>`, "rv-form", (form) => ({ name: form.querySelector("#rv-name").value, type: form.querySelector("#rv-type").value, data: form.querySelector("#rv-data").value }));
+      if (!answer) return;
+      await write("REG_SET_VALUE", { path: r.path, name: answer.name, type: answer.type, data: answer.data });
+      open(hive, r.path);
+    };
+    panel.querySelector("[data-newval]")?.addEventListener("click", () => editValue(null, "REG_SZ", ""));
+    panel.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+      const v = r.values.find((x) => x.name === b.dataset.edit);
+      // DWORD/QWORD werden als "0x… (dezimal)" angezeigt — zum Bearbeiten nur die Dezimalzahl.
+      const m = /\((\d+)\)$/.exec(v.data || "");
+      editValue(v.name, v.type, m && (v.type === "REG_DWORD" || v.type === "REG_QWORD") ? m[1] : v.data);
+    }));
+    panel.querySelectorAll("[data-delval]").forEach((b) => b.addEventListener("click", async () => {
+      await write("REG_DELETE_VALUE", { path: r.path, name: b.dataset.delval }, `Wert „${b.dataset.delval || "(Standard)"}" löschen?`);
+      open(hive, r.path);
+    }));
+  }
+
+  open("HKLM", "");
+}
+
+// --- Live-Terminal ----------------------------------------------------------------------------
+
+function renderTerminalTool(panel, agent) {
+  const shells = [
+    ...(can("rmm.terminal.powershell") ? [["powershell", "PowerShell"]] : []),
+    ...(can("rmm.terminal.cmd") ? [["cmd", "CMD"]] : []),
+  ];
+  panel.innerHTML = `
+    <section class="card stack">
+      <div class="toolbar">
+        <label class="sr-only" for="term-shell">Shell</label>
+        <select id="term-shell">${shells.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+        <button type="button" class="btn btn-primary btn-sm" data-open>Terminal öffnen</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-close hidden>Beenden</button>
+        <span class="spacer"></span>
+        <span id="term-state" role="status" class="muted" style="font-size:var(--fs-sm);">nicht verbunden</span>
+      </div>
+      <pre id="term-out" class="terminal-screen" aria-live="polite" aria-label="Terminal-Ausgabe"></pre>
+      <form id="term-form" class="cluster" style="flex-wrap:nowrap;">
+        <label class="sr-only" for="term-in">Eingabe</label>
+        <input id="term-in" class="mono" autocomplete="off" spellcheck="false" disabled placeholder="Befehl eingeben, Enter sendet" style="flex:1;">
+        <button type="submit" class="btn btn-ghost btn-sm" disabled>Senden</button>
+      </form>
+      <p class="hint" style="margin:0;">Läuft als SYSTEM. Jede Eingabe wird protokolliert. Programme, die ein eigenes Konsolenfenster brauchen, gehen hier nicht — dafür gibt es Remote Desktop.</p>
+    </section>`;
+  const out = panel.querySelector("#term-out");
+  const input = panel.querySelector("#term-in");
+  const state = panel.querySelector("#term-state");
+  const openBtn = panel.querySelector("[data-open]");
+  const closeBtn = panel.querySelector("[data-close]");
+  let sid = null, after = 0, alive = false;
+  const history = [];
+  let histPos = 0;
+
+  const write = (text) => {
+    out.textContent += text;
+    if (out.textContent.length > 400000) out.textContent = out.textContent.slice(-300000);
+    out.scrollTop = out.scrollHeight;
+  };
+
+  async function pump() {
+    while (alive && sid) {
+      try {
+        const r = await api(`/api/terminal/${sid}/output?after=${after}&wait=20`);
+        for (const c of r.chunks) { write(c.text); after = c.seq; }
+        if (r.agentSeen) state.textContent = "verbunden";
+        if (r.closed) { stop(`beendet: ${r.closeReason || ""}`); return; }
+      } catch (err) {
+        state.textContent = err.message;
+        await new Promise((res) => setTimeout(res, 3000));
+      }
+      // Die Sitzung gehört zu dieser Ansicht — wird sie verlassen, endet auch das Lauschen.
+      if (!document.body.contains(panel)) { alive = false; api(`/api/terminal/${sid}/close`, { method: "POST" }).catch(() => {}); }
+    }
+  }
+
+  function stop(text) {
+    alive = false;
+    state.textContent = text;
+    input.disabled = true;
+    panel.querySelector("#term-form button").disabled = true;
+    openBtn.hidden = false;
+    closeBtn.hidden = true;
+  }
+
+  openBtn.addEventListener("click", async () => {
+    openBtn.disabled = true;
+    state.textContent = "öffnet …";
+    try {
+      const r = await api(`/api/agents/${agent.id}/terminal`, { method: "POST", body: JSON.stringify({ shell: panel.querySelector("#term-shell").value }) });
+      sid = r.sessionId; after = 0; alive = true;
+      out.textContent = "";
+      state.textContent = "wartet auf den Agenten …";
+      input.disabled = false;
+      panel.querySelector("#term-form button").disabled = false;
+      openBtn.hidden = true;
+      closeBtn.hidden = false;
+      input.focus();
+      pump();
+    } catch (err) {
+      state.textContent = err.message;
+    } finally {
+      openBtn.disabled = false;
+    }
+  });
+  closeBtn.addEventListener("click", async () => {
+    if (sid) await api(`/api/terminal/${sid}/close`, { method: "POST" }).catch(() => {});
+    stop("beendet");
+  });
+  panel.querySelector("#term-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!sid || !alive) return;
+    const text = input.value;
+    input.value = "";
+    if (text) { history.push(text); histPos = history.length; }
+    write(`> ${text}\n`);
+    try { await api(`/api/terminal/${sid}/input`, { method: "POST", body: JSON.stringify({ text }) }); }
+    catch (err) { write(`[${err.message}]\n`); }
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowUp" && histPos > 0) { histPos--; input.value = history[histPos]; e.preventDefault(); }
+    else if (e.key === "ArrowDown" && histPos < history.length) { histPos++; input.value = history[histPos] || ""; e.preventDefault(); }
+    else if (e.key === "c" && e.ctrlKey && !input.value && sid) {
+      e.preventDefault();
+      api(`/api/terminal/${sid}/input`, { method: "POST", body: JSON.stringify({ text: "\u0003" }) }).catch(() => {});
+    }
+  });
+}
+
+RMM_TOOLS.push(
+  { key: "dateien", label: "Dateien", group: "Zugriff", perm: "rmm.files.read", render: renderFilesTool },
+  { key: "registry", label: "Registry", group: "Zugriff", perm: "rmm.registry.read", render: renderRegistryTool },
+  { key: "terminal", label: "Terminal", group: "Zugriff", perm: "rmm.terminal.powershell", render: renderTerminalTool },
+);

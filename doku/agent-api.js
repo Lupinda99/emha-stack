@@ -403,7 +403,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     return out;
   }
 
-  function requireAgent(handler) {
+  // bucket/limit: eigener Zähler für Kanäle mit vielen kleinen Anfragen (Terminal-Ausgabe,
+  // Dateiblöcke) — sie sollen weder die Befehlsabfrage verdrängen noch von ihr verdrängt werden.
+  function requireAgent(handler, { bucket = "", limit = 0 } = {}) {
     return async (req, res) => {
       const token = bearerOf(req);
       const agent = await agentFromToken(token);
@@ -412,7 +414,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Agent soll aufhören, Daten zu liefern, bis ein Mensch den Kunden wiederherstellt — 410
       // statt 401/403, damit ein Collector das von einem echten Zugangsproblem unterscheiden kann.
       if (agent.customer_deleted_at) return res.status(410).json({ error: "Kunde gelöscht" });
-      if (rateLimited(`a${agent.id}`)) return res.status(429).json({ error: "Zu viele Anfragen." });
+      const limited = bucket
+        ? rateLimit.limited(`agent:${bucket}:a${agent.id}`, limit || RATE_LIMIT_PER_MINUTE)
+        : rateLimited(`a${agent.id}`);
+      if (limited) return res.status(429).json({ error: "Zu viele Anfragen." });
       return handler(req, res, agent);
     };
   }
@@ -1205,6 +1210,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       res.json({ ok: true });
     })
   );
+
+  // Für die weiteren Agent-Kanäle (Dateiübertragung, Live-Terminal): dieselbe Anmeldung,
+  // dieselbe Ratenbegrenzung, derselbe Umgang mit gesperrten Agenten und gelöschten Kunden.
+  return { requireAgent };
 }
 
 // --- Massenwiderruf je Enrollment-Profil (Sicherheitsbericht 1.9, AP-8) ----------------------

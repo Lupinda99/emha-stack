@@ -49,12 +49,27 @@ internal static class CommandRunner
         ["RUN_CMD"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1)),
         ["PATCH_SCAN"] = new("job", "patchMode", "", TimeSpan.FromMinutes(30)),
         ["PATCH_INSTALL"] = new("job", "patchMode", "", TimeSpan.FromHours(3) + TimeSpan.FromMinutes(5)),
+        ["FILE_LIST"] = new("interactive", "filesAccess", "", TimeSpan.FromMinutes(2)),
+        ["FILE_HASH"] = new("interactive", "filesAccess", "", TimeSpan.FromMinutes(10)),
+        ["FILE_MKDIR"] = new("interactive", "filesAccess", "full", TimeSpan.FromMinutes(1)),
+        ["FILE_RENAME"] = new("interactive", "filesAccess", "full", TimeSpan.FromMinutes(1)),
+        ["FILE_DELETE"] = new("interactive", "filesAccess", "full", TimeSpan.FromMinutes(10)),
+        ["FILE_COPY"] = new("job", "filesAccess", "full", TimeSpan.FromMinutes(30)),
+        ["FILE_MOVE"] = new("job", "filesAccess", "full", TimeSpan.FromMinutes(30)),
+        ["FILE_PULL"] = new("job", "filesAccess", "", TimeSpan.FromMinutes(60)),
+        ["FILE_PUSH"] = new("job", "filesAccess", "full", TimeSpan.FromMinutes(60)),
+        ["REG_LIST"] = new("interactive", "registryAccess", "", TimeSpan.FromMinutes(1)),
+        ["REG_SET_VALUE"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
+        ["REG_DELETE_VALUE"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
+        ["REG_CREATE_KEY"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
+        ["REG_DELETE_KEY"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
+        ["TERMINAL_OPEN"] = new("interactive", "terminalEnabled", "", TimeSpan.FromMinutes(1)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
     // eigene Laufzeitgrenze (run_limit_seconds, Migration 024). Eine Installation, die kurz vor Ende
     // des Wartungsfensters beginnt, darf fertig werden.
-    public static bool RunsPastExpiry(string type) => type is "PATCH_INSTALL" or "PATCH_SCAN" or "RUN_SCRIPT" or "RUN_POWERSHELL" or "RUN_CMD";
+    public static bool RunsPastExpiry(string type) => type is "PATCH_INSTALL" or "PATCH_SCAN" or "RUN_SCRIPT" or "RUN_POWERSHELL" or "RUN_CMD" or "FILE_PULL" or "FILE_PUSH";
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
 
@@ -138,6 +153,36 @@ internal static class CommandRunner
                 }
                 case "COLLECT_LOGS":
                     return new Outcome(true, 0, TailOfLog(15000));
+                case "FILE_LIST":
+                    return FileTools.List(Str(pars, "path"));
+                case "FILE_HASH":
+                    return FileTools.Hash(Str(pars, "path"));
+                case "FILE_MKDIR":
+                    return FileTools.Mkdir(Str(pars, "path"));
+                case "FILE_RENAME":
+                    return FileTools.Rename(Str(pars, "path"), Str(pars, "newName"));
+                case "FILE_DELETE":
+                    return FileTools.Delete(Str(pars, "path"), Bool(pars, "recursive"));
+                case "FILE_COPY":
+                    return FileTools.CopyOrMove(Str(pars, "path"), Str(pars, "target"), move: false, ct);
+                case "FILE_MOVE":
+                    return FileTools.CopyOrMove(Str(pars, "path"), Str(pars, "target"), move: true, ct);
+                case "FILE_PULL":
+                    return await FileTools.PullAsync(new ApiClient(serverUrl), Config.LoadCredential(), pars, ct);
+                case "FILE_PUSH":
+                    return await FileTools.PushAsync(new ApiClient(serverUrl), Config.LoadCredential(), pars, ct);
+                case "REG_LIST":
+                    return RegistryTools.List(Str(pars, "hive"), Str(pars, "path"));
+                case "REG_SET_VALUE":
+                    return RegistryTools.SetValue(Str(pars, "hive"), Str(pars, "path"), Str(pars, "name"), Str(pars, "type"), Str(pars, "data"));
+                case "REG_DELETE_VALUE":
+                    return RegistryTools.DeleteValue(Str(pars, "hive"), Str(pars, "path"), Str(pars, "name"));
+                case "REG_CREATE_KEY":
+                    return RegistryTools.CreateKey(Str(pars, "hive"), Str(pars, "path"));
+                case "REG_DELETE_KEY":
+                    return RegistryTools.DeleteKey(Str(pars, "hive"), Str(pars, "path"));
+                case "TERMINAL_OPEN":
+                    return TerminalTools.Open(new ApiClient(serverUrl), Config.LoadCredential(), pars);
                 case "PATCH_SCAN":
                     return PatchTools.Scan(ct);
                 case "PATCH_INSTALL":

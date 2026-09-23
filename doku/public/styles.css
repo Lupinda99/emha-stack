@@ -1813,3 +1813,21 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .run-output.is-command { border-style: dashed; }
 .run-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .run-item summary { cursor: pointer; }
+
+/* Live-Terminal (rmm-access-ui.js): fester dunkler Grund in beiden Themes — eine Konsole ist dunkel,
+   und die Schrift darin braucht ihren Kontrast unabhängig vom Seitenthema. Die Höhe ist begrenzt:
+   hier ist inneres Scrollen richtig (Playbook §2 meint Karten, nicht Konsolen). */
+.terminal-screen {
+  background: #0f1419;
+  color: #e6e1cf;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  min-height: 18rem;
+  max-height: 32rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  margin: 0;
+}

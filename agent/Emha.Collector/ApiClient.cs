@@ -12,6 +12,9 @@ namespace Emha.Collector;
 internal sealed class ApiClient
 {
     private readonly HttpClient _http;
+    // Eigener Client für Dateiübertragungen: der gemeinsame bricht nach 60 s ab, eine große Datei
+    // braucht länger. Heartbeat und Befehle behalten ihre kurze Grenze.
+    private static readonly HttpClient Long = new() { Timeout = TimeSpan.FromMinutes(30) };
     private readonly string _baseUrl;
 
     public ApiClient(string baseUrl)
@@ -199,6 +202,85 @@ internal sealed class ApiClient
     // die Wiederholung serverseitig unschädlich.
     public Task<Result> SendResultAsync(string credential, string commandId, string json) =>
         PostWithRetryAsync($"/api/agent/v1/commands/{Uri.EscapeDataString(commandId)}/result", json, credential);
+
+    // --- Weitere Kanäle (Dateiübertragung, Live-Terminal) ----------------------------------------
+    //
+    // Ohne Wiederholung: die Aufrufer wiederholen selbst, wo es Sinn ergibt (ein Dateiblock kennt
+    // seinen Versatz, ein Terminal fragt ohnehin gleich wieder).
+
+    public async Task<Result> GetAsync(string credential, string path, TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}{path}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            if (timeout is { } t) cts.CancelAfter(t);
+            using var response = await _http.SendAsync(request, cts.Token);
+            return new Result(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync(cts.Token));
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, 0, ex.Message);
+        }
+    }
+
+    public async Task<Result> PostJsonAsync(string credential, string path, string json, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}{path}")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await _http.SendAsync(request, ct);
+            return new Result(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, 0, ex.Message);
+        }
+    }
+
+    public async Task<Result> PutBytesAsync(string credential, string path, byte[] data, int count, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, $"{_baseUrl}{path}")
+            {
+                Content = new ByteArrayContent(data, 0, count),
+            };
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await Long.SendAsync(request, ct);
+            return new Result(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, 0, ex.Message);
+        }
+    }
+
+    // Eine Datei vom Server in eine lokale Datei streamen (nicht in den Speicher).
+    public async Task<Result> DownloadToFileAsync(string credential, string path, string target, CancellationToken ct = default)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}{path}");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+            using var response = await Long.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode) return new Result(false, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+            await using (var src = await response.Content.ReadAsStreamAsync(ct))
+            await using (var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None))
+                await src.CopyToAsync(dst, ct);
+            return new Result(true, response.StatusCode, "");
+        }
+        catch (Exception ex)
+        {
+            return new Result(false, 0, ex.Message);
+        }
+    }
 
     public static string Describe(Result r) =>
         r.Status == 0 ? $"keine Verbindung ({r.Body})" : $"HTTP {(int)r.Status}: {Trim(r.Body)}";
