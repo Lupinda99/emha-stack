@@ -171,17 +171,17 @@ test("Leistungsnachweis: Kilometer-Spalte am Ende der CSV, Summe je Zeitart und 
   assert.equal(csvRes.status, 200);
   const csvLines = csvRes.text.replace(/^﻿/, "").split("\r\n");
   assert.equal(csvLines[0], report.CSV_HEADER.join(";"));
-  assert.equal(csvLines[0].split(";").pop(), "Kilometer");
+  assert.equal(csvLines[0].split(";").slice(-2)[0], "Kilometer");
   const rzLines = csvLines.filter((l) => l.startsWith("RZ;"));
-  assert.ok(rzLines.some((l) => l.endsWith(";20,0")), rzLines.join("\n"));
-  assert.ok(rzLines.some((l) => l.startsWith("RZ;Summe") && l.endsWith(";40,0")), rzLines.join("\n"));
+  assert.ok(rzLines.some((l) => l.endsWith(";20,0;taetigkeit")), rzLines.join("\n"));
+  assert.ok(rzLines.some((l) => l.startsWith("RZ;Summe") && l.endsWith(";40,0;taetigkeit")), rzLines.join("\n"));
 
   const invoiceRes = await call("GET", `/api/reports/leistungsnachweis?customerId=${custId}&from=${TODAY}&to=${TODAY}&format=invoice-csv`);
   const invLines = invoiceRes.text.replace(/^﻿/, "").split("\r\n");
   assert.equal(invLines[0], nachweisPdf.INVOICE_HEADER.join(";"));
-  assert.equal(invLines[0].split(";").pop(), "Kilometer");
-  assert.ok(invLines.some((l) => l.startsWith("RZ;") && l.endsWith(";20,0")), invLines.join("\n"));
-  assert.ok(invLines.some((l) => l.startsWith("Gesamt;") && l.endsWith(";40,0")), invLines.join("\n"));
+  assert.equal(invLines[0].split(";").slice(-2)[0], "Kilometer");
+  assert.ok(invLines.some((l) => l.startsWith("RZ;") && l.endsWith(";20,0;taetigkeit")), invLines.join("\n"));
+  assert.ok(invLines.some((l) => l.startsWith("Gesamt;") && l.endsWith(";40,0;")), invLines.join("\n"));
 
   // PDF: kein Absturz mit einer RZ-Zeile in der Tabelle.
   const pdfRes = await call("GET", `/api/reports/leistungsnachweis?customerId=${custId}&from=${TODAY}&to=${TODAY}&format=pdf`);

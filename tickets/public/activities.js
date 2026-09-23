@@ -419,7 +419,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
     if (r.error) { showFormError(overlay, r.error); return; }
     if (entry) await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
     else await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
-    lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
+    if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
     overlay.remove();
     if (onSaved) onSaved();
   });

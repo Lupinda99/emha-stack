@@ -192,12 +192,13 @@ test("Zeiteintrag, Kontingentverbrauch, Leistungsnachweis-Summen und CSV-Kopfzei
   const text = bytes.toString("utf8");
   assert.equal(text.charCodeAt(0), 0xfeff);
   const lines = text.slice(1).split("\r\n");
-  assert.equal(lines[0], "Zeitart;Zeitart-Bezeichnung;Ticket;Titel;Datum;Mitarbeiter;Betrifft;Ort;Beschreibung;Minuten erfasst;Minuten abgerechnet;Abrechnung;Kilometer");
-  // Ohne Angabe gilt die Vorgabe AZ0, billable:false wird zu AZOB („ohne Berechnung"). Letzte
-  // Spalte „Kilometer" bleibt leer — keine der Tätigkeiten hier ist Reisezeit.
-  assert.equal(lines[1], `AZ0;AZ0 – Normale Arbeit;T-1001;Drucker druckt nicht;${today};Anna Schmidt;;remote;Fernwartung;90;90;abrechenbar;`);
-  assert.ok(lines.some((l) => l.startsWith("AZOB;") && l.endsWith(";30;;ohne Berechnung;")), lines.join("\n"));
-  assert.ok(lines.includes("Summe;;;;;;;;;120;90;;"), lines.join("\n"));
+  // Vorletzte Spalte „Kilometer" (leer ohne Reisezeit), letzte „Typ".
+  assert.equal(lines[0], "Zeitart;Zeitart-Bezeichnung;Ticket;Titel;Datum;Mitarbeiter;Betrifft;Ort;Beschreibung;Minuten erfasst;Minuten abgerechnet;Abrechnung;Kilometer;Typ");
+  // Ohne Angabe gilt die Vorgabe AZ0, billable:false wird zu AZOB („ohne Berechnung"). "Typ" am
+  // Ende kennzeichnet Tätigkeits- gegenüber Materialzeilen (typ=material, siehe materials.test.js).
+  assert.equal(lines[1], `AZ0;AZ0 – Normale Arbeit;T-1001;Drucker druckt nicht;${today};Anna Schmidt;;remote;Fernwartung;90;90;abrechenbar;;taetigkeit`);
+  assert.ok(lines.some((l) => l.startsWith("AZOB;") && l.endsWith(";30;;ohne Berechnung;;taetigkeit")), lines.join("\n"));
+  assert.ok(lines.includes("Summe;;;;;;;;;120;90;;;taetigkeit"), lines.join("\n"));
 });
 
 test("Dashboard zählt Status, SLA-Verletzungen, meine Tickets", async () => {

@@ -562,6 +562,69 @@ function createApp() {
     return info.lastInsertRowid;
   }
 
+  // --- Materialien (Vorbild Altsystem Docbee, Block „Materialien") --------------------------------
+  // Kein Artikelstamm: `name`/`article_no`/`unit`/`unit_price_cents` sind reiner Freitext je Zeile,
+  // Vorschläge kommen aus den zuletzt benutzten Kombinationen (GET /api/materials/suggest).
+  function materialRow(m, names) {
+    return {
+      id: m.id,
+      ticketId: m.ticket_id,
+      customerId: m.customer_id,
+      name: m.name,
+      articleNo: m.article_no,
+      quantity: m.quantity,
+      unit: m.unit,
+      unitPriceCents: m.unit_price_cents,
+      // Netto-Summe der Zeile; bleibt null (statt 0), solange der Preis offen ist — eine 0 läse
+      // sich wie ein Nulltarif.
+      totalCents: m.unit_price_cents != null ? Math.round(m.quantity * m.unit_price_cents) : null,
+      serialNo: m.serial_no,
+      note: m.note,
+      usedOn: m.used_on,
+      createdBy: m.created_by,
+      createdByName: m.created_by ? names.get(m.created_by) || m.created_by : null,
+      createdAt: m.created_at,
+      updatedAt: m.updated_at,
+    };
+  }
+
+  // Die gespeicherte Zeile in der Form, die V.validateMaterial als `existing` erwartet.
+  function materialInput(m) {
+    return {
+      name: m.name, articleNo: m.article_no, quantity: m.quantity, unit: m.unit,
+      unitPriceCents: m.unit_price_cents, serialNo: m.serial_no, note: m.note, usedOn: m.used_on,
+    };
+  }
+
+  // Ändern/Löschen darf, wer das Material erfasst hat, oder ein Admin — dieselbe Regel wie bei
+  // Tätigkeiten (mayEditActivity), nur ohne die Zuschreibung „für einen Kollegen erfasst".
+  function mayEditMaterial(row, u) {
+    return u.isAdmin || row.created_by === u.username;
+  }
+
+  // Materialliste eines Tickets samt Netto-Summe — geteilt von Ticketakte und GET …/materials.
+  // Offene Preise (totalCents null) zählen nicht mit.
+  function ticketMaterials(ticketId, names) {
+    const materials = db.prepare("SELECT * FROM ticket_materials WHERE ticket_id = ? ORDER BY used_on ASC, id ASC").all(ticketId)
+      .map((m) => materialRow(m, names));
+    return { materials, materialsTotalCents: materials.reduce((s, m) => s + (m.totalCents || 0), 0) };
+  }
+
+  function insertMaterial(ticket, v, { actor, now }) {
+    const info = db
+      .prepare(
+        `INSERT INTO ticket_materials (ticket_id, customer_id, name, article_no, quantity, unit, unit_price_cents, serial_no, note, used_on, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        ticket.id, ticket.customer_id, v.name, v.articleNo, v.quantity, v.unit, v.unitPriceCents, v.serialNo, v.note,
+        v.usedOn || todayIso(now), actor || null, now, now
+      );
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
+    addEvent(ticket.id, actor, "material_added", { name: v.name, quantity: v.quantity, unit: v.unit }, now);
+    return info.lastInsertRowid;
+  }
+
   function ticketRow(row, now, names) {
     return {
       id: row.id,
@@ -1941,6 +2004,8 @@ function createApp() {
     t.activitySummary = AT.summarize(t.timeEntries, types);
     t.activityDefault = AT.defaultFor(db, { contract, username: u.username });
     t.appointments = APPT.forTicket(db, row.id, names);
+    // Materialien (Karte „Materialien" direkt unter „Tätigkeiten").
+    Object.assign(t, ticketMaterials(row.id, names));
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -1988,6 +2053,10 @@ function createApp() {
       // folgen dem Ticket, sonst zählte die Zeit beim alten Kunden weiter.
       if (val.customerId !== row.customer_id || contractId !== row.contract_id) {
         db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = ? WHERE ticket_id = ?").run(val.customerId, contractId, row.id);
+      }
+      // Materialien tragen nur den Kunden denormalisiert (keinen Vertrag) — folgen genauso.
+      if (val.customerId !== row.customer_id) {
+        db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(val.customerId, row.id);
       }
     })();
     res.json({ ok: true });
@@ -2246,6 +2315,7 @@ function createApp() {
           db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = NULL WHERE ticket_id = ?").run(changes.customerId, row.id);
+          db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(changes.customerId, row.id);
           addEvent(row.id, u.username, "customer", { from: row.customer_id, to: changes.customerId, bulk: true }, now);
           touched = true;
         }
@@ -2371,6 +2441,7 @@ function createApp() {
         comments: count("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?"),
         times: count("SELECT COUNT(*) AS n FROM time_entries WHERE ticket_id = ?"),
         minutes: db.prepare("SELECT COALESCE(SUM(minutes), 0) AS n FROM time_entries WHERE ticket_id = ?").get(source.id).n,
+        materials: count("SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?"),
         attachments: count("SELECT COUNT(*) AS n FROM attachments WHERE ticket_id = ?"),
         tags: count("SELECT COUNT(*) AS n FROM ticket_tags WHERE ticket_id = ?"),
         watchers: N.watchers(db, source.id).length,
@@ -2402,6 +2473,9 @@ function createApp() {
         .run(target.id, target.customer_id, target.contract_id, source.id).changes;
       // Geplante Termine gehören zur Arbeit, nicht zur Nummer — sie ziehen ins Ziel mit.
       db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id);
+      // Materialien ebenso (nur Kunde, keinen Vertrag).
+      const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = ? WHERE ticket_id = ?")
+        .run(target.id, target.customer_id, source.id).changes;
       // Beobachter der Quelle beobachten künftig das Ziel. Der Melder der Quelle kommt dazu,
       // sofern es zu seiner Adresse einen bekannten Benutzer gibt — Beobachter sind Benutzernamen,
       // eine reine E-Mail-Adresse lässt sich nicht eintragen.
@@ -2416,13 +2490,13 @@ function createApp() {
 
       db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
       setStatus(source, "geschlossen", u.username, now);
-      addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, attachments }, now);
-      addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, attachments }, now);
+      addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, attachments }, now);
+      addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, attachments }, now);
       if (v.value.comment) {
         db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(target.id, u.username || "unbekannt", v.value.comment, now);
       }
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id IN (?, ?)").run(now, source.id, target.id);
-      return { comments, times, attachments };
+      return { comments, times, materials, attachments };
     })();
 
     const updated = q.ticket.get(target.id);
@@ -2800,6 +2874,91 @@ function createApp() {
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
+  // --- Materialien -----------------------------------------------------------------------------
+  // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
+  // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
+  app.get("/api/materials/suggest", (req, res) => {
+    const term = String(req.query.q || "").trim();
+    // Kein Artikelstamm: die letzten 500 passenden Zeilen scannen und je Kombination (Name,
+    // Artikelnummer, Einheit) die JÜNGSTE behalten — deren Preis ist „der letzte Preis".
+    const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const rows = db
+      .prepare(
+        `SELECT name, article_no, unit, unit_price_cents FROM ticket_materials
+         WHERE name LIKE ? ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT 500`
+      )
+      .all(like);
+    const seen = new Map();
+    for (const r of rows) {
+      const key = `${r.name}\u0000${r.article_no || ""}\u0000${r.unit}`;
+      if (!seen.has(key)) seen.set(key, { name: r.name, articleNo: r.article_no, unit: r.unit, unitPriceCents: r.unit_price_cents });
+      if (seen.size >= 20) break;
+    }
+    res.json({ suggestions: [...seen.values()] });
+  });
+
+  app.get("/api/tickets/:id/materials", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    res.json(ticketMaterials(row.id, userDisplayNames()));
+  });
+
+  app.post("/api/tickets/:id/materials", (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const v = V.validateMaterial(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const u = authUser(req);
+    const now = Date.now();
+    const id = db.transaction(() => insertMaterial(row, v.value, { actor: u.username, now }))();
+    res.status(201).json({ id });
+  });
+
+  // PATCH ändert: nicht gesendete Felder bleiben, wie sie sind (wie bei updateActivity).
+  function updateMaterial(req, res, row) {
+    const u = authUser(req);
+    if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es ändern" });
+    const ticket = q.ticket.get(row.ticket_id);
+    if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
+    const v = V.validateMaterial(req.body, { existing: materialInput(row) });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const x = v.value;
+    const now = Date.now();
+    db.transaction(() => {
+      db.prepare(
+        `UPDATE ticket_materials SET name = ?, article_no = ?, quantity = ?, unit = ?, unit_price_cents = ?, serial_no = ?, note = ?, used_on = ?, updated_at = ? WHERE id = ?`
+      ).run(x.name, x.articleNo, x.quantity, x.unit, x.unitPriceCents, x.serialNo, x.note, x.usedOn || row.used_on, now, row.id);
+      addEvent(row.ticket_id, u.username, "material_changed", {
+        name: row.name !== x.name ? { from: row.name, to: x.name } : undefined,
+        quantity: row.quantity !== x.quantity ? { from: row.quantity, to: x.quantity } : undefined,
+      }, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
+    })();
+    res.json({ ok: true });
+  }
+  app.patch("/api/materials/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM ticket_materials WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    return updateMaterial(req, res, row);
+  });
+
+  app.delete("/api/materials/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM ticket_materials WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const u = authUser(req);
+    if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es löschen" });
+    const now = Date.now();
+    db.transaction(() => {
+      db.prepare("DELETE FROM ticket_materials WHERE id = ?").run(row.id);
+      // Wie beim Löschen einer Tätigkeit: kein Papierkorb, der Verlauf hält fest, was verschwand.
+      addEvent(row.ticket_id, u.username, "material_deleted", { name: row.name, quantity: row.quantity, unit: row.unit }, now);
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
+    })();
+    res.json({ ok: true });
+  });
 
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------
   app.get("/api/recurring", (req, res) => {

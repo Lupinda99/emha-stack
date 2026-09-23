@@ -85,6 +85,35 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
     t.entries.push(entry);
   }
 
+  // Materialien: eigener Abschnitt (kein Vermischen mit den Tätigkeits-Summen oben), gefiltert auf
+  // denselben Kunden und Zeitraum (used_on), optional auf ein Ticket eingeschränkt.
+  const matParams = [customerId, from, to];
+  let matTicketSql = "";
+  if (ticketId) {
+    matTicketSql = " AND m.ticket_id = ?";
+    matParams.push(ticketId);
+  }
+  const materialRows = db
+    .prepare(
+      `SELECT m.id, m.ticket_id, m.name, m.article_no, m.quantity, m.unit, m.unit_price_cents, m.serial_no, m.used_on, m.created_by,
+              t.number, t.title, u.name AS created_by_name
+       FROM ticket_materials m
+       JOIN tickets t ON t.id = m.ticket_id
+       LEFT JOIN users_seen u ON u.username = m.created_by
+       WHERE m.customer_id = ? AND m.used_on >= ? AND m.used_on <= ?${matTicketSql}
+       ORDER BY m.used_on ASC, m.id ASC`
+    )
+    .all(...matParams);
+  const materials = materialRows.map((m) => ({
+    id: m.id, ticketId: m.ticket_id, ticketNumber: m.number, ticketTitle: m.title,
+    name: m.name, articleNo: m.article_no, quantity: m.quantity, unit: m.unit,
+    unitPriceCents: m.unit_price_cents,
+    totalCents: m.unit_price_cents != null ? Math.round(m.quantity * m.unit_price_cents) : null,
+    serialNo: m.serial_no, usedOn: m.used_on,
+    createdBy: m.created_by, createdByName: m.created_by_name || m.created_by,
+  }));
+  const materialsTotalCents = materials.reduce((s, m) => s + (m.totalCents || 0), 0);
+
   const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(customerId).map((c) => {
     const mine = allEntries.filter((x) => x.contractId === c.id);
     const billableMinutesInRange = mine.filter((x) => x.billable).reduce((s, x) => s + x.minutes, 0);
@@ -108,7 +137,14 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
     activityTypes: groupByActivity({ tickets: [...byTicket.values()] }, types),
     totals,
     contracts,
+    materials,
+    materialsTotalCents,
   };
+}
+
+// Menge deutsch formatiert, ohne unnötige Nachkommastellen (max. 3, wie bei der Erfassung).
+function qtyText(q) {
+  return Number(q).toLocaleString("de-DE", { maximumFractionDigits: 3 });
 }
 
 // Tätigkeiten nach Zeitart gruppiert, in der Reihenfolge der Zeitarten. Arbeitet auch auf einem
@@ -154,9 +190,15 @@ function csvCell(v) {
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-// „Kilometer" steht am Ende (nicht zwischen den bestehenden Spalten), damit ein vorhandener
-// CSV-Import beim Kunden nicht plötzlich in der falschen Spalte landet.
-const CSV_HEADER = ["Zeitart", "Zeitart-Bezeichnung", "Ticket", "Titel", "Datum", "Mitarbeiter", "Betrifft", "Ort", "Beschreibung", "Minuten erfasst", "Minuten abgerechnet", "Abrechnung", "Kilometer"];
+// „Kilometer" und „Typ" stehen am Ende (nicht zwischen den bestehenden Spalten), damit ein
+// vorhandener CSV-Import beim Kunden nicht plötzlich in der falschen Spalte landet. „Typ"
+// unterscheidet Tätigkeits- von Materialzeilen (taetigkeit/material).
+const CSV_HEADER = ["Zeitart", "Zeitart-Bezeichnung", "Ticket", "Titel", "Datum", "Mitarbeiter", "Betrifft", "Ort", "Beschreibung", "Minuten erfasst", "Minuten abgerechnet", "Abrechnung", "Kilometer", "Typ"];
+
+// Cent → „1.234,50 EUR" für die Materialzeilen im CSV.
+function euroText(cents) {
+  return `${(cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR`;
+}
 
 function billingWord(billable) {
   return billable ? "abrechenbar" : "ohne Berechnung";
@@ -183,15 +225,28 @@ function toCsv(report) {
       add([
         g.code, g.label, `T-${e.ticketNumber}`, e.ticketTitle, e.workedOn, e.authorName, e.subjectName || "",
         LOCATION_WORDS[e.location] || e.location || "", e.description || "", e.minutes, g.billable ? e.billedMinutes : "", billingWord(g.billable),
-        kmCell(e.km),
+        kmCell(e.km), "taetigkeit",
       ]);
     }
-    add([g.code, `Summe ${g.label}`, "", "", "", "", "", "", "", g.minutes, g.billable ? g.billedMinutes : "", billingWord(g.billable), kmCell(g.km)]);
+    add([g.code, `Summe ${g.label}`, "", "", "", "", "", "", "", g.minutes, g.billable ? g.billedMinutes : "", billingWord(g.billable), kmCell(g.km), "taetigkeit"]);
   }
   const billed = report.totals.billedMinutes != null ? report.totals.billedMinutes : report.totals.billableMinutes;
-  add(["Summe", "", "", "", "", "", "", "", "", report.totals.minutes, billed, "", kmCell(report.totals.km)]);
-  add(["Summe abrechenbar", "", "", "", "", "", "", "", "", report.totals.billableMinutes, billed, "abrechenbar", ""]);
-  add(["Summe ohne Berechnung", "", "", "", "", "", "", "", "", report.totals.nonBillableMinutes, "", "ohne Berechnung", ""]);
+  add(["Summe", "", "", "", "", "", "", "", "", report.totals.minutes, billed, "", kmCell(report.totals.km), "taetigkeit"]);
+  add(["Summe abrechenbar", "", "", "", "", "", "", "", "", report.totals.billableMinutes, billed, "abrechenbar", "", "taetigkeit"]);
+  add(["Summe ohne Berechnung", "", "", "", "", "", "", "", "", report.totals.nonBillableMinutes, "", "ohne Berechnung", "", "taetigkeit"]);
+
+  // Materialien: eigene Zeilen statt Vermischen mit den Zeitarten oben. Menge/Einheit/Artikel-Nr.
+  // stehen in der Beschreibung, der Preis (je Einheit) in der Abrechnungs-Spalte — so kommt keine
+  // weitere Spalte dazu (am wenigsten brechende Form gegenüber dem bestehenden Export).
+  const materials = report.materials || [];
+  for (const m of materials) {
+    const priceWord = m.unitPriceCents != null ? `${euroText(m.unitPriceCents)}/${m.unit}` : "Preis offen";
+    const desc = `${qtyText(m.quantity)} ${m.unit} ${m.name}${m.articleNo ? ` (Art.-Nr. ${m.articleNo})` : ""}${m.serialNo ? `, Seriennr. ${m.serialNo}` : ""}`;
+    add(["", "Material", `T-${m.ticketNumber}`, m.ticketTitle, m.usedOn, m.createdByName || "", "", "", desc, "", "", priceWord, "", "material"]);
+  }
+  if (materials.length) {
+    add(["", "Summe Material", "", "", "", "", "", "", "", "", "", euroText(report.materialsTotalCents || 0), "", "material"]);
+  }
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 
@@ -201,4 +256,4 @@ function validateRange(from, to) {
   return null;
 }
 
-module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, kmCell, addKm, LOCATION_WORDS };
+module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, kmCell, addKm, LOCATION_WORDS, qtyText };

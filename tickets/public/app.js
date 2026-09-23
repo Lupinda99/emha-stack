@@ -2014,7 +2014,7 @@ function eventTextFor(e) {
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
-  if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en))` : `In T-${p.other} zusammengeführt`;
+  if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""})` : `In T-${p.other} zusammengeführt`;
   if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
@@ -2026,6 +2026,9 @@ function eventTextFor(e) {
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
   if (e.kind === "time_deleted") return `Tätigkeit gelöscht: ${fmtHm(p.minutes)} vom ${fmtDay(p.workedOn)}`;
+  if (e.kind === "material_added") return `Material erfasst: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
+  if (e.kind === "material_changed") return `Material geändert${p.name ? `: ${p.name.from} → ${p.name.to}` : ""}${p.quantity ? ` (Menge ${p.quantity.from} → ${p.quantity.to})` : ""}`;
+  if (e.kind === "material_deleted") return `Material gelöscht: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
   if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
@@ -2238,6 +2241,7 @@ function detailBarHtml(t, timerRunning) {
     <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Stoppen" : "Zeit messen"}</button>
     <button type="button" class="btn btn-secondary btn-sm" data-bar="plan">${PLAN_CAL_ICON} Termin planen</button>
     <button type="button" class="btn btn-ghost btn-sm" data-bar="top">Nach oben</button>
@@ -2270,6 +2274,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
     <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-travel">Reisezeit erfassen</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-material">Material hinzufügen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-complaint">Reklamation anlegen …<span class="menu-hint">neues Ticket, verknüpft</span></button>
@@ -2366,6 +2371,8 @@ async function renderTicketDetail(id) {
           ${quickActivityFormHtml(t)}
           ${activityTableHtml(t.timeEntries)}
         </section>
+
+        ${materialsCardHtml(t)}
 
         <section class="card" data-fold="comm" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
@@ -2526,6 +2533,7 @@ async function renderTicketDetail(id) {
     if (act === "status") patch({ status: b.dataset.status });
     else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
     else if (act === "travel") openNewTravel();
+    else if (act === "material") openAddMaterialDialog(t, render);
     else if (act === "timer") document.getElementById("hdr-timer").click();
     else if (act === "plan") openAppointmentDialog({ ticket: t });
     else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -2567,6 +2575,7 @@ async function renderTicketDetail(id) {
   });
   document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
+  document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
@@ -2599,6 +2608,9 @@ async function renderTicketDetail(id) {
   // --- Tätigkeiten ---
   wireQuickActivityForm(t, { onSaved: () => render() });
   currentDetailTicket = t;
+
+  // --- Materialien ---
+  wireMaterialsCard(t, { onSaved: () => render() });
 
   // Verlauf: „Alles" / „Technische Aktivität" / „Kundenkommunikation"
   view.querySelectorAll(".log-chip").forEach((chip) =>
@@ -3282,6 +3294,14 @@ async function loadReport({ focusInvoice = false } = {}) {
         <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
     </section>
+    ${r.materials && r.materials.length > 0 ? `<section class="card" style="margin-top:var(--space-4);">
+      <h3>Materialien</h3>
+      <div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Materialien im Zeitraum</caption>
+        <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col" class="num">Menge</th><th scope="col">Einheit</th><th scope="col">Bezeichnung</th><th scope="col">Seriennr.</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Summe</th></tr></thead>
+        <tbody>${r.materials.map((m) => `<tr><td>${fmtDay(m.usedOn)}</td><td><a href="#/tickets/${m.ticketId}" class="mono">T-${m.ticketNumber}</a></td><td class="num">${fmtQty(m.quantity)}</td><td>${escapeHtml(m.unit)}</td><td class="act-desc-cell">${escapeHtml(m.name)}${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}</td><td>${m.serialNo ? escapeHtml(m.serialNo) : "—"}</td><td class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : "Preis offen"}</td><td class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : "—"}</td></tr>`).join("")}</tbody>
+        <tfoot><tr><th scope="row" colspan="7">Summe netto</th><td class="num"><strong>${fmtEuroCents(r.materialsTotalCents)}</strong></td></tr></tfoot>
+      </table></div>
+    </section>` : ""}
   `;
   document.getElementById("rp-print").addEventListener("click", () => window.print());
   if (focusInvoice) document.getElementById("rp-invoice").focus();
@@ -4208,6 +4228,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
   wireNotifications();
   wireTimerBar();
   view.addEventListener("click", onActivityRowAction);
+  view.addEventListener("click", onMaterialRowAction);
   wireInlineEditing();
   if (!location.hash) history.replaceState(null, "", "#/overview");
   render();

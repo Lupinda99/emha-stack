@@ -78,14 +78,15 @@ test("Rechnungsexport: Positionen je Zeitart mit abgerechneter Dauer, Stundensat
   const csv = nachweisPdf.invoiceCsv(report);
   const lines = csv.slice(1).split("\r\n");
   assert.equal(lines[0], nachweisPdf.INVOICE_HEADER.join(";"));
-  // Letzte Spalte „Kilometer": leer, keine der Positionen hier ist Reisezeit.
-  assert.equal(lines[1], "AZ0;Einzelabrechnung;T-1001;02.03.2026;Netzteil;Röntgen-PC;vor Ort;90;90;1,50;120,00;180,00;");
+  // Vorletzte Spalte „Kilometer" (leer ohne Reisezeit), letzte „Typ".
+  assert.equal(lines[1], "AZ0;Einzelabrechnung;T-1001;02.03.2026;Netzteil;Röntgen-PC;vor Ort;90;90;1,50;120,00;180,00;;taetigkeit");
   assert.ok(lines[2].startsWith("AZ0;Sammelzeile;"));
   assert.ok(lines[3].includes("Kulanz (ohne Berechnung)"));
-  assert.ok(lines[3].endsWith(";30;0;0,00;;0,00;"), lines[3]);
+  assert.ok(lines[3].endsWith(";30;0;0,00;;0,00;;taetigkeit"), lines[3]);
   assert.ok(lines[5].startsWith("AZN;Einzelabrechnung;T-1001;04.03.2026;Nachts neu gestartet;;;50;90;1,50;120,00;180,00"), lines[5]);
-  // Gesamt: erfasst 170, abgerechnet 180 Minuten = 3 Stunden = 360 EUR.
-  assert.equal(lines[7], "Gesamt;;;;;;;170;180;3,00;;360,00;");
+  // Gesamt: erfasst 170, abgerechnet 180 Minuten = 3 Stunden = 360 EUR. Typ bleibt leer (die Zeile
+  // fasst ggf. Tätigkeiten UND Materialien zusammen, hier keine Materialien).
+  assert.equal(lines[7], "Gesamt;;;;;;;170;180;3,00;;360,00;;");
 });
 
 test("Rechnungsexport: Zeiten ohne Vertrag stehen ohne Stundensatz und Betrag", () => {
@@ -125,7 +126,7 @@ test("HTTP: format=invoice-csv liefert die Rechnungspositionen des Kunden", asyn
   assert.ok(r.text.includes("Sammelzeile"));
   assert.ok(r.text.includes("Nacharbeit (Kulanz) (ohne Berechnung)"), r.text);
   // 90 Minuten AZ0 zu 120 EUR = 180,00 EUR; die Kulanz-Zeit (AZOB) zählt nicht mit.
-  assert.ok(lines.some((l) => l.startsWith("Gesamt;") && l.endsWith(";120;90;1,50;;180,00;")), r.text);
+  assert.ok(lines.some((l) => l.startsWith("Gesamt;") && l.endsWith(";120;90;1,50;;180,00;;")), r.text);
 });
 
 test("HTTP: ticketId schränkt den Nachweis auf ein Ticket ein, fremdes Ticket ist 400", async () => {

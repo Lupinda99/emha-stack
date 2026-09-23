@@ -104,7 +104,9 @@ function defaultFor(db, { contract, username } = {}) {
   if (fromContract) return { code: fromContract, source: "vertrag" };
   if (username) {
     const last = db
-      .prepare("SELECT activity_type AS code FROM time_entries WHERE author = ? AND activity_type IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT 1")
+      // Reisezeit (RZ) zählt nicht als „zuletzt benutzt" — sonst wäre nach jeder Anfahrt die
+      // nächste normale Tätigkeit ebenfalls Reisezeit.
+      .prepare("SELECT activity_type AS code FROM time_entries WHERE author = ? AND activity_type IS NOT NULL AND activity_type <> 'RZ' ORDER BY created_at DESC, id DESC LIMIT 1")
       .get(username);
     const fromLast = last ? active(last.code) : null;
     if (fromLast) return { code: fromLast, source: "zuletzt" };
