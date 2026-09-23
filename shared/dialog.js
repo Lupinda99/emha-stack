@@ -44,6 +44,8 @@
 
   function onKeydown(ev) {
     if (!active) return;
+    // Schon behandelt (z. B. Esc schließt nur die Vorschlagsliste eines Feldes, combobox.js).
+    if (ev.defaultPrevented) return;
     if (ev.key === "Escape") {
       ev.preventDefault();
       ev.stopPropagation();

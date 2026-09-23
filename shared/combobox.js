@@ -16,6 +16,8 @@
 (function () {
   if (window.stackCombobox) return;
   const MAX = 50;
+  // Nur Textfelder. Ein Zahlenfeld mit Vorschlägen (VLAN in doku) behält seine Pfeiltasten.
+  const TEXTISH = new Set(["text", "search", "email", "url", "tel"]);
   let pop = null;
   let input = null;
   let items = [];
@@ -49,6 +51,7 @@
 
   function place() {
     if (!pop || !input) return;
+    if (!input.isConnected) return close(); // Feld samt Ansicht neu gerendert: kein focusout
     const r = input.getBoundingClientRect();
     const below = window.innerHeight - r.bottom;
     const h = Math.min(pop.scrollHeight, 320);
@@ -60,6 +63,7 @@
   }
 
   function render() {
+    if (!input || !input.isConnected) return close();
     const q = input.value.trim().toLowerCase();
     const all = listOf(input);
     items = (q ? all.filter((o) => (o.value + " " + o.label).toLowerCase().includes(q)) : all).slice(0, MAX);
@@ -125,6 +129,7 @@
   }
 
   function adopt(el) {
+    if (!TEXTISH.has(el.type)) return false;
     if (!el.hasAttribute("list")) return !!el.getAttribute("data-combo-list");
     el.setAttribute("data-combo-list", el.getAttribute("list"));
     el.removeAttribute("list");
@@ -154,8 +159,12 @@
     if (ev.target !== input) return;
     const open = pop && pop.matches(":popover-open");
     if (ev.key === "ArrowDown") {
+      if (!open) {
+        render();
+        if (pop && pop.matches(":popover-open")) ev.preventDefault();
+        return;
+      }
       ev.preventDefault();
-      if (!open) return render();
       highlight(Math.min(items.length - 1, active + 1));
     } else if (ev.key === "ArrowUp") {
       if (!open) return;
@@ -163,17 +172,19 @@
       highlight(Math.max(0, active - 1));
     } else if (ev.key === "Enter" && open && active >= 0) {
       ev.preventDefault();
-      ev.stopPropagation();
+      ev.stopImmediatePropagation();
       choose(active);
     } else if (ev.key === "Escape" && open) {
-      // Nur die Liste schließen, nicht den Dialog darum herum.
+      // Nur die Liste schließen, nicht den Dialog darum herum. stopImmediatePropagation, weil
+      // dialog.js ebenfalls in der Capture-Phase an document lauscht.
       ev.preventDefault();
-      ev.stopPropagation();
+      ev.stopImmediatePropagation();
       close();
     } else if (ev.key === "Tab" && open) {
       close();
     }
   }, true);
+  document.addEventListener("submit", () => close(), true);
   window.addEventListener("resize", () => place());
   document.addEventListener("scroll", () => place(), true);
 

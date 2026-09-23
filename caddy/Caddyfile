@@ -26,6 +26,10 @@
 	request_header -X-Authentik-Meta-App
 	request_header -X-Authentik-Meta-Version
 	request_header -X-Internal-Auth
+	# Akteur/Herkunft setzen nur interne Aufrufe (Container zu Container, nicht über Caddy).
+	# Aus dem Browser würden sie sonst einen fremden Namen ins Änderungsprotokoll schreiben.
+	request_header -X-Actor
+	request_header -X-Origin-App
 }
 
 (security_headers) {
