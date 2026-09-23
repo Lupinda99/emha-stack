@@ -2034,6 +2034,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
+  if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
   return e.kind;
 }
 
@@ -2276,6 +2277,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     <button type="button" class="menu-item" role="menuitem" id="m-plan">Termin planen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-travel">Reisezeit erfassen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-material">Material hinzufügen</button>
+    <button type="button" class="menu-item" role="menuitem" id="m-protocol">Protokoll anlegen …<span class="menu-hint">mit Unterschrift</span></button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
     <button type="button" class="menu-item" role="menuitem" id="m-complaint">Reklamation anlegen …<span class="menu-hint">neues Ticket, verknüpft</span></button>
@@ -2374,6 +2376,8 @@ async function renderTicketDetail(id) {
         </section>
 
         ${materialsCardHtml(t)}
+
+        ${protocolsCardHtml(t)}
 
         <section class="card" data-fold="comm" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
@@ -2577,6 +2581,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-edit").addEventListener("click", () => openTicketDialog(t));
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
+  document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));
   document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
@@ -2612,6 +2617,9 @@ async function renderTicketDetail(id) {
 
   // --- Materialien ---
   wireMaterialsCard(t, { onSaved: () => render() });
+
+  // --- Einsatzprotokolle ---
+  wireProtocolsCard(t, { onSaved: () => render() });
 
   // Verlauf: „Alles" / „Technische Aktivität" / „Kundenkommunikation"
   view.querySelectorAll(".log-chip").forEach((chip) =>

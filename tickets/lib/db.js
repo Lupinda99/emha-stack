@@ -506,6 +506,31 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-23: Einsatzprotokoll (Vorbild Altsystem Docbee, „Protokoll anlegen"). Unveränderlicher
+  // Schnappschuss eines Einsatzes (content_json) samt Kundenunterschrift als PNG (darf NULL sein =
+  // „ohne Unterschrift"). Nummer fortlaufend je Ticket, nie wiederverwendet (lib/protocols.js).
+  // Keine eigene customer_id: hängt über ON DELETE CASCADE am Ticket (wie ticket_checklist).
+  {
+    version: 10,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_protocols (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+          number INTEGER NOT NULL,
+          work_date TEXT NOT NULL,
+          technician TEXT,
+          content_json TEXT NOT NULL,
+          signer_name TEXT,
+          signature_png BLOB,
+          signed_at INTEGER,
+          created_by TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_protocols_ticket_number ON ticket_protocols(ticket_id, number);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
