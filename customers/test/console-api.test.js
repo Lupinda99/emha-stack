@@ -372,3 +372,19 @@ test("Unbekannte Console-Pfade antworten mit JSON-404, nicht mit der Oberfläche
   assert.equal(r.status, 404);
   assert.equal(r.data.error, "Nicht gefunden");
 });
+
+test("Fan-out: Aufrufer mit Zeichen außerhalb Latin-1 kommt beim Modul an (UTF-8 als Latin-1 verpackt)", async () => {
+  const { callModule } = require("../lib/console/fanout");
+  let sent = null;
+  // Wie undici: Header-Werte über U+00FF sind ein Fehler.
+  const strictFetch = async (url, opts) => {
+    for (const v of Object.values(opts.headers)) if (/[^\u0000-ÿ]/.test(v)) throw new TypeError("invalid header value");
+    sent = opts.headers;
+    return { ok: true, status: 200, json: async () => ({ items: [] }) };
+  };
+  const r = await callModule("tickets", "/api/internal/attention", { secret: "s", actor: "łukasz.wójcik", groups: ["tool-tickets", "Büro"], fetchImpl: strictFetch });
+  assert.equal(r.ok, true);
+  const decode = (v) => Buffer.from(v, "latin1").toString("utf8");
+  assert.equal(decode(sent["X-Console-Actor"]), "łukasz.wójcik");
+  assert.equal(decode(sent["X-Console-Groups"]), "tool-tickets|Büro");
+});

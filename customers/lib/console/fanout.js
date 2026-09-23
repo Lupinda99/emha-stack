@@ -171,6 +171,10 @@ function sanitizeSummaryItems(raw, { maxItems = 8 } = {}) {
 // Gruppenliste für den Header: ganze Gruppen, nie eine halbe. `.slice(0, 500)` auf der fertigen
 // Zeichenkette hätte die letzte Gruppe mitten im Namen abgeschnitten (`tool-runbo`) — ein Modul,
 // das die Liste auswertet, würde daraus eine falsche Rechteentscheidung ableiten.
+function utf8Header(value) {
+  return Buffer.from(String(value), "utf8").toString("latin1").replace(/[\r\n\0]/g, " ");
+}
+
 function groupHeader(groups, max = 500) {
   const out = [];
   let length = 0;
@@ -205,8 +209,11 @@ async function callModule(slug, pathname, { secret, actor = "", groups = [], tim
       headers: {
         "X-Internal-Auth": secret || "",
         "X-Origin-App": "customers",
-        "X-Console-Actor": String(actor || "").slice(0, 150),
-        "X-Console-Groups": groupHeader(groups),
+        // Header-Werte sind Byte-Folgen: fetch wirft bei Zeichen über U+00FF (etwa „ł" im
+        // Benutzernamen) und das Modul fiele für diesen Nutzer als „nicht erreichbar" aus. Deshalb
+        // UTF-8-Bytes als Latin-1 verpacken — genau das dekodieren die Apps mit headerUtf8().
+        "X-Console-Actor": utf8Header(String(actor || "").slice(0, 150)),
+        "X-Console-Groups": utf8Header(groupHeader(groups)),
         accept: "application/json",
       },
       signal: controller.signal,

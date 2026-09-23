@@ -139,7 +139,12 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     });
   });
 
-  router.get("/attention", limitBy(attentionLimiter), async (req, res) => {
+  // express.Router() erbt die Promise-Hülle aus server.js nicht: ohne sie hinge eine Anfrage, deren
+  // async-Handler ablehnt (z. B. Datenbankfehler), ohne Antwort. Fehler gehen an die zentrale
+  // Fehlerbehandlung der App (500 ohne Interna).
+  const safe = (handler) => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+
+  router.get("/attention", limitBy(attentionLimiter), safe(async (req, res) => {
     const c = ctx(req);
     const result = await attention(db, {
       ...fanoutOpts(c),
@@ -148,9 +153,9 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       username: c.username,
     });
     res.json(result);
-  });
+  }));
 
-  router.get("/search", limitBy(searchLimiter), async (req, res) => {
+  router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {
     const c = ctx(req);
     // Der Kunde kommt aus dem Query, sonst aus den Prefs — in beiden Fällen nur als Vorfilter
     // der Anzeige. Die Zielroute prüft ihr Recht selbst.
@@ -164,7 +169,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     }
     const result = await search(db, { ...fanoutOpts(c), q: req.query.q, limit: req.query.limit, customer: active });
     res.json(result);
-  });
+  }));
 
   router.get("/customers/:id/quick", (req, res) => {
     const c = ctx(req);

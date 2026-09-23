@@ -122,8 +122,12 @@ function parseCustomerCsv(text) {
   return { value: { delimiter, columns: columns.filter(Boolean), rows: out } };
 }
 
+// Schutz gegen CSV-Formelinjektion (wie tickets/lib/report.js): ein Name oder eine Notiz, die mit
+// = + - @ oder Tab beginnt, würde Excel sonst als Formel ausführen. Reine Zahlen und Telefonnummern
+// („+49 731 123-45") bleiben unberührt, sonst bekäme jeder Import-Rundlauf ein Apostroph davor.
 function csvCell(value) {
-  const s = value == null ? "" : String(value);
+  let s = value == null ? "" : String(value);
+  if (typeof value !== "number" && /^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s()/.,-]+$/.test(s)) s = `'${s}`;
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

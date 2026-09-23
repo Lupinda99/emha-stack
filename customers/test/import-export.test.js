@@ -114,6 +114,11 @@ test("Export respektiert den Filter und maskiert Semikolon in Feldern", async ()
   const csv = customersToCsv([{ name: 'Fies; "GmbH"', tags: ["a", "b"] }]);
   assert.match(csv, /"Fies; ""GmbH"""/);
   assert.match(csv, /a, b/);
+  // Formelinjektion: führendes = + - @ wird entschärft, Telefonnummern bleiben, wie sie sind.
+  const evil = customersToCsv([{ name: '=HYPERLINK("http://x.example","klick")', phone: "+49 731 123-45", notes: "@SUM(A1)", tags: [] }]);
+  assert.match(evil, /'=HYPERLINK/);
+  assert.match(evil, /;\+49 731 123-45;/);
+  assert.match(evil, /'@SUM\(A1\)/);
 });
 
 test("Vorlage zum Herunterladen hat dieselbe Kopfzeile", async () => {
