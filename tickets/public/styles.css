@@ -732,8 +732,10 @@ textarea.inline-editor { resize: vertical; }
 .detail-bar[hidden] { display: none; }
 .detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); }
 @media (max-width: 640px) {
-  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; }
-  .detail-bar-label { display: none; }
+  /* Am Telefon eine Zeile zum Wischen statt drei umgebrochener Zeilen über dem Inhalt. */
+  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; flex-wrap: nowrap; overflow-x: auto; }
+  .detail-bar .btn { flex: none; }
+  .detail-bar-label, .detail-bar [data-bar="top"] { display: none; }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
