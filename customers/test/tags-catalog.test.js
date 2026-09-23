@@ -41,12 +41,10 @@ test("normaler Nutzer: Katalog-Tag ist erlaubt, auch beim Anlegen", async () => 
   assert.equal(bad.status, 400);
 });
 
-test("normaler Nutzer: vorhandener Sondertag bleibt beim Speichern erlaubt", async () => {
-  const c = (await call("POST", "/api/internal/customers", { headers: INTERNAL, body: { name: "Altbestand KG", tags: ["Import-Sonder"] } })).data.customer;
-  // Import legt den Tag über rememberTags auch im Katalog an; für den Test wieder entfernen.
-  await call("DELETE", "/api/tags/Import-Sonder", { headers: ADMIN });
-  const r = await call("PUT", `/api/customers/${c.id}`, { headers: USER, body: { tags: ["Import-Sonder", "Wartung"] } });
-  assert.equal(r.status, 200);
+test("intern (Import, andere Apps): neue Tags bleiben erlaubt und landen im Katalog", async () => {
+  const r = await call("POST", "/api/internal/customers", { headers: INTERNAL, body: { name: "Altbestand KG", tags: ["Import-Sonder"] } });
+  assert.equal(r.status, 201);
+  assert.ok((await tagNames()).includes("Import-Sonder"));
 });
 
 test("Administrator: neuer Tag landet wie bisher im Katalog", async () => {
