@@ -377,6 +377,30 @@ function confirmDialog(message, confirmLabel = "Löschen") {
     overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
   });
 }
+
+// Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): zeigt die erfasste Zeit, warnt, wenn
+// noch keine Tätigkeit erfasst ist, und nennt nur, was der Server tatsächlich auslöst — eine Mail
+// an den Melder gibt es serverseitig ausschließlich beim Wechsel auf „gelöst" (setStatus/notify in
+// server.js), nie beim direkten Schließen.
+function confirmCloseDialog({ title, primaryLabel, totalMinutes, activityCount, mailTo }) {
+  return new Promise((resolve) => {
+    const overlay = openDialog(`
+      <h2>${escapeHtml(title)}</h2>
+      <dl class="facts">
+        <div><dt>Erfasste Zeit</dt><dd>${fmtHm(totalMinutes)} h</dd></div>
+      </dl>
+      ${activityCount === 0 ? `<p class="callout callout-warn">! Noch keine Tätigkeit erfasst</p>` : ""}
+      ${mailTo ? `<p class="hint">${MAIL_ICON} Melder ${escapeHtml(mailTo)} wird benachrichtigt</p>` : ""}
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
+        <button type="button" class="btn btn-primary" id="confirm-yes">${escapeHtml(primaryLabel)}</button>
+      </div>
+    `);
+    const finish = (result) => { overlay.remove(); resolve(result); };
+    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
+    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
+  });
+}
 function showFormError(overlay, message) {
   const el = overlay.querySelector(".form-error");
   if (el) { el.textContent = message; el.hidden = !message; }
@@ -1338,7 +1362,9 @@ async function renderTickets() {
     try {
       if (timerState) {
         if (!(await confirmDialog(`Es läuft schon eine Zeitmessung. Stoppen und für ${row.label} neu starten?`, "Neu starten"))) return;
-        await stopTimerAndLog();
+        // Beim Umstellen von der Liste aus nicht zum alten Ticket wegnavigieren — nur der Dialog
+        // dafür öffnet sich, das Umstellen selbst bleibt auf der Liste.
+        await stopTimerAndLog({ thenOpenTicket: false });
       }
       await api(`/api/tickets/${row.id}/timer/start`, { method: "POST" });
       await refreshTimerBar();
@@ -2177,20 +2203,26 @@ function wireInlineEditing() {
 // Aktionsleiste unten in der Akte: erscheint, sobald der Kopf mit seinen Knöpfen aus dem Bild
 // gescrollt ist — die häufigsten Handgriffe bleiben so immer eine Hand breit entfernt.
 let detailBarObserver = null;
+// Drei sichtbare Hauptknöpfe (Tätigkeit erfassen, Kommentar, Schließen/Lösen je nach Status wie
+// bisher) plus ein „Mehr"-Menü für den Rest (Nutzerwunsch 2026-09-23: „schlanker", eine Zeile auch
+// auf schmalen Schirmen). Das Menü ist dasselbe Bauteil wie in der Kopfzeile (moreMenuHtml,
+// shared/more-menu.js) — nur mit eigener Kennung, damit sie nicht mit „hdr-more" kollidiert.
 function detailBarHtml(t, timerRunning) {
   const next = t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
     : t.status === "geschlossen" ? { status: "offen", label: "Wieder öffnen" }
     : { status: "geloest", label: "Abschließen" };
+  const moreItems = `
+    <button type="button" class="menu-item" role="menuitem" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
+    <button type="button" class="menu-item" role="menuitem" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
+    <button type="button" class="menu-item" role="menuitem" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Zeitmessung stoppen" : "Zeit messen"}</button>
+    <button type="button" class="menu-item" role="menuitem" data-bar="plan">${PLAN_CAL_ICON} Termin planen</button>
+    <button type="button" class="menu-item" role="menuitem" data-bar="top">Nach oben</button>`;
   return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}" hidden>
     <span class="detail-bar-label">${escapeHtml(t.label)}</span>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
     <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="travel">${TRAVEL_ICON} Reisezeit</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="material">${PLUS_ICON} Material hinzufügen</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Stoppen" : "Zeit messen"}</button>
-    <button type="button" class="btn btn-secondary btn-sm" data-bar="plan">${PLAN_CAL_ICON} Termin planen</button>
-    <button type="button" class="btn btn-ghost btn-sm" data-bar="top">Nach oben</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
+    ${moreMenuHtml(moreItems, { id: "detail-bar-more" })}
   </div>`;
 }
 function wireDetailBar() {
@@ -2253,6 +2285,9 @@ async function renderTicketDetail(id) {
   const mailSetupUrl = moduleUrl("settings", "/#/email");
   const knowUrl = moduleUrl("know", "/", { customer: t.customerCentralId, title: t.title, fromTicket: t.number });
   const runbooksUrl = moduleUrl("runbooks", "/#/runs", { customer: t.customerCentralId });
+  // Timer gerade für dieses Ticket gestoppt: Dauer/Zeitart/Von–Bis gehören schon ins erste HTML
+  // des Schnellformulars (siehe timerPrefillFor in app.js, Abschnitt Zeitmessung).
+  const timerPrefill = timerPrefillFor(t.id);
   const timerRunning = !!(t.timer && t.timer.running);
 
   setHeader({
@@ -2311,7 +2346,7 @@ async function renderTicketDetail(id) {
         <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
           <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
           ${activitySummaryHtml(t)}
-          ${quickActivityFormHtml(t)}
+          ${quickActivityFormHtml(t, timerPrefill)}
           ${activityTableHtml(t.timeEntries)}
         </section>
 
@@ -2398,8 +2433,10 @@ async function renderTicketDetail(id) {
       </div>
 
       <aside class="stack side-col" aria-label="Weitere Angaben">
+        <!-- „Melder & Details" und „SLA" zu einer Karte zusammengelegt (Nutzerwunsch 2026-09-23):
+             gleiche Faktenliste, SLA als eigener Abschnitt darunter mit kleiner Zwischenüberschrift. -->
         <section class="card card-sm side-card" data-fold="side-details">
-          <h2 class="side-title">Melder &amp; Details</h2>
+          <h2 class="side-title">Details</h2>
           <dl class="facts">
             <div><dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd></div>
@@ -2411,29 +2448,32 @@ async function renderTicketDetail(id) {
             ${t.closedAt ? `<div><dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd></div>` : ""}
             ${t.contract && t.contract.usage ? `<div><dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd></div>` : ""}
           </dl>
-        </section>
-        <section class="card card-sm side-card" data-fold="side-sla">
-          <h2 class="side-title">SLA</h2>
+          <h3 class="side-subtitle">SLA</h3>
           <dl class="facts">
             ${slaRow(`Reaktion (${t.slaHours.responseHours} h)`, t.sla.response)}
             ${slaRow(`Lösung (${t.slaHours.resolveHours} h)`, t.sla.resolve)}
             ${t.firstResponseAt ? `<div><dt>Erste Antwort</dt><dd>${fmtDate(t.firstResponseAt)}</dd></div>` : `<div><dt>Erste Antwort</dt><dd class="is-empty">noch keine öffentliche Antwort</dd></div>`}
           </dl>
         </section>
-        <section class="card card-sm side-card no-print" id="kb-card" data-fold="side-kb">
-          <h2 class="side-title">Passendes Wissen</h2>
-          <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
-          ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
-        </section>
-        ${runbooksUrl ? `<section class="card card-sm side-card no-print" data-fold="side-runbook" data-fold-default="closed">
-          <h2 class="side-title">Runbook</h2>
-          <p class="muted">Passenden Ablauf für diesen Kunden starten.</p>
-          <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>
-        </section>` : ""}
-        <section class="card card-sm side-card" data-fold="side-statuslink" data-fold-default="closed">
-          <h2 class="side-title">Statuslink für den Melder</h2>
-          <p class="muted side-hint">Zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
-          ${maskedFieldHtml("status-link", t.statusUrl || "")}
+        <!-- „Passendes Wissen", „Runbook" und „Statuslink" zu einer Karte „Hilfen" zusammengelegt,
+             eingeklappt startend — das war schon selten gebraucht, jetzt sind es drei auf einmal. -->
+        <section class="card card-sm side-card no-print" data-fold="side-help" data-fold-default="closed">
+          <h2 class="side-title">Hilfen</h2>
+          <div class="side-sub">
+            <h3 class="side-subtitle">Passendes Wissen</h3>
+            <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
+            ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
+          </div>
+          ${runbooksUrl ? `<div class="side-sub">
+            <h3 class="side-subtitle">Runbook</h3>
+            <p class="muted">Passenden Ablauf für diesen Kunden starten.</p>
+            <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>
+          </div>` : ""}
+          <div class="side-sub">
+            <h3 class="side-subtitle">Statuslink für den Melder</h3>
+            <p class="muted side-hint">Zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
+            ${maskedFieldHtml("status-link", t.statusUrl || "")}
+          </div>
         </section>
       </aside>
     </div>
@@ -2468,6 +2508,20 @@ async function renderTicketDetail(id) {
     }
   }
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
+  // Rückfrage vorm Lösen/Schließen (Nutzerwunsch 2026-09-23): jeder Weg zu „geloest"/„geschlossen"
+  // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
+  async function confirmStatusIfNeeded(status) {
+    if (status !== "geloest" && status !== "geschlossen") return true;
+    return confirmCloseDialog({
+      title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
+      primaryLabel: status === "geloest" ? "Lösen" : "Schließen",
+      totalMinutes: t.totalMinutes,
+      activityCount: t.timeEntries.length,
+      // Die Gelöst-Mail an den Melder löst der Server nur beim Wechsel auf „geloest" aus
+      // (afterTicketChange/resolvedNow in server.js) — beim Schließen nie, deshalb hier so eng gefasst.
+      mailTo: status === "geloest" && canReply ? t.reporterEmail : null,
+    });
+  }
   // Statusauswahl statt Segmentleiste (Nutzerwunsch 2026-09-23): dieselbe PATCH-Logik wie zuvor am
   // Segment-Knopf. Ein natives <select> zeigt den neuen Wert schon vor dem Speichern an — schlägt
   // das PATCH fehl (oder bricht eine künftige Rückfrage ab), springt es auf den alten Status zurück.
@@ -2475,6 +2529,7 @@ async function renderTicketDetail(id) {
     const select = e.target;
     const value = select.value;
     if (value === t.status) return;
+    if (!(await confirmStatusIfNeeded(value))) { select.value = t.status; return; }
     const ok = await patch({ status: value });
     if (!ok) select.value = t.status;
   });
@@ -2490,7 +2545,7 @@ async function renderTicketDetail(id) {
     const b = e.target.closest("[data-bar]");
     if (!b) return;
     const act = b.dataset.bar;
-    if (act === "status") patch({ status: b.dataset.status });
+    if (act === "status") { if (await confirmStatusIfNeeded(b.dataset.status)) patch({ status: b.dataset.status }); }
     else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
     else if (act === "travel") openNewTravel();
     else if (act === "material") openAddMaterialDialog(t, render);
@@ -3326,36 +3381,59 @@ async function refreshTimerBar() {
 }
 
 // „Stoppen und erfassen" erfasst noch nichts (Spec 2.4): steht die Akte dieses Tickets offen,
-// landet die Dauer im Schnellformular und der Fokus in der Beschreibung; sonst öffnet der
-// Tätigkeitsdialog mit vorbelegter Dauer.
-let pendingTimerPrefill = null; // { ticketId, minutes }
+// landet die Dauer im Schnellformular und der Fokus in der Beschreibung; ist eine andere Seite
+// offen, öffnet sich die Akte des Tickets und macht dasselbe (Nutzerwunsch 2026-09-23). Zeitart ist
+// die Vertragsvorgabe (sonst die bisherige Vorbelegung), Von–Bis unter „Erweitert" nur, wenn Start
+// und Ende am selben Kalendertag liegen — sonst passt kein einzelnes Datumsfeld dazu.
+let pendingTimerPrefill = null; // { ticketId, minutes, activityType, workedOn?, startedAt?, endedAt? }
 
-async function stopTimerAndLog() {
+// `thenOpenTicket: false` ist der Sonderfall der Ticketliste (Zeitmessung auf ein anderes Ticket
+// umstellen, B19/row-act „timer"): dort soll das Umschalten nicht wegnavigieren — der Dialog bleibt
+// wie bisher ein nicht blockierendes Fenster über der Liste, fragt aber jetzt beim Verwerfen nach.
+async function stopTimerAndLog({ thenOpenTicket = true } = {}) {
   const r = await api("/api/timer/stop", { method: "POST" });
   timerState = null;
   paintTimerBar();
   const stopped = r.stopped;
+  const stoppedAt = Date.now();
+  const sameDay = localIsoDay(new Date(stopped.startedAt)) === localIsoDay(new Date(stoppedAt));
+  const extras = sameDay ? { workedOn: localIsoDay(new Date(stopped.startedAt)), startedAt: apptClock(stopped.startedAt), endedAt: apptClock(stoppedAt) } : {};
+  const activityType = stopped.activityDefault && stopped.activityDefault.code;
+  const prefill = { ticketId: stopped.ticketId, minutes: stopped.minutes, activityType, ...extras };
   if (activeTicketId === stopped.ticketId) {
-    pendingTimerPrefill = { ticketId: stopped.ticketId, minutes: stopped.minutes };
+    pendingTimerPrefill = prefill;
     render();
     return;
   }
-  openActivityDialog({
-    ticketId: stopped.ticketId,
-    ticketLabel: `${stopped.label} · ${stopped.title}`,
-    prefill: { minutes: stopped.minutes, note: `gemessen ${fmtHm(stopped.minutes)} h` },
-    onSaved: () => { flash("Tätigkeit erfasst."); render(); },
-  });
+  if (!thenOpenTicket) {
+    openActivityDialog({
+      ticketId: stopped.ticketId,
+      ticketLabel: `${stopped.label} · ${stopped.title}`,
+      prefill: { ...prefill, note: `gemessen ${fmtHm(stopped.minutes)} h` },
+      fromTimer: true,
+      onSaved: () => { flash("Tätigkeit erfasst."); render(); },
+    });
+    return;
+  }
+  pendingTimerPrefill = prefill;
+  navigate(`#/tickets/${stopped.ticketId}`);
 }
 
+// Baut die Vorbelegung fürs Schnellformular, solange sie zum gerade angezeigten Ticket gehört —
+// der Aufrufer (renderTicketDetail) braucht sie VOR dem Zeichnen, damit Dauer/Zeitart/Von–Bis
+// gleich im ersten HTML stehen statt hinterher per JS nachgetragen zu werden.
+function timerPrefillFor(ticketId) {
+  if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return {};
+  return { ...pendingTimerPrefill, openExtras: !!(pendingTimerPrefill.startedAt || pendingTimerPrefill.endedAt) };
+}
+
+// Räumt die Vorbelegung nach dem Zeichnen ab und lenkt auf die Beschreibung — die fehlt dann noch.
 function applyPendingTimerPrefill(ticketId) {
   if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return;
   const { minutes } = pendingTimerPrefill;
   pendingTimerPrefill = null;
-  const dur = document.getElementById("act-dur");
   const desc = document.getElementById("act-desc");
-  if (!dur || !desc) return;
-  dur.value = fmtHm(minutes);
+  if (!desc) return;
   const status = document.getElementById("act-status");
   if (status) { status.className = "autosave-status"; status.textContent = `Zeitmessung gestoppt: ${fmtHm(minutes)} h — Beschreibung ergänzen und erfassen.`; }
   desc.scrollIntoView({ block: "center" });

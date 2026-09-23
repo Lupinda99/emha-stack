@@ -346,7 +346,7 @@ function quickActivityFormHtml(t, prefill = {}) {
       <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
     </div>
     <details class="act-more"${prefill.openExtras ? " open" : ""}><summary>Erweitert <span class="muted">Datum, Von–Bis, Mitarbeiter, Ort, interne Notiz</span></summary>
-      ${activityExtraFieldsHtml("act", {})}
+      ${activityExtraFieldsHtml("act", { workedOn: prefill.workedOn, startedAt: prefill.startedAt, endedAt: prefill.endedAt })}
     </details>
     <p class="hint">Strg+Enter erfasst. <span class="autosave-status" id="act-status" role="status" aria-live="polite"></span></p>
     <p class="field-error form-error" hidden></p>
@@ -390,7 +390,11 @@ function restoreActivityFocus() {
 }
 
 // --- Tätigkeitsdialog (Bearbeiten, Timer außerhalb der Ticketakte) --------------------------------
-async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = null, prefill = {}, onSaved }) {
+// `fromTimer`: die Vorbelegung stammt aus einer gestoppten Zeitmessung (Liste stellt die Uhr auf ein
+// anderes Ticket um, siehe app.js `stopTimerAndLog`). Schließen ohne Speichern — Verwerfen-Knopf,
+// Escape, Klick daneben — fragt dann erst nach, ob die gemessene Zeit verworfen wird; sonst wäre sie
+// ohne Warnung weg (Nutzerwunsch 2026-09-23: „kein stilles Verwerfen gemessener Zeit").
+async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = null, prefill = {}, fromTimer = false, onSaved }) {
   await Promise.all([loadActivityTypes(), usersCache.length ? null : loadUsers().catch(() => [])]);
   // Vorbelegung darf Mitarbeiter und Datum überschreiben („Als Tätigkeit erfassen" aus einem Termin).
   const e = entry || { author: me.username, workedOn: todayIso(), ...prefill };
@@ -415,13 +419,22 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   wireSubjectControl(overlay, "actd", `/api/tickets/${ticketId}/subjects`, entry ? entry.subject : null);
   // Die Beschreibung ist das Feld, das beim Erfassen fehlt — dort beginnt die Eingabe.
   if (!entry) overlay.querySelector("#actd-desc").focus();
+  // Echtes Schließen (Dialog-Stapel, Fokusrückgabe) — bei fromTimer erst nach Rückfrage aufgerufen.
+  // overlay.remove() wird von openDialog selbst (Klick daneben) und der Fokusfalle (Escape) direkt
+  // aufgerufen, deshalb hier ersetzt statt zusätzlich verdrahtet.
+  const closeOverlay = overlay.remove.bind(overlay);
+  if (fromTimer && !entry) {
+    overlay.remove = () => {
+      confirmDialog("Gemessene Zeit verwerfen?", "Verwerfen").then((ok) => { if (ok) closeOverlay(); });
+    };
+  }
   wireDialogForm(overlay, "#actd-form", async () => {
     const r = readActivity(overlay, "actd");
     if (r.error) { showFormError(overlay, r.error); return; }
     if (entry) await api(`/api/tickets/${ticketId}/time/${entry.id}`, { method: "PATCH", body: r.value });
     else await api(`/api/tickets/${ticketId}/time`, { method: "POST", body: r.value });
     if (r.value.activityType !== "RZ") lastActivityTypeChoice = r.value.activityType || lastActivityTypeChoice;
-    overlay.remove();
+    closeOverlay();
     if (onSaved) onSaved();
   });
   overlay.querySelector("#actd-form").addEventListener("keydown", (ev) => {

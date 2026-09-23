@@ -531,6 +531,11 @@ section.card > .card-title { margin-bottom: var(--space-3); }
 .side-hint { font-size: var(--fs-xs); margin: 0 0 var(--space-2); }
 .side-card .facts { font-size: var(--fs-sm); }
 .side-card .kb-list + .btn { margin-top: var(--space-3); }
+/* Unterabschnitt einer zusammengelegten Seitenkarte („Details" mit SLA darunter, „Hilfen" mit
+   Wissen/Runbook/Statuslink) — kleine Zwischenüberschrift, etwas Abstand zum Abschnitt davor. */
+.side-card .facts + .side-subtitle { margin-top: var(--space-3); }
+.side-subtitle { margin: 0 0 var(--space-1); font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); }
+.side-sub + .side-sub { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 
 /* --- Tätigkeiten ------------------------------------------------------------------------------- */
 .act-type { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -743,12 +748,17 @@ textarea.inline-editor { resize: vertical; }
   box-shadow: var(--shadow-lg);
 }
 .detail-bar[hidden] { display: none; }
-.detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); }
+.detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); white-space: nowrap; }
+/* Das „Mehr"-Menü der Leiste öffnet sich nach OBEN statt nach unten (shared/tokens.css öffnet
+   Mehr-Menüs sonst immer nach unten) — die Leiste selbst schwebt am unteren Rand, nach unten wäre
+   die Liste größtenteils außerhalb des sichtbaren Bereichs. */
+.detail-bar .more-menu-list { top: auto; bottom: calc(100% + 4px); }
 @media (max-width: 640px) {
-  /* Am Telefon eine Zeile zum Wischen statt drei umgebrochener Zeilen über dem Inhalt. */
+  /* Nur noch drei Knöpfe plus Mehr-Menü (Nutzerwunsch 2026-09-23): passt jetzt mit Ticketnummer in
+     eine Zeile, statt sie wie zuvor bei acht Knöpfen zu verstecken. */
   .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; flex-wrap: nowrap; overflow-x: auto; }
-  .detail-bar .btn { flex: none; }
-  .detail-bar-label, .detail-bar [data-bar="top"] { display: none; }
+  .detail-bar .btn, .detail-bar .more-menu { flex: none; }
+  .detail-bar-label { flex: none; }
 }
 
 /* Planung (2026-09-23): Karte „Planung" in der Akte, Hinweis in der Ticketliste, Wochenansicht.
