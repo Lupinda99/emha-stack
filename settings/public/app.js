@@ -574,7 +574,7 @@
     {
       app: "tickets", title: "Service Desk",
       text: "SLA-Standardwerte, E-Mail-Konto und Signatur; dazu Zeitarten, Kategorien, Gruppen, Tags, Vorlagen, Automationen und Wartungspläne.",
-      links: [["#/admin", "Einstellungen"], ["#/zeitarten", "Zeitarten"], ["#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen"], ["#/automationen", "Automationen"], ["#/wartungsplaene", "Wartungspläne"], ["#/email", "E-Mail-Eingang"]],
+      links: [["#/admin", "Einstellungen"], ["#/zeitarten", "Zeitarten"], ["#/textvorlagen", "Textvorlagen"], ["#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen"], ["#/automationen", "Automationen"], ["#/wartungsplaene", "Wartungspläne"], ["#/email", "E-Mail-Eingang"]],
     },
     {
       app: "doku", title: "Dokumentation",
