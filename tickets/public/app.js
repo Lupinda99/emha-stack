@@ -2490,7 +2490,7 @@ async function renderTicketDetail(id) {
   }
 
   // --- Tätigkeiten ---
-  wireQuickActivityForm(t, { onSaved: () => render() });
+  wireQuickActivityForm(t, { onSaved: () => { clearPendingTimer(t.id); render(); } });
   currentDetailTicket = t;
 
   // --- Materialien ---
@@ -3254,7 +3254,24 @@ async function refreshTimerBar() {
 // offen, öffnet sich die Akte des Tickets und macht dasselbe (Nutzerwunsch 2026-09-23). Zeitart ist
 // die Vertragsvorgabe (sonst die bisherige Vorbelegung), Von–Bis unter „Erweitert" nur, wenn Start
 // und Ende am selben Kalendertag liegen — sonst passt kein einzelnes Datumsfeld dazu.
-let pendingTimerPrefill = null; // { ticketId, minutes, activityType, workedOn?, startedAt?, endedAt? }
+// Die gemessene Zeit darf nicht still verloren gehen: der Timer ist beim Stoppen serverseitig schon
+// beendet. Deshalb bleibt die Vorbelegung in diesem Browser gespeichert, bis die Tätigkeit erfasst
+// oder ausdrücklich verworfen ist — auch über Seitenwechsel und Neuladen hinweg.
+const TIMER_PENDING_KEY = "tickets.timerPending";
+let pendingTimerPrefill = readPendingTimer(); // { ticketId, minutes, activityType, workedOn?, startedAt?, endedAt? }
+function readPendingTimer() {
+  try { return JSON.parse(localStorage.getItem(TIMER_PENDING_KEY) || "null"); } catch { return null; }
+}
+function setPendingTimer(prefill) {
+  pendingTimerPrefill = prefill;
+  try {
+    if (prefill) localStorage.setItem(TIMER_PENDING_KEY, JSON.stringify(prefill));
+    else localStorage.removeItem(TIMER_PENDING_KEY);
+  } catch { /* privates Fenster: nur diese Sitzung */ }
+}
+function clearPendingTimer(ticketId) {
+  if (pendingTimerPrefill && pendingTimerPrefill.ticketId === ticketId) setPendingTimer(null);
+}
 
 // `thenOpenTicket: false` ist der Sonderfall der Ticketliste (Zeitmessung auf ein anderes Ticket
 // umstellen, B19/row-act „timer"): dort soll das Umschalten nicht wegnavigieren — der Dialog bleibt
@@ -3270,7 +3287,7 @@ async function stopTimerAndLog({ thenOpenTicket = true } = {}) {
   const activityType = stopped.activityDefault && stopped.activityDefault.code;
   const prefill = { ticketId: stopped.ticketId, minutes: stopped.minutes, activityType, ...extras };
   if (activeTicketId === stopped.ticketId) {
-    pendingTimerPrefill = prefill;
+    setPendingTimer(prefill);
     render();
     return;
   }
@@ -3284,7 +3301,7 @@ async function stopTimerAndLog({ thenOpenTicket = true } = {}) {
     });
     return;
   }
-  pendingTimerPrefill = prefill;
+  setPendingTimer(prefill);
   navigate(`#/tickets/${stopped.ticketId}`);
 }
 
@@ -3296,15 +3313,28 @@ function timerPrefillFor(ticketId) {
   return { ...pendingTimerPrefill, openExtras: !!(pendingTimerPrefill.startedAt || pendingTimerPrefill.endedAt) };
 }
 
-// Räumt die Vorbelegung nach dem Zeichnen ab und lenkt auf die Beschreibung — die fehlt dann noch.
+// Lenkt nach dem Zeichnen auf die Beschreibung — die fehlt dann noch. Die Vorbelegung bleibt stehen,
+// bis erfasst (clearPendingTimer im onSaved) oder hier ausdrücklich verworfen wurde.
 function applyPendingTimerPrefill(ticketId) {
   if (!pendingTimerPrefill || pendingTimerPrefill.ticketId !== ticketId) return;
   const { minutes } = pendingTimerPrefill;
-  pendingTimerPrefill = null;
   const desc = document.getElementById("act-desc");
   if (!desc) return;
   const status = document.getElementById("act-status");
-  if (status) { status.className = "autosave-status"; status.textContent = `Zeitmessung gestoppt: ${fmtHm(minutes)} h — Beschreibung ergänzen und erfassen.`; }
+  if (status) {
+    status.className = "autosave-status";
+    status.textContent = `Zeitmessung gestoppt: ${fmtHm(minutes)} h — Beschreibung ergänzen und erfassen. `;
+    const discard = document.createElement("button");
+    discard.type = "button";
+    discard.className = "btn btn-ghost btn-sm";
+    discard.textContent = "Gemessene Zeit verwerfen";
+    discard.addEventListener("click", async () => {
+      if (!(await confirmDialog(`Gemessene Zeit (${fmtHm(minutes)} h) verwerfen? Sie wird nicht erfasst.`, "Verwerfen"))) return;
+      setPendingTimer(null);
+      render();
+    });
+    status.appendChild(discard);
+  }
   desc.scrollIntoView({ block: "center" });
   desc.focus({ preventScroll: true });
 }
