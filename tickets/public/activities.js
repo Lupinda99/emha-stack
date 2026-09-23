@@ -327,20 +327,21 @@ function activityTableHtml(entries) {
 }
 
 // --- Schnellformular in der Ticketakte ------------------------------------------------------------
-// Eine Zeile: Zeitart · Dauer (+15/30/60) · Beschreibung (wächst) · Betrifft · Erfassen.
+// Beschreibung bekommt eine eigene, volle Zeile (Nutzerwunsch 2026-09-23: „mehr Platz"); Zeitart ·
+// Dauer (+15/30/60) · Betrifft · Erfassen stehen in einer sauber ausgerichteten Reihe darunter.
 // „Erweitert" klappt Datum, Von–Bis, Mitarbeiter, Ort und interne Notiz auf. Strg+Enter erfasst.
 let lastActivityTypeChoice = null; // bleibt nach dem Erfassen stehen (Spec 2.4)
 
 function quickActivityFormHtml(t, prefill = {}) {
   const type = prefill.activityType || lastActivityTypeChoice || (t.activityDefault && t.activityDefault.code) || "AZ0";
   return `<form id="act-form" class="act-form no-print" aria-label="Tätigkeit erfassen" novalidate>
+    <div class="field act-desc-field">
+      <label for="act-desc">Beschreibung <span aria-hidden="true">*</span></label>
+      <textarea id="act-desc" rows="2" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>
+    </div>
     <div class="act-row">
       ${field(`<label for="act-type">Zeitart</label>`, `<select id="act-type">${activityOptionsHtml(type)}</select>`)}
       ${durationFieldHtml("act", prefill.minutes ? fmtHm(prefill.minutes) : "")}
-      <div class="field act-desc-field">
-        <label for="act-desc">Beschreibung <span aria-hidden="true">*</span></label>
-        <textarea id="act-desc" rows="1" maxlength="2000" placeholder="Was wurde getan? Steht so im Leistungsnachweis."></textarea>
-      </div>
       ${subjectControlHtml("act")}
       <div class="act-submit"><button type="submit" class="btn btn-primary">${PLUS_ICON} Erfassen</button></div>
     </div>
