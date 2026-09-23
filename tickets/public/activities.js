@@ -358,6 +358,7 @@ function wireQuickActivityForm(t, { onSaved }) {
   if (!form) return;
   wireActivityFields(form, "act");
   wireSubjectControl(form, "act", `/api/tickets/${t.id}/subjects`, null);
+  wireTextTemplateButton(form.querySelector("#act-desc"), "activity", { ticket: t }); // text-templates.js
   const submit = async () => {
     const r = readActivity(form, "act");
     if (r.error) { showFormError(form, r.error); return; }
@@ -413,6 +414,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
   overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireActivityFields(overlay, "actd");
   wireSubjectControl(overlay, "actd", `/api/tickets/${ticketId}/subjects`, entry ? entry.subject : null);
+  wireTextTemplateButton(overlay.querySelector("#actd-desc"), "activity", { ticketId }); // text-templates.js
   // Die Beschreibung ist das Feld, das beim Erfassen fehlt — dort beginnt die Eingabe.
   if (!entry) overlay.querySelector("#actd-desc").focus();
   wireDialogForm(overlay, "#actd-form", async () => {

@@ -18,7 +18,7 @@ const HELP = `Demo-Seed für tickets
 Legt drei fiktive Demo-Kunden (Musterbau GmbH, Zahnarztpraxis Dr. Beispiel, Kanzlei Muster &
 Partner) mit je einem Wartungsvertrag, zwölf Tickets mit Kommentaren, Tätigkeiten (Zeitarten
 AZ0, AZN, MSP1/MSP2, AZG, AZOB, ANF mit „Betrifft" und Ort) und Verlauf sowie einem aktiven
-Meldeformular an. Dazu vier Tags an einigen Tickets und eine Ticket-Vorlage
+Meldeformular an. Dazu vier Tags an einigen Tickets, fünf Textvorlagen und eine Ticket-Vorlage
 mit Checkliste. Erkennt vorhandene Demo-Daten am Kunden-, Tag- und Vorlagennamen sowie am
 Tickettitel und legt nichts doppelt an.
 
@@ -64,6 +64,16 @@ const DEMO_TEMPLATE = {
   tags: ["Hardware"],
   checklist: ["Benutzerkonto anlegen", "Postfach einrichten", "Notebook aufsetzen und übergeben", "Telefon/Durchwahl zuweisen", "Einweisung terminieren"],
 };
+
+// Textvorlagen (Migration 12): Antworten an den Melder und Tätigkeitsbeschreibungen. Idempotent
+// über Art + Titel. Platzhalter ersetzt der Browser beim Einfügen.
+const DEMO_TEXT_TEMPLATES = [
+  { kind: "reply", title: "Eingangsbestätigung", body: "Hallo {melder},\n\nvielen Dank für Ihre Meldung. Wir haben sie unter {ticket} aufgenommen und melden uns, sobald wir mehr wissen.\n\nViele Grüße\n{ich}" },
+  { kind: "reply", title: "Rückfrage: Erreichbarkeit", body: "Hallo {melder},\n\nwann sind Sie heute telefonisch erreichbar? Dann schauen wir uns das Problem gemeinsam per Fernwartung an.\n\nViele Grüße\n{ich}" },
+  { kind: "reply", title: "Erledigt — bitte bestätigen", body: "Hallo {melder},\n\nwir haben das Problem behoben. Bitte prüfen Sie kurz, ob alles wieder funktioniert. Wenn wir nichts von Ihnen hören, schließen wir {ticket} in drei Tagen.\n\nViele Grüße\n{ich}" },
+  { kind: "activity", title: "Windows-Updates", body: "Windows-Updates installiert, Neustart durchgeführt, Funktion geprüft." },
+  { kind: "activity", title: "Fernwartung Analyse", body: "Fernwartung: Fehlerbild mit dem Anwender nachgestellt, Ereignisprotokolle geprüft, Ursache eingegrenzt." },
+];
 
 // Wartungspläne und Automatisierungsregeln, damit Board, Verwaltung und der Minutenjob in einer
 // frischen Installation nicht leer dastehen. Idempotent über Titel bzw. Namen.
@@ -214,7 +224,7 @@ function run({ dryRun = false } = {}) {
   const today = todayIso(now);
   const summary = {
     customersCreated: 0, customersExisting: 0, contractsCreated: 0, contractsExisting: 0, ticketsCreated: 0, ticketsExisting: 0,
-    tagsCreated: 0, templatesCreated: 0, recurringCreated: 0, recurringExisting: 0, automationsCreated: 0, automationsExisting: 0,
+    tagsCreated: 0, templatesCreated: 0, textTemplatesCreated: 0, recurringCreated: 0, recurringExisting: 0, automationsCreated: 0, automationsExisting: 0,
   };
 
   const seedUsers = db.prepare("INSERT OR IGNORE INTO users_seen (username, name, email, last_seen_at) VALUES (?, ?, ?, ?)");
@@ -238,6 +248,15 @@ function run({ dryRun = false } = {}) {
       const ids = DEMO_TEMPLATE.tags.map((n) => tagIds.get(n)).filter(Boolean);
       db.prepare("INSERT INTO ticket_templates (name, title, description, priority, category, tags_json, checklist_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(DEMO_TEMPLATE.name, DEMO_TEMPLATE.title, DEMO_TEMPLATE.description, DEMO_TEMPLATE.priority, DEMO_TEMPLATE.category, JSON.stringify(ids), JSON.stringify(DEMO_TEMPLATE.checklist), now);
+    }
+  }
+
+  for (const tt of DEMO_TEXT_TEMPLATES) {
+    if (db.prepare("SELECT id FROM text_templates WHERE kind = ? AND title = ?").get(tt.kind, tt.title)) continue;
+    summary.textTemplatesCreated++;
+    if (!dryRun) {
+      db.prepare("INSERT INTO text_templates (kind, title, body, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(tt.kind, tt.title, tt.body, DEMO_USERS[0].username, now, now);
     }
   }
 
@@ -378,7 +397,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
   console.log(`  Verträge ${verb}: ${summary.contractsCreated} (bereits vorhanden: ${summary.contractsExisting})`);
   console.log(`  Tickets ${verb}: ${summary.ticketsCreated} (bereits vorhanden: ${summary.ticketsExisting})`);
-  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated}`);
+  console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {

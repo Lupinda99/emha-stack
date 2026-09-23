@@ -534,6 +534,45 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-23: Gespeicherte Ansichten der Ticketliste je Benutzer (lib/saved-views.js). Vorher
+  // lagen sie in den Console-Prefs bzw. im Browser — jetzt geräteübergreifend hier. `owner` ist der
+  // Authentik-Benutzername, `query` die Filterkombination als JSON (nur bekannte Schlüssel).
+  {
+    version: 11,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS saved_views (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          owner TEXT NOT NULL,
+          name TEXT NOT NULL,
+          query TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          UNIQUE (owner, name)
+        );
+      `);
+    },
+  },
+  // 2026-09-23: Textvorlagen für Antworten an den Melder ('reply') und Tätigkeitsbeschreibungen
+  // ('activity'), für alle Nutzer sichtbar (lib/text-templates.js). Nicht zu verwechseln mit den
+  // Ticket-Vorlagen (ticket_templates), die ein ganzes neues Ticket vorbelegen.
+  {
+    version: 12,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS text_templates (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL CHECK (kind IN ('reply','activity')),
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_text_templates_kind ON text_templates(kind);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
