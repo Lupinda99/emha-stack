@@ -72,15 +72,27 @@ internal static class SoftwareTools
         var args = new List<string> { action };
         if (id == "--all") args.Add("--all");
         else { args.Add("--id"); args.Add(id); args.Add("--exact"); }
-        if (version.Length > 0 && action == "install") { args.Add("--version"); args.Add(version); }
+        // Nur die Community-Quelle: dieselbe ID gibt es sonst mitunter auch im msstore, und WinGet
+        // bricht mit "mehrere Pakete gefunden" ab. Aktualisieren und Entfernen gehen vom Installierten
+        // aus (auch Store-Apps aus der Aktualisierungsliste) — dort ohne Quelle.
+        if (action == "install") { args.Add("--source"); args.Add("winget"); }
+        if (version.Length > 0 && action == "install")
+        {
+            if (!char.IsLetterOrDigit(version[0])) return new(false, 2, "Ungültige Version");
+            args.Add("--version"); args.Add(version);
+        }
         args.AddRange(new[] { "--silent", "--accept-source-agreements", "--disable-interactivity" });
         if (action != "uninstall") args.Add("--accept-package-agreements");
         if (action == "install") { args.Add("--scope"); args.Add("machine"); }
         var (code, output) = Run(winget, args, TimeSpan.FromMinutes(30), ct);
         // WinGet-Erfolgscodes: 0; "bereits installiert"/"keine Aktualisierung" sind auch kein Fehler.
         var ok = code == 0 || code == -1978335189 /* 0x8A15002B: keine anwendbare Aktualisierung */ || code == -1978335135 /* 0x8A150061: bereits installiert */;
+        // Installiert, aber erst nach einem Neustart vollständig: 0x8A150109 (winget) bzw. 3010
+        // (Windows Installer, ERROR_SUCCESS_REBOOT_REQUIRED). Kein Fehlschlag.
+        var reboot = code == unchecked((int)0x8A150109) || code == 3010;
         var tail = Clean(output);
-        return new(ok, code, (ok ? "" : $"WinGet Exitcode 0x{unchecked((uint)code):X8}\n") + (tail.Length > 6000 ? "…" + tail[^6000..] : tail));
+        var head = reboot ? "Erledigt — ein Neustart ist nötig, um abzuschließen.\n" : ok ? "" : $"WinGet Exitcode 0x{unchecked((uint)code):X8}\n";
+        return new(ok || reboot, code, head + (tail.Length > 6000 ? "…" + tail[^6000..] : tail));
     }
 
     private static string? FindWinget()
@@ -89,7 +101,14 @@ internal static class SoftwareTools
         {
             var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
             var dirs = Directory.GetDirectories(root, "Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe");
-            return dirs.OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+            // Nach Version sortieren, nicht als Text: sonst läge 1.9.x vor 1.22.x, und liegen alte
+            // Pakete noch herum, nähme der Agent die älteste winget.exe (Review 2026-09-23).
+            static Version VersionOf(string dir)
+            {
+                var part = Path.GetFileName(dir).Split('_');
+                return part.Length > 1 && Version.TryParse(part[1], out var v) ? v : new Version(0, 0);
+            }
+            return dirs.OrderByDescending(VersionOf)
                 .Select(d => Path.Combine(d, "winget.exe")).FirstOrDefault(File.Exists);
         }
         catch
@@ -145,7 +164,9 @@ internal static class SoftwareTools
             if (line.Length < starts[3] || Regex.IsMatch(line, @"^\d+ (upgrades|Aktualisierung)")) continue;
             string Col(int i) => line.Length > starts[i] ? line[starts[i]..(i + 1 < starts.Count ? Math.Min(line.Length, starts[i + 1]) : line.Length)].Trim() : "";
             var id = Col(1);
-            if (!PackageId.IsMatch(id)) continue;
+            // Eine zweite Tabelle (angeheftete Pakete, "require explicit targeting") bringt ihre
+            // eigene Kopfzeile mit — die ist kein Paket.
+            if (!PackageId.IsMatch(id) || id.Equals(header[starts[1]..Math.Min(header.Length, starts[2])].Trim(), StringComparison.OrdinalIgnoreCase)) continue;
             rows.Add(new() { ["name"] = Col(0), ["id"] = id, ["version"] = Col(2), ["available"] = Col(3) });
         }
         return rows;

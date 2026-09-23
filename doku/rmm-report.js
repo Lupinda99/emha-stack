@@ -67,11 +67,42 @@ function assess(row, { now = Date.now(), recommended = "" } = {}) {
   return { checks: r, compliant };
 }
 
+// Woran "Agent aktuell" misst: die gepflegte empfohlene bzw. aktuelle Version; ist keine gepflegt,
+// die neueste nicht zurückgezogene stabile Veröffentlichung; sonst die neueste Version, die
+// irgendein Agent meldet — besser als gar kein Maßstab.
+async function recommendedVersion(db) {
+  const v = (await db.query(`SELECT recommended_version, current_version FROM rmm_agent_versions WHERE id = 1`)).rows[0] || {};
+  if (v.recommended_version || v.current_version) return v.recommended_version || v.current_version;
+  const candidates = [
+    ...(await db.query(`SELECT version FROM rmm_agent_releases WHERE channel = 'stable' AND withdrawn_at IS NULL`)).rows.map((r) => r.version),
+  ];
+  if (!candidates.length) {
+    candidates.push(...(await db.query(`SELECT DISTINCT agent_version AS version FROM rmm_agents WHERE status <> 'revoked' AND agent_version <> ''`)).rows.map((r) => r.version));
+  }
+  return candidates.reduce((best, x) => (!best || commandState.compareVersions(x, best) > 0 ? x : best), "");
+}
+
+// Übersicht über alle Kunden mit Agenten: je Kunde Anteil konformer Geräte und die schlimmsten
+// Kriterien. Baut je Kunde den vollen Bericht — bei der Größe eines Systemhauses (zweistellig
+// viele Kunden) ist das billiger als eine zweite, abweichende Bewertungslogik in SQL.
+async function buildOverview(db) {
+  const customers = (await db.query(
+    `SELECT DISTINCT c.id FROM customers c JOIN rmm_agents a ON a.customer_id = c.id AND a.status <> 'revoked'
+      WHERE c.deleted_at IS NULL ORDER BY c.id`)).rows;
+  const out = [];
+  for (const { id } of customers) {
+    const r = await buildReport(db, id);
+    if (!r || !r.total) continue;
+    const failing = r.criteria.filter((c) => r.summary[c.key].fail > 0).map((c) => ({ key: c.key, label: c.label, n: r.summary[c.key].fail }));
+    out.push({ id: r.customer.id, name: r.customer.name, total: r.total, compliant: r.compliant, failing });
+  }
+  return out.sort((a, b) => a.compliant / a.total - b.compliant / b.total || a.name.localeCompare(b.name, "de"));
+}
+
 async function buildReport(db, customerId) {
   const customer = (await db.query(`SELECT id, name FROM customers WHERE id = $1`, [customerId])).rows[0];
   if (!customer) return null;
-  const versions = (await db.query(`SELECT recommended_version, current_version FROM rmm_agent_versions WHERE id = 1`)).rows[0] || {};
-  const recommended = versions.recommended_version || versions.current_version || "";
+  const recommended = await recommendedVersion(db);
   const { rows } = await db.query(
     `SELECT a.id, a.hostname, a.os, a.agent_version, a.status, l.name AS location_name, ${LAST_CONTACT("a")} AS last_contact,
             m.defender_ok, m.firewall_ok, m.bitlocker, m.disks, m.pending_reboot, m.collected_at AS metrics_at,
@@ -134,6 +165,11 @@ function toCsv(report) {
 }
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
+  app.get("/api/rmm/compliance", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    res.json({ items: await buildOverview(pool) });
+  });
+
   app.get("/api/customers/:id/rmm-report", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const report = await buildReport(pool, Number(req.params.id));

@@ -7229,6 +7229,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
         </div>
       </div>
       <div class="cluster">
+        ${can("rmm.power.wake") && (device.mac_adresse || data.agent) ? `<button type="button" class="btn btn-ghost btn-sm" id="dev-wake-btn">Aufwecken</button>` : ""}
         <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=general-devices">In der Tabelle bearbeiten</a>
       </div>
     </div>
@@ -7255,6 +7256,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   // Nur im jeweiligen Reiter vorhanden; ohne Behälter steigen beide von selbst aus.
   mountDeviceTools(document.getElementById("rmm-tools"), data);
+  // Wake-on-LAN über einen Agenten am Standort (rmm-software-ui.js)
+  wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
 
   // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
@@ -8115,8 +8118,11 @@ async function renderRmmOverview() {
         <header class="dash-card-head"><h2>Gruppen</h2></header>
         ${o.groups.length ? `<ul class="rel-list">${o.groups.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a><span class="muted" style="margin-left:auto;">${g.count} Geräte</span></li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
       </section>
-    </div>`;
+    </div>
+    <div id="rmm-compliance"></div>`;
   wireAlertActions(view, renderRmmOverview);
+  // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit die Übersicht nicht darauf wartet.
+  mountComplianceOverview(document.getElementById("rmm-compliance"));
 }
 
 // --- Checks -----------------------------------------------------------------------------------

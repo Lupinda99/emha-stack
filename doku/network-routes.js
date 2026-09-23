@@ -10,6 +10,7 @@
 //     Oberfläche als "nicht dokumentiert". Übernommen wird nichts automatisch (Kap. 54).
 const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
+const { lookupMacVendor } = require("./lib/mac-vendor");
 
 // Letzter Kontakt — derselbe Ausdruck wie in rmm-routes.js/central-customers.js (Dienstmodus
 // meldet sich per Heartbeat, sonst zählt der letzte Datenupload).
@@ -22,6 +23,17 @@ function normMac(v) {
   return hex.length === 12 ? hex.match(/../g).join(":") : "";
 }
 
+// Private Netze (RFC 1918, 100.64/10): nur dort sucht ein Standort-Agent. Ein öffentlicher Bereich
+// wäre ein Scan fremder Netze vom Anschluss des Kunden aus (Review 2026-09-23).
+function isPrivateCidr(cidr) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}\/\d{1,2}$/.exec(String(cidr || ""));
+  if (!m) return false;
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+const clean = (v, max) => String(v || "").replace(/\u0000/g, "").slice(0, max);
+
 function subnet24(ip) {
   const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(String(ip || "").split(",")[0].trim());
   return m ? m[1] : "";
@@ -29,6 +41,7 @@ function subnet24(ip) {
 
 // Welcher Agent weckt? Aktiv, Dienstmodus, neu genug, in den letzten 3 Minuten gemeldet, gleicher
 // Kunde und — wenn bekannt — gleicher Standort. Bestes Ergebnis: gleiches /24 wie das Ziel.
+// target: {customer_id, id (Agent, der selbst nicht weckt; 0 bei Geräten ohne Agent), location_id, ip_address}
 async function pickRelay(db, target) {
   const { rows } = await db.query(
     `SELECT a.* FROM rmm_agents a
@@ -60,7 +73,7 @@ async function matchDevices(db, customerId, devices) {
   return (devices || []).map((d) => {
     const mac = normMac(d.mac);
     const hit = (mac && byMac.get(mac)) || byIp.get(d.ip) || null;
-    return { ...d, mac, known: hit };
+    return { ...d, mac, vendor: mac ? lookupMacVendor(mac) : "", known: hit };
   });
 }
 
@@ -95,11 +108,46 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     res.json({ ...out, relay: { id: relay.id, hostname: relay.hostname } });
   });
 
+  // Wake-on-LAN für ein dokumentiertes Gerät OHNE Agent (NAS, Drucker, zweiter PC): MAC und
+  // Standort aus der Doku, geweckt von einem Agenten am selben Standort.
+  const deviceById = async (id) => {
+    const n = Number(id);
+    return Number.isInteger(n) ? (await pool.query(
+      `SELECT id, customer_id, location_id, name, ip_adresse, mac_adresse FROM general_devices WHERE id = $1`, [n])).rows[0] || null : null;
+  };
+  const deviceTarget = (d) => ({ customer_id: d.customer_id, id: 0, location_id: d.location_id, ip_address: d.ip_adresse });
+  const firstMac = (v) => String(v || "").split(/[\s,;]+/).map(normMac).find(Boolean) || "";
+
+  app.get("/api/devices/:id/wake", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const d = await deviceById(req.params.id);
+    if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    const relay = await pickRelay(pool, deviceTarget(d));
+    res.json({ mac: firstMac(d.mac_adresse), relay: relay ? { id: relay.id, hostname: relay.hostname } : null });
+  });
+
+  app.post("/api/devices/:id/wake", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.power.wake")) return;
+    const d = await deviceById(req.params.id);
+    if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    const mac = firstMac(d.mac_adresse);
+    if (!mac) return res.status(409).json({ error: "Für dieses Gerät ist keine MAC-Adresse dokumentiert." });
+    const relay = await pickRelay(pool, deviceTarget(d));
+    if (!relay) return res.status(409).json({ error: "Kein Agent an diesem Standort ist gerade online (ab Version 2.5)." });
+    const out = await commandQueue.enqueue(pool, {
+      agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit,
+      auditDetail: `Wake-on-LAN für ${d.name || "Gerät " + d.id} (${mac}) über ${relay.hostname}`,
+    });
+    if (out.error) return res.status(409).json({ error: `${relay.hostname}: ${out.error}` });
+    res.json({ ...out, relay: { id: relay.id, hostname: relay.hostname } });
+  });
+
   app.post("/api/agents/:id/network-scan", async (req, res) => {
     if (!requirePermission(req, res, "rmm.network.scan")) return;
     const agent = await agentById(req.params.id);
     if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
     const cidr = String(req.body?.cidr || "").trim();
+    if (cidr && !isPrivateCidr(cidr)) return res.status(400).json({ error: "Gesucht wird nur in privaten Netzen (10/8, 172.16/12, 192.168/16, 100.64/10)." });
     const community = String(req.body?.community || "");
     if (community && !/^[\x21-\x7e]{1,64}$/.test(community)) return res.status(400).json({ error: "SNMP-Community ungültig." });
     const out = await commandQueue.enqueue(pool, {
@@ -133,9 +181,9 @@ async function ingestScan(db, agent, command, data) {
   const devices = list
     .filter((d) => d && typeof d.ip === "string" && /^\d{1,3}(\.\d{1,3}){3}$/.test(d.ip))
     .map((d) => ({
-      ip: d.ip, mac: normMac(d.mac), name: String(d.name || "").slice(0, 255), ping: d.ping === true,
+      ip: d.ip, mac: normMac(d.mac), name: clean(d.name, 255), ping: d.ping === true,
       rttMs: Number.isFinite(d.rttMs) ? d.rttMs : null,
-      snmpName: String(d.snmpName || "").slice(0, 255), snmpDescr: String(d.snmpDescr || "").slice(0, 500),
+      snmpName: clean(d.snmpName, 255), snmpDescr: clean(d.snmpDescr, 500),
     }));
   await db.query(
     `INSERT INTO rmm_network_scans (customer_id, location_id, agent_id, command_id, network, devices, created_by)
@@ -144,4 +192,4 @@ async function ingestScan(db, agent, command, data) {
      JSON.stringify(devices), command.created_by || ""]);
 }
 
-module.exports = { register, ingestScan, matchDevices, normMac, subnet24, pickRelay };
+module.exports = { register, ingestScan, matchDevices, normMac, subnet24, pickRelay, isPrivateCidr };

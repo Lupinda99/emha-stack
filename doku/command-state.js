@@ -169,7 +169,7 @@ const COMMAND_TYPES = {
   SOFTWARE_UPGRADES: { label: "Verfügbare Aktualisierungen", expiresMinutes: 10, permission: "rmm.software.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true,
                        minAgent: "2.5.0", params: {} },
   WINGET_INSTALL:    { label: "Software installieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled", dedicatedRoute: true,
-                       runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC, version: { kind: "text", max: 60, re: /^[A-Za-z0-9._+-]*$/, optional: true } } },
+                       runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: WINGET_ID_SPEC, version: { kind: "text", max: 60, re: /^[A-Za-z0-9][A-Za-z0-9._+-]*$/, optional: true } } },
   WINGET_UPGRADE:    { label: "Software aktualisieren", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
                        runLimitSeconds: 35 * 60, minAgent: "2.5.0", params: { packageId: { ...WINGET_ID_SPEC, re: /^(?:--all|[A-Za-z0-9][A-Za-z0-9.+_-]{1,120})$/ } } },
   WINGET_UNINSTALL:  { label: "Software entfernen", expiresMinutes: 240, permission: "rmm.software.install", lane: "job", capability: "softwareEnabled",
@@ -295,6 +295,7 @@ function publicCatalog() {
     out[type] = {
       label: def.label, permission: def.permission, lane: def.lane || "job",
       capability: def.capability || null, result: def.result === true, expiresMinutes: def.expiresMinutes,
+      dedicatedRoute: def.dedicatedRoute === true,
     };
   }
   return out;

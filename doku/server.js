@@ -2606,7 +2606,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
 
   // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
   const agentRes = await pool.query(
-    `SELECT id, customer_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
+    `SELECT id, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
        FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
     [device.id]
   );
@@ -4209,34 +4209,9 @@ app.get("/api/customers/:id/domains", async (req, res) => {
 const SCAN_IMPORT_EXT = ["csv", "xml", "txt", "html", "htm"];
 const MAC_RE = /^[0-9A-Fa-f]{2}:([0-9A-Fa-f]{2}:){4}[0-9A-Fa-f]{2}$/;
 
-// Local IEEE OUI vendor lookup (Wireshark's public "manuf" database, converted at build time —
-// see data/mac-vendors.tsv and its own header comment for the exact source/format). Replaced the
-// old api.macvendors.com HTTP call (2026-09-14): every MAC address that went through this no
-// longer leaves the network at all, and the lookup is now instant instead of a network round
-// trip with its own timeout/failure handling. Only called as a fallback when the scan export
-// itself didn't already resolve a manufacturer for a row (Advanced IP Scanner usually does, so
-// this only fires occasionally).
-const MAC_VENDOR_MAP = new Map();
-for (const line of fs.readFileSync(path.join(__dirname, "data", "mac-vendors.tsv"), "utf8").split("\n")) {
-  const tab = line.indexOf("\t");
-  if (tab === -1) continue;
-  MAC_VENDOR_MAP.set(line.slice(0, tab), line.slice(tab + 1).trim());
-}
-
-// IEEE allocates MAC prefixes at three sizes (24/28/36-bit) — try the most specific match first
-// (36-bit, i.e. the first 9 hex digits), then 28-bit (7 digits), then the standard 24-bit OUI
-// (6 digits), same precedence the manuf file itself encodes via its "/28"/"/36" suffixes.
-function lookupMacVendor(mac) {
-  const hex = String(mac || "")
-    .replace(/[^0-9A-Fa-f]/g, "")
-    .toUpperCase();
-  for (const len of [9, 7, 6]) {
-    if (hex.length < len) continue;
-    const hit = MAC_VENDOR_MAP.get(hex.slice(0, len));
-    if (hit) return hit;
-  }
-  return "";
-}
+// Local IEEE OUI vendor lookup (data/mac-vendors.tsv) — lives in lib/mac-vendor.js since the agent
+// network scan (network-routes.js) uses it too.
+const { lookupMacVendor } = require("./lib/mac-vendor");
 
 // Step 1: parse the uploaded scan export and diff it against what's already documented — nothing
 // is written to the database here. Returns three buckets: brand-new devices, existing devices

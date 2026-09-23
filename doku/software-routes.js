@@ -10,7 +10,7 @@
 const commandQueue = require("./command-queue");
 
 const WINGET_ID = /^[A-Za-z0-9][A-Za-z0-9.+_-]{1,120}$/;
-const VERSION = /^[A-Za-z0-9._+-]{0,60}$/;
+const VERSION = /^(?:[A-Za-z0-9][A-Za-z0-9._+-]{0,59})?$/;
 
 function cleanEntry(body) {
   const b = body || {};

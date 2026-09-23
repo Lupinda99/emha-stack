@@ -466,8 +466,17 @@ async function renderRmmJobs(id) {
 }
 
 // Schritte, die als Arbeitsschritt taugen (keine reinen Anzeigen wie Dienstliste).
+// Befehle mit eigener Route gehen nicht als Schritt — außer Skript und Installation aus dem
+// Softwarekatalog, deren Prüfung job-engine.prepareSteps nachbaut.
 function stepTypes(catalog) {
-  return Object.entries(catalog).filter(([, d]) => !(d.lane === "interactive" && d.result) && can(d.permission));
+  return Object.entries(catalog).filter(([k, d]) => !(d.lane === "interactive" && d.result) && can(d.permission)
+    && (!d.dedicatedRoute || k === "RUN_SCRIPT" || k === "WINGET_INSTALL"));
+}
+
+// Softwarekatalog für die WinGet-Schritte; einmal je Editor geladen.
+let rmmStepSoftware = [];
+async function loadStepSoftware() {
+  rmmStepSoftware = can("rmm.software.read") ? (await api("/api/rmm/software-catalog").catch(() => ({ items: [] }))).items : [];
 }
 
 function stepParamsHtml(type, params, i, scripts) {
@@ -480,6 +489,16 @@ function stepParamsHtml(type, params, i, scripts) {
         <div class="field"><label for="st-st-${i}">Starttyp</label><select id="st-st-${i}" data-p="startup">${["auto", "delayed", "manual", "disabled"].map((v) => `<option ${p.startup === v ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`;
     case "PROCESS_KILL":
       return `<div class="field"><label for="st-pid-${i}">PID</label><input id="st-pid-${i}" data-p="pid" data-num="1" value="${escapeHtml(String(p.pid || ""))}"></div>`;
+    case "WINGET_INSTALL":
+      return rmmStepSoftware.length
+        ? `<div class="field"><label for="st-sw-${i}">Paket aus dem Softwarekatalog</label><select id="st-sw-${i}" data-p="catalogId" data-num="1">
+            ${rmmStepSoftware.map((k) => `<option value="${k.id}" ${Number(p.catalogId) === k.id ? "selected" : ""}>${escapeHtml(k.name)} (${escapeHtml(k.winget_id)})${k.customer_name ? ` – nur ${escapeHtml(k.customer_name)}` : ""}</option>`).join("")}</select></div>`
+        : `<p class="hint">Der Softwarekatalog ist leer — erst unter RMM → Softwarekatalog Pakete aufnehmen.</p>`;
+    case "WINGET_UPGRADE":
+      return `<div class="field"><label for="st-pkg-${i}">WinGet-Paket-ID</label><input id="st-pkg-${i}" class="mono" data-p="packageId" value="${escapeHtml(p.packageId || "--all")}">
+        <p class="hint">„--all" aktualisiert alles, was WinGet auf dem Gerät kennt — als geplanter Job das Drittanbieter-Patching.</p></div>`;
+    case "WINGET_UNINSTALL":
+      return `<div class="field"><label for="st-pkg-${i}">WinGet-Paket-ID</label><input id="st-pkg-${i}" class="mono" data-p="packageId" value="${escapeHtml(p.packageId || "")}" placeholder="z. B. 7zip.7zip"></div>`;
     case "RUN_POWERSHELL": case "RUN_CMD":
       return `<div class="field"><label for="st-cmd-${i}">Befehl</label><textarea id="st-cmd-${i}" data-p="command" rows="3" class="mono">${escapeHtml(p.command || "")}</textarea></div>`;
     case "RUN_SCRIPT": {
@@ -511,6 +530,7 @@ async function renderJobEditor(view, id) {
   ]);
   const catalog = catalogData.catalog;
   const scripts = scriptsData.items.filter((s) => s.version_id);
+  await loadStepSoftware();
   const mayEdit = can("rmm.jobs.edit");
   let steps = job ? job.steps.map((s) => ({ ...s })) : [{ type: "RUN_INVENTORY", params: {} }];
   const t = job ? job.target : {};
@@ -600,7 +620,7 @@ async function renderJobEditor(view, id) {
             <div class="cluster">${i > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-up="${i}">Nach oben</button>` : ""}
               ${steps.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button>` : ""}</div></div>
         </div>
-        ${stepParamsHtml(s.type, { ...(s.params || {}), scriptVersionId: s.scriptVersionId, args: s.args || (s.params && s.params.args), script: s.script, storedSecrets: s.storedSecrets }, i, scripts)}
+        ${stepParamsHtml(s.type, { ...(s.params || {}), catalogId: (s.params && s.params.catalogId) || s.catalogId, scriptVersionId: s.scriptVersionId, args: s.args || (s.params && s.params.args), script: s.script, storedSecrets: s.storedSecrets }, i, scripts)}
       </div>`).join("");
     stepsBox.querySelectorAll("[data-type]").forEach((sel) => sel.addEventListener("change", () => {
       readSteps();
@@ -734,6 +754,7 @@ async function openMassAction(catalog) {
     api("/api/rmm/groups").then((r) => r.items).catch(() => []),
   ]);
   const types = stepTypes(catalog).filter(([k]) => k !== "RUN_SCRIPT");
+  await loadStepSoftware();
   const answer = await rmmDialog(`
     <h2>Massenaktion</h2>
     <form id="mass-form" class="stack">
