@@ -213,3 +213,20 @@ test("Nutzerliste liefert workCount", async () => {
   const anna = users.find((u) => u.username === "a.schmidt");
   assert.ok(anna.workCount > 0);
 });
+
+test("PUT ohne Vertrag bei gleichem Kunden hängt kein Ticket still an einen neuen Vertrag", async () => {
+  const id = await newTicket({ title: "Ohne Vertrag" });
+  const before = db.prepare("SELECT contract_id, sla_resolve_due_at FROM tickets WHERE id = ?").get(id);
+  db.prepare("INSERT INTO contracts (customer_id, name, kind, period, period_start, active, created_at) VALUES (?, 'Paket', 'stundenpaket', 'monat', '2026-01-01', 1, ?)").run(customerId, Date.now());
+  const r = await call("PUT", `/api/tickets/${id}`, { customerId, contractId: null, title: "Ohne Vertrag (korrigiert)" });
+  assert.equal(r.status, 200);
+  const after = db.prepare("SELECT contract_id, sla_resolve_due_at, title FROM tickets WHERE id = ?").get(id);
+  assert.equal(after.title, "Ohne Vertrag (korrigiert)");
+  assert.equal(after.contract_id, before.contract_id);
+  assert.equal(after.sla_resolve_due_at, before.sla_resolve_due_at);
+});
+
+test("Liste: sort=constructor fällt auf Standard zurück statt 500", async () => {
+  assert.equal((await call("GET", "/api/tickets?sort=constructor")).status, 200);
+  assert.equal((await call("GET", "/api/tickets?sort=__proto__")).status, 200);
+});

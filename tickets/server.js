@@ -1154,14 +1154,13 @@ function createApp() {
     // workCount = Tickets, Tätigkeiten und Kommentare dieser Person. Die Personenleiste der Liste
     // zeigt nur, wer im Service Desk tatsächlich arbeitet — Test- und Zweitkonten, die die App nur
     // einmal geöffnet haben, fallen so heraus.
-    const rows = db.prepare(
-      `SELECT u.username, u.name, u.email, u.last_seen_at AS lastSeenAt,
-         (SELECT COUNT(*) FROM tickets t WHERE t.assignee = u.username)
-         + (SELECT COUNT(*) FROM time_entries e WHERE e.author = u.username)
-         + (SELECT COUNT(*) FROM ticket_comments c WHERE c.author = u.username) AS workCount
-       FROM users_seen u ORDER BY u.name COLLATE NOCASE ASC, u.username ASC`
-    ).all();
-    res.json({ users: rows });
+    const work = new Map();
+    const add = (rows) => { for (const r of rows) if (r.k) work.set(r.k, (work.get(r.k) || 0) + r.n); };
+    add(db.prepare("SELECT assignee AS k, COUNT(*) AS n FROM tickets GROUP BY assignee").all());
+    add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM time_entries GROUP BY author").all());
+    add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM ticket_comments GROUP BY author").all());
+    const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
+    res.json({ users: rows.map((u) => ({ ...u, workCount: work.get(u.username) || 0 })) });
   });
 
   // Gruppen (Warteschlangen) für die Zuständigkeit — gepflegt per Migration, Verwaltung folgt.
@@ -1766,7 +1765,7 @@ function createApp() {
     // Papierkorb: Tickets eines gelöschten Kunden sind aus jeder Liste raus (lib/visibility.js).
     // Papierkorb-Bedingung steht immer drin — damit hat jede Abfrage unten ein WHERE.
     cond("trash", VIS.activeCustomerSql("t.customer_id"));
-    const sortCol = SORTABLE[f.sort] || SORTABLE.updated;
+    const sortCol = Object.hasOwn(SORTABLE, f.sort) ? SORTABLE[f.sort] : SORTABLE.updated;
     const dir = f.dir === "asc" ? "ASC" : "DESC";
     const page = Math.max(1, Number(f.page) || 1);
     const fromSql = (skipDim) => {
@@ -1782,7 +1781,6 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT t.*, c.name AS customer_name, tm.name AS team_name,
-           (SELECT COALESCE(SUM(te.minutes), 0) FROM time_entries te WHERE te.ticket_id = t.id) AS total_minutes,
            CASE t.priority WHEN 'kritisch' THEN 4 WHEN 'hoch' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END AS prio_rank
          ${base.sql} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`
       )
@@ -1791,6 +1789,12 @@ function createApp() {
     const names = userDisplayNames();
     // Tags in EINER Abfrage für alle Zeilen der Seite statt einer je Ticket.
     const tagMap = tagsForTickets(rows.map((r) => r.id));
+    // Erfasste Minuten nur für die Zeilen dieser Seite, in EINER Abfrage (nicht je Treffer vor LIMIT).
+    const minutes = new Map();
+    if (rows.length) {
+      for (const m of db.prepare(`SELECT ticket_id AS id, SUM(minutes) AS n FROM time_entries WHERE ticket_id IN (${rows.map(() => "?").join(",")}) GROUP BY ticket_id`).all(...rows.map((r) => r.id))) minutes.set(m.id, m.n);
+    }
+    for (const r of rows) r.total_minutes = minutes.get(r.id) || 0;
     const out = {
       tickets: rows.map((r) => ({ ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [] })),
       total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
@@ -1941,13 +1945,26 @@ function createApp() {
     if (!q.customer.get(val.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, val.customerId, res)) return undefined;
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
-    const resolved = resolveContract(val.customerId, val.contractId);
-    if (resolved.error) return res.status(400).json({ error: resolved.error });
-    const contract = resolved.contract;
+    // Bleibt der Kunde und kommt kein Vertrag mit, bleibt der bisherige Vertrag stehen. Früher lief
+    // hier die Automatik („erster aktiver Vertrag") — eine reine Titelkorrektur hängte so ein
+    // vertragsloses Ticket samt Zeiten an ein später gebuchtes Stundenpaket.
+    const keepContract = val.customerId === row.customer_id && val.contractId == null;
+    let contract = null;
+    if (keepContract) {
+      contract = row.contract_id ? q.contract.get(row.contract_id) || null : null;
+    } else {
+      const resolved = resolveContract(val.customerId, val.contractId);
+      if (resolved.error) return res.status(400).json({ error: resolved.error });
+      contract = resolved.contract;
+    }
     const now = Date.now();
     const contractId = contract ? contract.id : null;
-    // Kunde/Vertrag geändert → SLA neu aus dem (neuen) Vertrag, Anlagezeit bleibt der Bezug.
-    const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() });
+    // Kunde/Vertrag geändert → SLA neu aus dem (neuen) Vertrag, Anlagezeit bleibt der Bezug. Sonst
+    // bleiben die Fristen, wie sie sind.
+    const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
+    const due = contractChanged
+      ? computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() })
+      : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
     db.transaction(() => {
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
@@ -2267,7 +2284,9 @@ function createApp() {
     const label = ticketLabel(row.number);
     const value = {
       customerId: row.customer_id, contractId: row.contract_id, title: `Reklamation zu ${label}: ${row.title}`.slice(0, V.LIMITS.title),
-      description: reason, priority: "hoch", category: "Reklamation", assignee: row.assignee || null, teamId: row.team_id || null,
+      description: reason, priority: "hoch", category: "Reklamation", assignee: row.assignee || null,
+      // Eine inzwischen deaktivierte Gruppe wird nicht übernommen — sonst scheiterte die Anlage.
+      teamId: row.team_id && !teamError(row.team_id) ? row.team_id : null,
       reporterName: row.reporter_name, reporterEmail: row.reporter_email, dueAt: null, tagIds: [], templateId: null,
     };
     const result = createTicket({ value, source: "intern", actor: u.username || null, now });
@@ -2955,7 +2974,7 @@ function createApp() {
     const scopeCustomer = Number.isInteger(Number(req.query.customerId)) && Number(req.query.customerId) > 0 ? Number(req.query.customerId) : null;
     const visible = `${VIS.activeCustomerSql("t.customer_id")}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}`;
     for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
-    const openRows = db.prepare(`SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
+    const openRows = db.prepare(`SELECT t.*, c.name AS customer_name, tm.name AS team_name FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));
     const slaViolated = open.filter((t) => t.sla.worst === "verletzt");
     const slaSoon = open.filter((t) => t.sla.worst === "bald_faellig");

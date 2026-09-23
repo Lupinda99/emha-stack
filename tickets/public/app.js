@@ -245,14 +245,26 @@ async function loadCustomers() {
   customersCache = data.customers;
   return customersCache;
 }
-async function loadUsers() {
+// Die Nutzerliste ändert sich selten; jeder Klick auf einen Filter-Chip zeichnet die Liste neu —
+// dafür reicht ein Stand, der höchstens eine Minute alt ist.
+let usersLoadedAt = 0;
+async function loadUsers({ force = false } = {}) {
+  if (!force && usersCache.length && Date.now() - usersLoadedAt < 60000) return usersCache;
   const data = await api("/api/users");
   usersCache = data.users;
+  usersLoadedAt = Date.now();
   return usersCache;
 }
 async function loadTeams() {
   const data = await api("/api/teams");
   teamsCache = data.teams;
+  // Eine gemerkte Auswahl kann eine inzwischen gelöschte Gruppe enthalten — ohne Chip wäre dieser
+  // Filter unsichtbar und die Liste grundlos leer.
+  if (typeof ticketFilter !== "undefined" && ticketFilter.teamId) {
+    const known = new Set(teamsCache.map((t) => String(t.id)));
+    const kept = String(ticketFilter.teamId).split(",").filter((id) => known.has(id)).join(",");
+    if (kept !== ticketFilter.teamId) ticketFilter = { ...ticketFilter, teamId: kept };
+  }
   return teamsCache;
 }
 // Gruppen-Auswahl: inaktive nur, wenn sie der aktuelle Wert sind (wie bei Kunden).
@@ -590,7 +602,7 @@ async function render() {
     const localId = await resolveCustomerParam(rawCustomer);
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, customerId: localId };
+    if (tab === "tickets" && !activeTicketId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     else if (tab === "contracts") contractFilter = { customerId: localId };
     else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
@@ -690,7 +702,7 @@ async function renderNewTicketRoute(query) {
   // erneut den Dialog öffnet.
   activeTab = "tickets";
   syncTabAttrs();
-  if (customerId) ticketFilter = { ...EMPTY_FILTER, customerId };
+  if (customerId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId };
   await renderTickets();
   history.replaceState(null, "", `#/tickets${customerId ? `?customer=${encodeURIComponent(customerParamRaw(query))}` : ""}`);
   openTicketDialog(null, null, prefill);
@@ -2125,7 +2137,7 @@ const INLINE_FIELDS = {
   dueAt: { label: "Fälligkeit", kind: "date" },
 };
 function inlineAttrs(field) {
-  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten"`;
+  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten" aria-describedby="inline-help"`;
 }
 function startInlineEdit(el) {
   const t = currentDetailTicket;
@@ -2159,13 +2171,16 @@ function startInlineEdit(el) {
       return;
     }
     if (spec.required && !value) { done = false; hint.textContent = `${spec.label} darf nicht leer sein.`; hint.classList.add("field-error"); input.focus(); return; }
-    const body = {
-      customerId: t.customerId, contractId: t.contractId || null, title: t.title, description: t.description || "",
-      category: t.category || "", reporterName: t.reporterName || "", reporterEmail: t.reporterEmail || "",
-      dueAt: t.dueAt || null,
-    };
-    body[field] = field === "dueAt" ? (value ? new Date(`${value}T17:00:00`).getTime() : null) : value;
     try {
+      // Der PUT schreibt alle Stammfelder — deshalb unmittelbar vorher den frischen Stand holen,
+      // damit eine Änderung von jemand anderem seit dem Öffnen der Akte nicht überschrieben wird.
+      const fresh = await api(`/api/tickets/${t.id}`);
+      const body = {
+        customerId: fresh.customerId, contractId: fresh.contractId || null, title: fresh.title, description: fresh.description || "",
+        category: fresh.category || "", reporterName: fresh.reporterName || "", reporterEmail: fresh.reporterEmail || "",
+        dueAt: fresh.dueAt || null,
+      };
+      body[field] = field === "dueAt" ? (value ? new Date(`${value}T17:00:00`).getTime() : null) : value;
       await api(`/api/tickets/${t.id}`, { method: "PUT", body });
       pendingAutosave = `${spec.label} gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
       render();
@@ -2318,6 +2333,7 @@ async function renderTicketDetail(id) {
         ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
       </div>
     </div>
+    <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
 
