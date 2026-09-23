@@ -593,6 +593,15 @@ go.{$DOMAIN} {
 	reverse_proxy sites-gateway:3000
 }
 
+# Fernsteuerung (MeshCentral, Dienst "remote"). Kein SSO davor: die Agenten verbinden sich hierher
+# (agent.ashx) und haben kein Browser-Login; die Oberfläche selbst hat keine offenen Konten — ein
+# Techniker kommt nur über ein kurzlebiges Login-Token aus doku hinein (remote-routes.js).
+# WebSockets reicht reverse_proxy von selbst durch.
+remote.{$DOMAIN} {
+	import accesslog
+	reverse_proxy remote:4430
+}
+
 sites.{$DOMAIN} {
 	import accesslog
 	import security_headers

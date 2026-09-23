@@ -148,6 +148,14 @@ const COMMAND_TYPES = {
 
   // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
   // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
+  // Fernsteuerung (Kap. 26, 76): den MeshCentral-Agenten installieren bzw. entfernen. Die Sitzung
+  // selbst läuft NICHT über die Warteschlange (Kap. 75), sondern direkt zwischen Browser und
+  // MeshCentral; remote-routes.js legt die Befehle an.
+  REMOTE_INSTALL:   { label: "Fernsteuerung einrichten", expiresMinutes: 60, permission: "rmm.remote.desktop", lane: "job", dedicatedRoute: true, result: true,
+                      runLimitSeconds: 900, minAgent: "2.4.0",
+                      params: { url: { kind: "text", max: 500, re: /^https:\/\/[A-Za-z0-9.-]+\/meshagents\?id=4&meshid=[A-Za-z0-9@$%_-]+&installflags=0$/ }, group: { kind: "enum", values: ["consent", "unattended"] } } },
+  REMOTE_UNINSTALL: { label: "Fernsteuerung entfernen", expiresMinutes: 60, permission: "rmm.remote.desktop", lane: "job", minAgent: "2.4.0", params: {} },
+
   TERMINAL_OPEN: { label: "Live-Terminal öffnen", expiresMinutes: 2, permission: "rmm.terminal.powershell", lane: "interactive", capability: "terminalEnabled", dedicatedRoute: true,
                    params: { sessionId: UUID_SPEC, shell: { kind: "enum", values: ["powershell", "cmd"] } } },
 };

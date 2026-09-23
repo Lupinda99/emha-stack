@@ -64,6 +64,8 @@ internal static class CommandRunner
         ["REG_CREATE_KEY"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
         ["REG_DELETE_KEY"] = new("interactive", "registryAccess", "full", TimeSpan.FromMinutes(1)),
         ["TERMINAL_OPEN"] = new("interactive", "terminalEnabled", "", TimeSpan.FromMinutes(1)),
+        ["REMOTE_INSTALL"] = new("job", "", "", TimeSpan.FromMinutes(15)),
+        ["REMOTE_UNINSTALL"] = new("job", "", "", TimeSpan.FromMinutes(5)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
@@ -183,6 +185,12 @@ internal static class CommandRunner
                     return RegistryTools.DeleteKey(Str(pars, "hive"), Str(pars, "path"));
                 case "TERMINAL_OPEN":
                     return TerminalTools.Open(new ApiClient(serverUrl), Config.LoadCredential(), pars);
+                case "REMOTE_INSTALL":
+                    // Kap. 77: "gesperrt" in der Richtlinie heißt auch: nicht einrichten.
+                    if (Policy.Text("remoteConsent") == "disabled") return new Outcome(false, 5, "Fernsteuerung ist per Richtlinie gesperrt");
+                    return await RemoteTools.InstallAsync(pars, serverUrl, ct);
+                case "REMOTE_UNINSTALL":
+                    return RemoteTools.Uninstall();
                 case "PATCH_SCAN":
                     return PatchTools.Scan(ct);
                 case "PATCH_INSTALL":
