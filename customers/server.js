@@ -41,6 +41,21 @@ function headerUtf8(req, name) {
   const val = req.header(name);
   return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
+// true, wenn der Browser die Anfrage erkennbar von einer fremden Origin schickt. Sec-Fetch-Site
+// kann keine Webseite fälschen; fehlt er, entscheidet Origin gegen den Host. Ohne beide Header
+// (Server-zu-Server, Tests) ist es kein Browser-Formular und bleibt erlaubt.
+function crossSite(req) {
+  const site = String(req.get("sec-fetch-site") || "").toLowerCase();
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = req.get("origin");
+  if (!origin) return false;
+  try {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    return !host || new URL(origin).host.toLowerCase() !== host;
+  } catch {
+    return true;
+  }
+}
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   const username = headerUtf8(req, "X-Authentik-Username");
@@ -112,6 +127,18 @@ function createApp(options = {}) {
     next();
   });
   app.set("trust proxy", true);
+  // CSRF-Schutz (Muster settings/server.js): eine ändernde Browser-Anfrage muss von dieser Origin
+  // kommen. Sonst könnte eine Seite derselben Site (Kundenwebsite unter *.sites.<domain>,
+  // SameSite=Lax lässt die Sitzung mitgehen) per Formular mit text/plain z. B. den CSV-Import
+  // oder das endgültige Löschen eines Kunden im Papierkorb auslösen — beides braucht keinen
+  // JSON-Rumpf. /api/internal/* sprechen nur Server (Caddy beantwortet es von außen mit 404).
+  app.use((req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+    const p = req.path.toLowerCase();
+    if (p === "/api/internal" || p.startsWith("/api/internal/")) return next();
+    if (crossSite(req)) return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+    next();
+  });
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
@@ -440,6 +467,13 @@ function createApp(options = {}) {
     if (!row || row.merged_into) return null;
     return row;
   }
+  // Ein endgültig gelöschter Kunde ist nur noch ein anonymisierter Grabstein: Stammdaten ändern oder
+  // Ansprechpartner anhängen hieße, personenbezogene Daten nach dem Löschen wieder einzutragen.
+  // Für Schreibwege gilt er deshalb wie ein zusammengeführter Kunde als nicht vorhanden (404).
+  function writableCustomer(id) {
+    const row = liveCustomer(id);
+    return row && !row.purged_at ? row : null;
+  }
 
   // --- Interne API ---------------------------------------------------------------------------------
   // Pull: alles mit version > since, inklusive Tombstones (deletedAt/mergedInto). Ohne sie erführe
@@ -502,7 +536,7 @@ function createApp(options = {}) {
 
   app.put("/api/internal/customers/:id", (req, res) => {
     const ctx = ctxOf(req);
-    const row = liveCustomer(req.params.id);
+    const row = writableCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
@@ -538,7 +572,7 @@ function createApp(options = {}) {
 
   app.post("/api/internal/customers/:id/contacts", (req, res) => {
     const ctx = ctxOf(req);
-    const row = liveCustomer(req.params.id);
+    const row = writableCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
@@ -640,7 +674,7 @@ function createApp(options = {}) {
 
   app.put("/api/customers/:id", (req, res) => {
     const ctx = ctxOf(req);
-    const row = liveCustomer(req.params.id);
+    const row = writableCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
@@ -696,7 +730,7 @@ function createApp(options = {}) {
 
   app.post("/api/customers/:id/contacts", (req, res) => {
     const ctx = ctxOf(req);
-    const row = liveCustomer(req.params.id);
+    const row = writableCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body);
     if (v.error) return res.status(400).json({ error: v.error });

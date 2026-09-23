@@ -16,6 +16,7 @@ const { buildMessage } = require("../lib/mail");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
 const PUBLIC = { "X-Internal-Auth": "test" };
+let app;
 let server;
 let base;
 let ticketId;
@@ -31,7 +32,8 @@ async function call(method, url, { body, headers = AUTH, raw = false } = {}) {
 }
 
 before(async () => {
-  server = createApp().listen(0);
+  app = createApp();
+  server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${server.address().port}`;
   await call("GET", "/api/me");
@@ -80,6 +82,8 @@ test("Statusseite: zeigt Nummer, Titel und Status als WORT, aber nichts Internes
   assert.ok(!body.includes("Interne Notiz"), "interne Notiz darf nicht durchkommen");
   assert.ok(!body.includes("Analyse"), "Zeiteinträge dürfen nicht durchkommen");
   assert.ok(!body.includes("a.schmidt"), "Benutzernamen dürfen nicht durchkommen");
+  assert.ok(!body.includes("Anna Schmidt"), "Namen der Techniker dürfen nicht durchkommen");
+  assert.equal(r.data.comments[0].von, "Beispiel IT");
 });
 
 test("Statusseite: Antwort wird öffentlicher Kommentar und öffnet ein gelöstes Ticket wieder", async () => {
@@ -119,4 +123,38 @@ test("Statusseite: /t/<token> liefert die Seite, ohne das Token preiszugeben", a
   const html = await res.text();
   assert.ok(html.includes("<title>"));
   assert.ok(!html.includes(token), "die Seite darf das Token nicht im Markup wiederholen");
+  assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
+});
+
+test("Statusseite: Mail einer fremden Adresse mit Ticketnummer erscheint NICHT unter dem Firmennamen", async () => {
+  const mail = (from, text) => ({
+    messageId: `<${text.length}-${Date.now()}@example.test>`,
+    from: { value: [{ address: from, name: "" }] },
+    subject: "Re: [T-1001] Drucker",
+    text,
+    headers: new Map(),
+    attachments: [],
+  });
+  assert.equal((await app.processInboundMail(mail("fremd@angreifer.example", "Bitte Passwort hier eingeben"))).action, "kommentar");
+  assert.equal((await app.processInboundMail(mail("Klara@Musterbau.example", "Antwort per Mail"))).action, "kommentar");
+  const res = await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC, raw: true });
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
+  const data = await res.json();
+  assert.equal(data.comments.find((c) => c.body === "Bitte Passwort hier eingeben").von, "Weitere Person");
+  // Die Adresse des Melders zählt unabhängig von Groß-/Kleinschreibung als „Sie".
+  assert.equal(data.comments.find((c) => c.body === "Antwort per Mail").von, "Sie");
+  assert.ok(!JSON.stringify(data).includes("angreifer.example"), "fremde Adressen bleiben intern");
+});
+
+test("CSRF: ändernde Anfrage von fremder Seite wird abgelehnt, gleiche Origin geht durch", async () => {
+  const sameSite = await call("POST", `/api/tickets/${ticketId}/watch`, { body: { watch: true }, headers: { ...AUTH, "Sec-Fetch-Site": "same-site" } });
+  assert.equal(sameSite.status, 403);
+  const foreignOrigin = await call("POST", `/api/tickets/${ticketId}/watch`, { body: { watch: true }, headers: { ...AUTH, Origin: "https://kunde.sites.example.test" } });
+  assert.equal(foreignOrigin.status, 403);
+  const same = await call("POST", `/api/tickets/${ticketId}/watch`, { body: { watch: true }, headers: { ...AUTH, "Sec-Fetch-Site": "same-origin" } });
+  assert.equal(same.status, 200);
+  // Lesen bleibt erlaubt (die Sitzung schützt es); Server-Aufrufe ohne Browser-Header ebenso.
+  assert.equal((await call("GET", `/api/tickets/${ticketId}`, { headers: { ...AUTH, "Sec-Fetch-Site": "cross-site" } })).status, 200);
+  assert.equal((await call("POST", `/api/tickets/${ticketId}/watch`, { body: { watch: false } })).status, 200);
 });

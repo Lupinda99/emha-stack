@@ -176,6 +176,30 @@ test("Endgültig löschen leert PII-Felder, behält Name/Nummer, erhöht die Ver
   assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/purge`)).status, 409);
 });
 
+test("Endgültig gelöscht: Stammdaten und Ansprechpartner lassen sich nicht wieder eintragen", async () => {
+  const INTERNAL = { "X-Internal-Auth": "test", "X-Origin-App": "tickets" };
+  assert.equal((await call("PUT", `/api/customers/${purgeTarget.id}`, { body: { email: "neu@alte-firma.example" } })).status, 404);
+  assert.equal((await call("POST", `/api/customers/${purgeTarget.id}/contacts`, { body: { name: "Paul Privat" } })).status, 404);
+  assert.equal((await call("PUT", `/api/internal/customers/${purgeTarget.id}`, { body: { city: "Ulm" }, headers: INTERNAL })).status, 404);
+  assert.equal((await call("POST", `/api/internal/customers/${purgeTarget.id}/contacts`, { body: { name: "Paul Privat" }, headers: INTERNAL })).status, 404);
+  const after = (await call("GET", `/api/customers/${purgeTarget.id}`)).data;
+  assert.equal(after.customer.email, null);
+  assert.equal(after.customer.city, null);
+  assert.equal(after.contacts.length, 0);
+});
+
+test("CSRF: ändernde Anfragen von fremder Seite werden abgelehnt, interne und gleiche Origin nicht", async () => {
+  const csv = "Name;Ort\nFremdimport GmbH;Ulm\n";
+  assert.equal((await call("POST", "/api/import", { body: csv, contentType: "text/plain", headers: { ...AUTH, "Sec-Fetch-Site": "same-site" } })).status, 403);
+  assert.equal((await call("POST", "/api/import", { body: csv, contentType: "text/plain", headers: { ...AUTH, Origin: "https://kunde.sites.example" } })).status, 403);
+  assert.equal((await call("GET", "/api/customers?q=Fremdimport")).data.customers.length, 0);
+  assert.equal((await call("POST", "/api/import?dryRun=1", { body: csv, contentType: "text/plain", headers: { ...AUTH, "Sec-Fetch-Site": "same-origin" } })).status, 200);
+  // Lesen bleibt erlaubt; Server-zu-Server-Aufrufe unter /api/internal/* sind ausgenommen.
+  assert.equal((await call("GET", "/api/customers", { headers: { ...AUTH, "Sec-Fetch-Site": "cross-site" } })).status, 200);
+  const internal = await call("POST", "/api/internal/customers/match", { body: { name: "Intern GmbH" }, headers: { "X-Internal-Auth": "test", "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(internal.status, 200);
+});
+
 test("Einstellungen: Papierkorb-Frist liegt zwischen 7 und 365 Tagen, Vorgabe 30", async () => {
   assert.equal((await call("GET", "/api/settings")).data.trashDays, 30);
   assert.equal((await call("PUT", "/api/settings", { body: { trashDays: 6 } })).status, 400);
