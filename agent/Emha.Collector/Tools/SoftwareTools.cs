@@ -39,7 +39,7 @@ internal static class SoftwareTools
                 if (items.ContainsKey(key)) continue;
                 items[key] = new()
                 {
-                    ["name"] = name.Trim(),
+                    ["name"] = name.Trim('\0', ' '),
                     ["version"] = version,
                     ["publisher"] = k.GetValue("Publisher") as string ?? "",
                     ["installDate"] = k.GetValue("InstallDate") as string ?? "",

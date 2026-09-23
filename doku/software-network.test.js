@@ -36,6 +36,15 @@ test("Befehlstypen: WinGet-Paket-IDs und Wake-on-LAN-MAC", () => {
   assert.equal(commandState.commandDef("WINGET_INSTALL").dedicatedRoute, true, "Installieren nur aus dem Katalog");
 });
 
+test("Ergebnisdaten: Nullzeichen fallen weg (Postgres nimmt sie in JSONB nicht an)", () => {
+  const nul = String.fromCharCode(0);
+  const out = commandState.redactData({ software: [{ name: `emha.app Fernsteuerung${nul}`, [`k${nul}`]: 1 }] });
+  assert.equal(out.software[0].name, "emha.app Fernsteuerung");
+  assert.equal(out.software[0].k, 1);
+  assert.ok(!JSON.stringify(out).includes("\\u0000"));
+  assert.equal(commandState.redactOutput(`a${nul}b`), "ab");
+});
+
 test("MAC normalisieren und /24 bestimmen", () => {
   assert.equal(network.normMac("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF");
   assert.equal(network.normMac("aabbccddeeff"), "AA:BB:CC:DD:EE:FF");
