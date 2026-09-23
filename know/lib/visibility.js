@@ -16,7 +16,9 @@ function normalizeVisibility(visibility, customer) {
 // eines ANDEREN Kunden -- das ist der ganze Sinn der Trennung. "intern"/"alle" als reiner
 // Sichtbarkeitsfilter (ohne Kundenname) filtert stattdessen exakt auf diesen einen Wert.
 function visibilityFilterClause(customer, visibility, paramOffset) {
-  if (customer && customer.trim()) {
+  // Nur ein Text zählt als Kunde: `?customer=a&customer=b` (Array) oder eine Zahl im JSON-Body
+  // endeten vorher mit einem TypeError als 500 (Audit 2026-09-23).
+  if (typeof customer === "string" && customer.trim()) {
     return {
       sql: `(visibility = 'alle' OR (visibility = 'kunde' AND customer = $${paramOffset}))`,
       params: [customer.trim()],

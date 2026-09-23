@@ -28,6 +28,8 @@ const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed } = requi
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
 const { normalizeHelpful } = require("./lib/feedback");
+const { sameOriginGuard } = require("./lib/sameOrigin");
+const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -259,6 +261,7 @@ app.use((req, res, next) => {
   }
   next();
 });
+app.use(sameOriginGuard());
 app.use(express.json({ limit: "2mb" }));
 
 const pool = new Pool({
@@ -487,8 +490,8 @@ app.post("/api/structure", rateLimit.perUser(15, "structure", currentUser), asyn
       messages: [{ role: "user", content: trimmed }],
     });
     const raw = msg.content[0].text.trim();
-    const structured = parseModelJson(raw);
-    if (!structured || typeof structured.title !== "string") {
+    const structured = normalizeStructured(parseModelJson(raw));
+    if (!structured) {
       // Kaputte/abgeschnittene Modellantwort: die Eingabe war in Ordnung, nur die Antwort nicht
       // verwertbar — 502 mit Aufforderung zum Wiederholen statt eines anonymen 500.
       console.error("structure JSON parse failed, raw model output was:", raw);
@@ -503,7 +506,7 @@ app.post("/api/structure", rateLimit.perUser(15, "structure", currentUser), asyn
           OR tags && $2::text[]
        ORDER BY score DESC
        LIMIT 5`,
-      [structured.title + " " + (structured.context || ""), structured.tags || []]
+      [structured.title + " " + structured.context, structured.tags]
     );
 
     res.json({ structured, possible_duplicates: dup.rows });
@@ -530,11 +533,13 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
   if (!anthropicGuard.requireConfigured(req, res)) return;
   const { question, customer } = req.body;
   let { history } = req.body;
-  if (!question || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
+  if (typeof question !== "string" || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
   if (String(question).length > MAX_QUESTION_LEN) {
     return res.status(400).json({ error: `Frage ist zu lang (maximal ${MAX_QUESTION_LEN} Zeichen).` });
   }
-  if (!Array.isArray(history)) history = [];
+  // Nur {role, content: Text}-Paare weiterreichen: alles andere lässt die Modell-API mit einem
+  // Fehler antworten, der hier als 500 endete (Audit 2026-09-23).
+  history = Array.isArray(history) ? history.filter((t) => t && typeof t === "object" && typeof t.content === "string" && t.content) : [];
   // Keep the most recent turns that fit the budget — walk backwards so trimming drops the oldest
   // context, not the turn the user just asked about.
   const trimmed = [];
@@ -637,7 +642,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
     });
 
     const raw = msg.content[0].text.trim();
-    const parsed = parseModelJson(raw);
+    const parsed = normalizeAssistantAnswer(parseModelJson(raw));
     if (!parsed) {
       // Fängt eine kaputte/abgeschnittene Modellantwort weich ab statt mit 500 zu enden --
       // die Frage selbst war legitim, nur die Antwort nicht verwertbar.
@@ -650,7 +655,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
       });
     }
 
-    const sourceIds = parsed.source_entry_ids || [];
+    const sourceIds = parsed.source_entry_ids;
     const sourceRows = sourceIds.length > 0 ? candidates.rows.filter((r) => sourceIds.includes(r.id)) : [];
     const sources = sourceRows.map((r) => ({ id: r.id, title: r.title, verified: !!r.last_verified_at }));
     const confidence = buildConfidencePhrase(sources);
@@ -687,10 +692,10 @@ app.get("/api/assistant-log/gaps", async (req, res) => {
 });
 
 app.post("/api/entries", async (req, res) => {
-  const { title, category, tags, context, solution_steps, raw_input, visibility, customer, customer_central_id, template } = req.body;
-  if (!title || !solution_steps || solution_steps.length === 0) {
-    return res.status(400).json({ error: "title/solution_steps fehlt" });
-  }
+  const { visibility, customer, customer_central_id, template } = req.body;
+  const input = validateEntryInput(req.body);
+  if (input.error) return res.status(400).json({ error: input.error });
+  const { title, category, tags, context, solution_steps, raw_input } = input.value;
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
   const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
@@ -930,10 +935,10 @@ app.delete("/api/entries/:id/links/:linkedId", async (req, res) => {
 });
 
 app.patch("/api/entries/:id", async (req, res) => {
-  const { title, category, tags, context, solution_steps, visibility, customer, customer_central_id, template } = req.body;
-  if (!title || !solution_steps || solution_steps.length === 0) {
-    return res.status(400).json({ error: "title/solution_steps fehlt" });
-  }
+  const { visibility, customer, customer_central_id, template } = req.body;
+  const input = validateEntryInput(req.body);
+  if (input.error) return res.status(400).json({ error: input.error });
+  const { title, category, tags, context, solution_steps } = input.value;
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
   const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
@@ -990,11 +995,15 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     const v = version.rows[0];
     const existing = await snapshotVersion(req.params.id, currentUser(req));
     if (!existing) return res.status(404).json({ error: "nicht gefunden" });
+    // Versionen speichern keine customer_central_id. Die aktuelle Verknüpfung bleibt nur, wenn die
+    // wiederhergestellte Version zum selben Kunden gehört — sonst zeigte ein nach "intern" oder zu
+    // einem anderen Kunden zurückgedrehter Eintrag weiter auf den alten Kunden (Audit 2026-09-23).
+    const centralId = v.visibility === "kunde" && v.customer === existing.customer ? existing.customer_central_id : null;
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
-              visibility = $6, customer = $7, template = $8, updated_at = now()
+              visibility = $6, customer = $7, template = $8, customer_central_id = $10, updated_at = now()
        WHERE id = $9 RETURNING *`,
-      [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id]
+      [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id, centralId]
     );
     res.json(result.rows[0]);
   } catch (err) {
@@ -1164,19 +1173,24 @@ app.post("/api/entries/:id/attachments", async (req, res) => {
   if (Number(rows[0].total) + declaredSize > MAX_ATTACHMENTS_TOTAL || declaredSize > freeDiskBytes() - MIN_FREE_DISK) {
     return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
   }
+  const entry = await pool.query(`SELECT 1 FROM entries WHERE id = $1`, [req.params.id]);
+  if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
   upload.single("file")(req, res, async (err) => {
     if (err) {
       const msg = err.code === "LIMIT_FILE_SIZE" ? "Datei ist größer als 25 MB." : "Upload fehlgeschlagen.";
       return res.status(400).json({ error: msg });
     }
     if (!req.file) return res.status(400).json({ error: "keine Datei" });
-    // Re-check with the real file size now that it's fully written.
-    const { rows: after } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
-    if (Number(after[0].total) + req.file.size > MAX_ATTACHMENTS_TOTAL || freeDiskBytes() < MIN_FREE_DISK) {
-      fs.unlink(req.file.path, () => {});
-      return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
-    }
+    // Alles ab hier in EINEM try: dieser Rückruf läuft außerhalb der Routen-Umhüllung oben, eine
+    // abgelehnte Abfrage ließ die Anfrage vorher ohne Antwort hängen, und bei einem Fehler im
+    // INSERT blieb die Datei verwaist auf der Platte liegen (Audit 2026-09-23).
     try {
+      // Re-check with the real file size now that it's fully written.
+      const { rows: after } = await pool.query(`SELECT COALESCE(SUM(size_bytes), 0)::bigint AS total FROM attachments`);
+      if (Number(after[0].total) + req.file.size > MAX_ATTACHMENTS_TOTAL || freeDiskBytes() < MIN_FREE_DISK) {
+        fs.unlink(req.file.path, () => {});
+        return res.status(507).json({ error: "Speicherplatz für Anhänge ist erschöpft." });
+      }
       const result = await pool.query(
         `INSERT INTO attachments (entry_id, filename, original_name, mime_type, size_bytes)
          VALUES ($1, $2, $3, $4, $5) RETURNING id, original_name, mime_type, size_bytes, created_at`,
@@ -1185,6 +1199,7 @@ app.post("/api/entries/:id/attachments", async (req, res) => {
       res.json(result.rows[0]);
     } catch (err2) {
       console.error("attachment error", err2);
+      fs.unlink(req.file.path, () => {});
       res.status(500).json({ error: "Upload fehlgeschlagen" });
     }
   });
@@ -1348,8 +1363,9 @@ app.get("/share/:token", shareLimiter, async (req, res) => {
     const stepsHtml = (e.solution_steps || [])
       .map((s) => `<li>${renderMarkdown(s, { attachmentUrlBase })}</li>`)
       .join("");
+    // Die Überschrift setzt renderSharePage selbst in den Kopf — hier nicht noch einmal (vorher
+    // stand der Titel als zweite <h1> doppelt auf der Seite).
     const bodyHtml = `
-      <h1>${mdEscapeHtml(e.title)}</h1>
       <div>${tags}</div>
       ${contextHtml}
       <p><strong>${mdEscapeHtml(tpl.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong></p>
@@ -1844,7 +1860,11 @@ async function bulkStructureEntries(text) {
     err.status = 502;
     throw err;
   }
-  return Array.isArray(parsed.entries) ? parsed.entries : [];
+  // Jeder Kandidat einzeln auf die erwartete Form gebracht; unbrauchbare (ohne Titel/Schritte)
+  // fallen weg, statt in der Vorschau als leere Zeile oder beim Übernehmen als Fehler aufzutauchen.
+  return Array.isArray(parsed.entries)
+    ? parsed.entries.map(normalizeStructured).filter(Boolean).map(({ possible_duplicate_of, ...rest }) => rest)
+    : [];
 }
 
 // Enger gefasst (10/min): ein Import schickt ein ganzes Dokument an das Modell und lässt bis zu
@@ -1899,13 +1919,15 @@ app.post("/api/import/commit", async (req, res) => {
   try {
     let imported = 0;
     let skipped = 0;
-    for (const e of entries) {
-      if (!e || !e.title || !Array.isArray(e.solution_steps) || e.solution_steps.length === 0) continue;
+    for (const raw of entries.slice(0, 500)) {
+      // Die Vorschau kommt vom Browser zurück — dieselbe Formprüfung wie für eine Modellantwort.
+      const e = normalizeStructured(raw);
+      if (!e) continue;
       const inserted = await insertEntryIfNew({
-        title: String(e.title).slice(0, 200),
+        title: e.title,
         category: CATEGORIES.includes(e.category) ? e.category : "Sonstiges",
-        tags: Array.isArray(e.tags) ? e.tags.slice(0, 5) : [],
-        context: e.context || "",
+        tags: e.tags,
+        context: e.context,
         solution_steps: e.solution_steps,
         raw_input: "",
         created_by: currentUser(req),
