@@ -21,6 +21,7 @@ const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
 const { search: searchStatus } = require("./lib/search");
+const { sameOriginGuard } = require("./lib/sameOrigin");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -159,6 +160,7 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
+  app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
@@ -389,7 +391,7 @@ function createApp() {
         `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`
       )
-      .run(kind, req.body.name.trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
+      .run(kind, String(req.body.name).trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -431,7 +433,7 @@ function createApp() {
     db.prepare(
       `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, updated_at = ? WHERE id = ?`
     ).run(
-      req.body.name.trim(),
+      String(req.body.name).trim(),
       req.body.customerId || null,
       row.kind === "heartbeat" ? null : String(req.body.target).trim(),
       JSON.stringify(config),
@@ -801,8 +803,13 @@ function createApp() {
   app.post("/api/maintenance", requireAdmin, (req, res) => {
     const b = req.body || {};
     if (!b.title || !b.kind) return res.status(400).json({ error: "Titel und Art erforderlich" });
-    if (b.kind === "once" && (!b.startTs || !b.endTs || b.endTs <= b.startTs)) return res.status(400).json({ error: "Ungültiger Zeitraum" });
-    if (b.kind === "weekly" && (b.weekday == null || b.startMinute == null || !b.durationMinutes)) return res.status(400).json({ error: "Ungültige wöchentliche Angaben" });
+    // Typen und Bereiche prüfen, bevor etwas gespeichert wird (Audit 2026-09-23): vorher ging jede
+    // Art und jeder Text als Zeitstempel durch, das Fenster war dann still wirkungslos.
+    if (b.kind !== "once" && b.kind !== "weekly") return res.status(400).json({ error: "Unbekannte Art" });
+    if (String(b.title).trim().length > 200) return res.status(400).json({ error: "Titel darf höchstens 200 Zeichen lang sein" });
+    const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+    if (b.kind === "once" && (!Number.isFinite(b.startTs) || !Number.isFinite(b.endTs) || b.endTs <= b.startTs)) return res.status(400).json({ error: "Ungültiger Zeitraum" });
+    if (b.kind === "weekly" && (!isInt(b.weekday, 0, 6) || !isInt(b.startMinute, 0, 1439) || !isInt(b.durationMinutes, 1, 7 * 24 * 60))) return res.status(400).json({ error: "Ungültige wöchentliche Angaben" });
     const info = db
       .prepare(
         `INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, start_ts, end_ts, weekday, start_minute, duration_minutes, created_at)
@@ -829,9 +836,20 @@ function createApp() {
       })),
     });
   });
+  // Nur die vier Zustände der Oberfläche. Vorher landete jeder Text als Status in der Datenbank und
+  // von dort ungeprüft in der Liste und auf der öffentlichen Kundenseite (Audit 2026-09-23).
+  const INCIDENT_STATUSES = ["investigating", "identified", "monitoring", "resolved"];
+  function incidentInputError(b, { needsTitle }) {
+    if (needsTitle && (!b.title || !String(b.title).trim())) return "Titel und Status erforderlich";
+    if (!INCIDENT_STATUSES.includes(b.status)) return "Unbekannter Status";
+    if (needsTitle && String(b.title).trim().length > 200) return "Titel darf höchstens 200 Zeichen lang sein";
+    if (b.message != null && String(b.message).length > 5000) return "Nachricht darf höchstens 5000 Zeichen lang sein";
+    return null;
+  }
   app.post("/api/incidents/manual", requireAdmin, (req, res) => {
     const b = req.body || {};
-    if (!b.title || !b.status) return res.status(400).json({ error: "Titel und Status erforderlich" });
+    const inputErr = incidentInputError(b, { needsTitle: true });
+    if (inputErr) return res.status(400).json({ error: inputErr });
     const now = Date.now();
     const info = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(b.customerId || null, String(b.title).trim(), b.status, now, now);
     db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, ?, ?, ?)").run(info.lastInsertRowid, b.status, b.message || null, now);
@@ -841,7 +859,8 @@ function createApp() {
     const incident = db.prepare("SELECT * FROM manual_incidents WHERE id = ?").get(req.params.id);
     if (!incident) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
-    if (!b.status) return res.status(400).json({ error: "Status erforderlich" });
+    const inputErr = incidentInputError(b, { needsTitle: false });
+    if (inputErr) return res.status(400).json({ error: inputErr });
     const now = Date.now();
     db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, ?, ?, ?)").run(incident.id, b.status, b.message || null, now);
     db.prepare("UPDATE manual_incidents SET status = ?, updated_at = ? WHERE id = ?").run(b.status, now, incident.id);
