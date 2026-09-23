@@ -216,7 +216,7 @@ if (!enabled) {
   test("Heartbeat: Überwachungsliste aus den Checks des Kunden", async () => {
     const { customerId, credential } = await setup("W1");
     await db.pool.query(`INSERT INTO rmm_checks (customer_id, name, type, params) VALUES ($1, 'Veeam', 'process_running', '{"process":"veeam.exe"}')`, [customerId]);
-    // Neuer Kunde → kein Cache-Treffer.
+    agentApi.invalidateWatchCache();
     const hb = await (await call("POST", "/api/agent/v1/heartbeat", credential, { agentVersion: "2.1.0", serviceMode: true })).json();
     assert.ok(hb.watch.processes.includes("veeam.exe"));
   });

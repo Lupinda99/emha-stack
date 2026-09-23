@@ -172,6 +172,10 @@ function collectedAtOrNull(value) {
   return new Date(t).toISOString();
 }
 
+// Modulweit, damit rmm-routes.js ihn nach einer Check-Änderung leeren kann (invalidateWatchCache).
+const watchCache = new Map();
+function invalidateWatchCache() { watchCache.clear(); }
+
 function normIdentity(value) {
   return String(value ?? "")
     .trim()
@@ -359,8 +363,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   }
 
   // Überwachungsliste je Kunde, 60 s gecacht — der Heartbeat kommt 3000-mal pro Minute, die
-  // Checks ändern sich selten.
-  const watchCache = new Map();
+  // Checks ändern sich selten. Geleert von rmm-routes.js, sobald sich ein Check ändert.
   async function watchListFor(customerId) {
     const hit = watchCache.get(customerId);
     if (hit && hit.at > Date.now() - 60000) return hit.value;
@@ -1240,7 +1243,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
-  LONG_POLL_MAX_SECONDS, normalizeWatch,
+  LONG_POLL_MAX_SECONDS, normalizeWatch, invalidateWatchCache,
   register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

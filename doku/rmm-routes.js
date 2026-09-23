@@ -7,6 +7,9 @@ const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
+// Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
+// Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
+const { invalidateWatchCache } = require("./agent-api");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -149,6 +152,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
        rem.remediation ? JSON.stringify(rem.remediation) : null]
     );
+    invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
     res.json(rows[0]);
   });
@@ -173,6 +177,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
        remediation ? JSON.stringify(remediation) : null]
     );
+    invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: c.enabled ? "aktiv" : "deaktiviert", actor: currentUser(req) });
     res.json(rows[0]);
   });
@@ -181,6 +186,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const { rows } = await pool.query(`DELETE FROM rmm_checks WHERE id = $1 RETURNING name, customer_id`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ error: "Check nicht gefunden." });
+    invalidateWatchCache();
     await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_checks", entityName: rows[0].name, action: "deleted", detail: "offene Alerts bleiben, verlieren aber ihren Check", actor: currentUser(req) });
     res.status(204).end();
   });
