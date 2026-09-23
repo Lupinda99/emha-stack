@@ -317,7 +317,7 @@ function redactData(value, depth = 0) {
     for (const [k, v] of Object.entries(value)) {
       if (++n > 200) break;
       if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
-      out[String(k).slice(0, 80)] = redactData(v, depth + 1);
+      out[String(k).replace(/\u0000/g, "").slice(0, 80)] = redactData(v, depth + 1);
     }
     return out;
   }
@@ -368,7 +368,9 @@ const REDACTION_RULES = [
 
 function redactOutput(text) {
   if (typeof text !== "string" || text.length === 0) return "";
-  let out = text;
+  // NUL-Zeichen nimmt Postgres weder in TEXT noch in JSONB an — und Windows liefert sie gern mit
+  // (Registry-Werte, die mit einem Nullzeichen enden). Ohne das scheiterte das Speichern des ganzen Ergebnisses.
+  let out = text.replace(/\u0000/g, "");
   for (const rule of REDACTION_RULES) out = out.replace(rule.re, rule.to);
   return out;
 }
