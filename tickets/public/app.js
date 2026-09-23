@@ -105,6 +105,8 @@ const CLIP_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
 const MAIL_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22 6 12 13 2 6"></polyline></svg>';
+const CHEVRON_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 const CLOCK_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>';
 const LINK_ICON =
@@ -590,6 +592,9 @@ async function render() {
   }
 
   syncTabAttrs();
+  // Arbeitsansichten (Liste, Board, Akte) nutzen die volle Breite großer Bildschirme — dort will
+  // man alles auf einen Blick; Formularseiten bleiben schmal.
+  document.documentElement.classList.toggle("is-wide", tab === "tickets" || tab === "board");
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
@@ -717,6 +722,7 @@ const TICKET_COLUMNS = [
   { key: "priority", label: "Priorität", mobile: true },
   { key: "assignee", label: "Zuständig" },
   { key: "sla", label: "SLA-Rest", mobile: true },
+  { key: "time", label: "Zeit" },
   { key: "category", label: "Kategorie", off: true },
   { key: "source", label: "Quelle", off: true },
   { key: "updated", label: "Aktualisiert" },
@@ -730,7 +736,11 @@ function loadTablePrefs() {
     const raw = JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null");
     if (!raw || typeof raw !== "object") return fallback;
     const known = TICKET_COLUMNS.map((c) => c.key);
-    const columns = Array.isArray(raw.columns) ? raw.columns.filter((k) => known.includes(k)) : fallback.columns;
+    let columns = Array.isArray(raw.columns) ? raw.columns.filter((k) => known.includes(k)) : fallback.columns;
+    // Spalten, die es beim Speichern noch nicht gab, erscheinen mit ihrer Voreinstellung — sonst
+    // sähe, wer die Spalten einmal angepasst hat, eine neue Spalte nie.
+    const seen = Array.isArray(raw.known) ? raw.known : known.filter((k) => k !== "time");
+    for (const c of TICKET_COLUMNS) if (!c.off && !seen.includes(c.key) && !columns.includes(c.key)) columns = [...columns, c.key];
     return { columns: columns.length ? columns : fallback.columns, compact: !!raw.compact };
   } catch {
     return fallback;
@@ -738,7 +748,7 @@ function loadTablePrefs() {
 }
 function saveTablePrefs(prefs) {
   try {
-    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify(prefs));
+    localStorage.setItem(TABLE_PREFS_KEY, JSON.stringify({ ...prefs, known: TICKET_COLUMNS.map((c) => c.key) }));
   } catch {
     /* privates Fenster o. Ä. — die Wahl gilt dann nur für diese Sitzung */
   }
@@ -749,7 +759,14 @@ function visibleColumns({ showCustomer = true } = {}) {
   return TICKET_COLUMNS.filter((c) => (c.core || tablePrefs.columns.includes(c.key)) && (c.key !== "customer" || showCustomer));
 }
 
-function ticketCellHtml(col, t) {
+function ticketCellHtml(col, t, { actions = false } = {}) {
+  if (col.key === "time") {
+    const sum = t.totalMinutes == null ? "—" : t.totalMinutes ? `${fmtHm(t.totalMinutes)} h` : '<span class="muted">0:00 h</span>';
+    if (!actions) return sum;
+    return `<span class="time-cell"><span class="time-sum">${sum}</span>
+      <button type="button" class="icon-btn row-act" data-act="add" data-id="${t.id}" aria-label="Tätigkeit zu ${escapeHtml(t.label)} erfassen" title="Tätigkeit erfassen">${PLUS_ICON}</button>
+      <button type="button" class="icon-btn row-act" data-act="timer" data-id="${t.id}" aria-label="Zeit für ${escapeHtml(t.label)} messen" title="Zeit messen">${CLOCK_ICON}</button></span>`;
+  }
   if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
   if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}`;
   if (col.key === "customer") return escapeHtml(t.customerName || "—");
@@ -796,7 +813,7 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
       ${cols
         .map((c) => {
           const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.mobile ? "" : "col-desk"].filter(Boolean).join(" ");
-          return `<td data-label="${escapeHtml(c.label)}"${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : ""}>${ticketCellHtml(c, t)}</td>`;
+          return `<td data-label="${escapeHtml(c.label)}"${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : ""}>${ticketCellHtml(c, t, { actions: selectable })}</td>`;
         })
         .join("")}
     </tr>`
@@ -941,7 +958,27 @@ const EXTRA_FILTERS = [
   { key: "unbilled", label: "Abrechnung", value: () => "gelöst, Zeit offen" },
   { key: "timeDay", label: "Tätigkeit am", value: (v) => `${fmtDay(v)}${ticketFilter.timeAuthor === "me" ? " (von mir)" : ""}` },
 ];
-let ticketFilter = { ...EMPTY_FILTER };
+// Zuständigkeit, Status und Sortierung der Liste merkt sich dieser Browser — wie im Altsystem steht
+// beim nächsten Öffnen wieder die eigene Arbeitsliste da. Reine Bequemlichkeit: ein gesperrter
+// Speicher heißt nur „ungefiltert".
+const LIST_PREFS_KEY = "tickets.listFilter";
+const LIST_PREF_FIELDS = ["assignee", "teamId", "unassigned", "status", "sort", "dir"];
+function listPrefsOf(filter) {
+  return Object.fromEntries(LIST_PREF_FIELDS.map((k) => [k, filter[k] || EMPTY_FILTER[k]]));
+}
+function loadListPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LIST_PREFS_KEY) || "null");
+    if (!raw || typeof raw !== "object") return {};
+    return Object.fromEntries(LIST_PREF_FIELDS.filter((k) => typeof raw[k] === "string").map((k) => [k, raw[k]]));
+  } catch {
+    return {};
+  }
+}
+function saveListPrefs(filter) {
+  try { localStorage.setItem(LIST_PREFS_KEY, JSON.stringify(listPrefsOf(filter))); } catch { /* nur diese Sitzung */ }
+}
+let ticketFilter = { ...EMPTY_FILTER, ...loadListPrefs() };
 let filterPanelOpen = false;
 let contractsCache = [];
 
@@ -1053,39 +1090,58 @@ function filterActive(filter) {
   return Object.entries(filter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
 }
 
-// Zuständigkeitsleiste: genau eine Wahl — alle, meine, niemand, eine Gruppe oder eine Person.
-function respKey(filter) {
-  if (filter.unassigned === "1") return "none";
-  if (filter.teamId) return `team:${filter.teamId}`;
-  if (filter.assignee) return filter.assignee === me.username ? "me" : `user:${filter.assignee}`;
-  return "all";
+// Zuständigkeitsleiste: Mehrfachauswahl wie die Token im Altsystem — z. B. „Ad-hoc" + „Werkstatt" +
+// „Moritz" zeigt alles aus beiden Gruppen und alles von Moritz. Leer = alle.
+const splitList = (v) => String(v || "").split(",").filter(Boolean);
+function respKeys(filter) {
+  const keys = new Set();
+  if (filter.unassigned === "1") keys.add("none");
+  for (const id of splitList(filter.teamId)) keys.add(`team:${id}`);
+  for (const u of splitList(filter.assignee)) keys.add(`user:${u}`);
+  return keys;
 }
-function respFilter(key) {
-  const out = { assignee: "", teamId: "", unassigned: "" };
-  if (key === "none") out.unassigned = "1";
-  else if (key === "me") out.assignee = me.username || "";
-  else if (key.startsWith("team:")) out.teamId = key.slice(5);
-  else if (key.startsWith("user:")) out.assignee = key.slice(5);
-  return out;
+function respFilter(keys) {
+  const list = [...keys];
+  return {
+    unassigned: keys.has("none") ? "1" : "",
+    teamId: list.filter((k) => k.startsWith("team:")).map((k) => k.slice(5)).join(","),
+    assignee: list.filter((k) => k.startsWith("user:")).map((k) => k.slice(5)).join(","),
+  };
+}
+function toggleResp(key) {
+  if (key === "all") return respFilter(new Set());
+  const keys = respKeys(ticketFilter);
+  if (keys.has(key)) keys.delete(key); else keys.add(key);
+  return respFilter(keys);
+}
+// Status: „Aktiv" und „Alle" sind Abkürzungen, die Einzelstatus lassen sich kombinieren.
+function toggleStatus(key) {
+  if (key === "all") return "";
+  if (key === "open") return "open";
+  const current = ticketFilter.status && ticketFilter.status !== "open" ? splitList(ticketFilter.status) : [];
+  const next = current.includes(key) ? current.filter((s) => s !== key) : [...current, key];
+  return meta.statuses.filter((s) => next.includes(s)).join(",");
 }
 function barChipHtml(key, label, count, pressed, cls = "resp-chip") {
-  return `<button type="button" class="chip ${cls}" data-key="${escapeHtml(key)}" aria-pressed="${pressed}">${pressed ? CHECK_ICON : ""}${escapeHtml(label)}<span class="chip-count">${count}</span></button>`;
+  // Der Benutzername im Tooltip unterscheidet zwei Konten mit gleichem Anzeigenamen.
+  const tip = key.startsWith("user:") ? ` title="${escapeHtml(key.slice(5))}"` : "";
+  return `<button type="button" class="chip ${cls}" data-key="${escapeHtml(key)}" aria-pressed="${pressed}"${tip}>${pressed ? CHECK_ICON : ""}${escapeHtml(label)}<span class="chip-count">${count}</span></button>`;
 }
 function respBarHtml(facets) {
-  const current = respKey(ticketFilter);
+  const current = respKeys(ticketFilter);
   const f = facets || { all: 0, unassigned: 0, assignees: {}, teams: {} };
   const count = (map, k) => (map && map[k]) || 0;
-  const chip = (key, label, n) => barChipHtml(key, label, n, current === key);
+  const chip = (key, label, n) => barChipHtml(key, label, n, key === "all" ? current.size === 0 : current.has(key));
   // Personen: alle, die tickets schon benutzt haben, dazu Zuständige aus den Treffern, die (noch)
   // nicht in users_seen stehen. Der Angemeldete steht als „Meine" vorn und nicht noch einmal.
   const people = usersCache.map((u) => ({ username: u.username, name: u.name || u.username }));
   for (const username of Object.keys(f.assignees || {})) if (!people.some((p) => p.username === username)) people.push({ username, name: username });
   const others = people.filter((p) => p.username !== me.username);
-  const teams = teamsCache.filter((t) => t.active || current === `team:${t.id}`);
-  return `<div class="bar-row resp-bar no-print" role="group" aria-label="Zuständigkeit">
+  const teams = teamsCache.filter((t) => t.active || current.has(`team:${t.id}`));
+  return `<div class="bar-row resp-bar no-print" role="group" aria-label="Zuständigkeit (Mehrfachauswahl)">
     <span class="chip-group-label">Zuständig</span>
     ${chip("all", "Alle", f.all)}
-    ${me.username ? chip("me", "Meine", count(f.assignees, me.username)) : ""}
+    ${me.username ? chip(`user:${me.username}`, "Meine", count(f.assignees, me.username)) : ""}
     ${chip("none", "Nicht zugewiesen", f.unassigned)}
     ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name, count(f.teams, t.id))).join("")}` : ""}
     ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((p) => chip(`user:${p.username}`, p.name, count(f.assignees, p.username))).join("")}` : ""}
@@ -1095,8 +1151,12 @@ function respBarHtml(facets) {
 function statusBarHtml(facets) {
   const st = (facets && facets.status) || {};
   const active = (st.neu || 0) + (st.offen || 0) + (st.wartet_kunde || 0);
-  const current = ticketFilter.status || "all";
-  const seg = (key, label, n) => `<button type="button" class="seg-btn status-seg${current === key ? " is-active" : ""}" data-key="${key}" aria-pressed="${current === key}">${label} <span class="chip-count">${n}</span></button>`;
+  const raw = ticketFilter.status || "all";
+  const picked = raw === "all" || raw === "open" ? [raw] : splitList(raw);
+  const seg = (key, label, n) => {
+    const on = picked.includes(key);
+    return `<button type="button" class="seg-btn status-seg${on ? " is-active" : ""}" data-key="${key}" aria-pressed="${on}">${label} <span class="chip-count">${n}</span></button>`;
+  };
   return `<div class="bar-row no-print"><div class="segmented status-bar" role="group" aria-label="Status">
     ${seg("open", "Aktiv", active)}
     ${meta.statuses.map((s) => seg(s, `${STATUS_SIGN[s]} ${STATUS_LABELS[s]}`, st[s] || 0)).join("")}
@@ -1121,6 +1181,7 @@ async function renderTickets() {
   params.set("page", ticketFilter.page);
   params.set("facets", "1");
   const data = await api(`/api/tickets?${params}`);
+  saveListPrefs(ticketFilter);
   const chips = activeExtraChips();
   // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
   if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
@@ -1192,11 +1253,11 @@ async function renderTickets() {
   document.getElementById("f-sort").addEventListener("change", (e) => setSort(e.target.value, SORT_DEFAULT_DIR[e.target.value] || "asc"));
   document.getElementById("f-dir").addEventListener("click", () => setSort(ticketFilter.sort, dirAsc ? "desc" : "asc"));
   view.querySelectorAll(".resp-chip").forEach((b) => b.addEventListener("click", () => {
-    ticketFilter = { ...ticketFilter, ...respFilter(b.dataset.key), page: 1 };
+    ticketFilter = { ...ticketFilter, ...toggleResp(b.dataset.key), page: 1 };
     renderTickets();
   }));
   view.querySelectorAll(".status-seg").forEach((b) => b.addEventListener("click", () => {
-    ticketFilter = { ...ticketFilter, status: b.dataset.key === "all" ? "" : b.dataset.key, page: 1 };
+    ticketFilter = { ...ticketFilter, status: toggleStatus(b.dataset.key), page: 1 };
     renderTickets();
   }));
   document.getElementById("filter-form").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
@@ -1240,6 +1301,25 @@ async function renderTickets() {
     : "";
   body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
   wireBulkBar(body);
+  body.querySelectorAll(".row-act").forEach((b) => b.addEventListener("click", async () => {
+    const row = data.tickets.find((x) => String(x.id) === b.dataset.id);
+    if (!row) return;
+    if (b.dataset.act === "add") {
+      openActivityDialog({ ticketId: row.id, ticketLabel: `${row.label} · ${row.title}`, onSaved: () => { flash(`Tätigkeit zu ${row.label} erfasst.`); render(); } });
+      return;
+    }
+    try {
+      if (timerState) {
+        if (!(await confirmDialog(`Es läuft schon eine Zeitmessung. Stoppen und für ${row.label} neu starten?`, "Neu starten"))) return;
+        await stopTimerAndLog();
+      }
+      await api(`/api/tickets/${row.id}/timer/start`, { method: "POST" });
+      await refreshTimerBar();
+      flash(`Zeitmessung für ${row.label} läuft.`);
+    } catch (err) {
+      flash(err.message, "warn");
+    }
+  }));
   body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
     const key = b.dataset.sort;
     if (ticketFilter.sort === key) setSort(key, ticketFilter.dir === "asc" ? "desc" : "asc");
@@ -1260,10 +1340,10 @@ function openSaveViewDialog() {
   const overlay = openDialog(`
     <h2>Ansicht speichern</h2>
     <p class="muted">Gespeichert wird der aktuelle Filter: ${escapeHtml([
-      ticketFilter.status ? `Status ${ticketFilter.status === "open" ? "alle offenen" : STATUS_LABELS[ticketFilter.status] || ticketFilter.status}` : "",
+      ticketFilter.status ? `Status ${ticketFilter.status === "open" ? "alle offenen" : splitList(ticketFilter.status).map((x) => STATUS_LABELS[x] || x).join(" oder ")}` : "",
       ticketFilter.customerId ? `Kunde ${customerName(ticketFilter.customerId)}` : "",
-      ticketFilter.assignee ? `Zuständig ${userLabel(ticketFilter.assignee)}` : "",
-      ticketFilter.teamId ? `Gruppe ${(teamsCache.find((t) => String(t.id) === String(ticketFilter.teamId)) || {}).name || ticketFilter.teamId}` : "",
+      ticketFilter.assignee ? `Zuständig ${splitList(ticketFilter.assignee).map(userLabel).join(" oder ")}` : "",
+      ticketFilter.teamId ? `Gruppe ${splitList(ticketFilter.teamId).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id).join(" oder ")}` : "",
       ticketFilter.unassigned ? "nicht zugewiesen" : "",
       ticketFilter.q ? `Suche „${ticketFilter.q}“` : "",
       ...chips.map((c) => `${c.label}: ${c.value(c.raw)}`),
@@ -1938,6 +2018,189 @@ async function onActivityRowAction(ev) {
   }
 }
 
+// Ein- und ausgeklappte Bereiche der Akte merkt sich dieser Browser (Schlüssel = Bereich), damit
+// jeder nur sieht, was er braucht — Seltenes bleibt zu, bis man es einmal aufklappt.
+const FOLD_PREFS_KEY = "tickets.detailFolds";
+function foldPrefs() {
+  try { return JSON.parse(localStorage.getItem(FOLD_PREFS_KEY) || "{}") || {}; } catch { return {}; }
+}
+function foldOpen(key, fallback) {
+  const prefs = foldPrefs();
+  return Object.prototype.hasOwnProperty.call(prefs, key) ? !!prefs[key] : fallback;
+}
+function saveFold(key, open) {
+  const prefs = foldPrefs();
+  prefs[key] = open;
+  try { localStorage.setItem(FOLD_PREFS_KEY, JSON.stringify(prefs)); } catch { /* nur diese Sitzung */ }
+}
+// Macht jede <section data-fold="…"> der Akte ein- und ausklappbar: Kopf bleibt, der Rest wandert
+// in einen Körper, den ein Knopf mit aria-expanded zeigt oder verbirgt.
+function wireCollapsibleCards(scope) {
+  scope.querySelectorAll("section[data-fold]").forEach((section) => {
+    const key = section.dataset.fold;
+    let head = section.querySelector(":scope > .card-head");
+    if (!head) {
+      const h = section.querySelector(":scope > h2");
+      if (!h) return;
+      head = document.createElement("div");
+      head.className = "card-head fold-head";
+      h.replaceWith(head);
+      head.appendChild(h);
+    }
+    head.classList.add("fold-head");
+    const body = document.createElement("div");
+    body.className = "fold-card-body";
+    body.id = `fold-body-${key}`;
+    while (head.nextSibling) body.appendChild(head.nextSibling);
+    section.appendChild(body);
+    const title = (head.querySelector("h2") || head).textContent.trim().replace(/\s*\(\d+\)$/, "");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "icon-btn fold-toggle no-print";
+    btn.setAttribute("aria-controls", body.id);
+    btn.setAttribute("aria-label", `${title} ein- oder ausklappen`);
+    btn.innerHTML = CHEVRON_ICON;
+    head.appendChild(btn);
+    const apply = (open) => {
+      body.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      section.classList.toggle("is-folded", !open);
+    };
+    apply(foldOpen(key, section.dataset.foldDefault !== "closed"));
+    btn.addEventListener("click", () => {
+      const open = body.hidden;
+      apply(open);
+      saveFold(key, open);
+    });
+  });
+  scope.querySelectorAll("details.ticket-fold[id]").forEach((d) => {
+    d.open = foldOpen(d.id, d.open);
+    d.addEventListener("toggle", () => saveFold(d.id, d.open));
+  });
+}
+function openFoldedCard(key) {
+  const section = document.querySelector(`section[data-fold="${key}"]`);
+  const btn = section && section.querySelector(".fold-toggle");
+  if (btn && btn.getAttribute("aria-expanded") === "false") btn.click();
+}
+
+// Strg+Klick (Mac: ⌘+Klick) auf ein Feld mit data-inline bearbeitet es an Ort und Stelle — ohne
+// Umweg über „Bearbeiten". Mit der Tastatur: Feld fokussieren, F2. Enter speichert (in der
+// Beschreibung Strg+Enter), Escape bricht ab. Gespeichert wird über denselben PUT wie der Dialog.
+const INLINE_FIELDS = {
+  title: { label: "Titel", kind: "text", max: 200, required: true },
+  description: { label: "Beschreibung", kind: "textarea", max: 20000 },
+  category: { label: "Kategorie", kind: "text", max: 60 },
+  reporterName: { label: "Melder", kind: "text", max: 200 },
+  reporterEmail: { label: "Melder-E-Mail", kind: "email", max: 254 },
+  dueAt: { label: "Fälligkeit", kind: "date" },
+};
+function inlineAttrs(field) {
+  return `data-inline="${field}" tabindex="0" title="Strg+Klick oder F2: direkt bearbeiten"`;
+}
+function startInlineEdit(el) {
+  const t = currentDetailTicket;
+  const field = el.dataset.inline;
+  const spec = INLINE_FIELDS[field];
+  if (!t || !spec || el.classList.contains("is-editing")) return;
+  const current = field === "dueAt" ? (t.dueAt ? localIsoDay(new Date(t.dueAt)) : "") : t[field] || "";
+  const input = document.createElement(spec.kind === "textarea" ? "textarea" : "input");
+  if (spec.kind === "textarea") input.rows = Math.min(12, Math.max(4, String(current).split("\n").length + 1));
+  else input.type = spec.kind;
+  if (spec.max) input.maxLength = spec.max;
+  if (field === "category") input.setAttribute("list", "inline-categories");
+  input.value = current;
+  input.className = "inline-editor";
+  input.setAttribute("aria-label", `${spec.label} bearbeiten`);
+  const hint = document.createElement("span");
+  hint.className = "hint inline-hint";
+  hint.textContent = spec.kind === "textarea" ? "Strg+Enter speichert, Escape bricht ab" : "Enter speichert, Escape bricht ab";
+  el.classList.add("is-editing");
+  el.hidden = true;
+  el.after(input, hint);
+  input.focus();
+  if (input.select && spec.kind !== "textarea") input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const value = input.value.trim();
+    if (!save || value === String(current).trim()) {
+      input.remove(); hint.remove(); el.hidden = false; el.classList.remove("is-editing"); el.focus();
+      return;
+    }
+    if (spec.required && !value) { done = false; hint.textContent = `${spec.label} darf nicht leer sein.`; hint.classList.add("field-error"); input.focus(); return; }
+    const body = {
+      customerId: t.customerId, contractId: t.contractId || null, title: t.title, description: t.description || "",
+      category: t.category || "", reporterName: t.reporterName || "", reporterEmail: t.reporterEmail || "",
+      dueAt: t.dueAt || null,
+    };
+    body[field] = field === "dueAt" ? (value ? new Date(`${value}T17:00:00`).getTime() : null) : value;
+    try {
+      await api(`/api/tickets/${t.id}`, { method: "PUT", body });
+      pendingAutosave = `${spec.label} gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+      render();
+    } catch (err) {
+      done = false;
+      hint.textContent = err.message;
+      hint.classList.add("field-error");
+      input.focus();
+    }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    else if (e.key === "Enter" && (spec.kind !== "textarea" || e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
+  });
+  input.addEventListener("blur", () => finish(true));
+}
+// Einmal beim Start verdrahtet (wie onActivityRowAction): wirkt nur, solange eine Akte offen ist.
+function wireInlineEditing() {
+  const inAkte = () => !!(activeTicketId && currentDetailTicket);
+  document.addEventListener("click", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !inAkte()) return;
+    const el = e.target.closest("[data-inline]");
+    if (!el) return;
+    e.preventDefault();
+    startInlineEdit(el);
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F2" && inAkte() && document.activeElement && document.activeElement.matches("[data-inline]")) { e.preventDefault(); startInlineEdit(document.activeElement); }
+    // Solange Strg gehalten wird, zeigt die Akte, was sich direkt bearbeiten lässt.
+    if (e.key === "Control" || e.key === "Meta") document.body.classList.add("ctrl-held");
+  });
+  const release = () => document.body.classList.remove("ctrl-held");
+  document.addEventListener("keyup", (e) => { if (e.key === "Control" || e.key === "Meta") release(); });
+  window.addEventListener("blur", release);
+}
+
+// Aktionsleiste unten in der Akte: erscheint, sobald der Kopf mit seinen Knöpfen aus dem Bild
+// gescrollt ist — die häufigsten Handgriffe bleiben so immer eine Hand breit entfernt.
+let detailBarObserver = null;
+function detailBarHtml(t, timerRunning) {
+  const next = t.status === "geloest" ? { status: "geschlossen", label: "Schließen" }
+    : t.status === "geschlossen" ? { status: "offen", label: "Wieder öffnen" }
+    : { status: "geloest", label: "Abschließen" };
+  return `<div class="detail-bar no-print" id="detail-bar" role="toolbar" aria-label="Aktionen zu ${escapeHtml(t.label)}" hidden>
+    <span class="detail-bar-label">${escapeHtml(t.label)}</span>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="status" data-status="${next.status}">${CHECK_ICON} ${next.label}</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="comment">${MAIL_ICON} Kommentar</button>
+    <button type="button" class="btn btn-primary btn-sm" data-bar="activity">${PLUS_ICON} Tätigkeit erfassen</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bar="timer" aria-pressed="${timerRunning}">${CLOCK_ICON} ${timerRunning ? "Stoppen" : "Zeit messen"}</button>
+    <button type="button" class="btn btn-ghost btn-sm" data-bar="top">Nach oben</button>
+  </div>`;
+}
+function wireDetailBar() {
+  const bar = document.getElementById("detail-bar");
+  const head = document.getElementById("view-head");
+  if (detailBarObserver) { detailBarObserver.disconnect(); detailBarObserver = null; }
+  if (!bar || !head || !("IntersectionObserver" in window)) return;
+  detailBarObserver = new IntersectionObserver(([entry]) => {
+    if (!bar.isConnected) { detailBarObserver.disconnect(); return; }
+    bar.hidden = entry.isIntersecting;
+  });
+  detailBarObserver.observe(head);
+}
+
 // Ein eingeklappter Abschnitt mit Anzahl (Spec 1, Regel 4).
 function foldHtml(id, title, count, bodyHtml, { open = false } = {}) {
   return `<details class="fold ticket-fold" id="${id}"${open ? " open" : ""}>
@@ -1985,7 +2248,7 @@ async function renderTicketDetail(id) {
   setHeader({
     crumb: `<a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}`,
     title: t.title,
-    titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span>${escapeHtml(t.title)}`,
+    titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
     after: `${statusBadge(t.status)} ${priorityBadge(t.priority)}`,
     primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
     secondary: { id: "hdr-timer", label: timerRunning ? "Stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
@@ -2024,25 +2287,26 @@ async function renderTicketDetail(id) {
         ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
       </div>
     </div>
-    <p class="autosave-line"><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
+    <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
+    <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
 
     <div class="ticket-layout">
       <div class="stack">
-        <section class="card" aria-labelledby="h-desc">
+        <section class="card" data-fold="desc" aria-labelledby="h-desc">
           <h2 class="card-title" id="h-desc">Beschreibung</h2>
           ${t.description
-            ? `<div class="ticket-description desc-clamp" id="desc-text">${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
-            : '<p class="muted">Keine Beschreibung.</p>'}
+            ? `<div class="ticket-description desc-clamp inline-field" id="desc-text" ${inlineAttrs("description")}>${escapeHtml(t.description)}</div><button type="button" class="btn btn-ghost btn-sm hidden no-print" id="desc-more" aria-expanded="false" aria-controls="desc-text">mehr anzeigen</button>`
+            : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
         </section>
 
-        <section class="card" id="activities" aria-labelledby="h-act">
+        <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
           <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
           ${activitySummaryHtml(t)}
           ${quickActivityFormHtml(t)}
           ${activityTableHtml(t.timeEntries)}
         </section>
 
-        <section class="card" aria-labelledby="h-comm">
+        <section class="card" data-fold="comm" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
@@ -2117,20 +2381,21 @@ async function renderTicketDetail(id) {
       </div>
 
       <aside class="stack side-col" aria-label="Weitere Angaben">
-        <section class="card card-sm side-card">
+        <section class="card card-sm side-card" data-fold="side-details">
           <h2 class="side-title">Melder &amp; Details</h2>
           <dl class="facts">
-            <div><dt>Melder</dt><dd>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}${t.reporterEmail ? `<br><a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : ""}</dd></div>
-            <div><dt>Kategorie</dt><dd>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</dd></div>
+            <div><dt>Melder</dt><dd><span class="inline-field" ${inlineAttrs("reporterName")}>${t.reporterName ? escapeHtml(t.reporterName) : '<span class="is-empty">—</span>'}</span></dd></div>
+            <div><dt>E-Mail</dt><dd><span class="inline-field" ${inlineAttrs("reporterEmail")}>${t.reporterEmail ? `<a href="mailto:${escapeHtml(t.reporterEmail)}">${escapeHtml(t.reporterEmail)}</a>` : '<span class="is-empty">—</span>'}</span></dd></div>
+            <div><dt>Kategorie</dt><dd><span class="inline-field" ${inlineAttrs("category")}>${t.category ? escapeHtml(t.category) : '<span class="is-empty">—</span>'}</span></dd></div>
             <div><dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[t.source] || t.source)}</dd></div>
             <div><dt>Angelegt</dt><dd>${fmtDate(t.createdAt)}${t.createdBy ? ` <span class="muted">von ${escapeHtml(userLabel(t.createdBy))}</span>` : ""}</dd></div>
-            ${t.dueAt ? `<div><dt>Fällig</dt><dd class="${t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}">${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}</dd></div>` : ""}
+            <div><dt>Fällig</dt><dd class="${t.dueAt && t.dueAt < Date.now() && !isClosed ? "status-fail" : ""}"><span class="inline-field" ${inlineAttrs("dueAt")}>${t.dueAt ? `${fmtDate(t.dueAt)}${t.dueAt < Date.now() && !isClosed ? " (überschritten)" : ""}` : '<span class="is-empty">—</span>'}</span></dd></div>
             ${t.resolvedAt ? `<div><dt>Gelöst</dt><dd>${fmtDate(t.resolvedAt)}</dd></div>` : ""}
             ${t.closedAt ? `<div><dt>Geschlossen</dt><dd>${fmtDate(t.closedAt)}</dd></div>` : ""}
             ${t.contract && t.contract.usage ? `<div><dt>Kontingent</dt><dd>${quotaHtml(t.contract.usage)}</dd></div>` : ""}
           </dl>
         </section>
-        <section class="card card-sm side-card">
+        <section class="card card-sm side-card" data-fold="side-sla">
           <h2 class="side-title">SLA</h2>
           <dl class="facts">
             ${slaRow(`Reaktion (${t.slaHours.responseHours} h)`, t.sla.response)}
@@ -2138,24 +2403,26 @@ async function renderTicketDetail(id) {
             ${t.firstResponseAt ? `<div><dt>Erste Antwort</dt><dd>${fmtDate(t.firstResponseAt)}</dd></div>` : `<div><dt>Erste Antwort</dt><dd class="is-empty">noch keine öffentliche Antwort</dd></div>`}
           </dl>
         </section>
-        <section class="card card-sm side-card no-print" id="kb-card">
+        <section class="card card-sm side-card no-print" id="kb-card" data-fold="side-kb">
           <h2 class="side-title">Passendes Wissen</h2>
           <ul class="kb-list" id="kb-list"><li class="muted">Wird gesucht …</li></ul>
           ${knowUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(knowUrl)}">${BOOK_ICON} Aus Ticket dokumentieren</a>` : ""}
         </section>
-        ${runbooksUrl ? `<section class="card card-sm side-card no-print">
+        ${runbooksUrl ? `<section class="card card-sm side-card no-print" data-fold="side-runbook" data-fold-default="closed">
           <h2 class="side-title">Runbook</h2>
           <p class="muted">Passenden Ablauf für diesen Kunden starten.</p>
           <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>
         </section>` : ""}
-        <section class="card card-sm side-card">
+        <section class="card card-sm side-card" data-fold="side-statuslink" data-fold-default="closed">
           <h2 class="side-title">Statuslink für den Melder</h2>
           <p class="muted side-hint">Zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
           ${maskedFieldHtml("status-link", t.statusUrl || "")}
         </section>
       </aside>
     </div>
+    ${detailBarHtml(t, timerRunning)}
   `;
+  wireCollapsibleCards(view);
 
   const statusError = document.getElementById("status-error");
   const showStatusError = (msg) => { statusError.textContent = msg || ""; statusError.hidden = !msg; };
@@ -2185,8 +2452,27 @@ async function renderTicketDetail(id) {
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
 
+  // --- Aktionsleiste unten ---
+  wireDetailBar();
+  document.getElementById("detail-bar").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-bar]");
+    if (!b) return;
+    const act = b.dataset.bar;
+    if (act === "status") patch({ status: b.dataset.status });
+    else if (act === "activity") openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash("Tätigkeit erfasst."); render(); } });
+    else if (act === "timer") document.getElementById("hdr-timer").click();
+    else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    else if (act === "comment") {
+      openFoldedCard("comm");
+      const box = document.getElementById("cf-body");
+      box.scrollIntoView({ block: "center" });
+      box.focus({ preventScroll: true });
+    }
+  });
+
   // --- Kopf: Tätigkeit erfassen, Zeit messen, Mehr-Menü ---
   document.getElementById("hdr-activity").addEventListener("click", () => {
+    openFoldedCard("activities");
     const form = document.getElementById("act-form");
     form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     document.getElementById("act-desc").focus({ preventScroll: true });
@@ -3745,7 +4031,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
   document.addEventListener("stack:customer", async (ev) => {
     const localId = await resolveCustomerParam(ev.detail && ev.detail.id);
     if (String(ticketFilter.customerId || "") === String(localId || "")) return;
-    ticketFilter = { ...EMPTY_FILTER, customerId: localId };
+    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     contractFilter = { customerId: localId };
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();
@@ -3753,6 +4039,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
   wireNotifications();
   wireTimerBar();
   view.addEventListener("click", onActivityRowAction);
+  wireInlineEditing();
   if (!location.hash) history.replaceState(null, "", "#/overview");
   render();
 })();

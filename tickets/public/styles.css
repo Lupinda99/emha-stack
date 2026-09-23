@@ -639,7 +639,7 @@ tr.is-inactive td { color: var(--muted); }
 .bar-sep { width: 1px; align-self: stretch; min-height: 1.5rem; background: var(--border); margin-inline: var(--space-1); }
 .resp-bar .chip { min-height: 34px; }
 .status-bar .seg-btn { display: inline-flex; align-items: center; gap: 6px; }
-.status-bar .seg-btn .chip-count { font-weight: var(--fw-regular, 400); }
+.status-bar .seg-btn .chip-count { font-weight: var(--fw-normal); }
 .team-badge { margin-left: 6px; }
 .assignee-name + .team-badge { vertical-align: baseline; }
 .th-sort {
@@ -665,8 +665,72 @@ tr.is-inactive td { color: var(--muted); }
   .status-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 }
 
+/* Zeitspalte der Liste: Summe plus zwei Schnellaktionen (Tätigkeit erfassen, Zeit messen). */
+.time-cell { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.time-sum { margin-right: 4px; font-variant-numeric: tabular-nums; }
+.row-act { width: 28px; height: 28px; font-size: 1rem; }
+
+/* Akte: Karten ein-/ausklappen (Zustand je Browser gemerkt). */
+.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.side-card > .fold-head { margin-bottom: var(--space-2); }
+section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.fold-toggle { width: 32px; height: 32px; }
+.fold-toggle svg { transition: transform var(--dur-1) var(--ease-out); }
+.fold-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .fold-toggle svg { transition: none; } }
+
+.side-card.is-folded .side-title { border-bottom: 0; padding-bottom: 0; margin-bottom: 0; }
+
+/* Datei-Auswahl im Stil der übrigen Knöpfe statt des nackten Browser-Knopfs. */
+.ticket-layout input[type="file"]::file-selector-button {
+  font: inherit;
+  font-size: var(--fs-sm);
+  margin-right: var(--space-2);
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+.ticket-layout input[type="file"] { color: var(--muted); font-size: var(--fs-sm); }
+
+/* Strg+Klick: direkt bearbeitbare Felder. Bei gehaltener Strg-Taste gestrichelt umrandet. */
+.inline-field { border-radius: 4px; }
+.inline-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.ctrl-held .inline-field { outline: 1px dashed var(--accent); outline-offset: 3px; cursor: text; }
+.inline-editor { display: block; width: 100%; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 0.3rem 0.5rem; }
+textarea.inline-editor { resize: vertical; }
+.inline-hint { display: block; font-size: var(--fs-xs); font-weight: var(--fw-normal); margin-top: 4px; }
+.inline-tip { font-size: var(--fs-xs); margin-right: var(--space-3); }
+
+/* Aktionsleiste unten in der Akte, sobald der Kopf aus dem Bild ist. */
+.detail-bar {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-3);
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: calc(100% - 120px);
+  padding: var(--space-2) var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+.detail-bar[hidden] { display: none; }
+.detail-bar-label { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; margin-right: var(--space-1); }
+@media (max-width: 640px) {
+  .detail-bar { left: var(--space-2); right: 76px; transform: none; max-width: none; }
+  .detail-bar-label { display: none; }
+}
+
 @media print {
-  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .board-card-actions { display: none !important; }
+  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .board-card-actions, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   body:has(.report-head) .view-header { display: none !important; }

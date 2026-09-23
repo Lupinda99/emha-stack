@@ -173,8 +173,8 @@ function durationFieldHtml(prefix, value) {
     <label for="${prefix}-dur">Dauer <span aria-hidden="true">*</span></label>
     <div class="act-dur">
       <input id="${prefix}-dur" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="0:30" value="${escapeHtml(value || "")}" aria-describedby="${prefix}-dur-hint">
-      <span class="act-quick" role="group" aria-label="Schnellwahl Dauer">
-        ${[15, 30, 60].map((m) => `<button type="button" class="chip act-quick-btn" data-min="${m}" data-target="${prefix}-dur">${m}</button>`).join("")}
+      <span class="act-quick" role="group" aria-label="Dauer anpassen">
+        ${[[-15, "−15"], [15, "+15"], [30, "+30"], [60, "+1 h"]].map(([m, l]) => `<button type="button" class="chip act-quick-btn" data-add="${m}" data-target="${prefix}-dur" aria-label="${m < 0 ? `${-m} Minuten weniger` : `${m} Minuten mehr`}">${l}</button>`).join("")}
       </span>
     </div>
     <span class="hint sr-only" id="${prefix}-dur-hint">Minuten, h:mm oder Stunden mit Komma</span>
@@ -214,9 +214,11 @@ function wireActivityFields(scope, prefix) {
   const dur = scope.querySelector(`#${prefix}-dur`);
   scope.querySelectorAll(`.act-quick-btn[data-target="${prefix}-dur"]`).forEach((b) =>
     b.addEventListener("click", () => {
-      dur.value = fmtHm(Number(b.dataset.min));
+      // Addiert auf den aktuellen Wert (leer = 0); nie unter 0. Der Fokus bleibt auf dem Knopf,
+      // damit man mehrmals hintereinander drücken kann.
+      const next = Math.max(0, (parseDuration(dur.value) || 0) + Number(b.dataset.add));
+      dur.value = next ? fmtHm(next) : "";
       dur.dispatchEvent(new Event("input"));
-      scope.querySelector(`#${prefix}-desc`)?.focus();
     })
   );
   const from = scope.querySelector(`#${prefix}-from`);

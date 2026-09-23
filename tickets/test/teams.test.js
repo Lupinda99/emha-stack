@@ -154,3 +154,13 @@ test("Dashboard: Ticket in einer Gruppe zählt nicht als „neu, nicht zugewiese
   assert.ok(ids.includes("N1"));
   assert.ok(!ids.includes("W1"));
 });
+
+test("Mehrfachauswahl: Gruppen, Personen und „nicht zugewiesen“ per ODER; Zeitsumme je Zeile", async () => {
+  const titles = async (qs) => (await call("GET", `/api/tickets?${qs}&sort=title&dir=asc`)).data.tickets.map((t) => t.title);
+  assert.deepEqual(await titles(`teamId=${adhoc},${werkstatt}`), ["H1", "W1", "W2"]);
+  assert.deepEqual(await titles(`teamId=${werkstatt}&assignee=b.keller`), ["P1", "W1", "W2"]);
+  assert.deepEqual(await titles("assignee=a.schmidt,b.keller&unassigned=1"), ["N1", "P1", "W2"]);
+  assert.deepEqual(await titles(`status=neu,geschlossen&teamId=${adhoc}`), ["H1"]);
+  const list = (await call("GET", "/api/tickets")).data.tickets;
+  assert.ok(list.every((t) => t.totalMinutes === 0));
+});

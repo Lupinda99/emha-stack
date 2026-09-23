@@ -573,6 +573,7 @@ function createApp() {
       assigneeName: row.assignee ? (names ? names.get(row.assignee) || row.assignee : row.assignee) : null,
       teamId: row.team_id || null,
       teamName: row.team_name !== undefined ? row.team_name : teamName(row.team_id),
+      ...(row.total_minutes !== undefined ? { totalMinutes: row.total_minutes } : {}),
       reporterName: row.reporter_name,
       reporterEmail: row.reporter_email,
       source: row.source,
@@ -1642,8 +1643,17 @@ function createApp() {
       cond("status", "t.status NOT IN ('geloest','geschlossen')");
     }
     if (f.customerId) cond("customer", "t.customer_id = ?", Number(f.customerId) || 0);
-    if (f.assignee) cond("resp", "t.assignee = ?", String(f.assignee));
-    if (f.teamId) cond("resp", "t.team_id = ?", Number(f.teamId) || 0);
+    // Zuständigkeit als Mehrfachauswahl (wie die Token im Altsystem): Personen, Gruppen und
+    // „nicht zugewiesen" verbinden sich per ODER zu EINER Bedingung.
+    const listOf = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 50);
+    const respParts = [];
+    const respValues = [];
+    const users = listOf(f.assignee);
+    if (users.length) { respParts.push(`t.assignee IN (${users.map(() => "?").join(",")})`); respValues.push(...users); }
+    const teamIds = listOf(f.teamId).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (teamIds.length) { respParts.push(`t.team_id IN (${teamIds.map(() => "?").join(",")})`); respValues.push(...teamIds); }
+    if (f.unassigned === "1") respParts.push("((t.assignee IS NULL OR t.assignee = '') AND t.team_id IS NULL)");
+    if (respParts.length) cond("resp", `(${respParts.join(" OR ")})`, ...respValues);
     if (f.priority && V.PRIORITIES.includes(f.priority)) cond("other", "t.priority = ?", f.priority);
     if (f.category) cond("other", "t.category = ?", String(f.category).slice(0, V.LIMITS.category));
     if (f.tagId) cond("other", "EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_id = ?)", Number(f.tagId) || 0);
@@ -1657,9 +1667,8 @@ function createApp() {
     // Diese vier Filter gibt es, weil die Oberfläche sie als Chip-Reihe anbietet und jede Ansicht
     // seitenweise blättern muss — nachträglich im Browser zu filtern würde die Seitenzahlen brechen.
     const nowMs = Date.now();
-    // „Nicht zugewiesen" = weder Bearbeiter noch Gruppe. Ein Ticket in der Werkstatt-Gruppe liegt
-    // in deren Warteschlange und ist damit nicht herrenlos.
-    if (f.unassigned === "1") cond("resp", "(t.assignee IS NULL OR t.assignee = '') AND t.team_id IS NULL");
+    // „Nicht zugewiesen" (oben in der Zuständigkeit) = weder Bearbeiter noch Gruppe. Ein Ticket in
+    // der Werkstatt-Gruppe liegt in deren Warteschlange und ist damit nicht herrenlos.
     if (f.sla === "verletzt") {
       // Spiegelt lib/sla.js für OFFENE Tickets: eine Frist ohne Erledigung und in der Vergangenheit.
       cond(
@@ -1722,6 +1731,7 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT t.*, c.name AS customer_name, tm.name AS team_name,
+           (SELECT COALESCE(SUM(te.minutes), 0) FROM time_entries te WHERE te.ticket_id = t.id) AS total_minutes,
            CASE t.priority WHEN 'kritisch' THEN 4 WHEN 'hoch' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END AS prio_rank
          ${base.sql} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`
       )
