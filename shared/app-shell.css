@@ -16,11 +16,11 @@
                (eigene Zeile unter der Leiste), weil er sagt, WORAN man gerade
                arbeitet — das darf ein Menü nicht verstecken.
 
-     640–880   Die Bereiche bleiben in der Leiste, aber als Zeichen mit
-               aria-label und title. Ein Icon ohne Beschriftung ist eine
-               Zumutung, solange Platz für Text ist; ab hier ist keiner mehr.
+     640–880   Die Bereiche stehen ausgeschrieben in einer zweiten Zeile der
+               Kopfleiste (nie nur als Zeichen, Nutzerwunsch 2026-09-23).
 
-     ≥ 880     Alles mit Wort, dazu "Suche" und die Tastenangabe.
+     ≥ 880     Alles mit Wort, dazu "Suche" und die Tastenangabe; wird die
+               Zeile zu eng, wandert die Reihe ebenfalls in die zweite Zeile.
 
    Alle Farben über die Alias-Namen aus tokens.css — dadurch stimmt jedes
    Element in hell und dunkel, ohne dass hier ein einziger Dark-Block steht.
@@ -52,37 +52,36 @@
   gap: var(--space-1);
   min-width: 0;
 }
-/* Zeichen statt Wörter — gesetzt von app-shell.js (fitNav), sobald die Leiste
-   nicht mehr in eine Zeile passt. Eine feste Bildschirmbreite reicht dafür
-   nicht: wie viel Platz bleibt, hängt vom Markennamen, vom Kundennamen und von
-   den eigenen Knöpfen der App ab. Auf 1366px war die Zeile mit sieben
-   ausgeschriebenen Bereichen und einem langen Kundennamen voll — gemessen,
-   nicht geraten.
-   Im Zeichenmodus darf die Reihe als letzte Rettung beschneiden, statt die
-   Seite waagerecht scrollen zu lassen. */
-.shell-nav.is-icons { overflow: hidden; }
-.shell-nav.is-icons .shell-link-label { display: none; }
-.shell-nav.is-icons .shell-link { padding: 0 10px; min-width: 44px; justify-content: center; }
-/* Wenn selbst die Zeichen nicht mehr nebeneinander passen (sieben Bereiche à
-   44px brauchen 332px, und auf einem 768er Tablet bleiben nach Marke,
-   Kundenchip, Suche, Thema und Konto weniger übrig), schiebt sich das letzte
-   Zeichen sonst unter das Werkzeugmenü. Dann lieber waagerecht schieben: jeder
-   Bereich bleibt erreichbar, die Tabulatortaste rollt von selbst mit, und die
-   Seite selbst scrollt weiterhin nicht zur Seite. Ohne sichtbare Rollleiste,
-   weil sie in einer 56px hohen Leiste mehr Schaden als Nutzen stiftet — unter
-   640px übernimmt ohnehin das Sheet, das alles untereinander zeigt. */
-.shell-nav.is-icons .shell-links {
+/* Die Bereiche bleiben immer ausgeschrieben (Nutzerwunsch 2026-09-23: „die
+   Liste oben mit den Tools soll sich nicht einklappen"). Früher wichen die
+   Wörter bei Platzmangel Zeichen. Jetzt rutscht die ganze Reihe in eine eigene
+   zweite Zeile der Kopfleiste — gesetzt von app-shell.js (fitNav), sobald die
+   Reihe neben Kundenchip, Suche und Konto nicht mehr passt, und unter 880px
+   immer. Reicht selbst die volle Breite nicht, schiebt sich die Reihe
+   waagerecht (ohne sichtbare Rollleiste); die Seite scrollt nie zur Seite. */
+.app-header.nav-below { flex-wrap: wrap; row-gap: 0; }
+/* Die Leiste löst sich auf, damit die Reihe die volle Breite der Kopfleiste
+   bekommt und nicht nur den Platz zwischen Marke und Konto. */
+.app-header.nav-below .shell-bar { display: contents; }
+.app-header.nav-below .shell-tools { margin-left: auto; }
+.app-header.nav-below .shell-nav {
+  order: 10;
+  flex: 1 0 100%;
+  margin-inline: calc(-1 * var(--space-2));
+  padding-bottom: var(--space-1);
+}
+.app-header.nav-below .shell-links {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.shell-nav.is-icons .shell-links::-webkit-scrollbar { width: 0; height: 0; }
+.app-header.nav-below .shell-links::-webkit-scrollbar { width: 0; height: 0; }
 /* Die Liste der Bereiche IST die Reihe — ohne eigenes flex wären die Links
    Inline-Inhalt eines Blocks und würden umbrechen, sobald es eng wird. Genau
    das ist in status live passiert: zwei Zeilen Navigation in einer 56px hohen
    Leiste, die zweite halb abgeschnitten. Eine Leiste mit fester Höhe darf
-   nicht umbrechen; sie muss schrumpfen (darum min-width: 0 und, ab 1100px
-   abwärts, Zeichen statt Wörter). */
+   nicht umbrechen; wird sie zu eng, rückt sie als Ganzes in eine zweite Zeile
+   (nav-below). */
 .app-header .shell-links {
   display: flex;
   align-items: center;
@@ -93,8 +92,8 @@
 
 /* flex-shrink: 0 — ein Bereichsname darf nicht gequetscht werden. Ohne diese
    Zeile schrumpfen die Links unter ihre Textbreite, und "Runbooks" schiebt sich
-   über "Werkzeuge". Passt die Reihe nicht, kürzt fitNav sie auf Zeichen; sie
-   wird nie unleserlich gestaucht. */
+   über "Werkzeuge". Passt die Reihe nicht, setzt fitNav sie in eine zweite
+   Zeile; sie wird nie unleserlich gestaucht. */
 .shell-link {
   display: inline-flex;
   align-items: center;
@@ -367,17 +366,22 @@
   flex-wrap: wrap;
 }
 
-/* --- Tablet: Zeichen statt Wörter ----------------------------------------- */
 /* --- Tablet ----------------------------------------------------------------
-   Unter 880px sind die Zeichen gesetzt, ohne dass gemessen werden muss — das
-   ist die Regel aus dem UX-Konzept und gleichzeitig das Netz unter fitNav,
-   falls eine Messung einmal zu spät kommt (Schrift noch nicht geladen). */
+   Unter 880px steht die Reihe immer in der zweiten Zeile, ohne dass gemessen
+   werden muss — das Netz unter fitNav, falls eine Messung zu spät kommt. */
+@media (min-width: 641px) and (max-width: 880px) {
+  .app-header { flex-wrap: wrap; row-gap: 0; }
+  .app-header .shell-bar { display: contents; }
+  .app-header .shell-tools { margin-left: auto; }
+  .app-header .shell-nav {
+    order: 10;
+    flex: 1 0 100%;
+    margin-inline: calc(-1 * var(--space-2));
+    padding-bottom: var(--space-1);
+  }
+  .app-header .shell-links { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+}
 @media (max-width: 880px) {
-  .shell-link-label { display: none; }
-  /* Ohne Beschriftung bleibt nur das Zeichen — dann muss die Fläche selbst auf
-     44px kommen, sonst schrumpft das Ziel genau dort, wo häufiger mit dem
-     Finger bedient wird. Den Namen trägt aria-label/title (app-shell.js). */
-  .shell-link { padding: 0 10px; min-width: 44px; justify-content: center; }
   .shell-search-label,
   .shell-search kbd { display: none; }
   .shell-search { padding: 0 12px; min-width: 44px; justify-content: center; }

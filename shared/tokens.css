@@ -51,6 +51,12 @@
    ========================================================================= */
 
 :root {
+  /* Native Bedienelemente (Ankreuzfelder, Datumsauswahl, Bildlaufleisten) folgen
+     dem Thema. Ohne diese Angabe malte Chrome sie im Dunklen weiß. */
+  color-scheme: light;
+  /* Ankreuzfeld/Auswahlknopf unausgewählt: graue Fläche, Rand 3:1 gegen Karte. */
+  --control-bg: #e9edf1;
+  --control-border: #7b8794;
   /* --- Flächen -------------------------------------------------------------
      Drei Ebenen, mehr nicht: die Seite, eine Fläche darauf, und ein Feld, das
      darin vertieft liegt. Wer eine vierte Ebene braucht, braucht in Wahrheit
@@ -211,6 +217,9 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
+  --control-bg: #2b343f;
+  --control-border: #75828f;
   --bg: #14191f;                /* 2026-09-22: vom Dashboard-Redesign übernommen */
   --card: #1d242d;
   --border: #36414d;
@@ -426,6 +435,9 @@ a { color: var(--accent-solid); text-underline-offset: 2px; }
   outline-offset: 2px;
 }
 :root[data-theme="dark"] :focus-visible { outline-color: var(--accent); }
+/* Eingabefelder: Rahmen direkt an der Kante statt 2px davor. Mit Abstand ragte
+   er 4px in die Zeile darunter und lag dort auf Hinweistexten. */
+:where(input, select, textarea):focus-visible { outline-offset: 0; }
 
 /* --- Textwerkzeuge --------------------------------------------------------- */
 
@@ -657,13 +669,66 @@ input:disabled, textarea:disabled, select:disabled {
   cursor: not-allowed;
 }
 
-input[type="checkbox"], input[type="radio"] {
-  accent-color: var(--accent-solid);
-  /* WCAG 2.5.8: ein Ankreuzfeld von 13px ist mit dem Finger nicht sicher zu
-     treffen. Die Beschriftung daneben ist der eigentliche Zielbereich, deshalb
-     genügt hier eine maßvolle Vergrößerung. */
+/* Ankreuzfeld und Auswahlknopf selbst gezeichnet (2026-09-23, Nutzerwunsch):
+   der native Kasten war im Dunklen unausgewählt knallweiß. Jetzt ist er in
+   beiden Themen eine graue, leicht vertiefte Fläche mit deutlichem Rand;
+   ausgewählt trägt er die Akzentfarbe UND ein Zeichen (Haken bzw. Punkt), damit
+   der Zustand nicht nur an der Farbe hängt.
+   WCAG 2.5.8: 13px sind mit dem Finger nicht sicher zu treffen. Die Beschriftung
+   daneben ist der eigentliche Zielbereich, deshalb genügen 16px. */
+input:where([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  -webkit-appearance: none;
   width: 16px;
   height: 16px;
+  flex: none;
+  margin: 0;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: -0.2em;
+  border: 1.5px solid var(--control-border);
+  background-color: var(--control-bg);
+  cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+input:where([type="checkbox"]) { border-radius: 4px; }
+input:where([type="radio"]) { border-radius: 50%; }
+input:where([type="checkbox"])::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  transform: scale(0);
+  background-color: #fff;
+  /* Haken als Umriss, damit er die Farbe von background-color übernimmt. */
+  clip-path: polygon(14% 44%, 0 59%, 40% 100%, 100% 22%, 85% 8%, 38% 70%);
+}
+input:where([type="radio"])::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  transform: scale(0);
+  background-color: #fff;
+}
+input:where([type="checkbox"], [type="radio"]):where(:checked),
+input:where([type="checkbox"]):where(:indeterminate) {
+  background-color: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+input:where([type="checkbox"], [type="radio"]):where(:checked)::before { transform: scale(1); }
+input:where([type="checkbox"]):where(:indeterminate)::before {
+  transform: scale(1);
+  height: 2px;
+  clip-path: none;
+}
+input:where([type="checkbox"], [type="radio"]):where(:hover:not(:disabled)) { border-color: var(--accent); }
+input:where([type="checkbox"], [type="radio"]):where(:disabled) { opacity: 0.5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  input:where([type="checkbox"], [type="radio"]) { transition: none; }
+}
+@media (forced-colors: active) {
+  input:where([type="checkbox"], [type="radio"]) { appearance: auto; -webkit-appearance: auto; }
+  input:where([type="checkbox"], [type="radio"])::before { content: none; }
 }
 
 /* Das OS-eigene <select> ignoriert Rand- und Hintergrundangaben vollständig —
@@ -693,10 +758,102 @@ select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23eef0ea' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important;
 }
 
+/* --- Die aufgeklappte Liste (2026-09-23) ------------------------------------
+   Bisher zeigte jedes <select> beim Aufklappen die nackte Betriebssystem-Liste:
+   weiß, eckig, ohne Rand. Chromium (Chrome, Edge ab 135) lässt die Liste mit
+   `appearance: base-select` gestalten — ohne Skript und ohne dass eine App ihr
+   <select> umbauen muss: Werte setzen, Optionen austauschen und change-Ereignisse
+   bleiben genau so, wie sie sind. Firefox und Safari zeigen weiter ihre eigene
+   Liste; der geschlossene Knopf sieht dort wie oben aus.
+   Nur einzeilige Auswahl: `multiple`/`size` bleiben Listenfelder. */
+select:where(:not(:disabled)) { cursor: pointer; }
+select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
+@supports (appearance: base-select) {
+  select:where(:not([multiple]):not([size])),
+  select:where(:not([multiple]):not([size]))::picker(select) {
+    appearance: base-select !important;
+  }
+  select:where(:not([multiple]):not([size])) {
+    /* Den Chevron zeichnet jetzt ::picker-icon, das Hintergrundbild entfällt. */
+    background-image: none !important;
+    padding-right: 0.7rem !important;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  select:where(:not([multiple]):not([size]))::picker-icon {
+    content: "";
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    background-color: var(--muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: transform var(--dur-1) var(--ease-out);
+  }
+  select:where(:not([multiple]):not([size])):where(:open)::picker-icon { transform: rotate(180deg); }
+  select:where(:not([multiple]):not([size])):where(:open) { border-color: var(--accent-solid); }
+
+  ::picker(select) {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background-color: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+    padding: 4px;
+    margin-block: 4px;
+    max-height: min(22rem, 60vh);
+    overflow-y: auto;
+  }
+  select:where(:not([multiple]):not([size])) option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-base);
+    color: var(--text);
+    background-color: transparent;
+    cursor: pointer;
+  }
+  select:where(:not([multiple]):not([size])) option:where(:hover, :focus-visible) {
+    background-color: var(--accent-wash-strong);
+    outline: none;
+  }
+  select:where(:not([multiple]):not([size])) option:where(:checked) {
+    font-weight: var(--fw-semibold);
+    color: var(--accent);
+  }
+  select:where(:not([multiple]):not([size])) option::checkmark {
+    content: "✓";
+    order: 1;
+    margin-left: auto;
+    color: var(--accent);
+  }
+  select:where(:not([multiple]):not([size])) option:where(:disabled) { opacity: 0.5; cursor: not-allowed; }
+  select:where(:not([multiple]):not([size])) optgroup { padding-top: var(--space-1); }
+  select:where(:not([multiple]):not([size])) optgroup::before {
+    display: block;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-bold);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding: 0.35rem 0.65rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    select:where(:not([multiple]):not([size]))::picker-icon { transition: none; }
+  }
+}
+
 /* --- Das Feld als Einheit --------------------------------------------------
    Beschriftung, Eingabe, Hinweis, Fehler. Sechs Apps hatten dafür jeweils eine
    eigene .field-Regel. */
-.field { display: flex; flex-direction: column; gap: 5px; }
+/* 6px Abstand, der Hinweis darunter noch einmal 4px weiter weg: der
+   Fokusrahmen liegt außen um das Feld und darf den Text darunter nicht
+   berühren (Nutzermeldung 2026-09-23: „blaue Ränder überlappen den Text"). */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > :where(input, select, textarea) + :where(.hint, .field-error, small, p),
+.field > :where(div) + :where(.hint, .field-error) { margin-top: 4px; }
 .field > label,
 .field-label {
   font-size: var(--fs-sm);
@@ -704,6 +861,9 @@ select {
   line-height: var(--lh-snug);
 }
 .field > input, .field > select, .field > textarea { width: 100%; }
+
+/* Ein Hinweis direkt unter einem Feld, auch außerhalb von .field. */
+:where(input, select, textarea) + :where(.hint, small.muted, p.muted) { margin-top: var(--space-2); }
 
 .hint {
   font-size: var(--fs-xs);
@@ -1439,6 +1599,19 @@ select {
 .fold > summary:hover { color: var(--accent); }
 .fold-count { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
 .fold > .fold-body { padding: 0 var(--space-4) var(--space-4); }
+
+/* Einklappbare Karte (shared/fold.js): <section class="card" data-fold="…">.
+   Kopf bleibt stehen, Knopf mit Chevron rechts; eingeklappt verschwindet die
+   Trennlinie unter dem Kopf. Vorher nur in tickets, seit 2026-09-23 für alle. */
+.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.fold-head > .fold-toggle { margin-left: auto; }
+.fold-head > .fold-title { cursor: pointer; }
+section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
+.fold-toggle { width: 32px; height: 32px; }
+.fold-toggle svg { transition: transform var(--dur-1) var(--ease-out); }
+.fold-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .fold-toggle svg { transition: none; } }
+@media print { .fold-card-body[hidden] { display: block !important; } }
 
 
 /* ============================================================================

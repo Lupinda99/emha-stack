@@ -483,7 +483,7 @@
       // Startet im Zeichenmodus: das ist der Zustand, der immer passt. fitNav
       // macht daraus Wörter, sobald nachgewiesen ist, dass sie hineinpassen —
       // andersherum gäbe es einen Moment mit übereinanderliegenden Wörtern.
-      '<nav class="shell-nav is-icons" aria-label="Hauptnavigation"><div class="shell-links"></div>' +
+      '<nav class="shell-nav" aria-label="Hauptnavigation"><div class="shell-links"></div>' +
       '<div class="shell-menu-wrap shell-toolbox">' +
       // Kein aria-haspopup: das Attribut verspricht einer Vorlesehilfe ein Menü
       // (Menürollen, Pfeiltastensteuerung). Das Aufgeklappte ist aber eine
@@ -842,32 +842,22 @@
     const header = document.querySelector("header.app-header");
     const navEl = header && header.querySelector(".shell-nav");
     if (!header || !navEl) return;
-    measureHeader(header);
     if (getComputedStyle(navEl).display === "none") {
-      navEl.classList.remove("is-icons");
+      header.classList.remove("nav-below");
+      measureHeader(header);
       return; // Telefon: Nav liegt im Sheet, Messung wäre bedeutungslos
     }
-    // Solange die Schrift noch lädt, bleibt es bei Zeichen. Eine Messung auf der
-    // Ersatzschrift ist wertlos: "Dokumentation" ist in Plex Sans anders breit,
-    // und wer auf der falschen Schrift misst, entscheidet sich für Wörter, die
-    // beim Schriftwechsel übereinanderrutschen. Genau das war live zu sehen —
-    // eine knappe Sekunde lang stand "RunbookWerkzeuge" in der Leiste.
-    if (document.fonts && document.fonts.status !== "loaded") {
-      navEl.classList.add("is-icons");
-      return;
-    }
-    navEl.classList.remove("is-icons");
-    // Gemessen wird die Reihe der Bereiche selbst — nicht die Kopfleiste und
-    // nicht die Nav darum herum. Beide melden keinen Überlauf: der überstehende
-    // Teil liegt UNTER dem, was rechts folgt (Werkzeugmenü, Kundenchip, Suche),
-    // statt über den Rand der Leiste hinaus. Erst der Vergleich von Inhalts-
-    // und Kastenbreite genau an der Reihe zeigt, dass es zu eng ist. Beide
-    // Messpunkte, weil der überstehende Teil je nach App an der einen oder der
-    // anderen Stelle entsteht.
+    // Die Wörter bleiben immer stehen (Nutzerwunsch 2026-09-23). Passt die Reihe nicht neben
+    // Kundenchip, Suche und Konto, wandert sie in eine zweite Zeile der Kopfleiste.
+    // Gemessen wird in der einzeiligen Lage, an der Reihe selbst und an der Nav: beide melden
+    // den Überlauf, je nach App an der einen oder der anderen Stelle (der überstehende Teil
+    // liegt UNTER dem, was rechts folgt, statt über den Rand der Leiste hinaus).
+    header.classList.remove("nav-below");
     const row = navEl.querySelector(".shell-links");
     const tight =
       (row && row.scrollWidth > row.clientWidth + 1) || navEl.scrollWidth > navEl.clientWidth + 1;
-    if (tight) navEl.classList.add("is-icons");
+    if (tight) header.classList.add("nav-below");
+    measureHeader(header);
   }
   // Zweimal messen: einmal sofort, einmal nachdem die Schriften geladen sind —
   // mit der Ersatzschrift sind die Wörter anders breit, und eine Messung auf

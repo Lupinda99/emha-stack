@@ -11,7 +11,7 @@
   <script src="/shared/theme.js"></script>
   <script src="/shared/links.js"></script>
   <link rel="stylesheet" href="/shared/app-shell.css">
-  <link rel="stylesheet" href="/dashboard.css?v=20260922-2">
+  <link rel="stylesheet" href="/dashboard.css?v=20260923-1">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -30,6 +30,7 @@
           </div>
           <hr>
           <a class="account-item" href="https://profile.{{env "DOMAIN" | html}}">Profil bearbeiten</a>
+          <a class="account-item" href="https://settings.{{env "DOMAIN" | html}}">Einstellungen</a>
           <a class="account-item" href="https://auth.{{env "DOMAIN" | html}}/if/flow/default-password-change/">Passwort ändern</a>
           <a class="account-item hidden" id="admin-link" href="https://auth.{{env "DOMAIN" | html}}/if/admin/" target="_blank" rel="noopener">Admin-Panel</a>
           <a class="account-item" href="https://auth.{{env "DOMAIN" | html}}/logout">Abmelden</a>
@@ -53,6 +54,7 @@
         <span class="sidebar-caption">Schneller finden</span>
         <button type="button" class="global-search-trigger">Globale Suche <kbd>Strg K</kbd></button>
         <p>Kunden, Tickets und Wissen direkt durchsuchen.</p>
+        <a class="sidebar-settings" href="https://settings.{{env "DOMAIN" | html}}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg><span>Einstellungen</span></a>
       </div>
     </aside>
     <main id="main" tabindex="-1">
@@ -231,6 +233,15 @@
               <span class="app-card-foot"><span>profile</span><span aria-hidden="true">↗</span></span>
             </a>
             <button type="button" class="favorite-button" data-favorite="profile" aria-label="Mein Profil als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span></button>
+          </article>
+          <article class="app-card" data-slug="settings" data-group="tools">
+            <a class="app-link" href="https://settings.{{env "DOMAIN" | html}}" aria-labelledby="app-settings-name" aria-describedby="app-settings-desc">
+              <span class="app-icon-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></span>
+              <h3 class="name" id="app-settings-name">Einstellungen</h3>
+              <p class="desc" id="app-settings-desc">Firma, E-Mail, Benutzer &amp; Rechte und die Einstellungen aller Werkzeuge.</p>
+              <span class="app-card-foot"><span>settings</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <button type="button" class="favorite-button" data-favorite="settings" aria-label="Einstellungen als Favorit speichern" aria-pressed="false" title="Als Favorit speichern"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg></span></button>
           </article>
         </div>
         <div id="module-empty" class="catalog-empty hidden">

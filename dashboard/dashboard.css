@@ -54,6 +54,10 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 .global-search-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 12px; color: var(--text); background: transparent; border: 0; border-radius: 8px; font-size: var(--fs-sm); text-align: left; }
 .global-search-trigger:hover { background: var(--workspace-subtle); }
 .sidebar-bottom p { margin: 8px 12px 0; font-size: var(--fs-sm); line-height: 1.6; color: var(--workspace-muted); }
+/* Einstellungen unten links (Nutzerwunsch 2026-09-23): immer sichtbar, nicht nur im Kontomenü. */
+.sidebar-settings { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-top: 16px; padding: 8px 12px; color: var(--text); text-decoration: none; font-size: var(--fs-sm); font-weight: var(--fw-medium); border-radius: 8px; }
+.sidebar-settings:hover { background: var(--workspace-subtle); color: var(--text); }
+.sidebar-settings svg { color: var(--workspace-muted); flex: none; }
 kbd { background: var(--workspace-surface); color: var(--workspace-muted); border: 1px solid var(--workspace-border); padding: 2px 6px; border-radius: 4px; font-size: var(--fs-2xs); font-family: var(--font-mono); white-space: nowrap; }
 main { min-width: 0; width: 100%; max-width: none; padding: 36px 40px 0; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
