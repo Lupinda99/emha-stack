@@ -675,16 +675,23 @@ input:disabled, textarea:disabled, select:disabled {
    ausgewählt trägt er die Akzentfarbe UND ein Zeichen (Haken bzw. Punkt), damit
    der Zustand nicht nur an der Farbe hängt.
    WCAG 2.5.8: 13px sind mit dem Finger nicht sicher zu treffen. Die Beschriftung
-   daneben ist der eigentliche Zielbereich, deshalb genügen 16px. */
-input:where([type="checkbox"], [type="radio"]) {
+   daneben ist der eigentliche Zielbereich, deshalb genügen 16px.
+   Bewusst MIT Attributgewicht (0,1,1), wie die frühere Regel: mehrere Apps
+   haben `input { width: 100%; margin-top: … }` für ihre Textfelder, das sonst
+   aus jedem Kästchen einen Balken machen würde. */
+input[type="checkbox"], input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
+  /* Einige Apps setzen `width: auto` (für das native Kästchen gedacht). Ohne
+     natives Aussehen wäre das 0px — die Mindestmaße halten es sichtbar. */
+  min-width: 16px;
+  min-height: 16px;
   flex: none;
   margin: 0;
-  display: inline-grid;
-  place-content: center;
+  position: relative;
+  display: inline-block;
   vertical-align: -0.2em;
   border: 1.5px solid var(--control-border);
   background-color: var(--control-bg);
@@ -695,8 +702,8 @@ input:where([type="checkbox"]) { border-radius: 4px; }
 input:where([type="radio"]) { border-radius: 50%; }
 input:where([type="checkbox"])::before {
   content: "";
-  width: 10px;
-  height: 10px;
+  position: absolute;
+  inset: 17%;
   transform: scale(0);
   background-color: #fff;
   /* Haken als Umriss, damit er die Farbe von background-color übernimmt. */
@@ -704,8 +711,8 @@ input:where([type="checkbox"])::before {
 }
 input:where([type="radio"])::before {
   content: "";
-  width: 8px;
-  height: 8px;
+  position: absolute;
+  inset: 22%;
   border-radius: 50%;
   transform: scale(0);
   background-color: #fff;
@@ -718,7 +725,7 @@ input:where([type="checkbox"]):where(:indeterminate) {
 input:where([type="checkbox"], [type="radio"]):where(:checked)::before { transform: scale(1); }
 input:where([type="checkbox"]):where(:indeterminate)::before {
   transform: scale(1);
-  height: 2px;
+  inset: calc(50% - 1px) 22%;
   clip-path: none;
 }
 input:where([type="checkbox"], [type="radio"]):where(:hover:not(:disabled)) { border-color: var(--accent); }
