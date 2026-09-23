@@ -1514,8 +1514,8 @@ function wireExportAllButton(btnId, customerId, customerName) {
 function kpiTileHtml({ label, value, sub, subClass, href }) {
   return `<a class="kpi-tile" href="${href}">
     <span class="kpi-label">${escapeHtml(label)}</span>
-    <span class="kpi-value">${value}</span>
-    <span class="kpi-sub ${subClass || ""}">${sub || ""}</span>
+    <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
+    <span class="kpi-sub ${subClass || ""}">${escapeHtml(sub || "")}</span>
   </a>`;
 }
 
@@ -8192,7 +8192,7 @@ async function renderRmmGroups(groupId) {
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
         ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
-          <span class="muted">${g.customer_name || "alle Kunden"}</span>
+          <span class="muted">${escapeHtml(g.customer_name || "alle Kunden")}</span>
           ${editable ? `<button type="button" class="btn btn-ghost btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}" style="margin-left:auto;">Löschen</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe.</p>`}
       </section>
       <section class="dash-card">

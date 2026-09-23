@@ -128,6 +128,16 @@ function normalizeDisks(value) {
     }));
 }
 
+// Audit 2026-09-23: collectedAt ging als beliebiger Text an ::timestamptz — "kaputt" wurde ein 500
+// aus Postgres, ein Datum in der Zukunft stand vor jedem echten Messwert. Unbrauchbares wird NULL,
+// und die Datenbank nimmt dann now().
+function collectedAtOrNull(value) {
+  if (typeof value !== "string" || value.length > 40) return null;
+  const t = Date.parse(value);
+  if (!Number.isFinite(t) || t > Date.now() + 5 * 60 * 1000) return null;
+  return new Date(t).toISOString();
+}
+
 function normIdentity(value) {
   return String(value ?? "")
     .trim()
@@ -461,6 +471,18 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
     }
 
+    // Nutzung atomar beanspruchen, BEVOR ein Agent entsteht (Audit 2026-09-23): profileFromToken()
+    // prüft use_count < max_uses nur lesend. Zwei gleichzeitige Registrierungen mit einem
+    // Einmal-Token kamen so beide durch. Die Bedingung steht deshalb noch einmal im UPDATE selbst.
+    const claim = await pool.query(
+      `UPDATE rmm_enrollment_profiles SET use_count = use_count + 1, last_used_at = now()
+        WHERE id = $1 AND (max_uses IS NULL OR use_count < max_uses) RETURNING id`,
+      [profile.id]
+    );
+    if (claim.rowCount === 0) {
+      return res.status(401).json({ error: "Enrollment-Token ungültig, abgelaufen oder widerrufen." });
+    }
+
     let agent;
     if (existing.rows.length > 0) {
       const { rows } = await pool.query(
@@ -527,11 +549,6 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await recordCredential(pool, agent.id, sha256(credential), "enroll", { overlapHours: 0 });
     }
 
-    await pool.query(
-      `UPDATE rmm_enrollment_profiles SET use_count = use_count + 1, last_used_at = now() WHERE id = $1`,
-      [profile.id]
-    );
-
     await logAudit(pool, {
       customerId: profile.customer_id,
       entityType: "rmm_agents",
@@ -585,7 +602,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
          VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           agent.general_device_id, agent.id,
-          typeof m.collectedAt === "string" ? m.collectedAt : null,
+          collectedAtOrNull(m.collectedAt),
           num(m.cpuPercent), num(m.memPercent), num(m.memTotalGb),
           JSON.stringify(normalizeDisks(m.disks)),
           num(m.uptimeSeconds),
@@ -1054,6 +1071,6 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
-  register, newToken, sha256, normalizeDisks, revokeAgentsByProfile,
+  register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

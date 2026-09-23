@@ -24,6 +24,25 @@ test("ein <script>-Block wird Text, niemals Markup", () => {
   assert.ok(html.includes("&quot;x&quot;"));
 });
 
+// Audit 2026-09-23: eine URL, die über einen Platzhalter (Code-Span, fertiger Link) hinweg lief,
+// bekam beim Zurücksetzen fertiges HTML samt Anführungszeichen ins href — das Attribut brach auf.
+test("kein href enthält fertiges Markup aus Code-Spans oder verschachtelten Links", () => {
+  const cases = [
+    "https://x[l](https://y/style=position:fixed`1`)",
+    "[a](https://x`q`)",
+    "https://x`a`b",
+    "https://a.de/\u0000" + "0\u0001 [b](https://c.de)",
+  ];
+  for (const src of cases) {
+    const html = md.render(src);
+    for (const m of html.matchAll(/href="([^"]*)"/g)) {
+      assert.ok(!/[<>]/.test(m[1]), `Markup im href bei ${JSON.stringify(src)}: ${m[1]}`);
+    }
+    assert.ok(!/href="[^"]*<a /.test(html));
+    assert.ok(!/[\u0000\u0001]/.test(html), "Platzhalterzeichen im Ergebnis");
+  }
+});
+
 test("Escaping greift auch in Überschriften, Listen, Zitaten, Tabellen und Code", () => {
   const html = md.render(
     [

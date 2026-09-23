@@ -15,6 +15,7 @@
 const docs = require("./documents");
 const markdown = require("./public/markdown");
 const diff = require("./public/diff");
+const { attachmentHeader } = require("./lib/content-disposition");
 
 // Muss WÖRTLICH dem Indexausdruck aus 014_documents.sql entsprechen, sonst liest Postgres die
 // Tabelle vollständig statt den GIN-Index zu benutzen.
@@ -580,7 +581,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     if (!doc) return res.status(404).json({ error: "Dokument nicht gefunden" });
     const body = docs.toMarkdownFile(doc, doc.customer_name);
     res.setHeader("Content-Type", "text/markdown; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${docs.exportFilename(doc.title, "md")}"`);
+    res.setHeader("Content-Disposition", attachmentHeader(docs.exportFilename(doc.title, "md")));
     await auditDoc(doc.customer_id, doc.title, "exported", via(req, "als Markdown"), currentUser(req));
     res.send(body);
   });
@@ -590,7 +591,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
     if (!doc) return res.status(404).json({ error: "Dokument nicht gefunden" });
     const buffer = await documentPdfBuffer(pdf, doc, doc.customer_name);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${docs.exportFilename(doc.title, "pdf")}"`);
+    res.setHeader("Content-Disposition", attachmentHeader(docs.exportFilename(doc.title, "pdf")));
     await auditDoc(doc.customer_id, doc.title, "exported", via(req, "als PDF"), currentUser(req));
     res.send(buffer);
   });

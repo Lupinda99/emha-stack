@@ -33,3 +33,15 @@ test("eine manipulierte request_id wird bereinigt und begrenzt", () => {
   assert.equal(c.requestId.length, 64);
   assert.doesNotMatch(c.requestId, /[<>\n]/);
 });
+
+// Audit 2026-09-23: CSRF-Sperre für ändernde Anfragen.
+test("sameOrigin: Sec-Fetch-Site entscheidet, sonst Origin gegen den weitergereichten Host", () => {
+  const { sameOrigin } = require("./request-context");
+  assert.equal(sameOrigin(fakeReq({ "Sec-Fetch-Site": "same-origin" })), true);
+  assert.equal(sameOrigin(fakeReq({ "Sec-Fetch-Site": "same-site", Origin: "https://doku.example.test", Host: "doku.example.test" })), false);
+  assert.equal(sameOrigin(fakeReq({ "Sec-Fetch-Site": "cross-site" })), false);
+  assert.equal(sameOrigin(fakeReq({ Origin: "https://doku.example.test", "X-Forwarded-Host": "doku.example.test" })), true);
+  assert.equal(sameOrigin(fakeReq({ Origin: "https://evil.example.test", Host: "doku.example.test" })), false);
+  assert.equal(sameOrigin(fakeReq({ Host: "doku.example.test" })), false);
+  assert.equal(sameOrigin(fakeReq({ Origin: "null", Host: "doku.example.test" })), false);
+});

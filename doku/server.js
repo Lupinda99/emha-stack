@@ -217,6 +217,19 @@ app.use((req, res, next) => {
   return res.status(403).json({ error: "Ohne angemeldete Sitzung nicht erlaubt." });
 });
 
+// CSRF-Schutz (Audit 2026-09-23, Muster aus settings/server.js): jede ändernde Anfrage muss aus
+// derselben Origin kommen. Ohne diese Sperre genügte eine Seite auf einer anderen Subdomain derselben
+// Site (Cookies mit SameSite=Lax gehen dorthin mit) für ein Formular-POST ohne Body — etwa auf
+// /api/customers-deleted/purge oder einen Anhang-Upload. Sec-Fetch-Site kann eine Webseite nicht
+// fälschen; fehlt er, entscheidet Origin gegen den weitergereichten Host. Ausgenommen ist nur die
+// Agent-API: sie hat ihr eigenes Bearer-Credential und kommt nie aus einem Browser.
+app.use((req, res, next) => {
+  if (!WRITE_METHODS.has(req.method)) return next();
+  if (req.path.startsWith("/api/agent/v1/")) return next();
+  if (requestContext.sameOrigin(req)) return next();
+  return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+});
+
 // Nur für status.emha.app (interner Aufruf ohne Authentik-Identität). Ein angemeldeter Nutzer
 // bekommt hier bewusst nichts — Betriebszahlen sind kein Doku-Inhalt.
 app.get("/metrics", async (req, res) => {
@@ -5899,10 +5912,14 @@ setInterval(() => {
   }
 }, ASSISTANT_RATE_WINDOW_MS).unref();
 
+// Obergrenze je Nachricht (und je Verlaufseintrag) an den Assistenten — eine Anfrage ist ein Satz,
+// kein Dokument; ohne Grenze bezahlte jede Anfrage bis zu 1 MB Eingabetokens.
+const ASSISTANT_MAX_CHARS = 4000;
 app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
   if (!anthropicGuard.requireConfigured(req, res)) return;
-  const message = (req.body.message || "").trim();
+  const message = String(req.body.message || "").trim();
   if (!message) return res.status(400).json({ error: "Nachricht fehlt" });
+  if (message.length > ASSISTANT_MAX_CHARS) return res.status(400).json({ error: "Nachricht ist zu lang." });
   if (assistantRateLimited(req)) {
     return res.status(429).json({ error: "Zu viele Anfragen an den Assistenten. Bitte kurz warten und erneut versuchen." });
   }
@@ -5923,9 +5940,12 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
       scopeCustomerId = await centralCustomers.findLocalId(pool, pageContext.customer);
     }
     const context = await buildAssistantContext(Number.isInteger(scopeCustomerId) ? scopeCustomerId : undefined);
-    const history = (req.body.history || [])
+    // Audit 2026-09-23: history kam ungeprüft durch — kein Array ergab einen TypeError, ein Objekt
+    // als content einen 400 der API, und die Länge war nur durch die 1-MB-Grenze gedeckelt (Kosten).
+    const history = (Array.isArray(req.body.history) ? req.body.history : [])
       .slice(-6)
-      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content }));
+      .filter((m) => m && typeof m.content === "string" && m.content.trim())
+      .map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content.slice(0, ASSISTANT_MAX_CHARS) }));
 
     const msg = await anthropic.messages.create({
       model: "claude-haiku-4-5-20251001",

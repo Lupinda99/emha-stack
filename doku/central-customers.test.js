@@ -316,6 +316,15 @@ if (!enabled) {
     });
   }
 
+  test("internalCustomersRouter: kaputte %-Folge in der ID ist 404, kein 500", async () => {
+    const pool = fakePool([]);
+    const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
+    await withRouter(middleware, async (base) => {
+      const res = await getJson(`${base}/%E0%A4%A/summary`, { "X-Internal-Auth": "richtig" });
+      assert.equal(res.status, 404);
+    });
+  });
+
   test("internalCustomersRouter: ohne Secret in der Umgebung antwortet jede Route 404", async () => {
     const pool = fakePool([]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "", domain: "example.test" });

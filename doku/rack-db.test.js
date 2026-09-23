@@ -150,6 +150,12 @@ if (!enabled) {
     });
     assert.equal(zuVielePorts.status, 400);
 
+    // Audit 2026-09-23: negative Höhe lief bisher bis ins INSERT durch.
+    const negativ = await json("POST", `/api/racks/${fixture.rack}/devices`, {
+      name: "SW-neg", type: "switch", position_u: 1, height_u: -3,
+    });
+    assert.equal(negativ.status, 400);
+
     const zuGross = await json("POST", `/api/racks/${fixture.rack}/devices`, {
       name: "SRV-Riese", type: "server", position_u: 11, height_u: 4,
     });
@@ -272,6 +278,9 @@ if (!enabled) {
     const swPorts = await portsOf(fixture.switch);
     const ppPorts = await portsOf(fixture.panel);
     fixture.swPort1 = swPorts[0].id;
+    // Audit 2026-09-23: ein nicht numerisches VLAN war NaN und ein 500 aus Postgres.
+    const kaputt = await json("POST", "/api/connections", { port_a_id: fixture.swPort1, port_b_id: ppPorts[0].id, vlan: "abc" });
+    assert.equal(kaputt.status, 400);
     const res = await json("POST", "/api/connections", {
       port_a_id: fixture.swPort1, port_b_id: ppPorts[0].id, vlan: 10, speed: "1G", cable_type: "Cat6",
     });
