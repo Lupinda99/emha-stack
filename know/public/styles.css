@@ -3,19 +3,16 @@
    .btn-icon, .muted, .tag und die Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: 1280px; }
+:root { --page-max: var(--w-wide); }
 
 main { display: flex; flex-direction: column; gap: var(--space-5); }
 
-/* --- Ansichtskopf (Übersicht-Runde 2026-09-22) -----------------------------
-   Gleiche Breite und gleicher Kopf wie tickets/customers (deren redesign.css):
-   H1 „Wissen" links, Hauptaktion „Eintrag erfassen" + Mehr-Menü rechts. */
-.view-header { align-items: flex-end; gap: var(--space-5); padding-bottom: 20px; border-bottom: 1px solid var(--border); }
-.view-header h1 { margin: 0; font-size: clamp(1.75rem, 3vw, 2.5rem); letter-spacing: -.04em; }
+/* --- Ansichtskopf -----------------------------------------------------------
+   .view-header selbst kommt aus shared/tokens.css. H1 „Wissen" links,
+   Hauptaktion „Eintrag erfassen" + Mehr-Menü rechts. */
 .head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .head-actions .btn { min-height: 44px; }
 .head-actions svg { vertical-align: -3px; }
-@media (max-width: 640px) { .view-header { align-items: flex-start; flex-direction: column; } }
 
 /* --- Erfassen -------------------------------------------------------------
    Der Erfassen-Bereich ist verborgen, bis die Hauptaktion im Kopf ihn öffnet

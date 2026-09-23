@@ -190,7 +190,6 @@
 }
 .filter-input { flex: 1; min-width: 160px; }
 .filter-bar select { width: auto; }
-.filter-bar input, .filter-bar select { min-height: 44px; }
 
 .range-picker {
   display: flex;

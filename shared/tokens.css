@@ -181,14 +181,17 @@
        --w-form  560px   ein einzelnes schmales Formular (profile)
        --w-tool  640px   ein Werkzeug auf einer Karte (convert, lookup, pass,
                          share, speak, labels)
-       --w-page  960px   Übersicht mit Raster oder Tabelle (Startseite, go,
-                         status, know)
+       --w-page  960px   Übersicht mit Raster oder Tabelle (go, status,
+                         emergency, runbooks, settings)
+       --w-wide 1280px   Arbeitsbereich mit breiten Listen (customers,
+                         tickets, know)
 
      doku setzt einen eigenen, breiteren Wert: eine Schrankansicht ist so
      breit, wie der Schrank ist. */
   --w-form: 560px;
   --w-tool: 640px;
   --w-page: 960px;
+  --w-wide: 1280px;
   --page-max: var(--w-page);
 
   /* Höhe der Kopfleiste. Steht als Token da, weil sich etwas darunter daran
@@ -196,7 +199,11 @@
      top: var(--header-h) und wäre bei top: 0 exakt hinter der Kopfleiste
      verschwunden — genau der Fehler, den diese Zahl als Literal an zwei Stellen
      provoziert hat. */
-  --header-h: 56px;
+  --header-h: 64px;
+
+  /* Fläche der Tabellenköpfe: zwischen Seitengrund und Karte. Deckend, weil
+     ein stehenbleibender Kopf (.is-sticky) sonst die Zeilen durchscheinen ließe. */
+  --table-head-bg: color-mix(in srgb, var(--bg) 65%, var(--card));
 
   /* Feine Punktrasterung des Seitenhintergrunds — das Patchfeld hinter allem.
      Sie darf nur in wirklich leeren Bereichen auffallen und nie mit Inhalt
@@ -321,7 +328,12 @@ body {
   font-size: var(--fs-base);
   line-height: var(--lh-base);
   color: var(--text);
-  background-color: var(--bg);
+  /* Ein Hauch Akzent im Grund, damit weiße Karten sich ohne Schatten abheben
+     (Übersicht-Runde 2026-09-22, vorher nur in customers/doku/tickets). Gemischt
+     wird mit dem deckenden --accent, nicht mit --accent-wash: dessen Transparenz
+     machte den Grund durchscheinend, und im dunklen Thema schien der weiße
+     Browser-Hintergrund durch. */
+  background-color: color-mix(in srgb, var(--bg) 97%, var(--accent));
   background-image: radial-gradient(circle, var(--texture-dot) 1.5px, transparent 1.5px);
   background-size: 28px 28px;
   /* Bewusst KEIN background-attachment: fixed. Ein fester Hintergrund sieht beim
@@ -523,6 +535,16 @@ main {
   gap: var(--space-3);
 }
 .toolbar > .spacer { flex: 1; }
+.toolbar > h2, .toolbar > h3 { margin: 0 auto 0 0; }
+
+/* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */
+.filter-bar {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.filter-bar :where(input, select) { min-height: 44px; }
 
 /* Raster, das sich selbst füllt. --col-min steuert, ab wann umbrochen wird. */
 .grid-auto {
@@ -532,16 +554,32 @@ main {
   align-items: start;
 }
 
-/* Kopf einer Ansicht: Titel und Brotkrume links, Aktionen rechts, auf einer
-   gemeinsamen Grundlinie. */
+/* Kopf einer Ansicht: Brotkrume und großer Titel links, Aktionen rechts unten
+   bündig, darunter eine Linie. Seit 2026-09-23 die eine Fassung für alle Apps —
+   vorher stand dieselbe Überschreibung als redesign.css dreimal einzeln in
+   customers/doku/tickets und ein viertes Mal in know. */
 .view-header {
   display: flex;
-  align-items: baseline;
+  align-items: flex-end;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-5);
   flex-wrap: wrap;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
 }
-.view-header h1 { margin: 0; }
+.view-header h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  letter-spacing: -.04em;
+}
+.view-header p { max-width: 60ch; margin: var(--space-2) 0 0; color: var(--muted); }
+.view-header :where(.actions, .toolbar) { margin-left: auto; }
+/* Direkt über Reitern nur EINE Linie (die der Reiterleiste), nicht zwei. */
+.view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
+@media (max-width: 640px) {
+  .view-header { align-items: flex-start; flex-direction: column; }
+  .view-header :where(.actions, .toolbar) { margin-left: 0; }
+}
 .view-header .crumb {
   color: var(--muted);
   font-size: var(--fs-sm);
@@ -888,8 +926,10 @@ select {
   gap: var(--space-3);
   flex-wrap: wrap;
   margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
 }
-.card-head > :is(h1, h2, h3, h4) { margin: 0; }
+.card-head > :is(h1, h2, h3, h4) { margin: 0; letter-spacing: -.02em; }
 
 /* Anklickbare Zeile in einer Liste — Kunde, Schrank, Eintrag. Kein Schatten:
    eine Liste aus zwanzig schwebenden Karten ist keine Liste mehr. */
@@ -899,6 +939,7 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  min-height: 56px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -1161,11 +1202,12 @@ select {
   border-collapse: collapse;
   font-size: var(--fs-sm);
   line-height: var(--lh-snug);
+  background: var(--card);
 }
 .data-table th,
 .data-table td {
   text-align: left;
-  padding: 0.5rem 0.6rem;
+  padding: 0.875rem var(--space-4);
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
@@ -1174,6 +1216,13 @@ select {
   font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
   white-space: nowrap;
+}
+/* Spaltenköpfe (nur thead — ein <th scope="row"> im Körper ist ein Wert, siehe
+   unten): leicht abgesetzte Fläche, Versalien mit etwas Sperrung. */
+.data-table thead th {
+  background: var(--table-head-bg);
+  text-transform: uppercase;
+  letter-spacing: .03em;
 }
 /* Trägt die erste Spalte den Namen der Zeile, gehört dort ein
    <th scope="row"> hin — damit eine Vorlesehilfe jede Zelle der Zeile diesem
@@ -1190,13 +1239,13 @@ select {
 /* Stehenbleibender Tabellenkopf — ausdrücklich zum Anschalten und nicht als
    Vorgabe: die Kopfleiste der App klebt selbst schon oben, und ein Tabellenkopf
    mit top:0 verschwände beim Scrollen einfach dahinter. --stick-top sagt, wie
-   weit unterhalb er stehenbleiben soll (56px = Höhe der Kopfleiste), oder 0,
+   weit unterhalb er stehenbleiben soll (Vorgabe: Höhe der Kopfleiste), oder 0,
    wenn die Tabelle in einem eigenen Scrollbereich sitzt. */
 .data-table.is-sticky th {
   position: sticky;
-  top: var(--stick-top, 56px);
+  top: var(--stick-top, var(--shell-header-h, var(--header-h)));
   z-index: 1;
-  background: var(--card);
+  background: var(--table-head-bg);
   box-shadow: 0 1px 0 var(--border);
 }
 .data-table tbody tr:hover { background: var(--accent-wash); }
@@ -1204,7 +1253,7 @@ select {
 .data-table td .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
 .data-table td.num,
 .data-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.data-table tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:last-child > :is(td, th) { border-bottom: 0; }
 
 /* Lange Freitextspalten auf eine Zeile kürzen, statt die Zeilenhöhe zu
    sprengen. Der volle Text bleibt über title und beim Öffnen erreichbar. */
@@ -1418,9 +1467,13 @@ select {
 /* Ein leerer Bildschirm ist eine Aufforderung, keine Entschuldigung. Er sagt,
    was als Nächstes zu tun ist, und hat den Knopf dafür gleich dabei. */
 .empty-state {
+  display: grid;
+  place-content: center;
+  justify-items: center;
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
-  padding: var(--space-7) var(--space-5);
+  padding: var(--space-6);
+  background: var(--card);
   text-align: center;
   color: var(--muted);
 }
@@ -1457,8 +1510,8 @@ select {
      sonst auf Inhaltsbreite schrumpfen statt sie über die Seite zu spannen. */
   width: 100%;
   align-self: stretch;
-  height: var(--header-h);
-  padding: 0 var(--space-5);
+  min-height: var(--header-h);
+  padding: 0 clamp(var(--space-4), 4vw, var(--space-7));
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
@@ -1474,7 +1527,7 @@ select {
 .app-header .brand .sep { color: var(--muted); font-weight: var(--fw-normal); }
 /* Die Klickfläche war die reine Zeilenhöhe (rund 23px). padding-block vergrößert
    sie auf 44, das negative margin-block nimmt den Platz wieder zurück — die
-   Leiste bleibt 56px hoch, das Ziel ist trotzdem groß genug. */
+   Leiste bleibt 64px hoch, das Ziel ist trotzdem groß genug. */
 .app-header .brand a {
   color: inherit;
   text-decoration: none;
@@ -2005,6 +2058,7 @@ select {
   .shell-nav, .shell-customer-bar, .shell-palette, .shell-palette-overlay,
   .toast-region, .sheet, .sheet-overlay, .skip-link { display: none !important; }
   body { background: #fff; color: #000; }
+  .data-table, .data-table thead th, .empty-state { background: none; }
   main { max-width: none; padding: 0; }
   a { color: inherit; text-decoration: none; }
   .card, .list-row, .data-table { box-shadow: none; }

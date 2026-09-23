@@ -2,7 +2,7 @@
    .data-table, .dialog-card, .chip, .card, .empty-state, .facts, .timeline usw. kommen aus
    shared/tokens.css (siehe shared/design.html). Farben nur über Tokens, nie als Hex-Wert. */
 
-:root { --page-max: var(--w-page); }
+:root { --page-max: var(--w-wide); }
 
 #view { margin-top: var(--space-5); }
 
@@ -15,7 +15,7 @@
   z-index: 100;
   transform: translateY(-200%);
   background: var(--card);
-  color: var(--fg);
+  color: var(--text);
   border: 1px solid var(--accent-solid);
   border-radius: var(--radius-sm);
   padding: var(--space-2) var(--space-3);
@@ -167,4 +167,9 @@ tr.is-purged { opacity: 0.6; }
   .detail-layout { grid-template-columns: 1fr; }
   .card { border: 0; padding: 0; }
   .data-table { font-size: 10pt; }
+}
+
+/* Schmale Schirme: die Tabelle behält ihre Spalten und scrollt waagerecht in ihrem Rahmen. */
+@media (max-width: 640px) {
+  .data-table { min-width: 680px; }
 }

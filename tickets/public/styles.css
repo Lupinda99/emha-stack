@@ -2,7 +2,9 @@
    .dialog-card, .chip, .card, .empty-state usw. kommen aus shared/tokens.css (siehe
    shared/design.html). */
 
-:root { --page-max: var(--w-page); }
+:root { --page-max: var(--w-wide); }
+/* Liste, Board und Akte: volle Breite großer Bildschirme (app.js setzt .is-wide). */
+:root.is-wide { --page-max: 1760px; }
 
 #view { margin-top: var(--space-5); }
 
@@ -49,7 +51,7 @@ button.kpi:hover { background: var(--accent-wash); }
 .ticket-row .ticket-number { font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
 /* Der Titel bleibt einzeilig und wird bei Bedarf gekürzt; Tags stehen darunter, damit sie nicht
    mit dem Titel um dieselbe Zeile ringen. */
-.ticket-row td.title-cell { max-width: 28ch; }
+.ticket-row td.title-cell { max-width: 42ch; }
 .ticket-row .title-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-row td.date-cell { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: var(--fs-xs); }
 
@@ -847,4 +849,13 @@ textarea.inline-editor { resize: vertical; }
   .card { border: 0; padding: 0; }
   .data-table { font-size: 10pt; }
   .board { grid-auto-flow: row; grid-auto-columns: auto; overflow: visible; }
+}
+
+.ticket-row:hover { background: var(--accent-wash); }
+/* Schmale Schirme: die Tabelle behält ihre Spalten und scrollt waagerecht. Die Kartenansicht
+   (is-cards) stapelt die Zellen — dort wäre die Mindestbreite ein seitlicher Überlauf, der
+   Titel und Werte rechts abschneidet. */
+@media (max-width: 640px) {
+  .data-table { min-width: 760px; }
+  .data-table.is-cards { min-width: 0; }
 }

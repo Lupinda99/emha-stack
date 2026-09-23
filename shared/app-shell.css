@@ -404,7 +404,7 @@
      weiter oben, dass der Kunde sichtbar bleibt.
 
      --shell-header-h misst app-shell.js an der echten Kopfleiste, --header-h
-     (56px) ist der Rückfall. Der feste Wert allein reicht hier nicht: unter
+     (64px) ist der Rückfall. Der feste Wert allein reicht hier nicht: unter
      640px darf die Leiste umbrechen (`height: auto` in tokens.css), und mit
      den app-eigenen Knöpfen wird sie dann 113px hoch — die Zeile hinge wieder
      dahinter. */

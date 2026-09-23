@@ -12,8 +12,8 @@
    ========================================================================= */
 
 :root {
-  /* Eine Schrankansicht ist so breit wie der Schrank. */
-  --page-max: 1300px;
+  /* Arbeitsbreite wie customers/tickets; eine Schrankansicht passt hinein. */
+  --page-max: var(--w-wide);
 
   /* Gerätetypen als eigene Kennfarben — eine fachliche Einteilung, bewusst
      getrennt vom Produktakzent. Sie erscheinen nur als schmaler Streifen oder
@@ -1689,8 +1689,6 @@ tr.is-disabled td { opacity: .55; }
    ============================================================================ */
 /* Reiter als Links (Startansicht Kunden · RMM): ein <a> braucht dieselbe Fingerhöhe wie der Knopf. */
 a.tab-btn { display: inline-flex; align-items: center; }
-/* Kopf direkt über Reitern: nur EINE Linie (die der Reiterleiste), nicht zwei übereinander. */
-.view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
 .view-header + .tabs { margin-top: var(--space-4); }
 
 /* Kundenkarte: eine ganze, klickbare Karte in drei ruhigen Zeilen. */
@@ -1742,3 +1740,19 @@ a.tab-btn { display: inline-flex; align-items: center; }
 #itdoku-content .rt-section-head { border-bottom: 0; padding-bottom: 0; }
 #itdoku-content .rt-section-head:not(:has(button:not([style*="display:none"]):not([style*="display: none"]))) { display: none; }
 
+/* ============================================================================
+   Übersicht-Runde 2026-09-22 — was davon nur doku betrifft. Kopf, Karten-Kopf,
+   Tabellen, Listen und Leerzustand kommen seit 2026-09-23 aus shared/tokens.css
+   (vorher doku/public/redesign.css, dreifach kopiert mit customers/tickets).
+   ============================================================================ */
+.kunden-search-wrap { max-width: 760px; }
+.kunden-search-input { min-height: 56px; padding-left: 50px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+.header-search { max-width: 360px; }
+.header-search-input { min-height: 44px; border-color: var(--border); border-radius: var(--radius-sm); }
+.rack-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
+.rack-card { min-height: 130px; padding: 20px; border-color: var(--border); border-radius: var(--radius-md); box-shadow: none; }
+.rack-card .name { font-size: var(--fs-md); }
+.alert-row { border-color: var(--border); border-radius: var(--radius-sm); }
+@media (max-width: 640px) {
+  .header-search { max-width: none; }
+}

@@ -800,7 +800,7 @@ const DOC_TOOLBAR = [
   { cmd: "heading", label: "Überschrift", key: "", text: "H2" },
   { cmd: "ul", label: "Aufzählung", key: "", text: "•—" },
   { cmd: "ol", label: "Nummerierung", key: "", text: "1." },
-  { cmd: "link", label: "Link", key: "", text: "🔗" },
+  { cmd: "link", label: "Link", key: "", text: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>' },
   { cmd: "code", label: "Codeblock", key: "", text: "&lt;/&gt;" },
 ];
 
