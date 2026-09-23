@@ -10,7 +10,7 @@ const path = require("node:path");
 const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
 
 test("teure Einzelchecks laufen durch expensiveLimit (10/min je Nutzer)", () => {
-  for (const route of ["/api/tls-deep", "/api/whois", "/api/blacklist", "/api/fullcheck"]) {
+  for (const route of ["/api/tls-deep", "/api/whois", "/api/blacklist", "/api/fullcheck", "/api/path-diagnosis"]) {
     assert.match(src, new RegExp(`app\\.post\\("${route.replace(/\//g, "\\/")}", expensiveLimit, async`), route);
   }
   assert.match(src, /app\.post\("\/api\/batch-check", batchLimit, async/);

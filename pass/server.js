@@ -207,7 +207,10 @@ app.get("/s/:id", publicLimiter, (req, res) => {
 });
 
 app.post("/s/:id/reveal", publicLimiter, (req, res) => {
-  const result = secrets.reveal(db, req.params.id, req.body && req.body.passphrase);
+  // Nur ein String ist eine Passphrase — ein Objekt/Array liess scryptSync werfen (500, ohne dass
+  // der Fehlversuch gezaehlt wurde); jetzt zaehlt es als falsche Eingabe.
+  const passphrase = req.body && typeof req.body.passphrase === "string" ? req.body.passphrase : undefined;
+  const result = secrets.reveal(db, req.params.id, passphrase);
   if (!result.ok) {
     return res.status(result.reason === "wrong_passphrase" ? 401 : 410).json({ error: result.reason });
   }

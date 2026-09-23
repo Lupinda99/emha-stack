@@ -124,6 +124,11 @@ function isValidHost(host) {
   return host.length > 0 && host.length <= 253 && !/\s/.test(host);
 }
 
+// A negative or >65535 port made tls.connect throw inside the check and ended as a bare 500.
+function isValidPort(port) {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 // SSRF guard (BlockedTargetError, isBlockedIp, resolveTarget) lives in ./lib/ssrf-guard so
 // seed-demo.js can call the exact same guard before writing a watchlist entry.
 
@@ -489,6 +494,7 @@ app.post("/api/ssl", async (req, res) => {
   const host = normalizeHost(req.body.host);
   const port = parseInt(req.body.port, 10) || 443;
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!isValidPort(port)) return res.status(400).json({ error: "Ungültiger Port (1-65535)" });
   let ip;
   try {
     ip = await resolveTarget(host);
@@ -620,6 +626,7 @@ app.post("/api/tls-deep", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   const port = parseInt(req.body.port, 10) || 443;
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+  if (!isValidPort(port)) return res.status(400).json({ error: "Ungültiger Port (1-65535)" });
   let ip;
   try {
     ip = await resolveTarget(host);
@@ -708,7 +715,9 @@ function checkHttpsHeaders(ip, hostname) {
         headers: { "User-Agent": `${DOMAIN}-lookup`, Host: hostname },
       },
       (response) => {
-        response.resume(); // drain body, we only need headers
+        // Only the headers matter: close instead of draining — a hostile server could otherwise
+        // stream a body forever (the socket timeout is an idle timeout, not a total one).
+        response.destroy();
         const h = response.headers;
         finish({
           reachable: true,
@@ -742,7 +751,7 @@ function requestOnce(ip, hostname, port, path, useHttps, timeoutMs = 5000) {
     const req = mod.request(
       { host: ip, servername: useHttps && !net.isIP(hostname) ? hostname : undefined, port, path, method: "GET", timeout: timeoutMs, rejectUnauthorized: false, headers: { Host: hostname, "User-Agent": `${DOMAIN}-lookup` } },
       (response) => {
-        response.resume();
+        response.destroy(); // headers only — see checkHttpsHeaders
         resolve({ statusCode: response.statusCode, headers: response.headers });
       }
     );
@@ -899,6 +908,7 @@ function fetchMtaStsPolicy(ip, hostname, timeoutMs = 5000) {
 // Minimal SMTP state machine: wait for the 220 greeting, send EHLO, look for STARTTLS in the
 // capability list. Many hosting providers (including this VPS's) block outbound port 25 to fight
 // spam, so a timeout here is an expected, non-error outcome — reported as "nicht prüfbar", not a fail.
+const SMTP_MAX_RESPONSE = 16 * 1024;
 function checkStarttls(ip, timeoutMs = 6000) {
   return new Promise((resolve) => {
     let done = false;
@@ -916,6 +926,9 @@ function checkStarttls(ip, timeoutMs = 6000) {
     socket.on("error", (err) => finish({ supported: null, error: err.code || err.message }));
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
+      // A real greeting/EHLO answer is a few hundred bytes; the idle timeout never fires on a
+      // server that keeps streaming, so cap the buffer instead of growing it without bound.
+      if (buffer.length > SMTP_MAX_RESPONSE) return finish({ supported: null, error: "SMTP-Antwort zu lang" });
       if (stage === "greeting" && buffer.includes("\r\n")) {
         if (!/^220[ -]/.test(buffer)) {
           return finish({ supported: null, error: "Unerwartete SMTP-Antwort: " + buffer.split("\r\n")[0].slice(0, 100) });
@@ -1027,7 +1040,8 @@ function execFileCapture(cmd, args, timeoutMs) {
   });
 }
 
-app.post("/api/path-diagnosis", async (req, res) => {
+// Each call spawns ping (up to 15 s) and mtr (up to 20 s) — same expensive bucket as whois/tls-deep.
+app.post("/api/path-diagnosis", expensiveLimit, async (req, res) => {
   const host = normalizeHost(req.body.host);
   if (!isValidHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
   let ip;
@@ -1059,6 +1073,7 @@ app.post("/api/path-diagnosis", async (req, res) => {
 // --- Whois ---
 // Two-step lookup: ask IANA which registry is authoritative for this TLD, then ask that
 // registry. Plain-text line protocol over raw TCP, no shell involved.
+const WHOIS_MAX_RESPONSE = 64 * 1024;
 async function queryWhois(server, query, port = 43) {
   // The referred registry server comes out of IANA's response, i.e. from outside — run it
   // through the same guard as user input rather than dialling whatever it names.
@@ -1068,7 +1083,15 @@ async function queryWhois(server, query, port = 43) {
     let data = "";
     socket.setTimeout(6000);
     socket.on("connect", () => socket.write(query + "\r\n"));
-    socket.on("data", (chunk) => (data += chunk.toString("utf8")));
+    // Real whois answers are a few KB; only the first 8000 characters are ever shown. Cap the
+    // buffer so a server that never closes the connection can't grow it without bound.
+    socket.on("data", (chunk) => {
+      data += chunk.toString("utf8");
+      if (data.length > WHOIS_MAX_RESPONSE) {
+        socket.destroy();
+        resolve(data);
+      }
+    });
     socket.on("end", () => resolve(data));
     socket.on("timeout", () => {
       socket.destroy();

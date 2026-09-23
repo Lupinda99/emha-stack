@@ -148,6 +148,7 @@ function mount(app) {
     if (cur.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
     const old = cur.rows[0];
     if (b.target_url !== undefined && !isValidTargetUrl(String(b.target_url))) return res.status(400).json({ error: "Ziel-URL ungültig." });
+    if (b.expires_at && Number.isNaN(new Date(b.expires_at).getTime())) return res.status(400).json({ error: "Ablaufdatum ungültig." });
     let code = old.short_code;
     if (b.short_code !== undefined && b.short_code !== old.short_code) {
       code = String(b.short_code).trim();

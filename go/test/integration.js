@@ -161,8 +161,10 @@ const created = { links: [], pixels: [], images: [], files: [], sites: [], maili
     assert.equal(rec.json.errors.length, 1);
     const pv = await api("POST", `/api/mailings/${m.json.item.id}/preview`, {});
     assert.match(pv.json.html, /Anna/);
-    assert.match(pv.json.html, /\/itestml\?r=/);
-    assert.match(pv.json.html, /px\/.+\?r=/);
+    // Vorschau: Link mit neutralem Token, kein Oeffnungs-Pixel (sonst zaehlte das Anzeigen der
+    // Vorschau als Oeffnung beim ersten Empfaenger).
+    assert.match(pv.json.html, /\/itestml\?r=VORSCHAU/);
+    assert.doesNotMatch(pv.json.html, /px\//);
     const zip = await fetch(BASE + `/api/mailings/${m.json.item.id}/export.zip`, { headers: ADMIN });
     assert.equal(zip.headers.get("content-type"), "application/zip");
     assert.ok((await zip.arrayBuffer()).byteLength > 0);

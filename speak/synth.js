@@ -183,17 +183,21 @@ function resolveEngine(body) {
 async function synthesizePhoneAnnouncement(opts, finalPath) {
   const { engine, text, voice, speed, volume, preset, bitDepth, model } = opts;
   const rawPath = finalPath + (engine === "elevenlabs" ? ".raw.mp3" : ".raw.wav");
-  if (engine === "azure") {
-    fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
-  } else if (engine === "elevenlabs") {
-    fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice, model));
-  } else {
-    await runPiper(text, voice, speed, rawPath);
+  // finally: scheitert ffmpeg/ffprobe, blieb die Rohdatei vorher liegen — bei der Bibliothek
+  // dauerhaft im Volume (LIBRARY_DIR wird von keinem Aufräumjob erfasst).
+  try {
+    if (engine === "azure") {
+      fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
+    } else if (engine === "elevenlabs") {
+      fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice, model));
+    } else {
+      await runPiper(text, voice, speed, rawPath);
+    }
+    await enforcePhoneFormat(rawPath, finalPath, preset, bitDepth, volume);
+    return await verifyPhoneFormat(finalPath, preset, bitDepth);
+  } finally {
+    if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
   }
-  await enforcePhoneFormat(rawPath, finalPath, preset, bitDepth, volume);
-  const info = await verifyPhoneFormat(finalPath, preset, bitDepth);
-  if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
-  return info;
 }
 
 module.exports = {

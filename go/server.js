@@ -14,6 +14,7 @@ const mailings = require("./routes/mailings");
 const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 const internal = require("./routes/internal");
+const { sameOriginGuard } = require("./lib/same-origin");
 
 const app = express();
 
@@ -65,6 +66,10 @@ app.set("trust proxy", true);
 // Public routes register their own per-route body parsers (json 16kb / raw). Register them before
 // the /api admin JSON parser so the admin parser can't swallow a raw upload or a public beacon.
 publicRoutes.mount(app);
+// Ab hier nur noch die angemeldete Oberflaeche: aendernde Anfragen muessen aus derselben Origin
+// kommen (lib/same-origin.js). Die oeffentlichen Beacon-/Konversions-Routen sind oben schon
+// registriert und werden davon nicht erreicht.
+app.use("/api", sameOriginGuard);
 app.use("/api", express.json({ limit: "1mb" }));
 admin.mount(app);
 carriers.mount(app);

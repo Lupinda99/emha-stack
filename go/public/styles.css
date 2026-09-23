@@ -281,6 +281,7 @@
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); }
 @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
 .preview-box { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--go-light-surface); color: var(--go-on-light-surface); min-height: 120px; overflow: auto; }
+.preview-frame { display: block; width: 100%; height: 420px; border: 0; background: var(--go-light-surface); }
 textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--bg); color: var(--text); box-sizing: border-box; }
 
 .edit-overlay { position: fixed; inset: 0; background: var(--go-scrim); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-6) var(--space-4); z-index: 50; overflow-y: auto; }

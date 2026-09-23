@@ -25,6 +25,8 @@ const TRANSPARENT_PNG = Buffer.from(
   "base64"
 );
 
+const MAX_CONVERSIONS_PER_HIT = 20;
+
 // Ein Modul-Zustand, kein Request-Zustand: die Entprellung muss ueber Anfragen hinweg greifen.
 const pixelSeen = createDebounce(60000);
 
@@ -123,7 +125,10 @@ function mount(app) {
       const b = req.body || {};
       const token = typeof b.token === "string" ? b.token : "";
       if (!token) return res.status(400).json({ error: "token fehlt" });
-      const { rows } = await pool.query("SELECT id FROM hits WHERE token = $1", [token]);
+      // Nur fuer Treffer der letzten 30 Tage (so lange lebt das _gk-Cookie aus t.js): der
+      // Treffer-Token steht in fremden Zugriffsprotokollen, ohne Fenster liesse sich damit noch
+      // Monate spaeter eine Konversion an einen alten Treffer haengen.
+      const { rows } = await pool.query("SELECT id FROM hits WHERE token = $1 AND occurred_at > now() - interval '30 days'", [token]);
       if (rows.length === 0) return res.status(404).json({ error: "unbekannter Treffer" });
       let value = null;
       if (b.value !== undefined && b.value !== null) {
@@ -140,6 +145,10 @@ function mount(app) {
         [rows[0].id, label]
       );
       if (dup.rows.length > 0) return res.status(200).json({ ok: true, duplicate: true });
+      // Obergrenze je Treffer: die Bezeichnung ist frei waehlbar, sonst liesse sich die Auswertung
+      // mit immer neuen Bezeichnungen doch beliebig aufblasen.
+      const count = await pool.query("SELECT COUNT(*)::int AS n FROM conversions WHERE hit_id = $1", [rows[0].id]);
+      if (count.rows[0].n >= MAX_CONVERSIONS_PER_HIT) return res.status(429).json({ error: "Zu viele Konversionen für diesen Treffer" });
       await pool.query("INSERT INTO conversions (hit_id, value, label) VALUES ($1, $2, $3)", [rows[0].id, value, label]);
       res.status(201).json({ ok: true });
     } catch {

@@ -18,7 +18,7 @@ const charset = require("./charset");
 const dataformats = require("./dataformats");
 const imagepresets = require("./imagepresets");
 const rateLimit = require("./lib/ratelimit");
-const { requireDiskSpace, tmpPath, rmrf, sniffOk } = require("./lib");
+const { requireDiskSpace, tmpPath, rmrf, sniffOk, childEnv, looksLikeMediaPlaylist } = require("./lib");
 
 const app = express();
 
@@ -197,9 +197,30 @@ app.post("/api/upload", uploadLimit, requireDiskSpace, upload.single("file"), as
   res.json({ jobId, category, sourceExt: ext, originalName: req.file.originalname, targets, dimensions });
 });
 
+// ffmpeg mit hartem Zeitlimit (vorher keins: eine praeparierte Datei konnte einen Prozess ewig
+// halten) und ohne Geheimnisse in der Umgebung (lib.childEnv).
+const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    execFile("ffmpeg", args, { timeout: FFMPEG_TIMEOUT_MS, env: childEnv() }, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
 // Shared by the single-file and batch endpoints — does the actual sharp/ffmpeg work for one job
 // and returns the output path, or throws. Callers own cleanup of both job.path and the result.
 async function runConversion(job, target, body, outPath) {
+  if (job.category !== "image") {
+    const fd = await fsp.open(job.path, "r");
+    let head;
+    try {
+      head = Buffer.alloc(512);
+      const { bytesRead } = await fd.read(head, 0, 512, 0);
+      head = head.subarray(0, bytesRead);
+    } finally {
+      await fd.close();
+    }
+    if (looksLikeMediaPlaylist(head)) throw new Error("Playlist/Manifest statt Mediendatei abgelehnt");
+  }
   if (job.category === "image") {
     let pipeline = sharp(job.path);
 
@@ -232,9 +253,7 @@ async function runConversion(job, target, body, outPath) {
     const duration = parseFloat(body.duration);
     if (Number.isFinite(duration) && duration > 0) args.push("-t", String(duration));
     args.push(outPath);
-    await new Promise((resolve, reject) => {
-      execFile("ffmpeg", args, (err) => (err ? reject(err) : resolve()));
-    });
+    await runFfmpeg(args);
   } else {
     const args = ["-y", "-protocol_whitelist", "file,pipe", "-i", job.path];
 
@@ -250,9 +269,7 @@ async function runConversion(job, target, body, outPath) {
     }
 
     args.push(outPath);
-    await new Promise((resolve, reject) => {
-      execFile("ffmpeg", args, (err) => (err ? reject(err) : resolve()));
-    });
+    await runFfmpeg(args);
   }
 }
 

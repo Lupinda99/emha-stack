@@ -23,6 +23,7 @@ const QRCode = require("qrcode");
 const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const { createRateLimiter } = require("./lib/ratelimit");
+const { sameOriginGuard } = require("./lib/same-origin");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
 
@@ -132,6 +133,7 @@ const MAX_FILES_PER_SHARE = 200;
 // attacker to keep hammering.
 const MAX_PASSWORD_ATTEMPTS = 10;
 const TRASH_RETENTION_MS = 7 * 24 * 3600e3;
+const MAX_EXTEND_HOURS = 30 * 24; // eine Verlaengerung um hoechstens 30 Tage (laengste TTL)
 const STALE_EXPIRED_PURGE_MS = 30 * 24 * 3600e3;
 const CHUNK_SESSION_MAX_AGE_MS = 24 * 3600e3;
 
@@ -174,6 +176,10 @@ app.use(express.json());
 // is the default enctype for a plain <form method="POST"> with no enctype attribute). Chunk
 // bodies are raw octet-stream and never hit this parser.
 app.use(express.urlencoded({ extended: false }));
+// CSRF-Sperre fuer die Mitarbeiter-API (lib/same-origin.js): der urlencoded-Parser oben nimmt
+// auch ein Formular einer fremden Subdomain an — ohne Sperre liesse sich so mit dem Cookie eines
+// angemeldeten Mitarbeiters eine Freigabe anlegen oder wiederherstellen. /d und /u bleiben frei.
+app.use("/api", sameOriginGuard);
 
 // --- Passwort-Hashing --------------------------------------------------------------------------
 function hashPassword(password) {
@@ -225,7 +231,14 @@ function parseCookies(req) {
     const idx = pair.indexOf("=");
     if (idx === -1) return;
     const k = pair.slice(0, idx).trim();
-    if (k) out[k] = decodeURIComponent(pair.slice(idx + 1).trim());
+    if (!k) return;
+    // Ein kaputt kodiertes fremdes Cookie (z. B. "%E0") liess decodeURIComponent werfen und machte
+    // jede oeffentliche Download-Seite dieses Browsers zu einem 500.
+    try {
+      out[k] = decodeURIComponent(pair.slice(idx + 1).trim());
+    } catch {
+      // ignorieren — unsere eigenen Freigabe-Cookies sind base64url und immer dekodierbar
+    }
   });
   return out;
 }
@@ -298,7 +311,22 @@ function appendChunk(uploadId, offset, req) {
     u.busy = true;
     const ws = fs.createWriteStream(u.tmpPath, { flags: "r+", start: offset });
     let written = 0;
-    req.on("data", (chunk) => (written += chunk.length));
+    // Die Groessenpruefung unten laeuft erst nach dem letzten Byte — ein einzelner PUT (auch
+    // oeffentlich unter /u/…) koennte sonst weit ueber die angekuendigte Groesse hinaus auf die
+    // Platte schreiben. Deshalb schon waehrend des Empfangs abbrechen.
+    const limit = Math.min(u.declaredSize, MAX_FILE_SIZE) - offset;
+    req.on("data", (chunk) => {
+      written += chunk.length;
+      if (written > limit) {
+        req.unpipe(ws);
+        ws.destroy();
+        req.destroy();
+        fs.unlink(u.tmpPath, () => {});
+        pendingUploads.delete(uploadId);
+        u.busy = false;
+        reject({ status: 400, message: "Datei ist groesser als angekuendigt/erlaubt." });
+      }
+    });
     req.on("aborted", () => {
       u.busy = false;
       ws.destroy();
@@ -444,6 +472,13 @@ app.get("/api/stats", (req, res) => {
 app.post("/api/shares", async (req, res) => {
   const { kind, title, message, ttl, password, maxDownloads, maxFiles, maxTotalSize, notifyOnDownload, notifyOnUpload } = req.body || {};
   if (kind !== "send" && kind !== "request") return res.status(400).json({ error: "Ungueltige Art der Freigabe." });
+  // Zahlenfelder als eigener, ablehnender Schritt: "abc" landete sonst als NaN im Index
+  // (maxDownloads NaN = Limit greift nie, maxTotalSize NaN = kein Speicherlimit der Anfrage).
+  const optionalPositiveInt = (v) => (v === undefined || v === null || v === "" ? null : Number(v));
+  const limits = { maxDownloads: optionalPositiveInt(maxDownloads), maxFiles: optionalPositiveInt(maxFiles), maxTotalSize: optionalPositiveInt(maxTotalSize) };
+  for (const [key, v] of Object.entries(limits)) {
+    if (v !== null && (!Number.isInteger(v) || v < 1)) return res.status(400).json({ error: `Ungueltiger Wert fuer ${key}.` });
+  }
   const now = Date.now();
   const entry = {
     id: crypto.randomUUID(),
@@ -458,7 +493,7 @@ app.post("/api/shares", async (req, res) => {
     createdByName: headerUtf8(req, "X-Authentik-Name"),
     createdAt: now,
     expiresAt: now + (TTL_MS[ttl] || TTL_MS["24h"]),
-    maxDownloads: maxDownloads ? Math.max(1, Number(maxDownloads)) : null,
+    maxDownloads: limits.maxDownloads,
     downloadCount: 0,
     lastDownloadAt: null,
     disabled: false,
@@ -466,8 +501,8 @@ app.post("/api/shares", async (req, res) => {
     notifyOnDownload: notifier.enabled && !!notifyOnDownload,
     notifyOnUpload: notifier.enabled && !!notifyOnUpload,
     brandingLogo: null,
-    maxFiles: kind === "request" ? Math.min(Number(maxFiles) || MAX_FILES_PER_SHARE, MAX_FILES_PER_SHARE) : null,
-    maxTotalSize: kind === "request" && maxTotalSize ? Number(maxTotalSize) : null,
+    maxFiles: kind === "request" ? Math.min(limits.maxFiles || MAX_FILES_PER_SHARE, MAX_FILES_PER_SHARE) : null,
+    maxTotalSize: kind === "request" ? limits.maxTotalSize : null,
     deletedAt: null,
     files: [],
     ...(password ? hashPassword(String(password)) : {}),
@@ -526,7 +561,16 @@ app.patch("/api/shares/:id", async (req, res) => {
   await mutateOwnedShare(req, res, { includeTrash: true }, (items, idx) => {
     const entry = items[idx];
     const b = req.body || {};
-    if (b.extendHours) entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + Number(b.extendHours) * 3600e3;
+    if (b.extendHours !== undefined && b.extendHours !== null && b.extendHours !== "") {
+      // Validierung vor dem Schreiben: "abc" ergab NaN als Ablaufzeit — shareStatus() wertete
+      // das als "aktiv", die Freigabe lief nie mehr ab. Negative Werte kuerzten sie stillschweigend.
+      const hours = Number(b.extendHours);
+      if (!Number.isFinite(hours) || hours <= 0 || hours > MAX_EXTEND_HOURS) {
+        res.status(400).json({ error: "Ungueltige Verlaengerung." });
+        return store.UNCHANGED;
+      }
+      entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + hours * 3600e3;
+    }
     if (typeof b.disabled === "boolean") entry.disabled = b.disabled;
     if (typeof b.title === "string") entry.title = sanitizeFilename(b.title) || entry.title;
     if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
@@ -799,9 +843,12 @@ app.post("/d/:token/file", rateLimit(publicGetLimiter), (req, res) => {
 app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
   const entry = guardDownload(req, res);
   if (!entry) return;
+  // res.attachment kodiert den Namen nach RFC 6266 (ASCII-Ersatz + filename*=UTF-8): ein Titel
+  // mit „…“ oder € liess res.set() vorher mit ERR_INVALID_CHAR scheitern — der ZIP-Download
+  // endete dann als 500.
+  res.attachment(`${entry.title}.zip`);
   res.set("Content-Type", "application/zip");
   res.set("X-Content-Type-Options", "nosniff");
-  res.set("Content-Disposition", `attachment; filename="${entry.title.replace(/["\r\n]/g, "_")}.zip"`);
   const archive = archiver("zip", { store: true }); // no re-compression, files are usually already compressed formats
   archive.on("error", () => res.end());
   archive.pipe(res);

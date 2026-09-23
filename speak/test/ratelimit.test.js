@@ -75,6 +75,10 @@ test("inFlight: max. zwei gleichzeitige Synthesen je Nutzer, dritte bekommt 429 
 test("server.js: /api/speak ist mit In-Flight-Deckel und Minutenkontingent verdrahtet", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   assert.match(src, /app\.post\("\/api\/speak", \.\.\.speakLimits, async/);
+  // Alle weiteren Routen, die kostenpflichtig synthetisieren, haengen am selben Deckel.
+  for (const route of ["/api/library", "/api/library/:id/new-version", "/api/holiday-sets"]) {
+    assert.match(src, new RegExp(`app\\.post\\("${route.replace(/\//g, "\\/")}", \\.\\.\\.speakLimits, async`), route);
+  }
   assert.match(src, /rateLimit\.inFlight\(2, "speak", rateLimitKey, "Bitte warten, eine Ansage wird gerade erzeugt"\)/);
   assert.match(src, /rateLimit\.perUser\(10, "speak", rateLimitKey\)/);
   assert.match(src, /headerUtf8\(req, "X-Authentik-Username"\) \|\| currentUser\(req\)/, "Schlüssel ist der Authentik-Nutzername");

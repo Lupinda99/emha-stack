@@ -364,7 +364,9 @@ function errorStatus(err) {
 
 // Kostenpflichtige Synthese: erst der Gleichzeitigkeits-Deckel (ein Doppelklick verbraucht sonst
 // zwei Synthesen parallel und würde obendrein zwei Plätze im Minutenkontingent kosten), dann das
-// Minutenkontingent je Nutzer.
+// Minutenkontingent je Nutzer. Gilt für JEDE Route, die synthetisiert (Vorschau, Bibliothek, neue
+// Version, Feiertags-Set) — bis zum Audit 2026-09-23 hing es nur an /api/speak, die anderen drei
+// liefen ungebremst gegen die kostenpflichtigen Anbieter.
 const speakLimits = [
   rateLimit.inFlight(2, "speak", rateLimitKey, "Bitte warten, eine Ansage wird gerade erzeugt"),
   rateLimit.perUser(10, "speak", rateLimitKey),
@@ -450,7 +452,7 @@ app.get("/api/holidays", (req, res) => {
 
 // Erzeugt für jeden Feiertag eines Bundeslands/Jahres eine Ansage aus einer Vorlage und speichert
 // sie direkt in der Bibliothek (optional unter einem Kunden, mit Tag "feiertage-<jahr>").
-app.post("/api/holiday-sets", async (req, res) => {
+app.post("/api/holiday-sets", ...speakLimits, async (req, res) => {
   const { state, year, templateId, placeholders, customerId } = req.body;
   let holidays;
   try {
@@ -624,7 +626,7 @@ app.get("/api/library/:id/versions", (req, res) => {
   res.json({ items: libraryDb.listVersions(db, req.params.id) });
 });
 
-app.post("/api/library", async (req, res) => {
+app.post("/api/library", ...speakLimits, async (req, res) => {
   const preset = presetsMod.resolvePreset(req.body.preset);
   const error = validateSpeakInput(req.body, preset);
   if (error) return res.status(400).json({ error });
@@ -689,7 +691,7 @@ app.post("/api/library", async (req, res) => {
 
 // Text geändert -> neue Version anlegen: die alte Zeile bleibt unverändert erhalten, die neue
 // referenziert sie per parent_id und wird zur neuen "Head"-Version in der Liste.
-app.post("/api/library/:id/new-version", async (req, res) => {
+app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
   const { item: parent, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
   if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!parent) return res.status(404).json({ error: "Nicht gefunden" });
