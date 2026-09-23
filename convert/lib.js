@@ -39,11 +39,22 @@ function rmrf(p) {
   }
 }
 
+// Umgebung fuer externe Werkzeuge ohne Geheimnisse (INTERNAL_SECRET u. ae.). ffmpeg, LibreOffice
+// und Ghostscript verarbeiten fremde Dateien; kann eine praeparierte Datei eine lokale Datei
+// einlesen (/proc/self/environ), soll dort nichts Verwertbares stehen.
+function childEnv(extra = {}) {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/SECRET|TOKEN|PASSWORD|PASSWD|_KEY$|^KEY$|API_KEY|PRIVATE/i.test(k)) env[k] = v;
+  }
+  return { ...env, ...extra };
+}
+
 // Runs an external binary with an argument array and a hard timeout, so a crafted input can never
 // hang a worker indefinitely or smuggle shell syntax in through a filename/option value.
 function runProcess(cmd, args, { timeoutMs = 60000, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, cwd }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, cwd, env: childEnv() }, (err, stdout, stderr) => {
       if (err) return reject(Object.assign(err, { stdout, stderr }));
       resolve({ stdout, stderr });
     });
@@ -99,4 +110,13 @@ function isValidUtf8(buf) {
   return true;
 }
 
-module.exports = { TMP_DIR, requireDiskSpace, tmpPath, tmpSubdir, rmrf, runProcess, sniffOk, isValidUtf8 };
+// ffmpeg erkennt das Eingabeformat am Inhalt, nicht an der Endung: eine als .mp4/.mp3 hochgeladene
+// HLS-Playlist (#EXTM3U) oder ffconcat-Liste liesse ffmpeg weitere (lokale) Dateien nachladen —
+// -protocol_whitelist file,pipe erlaubt "file" ja gerade. Echte Audio-/Videodateien beginnen nie
+// mit diesen Texten.
+function looksLikeMediaPlaylist(buf) {
+  const head = buf.slice(0, 512).toString("latin1").replace(/^﻿|^\xEF\xBB\xBF/, "").trimStart().toLowerCase();
+  return head.startsWith("#extm3u") || head.startsWith("ffconcat") || head.startsWith("#ext-x-") || head.startsWith("[playlist]") || head.startsWith("<?xml") || head.startsWith("<mpd");
+}
+
+module.exports = { TMP_DIR, requireDiskSpace, tmpPath, tmpSubdir, rmrf, runProcess, childEnv, looksLikeMediaPlaylist, sniffOk, isValidUtf8 };

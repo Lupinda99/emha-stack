@@ -5,7 +5,7 @@ const fs = require("fs");
 const fsp = fs.promises;
 const path = require("path");
 const { execFile } = require("child_process");
-const { tmpSubdir, rmrf } = require("./lib");
+const { tmpSubdir, rmrf, childEnv } = require("./lib");
 
 function userErr(msg) {
   const e = new Error(msg);
@@ -20,7 +20,7 @@ function run(cmd, args, { timeoutMs = 30000, extraEnv } = {}) {
     execFile(
       cmd,
       args,
-      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ...extraEnv } },
+      { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: childEnv(extraEnv) },
       (err, stdout, stderr) => (err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr }))
     );
   });
