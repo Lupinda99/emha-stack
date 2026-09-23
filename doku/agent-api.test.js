@@ -745,4 +745,96 @@ if (!enabled) {
     assert.equal(row.output.includes("emha_AbCdEf"), false);
     assert.match(row.output, /\[entfernt\]/);
   });
+
+  // --- Agent-Ausbau 2026-09-23: Long-Poll, strukturierte Ergebnisse, Richtlinie -----------------
+
+  test("Long-Poll: ein neuer Befehl weckt den wartenden Abruf sofort", async () => {
+    const c = await customer("LP1");
+    const a = await enroll(c);
+    const bus = require("./lib/command-bus");
+    const started = Date.now();
+    const pending = json("GET", "/api/agent/v1/commands?wait=10", a.credential);
+    await new Promise((r) => setTimeout(r, 200));
+    const id = await queue(c, a.agentId, "SERVICE_LIST", "5 minutes");
+    bus.notifyAgent(a.agentId);
+    const r = await pending;
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.ok(Date.now() - started < 5000, "hätte nicht bis zum Ablauf warten dürfen");
+    assert.deepEqual(body.commands.map((x) => x.id), [id]);
+  });
+
+  test("Long-Poll: ohne Befehl kommt nach Ablauf eine leere Liste, wait ist gedeckelt", async () => {
+    const c = await customer("LP2");
+    const a = await enroll(c);
+    const started = Date.now();
+    const r = await json("GET", "/api/agent/v1/commands?wait=1", a.credential);
+    assert.deepEqual((await r.json()).commands, []);
+    assert.ok(Date.now() - started >= 900);
+    assert.equal(agentApi.LONG_POLL_MAX_SECONDS, 25);
+  });
+
+  test("Ergebnis: strukturierte Daten nur für Typen mit result, redigiert gespeichert", async () => {
+    const c = await customer("RS1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "PROCESS_LIST", "5 minutes");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    const r = await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential, {
+      resultId: "rs-1", status: "success", exitCode: 0, output: "2 Prozesse",
+      data: { processes: [{ pid: 1, name: "a.exe", commandLine: "a.exe --password Geheim99" }, { pid: 2, name: "b.exe" }] },
+    });
+    assert.equal(r.status, 200);
+    const row = (await db.pool.query(`SELECT result FROM rmm_commands WHERE id = $1`, [id])).rows[0];
+    assert.equal(row.result.processes.length, 2);
+    assert.equal(JSON.stringify(row.result).includes("Geheim99"), false);
+
+    // Ein Typ ohne result bekommt keine Daten, auch wenn der Agent welche schickt.
+    const id2 = await queue(c, a.agentId, "RUN_METRICS", "5 minutes");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    await json("POST", `/api/agent/v1/commands/${id2}/result`, a.credential, { resultId: "rs-2", status: "success", data: { x: 1 } });
+    assert.equal((await db.pool.query(`SELECT result FROM rmm_commands WHERE id = $1`, [id2])).rows[0].result, null);
+  });
+
+  test("Ergebnis: lesende Werkzeuge schreiben nur bei Fehlschlag ins Audit", async () => {
+    const c = await customer("RS2");
+    const a = await enroll(c);
+    const before = audit.length;
+    const ok = await queue(c, a.agentId, "SERVICE_LIST", "5 minutes");
+    const bad = await queue(c, a.agentId, "EVENTLOG_LOGS", "5 minutes");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    await json("POST", `/api/agent/v1/commands/${ok}/result`, a.credential, { resultId: "a1", status: "success", data: { services: [] } });
+    await json("POST", `/api/agent/v1/commands/${bad}/result`, a.credential, { resultId: "a2", status: "failed", output: "kaputt" });
+    const added = audit.slice(before).map((e) => e.action);
+    assert.deepEqual(added, ["command-failed"]);
+  });
+
+  test("Heartbeat liefert die effektive Richtlinie mit Geräte-Ebene und Rolle", async () => {
+    const c = await customer("POL1");
+    await db.pool.query(`INSERT INTO general_devices (customer_id, name, machine_guid) VALUES ($1, 'POL-PC', 'GUID-POL')`, [c]);
+    const a = await enroll(c, { hostname: "POL-PC", machineGuid: "GUID-POL", os: "Microsoft Windows Server 2022" });
+    const dev = (await db.pool.query(`SELECT general_device_id FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].general_device_id;
+    assert.ok(dev);
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"scriptsEnabled":true,"metricsSeconds":120}')`, [c]);
+    await db.pool.query(`INSERT INTO rmm_policies (scope, general_device_id, settings) VALUES ('device', $1, '{"metricsSeconds":600}')`, [dev]);
+    const r = await json("POST", "/api/agent/v1/heartbeat", a.credential, { agentVersion: "2.1.0", serviceMode: true });
+    const hb = await r.json();
+    assert.equal(hb.policy.scriptsEnabled, true);
+    assert.equal(hb.intervals.metricsSeconds, 600);
+    assert.equal(hb.intervals.pollWaitSeconds, 25);
+    assert.equal(hb.role, "windows-server");
+    // Rollen-Vorgabe aus Migration 022: Server starten nicht automatisch neu.
+    assert.equal(hb.policy.rebootPolicy, "never");
+    assert.equal("patchAutoApprove" in hb.policy, false);
+  });
+
+  test("Inventar setzt die erkannte Rolle am Agenten", async () => {
+    const c = await customer("ROLE1");
+    const a = await enroll(c);
+    await json("POST", "/api/agent/v1/inventory", a.credential, {
+      scriptVersion: 3, collector: { version: "2.1.0" },
+      server: { hostname: "DC01", os: "Windows Server 2019 Standard", roles: ["AD-Domain-Services", "DNS"] },
+    });
+    const row = (await db.pool.query(`SELECT detected_role FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(row.detected_role, "domain-controller");
+  });
 }

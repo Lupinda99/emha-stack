@@ -115,3 +115,50 @@ test("Redaktion lässt gewöhnliche Ausgaben unverändert — sie soll nichts ka
   assert.equal(cs.redactOutput(null), "");
   assert.equal(cs.redactOutput(undefined), "");
 });
+
+// --- Agent-Ausbau 2026-09-23: Werkzeuge, Parameterarten, Ergebnisse ---------------------------
+
+test("Werkzeug-Parameter: Zahlen, Auswahl, Text werden streng geprüft", () => {
+  assert.equal(cs.validateParams("PROCESS_KILL", { pid: 1234 }), null);
+  assert.equal(cs.validateParams("PROCESS_KILL", { pid: 1234, tree: true }), null);
+  assert.match(cs.validateParams("PROCESS_KILL", { pid: "1234" }), /ganze Zahl/);
+  assert.match(cs.validateParams("PROCESS_KILL", { pid: 0 }), /zu klein/);
+  assert.match(cs.validateParams("PROCESS_KILL", { pid: 5, tree: "ja" }), /wahr oder falsch/);
+  assert.equal(cs.validateParams("SERVICE_SET_STARTUP", { service: "Spooler", startup: "delayed" }), null);
+  assert.match(cs.validateParams("SERVICE_SET_STARTUP", { service: "Spooler", startup: "boot" }), /unzulässigen Wert/);
+  assert.equal(cs.validateParams("EVENTLOG_QUERY", { log: "System", level: "error", sinceHours: 24, max: 100 }), null);
+  assert.equal(cs.validateParams("EVENTLOG_QUERY", { log: "Microsoft-Windows-PowerShell/Operational" }), null);
+  assert.match(cs.validateParams("EVENTLOG_QUERY", { log: "System'] or 1=1" }), /unzulässige Zeichen/);
+  assert.match(cs.validateParams("EVENTLOG_QUERY", { log: "System", text: "a\nb" }), /Steuerzeichen/);
+  assert.match(cs.validateParams("EVENTLOG_QUERY", { log: "System", max: 5000 }), /zu groß/);
+  assert.match(cs.validateParams("EVENTLOG_QUERY", {}), /log fehlt/);
+});
+
+test("neue Typen verlangen Agent 2.1, die alten vier bleiben bei 2.0", () => {
+  assert.equal(cs.COMMAND_TYPES.REBOOT.minAgent, "2.0.0");
+  assert.equal(cs.COMMAND_TYPES.SERVICE_LIST.minAgent, "2.1.0");
+  for (const [type, def] of Object.entries(cs.COMMAND_TYPES)) {
+    assert.ok(def.permission, `${type} ohne Recht`);
+    assert.ok(["interactive", "job"].includes(def.lane), `${type} ohne Spur`);
+  }
+});
+
+test("publicCatalog ist JSON-tauglich (keine RegExp) und enthält Label und Recht", () => {
+  const cat = cs.publicCatalog();
+  const round = JSON.parse(JSON.stringify(cat));
+  assert.deepEqual(round, cat);
+  assert.equal(cat.SERVICE_LIST.label, "Dienste anzeigen");
+  assert.equal(cat.SERVICE_LIST.result, true);
+  assert.equal("params" in cat.EVENTLOG_QUERY, false);
+});
+
+test("redactData redigiert Zeichenketten in Listen und begrenzt Tiefe und Schlüssel", () => {
+  const out = cs.redactData({ processes: [{ name: "x.exe", commandLine: "x.exe --password Geheim123" }], __proto__: { a: 1 } });
+  assert.match(out.processes[0].commandLine, /\[entfernt\]/);
+  assert.doesNotMatch(out.processes[0].commandLine, /Geheim123/);
+  let deep = {}; const root = deep;
+  for (let i = 0; i < 20; i++) { deep.x = {}; deep = deep.x; }
+  assert.doesNotThrow(() => cs.redactData(root));
+  assert.equal(cs.redactData(Number.NaN), null);
+  assert.equal(cs.redactData(() => 1), null);
+});

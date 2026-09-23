@@ -116,7 +116,7 @@ internal static class Config
 
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            Log($"Serveradresse aus {source} abgelehnt: „{url}" ist keine vollständige Adresse (erwartet https://…).");
+            Log($"Serveradresse aus {source} abgelehnt: „{url}“ ist keine vollständige Adresse (erwartet https://…).");
             return "";
         }
         if (uri.Scheme == Uri.UriSchemeHttps) return url;
@@ -125,7 +125,7 @@ internal static class Config
             Log($"Serveradresse aus {source}: unverschlüsseltes http nur wegen {uri.Host} zugelassen (lokaler Test).");
             return url;
         }
-        Log($"Serveradresse aus {source} ABGELEHNT: „{url}". Der Agent spricht ausschließlich über https; " +
+        Log($"Serveradresse aus {source} ABGELEHNT: „{url}“. Der Agent spricht ausschließlich über https; " +
             "ein Credential darf nicht unverschlüsselt über das Netz gehen. Adresse korrigieren (https://…).");
         return "";
     }
@@ -399,7 +399,16 @@ internal static class Config
     // Ein Lauf als geplante Aufgabe hat keine Konsole, auf der jemand mitliest. Ohne eine Spur auf
     // der Platte wäre "der Agent meldet sich nicht und keiner weiß warum" nicht zu beantworten.
     // Bewusst winzig gehalten und selbst begrenzt, damit daraus nie ein Plattenproblem wird.
+    private static readonly object LogGate = new();
+
     public static void Log(string line)
+    {
+        // Seit 2.1 schreiben mehrere Spuren gleichzeitig (Heartbeat, Long-Poll, parallele
+        // Werkzeug-Abfragen). Ohne Sperre verliert AppendAllText Zeilen an eine IOException.
+        lock (LogGate) LogUnlocked(line);
+    }
+
+    private static void LogUnlocked(string line)
     {
         try
         {

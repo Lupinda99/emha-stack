@@ -29,6 +29,9 @@ const nodeCrypto = require("crypto");
 // eigenen Zustand, und der Notaus (AP-2) soll nicht davon abhängen, dass jemand in server.js eine
 // Zeile ergänzt hat. Eine vergessene Abhängigkeit wäre hier ein stiller Ausfall der Sicherung.
 const featureFlags = require("./feature-flags");
+const policies = require("./policies");
+const policyStore = require("./policy-store");
+const commandBus = require("./lib/command-bus");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -37,7 +40,16 @@ const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
 // Pro Credential und Minute. Bei einem Takt von fünf Minuten ist das großzügig genug für
 // Wiederholungsversuche nach einem Netzwerkfehler und eng genug, dass ein gestohlenes Credential
 // die Datenbank nicht vollschreiben kann.
-const RATE_LIMIT_PER_MINUTE = 30;
+//
+// 120 statt 30 seit den Hintergrund-Werkzeugen (2026-09-23): ein Techniker, der in der
+// Geräteansicht Dienste, Prozesse und Ereignisse durchklickt, erzeugt je Klick einen Abruf und
+// eine Ergebnismeldung. 30 hätte dort nach einer halben Minute Arbeit 429 geliefert. Der Schutz
+// bleibt in derselben Größenordnung: zwei Anfragen pro Sekunde füllen keine Datenbank.
+const RATE_LIMIT_PER_MINUTE = 120;
+
+// Long-Poll (Kap. 101): so lange darf GET /commands auf einen neuen Befehl warten. Unter den
+// 60 s, nach denen Proxys und der HttpClient des Agenten eine stille Verbindung aufgeben.
+const LONG_POLL_MAX_SECONDS = 25;
 
 // Befund 10: der Zähler für /enroll hängt am Tokenhash — jeder GERATENE Token bekommt damit
 // seinen eigenen Eimer und wird nie begrenzt. Der Pfad ist ohne SSO aus dem Internet
@@ -635,7 +647,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
       metrics.inc("agent_inventory_total");
 
-      await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+      // Kap. 59: Rolle aus dem Gemeldeten ableiten (Serverrollen stehen nur im Inventar) und am
+      // Agenten ablegen, damit der Heartbeat die Richtlinie ohne Inventar-Lesen rechnen kann.
+      const detectedRole = policies.deriveRole({
+        os: payload.server?.os, deviceType: payload.server?.deviceType, serverRoles: payload.server?.roles,
+      });
+      await pool.query(`UPDATE rmm_agents SET last_seen_at = now(), detected_role = $2 WHERE id = $1`, [agent.id, detectedRole]);
 
       // Punkt 2 der Regeln oben: ausschließlich hierhin. Kunde und Standort kommen aus dem Agenten,
       // nicht aus dem Paket — was im Body steht, ist Inhalt und niemals Zuständigkeit.
@@ -861,10 +878,31 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         }
       }
 
+      // Kap. 61: der Agent bekommt die EFFEKTIVE Richtlinie, nicht die Ebenen. Scheitert das
+      // Laden, gelten die Standardwerte — ein Heartbeat soll nicht an einer Richtlinie sterben,
+      // und die Standardwerte sind die vorsichtigen (Skripte, Dateien, Registry aus).
+      let effective;
+      try {
+        effective = await policyStore.effectiveForAgent(pool, agent);
+      } catch (err) {
+        console.error("Richtlinie für Agent", agent.id, "nicht ladbar:", err.message);
+        effective = { role: policyStore.roleOf(agent), ...policies.effectivePolicy([]) };
+      }
+      const pv = effective.values;
+
       res.json({
         ok: true,
         versionStatus,
-        intervals: { heartbeatSeconds: 60, pollSeconds: 20, metricsSeconds: 300 },
+        intervals: {
+          heartbeatSeconds: pv.heartbeatSeconds,
+          // Seit 2.1 wartet der Abruf serverseitig (Long-Poll); ältere Agenten fragen weiter alle
+          // pollSeconds nach.
+          pollSeconds: 20,
+          pollWaitSeconds: LONG_POLL_MAX_SECONDS,
+          metricsSeconds: pv.metricsSeconds,
+        },
+        role: effective.role,
+        policy: policies.agentView(pv),
         quarantined: agent.status === "quarantined" || halted,
         commandsHalted: halted,
         rotate,
@@ -970,21 +1008,41 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
                OR (status = 'running' AND expires_at + ($2 || ' minutes')::interval < now()) )`,
         [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
       );
-      const { rows } = await pool.query(
+      const deliver = () => pool.query(
         `UPDATE rmm_commands SET status = 'delivered', delivered_at = COALESCE(delivered_at, now())
           WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
           RETURNING id, type, params, expires_at`,
         [agent.id]
       );
+      let { rows } = await deliver();
+
+      // Long-Poll: nichts da und der Agent darf warten → bis zu 25 s auf einen neuen Befehl
+      // warten. Der Wecker (lib/command-bus.js) ist nur eine Abkürzung; nach Ablauf wird ohnehin
+      // noch einmal in der Tabelle nachgesehen, ein verlorenes Signal kostet also nur Zeit.
+      const wait = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
+      if (rows.length === 0 && wait > 0) {
+        let gone = false;
+        res.on("close", () => { if (!res.writableEnded) gone = true; });
+        await commandBus.waitForAgent(agent.id, wait * 1000);
+        // Hat der Agent inzwischen aufgelegt, NICHT zustellen: sonst stünde ein Befehl auf
+        // 'delivered', den niemand bekommen hat (er käme beim nächsten Abruf zwar erneut, aber
+        // die Anzeige "zugestellt" wäre bis dahin falsch).
+        if (gone) return;
+        ({ rows } = await deliver());
+      }
       res.json({ commands: rows.map((c) => ({ id: c.id, type: c.type, params: c.params, expiresAt: c.expires_at })) });
     })
   );
 
   // --- Ergebnis melden (Kap. 127, 130) --------------------------------------------------------
   const MAX_OUTPUT_BYTES = 16 * 1024;
+  // Eigene Grenze für Ergebnisse: eine Prozessliste eines Terminalservers mit 60 Sitzungen ist
+  // schnell ein paar hundert KB. Mehr als 2 MB nimmt die Route nicht an; gespeichert wird nach
+  // der Redaktion höchstens MAX_RESULT_BYTES.
+  const resultBody = express.json({ limit: 2 * 1024 * 1024 });
   app.post(
     "/api/agent/v1/commands/:id/result",
-    metricsBody,
+    resultBody,
     requireAgent(async (req, res, agent) => {
       const b = req.body || {};
       const resultId = String(b.resultId || "").slice(0, 80);
@@ -1002,16 +1060,32 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // AP-10: erst redigieren, dann kürzen. Andersherum könnte das Abschneiden ein Muster
       // zerreißen ("password=ge" + Rest weg) und die Redaktion liefe ins Leere.
       const output = commandState.redactOutput(String(b.output || "")).slice(0, MAX_OUTPUT_BYTES);
+      // Strukturierte Daten nur für Typen, die welche liefern sollen (Katalog: result: true), und
+      // nur mit dem Endergebnis. Zu groß heißt: weglassen und das im Text sagen — ein halbes JSON
+      // wäre schlimmer als keins.
+      const def = commandState.commandDef(cur.type);
+      let data = null;
+      let note = "";
+      if (def && def.result && next !== "running" && b.data !== undefined && b.data !== null) {
+        const json = JSON.stringify(commandState.redactData(b.data));
+        if (json.length <= commandState.MAX_RESULT_BYTES) data = json;
+        else note = `\n[Ergebnis mit ${Math.round(json.length / 1024)} KB zu groß — nicht gespeichert]`;
+      }
       await pool.query(
         `UPDATE rmm_commands
-            SET status = $1, exit_code = $2, output = $3, result_id = $4,
+            SET status = $1, exit_code = $2, output = $3, result_id = $4, result = COALESCE($6::jsonb, result),
                 finished_at = CASE WHEN $1 IN ('success', 'failed') THEN now() ELSE finished_at END
           WHERE id = $5`,
-        [next, Number.isInteger(b.exitCode) ? b.exitCode : null, output, resultId, cur.id]
+        [next, Number.isInteger(b.exitCode) ? b.exitCode : null, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
       );
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
       if (next !== "running") {
+        commandBus.notifyCommand(cur.id);
         metrics.inc("agent_command_results_total", next);
+      }
+      // Lesende Werkzeuge (audit: "read") protokollieren nur Fehlschläge — das Anlegen steht
+      // ohnehin im Audit, und "Prozessliste geliefert" fünfmal pro Minute sagt niemandem etwas.
+      if (next !== "running" && (next === "failed" || !def || def.audit !== "read")) {
         await logAudit(pool, {
           customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
           action: `command-${next}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,
@@ -1071,6 +1145,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
+  LONG_POLL_MAX_SECONDS,
   register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

@@ -651,6 +651,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
   if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
+  // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
+  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(renderRmmPolicies());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -850,7 +852,7 @@ function dokuStartTabsHtml(active) {
 
 // Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
 function dokuStartMoreMenuHtml() {
-  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit");
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit");
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
@@ -861,6 +863,7 @@ function dokuStartMoreMenuHtml() {
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
     { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
     ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
+    ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
     ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
     ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
     ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
@@ -7186,8 +7189,13 @@ async function renderDeviceDetail(deviceId, keepTab) {
   const tabs = [
     { key: "ueberblick", label: "Überblick" },
     { key: "inventar", label: "Inventar" },
+    // Fernwartung (rmm-tools-ui.js): nur mit Agent. Richtlinie gibt es auch ohne — sie sagt, was
+    // gälte, sobald einer installiert ist.
+    ...(data.agent ? [{ key: "werkzeuge", label: "Werkzeuge" }] : []),
+    { key: "richtlinie", label: "Richtlinie" },
     { key: "verlauf", label: "Verlauf" },
   ];
+  if (!tabs.some((t) => t.key === deviceTab)) deviceTab = "ueberblick";
 
   target.innerHTML = `
     <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
@@ -7232,6 +7240,10 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   wireAlertActions(target, () => renderDeviceDetail(deviceId, true));
 
+  // Nur im jeweiligen Reiter vorhanden; ohne Behälter steigen beide von selbst aus.
+  mountDeviceTools(document.getElementById("rmm-tools"), data);
+  mountDevicePolicy(document.getElementById("rmm-policy"), data);
+
   // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
   // mountRelations steigt dann von selbst aus.
   mountRelations(document.getElementById("dev-relations"), {
@@ -7270,6 +7282,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
 function deviceTabPanelHtml(data, customerId) {
   if (deviceTab === "inventar") return deviceInventarHtml(data, customerId);
   if (deviceTab === "verlauf") return deviceVerlaufHtml(data, customerId);
+  if (deviceTab === "werkzeuge") return deviceToolsHtml(data);
+  if (deviceTab === "richtlinie") return devicePolicyHtml(data);
   return deviceUeberblickHtml(data, customerId);
 }
 

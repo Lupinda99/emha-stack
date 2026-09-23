@@ -178,11 +178,13 @@ internal sealed class ApiClient
         catch (Exception ex) { return new Result(false, 0, ex.Message); }
     }
 
-    public async Task<Result> PollCommandsAsync(string credential)
+    // waitSeconds > 0: Long-Poll — der Server hält die Anfrage bis dahin offen, falls nichts anliegt.
+    public async Task<Result> PollCommandsAsync(string credential, int waitSeconds = 0)
     {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/agent/v1/commands");
+            var query = waitSeconds > 0 ? $"?wait={waitSeconds}" : "";
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/api/agent/v1/commands{query}");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
             using var response = await _http.SendAsync(request);
             return new Result(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync());

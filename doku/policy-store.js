@@ -1,0 +1,49 @@
+// Datenbankseite der Richtlinien: Ebenen laden, effektive Richtlinie eines Agenten/Geräts rechnen.
+// Die Vererbungslogik selbst steht in policies.js (rein, getestet); hier nur das Laden.
+const policies = require("./policies");
+
+// Rolle eines Agenten: ausdrücklich gesetzt → aus dem Inventar abgeleitet → aus den Grunddaten.
+function roleOf(agent) {
+  if (!agent) return "windows-workstation";
+  if (agent.role && policies.ROLES[agent.role]) return agent.role;
+  if (agent.detected_role && policies.ROLES[agent.detected_role]) return agent.detected_role;
+  return policies.deriveRole({ os: agent.os, deviceType: agent.device_type });
+}
+
+// ctx: { role, customerId, locationId, deviceId } — fehlende Ebenen werden übersprungen.
+async function loadLayers(db, ctx) {
+  const { rows } = await db.query(
+    `SELECT p.*, c.name AS customer_name, l.name AS location_name, d.name AS device_name
+       FROM rmm_policies p
+       LEFT JOIN customers c ON c.id = p.customer_id
+       LEFT JOIN locations l ON l.id = p.location_id
+       LEFT JOIN general_devices d ON d.id = p.general_device_id
+      WHERE p.scope = 'global'
+         OR (p.scope = 'role' AND p.role = $1)
+         OR (p.scope = 'customer' AND p.customer_id = $2)
+         OR (p.scope = 'location' AND p.location_id = $3)
+         OR (p.scope = 'device' AND p.general_device_id = $4)`,
+    [ctx.role || "", ctx.customerId || 0, ctx.locationId || 0, ctx.deviceId || 0]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    scope: r.scope,
+    label:
+      r.scope === "role" ? `Rolle ${policies.ROLES[r.role] || r.role}`
+      : r.scope === "customer" ? `Kunde ${r.customer_name || r.customer_id}`
+      : r.scope === "location" ? `Standort ${r.location_name || r.location_id}`
+      : r.scope === "device" ? `Gerät ${r.device_name || r.general_device_id}`
+      : "Global",
+    settings: r.settings || {},
+  }));
+}
+
+async function effectiveForAgent(db, agent) {
+  const role = roleOf(agent);
+  const layers = await loadLayers(db, {
+    role, customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id,
+  });
+  return { role, layers, ...policies.effectivePolicy(layers) };
+}
+
+module.exports = { roleOf, loadLayers, effectiveForAgent };
