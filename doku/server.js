@@ -3288,6 +3288,9 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   const type = String(req.body?.type || "");
   const def = Object.prototype.hasOwnProperty.call(commandState.COMMAND_TYPES, type) ? commandState.COMMAND_TYPES[type] : null;
   if (!def) return res.status(400).json({ error: "Unbekannter Befehlstyp." });
+  // Skripte laufen über ihre eigene Route (scripts-routes.js): nur dort werden Version, Hash und
+  // geheime Parameter geprüft.
+  if (def.dedicatedRoute) return res.status(400).json({ error: "Dieser Befehl wird über die Skriptbibliothek gestartet." });
   if (!requirePermission(req, res, def.permission)) return;
   const paramError = commandState.validateParams(type, req.body?.params);
   if (paramError) return res.status(400).json({ error: paramError });
@@ -3390,6 +3393,10 @@ app.get("/api/commands/:id", async (req, res) => {
   if (!requirePermission(req, res, "rmm.view")) return;
   let c = await commandForClient(req.params.id);
   if (!c) return res.status(404).json({ error: "Befehl nicht gefunden." });
+  // Das Ergebnis (Prozessliste mit Befehlszeilen, Ereignistexte, Skriptausgabe) sieht nur, wer den
+  // Befehl auch hätte anlegen dürfen (Review 2026-09-23, Befund 3) — rmm.view hat jeder.
+  const def = commandState.commandDef(c.type);
+  if (def && !requirePermission(req, res, def.permission)) return;
   const wait = Math.min(30, Math.max(0, parseInt(req.query.wait, 10) || 0));
   if (!c.done && wait > 0) {
     await commandBus.waitForCommand(c.id, wait * 1000);
@@ -3406,6 +3413,11 @@ app.get("/api/agents/:id/commands", async (req, res) => {
        FROM rmm_commands WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
     [req.params.id, limit]
   );
+  // Ausgaben nur für Typen, die der Nutzer selbst anlegen dürfte (siehe GET /api/commands/:id).
+  for (const r of rows) {
+    const def = commandState.commandDef(r.type);
+    if (def && !hasPermission(req, def.permission)) r.output = r.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
+  }
   res.json({ items: rows, types: commandState.publicCatalog() });
 });
 
@@ -4076,8 +4088,10 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
 agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
-rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq });
+rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
 require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
+require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 
 // --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------
 // Beides im doku-Prozess per Intervall, mit Advisory-Lock in rmm-monitor.js. Ein eigener Worker
@@ -4111,6 +4125,16 @@ setInterval(async () => {
     console.error("Check-Lauf fehlgeschlagen:", err.message);
   }
 }, CHECK_INTERVAL_MS).unref();
+// Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
+const jobEngine = require("./job-engine");
+setInterval(async () => {
+  try {
+    const r = await jobEngine.tick(pool, { logAudit, groupMembers: rmmMonitor.groupMembers });
+    if (r && r.started) console.log(`Jobs: ${r.started} per Zeitplan gestartet`);
+  } catch (err) {
+    console.error("Job-Lauf fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref();
 setInterval(async () => {
   // Der Papierkorb-Lauf bekommt ein EIGENES try/catch (Review Runde 1, Befund wichtig 2): scheitert
   // er (z. B. ein einzelner kaputter Dateiname beim Unlink), dürfen rmmMonitor.runRetention() und

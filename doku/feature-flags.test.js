@@ -41,9 +41,9 @@ test("unbekannte Ebene und kaputte IDs sind harmlos", () => {
   assert.equal(resolve([{ scope: "customer", scope_id: "7", enabled: true }], ctx), true);
 });
 
-test("auto_remediation ist als geplant markiert, die wirksamen Flags nicht", () => {
+test("seit dem Agent-Ausbau ist kein Flag mehr nur geplant — auto_remediation wirkt (rmm-monitor.js)", () => {
   const { FLAGS } = require("./feature-flags");
-  assert.equal(FLAGS.auto_remediation.planned, true);
+  assert.equal(FLAGS.auto_remediation.planned, undefined);
   assert.equal(FLAGS.reboot_command.planned, undefined);
   assert.equal(FLAGS.service_restart_command.planned, undefined);
 });

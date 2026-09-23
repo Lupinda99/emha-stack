@@ -42,6 +42,11 @@ internal static class CommandRunner
         ["PROCESS_KILL"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["EVENTLOG_LOGS"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
         ["EVENTLOG_QUERY"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(3)),
+        // Die Obergrenze hier ist nur der Deckel; das eigentliche Zeitlimit bringt das Skript bzw.
+        // der Befehl mit (ScriptTools bricht den Prozessbaum dort ab).
+        ["RUN_SCRIPT"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(4) + TimeSpan.FromMinutes(1)),
+        ["RUN_POWERSHELL"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1)),
+        ["RUN_CMD"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1)),
     };
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
@@ -55,9 +60,14 @@ internal static class CommandRunner
     // abgeschossen — eine halb durchgelaufene WMI-Abfrage mitten im Prozess abzubrechen ist auf
     // Windows nicht verlässlich möglich. Erreicht wird das, worauf es ankommt: die Spur ist
     // wieder frei, der Server bekommt ein Ergebnis, und der Befehl bleibt nicht ewig 'running'.
-    public static async Task<Outcome> RunAsync(string type, JsonElement pars, string serverUrl, CancellationToken ct = default)
+    public static Task<Outcome> RunAsync(string type, JsonElement pars, string serverUrl, CancellationToken ct = default) =>
+        RunAsync(type, pars, default, serverUrl, ct);
+
+    // command: der vollständige zugestellte Befehl (id, script, secrets …) — gebraucht nur von
+    // den Skript-Typen.
+    public static async Task<Outcome> RunAsync(string type, JsonElement pars, JsonElement command, string serverUrl, CancellationToken ct = default)
     {
-        var work = Task.Run(() => ExecuteAsync(type, pars, serverUrl, ct));
+        var work = Task.Run(() => ExecuteAsync(type, pars, command, serverUrl, ct));
         try
         {
             var finished = await Task.WhenAny(work, Task.Delay(Timeout.InfiniteTimeSpan, ct));
@@ -72,7 +82,7 @@ internal static class CommandRunner
         return new Outcome(false, 4, "Zeitgrenze erreicht — der Befehl wurde als fehlgeschlagen gemeldet");
     }
 
-    private static async Task<Outcome> ExecuteAsync(string type, JsonElement pars, string serverUrl, CancellationToken ct)
+    private static async Task<Outcome> ExecuteAsync(string type, JsonElement pars, JsonElement command, string serverUrl, CancellationToken ct)
     {
         try
         {
@@ -121,6 +131,12 @@ internal static class CommandRunner
                 }
                 case "COLLECT_LOGS":
                     return new Outcome(true, 0, TailOfLog(15000));
+                case "RUN_SCRIPT":
+                    return await ScriptTools.RunLibraryScriptAsync(IdOf(command), pars, command, ct);
+                case "RUN_POWERSHELL":
+                    return await ScriptTools.RunCommandAsync(IdOf(command), "powershell", pars, ct);
+                case "RUN_CMD":
+                    return await ScriptTools.RunCommandAsync(IdOf(command), "cmd", pars, ct);
                 case "REBOOT":
                     return Shutdown("/r", "Neustart");
                 case "SHUTDOWN":
@@ -179,6 +195,9 @@ internal static class CommandRunner
             return $"Protokoll nicht lesbar: {ex.Message}";
         }
     }
+
+    private static string IdOf(JsonElement command) =>
+        command.ValueKind == JsonValueKind.Object && command.TryGetProperty("id", out var id) ? id.GetString() ?? Guid.NewGuid().ToString("N") : Guid.NewGuid().ToString("N");
 
     internal static string Str(JsonElement pars, string name) =>
         pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String

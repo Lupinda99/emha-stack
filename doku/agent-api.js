@@ -32,6 +32,8 @@ const featureFlags = require("./feature-flags");
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const commandBus = require("./lib/command-bus");
+const commandQueue = require("./command-queue");
+const jobEngine = require("./job-engine");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -138,6 +140,26 @@ function normalizeDisks(value) {
       freeGb: diskNumber(d.freeGb),
       totalGb: diskNumber(d.totalGb),
     }));
+}
+
+// Überwachte Dienste/Prozesse aus den Messwerten (Migration 023). Wie bei den Laufwerken: an der
+// Eingangstür auf eine feste Form bringen — Namen gekürzt, Zustand Text bzw. Wahrheitswert,
+// höchstens 50 je Art. Alles andere wird NULL.
+function normalizeWatch(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const pick = (obj, fn) => {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(obj).slice(0, 50)) {
+      const val = fn(v);
+      if (val !== undefined) out[String(k).slice(0, 100)] = val;
+    }
+    return out;
+  };
+  return JSON.stringify({
+    services: pick(value.services, (v) => (typeof v === "string" ? v.slice(0, 20) : undefined)),
+    processes: pick(value.processes, (v) => (typeof v === "boolean" ? v : undefined)),
+  });
 }
 
 // Audit 2026-09-23: collectedAt ging als beliebiger Text an ::timestamptz — "kaputt" wurde ein 500
@@ -334,6 +356,47 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       locationId: agent.location_id,
       deviceId: agent.general_device_id,
     });
+  }
+
+  // Überwachungsliste je Kunde, 60 s gecacht — der Heartbeat kommt 3000-mal pro Minute, die
+  // Checks ändern sich selten.
+  const watchCache = new Map();
+  async function watchListFor(customerId) {
+    const hit = watchCache.get(customerId);
+    if (hit && hit.at > Date.now() - 60000) return hit.value;
+    const { rows } = await pool.query(
+      `SELECT type, params FROM rmm_checks
+        WHERE enabled AND type IN ('service_running', 'process_running') AND (customer_id IS NULL OR customer_id = $1)`,
+      [customerId]);
+    const services = [...new Set(rows.filter((r) => r.type === "service_running").map((r) => String(r.params?.service || "")).filter(Boolean))].slice(0, 50);
+    const processes = [...new Set(rows.filter((r) => r.type === "process_running").map((r) => String(r.params?.process || "")).filter(Boolean))].slice(0, 50);
+    const value = { services, processes };
+    watchCache.set(customerId, { at: Date.now(), value });
+    return value;
+  }
+
+  // Zustellform eines Befehls. RUN_SCRIPT bekommt den Skripttext der referenzierten Version und
+  // die entschlüsselten geheimen Parameter dazu — beides steht NICHT in params (das sieht jeder
+  // mit rmm.view) und nur in dieser einen Antwort an genau diesen Agenten. Der Agent prüft den
+  // SHA-256 des Texts gegen params.sha256, bevor er startet (Kap. 87).
+  async function withScript(c) {
+    const out = { id: c.id, type: c.type, params: c.params, expiresAt: c.expires_at };
+    if (c.type === "RUN_SCRIPT" && c.script_version_id) {
+      const v = (await pool.query(
+        `SELECT v.body, v.sha256, v.timeout_seconds, v.parameters, s.language
+           FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+        [c.script_version_id])).rows[0];
+      if (v) {
+        out.script = {
+          language: v.language, body: v.body, sha256: v.sha256, timeoutSeconds: v.timeout_seconds,
+          // Welche Namen als Zahl/Wahrheitswert gemeint sind — PowerShell bekommt sie typisiert.
+          parameters: (v.parameters || []).map((p) => ({ name: p.name, type: p.type })),
+        };
+      }
+      const secrets = commandQueue.openSecrets(c);
+      if (Object.keys(secrets).length) out.secrets = secrets;
+    }
+    return out;
   }
 
   function requireAgent(handler) {
@@ -610,8 +673,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await pool.query(
         `INSERT INTO rmm_device_metrics
            (general_device_id, agent_id, collected_at, cpu_percent, mem_percent, mem_total_gb,
-            disks, uptime_seconds, logged_on_user, pending_reboot, defender_ok, firewall_ok, bitlocker)
-         VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+            disks, uptime_seconds, logged_on_user, pending_reboot, defender_ok, firewall_ok, bitlocker, watch)
+         VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [
           agent.general_device_id, agent.id,
           collectedAtOrNull(m.collectedAt),
@@ -621,6 +684,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           String(m.loggedOnUser || "").slice(0, 200),
           bool(m.pendingReboot), bool(m.defenderOk), bool(m.firewallOk),
           String(m.bitlocker || "").slice(0, 60),
+          normalizeWatch(m.watch),
         ]
       );
 
@@ -769,6 +833,15 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         [version, state, b.serviceMode === true, agent.id]
       );
       metrics.inc("agent_heartbeats_total");
+      // Kap. 73: der erste Heartbeat im Dienstmodus ist der Moment, in dem ein Agent Befehle
+      // annehmen kann — genau dann laufen die Onboarding-Jobs seines Kunden, einmal.
+      if (b.serviceMode === true && !agent.onboarded_at) {
+        const first = await pool.query(
+          `UPDATE rmm_agents SET onboarded_at = now() WHERE id = $1 AND onboarded_at IS NULL RETURNING id`, [agent.id]);
+        if (first.rowCount > 0) {
+          jobEngine.onAgentEnrolled(pool, agent, { logAudit }).catch((err) => console.error("Onboarding:", err.message));
+        }
+      }
       const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
       const versionStatus = commandState.versionStatus(version || agent.agent_version, matrix);
       // Kap. 96–98, erste Stufe: nur MELDEN, dass es etwas Neueres gibt. Installieren darf der
@@ -903,6 +976,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         },
         role: effective.role,
         policy: policies.agentView(pv),
+        // Dienste/Prozesse, deren Zustand Checks dieses Kunden sehen wollen (service_running,
+        // process_running). Der Agent meldet sie mit den Messwerten.
+        watch: await watchListFor(agent.customer_id),
         quarantined: agent.status === "quarantined" || halted,
         commandsHalted: halted,
         rotate,
@@ -995,11 +1071,15 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   app.get(
     "/api/agent/v1/commands",
     requireAgent(async (req, res, agent) => {
-      if (agent.status === "quarantined") return res.json({ commands: [] }); // Kap. 116
-      // AP-2: Notaus. Vor dem Ablaufen, damit ein angehaltener Kunde seine Warteschlange behält —
-      // wird der Schalter in zehn Minuten zurückgelegt, sollen die Befehle noch da sein und nicht
-      // in der Zwischenzeit still verfallen sein.
-      if (!(await commandsAllowed(agent))) return res.json({ commands: [] });
+      // Quarantäne (Kap. 116) und Notaus (AP-2): leere Liste — beim Long-Poll aber erst nach der
+      // Wartezeit, sonst fragt ein Agent bis zu seinem nächsten Heartbeat im Kreis (Review
+      // 2026-09-23, Befund 1). Vor dem Ablaufen, damit ein angehaltener Kunde seine Warteschlange
+      // behält — wird der Schalter in zehn Minuten zurückgelegt, sollen die Befehle noch da sein.
+      if (agent.status === "quarantined" || !(await commandsAllowed(agent))) {
+        const hold = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
+        if (hold > 0) await new Promise((r) => setTimeout(r, hold * 1000));
+        return res.json({ commands: [] });
+      }
       await pool.query(
         `UPDATE rmm_commands SET status = 'expired', finished_at = now()
           WHERE agent_id = $1
@@ -1008,18 +1088,25 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
                OR (status = 'running' AND expires_at + ($2 || ' minutes')::interval < now()) )`,
         [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
       );
+      // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
+      // werden erst nach zwei Minuten noch einmal angeboten — für den Fall, dass die Antwort damals
+      // verloren ging. Ohne diese Grenze (Review 2026-09-23, Befund 1) kam ein Werkzeug-Befehl,
+      // der gerade läuft und nie "running" meldet, bei jedem Abruf sofort wieder zurück, und der
+      // Agent fragte drei Mal pro Sekunde, bis sein Ratenlimit auch Heartbeat und Ergebnisse
+      // blockierte. Ohne wait (Agent vor 2.1) bleibt es beim alten Verhalten: alles Offene.
+      const wait = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
       const deliver = () => pool.query(
-        `UPDATE rmm_commands SET status = 'delivered', delivered_at = COALESCE(delivered_at, now())
-          WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
-          RETURNING id, type, params, expires_at`,
-        [agent.id]
+        `UPDATE rmm_commands SET status = 'delivered', delivered_at = now()
+          WHERE agent_id = $1 AND expires_at >= now()
+            AND (status = 'queued' OR (status = 'delivered' AND ($2::boolean OR delivered_at < now() - interval '2 minutes')))
+          RETURNING id, type, params, expires_at, script_version_id, secret_params, customer_id`,
+        [agent.id, wait === 0]
       );
       let { rows } = await deliver();
 
       // Long-Poll: nichts da und der Agent darf warten → bis zu 25 s auf einen neuen Befehl
       // warten. Der Wecker (lib/command-bus.js) ist nur eine Abkürzung; nach Ablauf wird ohnehin
       // noch einmal in der Tabelle nachgesehen, ein verlorenes Signal kostet also nur Zeit.
-      const wait = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
       if (rows.length === 0 && wait > 0) {
         let gone = false;
         res.on("close", () => { if (!res.writableEnded) gone = true; });
@@ -1030,7 +1117,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         if (gone) return;
         ({ rows } = await deliver());
       }
-      res.json({ commands: rows.map((c) => ({ id: c.id, type: c.type, params: c.params, expiresAt: c.expires_at })) });
+      res.json({ commands: await Promise.all(rows.map(withScript)) });
     })
   );
 
@@ -1074,7 +1161,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await pool.query(
         `UPDATE rmm_commands
             SET status = $1, exit_code = $2, output = $3, result_id = $4, result = COALESCE($6::jsonb, result),
-                finished_at = CASE WHEN $1 IN ('success', 'failed') THEN now() ELSE finished_at END
+                finished_at = CASE WHEN $1 IN ('success', 'failed') THEN now() ELSE finished_at END,
+                -- Geheime Parameter werden nach dem Abschluss nicht mehr gebraucht (Kap. 88).
+                secret_params = CASE WHEN $1 IN ('success', 'failed') THEN '' ELSE secret_params END
           WHERE id = $5`,
         [next, Number.isInteger(b.exitCode) ? b.exitCode : null, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
       );
@@ -1082,6 +1171,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       if (next !== "running") {
         commandBus.notifyCommand(cur.id);
         metrics.inc("agent_command_results_total", next);
+        // Gehört der Befehl zu einem Job, geht es für dieses Gerät mit dem nächsten Schritt weiter.
+        // Scheitert das hier, holt es der Minutenlauf (job-engine.tick) nach.
+        if (cur.job_run_id) {
+          await jobEngine.onCommandFinished(pool, { ...cur, status: next }, { logAudit })
+            .catch((err) => console.error("Job weiterschalten:", err.message));
+        }
       }
       // Lesende Werkzeuge (audit: "read") protokollieren nur Fehlschläge — das Anlegen steht
       // ohnehin im Audit, und "Prozessliste geliefert" fünfmal pro Minute sagt niemandem etwas.
@@ -1145,7 +1240,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
-  LONG_POLL_MAX_SECONDS,
+  LONG_POLL_MAX_SECONDS, normalizeWatch,
   register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

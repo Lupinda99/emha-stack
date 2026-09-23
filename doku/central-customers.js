@@ -653,6 +653,11 @@ const ENCRYPTED_SPECIAL_COLUMNS = [
   { table: "network_overview", column: "domaenen_admin_passwort", key: "location_id", via: "customer" },
   { table: "rmm_enrollment_profiles", column: "token_enc", key: "id", via: "customer" },
   { table: "wlans", column: "passwort", key: "id", via: "location" },
+  // Agent-Ausbau (Migration 023): geheime Skriptparameter wartender Befehle und gespeicherter Jobs.
+  // Beide an den Kunden gebunden — bei einer Kundenübernahme müssen sie mit umgeschlüsselt werden,
+  // sonst scheitert der nächste Lauf an einem nicht mehr entschlüsselbaren Wert.
+  { table: "rmm_commands", column: "secret_params", key: "id", via: "customer" },
+  { table: "rmm_jobs", column: "secret_args", key: "id", via: "customer" },
 ];
 
 function encryptedColumnsFor(recordTypes) {

@@ -124,17 +124,17 @@ internal sealed class AgentLoop
             }
             var wait = _pollWaitSec;
             var started = DateTime.UtcNow;
-            bool ok;
+            int fresh;
             try
             {
-                ok = await PollAsync(api, credential, wait, ct);
+                fresh = await PollAsync(api, credential, wait, ct);
             }
             catch (Exception ex)
             {
                 Config.Log($"Befehlsabruf: {ex.Message}");
-                ok = false;
+                fresh = -1;
             }
-            if (!ok)
+            if (fresh < 0)
             {
                 // Server weg oder Fehler: nicht im Kreis fragen.
                 await Delay(TimeSpan.FromSeconds(Jitter(15, 0.5)), ct);
@@ -143,11 +143,18 @@ internal sealed class AgentLoop
             {
                 await Delay(TimeSpan.FromSeconds(Jitter(_pollSec, 0.25)), ct);
             }
-            else if ((DateTime.UtcNow - started).TotalSeconds < 1)
+            else if (fresh == 0 && (DateTime.UtcNow - started).TotalSeconds < 1)
             {
-                // Sofort zurückgekommen (Befehl lag schon da, oder der Server wartet nicht wie
-                // angekündigt) — eine kleine Pause, damit ein Fehlverhalten nie zur Dauerschleife wird.
-                await Delay(TimeSpan.FromMilliseconds(300), ct);
+                // Sofort zurückgekommen, aber nichts Neues dabei: der Server wartet nicht wie
+                // angekündigt (älterer Stand, Proxy dazwischen) oder bietet nur schon Bekanntes an.
+                // Dann nicht im Kreis fragen — sonst frisst die Schleife das Ratenlimit, und
+                // Heartbeat und Ergebnisse bekommen 429 (Review 2026-09-23, Befund 1).
+                await Delay(TimeSpan.FromSeconds(Jitter(10, 0.25)), ct);
+            }
+            else if (fresh > 0)
+            {
+                // Neue Befehle kamen: gleich wieder abholen, es liegt oft ein zweiter dahinter.
+                await Delay(TimeSpan.FromMilliseconds(200), ct);
             }
         }
     }
@@ -198,6 +205,7 @@ internal sealed class AgentLoop
             }
             // Kap. 61: die effektive Richtlinie. Ändert sich die Inventar-Stunde, gilt sie ab dem
             // nächsten Lauf.
+            if (root.TryGetProperty("watch", out var watch)) Watch.Apply(watch);
             if (root.TryGetProperty("policy", out var pol) && pol.ValueKind == JsonValueKind.Object)
             {
                 var hourBefore = Policy.Int("inventoryHour");
@@ -267,12 +275,14 @@ internal sealed class AgentLoop
         return Math.Clamp(value, min, max);
     }
 
-    private async Task<bool> PollAsync(ApiClient api, string credential, int waitSeconds, CancellationToken ct)
+    // Liefert die Zahl NEUER Befehle (0 = nichts Neues) oder -1 bei einem Fehler.
+    private async Task<int> PollAsync(ApiClient api, string credential, int waitSeconds, CancellationToken ct)
     {
         var r = await api.PollCommandsAsync(credential, waitSeconds);
-        if (!r.Ok) return false;
+        if (!r.Ok) return -1;
         using var doc = JsonDocument.Parse(r.Body);
-        if (!doc.RootElement.TryGetProperty("commands", out var list)) return true;
+        if (!doc.RootElement.TryGetProperty("commands", out var list)) return 0;
+        var fresh = 0;
 
         foreach (var c in list.EnumerateArray())
         {
@@ -299,8 +309,10 @@ internal sealed class AgentLoop
                 Config.SaveCommandHistory(_done);
             }
 
+            fresh++;
             var type = c.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
             var pars = c.TryGetProperty("params", out var p) ? p.Clone() : default;
+            var command = c.Clone();
             var interactive = CommandRunner.IsInteractive(type);
             var gate = interactive ? _interactive : _jobs;
             // Nicht abwarten: die Spur arbeitet im Hintergrund, der Abruf geht sofort weiter. Die
@@ -308,22 +320,38 @@ internal sealed class AgentLoop
             _ = Task.Run(async () =>
             {
                 await gate.WaitAsync(ct);
-                try { await ExecuteAsync(api, credential, id, type, pars, expiresAt, interactive); }
+                try { await ExecuteAsync(api, credential, id, type, pars, command, expiresAt, interactive); }
                 catch (Exception ex) { Config.Log($"Befehl {type} ({Short(id)}): {ex.Message}"); }
                 finally { gate.Release(); }
             }, ct);
         }
-        return true;
+        return fresh;
     }
 
-    private async Task ExecuteAsync(ApiClient api, string credential, string id, string type, JsonElement pars, DateTime? expiresAt, bool interactive)
+    private async Task ExecuteAsync(ApiClient api, string credential, string id, string type, JsonElement pars, JsonElement command, DateTime? expiresAt, bool interactive)
     {
         var resultId = Guid.NewGuid().ToString("N");
+        // Die Job-Spur kann warten (ein Inventarlauf vorneweg dauert Minuten). Ist der Befehl in der
+        // Zeit abgelaufen, NICHT mehr ausführen — der Server hat ihn schon als "abgelaufen"
+        // verbucht, und ein Neustart zwanzig Minuten zu spät ist schlimmer als keiner
+        // (Review 2026-09-23, Befund 2).
+        if (expiresAt is { } due && due < DateTime.UtcNow)
+        {
+            Config.Log($"Befehl {type} ({Short(id)}) abgelaufen, bevor er an der Reihe war — nicht ausgeführt");
+            return;
+        }
         // Für Werkzeug-Abfragen kein Zwischenstand "läuft": sie dauern Sekunden, und die zusätzliche
         // Anfrage wäre bei einem Techniker, der durch die Reiter klickt, die Hälfte des Verkehrs.
         if (!interactive)
         {
-            await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
+            var started = await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new { resultId, status = "running" }));
+            // 409: der Server kennt den Befehl als abgebrochen oder abgelaufen; 404: gar nicht
+            // (mehr). In beiden Fällen gilt die Entscheidung des Servers, nicht der lokale Stand.
+            if ((int)started.Status is 404 or 409)
+            {
+                Config.Log($"Befehl {type} ({Short(id)}) vom Server zurückgezogen ({(int)started.Status}) — nicht ausgeführt");
+                return;
+            }
             Config.Log($"Befehl {type} ({Short(id)}) gestartet");
         }
 
@@ -338,7 +366,7 @@ internal sealed class AgentLoop
         if (limit < TimeSpan.FromSeconds(30)) limit = TimeSpan.FromSeconds(30);
 
         using var runCts = new CancellationTokenSource(limit);
-        var outcome = await CommandRunner.RunAsync(type, pars, _serverUrl, runCts.Token);
+        var outcome = await CommandRunner.RunAsync(type, pars, command, _serverUrl, runCts.Token);
         var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
         await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
         {

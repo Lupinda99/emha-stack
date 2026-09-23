@@ -31,7 +31,7 @@ test("Parameter werden gegen den Katalog geprüft", () => {
   assert.match(cs.validateParams("RESTART_SERVICE", { service: "a; b" }), /Dienstname/);
   assert.match(cs.validateParams("RESTART_SERVICE", { service: "Spooler", extra: 1 }), /Unbekannter Parameter/);
   assert.match(cs.validateParams("REBOOT", { force: true }), /Unbekannter Parameter/);
-  assert.match(cs.validateParams("RUN_POWERSHELL", {}), /Unbekannter Befehlstyp/);
+  assert.match(cs.validateParams("RUN_ANYTHING", {}), /Unbekannter Befehlstyp/);
   assert.match(cs.validateParams("RESTART_SERVICE", { service: "x".repeat(81) }), /Dienstname/);
 });
 

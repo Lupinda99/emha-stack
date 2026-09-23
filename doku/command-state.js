@@ -30,12 +30,14 @@ const COMMAND_TYPES = {
   SHUTDOWN:        { label: "Herunterfahren",      expiresMinutes: 10,      params: {},                    permission: "rmm.command.reboot", lane: "job", flag: "reboot_command" },
   COLLECT_LOGS:    { label: "Agent-Protokoll holen", expiresMinutes: 30,    params: {},                    permission: "rmm.command.inventory", lane: "interactive", audit: "read" },
 
-  // Dienste (Kap. 84)
+  // Dienste (Kap. 84). Steuern hängt am selben Feature Flag wie der bisherige Dienst-Neustart
+  // (service_restart_command, Review 2026-09-23): Anhalten darf nicht offen sein, wenn Neustarten
+  // gesperrt ist.
   SERVICE_LIST:    { label: "Dienste anzeigen",    expiresMinutes: 5,  params: {}, permission: "rmm.service.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
-  SERVICE_START:   { label: "Dienst starten",      expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled" },
-  SERVICE_STOP:    { label: "Dienst anhalten",     expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled" },
+  SERVICE_START:   { label: "Dienst starten",      expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command" },
+  SERVICE_STOP:    { label: "Dienst anhalten",     expiresMinutes: 30, params: { service: SERVICE_NAME_SPEC }, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command" },
   SERVICE_SET_STARTUP: {
-    label: "Starttyp ändern", expiresMinutes: 30, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled",
+    label: "Starttyp ändern", expiresMinutes: 30, permission: "rmm.service.control", lane: "interactive", capability: "toolsEnabled", flag: "service_restart_command",
     params: { service: SERVICE_NAME_SPEC, startup: { kind: "enum", values: ["auto", "delayed", "manual", "disabled"] } },
   },
 
@@ -60,6 +62,29 @@ const COMMAND_TYPES = {
     },
   },
   EVENTLOG_LOGS:   { label: "Protokolle auflisten", expiresMinutes: 5, params: {}, permission: "rmm.eventlog.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
+
+  // Skripte und Befehle (Kap. 20, 86 Job Mode, 87). Führen Code als SYSTEM aus — deshalb eigene
+  // Rechte je Shell und die Richtlinie scriptsEnabled, die standardmäßig AUS ist.
+  //
+  // RUN_SCRIPT läuft NICHT über die allgemeine Befehlsroute (dedicatedRoute): Version, Hash und
+  // geheime Parameter prüft scripts-routes.js; die allgemeine Route würde geheime Werte in params
+  // schreiben, wo sie jeder mit rmm.view sieht.
+  RUN_SCRIPT: {
+    label: "Skript ausführen", expiresMinutes: 60, permission: "rmm.script.run", lane: "job", capability: "scriptsEnabled", dedicatedRoute: true,
+    params: {
+      versionId: { kind: "int", min: 1, max: 2147483647 },
+      sha256: { kind: "text", max: 64, re: /^[0-9a-f]{64}$/ },
+      args: { kind: "args", optional: true },
+    },
+  },
+  RUN_POWERSHELL: {
+    label: "PowerShell-Befehl", expiresMinutes: 30, permission: "rmm.terminal.powershell", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+  },
+  RUN_CMD: {
+    label: "CMD-Befehl", expiresMinutes: 30, permission: "rmm.terminal.cmd", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
+    params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
+  },
 };
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
@@ -106,6 +131,7 @@ function checkParam(name, spec, value) {
       // Steuerzeichen haben in keinem Parameter etwas verloren (Zeilenumbruch nur, wo ausdrücklich
       // erlaubt — Skripte kommen nicht über diesen Weg).
       if (!s.multiline && /[\u0000-\u001f]/.test(value)) return `Parameter ${name} enthält Steuerzeichen.`;
+      if (s.multiline && /\u0000/.test(value)) return `Parameter ${name} enthält ein Nullzeichen.`;
       return null;
     case "int": {
       if (typeof value !== "number" || !Number.isInteger(value)) return `Parameter ${name} muss eine ganze Zahl sein.`;
@@ -117,6 +143,19 @@ function checkParam(name, spec, value) {
       return typeof value === "boolean" ? null : `Parameter ${name} muss wahr oder falsch sein.`;
     case "enum":
       return s.values.includes(value) ? null : `Parameter ${name} hat einen unzulässigen Wert.`;
+    case "args": {
+      // Nicht-geheime Skriptparameter: flaches Objekt aus Text/Zahl/Wahrheitswert. Die genaue
+      // Prüfung gegen die Parameter der Version macht scripts.js; hier nur die Form.
+      if (typeof value !== "object" || Array.isArray(value)) return `Parameter ${name} muss ein Objekt sein.`;
+      const entries = Object.entries(value);
+      if (entries.length > 20) return `Parameter ${name} hat zu viele Einträge.`;
+      for (const [k, v] of entries) {
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k)) return `Parameter ${name}: ungültiger Name.`;
+        if (!["string", "number", "boolean"].includes(typeof v)) return `Parameter ${name}.${k}: ungültiger Wert.`;
+        if (typeof v === "string" && v.length > 4000) return `Parameter ${name}.${k} ist zu lang.`;
+      }
+      return null;
+    }
     case "list": {
       if (!Array.isArray(value)) return `Parameter ${name} muss eine Liste sein.`;
       if (value.length > (s.maxItems || 100)) return `Parameter ${name} hat zu viele Einträge.`;
@@ -141,7 +180,7 @@ function validateParams(type, params) {
     if (err) return err;
   }
   for (const k of Object.keys(p)) if (!Object.prototype.hasOwnProperty.call(def.params, k)) return `Unbekannter Parameter: ${k}`;
-  if (JSON.stringify(p).length > MAX_PARAMS_BYTES) return "Parameter zu groß.";
+  if (JSON.stringify(p).length > (def.maxParamsBytes || MAX_PARAMS_BYTES)) return "Parameter zu groß.";
   return null;
 }
 

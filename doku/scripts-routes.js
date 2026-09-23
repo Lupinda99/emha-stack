@@ -1,0 +1,190 @@
+// Skriptbibliothek und Skriptläufe (Masterplan Kap. 20, 86–88). Rechte, Audit und Nutzer kommen
+// aus server.js herein.
+//
+//   rmm.view          Liste der Skripte (Name, Sprache, Version) — nicht der Text
+//   rmm.script.run    Text lesen, an ein Gerät schicken, Läufe und Ausgaben sehen
+//   rmm.scripts.edit  anlegen, neue Version veröffentlichen, archivieren
+const scripts = require("./scripts");
+const commandQueue = require("./command-queue");
+const commandBus = require("./lib/command-bus");
+
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express }) {
+  const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  // Skripte bis 256 KB — der globale Parser von doku ist enger gefasst.
+  const bigBody = express.json({ limit: "600kb" });
+
+  async function scriptWithVersions(id, withBody) {
+    const s = (await pool.query(
+      `SELECT s.*, c.name AS customer_name FROM rmm_scripts s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = $1`, [id])).rows[0];
+    if (!s) return null;
+    const v = await pool.query(
+      `SELECT id, version, ${withBody ? "body," : ""} sha256, parameters, timeout_seconds, note, published_by, published_at
+         FROM rmm_script_versions WHERE script_id = $1 ORDER BY version DESC`, [id]);
+    return { ...s, versions: v.rows };
+  }
+
+  app.get("/api/rmm/scripts", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = intId(req.query.customerId);
+    const { rows } = await pool.query(
+      `SELECT s.id, s.name, s.description, s.language, s.category, s.customer_id, s.archived_at, s.created_by,
+              c.name AS customer_name, v.id AS version_id, v.version, v.sha256, v.parameters, v.published_at, v.published_by
+         FROM rmm_scripts s
+         LEFT JOIN customers c ON c.id = s.customer_id
+         LEFT JOIN LATERAL (SELECT * FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) v ON true
+        WHERE ($1::int IS NULL OR s.customer_id IS NULL OR s.customer_id = $1)
+          AND ($2::boolean OR s.archived_at IS NULL)
+        ORDER BY s.category, lower(s.name)`,
+      [customerId, req.query.archived === "1"]);
+    res.json({ items: rows, languages: scripts.LANGUAGES, paramTypes: scripts.PARAM_TYPES });
+  });
+
+  app.get("/api/rmm/scripts/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Skript nicht gefunden." });
+    // Den Text sieht nur, wer Skripte ausführen oder bearbeiten darf.
+    const mayRead = hasPermission(req, "rmm.script.run") || hasPermission(req, "rmm.scripts.edit");
+    const s = await scriptWithVersions(id, mayRead);
+    if (!s) return res.status(404).json({ error: "Skript nicht gefunden." });
+    res.json({ ...s, bodyVisible: mayRead, languages: scripts.LANGUAGES, paramTypes: scripts.PARAM_TYPES });
+  });
+
+  app.post("/api/rmm/scripts", bigBody, async (req, res) => {
+    if (!requirePermission(req, res, "rmm.scripts.edit")) return;
+    const b = req.body || {};
+    const name = String(b.name || "").trim().slice(0, 120);
+    if (!name) return res.status(400).json({ error: "Name fehlt." });
+    const v = scripts.validateVersionInput({ language: b.language, body: b.body, parameters: b.parameters, timeoutSeconds: b.timeoutSeconds });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const customerId = intId(b.customerId);
+    if (customerId) {
+      const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
+      if (!c.rowCount) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const s = (await client.query(
+        `INSERT INTO rmm_scripts (customer_id, name, description, language, category, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [customerId, name, String(b.description || "").slice(0, 2000), b.language, String(b.category || "").trim().slice(0, 60), currentUser(req)])).rows[0];
+      const ver = (await client.query(
+        `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
+         VALUES ($1, 1, $2, $3, $4, $5, $6, $7) RETURNING id, version, sha256`,
+        [s.id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, String(b.note || "").slice(0, 500), currentUser(req)])).rows[0];
+      await client.query("COMMIT");
+      await logAudit(pool, {
+        customerId: customerId || undefined, entityType: "rmm_scripts", entityName: name, action: "created",
+        detail: `Version 1 (${v.sha256.slice(0, 12)}…), ${scripts.LANGUAGES[b.language]}`, actor: currentUser(req),
+      });
+      res.json({ id: s.id, version: ver });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  // Neue Version veröffentlichen. Die alten bleiben unverändert (Trigger in Migration 023) —
+  // ein Lauf von gestern zeigt weiter auf genau den Text, der gestern lief.
+  app.post("/api/rmm/scripts/:id/versions", bigBody, async (req, res) => {
+    if (!requirePermission(req, res, "rmm.scripts.edit")) return;
+    const id = intId(req.params.id);
+    const s = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1`, [id])).rows[0] : null;
+    if (!s) return res.status(404).json({ error: "Skript nicht gefunden." });
+    const b = req.body || {};
+    const v = scripts.validateVersionInput({ language: s.language, body: b.body, parameters: b.parameters, timeoutSeconds: b.timeoutSeconds });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const last = (await pool.query(`SELECT sha256, parameters, timeout_seconds FROM rmm_script_versions WHERE script_id = $1 ORDER BY version DESC LIMIT 1`, [id])).rows[0];
+    if (last && last.sha256 === v.sha256 && JSON.stringify(last.parameters) === JSON.stringify(v.parameters) && last.timeout_seconds === v.timeoutSeconds) {
+      return res.status(409).json({ error: "Nichts geändert — die neueste Version ist identisch." });
+    }
+    const ver = (await pool.query(
+      `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
+       VALUES ($1, (SELECT COALESCE(max(version), 0) + 1 FROM rmm_script_versions WHERE script_id = $1), $2, $3, $4, $5, $6, $7)
+       RETURNING id, version, sha256`,
+      [id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, String(b.note || "").slice(0, 500), currentUser(req)])).rows[0];
+    await logAudit(pool, {
+      customerId: s.customer_id || undefined, entityType: "rmm_scripts", entityName: s.name, action: "version-published",
+      detail: `Version ${ver.version} (${ver.sha256.slice(0, 12)}…)${b.note ? `: ${String(b.note).slice(0, 200)}` : ""}`, actor: currentUser(req),
+    });
+    res.json(ver);
+  });
+
+  app.patch("/api/rmm/scripts/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.scripts.edit")) return;
+    const id = intId(req.params.id);
+    const b = req.body || {};
+    const cur = id ? (await pool.query(`SELECT * FROM rmm_scripts WHERE id = $1`, [id])).rows[0] : null;
+    if (!cur) return res.status(404).json({ error: "Skript nicht gefunden." });
+    const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) : cur.name;
+    if (!name) return res.status(400).json({ error: "Name fehlt." });
+    const { rows } = await pool.query(
+      `UPDATE rmm_scripts SET name = $2, description = $3, category = $4,
+              archived_at = CASE WHEN $5::boolean IS NULL THEN archived_at WHEN $5 THEN COALESCE(archived_at, now()) ELSE NULL END
+        WHERE id = $1 RETURNING *`,
+      [id, name, b.description !== undefined ? String(b.description).slice(0, 2000) : cur.description,
+       b.category !== undefined ? String(b.category).trim().slice(0, 60) : cur.category,
+       typeof b.archived === "boolean" ? b.archived : null]);
+    await logAudit(pool, {
+      customerId: cur.customer_id || undefined, entityType: "rmm_scripts", entityName: name, action: "updated",
+      detail: typeof b.archived === "boolean" ? (b.archived ? "archiviert" : "wiederhergestellt") : "Angaben geändert", actor: currentUser(req),
+    });
+    res.json(rows[0]);
+  });
+
+  // Ein Skript auf einem Gerät ausführen. Geheime Parameter gehen verschlüsselt in den Befehl,
+  // nie in params oder das Audit.
+  app.post("/api/agents/:id/scripts/run", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.script.run")) return;
+    const agentId = intId(req.params.id);
+    const agent = agentId ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [agentId])).rows[0] : null;
+    if (!agent) return res.status(404).json({ error: "Agent nicht gefunden." });
+    const versionId = intId(req.body?.versionId);
+    const v = versionId ? (await pool.query(
+      `SELECT v.*, s.name, s.customer_id AS script_customer_id, s.archived_at FROM rmm_script_versions v
+         JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [versionId])).rows[0] : null;
+    if (!v) return res.status(404).json({ error: "Skriptversion nicht gefunden." });
+    if (v.archived_at) return res.status(409).json({ error: "Das Skript ist archiviert." });
+    // Ein kundeneigenes Skript läuft nur bei diesem Kunden.
+    if (v.script_customer_id && v.script_customer_id !== agent.customer_id) {
+      return res.status(403).json({ error: "Dieses Skript gehört zu einem anderen Kunden." });
+    }
+    const a = scripts.validateArgs(v.parameters || [], req.body?.args);
+    if (a.error) return res.status(400).json({ error: a.error });
+    const params = { versionId: v.id, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}) };
+    const out = await commandQueue.enqueue(pool, {
+      agent, type: "RUN_SCRIPT", params, secrets: a.secrets, createdBy: currentUser(req),
+      scriptVersionId: v.id, logAudit,
+      auditDetail: `RUN_SCRIPT „${v.name}" v${v.version}${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
+    });
+    if (out.error) return res.status(409).json({ error: out.error });
+    const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
+    if (wait > 0) await commandBus.waitForCommand(out.id, wait * 1000);
+    const c = (await pool.query(`SELECT id, type, status, exit_code, output, created_at, finished_at FROM rmm_commands WHERE id = $1`, [out.id])).rows[0];
+    res.json({ ...c, done: ["success", "failed", "expired", "cancelled"].includes(c.status) });
+  });
+
+  // Letzte Skript- und Befehlsläufe eines Geräts, mit Ausgabe.
+  app.get("/api/agents/:id/script-runs", async (req, res) => {
+    const agentId = intId(req.params.id);
+    if (!agentId) return res.status(404).json({ error: "Agent nicht gefunden." });
+    const types = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD"].filter((t) =>
+      hasPermission(req, t === "RUN_SCRIPT" ? "rmm.script.run" : t === "RUN_POWERSHELL" ? "rmm.terminal.powershell" : "rmm.terminal.cmd"));
+    if (types.length === 0 && !requirePermission(req, res, "rmm.script.run")) return;
+    const { rows } = await pool.query(
+      `SELECT c.id, c.type, c.params, c.status, c.exit_code, c.output, c.created_by, c.created_at, c.finished_at, c.source,
+              s.name AS script_name, v.version AS script_version
+         FROM rmm_commands c
+         LEFT JOIN rmm_script_versions v ON v.id = c.script_version_id
+         LEFT JOIN rmm_scripts s ON s.id = v.script_id
+        WHERE c.agent_id = $1 AND c.type = ANY($2::text[])
+        ORDER BY c.created_at DESC LIMIT 30`,
+      [agentId, types]);
+    res.json({ items: rows });
+  });
+}
+
+module.exports = { register };

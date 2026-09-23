@@ -9,6 +9,11 @@ const CHECK_TYPES = {
   pending_reboot:        { label: "Neustart ausstehend",                params: {} },
   defender_off:          { label: "Defender deaktiviert",               params: {} },
   firewall_off:          { label: "Firewall deaktiviert",               params: {} },
+  // Agent-Ausbau 2026-09-23 (Kap. 66): Zustand, den der Agent auf Anforderung meldet
+  // (Heartbeat "watch" → Messwerte "watch"), und Skripte als Check.
+  service_running:       { label: "Dienst läuft",                       params: { service: "string" } },
+  process_running:       { label: "Prozess läuft",                      params: { process: "string" } },
+  script_check:          { label: "Prüfskript (Exitcode 0 = in Ordnung)", params: { versionId: "number", intervalMinutes: "number" } },
 };
 const SEVERITIES = ["info", "warning", "error", "critical"];
 
@@ -20,7 +25,7 @@ function diskFree(metrics, drive) {
 
 // Rückgabe { failed, value }. Unbekanntes ist NICHT kaputt: ohne Messwert kein Fehlschlag —
 // sonst würde jedes frisch angelegte Gerät sofort alarmieren.
-function evaluateCheck(check, { metrics, agent, now }) {
+function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
   const p = check.params || {};
   switch (check.type) {
     case "disk_free_percent": {
@@ -47,6 +52,27 @@ function evaluateCheck(check, { metrics, agent, now }) {
       return { failed: metrics?.defender_ok === false, value: metrics?.defender_ok === false ? "aus" : "an" };
     case "firewall_off":
       return { failed: metrics?.firewall_ok === false, value: metrics?.firewall_ok === false ? "aus" : "an" };
+    case "service_running": {
+      const state = metrics?.watch?.services?.[p.service];
+      // Nicht gemeldet oder auf diesem Rechner gar nicht vorhanden: kein Fehlschlag. Ein
+      // kundenweiter Check "Veeam läuft" soll nicht auf jedem Arbeitsplatz ohne Veeam alarmieren.
+      if (state === undefined || state === null) return { failed: false, value: "" };
+      if (state === "Missing") return { failed: false, value: "nicht vorhanden" };
+      return { failed: state !== "Running", value: state === "Running" ? "läuft" : state };
+    }
+    case "process_running": {
+      const running = metrics?.watch?.processes?.[p.process];
+      if (typeof running !== "boolean") return { failed: false, value: "" };
+      return { failed: !running, value: running ? "läuft" : "läuft nicht" };
+    }
+    case "script_check": {
+      // Das Ergebnis des letzten fertigen Prüflaufs (rmm-monitor.js reicht es herein). Solange
+      // keiner fertig ist, gibt es kein Urteil — und damit keinen Zählerschritt.
+      const r = scriptResult;
+      if (!r) return { failed: false, value: "", pending: true };
+      const firstLine = String(r.output || "").split(/\r?\n/).find((l) => l.trim()) || "";
+      return { failed: r.status !== "success", value: `Exit ${r.exit_code ?? "–"}${firstLine ? `: ${firstLine.slice(0, 120)}` : ""}` };
+    }
     default:
       return { failed: false, value: "" };
   }
@@ -71,6 +97,13 @@ function validateCheck(check) {
   for (const [name, kind] of Object.entries(def.params)) {
     if (kind === "number" && !Number.isFinite(Number(p[name]))) return `Parameter ${name} muss eine Zahl sein.`;
     if (kind === "string" && typeof p[name] !== "string") return `Parameter ${name} fehlt.`;
+  }
+  if (check.type === "service_running" && !/^[A-Za-z0-9_.\-]{1,80}$/.test(p.service)) return "Ungültiger Dienstname.";
+  if (check.type === "process_running" && !/^[A-Za-z0-9_. \-]{1,100}$/.test(p.process)) return "Ungültiger Prozessname.";
+  if (check.type === "script_check") {
+    if (!Number.isInteger(Number(p.versionId)) || Number(p.versionId) < 1) return "Skriptversion fehlt.";
+    const iv = Number(p.intervalMinutes);
+    if (!Number.isInteger(iv) || iv < 5 || iv > 1440) return "Prüfintervall: 5 bis 1440 Minuten.";
   }
   const th = Number(check.failure_threshold);
   if (!Number.isInteger(th) || th < 1 || th > 100) return "Fehlerschwelle muss zwischen 1 und 100 liegen.";

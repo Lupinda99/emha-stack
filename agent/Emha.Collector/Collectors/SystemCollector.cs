@@ -147,11 +147,15 @@ internal static class SystemCollector
             || roles.Contains("Active Directory-Domänendienste", StringComparison.OrdinalIgnoreCase))
             return "Domain Controller";
 
-        if (roles.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase))
+        // Genau die Rolle "Hyper-V" — nicht "Hyper-V-Verwaltungstools" oder das PowerShell-Modul,
+        // die auf fast jedem verwalteten Server stehen (Review 2026-09-23).
+        if (server.Roles.Any(r => r.Equals("Hyper-V", StringComparison.OrdinalIgnoreCase)))
             return "Hyper-V Host";
 
-        if (roles.Contains("Remote Desktop", StringComparison.OrdinalIgnoreCase)
-            || roles.Contains("Remotedesktop", StringComparison.OrdinalIgnoreCase))
+        // Nur der Sitzungshost ist ein Terminalserver; Gateway, Lizenzierung und Web Access sind
+        // ebenfalls "Remote Desktop …"-Rollen, aber keine.
+        if (roles.Contains("Remote Desktop Session Host", StringComparison.OrdinalIgnoreCase)
+            || roles.Contains("Remotedesktop-Sitzungshost", StringComparison.OrdinalIgnoreCase))
             return "Terminalserver";
 
         if (isServerOs) return "Server";

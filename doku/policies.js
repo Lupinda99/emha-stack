@@ -130,11 +130,21 @@ function deriveRole({ explicitRole, os, deviceType, serverRoles } = {}) {
   if (explicitRole && Object.prototype.hasOwnProperty.call(ROLES, explicitRole)) return explicitRole;
   const o = String(os || "").toLowerCase();
   const t = String(deviceType || "").toLowerCase();
-  const roles = (Array.isArray(serverRoles) ? serverRoles : []).map((r) => String(r).toLowerCase());
-  if (o.includes("server")) {
-    if (roles.some((r) => r.includes("ad-domain-services") || r.includes("domain controller"))) return "domain-controller";
-    if (roles.some((r) => r.includes("rds-rd-server") || r.includes("remote desktop session"))) return "terminal-server";
-    if (roles.some((r) => r === "hyper-v" || r.includes("hyper-v"))) return "hyper-v-host";
+  const roles = (Array.isArray(serverRoles) ? serverRoles : []).map((r) => String(r).toLowerCase().trim());
+  // Der Agent meldet die Rollen als Anzeigenamen aus Win32_ServerFeature — in der Sprache des
+  // Systems. Deshalb Englisch UND Deutsch, und die Gerätart, die der Agent selbst schon daraus
+  // abgeleitet hat (SystemCollector.DeriveDeviceType).
+  const isDc = t.includes("domain controller") ||
+    roles.some((r) => r === "ad-domain-services" || r.includes("active directory domain services") || r.includes("active directory-domänendienste"));
+  const isRdsh = t.includes("terminalserver") ||
+    roles.some((r) => r === "rds-rd-server" || r.includes("remote desktop session host") || r.includes("remotedesktop-sitzungshost"));
+  // Genau "Hyper-V": die Verwaltungstools und das PowerShell-Modul heißen ähnlich und stehen auf
+  // fast jedem Server.
+  const isHyperV = t.includes("hyper-v") || roles.some((r) => r === "hyper-v");
+  if (o.includes("server") || isDc || isRdsh || isHyperV) {
+    if (isDc) return "domain-controller";
+    if (isRdsh) return "terminal-server";
+    if (isHyperV) return "hyper-v-host";
     return "windows-server";
   }
   if (/(notebook|laptop|portable|tablet)/.test(t)) return "windows-notebook";

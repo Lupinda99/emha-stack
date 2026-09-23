@@ -1,0 +1,191 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Emha.Collector.Tools;
+
+// Skripte und Befehle (Masterplan Kap. 20, 86 "Job Mode", 87, 88).
+//
+// Das ist die eine Stelle im Agenten, die fremden Code ausführt — als SYSTEM. Deshalb:
+//   - nur mit Richtlinie scriptsEnabled (CommandRunner prüft vor dem Aufruf),
+//   - ein Skript aus der Bibliothek läuft nur, wenn der SHA-256 des gelieferten Texts genau dem
+//     Hash entspricht, den der Befehl nennt (und den der Server bei der Freigabe gespeichert hat),
+//   - Zeitlimit mit Abbruch des ganzen Prozessbaums,
+//   - Ausgabe begrenzt (die letzten 256 KB bleiben, gemeldet werden 16 KB),
+//   - geheime Parameter nur als Umgebungsvariablen dieses einen Prozesses, nie in einer Datei,
+//     nie in der Befehlszeile (die sieht jeder lokale Administrator in der Prozessliste), nie im Log.
+[SupportedOSPlatform("windows")]
+internal static class ScriptTools
+{
+    private const int KeepChars = 256 * 1024;
+
+    private static string RunDir => Path.Combine(Config.DataDir, "run");
+
+    public static async Task<CommandRunner.Outcome> RunLibraryScriptAsync(string commandId, JsonElement pars, JsonElement command, CancellationToken ct)
+    {
+        if (command.ValueKind != JsonValueKind.Object || !command.TryGetProperty("script", out var script) || script.ValueKind != JsonValueKind.Object)
+            return new(false, 2, "Skripttext fehlt in der Zustellung");
+        var expected = CommandRunner.Str(pars, "sha256");
+        var body = script.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+        var language = script.TryGetProperty("language", out var l) ? l.GetString() ?? "" : "";
+        var actual = Sha256(body);
+        // Kap. 87: der Hash im Befehl ist der der freigegebenen Version. Passt der gelieferte Text
+        // nicht dazu, wird NICHTS ausgeführt — egal, woran es liegt.
+        if (expected.Length != 64 || !string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            return new(false, 6, "Prüfsumme des Skripts stimmt nicht — nicht ausgeführt");
+
+        var timeout = script.TryGetProperty("timeoutSeconds", out var ts) && ts.TryGetInt32(out var sec) ? sec : 300;
+        var types = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (script.TryGetProperty("parameters", out var ps) && ps.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var p in ps.EnumerateArray())
+            {
+                var n = p.TryGetProperty("name", out var pn) ? pn.GetString() ?? "" : "";
+                var t = p.TryGetProperty("type", out var pt) ? pt.GetString() ?? "string" : "string";
+                if (n.Length > 0) types[n] = t;
+            }
+        }
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Collect(pars.ValueKind == JsonValueKind.Object && pars.TryGetProperty("args", out var args) ? args : default, values);
+        Collect(command.TryGetProperty("secrets", out var secrets) ? secrets : default, values);
+        return await RunAsync(commandId, language, body, values, types, TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 4 * 3600)), ct);
+    }
+
+    public static Task<CommandRunner.Outcome> RunCommandAsync(string commandId, string language, JsonElement pars, CancellationToken ct)
+    {
+        var body = CommandRunner.Str(pars, "command");
+        if (body.Trim().Length == 0) return Task.FromResult(new CommandRunner.Outcome(false, 2, "Kein Befehl angegeben"));
+        var timeout = CommandRunner.Int(pars, "timeoutSeconds") ?? 300;
+        return RunAsync(commandId, language, body, new(), new(), TimeSpan.FromSeconds(Math.Clamp(timeout, 10, 3600)), ct);
+    }
+
+    private static void Collect(JsonElement obj, Dictionary<string, string> into)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return;
+        foreach (var p in obj.EnumerateObject())
+        {
+            // Dieselbe Namensregel wie serverseitig (scripts.js PARAM_NAME) — ein Name wird zur
+            // Umgebungsvariable und in PowerShell zur Variable.
+            if (!System.Text.RegularExpressions.Regex.IsMatch(p.Name, "^[A-Za-z][A-Za-z0-9_]{0,39}$")) continue;
+            into[p.Name] = p.Value.ValueKind switch
+            {
+                JsonValueKind.String => p.Value.GetString() ?? "",
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                JsonValueKind.Number => p.Value.GetRawText(),
+                _ => "",
+            };
+        }
+    }
+
+    internal static string Sha256(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    private static async Task<CommandRunner.Outcome> RunAsync(string commandId, string language, string body,
+        Dictionary<string, string> values, Dictionary<string, string> types, TimeSpan timeout, CancellationToken ct)
+    {
+        if (language is not ("powershell" or "cmd")) return new(false, 2, $"Unbekannte Sprache {language}");
+        Config.EnsureDataDir();
+        Directory.CreateDirectory(RunDir);
+        var safeId = new string(commandId.Where(char.IsLetterOrDigit).Take(40).ToArray());
+        var file = Path.Combine(RunDir, $"{safeId}{(language == "powershell" ? ".ps1" : ".cmd")}");
+        try
+        {
+            ProcessStartInfo psi;
+            if (language == "powershell")
+            {
+                // Vorspann: Ausgabe als UTF-8 und die Parameter als typisierte Variablen. Der Wert
+                // kommt aus der Umgebung, nicht aus dem Skripttext — ein Parameterwert kann so nie
+                // zu Code werden.
+                var pre = new StringBuilder();
+                pre.AppendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
+                pre.AppendLine("$ErrorActionPreference = 'Continue'");
+                foreach (var name in values.Keys)
+                {
+                    var type = types.TryGetValue(name, out var t) ? t : "string";
+                    var env = $"[Environment]::GetEnvironmentVariable('EMHA_{name.ToUpperInvariant()}')";
+                    pre.AppendLine(type switch
+                    {
+                        "number" => $"${name} = [double]{env}",
+                        "boolean" => $"${name} = ({env} -eq 'true')",
+                        _ => $"${name} = {env}",
+                    });
+                }
+                // UTF-8 MIT BOM: Windows PowerShell 5.1 liest eine Datei ohne BOM als ANSI, und jeder
+                // Umlaut im Skript würde verstümmelt.
+                await File.WriteAllTextAsync(file, pre + body, new UTF8Encoding(true), ct);
+                psi = new ProcessStartInfo("powershell.exe");
+                foreach (var a in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file })
+                    psi.ArgumentList.Add(a);
+            }
+            else
+            {
+                // cmd.exe liest Batchdateien in der OEM-Codepage; chcp 65001 zuerst, dann passt UTF-8.
+                await File.WriteAllTextAsync(file, "@chcp 65001 >nul\r\n" + body, new UTF8Encoding(false), ct);
+                psi = new ProcessStartInfo("cmd.exe");
+                foreach (var a in new[] { "/d", "/c", file }) psi.ArgumentList.Add(a);
+            }
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.RedirectStandardInput = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            foreach (var (name, value) in values) psi.Environment[$"EMHA_{name.ToUpperInvariant()}"] = value;
+
+            var output = new StringBuilder();
+            var gate = new object();
+            void Append(string? line)
+            {
+                if (line is null) return;
+                lock (gate)
+                {
+                    output.AppendLine(line);
+                    if (output.Length > KeepChars * 2) output.Remove(0, output.Length - KeepChars);
+                }
+            }
+
+            using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            proc.OutputDataReceived += (_, e) => Append(e.Data);
+            proc.ErrorDataReceived += (_, e) => Append(e.Data);
+            var sw = Stopwatch.StartNew();
+            proc.Start();
+            proc.StandardInput.Close();      // nichts wartet auf eine Eingabe, die nie kommt
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(timeout);
+            var timedOut = false;
+            try
+            {
+                await proc.WaitForExitAsync(limit.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                timedOut = true;
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                try { proc.WaitForExit(5000); } catch { }
+            }
+            // Nachlaufende Ausgabe einsammeln (WaitForExit ohne Argument wartet auf die Streams).
+            if (!timedOut) proc.WaitForExit();
+
+            string text;
+            lock (gate) text = output.ToString().TrimEnd();
+            if (text.Length > 16000) text = "…(gekürzt)\n" + text[^15900..];
+            var seconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            if (timedOut)
+                return new(false, 4, $"Zeitlimit von {timeout.TotalSeconds:0} s erreicht — abgebrochen.\n{text}");
+            var code = proc.ExitCode;
+            return new(code == 0, code, text.Length > 0 ? text : $"(keine Ausgabe, Exitcode {code}, {seconds} s)");
+        }
+        finally
+        {
+            try { if (File.Exists(file)) File.Delete(file); } catch { }
+        }
+    }
+}

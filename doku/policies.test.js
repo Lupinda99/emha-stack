@@ -65,6 +65,12 @@ test("Rolle: ausdrücklich gewinnt, sonst aus OS, Gerätetyp und Serverrollen", 
   assert.equal(p.deriveRole({ os: "Windows Server 2019", serverRoles: ["AD-Domain-Services", "DNS"] }), "domain-controller");
   assert.equal(p.deriveRole({ os: "Windows Server 2019", serverRoles: ["Hyper-V"] }), "hyper-v-host");
   assert.equal(p.deriveRole({}), "windows-workstation");
+  // Review 2026-09-23: so meldet der Agent die Rollen wirklich (Anzeigenamen, lokalisiert).
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Active Directory Domain Services", "DNS Server"] }), "domain-controller");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Active Directory-Domänendienste"] }), "domain-controller");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Remotedesktop-Sitzungshost"] }), "terminal-server");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", serverRoles: ["Hyper-V-Verwaltungstools", "Hyper-V-Modul für Windows PowerShell"] }), "windows-server");
+  assert.equal(p.deriveRole({ os: "Windows Server 2022", deviceType: "Domain Controller" }), "domain-controller");
 });
 
 test("Wartungsfenster: Samstag 22 Uhr + 4 h reicht bis Sonntag 2 Uhr", () => {

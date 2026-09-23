@@ -1,0 +1,101 @@
+// Befehle einreihen — die gemeinsame Stelle für alles, was NICHT ein Techniker über die allgemeine
+// Befehlsroute anlegt: Skriptläufe, Jobs, Automatik, Skript-Checks (Masterplan Kap. 71, 87, 89).
+//
+// Dieselben Regeln wie in server.js (POST /api/agents/:id/commands), in einer Funktion:
+//   - nur an aktive Agenten im Dienstmodus, die den Typ schon kennen (minAgent)
+//   - Geräterichtlinie (capability) muss zustimmen — sonst kein Befehl, sondern ein Grund
+//   - Feature Flag des Typs (flag) muss an sein
+//   - geheime Parameter verschlüsselt in secret_params, nie in params
+//   - jeder Befehl im Audit, der wartende Long-Poll wird geweckt
+//
+// Das NUTZERRECHT prüft diese Funktion nicht — sie kennt keinen Request. Das tun die Aufrufer
+// (Route: requirePermission; Job: beim Anlegen des Jobs; Automatik: das Recht, den Check zu
+// bearbeiten, trägt die Behebung).
+const commandState = require("./command-state");
+const featureFlags = require("./feature-flags");
+const policyStore = require("./policy-store");
+const commandBus = require("./lib/command-bus");
+const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+
+function secretAad(customerId) {
+  return fieldAad("rmm_commands", "secret_params", customerId);
+}
+
+// Prüft, ob ein Befehl an diesen Agenten gehen darf. Liefert null oder einen deutschen Grund.
+async function refusal(db, agent, type) {
+  const def = commandState.commandDef(type);
+  if (!def) return "Unbekannter Befehlstyp.";
+  if (!agent) return "Agent nicht gefunden.";
+  if (agent.status !== "active") return `Agent ist ${agent.status}.`;
+  if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") return "Agent läuft nicht als Dienst.";
+  if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
+    return `Agent ${agent.agent_version || "?"} ist zu alt (nötig ${def.minAgent}).`;
+  }
+  const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
+  if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) return `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+  // Massenschaden-Bremse (Kap. 162), dieselbe wie in server.js: nicht mehr als 20 offene
+  // Neustarts/Abschaltungen je Kunde — gerade ein Job über eine große Gruppe soll daran hängen.
+  if (type === "REBOOT" || type === "SHUTDOWN") {
+    const open = (await db.query(
+      `SELECT count(*)::int AS n FROM rmm_commands
+        WHERE customer_id = $1 AND type IN ('REBOOT', 'SHUTDOWN') AND status IN ('queued', 'delivered', 'running')`,
+      [agent.customer_id])).rows[0].n;
+    if (open >= 20) return "Zu viele offene Neustarts für diesen Kunden (Massenschaden-Bremse).";
+  }
+  if (def.capability) {
+    const eff = await policyStore.effectiveForAgent(db, agent);
+    const v = eff.values[def.capability];
+    const allowed = v === true || (typeof v === "string" && v !== "none" && (def.capabilityLevel !== "full" || v === "full"));
+    if (!allowed) return `Richtlinie erlaubt das nicht (${def.capability}, ${eff.sources[def.capability]?.label || "Standard"}).`;
+  }
+  return null;
+}
+
+// Legt den Befehl an. Liefert {id, expiresAt} oder {error}. Prüft refusal() selbst.
+async function enqueue(db, {
+  agent, type, params = {}, secrets = null, createdBy, source = "manual",
+  expiresAt = null, scriptVersionId = null, jobRunId = null, logAudit = null, auditDetail = "",
+}) {
+  const why = await refusal(db, agent, type);
+  if (why) return { error: why };
+  const def = commandState.commandDef(type);
+  const paramError = commandState.validateParams(type, params);
+  if (paramError) return { error: paramError };
+
+  const secretText = secrets && Object.keys(secrets).length
+    ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))
+    : "";
+  const { rows } = await db.query(
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
+                               script_version_id, job_run_id, secret_params)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11)
+     RETURNING id, expires_at`,
+    [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
+     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText]
+  );
+  if (logAudit) {
+    const secretNote = secrets && Object.keys(secrets).length ? ` + geheim: ${Object.keys(secrets).join(", ")}` : "";
+    await logAudit(db, {
+      customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
+      action: "command-created", agentId: agent.id, deviceId: agent.general_device_id || undefined,
+      detail: (auditDetail || `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`) + secretNote + (source !== "manual" ? ` [${source}]` : ""),
+      actor: createdBy || "system",
+    });
+  }
+  commandBus.notifyAgent(agent.id);
+  return { id: rows[0].id, expiresAt: rows[0].expires_at };
+}
+
+// Für die Zustellung (agent-api.js): die geheimen Parameter eines Befehls entschlüsseln.
+function openSecrets(row) {
+  if (!row.secret_params) return {};
+  try {
+    const plain = decryptField(row.secret_params, secretAad(row.customer_id));
+    const parsed = JSON.parse(plain);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+module.exports = { enqueue, refusal, openSecrets, secretAad };
