@@ -106,12 +106,12 @@ test("Migration 5 hebt Altbestand an: billable=1 → AZ0, billable=0 → AZOB, c
     { minutes: 30, billable: 1, activity_type: "AZ0", location: "remote", created_by: "alt" },
     { minutes: 20, billable: 0, activity_type: "AZOB", location: "remote", created_by: "alt" },
   ]);
-  assert.deepEqual(AT.list(db).map((t) => t.code), ["AZ0", "AZG", "MSP1", "MSP2", "MSP3", "AZOB", "AZN", "ANF"]);
+  assert.deepEqual(AT.list(db).map((t) => t.code), ["AZ0", "AZG", "MSP1", "MSP2", "MSP3", "AZOB", "AZN", "ANF", "RZ"]);
   // Kein Takt ab Werk: der Altbestand (jetzt AZ0) rechnet im Nachweis genau wie vorher.
   assert.ok(AT.list(db).every((t) => t.roundMinutes === 0));
   // Idempotent: ein zweiter Start ändert nichts und wirft nicht.
   assert.doesNotThrow(() => migrate(db));
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_types").get().n, 8);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_types").get().n, 9);
   const contractCols = db.prepare("PRAGMA table_info(contracts)").all().map((c) => c.name);
   assert.ok(contractCols.includes("default_activity_type"));
 });
@@ -166,7 +166,7 @@ test("doku-Benutzer: 404 (Endpunkt fehlt noch) heißt nur Geräte; Geheimfelder 
 test("Zeitarten-API: alle lesen, nur Admin schreibt, Kürzel doppelt 409, benutzt nicht löschbar", async () => {
   const list = await call("GET", "/api/activity-types", { headers: USER });
   assert.equal(list.status, 200);
-  assert.equal(list.data.activityTypes.length, 8);
+  assert.equal(list.data.activityTypes.length, 9);
   assert.equal(list.data.default.code, "AZ0");
   assert.equal((await call("POST", "/api/activity-types", { headers: USER, body: { code: "REISE", label: "Reisezeit" } })).status, 403);
   const created = await call("POST", "/api/activity-types", { body: { code: "reise", label: "Reisezeit", billable: true, countsQuota: false, factor: 0.5, roundMinutes: 30, sort: 90 } });

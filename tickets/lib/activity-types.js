@@ -20,6 +20,10 @@ const DEFAULT_TYPES = [
   { code: "AZOB", label: "AZ ohne Berechnung (Kulanz/intern)", billable: 0, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 60 },
   { code: "AZN", label: "AZ Notdienst / außerhalb Geschäftszeit", billable: 1, countsQuota: 1, factor: 1.5, roundMinutes: 0, sort: 70 },
   { code: "ANF", label: "Anfahrt", billable: 1, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 80 },
+  // 2026-09-23 (Reisezeit-Runde): Reisezeit ist eine Tätigkeit mit dieser Zeitart — abrechenbar,
+  // zählt aber nicht aufs Vertragskontingent (wie ANF). km und Reiseart hängen als eigene Spalten
+  // an der Zeile, siehe lib/travel.js.
+  { code: "RZ", label: "RZ – Reisezeit", billable: 1, countsQuota: 0, factor: 1, roundMinutes: 0, sort: 85 },
 ];
 
 // Zeitart, wenn nichts anderes bestimmt ist (Vertragsvorgabe, zuletzt benutzte).

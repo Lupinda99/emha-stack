@@ -286,7 +286,8 @@ function activitySummaryHtml(t) {
   if (!t.timeEntries.length) return "";
   const parts = t.activitySummary.map((s) => `<span class="act-sum-item">${activityPillHtml(s.code, { label: s.label, withWord: false })} ${fmtHm(s.minutes)}</span>`);
   const billedNote = t.billedMinutes !== t.billableMinutes ? ` <span class="muted">(abgerechnet ${fmtHm(t.billedMinutes)} nach Takt/Faktor)</span>` : "";
-  return `<p class="act-sum">${parts.join('<span class="act-sep" aria-hidden="true">·</span>')}<span class="act-sep" aria-hidden="true">·</span><span>gesamt <strong>${fmtHm(t.totalMinutes)}</strong>, abrechenbar <strong>${fmtHm(t.billableMinutes)}</strong>${billedNote}</span></p>`;
+  const kmNote = t.totalKm > 0 ? ` <span class="act-sep" aria-hidden="true">·</span> <span>${t.totalKm.toLocaleString("de-DE")} km</span>` : "";
+  return `<p class="act-sum">${parts.join('<span class="act-sep" aria-hidden="true">·</span>')}<span class="act-sep" aria-hidden="true">·</span><span>gesamt <strong>${fmtHm(t.totalMinutes)}</strong>, abrechenbar <strong>${fmtHm(t.billableMinutes)}</strong>${billedNote}</span>${kmNote}</p>`;
 }
 
 function mayEditActivity(e) {
@@ -305,13 +306,14 @@ function activityTableHtml(entries) {
       const billed = e.billable && e.billedMinutes !== e.minutes ? `<span class="act-billed">abgerechnet ${fmtHm(e.billedMinutes)}</span>` : "";
       const noBill = e.billable ? "" : `<span class="act-billed">ohne Berechnung</span>`;
       const meta = [LOCATION_LABELS[e.location] || e.location, e.startedAt && e.endedAt ? `${e.startedAt}–${e.endedAt}` : ""].filter(Boolean).join(" · ");
+      const travelMeta = e.activityType === TRAVEL_TYPE_CODE ? travelMetaHtml(e) : "";
       return `<tr>
         <td data-label="Datum" class="date-cell">${fmtDay(e.workedOn)}</td>
         <td data-label="Zeitart">${activityPillHtml(e.activityType, { label: e.activityLabel })}</td>
         <td data-label="Dauer" class="num"><strong>${fmtHm(e.minutes)}</strong>${billed}${noBill}</td>
         <td data-label="Mitarbeiter">${escapeHtml(e.authorName || e.author)}</td>
         <td data-label="Betrifft">${e.subject ? `${e.subject.kind === "user" ? '<span class="sr-only">Benutzer: </span>' : e.subject.kind === "device" ? '<span class="sr-only">Gerät: </span>' : ""}${escapeHtml(e.subject.name)}` : '<span class="muted">—</span>'}</td>
-        <td data-label="Beschreibung" class="act-desc-cell"><span class="act-desc-text">${escapeHtml(e.description || "—")}</span>${meta ? `<span class="act-meta">${escapeHtml(meta)}</span>` : ""}${e.internalNote ? `<span class="act-note"><span class="badge">intern</span> ${escapeHtml(e.internalNote)}</span>` : ""}</td>
+        <td data-label="Beschreibung" class="act-desc-cell"><span class="act-desc-text">${escapeHtml(e.description || "—")}</span>${meta ? `<span class="act-meta">${escapeHtml(meta)}</span>` : ""}${travelMeta ? `<span class="act-meta">${travelMeta}</span>` : ""}${e.internalNote ? `<span class="act-note"><span class="badge">intern</span> ${escapeHtml(e.internalNote)}</span>` : ""}</td>
         <td class="no-print act-actions">${mayEditActivity(e) ? `<div class="more-menu">
           <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="am-${e.id}" aria-label="Aktionen für die Tätigkeit vom ${fmtDay(e.workedOn)}">${DOTS_ICON}</button>
           <div class="menu more-menu-list" id="am-${e.id}" role="menu" hidden>

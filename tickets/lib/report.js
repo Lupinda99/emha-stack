@@ -34,7 +34,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
   const rows = db
     .prepare(
       `SELECT e.id, e.ticket_id, e.contract_id, e.author, e.minutes, e.billable, e.description, e.worked_on,
-              e.activity_type, e.started_at, e.ended_at, e.location, e.subject_kind, e.subject_ref_json,
+              e.activity_type, e.started_at, e.ended_at, e.location, e.subject_kind, e.subject_ref_json, e.km,
               t.number, t.title, t.status, t.category, u.name AS author_name
        FROM time_entries e
        JOIN tickets t ON t.id = e.ticket_id
@@ -46,7 +46,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
 
   const types = AT.typeMap(db);
   const byTicket = new Map();
-  const totals = { minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, billedMinutes: 0, entries: rows.length };
+  const totals = { minutes: 0, billableMinutes: 0, nonBillableMinutes: 0, billedMinutes: 0, entries: rows.length, km: 0 };
   const allEntries = [];
   for (const e of rows) {
     // Abrechenbar entscheidet die Zeitart; die Spalte `billable` ist nur ihr Abbild. Dieselbe
@@ -60,6 +60,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
       startedAt: e.started_at || null, endedAt: e.ended_at || null,
       location: e.location || "remote",
       subjectKind: e.subject_kind || null, subjectName: subject && subject.name ? subject.name : null,
+      km: e.km != null ? e.km : null,
       ticketId: e.ticket_id, ticketNumber: e.number, ticketTitle: e.title,
     };
     allEntries.push(entry);
@@ -80,6 +81,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
       t.nonBillableMinutes += e.minutes;
       totals.nonBillableMinutes += e.minutes;
     }
+    totals.km = addKm(totals.km, entry.km);
     t.entries.push(entry);
   }
 
@@ -126,6 +128,7 @@ function groupByActivity(report, types = new Map()) {
           sort: type ? type.sort : DEFAULT_SORT.has(code) ? DEFAULT_SORT.get(code) : 9999,
           minutes: 0,
           billedMinutes: 0,
+          km: 0,
           entries: [],
         });
       }
@@ -133,6 +136,7 @@ function groupByActivity(report, types = new Map()) {
       const billed = e.billedMinutes != null ? e.billedMinutes : e.billable ? e.minutes : 0;
       g.minutes += e.minutes;
       g.billedMinutes += billed;
+      g.km = addKm(g.km, e.km);
       g.entries.push({ ...e, billedMinutes: billed, ticketNumber: e.ticketNumber != null ? e.ticketNumber : t.number, ticketTitle: e.ticketTitle || t.title });
     }
   }
@@ -150,10 +154,24 @@ function csvCell(v) {
   return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const CSV_HEADER = ["Zeitart", "Zeitart-Bezeichnung", "Ticket", "Titel", "Datum", "Mitarbeiter", "Betrifft", "Ort", "Beschreibung", "Minuten erfasst", "Minuten abgerechnet", "Abrechnung"];
+// „Kilometer" steht am Ende (nicht zwischen den bestehenden Spalten), damit ein vorhandener
+// CSV-Import beim Kunden nicht plötzlich in der falschen Spalte landet.
+const CSV_HEADER = ["Zeitart", "Zeitart-Bezeichnung", "Ticket", "Titel", "Datum", "Mitarbeiter", "Betrifft", "Ort", "Beschreibung", "Minuten erfasst", "Minuten abgerechnet", "Abrechnung", "Kilometer"];
 
 function billingWord(billable) {
   return billable ? "abrechenbar" : "ohne Berechnung";
+}
+
+// Leere Zelle statt „0", wenn keine Kilometer erfasst sind — eine 0 läse sich wie „keine
+// Reisezeit", dabei ist die Spalte für alle anderen Zeitarten einfach ohne Bedeutung.
+function kmCell(km) {
+  return km ? km.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "";
+}
+
+// Kilometer-Summen auf eine Nachkommastelle runden — sonst stünde nach ein paar Zeilen ein
+// Gleitkomma-Rest (40.000000001) in CSV und PDF. Fehlende km (null) lassen die Summe stehen.
+function addKm(sum, km) {
+  return km ? Math.round((sum + km) * 10) / 10 : sum;
 }
 
 function toCsv(report) {
@@ -165,14 +183,15 @@ function toCsv(report) {
       add([
         g.code, g.label, `T-${e.ticketNumber}`, e.ticketTitle, e.workedOn, e.authorName, e.subjectName || "",
         LOCATION_WORDS[e.location] || e.location || "", e.description || "", e.minutes, g.billable ? e.billedMinutes : "", billingWord(g.billable),
+        kmCell(e.km),
       ]);
     }
-    add([g.code, `Summe ${g.label}`, "", "", "", "", "", "", "", g.minutes, g.billable ? g.billedMinutes : "", billingWord(g.billable)]);
+    add([g.code, `Summe ${g.label}`, "", "", "", "", "", "", "", g.minutes, g.billable ? g.billedMinutes : "", billingWord(g.billable), kmCell(g.km)]);
   }
   const billed = report.totals.billedMinutes != null ? report.totals.billedMinutes : report.totals.billableMinutes;
-  add(["Summe", "", "", "", "", "", "", "", "", report.totals.minutes, billed, ""]);
-  add(["Summe abrechenbar", "", "", "", "", "", "", "", "", report.totals.billableMinutes, billed, "abrechenbar"]);
-  add(["Summe ohne Berechnung", "", "", "", "", "", "", "", "", report.totals.nonBillableMinutes, "", "ohne Berechnung"]);
+  add(["Summe", "", "", "", "", "", "", "", "", report.totals.minutes, billed, "", kmCell(report.totals.km)]);
+  add(["Summe abrechenbar", "", "", "", "", "", "", "", "", report.totals.billableMinutes, billed, "abrechenbar", ""]);
+  add(["Summe ohne Berechnung", "", "", "", "", "", "", "", "", report.totals.nonBillableMinutes, "", "ohne Berechnung", ""]);
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 
@@ -182,4 +201,4 @@ function validateRange(from, to) {
   return null;
 }
 
-module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, LOCATION_WORDS };
+module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, kmCell, addKm, LOCATION_WORDS };

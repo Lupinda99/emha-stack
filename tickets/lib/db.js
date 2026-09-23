@@ -434,6 +434,20 @@ const MIGRATIONS = [
       DEFAULT_TEAMS.forEach((name, i) => insert.run(name, (i + 1) * 10, now));
     },
   },
+  // 2026-09-23 (Reisezeit-Runde): Reisezeit ist eine Tätigkeit mit der neuen Zeitart RZ
+  // (lib/activity-types.js) — km und Reiseart sind zwei zusätzliche, rein additive Spalten an
+  // time_entries. seedDefaults() ist idempotent (INSERT OR IGNORE): eine Datenbank, die RZ schon
+  // über Migration 5 bekommen hat (weil DEFAULT_TYPES inzwischen RZ enthält), bleibt unangetastet.
+  {
+    version: 7,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE time_entries ADD COLUMN km REAL;
+        ALTER TABLE time_entries ADD COLUMN travel_mode TEXT;
+      `);
+      require("./activity-types").seedDefaults(db);
+    },
+  },
   // 2026-09-23: Planung — Termine am Ticket (Vorbild Altsystem „Planungs-Zeiten") und die
   // Wochenansicht nach Technikern. Ein Termin gehört einer Person ODER einer Gruppe (mindestens
   // eins, geprüft in lib/appointments.js). Zeiten als ms seit Epoche wie überall in tickets.
