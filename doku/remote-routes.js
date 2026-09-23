@@ -68,7 +68,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const eff = await policyStore.effectiveForAgent(pool, agent);
     if (eff.values.remoteConsent === "disabled") return res.status(403).json({ error: `Fernsteuerung ist für dieses Gerät gesperrt (Richtlinie, ${eff.sources.remoteConsent?.label}).` });
     const group = groupFor(eff.values.remoteConsent);
-    const url = `https://${HOST}/meshagents?id=4&meshid=${encodeURIComponent(MESH[group])}&installflags=0`;
+    // Die IDs liegen URL-kodiert in .env (remote-setup.sh: $ und @ wären dort sonst Variablen).
+    const url = `https://${HOST}/meshagents?id=4&meshid=${MESH[group]}&installflags=0`;
     const out = await commandQueue.enqueue(pool, {
       agent, type: "REMOTE_INSTALL", params: { url, group }, createdBy: currentUser(req), logAudit,
       auditDetail: `Fernsteuerung einrichten (${group === "consent" ? "mit Zustimmung" : "ohne Rückfrage"})`,
