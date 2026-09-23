@@ -104,12 +104,17 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 .know-toolbar input[type="search"] { flex: 1 1 18rem; max-width: 30rem; margin: 0; }
 .know-toolbar select { width: auto; max-width: 200px; min-height: 44px; margin: 0; }
 .know-toolbar > .btn { min-height: 44px; white-space: nowrap; }
-.saved-searches-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+/* Bis 2026-09-23 stand hier `margin-left: auto`, das riss die Gruppe rechtsbündig aus der Zeile,
+   während Suche/Filter linksbündig blieben (Nutzer-Feedback: „sieht bisschen wild aus"). Jetzt ist
+   die Gruppe ein Werkzeug wie jedes andere in derselben `.toolbar`-Zeile: gleiche Höhe (44px per
+   .know-toolbar select), gleiche Grundlinie (align-items: center vom Elternelement), bricht mit den
+   übrigen Feldern zusammen um statt allein nach rechts abzuwandern. */
+.saved-searches-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .saved-searches-group select { max-width: 220px; }
 @media (max-width: 640px) {
   .know-toolbar input[type="search"], .know-toolbar > .btn { flex: 1 1 100%; max-width: none; }
   .know-toolbar > select { flex: 1 1 40%; max-width: none; min-width: 0; }
-  .saved-searches-group { margin-left: 0; width: 100%; }
+  .saved-searches-group { width: 100%; }
   .saved-searches-group select { flex: 1; max-width: none; }
 }
 .tags-fold { margin-top: var(--space-3); }

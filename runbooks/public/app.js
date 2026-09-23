@@ -69,9 +69,12 @@ const STATUS_MARK = { offen: "–", in_arbeit: "›", erledigt: "✓", abgebroch
 const STATUS_BADGE = { offen: "", in_arbeit: "badge-info", erledigt: "badge-ok", abgebrochen: "badge-danger" };
 function statusBadge(run) {
   const s = run.status;
+  // In eine `.badges`-Hülle statt lose Spans mit Leerzeichen dazwischen: eine <td> ist kein
+  // Flex-Kontext, ohne Hülle überlappten sich Status- und Überfällig-Badge beim Zeilenumbruch
+  // (Nutzer-Befund 2026-09-23, Übersicht „Überfällig" + Durchläufe-Liste).
   let html = `<span class="badge ${STATUS_BADGE[s] || ""}">${STATUS_MARK[s] || ""} ${STATUS_LABELS[s] || s}</span>`;
-  if (run.overdue) html += ` <span class="badge badge-warn">! Überfällig</span>`;
-  return html;
+  if (run.overdue) html += `<span class="badge badge-warn">! Überfällig</span>`;
+  return `<span class="badges">${html}</span>`;
 }
 function progressHtml(p, { large = false } = {}) {
   const done = p.total > 0 && p.finished === p.total;
