@@ -601,6 +601,13 @@ window.opsAssistantAllowedActions = [
 
 function route() {
   closeRowMoreMenu();
+  // Eine offene Portauswahl im Schrank-Editor gehört an die jeweilige Seite — beim Verlassen
+  // (auch per Zurück-Link, nicht nur Esc) verfällt sie, statt unsichtbar hängen zu bleiben.
+  if (pendingPortId !== null) pendingPortId = null;
+  if (rackEscHandler) {
+    document.removeEventListener("keydown", rackEscHandler);
+    rackEscHandler = null;
+  }
   window.opsAssistantContext = null;
   const [rawHash, queryString] = window.location.hash.slice(1).split("?");
   const hash = rawHash || "/";
@@ -1827,6 +1834,10 @@ async function renderCustomerDashboard(customerId, opts = {}) {
 
 // --- Schrank-Editor (rack elevation view) ---
 let pendingPortId = null;
+// Esc bricht die Portauswahl ab (Nutzerwunsch 2026-09-23). Ein einziger, global registrierter
+// Zuhörer statt einem pro Render: vor jedem renderRackView() wird der alte abgemeldet und durch
+// einen neuen mit frischem Closure (rack/devices/connections/templates) ersetzt.
+let rackEscHandler = null;
 let autoOpenAddDeviceForRack = null;
 let draggedDeviceId = null;
 let dragGrabOffsetPx = 0;
@@ -2153,6 +2164,22 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
   });
 }
 
+// Hinweiszeile über dem Schrank: normalerweise die kurze Erklärung, während eine Portauswahl
+// läuft stattdessen Startpunkt + Anleitung (Nutzerwunsch 2026-09-23 — ersetzt die frühere
+// Beschriftungsabfrage beim ersten Klick, die jetzt entfällt). `aria-live` sagt Screenreadern
+// auch ohne Fokuswechsel, dass jetzt ein Zielport gefragt ist.
+function rackHintHtml(pendingInfo) {
+  if (!pendingInfo) {
+    return `<p class="muted no-print">Klick auf einen freien Port markiert ihn als Startpunkt, Klick auf einen zweiten freien Port verbindet beide. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>`;
+  }
+  return `<p class="muted no-print rack-hint-pending" role="status" aria-live="polite">
+    › Startpunkt: <strong>${escapeHtml(pendingInfo.device.name)}, Port ${pendingInfo.port.port_number}</strong> —
+    jetzt Zielport wählen. Esc oder Klick auf den Startport bricht ab.
+    <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cross">Gegenstelle in anderem Schrank…</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="rack-hint-cancel">Abbrechen</button>
+  </p>`;
+}
+
 function renderRackView(rack, devices, connections, templates) {
   const typesUsed = [...new Set(devices.map((d) => d.type))];
   setHeaderPath([rack.customer_name, `#/kunden/${rack.customer_id}`], rack.name);
@@ -2214,7 +2241,7 @@ function renderRackView(rack, devices, connections, templates) {
   }</button>
       </div>
     </div>
-    <p class="muted no-print">Klick auf einen freien Port, dann auf einen zweiten freien Port, um eine Verbindung zu dokumentieren. Klick auf einen belegten Port zeigt die Verbindung. Geräte lassen sich per Drag &amp; Drop verschieben.</p>
+    ${rackHintHtml(pendingPortId !== null ? findPort(devices, pendingPortId) : null)}
     <div class="rack-print-header">
       <div>
         <strong>${escapeHtml(rack.customer_name)} · ${escapeHtml(rack.name)}</strong>
@@ -2278,6 +2305,31 @@ function renderRackView(rack, devices, connections, templates) {
         : ""
     }
   `;
+
+  // Solange ein Startport vorgemerkt ist: Esc bricht ab (global, damit der Fokus nicht extra auf
+  // dem Port liegen muss), die beiden Knöpfe im Hinweisstreifen decken ab, was vorher im
+  // entfallenen Popover steckte (Gegenstelle in anderem Schrank / Abbrechen).
+  if (rackEscHandler) document.removeEventListener("keydown", rackEscHandler);
+  rackEscHandler = (ev) => {
+    if (ev.key !== "Escape" || pendingPortId === null) return;
+    pendingPortId = null;
+    renderRackView(rack, devices, connections, templates);
+  };
+  document.addEventListener("keydown", rackEscHandler);
+  document.getElementById("rack-hint-cross")?.addEventListener("click", () => {
+    const startId = pendingPortId;
+    openRackTargetPicker(rack.customer_id, {
+      excludePortId: startId,
+      onPick: (targetPortId, targetText) => {
+        pendingPortId = null;
+        openCreateConnectionDialog(rack, devices, connections, templates, startId, targetPortId, targetText);
+      },
+    });
+  });
+  document.getElementById("rack-hint-cancel")?.addEventListener("click", () => {
+    pendingPortId = null;
+    renderRackView(rack, devices, connections, templates);
+  });
 
   view.querySelectorAll(".port").forEach((el) => {
     el.addEventListener("click", () => onPortClick(Number(el.dataset.portId), rack, devices, connections, templates));
@@ -2622,7 +2674,8 @@ function renderDevice(device, connections, rack, showPortLabels) {
 
   function portButton(p, displayLabel) {
     const conn = connections.find((c) => c.port_a_id === p.id || c.port_b_id === p.id);
-    const cls = ["port", p.kind === "sfp" ? "sfp" : "", conn ? "connected" : p.id === pendingPortId ? "pending" : ""]
+    const isPending = !conn && p.id === pendingPortId;
+    const cls = ["port", p.kind === "sfp" ? "sfp" : "", conn ? "connected" : isPending ? "pending" : ""]
       .filter(Boolean)
       .join(" ");
     const kindLabel = p.kind === "sfp" ? "SFP " + displayLabel.slice(1) : "Port " + displayLabel;
@@ -2640,6 +2693,8 @@ function renderDevice(device, connections, rack, showPortLabels) {
       ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — verbunden${peerText ? " → " + peerText : ""}${
           vlanInfo ? ", " + vlanInfo : ""
         }${conn.speed ? ", " + conn.speed : ""}`
+      : isPending
+      ? `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — Startpunkt, jetzt Zielport wählen (Esc bricht ab)`
       : `${kindLabel}${p.label ? " (" + p.label + ")" : ""} — frei`;
     const style = vlanColorMode && conn && conn.vlan ? ` style="background:${vlanColor(conn.vlan)};border-color:${vlanColor(conn.vlan)}"` : "";
     // Die Beschriftung steht unter der Nummer (Spec §5.2) und wird per text-overflow gekürzt; im
@@ -2794,30 +2849,15 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     return;
   }
 
-  // Freier Port, noch nichts vorgemerkt: erst fragen, was gemeint ist (Spec §5.2) — beschriften,
-  // im selben Schrank verbinden oder die Gegenstelle in einem anderen Schrank suchen. Das
-  // bisherige „ein Klick merkt den Port vor" steckt im Knopf „Verbindung anlegen".
+  // Freier Port, noch nichts vorgemerkt: der Klick markiert ihn direkt als Startpunkt — keine
+  // Rückfrage mehr davor (Nutzerwunsch 2026-09-23: „beim ersten Klick auf den ersten Port kommt
+  // eine Beschriftungsabfrage — die kann weg, die kommt ja am Ende schon"). Die Beschriftung steht
+  // jetzt im Abschlussdialog (openCreateConnectionDialog), zusammen mit „Gegenstelle in anderem
+  // Schrank", die aus dem Hinweisstreifen erreichbar ist, solange ein Port vorgemerkt ist.
   if (pendingPortId === null) {
-    const portEl = view.querySelector(`.port[data-port-id="${portId}"]`);
-    if (!portEl) return;
-    openRackPortPopover(portEl, {
-      port: found.port,
-      device: found.device,
-      canWrite: meState.canWrite,
-      onConnect: () => {
-        pendingPortId = portId;
-        renderRackView(rack, devices, connections, templates);
-      },
-      onCrossRack: () => {
-        openRackTargetPicker(rack.customer_id, {
-          excludePortId: portId,
-          onPick: (targetPortId, targetText) => {
-            openCreateConnectionDialog(rack, devices, connections, templates, portId, targetPortId, targetText);
-          },
-        });
-      },
-      onSaved: () => renderRackEditor(rack.id),
-    });
+    if (!meState.canWrite) return; // nur zum Ansehen da — der Titel zeigt die Beschriftung schon
+    pendingPortId = portId;
+    renderRackView(rack, devices, connections, templates);
     return;
   }
   if (pendingPortId === portId) {
@@ -2826,7 +2866,9 @@ async function onPortClick(portId, rack, devices, connections, templates) {
     return;
   }
 
-  openCreateConnectionDialog(rack, devices, connections, templates, pendingPortId, portId, "");
+  const wasPending = pendingPortId;
+  pendingPortId = null;
+  openCreateConnectionDialog(rack, devices, connections, templates, wasPending, portId, "");
 }
 
 // Der Dialog „Verbindung anlegen" — seit Runde 3 eine eigene Funktion, weil ihn zwei Wege
@@ -2878,7 +2920,34 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
         <button type="submit" class="btn btn-primary">Verbinden</button>
       </div>
     </form>
+    ${
+      meState.canWrite
+        ? `<hr>
+    <h3>Beschriftung</h3>
+    ${rackPortLabelFieldHtml("cl-a", `Diese Seite (Port ${aFound.port.port_number})`, aFound.port.label || "", true)}
+    ${rackPortLabelFieldHtml(
+      "cl-b",
+      bFound ? `Gegenstelle (Port ${bFound.port.port_number})` : "Gegenstelle",
+      bFound ? bFound.port.label || "" : "",
+      true
+    )}`
+        : ""
+    }
   `);
+  // Wie beim Dialog eines schon belegten Ports: eine unabhängig gespeicherte Beschriftung muss bei
+  // „Abbrechen" trotzdem sichtbar werden — dafür reicht ein Re-Render mit den alten `devices` aus
+  // dem Closure nicht, es braucht den vollen Neuladen (renderRackEditor).
+  let labelChanged = false;
+  const markLabelChanged = () => {
+    labelChanged = true;
+  };
+  if (meState.canWrite) {
+    // Unabhängig vom Verbinden-Formular speicherbar (eigener Knopf je Seite) — wie im
+    // Verbindungsdialog eines schon belegten Ports. So kommt die Beschriftung wirklich am Ende
+    // des Anlegens, statt vorher als eigene Abfrage zu stehen (Nutzerwunsch 2026-09-23).
+    wireRackPortLabelField("cl-a", aId, markLabelChanged);
+    wireRackPortLabelField("cl-b", bId, markLabelChanged);
+  }
   const trunkCheckbox = document.getElementById("conn-trunk");
   const taggedRow = document.getElementById("conn-tagged-row");
   const vlanLabel = document.getElementById("conn-vlan-label");
@@ -2891,7 +2960,8 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
   document.getElementById("conn-cancel").addEventListener("click", () => {
     pendingPortId = null;
     closeDialog();
-    renderRackView(rack, devices, connections, templates);
+    if (labelChanged) renderRackEditor(rack.id);
+    else renderRackView(rack, devices, connections, templates);
   });
   document.getElementById("conn-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -3903,22 +3973,32 @@ function drawItDoku(customerId, locations) {
     if (!itDokuActiveLocationId) {
       // Ohne Standort gibt es keine Netzwerkübersicht — die VLANs hängen am Kunden und stehen
       // trotzdem da, sonst wäre der Reiter hier komplett leer.
+      const vlanOpenNoStandort = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", true) : true;
       contentEl.innerHTML = `
         <p class="muted">Noch kein Standort angelegt — über „Mehr → Standort anlegen" einen anlegen.</p>
-        <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", true)}</div>`;
+        <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", vlanOpenNoStandort)}</div>`;
       renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
+      wireNetzFoldPersistence(contentEl);
       return;
     }
     // Stammdaten (Netzwerk, Domäne, Systeme & Dienste) oben; WLAN, IP-Plan und VLANs darunter als
-    // aufklappbare Abschnitte (Vertrag Abschnitt 3): WLAN offen, IP-Plan zu, VLANs zu — jeweils
-    // mit Anzahl im Titel, damit man ohne Aufklappen sieht, ob etwas drinsteht.
+    // aufklappbare Abschnitte (Vertrag Abschnitt 3): alle drei standardmäßig zu (Nutzerwunsch
+    // 2026-09-23: „WLAN muss nicht immer ausgeklappt sein"), IP-Plan geht bei ?open=ipplan/Deep-Link
+    // trotzdem auf. Zustand je Abschnitt landet in localStorage (window.stackFold, shared/fold.js)
+    // und bleibt so je Browser erhalten — jeweils mit Anzahl im Titel, damit man ohne Aufklappen
+    // sieht, ob etwas drinsteht.
+    const wlanOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-wlan", false) : false;
+    const ipplanOpen =
+      focusIpPlan || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-ipplan", false) : false);
+    const vlanOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", false) : false;
     contentEl.innerHTML = `
       <div id="netz-overview-mount"></div>
       <div class="netz-folds">
-        ${netzFoldHtml("wlan", "WLAN", true)}
-        ${netzFoldHtml("ipplan", "IP-Plan", focusIpPlan)}
-        ${netzFoldHtml("vlan", "VLANs", false)}
+        ${netzFoldHtml("wlan", "WLAN", wlanOpen)}
+        ${netzFoldHtml("ipplan", "IP-Plan", ipplanOpen)}
+        ${netzFoldHtml("vlan", "VLANs", vlanOpen)}
       </div>`;
+    wireNetzFoldPersistence(contentEl);
     renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
     renderWlanSection(document.getElementById("netz-fold-wlan-body"), itDokuActiveLocationId).catch((err) => {
       document.getElementById("netz-fold-wlan-body").innerHTML = `<p class="muted">WLANs konnten nicht geladen werden: ${escapeHtml(err.message)}</p>`;
@@ -3982,6 +4062,18 @@ function netzFoldHtml(key, title, open) {
 function setNetzFoldCount(key, text) {
   const el = document.getElementById(`netz-fold-${key}-count`);
   if (el) el.textContent = text === "" || text === null || text === undefined ? "" : `(${text})`;
+}
+// Merkt sich Auf/Zu je Abschnitt (WLAN/IP-Plan/VLANs) je Browser (Nutzerwunsch 2026-09-23).
+// window.stackFold (shared/fold.js) übernimmt nur das Speichern/Lesen, nicht das Verdrahten —
+// diese Abschnitte sind <details>, kein section.card, darum hier eine eigene, kurze Bindung.
+function wireNetzFoldPersistence(root) {
+  if (!window.stackFold) return;
+  root.querySelectorAll("details.fold[id^='netz-fold-']").forEach((details) => {
+    const key = details.id.replace("netz-fold-", "");
+    details.addEventListener("toggle", () => {
+      window.stackFold.save("doku.folds", "netz-" + key, details.open);
+    });
+  });
 }
 
 // Schränke als Reiter der Kundenseite (Übersicht-Runde 2026-09-22) — vorher die eigene Seite

@@ -437,11 +437,37 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .port:hover { border-color: var(--accent-solid); color: var(--text); }
 .port.connected { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-contrast); }
 .port.pending {
+  position: relative;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
   outline: 2px solid var(--accent-solid);
   outline-offset: 1px;
+}
+/* Startpunkt-Zeichen (Nutzerwunsch 2026-09-23): Status nie nur per Farbe, deshalb zusätzlich ein
+   Zeichen aus dem erlaubten Satz (✓ ✕ ! – • ›). Innerhalb des 22px/18px-Kästchens platziert, damit
+   das overflow:hidden der Elternelemente (.port-area) es nicht abschneidet. */
+.port.pending::before {
+  content: "›";
+  position: absolute;
+  top: -1px;
+  right: 1px;
+  font-size: 8px;
+  line-height: 1;
+  font-weight: 700;
+}
+/* Der Hinweisstreifen während der Portauswahl: deutlich abgesetzt, mit denselben zwei Knöpfen, die
+   vorher im entfallenen Popover steckten (Gegenstelle in anderem Schrank / Abbrechen). */
+.rack-hint-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--accent-wash);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  color: var(--text);
 }
 /* Das Gegenstück des gerade überfahrenen Ports — so findet man das andere
    Kabelende, ohne die Schrankansicht zu verlassen. */

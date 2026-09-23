@@ -1,9 +1,14 @@
 // --- Schrank-Werkzeuge (Runde 3, Spec §5) -------------------------------------------------------
 //
 // Alles, was die Schrankansicht in Runde 3 dazubekommen hat, ohne dass app.js noch weiter wächst:
-// das Port-Popover mit Beschriftung, die Kaskade „Gegenstelle in anderem Schrank" (Schrank → Gerät
-// → freier Port), die Patchliste als Druckblatt, der Kompakt-Umschalter und die CSV/Druck-Ausgabe
-// der Kabelliste. app.js ruft von hier genau die Funktionen auf, die an seinen Nahtstellen stehen.
+// die Kaskade „Gegenstelle in anderem Schrank" (Schrank → Gerät → freier Port), die Patchliste als
+// Druckblatt, der Kompakt-Umschalter und die CSV/Druck-Ausgabe der Kabelliste. app.js ruft von hier
+// genau die Funktionen auf, die an seinen Nahtstellen stehen.
+// Das frühere Port-Popover („was ist gemeint: beschriften, verbinden, Gegenstelle anderswo") ist
+// seit 2026-09-23 weg (Nutzerwunsch: keine Beschriftungsabfrage mehr beim ersten Klick) — Klick auf
+// einen freien Port merkt ihn in app.js direkt als Startpunkt vor, die Beschriftung steht jetzt im
+// Abschlussdialog. Der kleine Popover-Baukasten (openRackPopover/closeRackPopover) bleibt stehen —
+// openRackMenu (Geräte-Überfallmenü) benutzt ihn weiter.
 //
 // Benutzt aus app.js: `api`, `escapeHtml`, `meState`. Geladen wird die Datei nach app.js;
 // aufgerufen wird hier beim Laden nichts.
@@ -209,58 +214,6 @@ function openRackMenu(anchorEl, items) {
       closeRackPopover();
       if (item && item.onClick) item.onClick();
     });
-  });
-  return el;
-}
-
-// --- Port-Popover -------------------------------------------------------------------------------
-//
-// Klick auf einen freien Port öffnete bis Runde 3 sofort den Verbindungsmodus. Jetzt fragt er
-// erst, was gemeint war (Spec §5.2): beschriften, im selben Schrank verbinden oder die Gegenstelle
-// in einem anderen Schrank suchen.
-// opts: {port, device, canWrite, onConnect, onCrossRack, onSaved}
-function openRackPortPopover(anchorEl, opts) {
-  const { port, device } = opts;
-  const kindLabel = port.kind === "sfp" ? "SFP-Port" : "Port";
-  const canWrite = opts.canWrite !== false;
-  const html = `
-    <div class="row"><strong>${escapeHtml(device.name)}</strong> · ${kindLabel} ${port.port_number}</div>
-    <div class="row muted">Zustand: frei</div>
-    ${
-      canWrite
-        ? `<label for="pp-label">Beschriftung</label>
-           <input id="pp-label" type="text" maxlength="120" value="${escapeHtml(port.label || "")}" placeholder="z.B. Dose 1.12">
-           <div id="pp-error" class="field-error"></div>
-           <div class="actions">
-             <button type="button" class="btn btn-ghost btn-sm" id="pp-save">Beschriftung speichern</button>
-             <button type="button" class="btn btn-primary btn-sm" id="pp-connect">Verbindung anlegen</button>
-           </div>
-           <div class="actions">
-             <button type="button" class="btn btn-ghost btn-sm" id="pp-cross">Gegenstelle in anderem Schrank…</button>
-           </div>`
-        : `<div class="row muted">Beschriftung: ${port.label ? escapeHtml(port.label) : "—"}</div>`
-    }
-  `;
-  const el = openRackPopover(anchorEl, html);
-  if (!el || !canWrite) return el;
-
-  el.querySelector("#pp-connect").addEventListener("click", () => {
-    closeRackPopover();
-    opts.onConnect();
-  });
-  el.querySelector("#pp-cross").addEventListener("click", () => {
-    closeRackPopover();
-    opts.onCrossRack();
-  });
-  el.querySelector("#pp-save").addEventListener("click", async () => {
-    const value = el.querySelector("#pp-label").value;
-    try {
-      await api(`/api/ports/${port.id}`, { method: "PATCH", body: JSON.stringify({ label: value }) });
-      closeRackPopover();
-      opts.onSaved();
-    } catch (err) {
-      el.querySelector("#pp-error").textContent = err.message;
-    }
   });
   return el;
 }
