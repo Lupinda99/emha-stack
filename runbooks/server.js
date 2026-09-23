@@ -13,6 +13,7 @@ const { getDb } = require("./lib/db");
 const { validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer } = require("./lib/validate");
 const { computeProgress, deriveStatus, isOverdue, applyStepPatch, STATUSES } = require("./lib/progress");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
+const { sameOriginGuard } = require("./lib/sameOrigin");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -293,6 +294,7 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
+  app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
