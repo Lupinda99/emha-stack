@@ -126,7 +126,7 @@
          scheitern (wixl meldet dazu nur ein nacktes "libmsi_query_execute"). Eine oeffentliche
          Eigenschaft braucht ohnehin keine Voreintragung — uebergeben wirkt sie so oder so, und
          ohne Uebergabe loest [ENROLLMENT_TOKEN] zu leer auf. Dann installiert das Paket nur die
-         Dateien, und die Registrierung holt man mit "EmhaCollector.exe --setup --enroll emha_…"
+         Dateien, und die Registrierung holt man mit "EmhaCollector.exe" mit den Schaltern setup und enroll (Token dahinter)
          nach. -->
 
     <!-- Takt der Messwerte in Minuten. Fuenf ist der Vorgabewert aus Kap. 101. -->
