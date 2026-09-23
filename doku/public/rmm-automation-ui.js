@@ -1,0 +1,766 @@
+// Skriptbibliothek, Skript- und Befehlsläufe am Gerät, Jobs, Massenaktionen
+// (Masterplan Kap. 65, 67, 73, 86–89, 93, 126). Agent-Ausbau 2026-09-23.
+//
+// Geladen NACH app.js und rmm-tools-ui.js; `api`, `escapeHtml`, `can`, `loadingHtml`, `openDialog`,
+// `closeDialog`, `rmmRun`, `rmmDialog`, `rmmStatusBadge`, `rmmErrorHtml`, `RMM_TOOLS` kommen von dort.
+"use strict";
+
+const SCRIPT_LANG = { powershell: "PowerShell", cmd: "CMD" };
+const RUN_STATUS = {
+  queued: ["info", "wartet"], delivered: ["info", "zugestellt"], running: ["warn", "läuft"],
+  success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], expired: ["warn", "abgelaufen"],
+  cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
+};
+const runBadge = (status) => { const [k, t] = RUN_STATUS[status] || ["info", status]; return rmmStatusBadge(k, t); };
+const fmtTime = (t) => (t ? new Date(t).toLocaleString("de-DE") : "–");
+
+// Auge und Kopieren für geheime Felder (Bauregel 4: maskiert, aufdecken, kopieren).
+const EYE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"></path><circle cx="12" cy="12" r="3"></circle></svg>';
+const COPY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+
+// Formularfelder für die Parameter einer Skriptversion. prefix trennt mehrere Formulare.
+function scriptArgsFieldsHtml(parameters, prefix, values = {}) {
+  if (!parameters || parameters.length === 0) return `<p class="muted" style="margin:0;">Dieses Skript hat keine Parameter.</p>`;
+  return parameters.map((p) => {
+    const id = `${prefix}-${p.name}`;
+    const label = `${escapeHtml(p.label || p.name)}${p.required ? " *" : ""}`;
+    const v = values[p.name] !== undefined ? values[p.name] : p.default !== undefined ? p.default : "";
+    const hint = `<p class="hint">Im Skript als <code>${p.type === "secret" ? "" : "$"}${escapeHtml(p.type === "secret" ? `$env:EMHA_${p.name.toUpperCase()}` : p.name)}</code>${p.type === "secret" ? " — wird verschlüsselt übertragen und nirgends angezeigt" : ""}</p>`;
+    if (p.type === "boolean") {
+      return `<div class="field"><label class="checkbox"><input type="checkbox" id="${id}" data-arg="${escapeHtml(p.name)}" data-type="boolean" ${v === true ? "checked" : ""}> ${label}</label>${hint}</div>`;
+    }
+    if (p.type === "choice") {
+      return `<div class="field"><label for="${id}">${label}</label><select id="${id}" data-arg="${escapeHtml(p.name)}" data-type="choice">
+        ${p.required ? "" : '<option value="">–</option>'}${p.choices.map((c) => `<option ${String(v) === c ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}</select>${hint}</div>`;
+    }
+    if (p.type === "secret") {
+      return `<div class="field"><label for="${id}">${label}</label>
+        <div class="cluster secret-field" style="flex-wrap:nowrap;">
+          <input id="${id}" type="password" autocomplete="off" data-arg="${escapeHtml(p.name)}" data-type="secret" style="flex:1;">
+          <button type="button" class="icon-btn" data-reveal="${id}" aria-label="Wert anzeigen" aria-pressed="false">${EYE_ICON}</button>
+          <button type="button" class="icon-btn" data-copy="${id}" aria-label="Wert kopieren">${COPY_ICON}</button>
+        </div>${hint}</div>`;
+    }
+    return `<div class="field"><label for="${id}">${label}</label>
+      <input id="${id}" ${p.type === "number" ? 'inputmode="decimal"' : ""} data-arg="${escapeHtml(p.name)}" data-type="${p.type}" value="${escapeHtml(String(v))}">${hint}</div>`;
+  }).join("");
+}
+
+function wireSecretButtons(root) {
+  root.querySelectorAll("[data-reveal]").forEach((b) => b.addEventListener("click", () => {
+    const input = document.getElementById(b.dataset.reveal);
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    b.setAttribute("aria-pressed", String(show));
+    b.setAttribute("aria-label", show ? "Wert verbergen" : "Wert anzeigen");
+  }));
+  root.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    const input = document.getElementById(b.dataset.copy);
+    try { await navigator.clipboard.writeText(input.value); b.setAttribute("aria-label", "Kopiert"); } catch { /* kein Zugriff aufs Clipboard */ }
+  }));
+}
+
+function collectArgs(root) {
+  const args = {};
+  root.querySelectorAll("[data-arg]").forEach((el) => {
+    if (el.dataset.type === "boolean") args[el.dataset.arg] = el.checked;
+    else if (el.value !== "") args[el.dataset.arg] = el.dataset.type === "number" ? Number(el.value.replace(",", ".")) : el.value;
+  });
+  return args;
+}
+
+function outputBlockHtml(text) {
+  if (!text) return `<p class="muted" style="margin:0;">(keine Ausgabe)</p>`;
+  return `<pre class="run-output">${escapeHtml(text)}</pre>`;
+}
+
+// --- Werkzeuge am Gerät: Skripte und Befehl ------------------------------------------------------
+
+function renderScriptsTool(panel, agent) {
+  panel.innerHTML = loadingHtml("Lädt Skripte …");
+  let list = [];
+  let selected = null;
+
+  async function load() {
+    try {
+      const [lib, runs] = await Promise.all([api("/api/rmm/scripts"), api(`/api/agents/${agent.id}/script-runs`)]);
+      list = lib.items.filter((s) => s.version_id);
+      draw(runs.items);
+    } catch (err) {
+      panel.innerHTML = rmmErrorHtml(err.message, false);
+    }
+  }
+
+  function draw(runs) {
+    panel.innerHTML = `
+      <section class="card stack">
+        <h2 style="margin:0;">Skript ausführen</h2>
+        ${list.length === 0 ? `<p class="muted" style="margin:0;">Die Bibliothek ist leer. ${can("rmm.scripts.edit") ? '<a href="#/rmm/skripte">Skript anlegen</a>' : ""}</p>` : `
+        <form id="run-form" class="stack">
+          <div class="field"><label for="run-script">Skript</label>
+            <select id="run-script"><option value="">– wählen –</option>${list.map((s) => `<option value="${s.id}" ${selected && selected.id === s.id ? "selected" : ""}>${escapeHtml(s.name)} (v${s.version}, ${SCRIPT_LANG[s.language]})</option>`).join("")}</select></div>
+          <div id="run-args" class="stack"></div>
+          <p class="field-error" id="run-error" role="alert" hidden></p>
+          <div class="cluster"><button type="submit" class="btn btn-primary" id="run-go" disabled>Ausführen</button>
+            <span class="muted" style="font-size:var(--fs-sm);">Läuft als SYSTEM. Nur wo die Richtlinie Skripte erlaubt.</span></div>
+        </form>`}
+      </section>
+      <section class="card" style="margin-top:var(--space-4);">
+        <h2 style="margin-top:0;">Letzte Läufe</h2>
+        ${runsListHtml(runs)}
+      </section>`;
+    const sel = panel.querySelector("#run-script");
+    if (!sel) return;
+    const argsBox = panel.querySelector("#run-args");
+    const go = panel.querySelector("#run-go");
+    const showArgs = () => {
+      selected = list.find((s) => String(s.id) === sel.value) || null;
+      go.disabled = !selected;
+      argsBox.innerHTML = selected ? scriptArgsFieldsHtml(selected.parameters || [], "arg") : "";
+      wireSecretButtons(argsBox);
+    };
+    sel.addEventListener("change", showArgs);
+    showArgs();
+    wireRunDetails(panel);
+    panel.querySelector("#run-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!selected) return;
+      const err = panel.querySelector("#run-error");
+      err.hidden = true;
+      if (!confirm(`„${selected.name}" v${selected.version} auf diesem Gerät ausführen?`)) return;
+      go.disabled = true;
+      go.textContent = "Läuft …";
+      try {
+        await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox), wait: 25 }) });
+        const runs = await api(`/api/agents/${agent.id}/script-runs`);
+        draw(runs.items);
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+        go.disabled = false;
+        go.textContent = "Ausführen";
+      }
+    });
+  }
+
+  load();
+}
+
+function runsListHtml(runs) {
+  if (!runs || runs.length === 0) return `<p class="muted" style="margin:0;">Noch keine Läufe.</p>`;
+  return `<ul class="run-list">${runs.map((r) => {
+    const what = r.type === "RUN_SCRIPT" ? `${escapeHtml(r.script_name || "Skript")} v${r.script_version || "?"}` : r.type === "RUN_POWERSHELL" ? "PowerShell" : "CMD";
+    const cmd = r.type !== "RUN_SCRIPT" && r.params && r.params.command ? r.params.command.split(/\r?\n/)[0].slice(0, 80) : "";
+    return `<li class="run-item">
+      <details class="fold">
+        <summary><span class="cluster" style="display:inline-flex;">${runBadge(r.status)} <strong>${what}</strong>${cmd ? ` <code>${escapeHtml(cmd)}</code>` : ""}
+          <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
+        ${r.type !== "RUN_SCRIPT" && r.params && r.params.command ? `<pre class="run-output is-command">${escapeHtml(r.params.command)}</pre>` : ""}
+        ${outputBlockHtml(r.output)}
+      </details></li>`;
+  }).join("")}</ul>`;
+}
+
+function wireRunDetails() { /* <details> braucht kein Skript — Platzhalter für künftiges Nachladen */ }
+
+// Job-Modus-Konsole (Kap. 86): ein Befehl → Ergebnis. Kein Live-Terminal — das ist ein eigenes
+// Werkzeug über den Echtzeitkanal.
+function renderCommandTool(panel, agent) {
+  const shells = [
+    ...(can("rmm.terminal.powershell") ? [["RUN_POWERSHELL", "PowerShell"]] : []),
+    ...(can("rmm.terminal.cmd") ? [["RUN_CMD", "CMD"]] : []),
+  ];
+  panel.innerHTML = `
+    <section class="card stack">
+      <form id="cmd-form" class="stack">
+        <div class="field-row">
+          <div class="field"><label for="cmd-shell">Shell</label><select id="cmd-shell">${shells.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+          <div class="field"><label for="cmd-timeout">Zeitlimit (Sekunden)</label><input id="cmd-timeout" type="number" min="10" max="3600" value="120"></div>
+        </div>
+        <div class="field"><label for="cmd-text">Befehl</label>
+          <textarea id="cmd-text" rows="5" class="mono" spellcheck="false" placeholder="Get-Service | Where-Object Status -eq 'Stopped'"></textarea>
+          <p class="hint">Läuft als SYSTEM, ohne Fenster, ohne Eingabe. Strg+Enter führt aus.</p></div>
+        <p class="field-error" id="cmd-error" role="alert" hidden></p>
+        <div class="cluster"><button type="submit" class="btn btn-primary" id="cmd-go">Ausführen</button></div>
+      </form>
+    </section>
+    <section class="card" style="margin-top:var(--space-4);"><h2 style="margin-top:0;">Verlauf</h2><div id="cmd-runs">${loadingHtml("Lädt …")}</div></section>`;
+  const runsBox = panel.querySelector("#cmd-runs");
+  const loadRuns = async () => {
+    try { runsBox.innerHTML = runsListHtml((await api(`/api/agents/${agent.id}/script-runs`)).items.filter((r) => r.type !== "RUN_SCRIPT")); }
+    catch (err) { runsBox.innerHTML = rmmErrorHtml(err.message, false); }
+  };
+  loadRuns();
+  const form = panel.querySelector("#cmd-form");
+  const text = panel.querySelector("#cmd-text");
+  text.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) form.requestSubmit(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = panel.querySelector("#cmd-error");
+    err.hidden = true;
+    if (!text.value.trim()) return;
+    const go = panel.querySelector("#cmd-go");
+    go.disabled = true;
+    go.textContent = "Läuft …";
+    try {
+      const c = await rmmRun(agent.id, panel.querySelector("#cmd-shell").value, {
+        command: text.value, timeoutSeconds: Number(panel.querySelector("#cmd-timeout").value) || 120,
+      }, { rounds: 4 });
+      if (!c.done) { err.textContent = rmmFailureText(c); err.hidden = false; }
+      await loadRuns();
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    } finally {
+      go.disabled = false;
+      go.textContent = "Ausführen";
+    }
+  });
+}
+
+RMM_TOOLS.push(
+  { key: "skripte", label: "Skripte", group: "Automatisierung", perm: "rmm.script.run", render: renderScriptsTool },
+  { key: "befehl", label: "Befehl", group: "Automatisierung", perm: "rmm.terminal.powershell", render: renderCommandTool },
+);
+
+// --- Skriptbibliothek (#/rmm/skripte) ------------------------------------------------------------
+
+async function renderRmmScripts(id) {
+  const view = document.getElementById("view");
+  view.innerHTML = loadingHtml("Lädt Skripte …");
+  if (id === "neu") return renderScriptEditor(view, null);
+  if (id) return renderScriptDetail(view, Number(id));
+  const [data, customers] = await Promise.all([api("/api/rmm/scripts"), api("/api/customers").then((r) => r.customers).catch(() => [])]);
+  const byCat = new Map();
+  for (const s of data.items) {
+    const k = s.category || "Ohne Kategorie";
+    if (!byCat.has(k)) byCat.set(k, []);
+    byCat.get(k).push(s);
+  }
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Skriptbibliothek</h1></div>
+      ${can("rmm.scripts.edit") ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/skripte/neu">Neues Skript</a></div>` : ""}
+    </div>
+    <section class="card stack">
+      <p style="margin:0;">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
+        so bleibt nachvollziehbar, welcher Code wann auf welchem Gerät lief. Ausführen geht am Gerät (Werkzeuge → Skripte), in einem Job oder als Prüfskript.</p>
+    </section>
+    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Skripte</h2><p>Leg das erste an — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
+      ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Erstes Skript anlegen</a>` : ""}</div>` : [...byCat].map(([cat, items]) => `
+      <section class="card" style="margin-top:var(--space-4);">
+        <h2 style="margin-top:0;">${escapeHtml(cat)}</h2>
+        <table class="data-table is-compact is-cards">
+          <caption class="sr-only">${escapeHtml(cat)}</caption>
+          <thead><tr><th scope="col">Skript</th><th scope="col">Sprache</th><th scope="col" class="num">Version</th><th scope="col">Gilt für</th><th scope="col">Veröffentlicht</th></tr></thead>
+          <tbody>${items.map((s) => `<tr>
+            <th scope="row" data-label="Skript"><a class="row-link" href="#/rmm/skripte/${s.id}">${escapeHtml(s.name)}</a>
+              ${s.description ? `<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(s.description.slice(0, 140))}</div>` : ""}</th>
+            <td data-label="Sprache">${SCRIPT_LANG[s.language]}</td>
+            <td data-label="Version" class="num">${s.version || "–"}</td>
+            <td data-label="Gilt für">${s.customer_name ? escapeHtml(s.customer_name) : '<span class="muted">alle Kunden</span>'}</td>
+            <td data-label="Veröffentlicht" style="font-size:var(--fs-xs);">${escapeHtml(fmtTime(s.published_at))}<br>${escapeHtml(s.published_by || "")}</td>
+          </tr>`).join("")}</tbody>
+        </table>
+      </section>`).join("")}`;
+  void customers;
+}
+
+async function renderScriptDetail(view, id) {
+  const s = await api(`/api/rmm/scripts/${id}`);
+  const latest = s.versions[0];
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div>
+        <h1>${escapeHtml(s.name)}</h1></div>
+      ${can("rmm.scripts.edit") ? `<div class="cluster">
+        <button type="button" class="btn btn-primary" data-new-version>Neue Version …</button>
+        <button type="button" class="btn btn-ghost" data-archive>${s.archived_at ? "Wiederherstellen" : "Archivieren"}</button></div>` : ""}
+    </div>
+    <section class="card stack">
+      <div class="cluster">${rmmStatusBadge("info", SCRIPT_LANG[s.language])} ${s.category ? rmmStatusBadge("info", s.category) : ""}
+        ${s.customer_name ? rmmStatusBadge("info", `nur ${s.customer_name}`) : rmmStatusBadge("info", "alle Kunden")}
+        ${s.archived_at ? rmmStatusBadge("warn", "archiviert") : ""}</div>
+      ${s.description ? `<p style="margin:0;">${escapeHtml(s.description)}</p>` : ""}
+    </section>
+    ${s.versions.map((v, i) => `
+      <section class="card" style="margin-top:var(--space-4);" ${i > 0 ? 'data-fold="v' + v.id + '" data-fold-default="closed"' : ""}>
+        <h2 style="margin-top:0;">Version ${v.version}${i === 0 ? " (aktuell)" : ""}</h2>
+        <p class="muted" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(v.published_at))} von ${escapeHtml(v.published_by || "–")} ·
+          Zeitlimit ${v.timeout_seconds} s · SHA-256 <code>${escapeHtml(v.sha256.slice(0, 16))}…</code>${v.note ? ` · ${escapeHtml(v.note)}` : ""}</p>
+        ${(v.parameters || []).length ? `<p style="font-size:var(--fs-sm);"><strong>Parameter:</strong> ${v.parameters.map((p) => `${escapeHtml(p.name)} (${escapeHtml(p.type)}${p.required ? ", Pflicht" : ""})`).join(", ")}</p>` : ""}
+        ${s.bodyVisible ? `<pre class="run-output is-command">${escapeHtml(v.body)}</pre>` : `<p class="muted">Den Skripttext sieht nur, wer Skripte ausführen oder bearbeiten darf.</p>`}
+      </section>`).join("")}`;
+  if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
+  view.querySelector("[data-new-version]")?.addEventListener("click", () => renderScriptEditor(view, s, latest));
+  view.querySelector("[data-archive]")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/rmm/scripts/${s.id}`, { method: "PATCH", body: JSON.stringify({ archived: !s.archived_at }) });
+      renderRmmScripts(String(s.id));
+    } catch (err) { alert(err.message); }
+  });
+}
+
+// Editor für ein neues Skript oder eine neue Version eines bestehenden.
+async function renderScriptEditor(view, script, base) {
+  const isNew = !script;
+  const customers = isNew ? await api("/api/customers").then((r) => r.customers).catch(() => []) : [];
+  let params = base ? JSON.parse(JSON.stringify(base.parameters || [])) : [];
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div>
+        <h1>${isNew ? "Neues Skript" : `Neue Version: ${escapeHtml(script.name)}`}</h1></div>
+    </div>
+    <form id="script-form" class="stack card">
+      ${isNew ? `
+      <div class="field-row">
+        <div class="field"><label for="sc-name">Name *</label><input id="sc-name" required maxlength="120"></div>
+        <div class="field"><label for="sc-lang">Sprache</label><select id="sc-lang"><option value="powershell">PowerShell</option><option value="cmd">CMD</option></select></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="sc-cat">Kategorie</label><input id="sc-cat" maxlength="60" placeholder="z. B. Wartung"></div>
+        <div class="field"><label for="sc-cust">Gilt für</label><select id="sc-cust"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label for="sc-desc">Beschreibung</label><textarea id="sc-desc" rows="2" maxlength="2000"></textarea></div>` : ""}
+      <div class="field"><label for="sc-body">Skript *</label>
+        <textarea id="sc-body" rows="16" class="mono" spellcheck="false" required>${escapeHtml(base ? base.body || "" : "")}</textarea>
+        <p class="hint">Exitcode 0 heißt erfolgreich. Parameter stehen als Variablen bereit (PowerShell: <code>$Name</code>; CMD: <code>%EMHA_NAME%</code>).</p></div>
+      <div class="field-row">
+        <div class="field"><label for="sc-timeout">Zeitlimit (Sekunden)</label><input id="sc-timeout" type="number" min="10" max="14400" value="${base ? base.timeout_seconds : 300}"></div>
+        <div class="field"><label for="sc-note">Änderungsnotiz</label><input id="sc-note" maxlength="500" placeholder="${isNew ? "Erste Fassung" : "Was ist neu?"}"></div>
+      </div>
+      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Parameter</strong></legend>
+        <div id="sc-params" class="stack"></div>
+        <div><button type="button" class="btn btn-ghost btn-sm" data-add-param>Parameter hinzufügen</button></div>
+      </fieldset>
+      <p class="field-error" id="sc-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">${isNew ? "Anlegen und veröffentlichen" : "Version veröffentlichen"}</button>
+        <a class="btn btn-ghost" href="#/rmm/skripte${script ? "/" + script.id : ""}">Abbrechen</a></div>
+    </form>`;
+  const box = view.querySelector("#sc-params");
+  const types = { string: "Text", number: "Zahl", boolean: "Ja/Nein", choice: "Auswahl", secret: "Geheim" };
+  function drawParams() {
+    box.innerHTML = params.length === 0 ? `<p class="muted" style="margin:0;">Keine Parameter.</p>` : params.map((p, i) => `
+      <div class="field-row param-row" data-i="${i}">
+        <div class="field"><label for="p-name-${i}">Name</label><input id="p-name-${i}" data-k="name" value="${escapeHtml(p.name || "")}" maxlength="40"></div>
+        <div class="field"><label for="p-label-${i}">Beschriftung</label><input id="p-label-${i}" data-k="label" value="${escapeHtml(p.label || "")}" maxlength="80"></div>
+        <div class="field"><label for="p-type-${i}">Typ</label><select id="p-type-${i}" data-k="type">${Object.entries(types).map(([k, l]) => `<option value="${k}" ${p.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="p-extra-${i}">${p.type === "choice" ? "Auswahl (mit ; trennen)" : "Vorgabe"}</label>
+          <input id="p-extra-${i}" data-k="${p.type === "choice" ? "choices" : "default"}" value="${escapeHtml(p.type === "choice" ? (p.choices || []).join(";") : p.default === undefined ? "" : String(p.default))}" ${p.type === "secret" ? "disabled placeholder='keine Vorgabe bei Geheimnissen'" : ""}></div>
+        <div class="field"><label class="checkbox"><input type="checkbox" data-k="required" ${p.required ? "checked" : ""}> Pflicht</label>
+          <button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button></div>
+      </div>`).join("");
+    box.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => {
+      const i = Number(el.closest(".param-row").dataset.i);
+      const k = el.dataset.k;
+      params[i][k] = k === "required" ? el.checked : k === "choices" ? el.value.split(";").map((x) => x.trim()).filter(Boolean) : el.value;
+      if (k === "type") drawParams();
+    }));
+    box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { params.splice(Number(b.dataset.del), 1); drawParams(); }));
+  }
+  drawParams();
+  view.querySelector("[data-add-param]").addEventListener("click", () => { params.push({ name: "", label: "", type: "string", required: false }); drawParams(); });
+  view.querySelector("#sc-body").addEventListener("keydown", (e) => {
+    // Tab rückt ein statt das Feld zu verlassen — in einem Skripteditor erwartet man das. Escape
+    // verlässt das Feld wie gewohnt über Umschalt+Tab.
+    if (e.key === "Tab" && !e.shiftKey) {
+      e.preventDefault();
+      const t = e.target, a = t.selectionStart;
+      t.setRangeText("    ", a, t.selectionEnd, "end");
+    }
+  });
+  view.querySelector("#script-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = view.querySelector("#sc-error");
+    err.hidden = true;
+    const clean = params.map((p) => {
+      const o = { name: p.name.trim(), label: (p.label || p.name).trim(), type: p.type, required: !!p.required };
+      if (p.type === "choice") o.choices = p.choices || [];
+      if (p.type !== "secret" && p.default !== undefined && p.default !== "") o.default = p.default;
+      return o;
+    });
+    const body = {
+      body: view.querySelector("#sc-body").value, parameters: clean,
+      timeoutSeconds: Number(view.querySelector("#sc-timeout").value), note: view.querySelector("#sc-note").value,
+    };
+    try {
+      if (isNew) {
+        Object.assign(body, {
+          name: view.querySelector("#sc-name").value, language: view.querySelector("#sc-lang").value,
+          category: view.querySelector("#sc-cat").value, description: view.querySelector("#sc-desc").value,
+          customerId: view.querySelector("#sc-cust").value || null,
+        });
+        const r = await api("/api/rmm/scripts", { method: "POST", body: JSON.stringify(body) });
+        location.hash = `#/rmm/skripte/${r.id}`;
+      } else {
+        await api(`/api/rmm/scripts/${script.id}/versions`, { method: "POST", body: JSON.stringify(body) });
+        location.hash = `#/rmm/skripte/${script.id}`;
+        renderRmmScripts(String(script.id));
+      }
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    }
+  });
+}
+
+// --- Jobs (#/rmm/jobs) -----------------------------------------------------------------------------
+
+function countsText(counts) {
+  if (!counts) return "–";
+  const order = ["success", "failed", "running", "pending", "skipped", "expired"];
+  return `<div class="cluster">${order.filter((k) => counts[k]).map((k) => `${runBadge(k)}<span class="num">${counts[k]}</span>`).join(" ")}</div>`;
+}
+
+async function renderRmmJobs(id) {
+  const view = document.getElementById("view");
+  view.innerHTML = loadingHtml("Lädt Jobs …");
+  if (id) return renderJobEditor(view, id === "neu" ? null : Number(id));
+  const [data, runs] = await Promise.all([api("/api/rmm/jobs"), api("/api/rmm/job-runs")]);
+  const mayEdit = can("rmm.jobs.edit");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Jobs und Massenaktionen</h1></div>
+      ${mayEdit ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/jobs/neu">Neuer Job</a>
+        <button type="button" class="btn btn-ghost" data-mass>Massenaktion …</button></div>` : ""}
+    </div>
+    <section class="card">
+      <h2 style="margin-top:0;">Jobs</h2>
+      ${data.items.length === 0 ? `<p class="muted" style="margin:0;">Noch keine Jobs. Ein Job ist eine Folge von Schritten (Dienst anhalten → Skript → Dienst starten) für eine Gruppe von Geräten — von Hand, nach Zeitplan oder bei jedem neuen Agenten.</p>` : `
+      <table class="data-table is-compact is-cards">
+        <caption class="sr-only">Jobs</caption>
+        <thead><tr><th scope="col">Job</th><th scope="col">Schritte</th><th scope="col">Zeitplan</th><th scope="col">Nächster Lauf</th><th scope="col">Letzter Lauf</th></tr></thead>
+        <tbody>${data.items.map((j) => `<tr>
+          <th scope="row" data-label="Job"><a class="row-link" href="#/rmm/jobs/${j.id}">${escapeHtml(j.name)}</a>
+            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${j.customer_name ? escapeHtml(j.customer_name) : "kundenübergreifend"}${j.enabled ? "" : " · ausgeschaltet"}</div></th>
+          <td data-label="Schritte" style="font-size:var(--fs-sm);">${j.steps.map((s) => escapeHtml(s.label || s.type)).join(" → ")}</td>
+          <td data-label="Zeitplan">${escapeHtml(j.scheduleText)}</td>
+          <td data-label="Nächster Lauf" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(j.next_run_at))}</td>
+          <td data-label="Letzter Lauf">${j.last_run_id ? `<a href="#/rmm/jobs/lauf/${j.last_run_id}">${countsText(j.last_run_counts)}</a>` : '<span class="muted">–</span>'}</td>
+        </tr>`).join("")}</tbody>
+      </table>`}
+    </section>
+    <section class="card" style="margin-top:var(--space-4);">
+      <h2 style="margin-top:0;">Letzte Läufe</h2>
+      ${runs.items.length === 0 ? `<p class="muted" style="margin:0;">Noch keine Läufe.</p>` : `
+      <table class="data-table is-compact is-cards">
+        <caption class="sr-only">Letzte Läufe</caption>
+        <thead><tr><th scope="col">Lauf</th><th scope="col">Anlass</th><th scope="col">Gestartet</th><th scope="col">Stand</th></tr></thead>
+        <tbody>${runs.items.map((r) => `<tr>
+          <th scope="row" data-label="Lauf"><a class="row-link" href="#/rmm/jobs/lauf/${r.id}">#${r.id} ${escapeHtml(r.job_name)}</a></th>
+          <td data-label="Anlass">${escapeHtml({ manual: "von Hand", schedule: "Zeitplan", onboarding: "Onboarding", "mass-action": "Massenaktion" }[r.trigger] || r.trigger)}</td>
+          <td data-label="Gestartet" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</td>
+          <td data-label="Stand">${countsText(r.counts)}${r.finished_at ? "" : ` ${rmmStatusBadge("warn", "läuft")}`}</td>
+        </tr>`).join("")}</tbody>
+      </table>`}
+    </section>`;
+  view.querySelector("[data-mass]")?.addEventListener("click", () => openMassAction(data.catalog));
+}
+
+// Schritte, die als Arbeitsschritt taugen (keine reinen Anzeigen wie Dienstliste).
+function stepTypes(catalog) {
+  return Object.entries(catalog).filter(([, d]) => !(d.lane === "interactive" && d.result) && can(d.permission));
+}
+
+function stepParamsHtml(type, params, i, scripts) {
+  const p = params || {};
+  switch (type) {
+    case "RESTART_SERVICE": case "SERVICE_START": case "SERVICE_STOP":
+      return `<div class="field"><label for="st-svc-${i}">Dienstname</label><input id="st-svc-${i}" data-p="service" value="${escapeHtml(p.service || "")}" placeholder="z. B. Spooler"></div>`;
+    case "SERVICE_SET_STARTUP":
+      return `<div class="field-row"><div class="field"><label for="st-svc-${i}">Dienstname</label><input id="st-svc-${i}" data-p="service" value="${escapeHtml(p.service || "")}"></div>
+        <div class="field"><label for="st-st-${i}">Starttyp</label><select id="st-st-${i}" data-p="startup">${["auto", "delayed", "manual", "disabled"].map((v) => `<option ${p.startup === v ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>`;
+    case "PROCESS_KILL":
+      return `<div class="field"><label for="st-pid-${i}">PID</label><input id="st-pid-${i}" data-p="pid" data-num="1" value="${escapeHtml(String(p.pid || ""))}"></div>`;
+    case "RUN_POWERSHELL": case "RUN_CMD":
+      return `<div class="field"><label for="st-cmd-${i}">Befehl</label><textarea id="st-cmd-${i}" data-p="command" rows="3" class="mono">${escapeHtml(p.command || "")}</textarea></div>`;
+    case "RUN_SCRIPT": {
+      const cur = scripts.find((s) => s.version_id === (p.versionId || p.scriptVersionId));
+      return `<div class="field"><label for="st-script-${i}">Skript</label><select id="st-script-${i}" data-script="1"><option value="">– wählen –</option>
+        ${scripts.map((s) => `<option value="${s.version_id}" ${cur && cur.version_id === s.version_id ? "selected" : ""}>${escapeHtml(s.name)} v${s.version}</option>`).join("")}</select></div>
+        <div class="stack" data-args="1">${cur ? scriptArgsFieldsHtml(cur.parameters || [], `st-arg-${i}`, p.args || {}) : ""}</div>`;
+    }
+    default:
+      return "";
+  }
+}
+
+async function renderJobEditor(view, id) {
+  const [job, catalogData, scriptsData, customers, groups] = await Promise.all([
+    id ? api(`/api/rmm/jobs/${id}`) : Promise.resolve(null),
+    api("/api/rmm/jobs"), api("/api/rmm/scripts").catch(() => ({ items: [] })),
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+    api("/api/rmm/groups").then((r) => r.items).catch(() => []),
+  ]);
+  const catalog = catalogData.catalog;
+  const scripts = scriptsData.items.filter((s) => s.version_id);
+  const mayEdit = can("rmm.jobs.edit");
+  let steps = job ? job.steps.map((s) => ({ ...s })) : [{ type: "RUN_INVENTORY", params: {} }];
+  const t = job ? job.target : {};
+  const sch = job ? job.schedule : { kind: "manual" };
+  const targetKind = t.groupId ? "group" : t.agentIds ? "agents" : "customer";
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/jobs">Jobs</a></div><h1>${job ? escapeHtml(job.name) : "Neuer Job"}</h1></div>
+      ${job && mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-run>Jetzt ausführen</button>
+        <button type="button" class="btn btn-ghost" data-delete>Löschen</button></div>` : ""}
+    </div>
+    <form id="job-form" class="stack card">
+      <div class="field-row">
+        <div class="field"><label for="jb-name">Name *</label><input id="jb-name" required maxlength="120" value="${escapeHtml(job ? job.name : "")}"></div>
+        <div class="field"><label for="jb-cust">Kunde</label><select id="jb-cust"><option value="">kundenübergreifend</option>
+          ${customers.map((c) => `<option value="${c.id}" ${job && job.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label for="jb-desc">Beschreibung</label><textarea id="jb-desc" rows="2">${escapeHtml(job ? job.description : "")}</textarea></div>
+
+      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Schritte</strong> — nacheinander je Gerät</legend>
+        <div id="jb-steps" class="stack"></div>
+        <div><button type="button" class="btn btn-ghost btn-sm" data-add-step>Schritt hinzufügen</button></div>
+      </fieldset>
+
+      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Ziel</strong></legend>
+        <div class="field"><label for="jb-tkind">Welche Geräte</label><select id="jb-tkind">
+          <option value="group" ${targetKind === "group" ? "selected" : ""}>Dynamische Gruppe</option>
+          <option value="customer" ${targetKind === "customer" ? "selected" : ""}>Alle Geräte eines Kunden</option>
+          <option value="agents" ${targetKind === "agents" ? "selected" : ""}>Einzelne Agenten (IDs)</option></select></div>
+        <div class="field" data-tk="group"><label for="jb-group">Gruppe</label><select id="jb-group">${groups.map((g) => `<option value="${g.id}" ${t.groupId === g.id ? "selected" : ""}>${escapeHtml(g.name)}${g.customer_name ? ` (${escapeHtml(g.customer_name)})` : ""}</option>`).join("")}</select></div>
+        <div class="field" data-tk="customer"><label for="jb-tcust">Kunde</label><select id="jb-tcust">${customers.map((c) => `<option value="${c.id}" ${t.customerId === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        <div class="field" data-tk="agents"><label for="jb-agents">Agent-IDs (mit Komma)</label><input id="jb-agents" value="${escapeHtml((t.agentIds || []).join(", "))}"></div>
+        <div class="cluster"><button type="button" class="btn btn-ghost btn-sm" data-preview>Welche Geräte?</button><span id="jb-preview" class="muted" style="font-size:var(--fs-sm);" role="status"></span></div>
+      </fieldset>
+
+      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Zeitplan</strong></legend>
+        <div class="field-row">
+          <div class="field"><label for="jb-skind">Wann</label><select id="jb-skind">
+            ${[["manual", "von Hand"], ["once", "einmalig"], ["hourly", "stündlich"], ["daily", "täglich"], ["weekly", "wöchentlich"], ["onboarding", "bei jedem neuen Agenten"]]
+              .map(([k, l]) => `<option value="${k}" ${sch.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="field" data-sk="once"><label for="jb-at">Zeitpunkt</label><input id="jb-at" type="datetime-local" value="${sch.at ? new Date(sch.at).toISOString().slice(0, 16) : ""}"></div>
+          <div class="field" data-sk="hourly"><label for="jb-every">Alle … Stunden</label><input id="jb-every" type="number" min="1" max="24" value="${sch.everyHours || 1}"></div>
+          <div class="field" data-sk="daily weekly"><label for="jb-time">Uhrzeit</label><input id="jb-time" type="time" value="${sch.time || "22:00"}"></div>
+        </div>
+        <div class="cluster" data-sk="weekly" role="group" aria-label="Wochentage">
+          ${[["mon", "Mo"], ["tue", "Di"], ["wed", "Mi"], ["thu", "Do"], ["fri", "Fr"], ["sat", "Sa"], ["sun", "So"]]
+            .map(([k, l]) => `<label class="checkbox"><input type="checkbox" data-day="${k}" ${(sch.days || []).includes(k) ? "checked" : ""}> ${l}</label>`).join("")}
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="jb-window">Gültig für (Minuten)</label><input id="jb-window" type="number" min="5" max="10080" value="${job ? job.window_minutes : 480}">
+            <p class="hint">Ein Gerät, das in dieser Zeit online kommt, holt den Lauf nach (Kap. 93).</p></div>
+          <div class="field"><label class="checkbox"><input type="checkbox" id="jb-enabled" ${!job || job.enabled ? "checked" : ""}> Eingeschaltet</label></div>
+        </div>
+      </fieldset>
+      <p class="field-error" id="jb-error" role="alert" hidden></p>
+      ${mayEdit ? `<div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><a class="btn btn-ghost" href="#/rmm/jobs">Abbrechen</a></div>` : ""}
+    </form>
+    ${job && job.runs && job.runs.length ? `<section class="card" style="margin-top:var(--space-4);"><h2 style="margin-top:0;">Läufe</h2>
+      <ul class="run-list">${job.runs.map((r) => `<li class="run-item"><a href="#/rmm/jobs/lauf/${r.id}">#${r.id} · ${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</a> ${countsText(r.counts)}</li>`).join("")}</ul></section>` : ""}`;
+
+  const types = stepTypes(catalog);
+  const stepsBox = view.querySelector("#jb-steps");
+  function readSteps() {
+    stepsBox.querySelectorAll(".step-row").forEach((row) => {
+      const i = Number(row.dataset.i);
+      const s = steps[i];
+      const params = {};
+      row.querySelectorAll("[data-p]").forEach((el) => { if (el.value !== "") params[el.dataset.p] = el.dataset.num ? Number(el.value) : el.value; });
+      const scriptSel = row.querySelector("[data-script]");
+      if (scriptSel) {
+        s.scriptVersionId = Number(scriptSel.value) || null;
+        s.args = collectArgs(row.querySelector("[data-args]"));
+      } else {
+        s.params = params;
+      }
+      s.continueOnError = row.querySelector("[data-coe]").checked;
+    });
+  }
+  function drawSteps() {
+    stepsBox.innerHTML = steps.map((s, i) => `
+      <div class="step-row stack" data-i="${i}" style="border-left:3px solid var(--border); padding-left:var(--space-3);">
+        <div class="field-row">
+          <div class="field"><label for="st-type-${i}">Schritt ${i + 1}</label>
+            <select id="st-type-${i}" data-type>${types.map(([k, d]) => `<option value="${k}" ${s.type === k ? "selected" : ""}>${escapeHtml(d.label)}</option>`).join("")}</select></div>
+          <div class="field"><label class="checkbox"><input type="checkbox" data-coe ${s.continueOnError ? "checked" : ""}> Bei Fehler weitermachen</label>
+            <div class="cluster">${i > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-up="${i}">Nach oben</button>` : ""}
+              ${steps.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button>` : ""}</div></div>
+        </div>
+        ${stepParamsHtml(s.type, { ...(s.params || {}), scriptVersionId: s.scriptVersionId, args: s.args || (s.params && s.params.args) }, i, scripts)}
+      </div>`).join("");
+    stepsBox.querySelectorAll("[data-type]").forEach((sel) => sel.addEventListener("change", () => {
+      readSteps();
+      const i = Number(sel.closest(".step-row").dataset.i);
+      steps[i] = { type: sel.value, params: {}, continueOnError: steps[i].continueOnError };
+      drawSteps();
+    }));
+    stepsBox.querySelectorAll("[data-script]").forEach((sel) => sel.addEventListener("change", () => { readSteps(); drawSteps(); }));
+    stepsBox.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { readSteps(); steps.splice(Number(b.dataset.del), 1); drawSteps(); }));
+    stepsBox.querySelectorAll("[data-up]").forEach((b) => b.addEventListener("click", () => {
+      readSteps();
+      const i = Number(b.dataset.up);
+      [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+      drawSteps();
+    }));
+    wireSecretButtons(stepsBox);
+  }
+  drawSteps();
+  view.querySelector("[data-add-step]").addEventListener("click", () => { readSteps(); steps.push({ type: types[0][0], params: {} }); drawSteps(); });
+
+  const tkind = view.querySelector("#jb-tkind");
+  const syncTarget = () => view.querySelectorAll("[data-tk]").forEach((el) => { el.hidden = el.dataset.tk !== tkind.value; });
+  tkind.addEventListener("change", syncTarget);
+  syncTarget();
+  const skind = view.querySelector("#jb-skind");
+  const syncSchedule = () => view.querySelectorAll("[data-sk]").forEach((el) => { el.hidden = !el.dataset.sk.split(" ").includes(skind.value); });
+  skind.addEventListener("change", syncSchedule);
+  syncSchedule();
+
+  const readTarget = () => tkind.value === "group" ? { groupId: Number(view.querySelector("#jb-group").value) }
+    : tkind.value === "customer" ? { customerId: Number(view.querySelector("#jb-tcust").value) }
+    : { agentIds: view.querySelector("#jb-agents").value.split(/[\s,;]+/).map(Number).filter((n) => n > 0) };
+  const readSchedule = () => {
+    const k = skind.value;
+    if (k === "once") return { kind: k, at: new Date(view.querySelector("#jb-at").value).toISOString() };
+    if (k === "hourly") return { kind: k, everyHours: Number(view.querySelector("#jb-every").value) };
+    if (k === "daily") return { kind: k, time: view.querySelector("#jb-time").value };
+    if (k === "weekly") return { kind: k, time: view.querySelector("#jb-time").value, days: [...view.querySelectorAll("[data-day]:checked")].map((c) => c.dataset.day) };
+    return { kind: k };
+  };
+
+  view.querySelector("[data-preview]").addEventListener("click", async () => {
+    const out = view.querySelector("#jb-preview");
+    out.textContent = "Zählt …";
+    try {
+      const r = await api("/api/rmm/jobs/preview-targets", { method: "POST", body: JSON.stringify({ target: readTarget(), customerId: view.querySelector("#jb-cust").value || null }) });
+      out.textContent = `${r.total} ${r.total === 1 ? "Gerät" : "Geräte"}${r.sample.length ? `: ${r.sample.map((a) => a.hostname).join(", ")}${r.total > r.sample.length ? " …" : ""}` : ""}`;
+    } catch (err) { out.textContent = err.message; }
+  });
+
+  view.querySelector("#job-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    readSteps();
+    const err = view.querySelector("#jb-error");
+    err.hidden = true;
+    let schedule;
+    try { schedule = readSchedule(); } catch { err.textContent = "Zeitpunkt ungültig."; err.hidden = false; return; }
+    const body = {
+      name: view.querySelector("#jb-name").value, description: view.querySelector("#jb-desc").value,
+      customerId: view.querySelector("#jb-cust").value || null,
+      steps: steps.map((s) => (s.type === "RUN_SCRIPT" ? { type: s.type, scriptVersionId: s.scriptVersionId, args: s.args, continueOnError: s.continueOnError } : { type: s.type, params: s.params || {}, continueOnError: s.continueOnError })),
+      target: readTarget(), schedule, windowMinutes: Number(view.querySelector("#jb-window").value),
+      enabled: view.querySelector("#jb-enabled").checked,
+    };
+    try {
+      if (job) {
+        await api(`/api/rmm/jobs/${job.id}`, { method: "PUT", body: JSON.stringify(body) });
+        renderRmmJobs(String(job.id));
+      } else {
+        const r = await api("/api/rmm/jobs", { method: "POST", body: JSON.stringify(body) });
+        location.hash = `#/rmm/jobs/${r.id}`;
+      }
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    }
+  });
+  view.querySelector("[data-run]")?.addEventListener("click", async () => {
+    if (!confirm(`„${job.name}" jetzt auf allen Zielgeräten ausführen?`)) return;
+    try {
+      const r = await api(`/api/rmm/jobs/${job.id}/run`, { method: "POST" });
+      location.hash = `#/rmm/jobs/lauf/${r.runId}`;
+    } catch (ex) { alert(ex.message); }
+  });
+  view.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    if (!confirm(`Job „${job.name}" löschen? Bisherige Läufe bleiben sichtbar.`)) return;
+    try { await api(`/api/rmm/jobs/${job.id}`, { method: "DELETE" }); location.hash = "#/rmm/jobs"; }
+    catch (ex) { alert(ex.message); }
+  });
+}
+
+async function renderRmmJobRun(id) {
+  const view = document.getElementById("view");
+  view.innerHTML = loadingHtml("Lädt Lauf …");
+  const run = await api(`/api/rmm/job-runs/${id}`);
+  const open = !run.finished_at;
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/jobs">Jobs</a>${run.job_id ? ` / <a href="#/rmm/jobs/${run.job_id}">${escapeHtml(run.job_name)}</a>` : ""}</div>
+        <h1>Lauf #${run.id}: ${escapeHtml(run.job_name)}</h1></div>
+      <div class="cluster"><button type="button" class="btn btn-ghost" data-reload>Aktualisieren</button></div>
+    </div>
+    <section class="card stack">
+      <p style="margin:0;">Gestartet ${escapeHtml(fmtTime(run.started_at))} von ${escapeHtml(run.started_by || "–")} · gültig bis ${escapeHtml(fmtTime(run.expires_at))}
+        · ${open ? rmmStatusBadge("warn", "läuft") : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}</p>
+      <p style="margin:0; font-size:var(--fs-sm);">${run.steps.map((s, i) => `${i + 1}. ${escapeHtml(s.label || s.type)}`).join(" → ")}</p>
+    </section>
+    <section class="card" style="margin-top:var(--space-4);">
+      <table class="data-table is-compact is-cards">
+        <caption class="sr-only">Geräte dieses Laufs</caption>
+        <thead><tr><th scope="col">Gerät</th><th scope="col">Stand</th><th scope="col">Schritt</th><th scope="col">Ausgabe</th></tr></thead>
+        <tbody>${run.targets.map((t) => `<tr>
+          <th scope="row" data-label="Gerät">${t.general_device_id ? `<a href="#/kunden/${t.customer_id}/geraete/${t.general_device_id}">${escapeHtml(t.hostname)}</a>` : escapeHtml(t.hostname)}</th>
+          <td data-label="Stand">${runBadge(t.status)}${t.detail ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(t.detail)}</div>` : ""}</td>
+          <td data-label="Schritt">${t.step_index + 1} / ${run.steps.length}</td>
+          <td data-label="Ausgabe">${t.output ? `<details class="fold"><summary>${escapeHtml(t.output.split(/\r?\n/)[0].slice(0, 100))}</summary>${outputBlockHtml(t.output)}</details>` : '<span class="muted">–</span>'}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+    </section>`;
+  view.querySelector("[data-reload]").addEventListener("click", () => renderRmmJobRun(id));
+}
+
+// Massenaktion: ein Befehl an eine Gruppe oder einen ganzen Kunden (Kap. 65, 162).
+async function openMassAction(catalog) {
+  const [customers, groups] = await Promise.all([
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+    api("/api/rmm/groups").then((r) => r.items).catch(() => []),
+  ]);
+  const types = stepTypes(catalog).filter(([k]) => k !== "RUN_SCRIPT");
+  const answer = await rmmDialog(`
+    <h2>Massenaktion</h2>
+    <form id="mass-form" class="stack">
+      <div class="field"><label for="ma-type">Befehl</label><select id="ma-type">${types.map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join("")}</select></div>
+      <div id="ma-params"></div>
+      <div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
+        ${groups.map((g) => `<option value="g${g.id}">Gruppe: ${escapeHtml(g.name)}</option>`).join("")}
+        ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>
+      <p class="muted" id="ma-count" role="status" style="margin:0;"></p>
+      <p class="field-error" id="ma-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "mass-form", async (form) => {
+    const target = readMassTarget(form);
+    const type = form.querySelector("#ma-type").value;
+    const params = {};
+    form.querySelectorAll("[data-p]").forEach((el) => { if (el.value !== "") params[el.dataset.p] = el.dataset.num ? Number(el.value) : el.value; });
+    const err = form.querySelector("#ma-error");
+    const send = (confirmFlag) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ type, params, target, confirm: confirmFlag }) });
+    try {
+      return await send(false);
+    } catch (ex) {
+      if (/bestätigen/.test(ex.message) && confirm(`${ex.message}\n\nWirklich ausführen?`)) {
+        try { return await send(true); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
+      }
+      err.textContent = ex.message;
+      err.hidden = false;
+      return undefined;
+    }
+  }, (form) => {
+    const typeSel = form.querySelector("#ma-type");
+    const drawParams = () => { form.querySelector("#ma-params").innerHTML = stepParamsHtml(typeSel.value, {}, "ma", []); };
+    typeSel.addEventListener("change", drawParams);
+    drawParams();
+    const count = async () => {
+      const out = form.querySelector("#ma-count");
+      out.textContent = "Zählt Geräte …";
+      try {
+        const r = await api("/api/rmm/jobs/preview-targets", { method: "POST", body: JSON.stringify({ target: readMassTarget(form) }) });
+        out.textContent = `Trifft ${r.total} ${r.total === 1 ? "Gerät" : "Geräte"}.`;
+      } catch (ex) { out.textContent = ex.message; }
+    };
+    form.querySelector("#ma-target").addEventListener("change", count);
+    count();
+  });
+  if (answer && answer.runId) location.hash = `#/rmm/jobs/lauf/${answer.runId}`;
+}
+
+function readMassTarget(form) {
+  const v = form.querySelector("#ma-target").value;
+  return v.startsWith("g") ? { groupId: Number(v.slice(1)) } : { customerId: Number(v.slice(1)) };
+}
