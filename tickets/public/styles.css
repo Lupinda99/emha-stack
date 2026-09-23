@@ -2,7 +2,7 @@
    .dialog-card, .chip, .card, .empty-state usw. kommen aus shared/tokens.css (siehe
    shared/design.html). */
 
-:root { --page-max: var(--w-wide); }
+:root { --page-max: var(--w-page); }
 /* Liste, Board und Akte: volle Breite großer Bildschirme (app.js setzt .is-wide). */
 :root.is-wide { --page-max: 1760px; }
 

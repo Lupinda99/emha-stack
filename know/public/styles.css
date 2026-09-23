@@ -3,7 +3,7 @@
    .btn-icon, .muted, .tag und die Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-wide); }
+:root { --page-max: var(--w-page); }
 
 main { display: flex; flex-direction: column; gap: var(--space-5); }
 
