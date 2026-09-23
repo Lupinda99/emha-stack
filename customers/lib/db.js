@@ -173,6 +173,15 @@ const MIGRATIONS = [
                CREATE INDEX IF NOT EXISTS idx_findings_customer ON reconcile_findings(customer_id);`);
     },
   },
+  // 2026-09-23: der Kundenkontext entsteht nicht mehr beim bloßen Öffnen einer Kundenseite, sondern
+  // nur noch durch eigene Wahl im Kundenchip. Die bis dahin automatisch gemerkten Kunden werden
+  // einmal geleert, sonst stünde bei jedem weiter „sein" letzter Kunde oben rechts.
+  {
+    version: 5,
+    up: (db) => {
+      db.exec("UPDATE console_prefs SET json = json_set(json, '$.activeCustomer', json('null')) WHERE json_extract(json, '$.activeCustomer') IS NOT NULL");
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

@@ -946,6 +946,28 @@
     }
   }
 
+  // Eine App meldet den Kunden, dessen Seite gerade offen ist (doku-Kundenseite, Kundenakte,
+  // Ticketliste mit Kundenfilter). Seit 2026-09-23 macht das daraus KEINEN Kundenkontext mehr —
+  // der Chip bleibt leer, bis jemand selbst einen Kunden wählt (Nutzerwunsch: „standardmäßig
+  // leer"). Ist schon einer gewählt, folgt der Chip dem geöffneten Kunden, damit er nie einen
+  // anderen zeigt als die Seite. „Zuletzt geöffnet" wird in jedem Fall gepflegt.
+  function followCustomer(next) {
+    if (!next || !next.id) return;
+    const ref = { id: next.id, name: next.name || "", number: next.number || "" };
+    if (customer) {
+      if (customer.id !== ref.id || customer.name !== ref.name || (customer.number || "") !== ref.number) {
+        setCustomer(ref);
+      }
+      return;
+    }
+    if (!apiAvailable) return;
+    api("/api/console/recent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customer: ref }),
+    }).catch(() => {});
+  }
+
   // ==========================================================================
   // Command Palette
   // ==========================================================================
@@ -1533,6 +1555,7 @@
   const shellApi = {
     openPalette: openPalette,
     setCustomer: setCustomer,
+    followCustomer: followCustomer,
     toast: toast,
     refreshNav: refreshNav,
   };

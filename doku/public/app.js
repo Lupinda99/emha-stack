@@ -3663,17 +3663,15 @@ function setItDokuTabActions(actions) {
   return true;
 }
 
-// Kundenkontext der Shell (Vertrag Regel 7): wer eine Kundenseite öffnet, soll oben denselben
-// Kunden im Chip sehen (Befund: doku zeigte Musterbau, der Chip „Zahnarztpraxis"). Nur mit bekannter
-// zentraler ID, und nur wenn sich etwas ändert — setCustomer speichert jedes Mal in den Prefs.
+// Kundenkontext der Shell: eine Kundenseite meldet ihren Kunden. Seit 2026-09-23 setzt das den
+// Chip nicht mehr von selbst (er bleibt leer, bis jemand einen Kunden wählt); ist schon einer
+// gewählt, folgt der Chip — er zeigt nie einen anderen Kunden als die Seite. Nur mit zentraler ID.
 function setShellCustomer(customer) {
   if (!customer || !customer.central_id) return;
   activeCentralCustomerId = customer.central_id;
   const shell = window.stackShell;
-  if (!shell || typeof shell.setCustomer !== "function") return;
-  const current = shell.customer;
-  if (current && current.id === customer.central_id) return;
-  shell.setCustomer({ id: customer.central_id, name: customer.name, number: customer.number || "" });
+  if (!shell || typeof shell.followCustomer !== "function") return;
+  shell.followCustomer({ id: customer.central_id, name: customer.name, number: customer.number || "" });
 }
 
 // Einmaliger Merker: „IP-Plan" im Mehr-Menü öffnet den Netzwerk-Reiter mit aufgeklapptem IP-Plan.

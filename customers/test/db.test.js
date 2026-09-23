@@ -36,6 +36,18 @@ test("Schema: customers hat genau die Spalten des Designs", () => {
   }
 });
 
+test("Migration 5 leert den gemerkten Kundenkontext, lässt die übrigen Einstellungen stehen", () => {
+  const prefs = { favorites: ["doku"], recentCustomers: [{ id: "c1", name: "Musterbau GmbH", at: 1 }], activeCustomer: { id: "c1", name: "Musterbau GmbH" } };
+  db.prepare("INSERT OR REPLACE INTO console_prefs (username, json, updated_at) VALUES ('mig5', ?, 1)").run(JSON.stringify(prefs));
+  db.prepare("DELETE FROM schema_version WHERE version = 5").run();
+  migrate(db);
+  const after = JSON.parse(db.prepare("SELECT json FROM console_prefs WHERE username = 'mig5'").get().json);
+  assert.equal(after.activeCustomer, null);
+  assert.deepEqual(after.favorites, ["doku"]);
+  assert.equal(after.recentCustomers[0].id, "c1");
+  assert.ok(db.prepare("SELECT 1 FROM schema_version WHERE version = 5").get());
+});
+
 test("migrate ist idempotent: zweiter Lauf ändert schema_version nicht", () => {
   const before = db.prepare("SELECT COUNT(*) AS n FROM schema_version").get().n;
   migrate(db);

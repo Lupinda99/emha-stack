@@ -525,18 +525,15 @@ async function renderCustomerDetail(id) {
   }
 }
 
-// Kundenkontext (Vertrag Übersicht-Runde, Regel 7): wer die Kundenakte öffnet, arbeitet an DIESEM
-// Kunden — der Kundenchip der Shell darf keinen anderen zeigen. setCustomer() schreibt auch
-// „Zuletzt geöffnet"; ohne Shell, oder wenn der Chip schon stimmt, bleibt rememberCustomer().
+// Kundenkontext: die Kundenakte meldet ihren Kunden an die Shell. Seit 2026-09-23 setzt das den
+// Kundenchip nicht mehr von selbst (er bleibt leer, bis jemand einen Kunden wählt); ist schon einer
+// gewählt, folgt der Chip. followCustomer() pflegt auch „Zuletzt geöffnet"; ohne Shell bleibt
+// rememberCustomer().
 function setShellCustomer(c) {
   const shell = window.stackShell;
-  const next = { id: c.id, name: c.name, number: c.number || "" };
-  if (shell && typeof shell.setCustomer === "function") {
-    const cur = shell.customer;
-    if (!cur || cur.id !== next.id || cur.name !== next.name || (cur.number || "") !== next.number) {
-      shell.setCustomer(next);
-      return;
-    }
+  if (shell && typeof shell.followCustomer === "function") {
+    shell.followCustomer({ id: c.id, name: c.name, number: c.number || "" });
+    return;
   }
   rememberCustomer(c);
 }

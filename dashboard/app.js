@@ -162,7 +162,7 @@
         link.href = customerUrl(customer.id);
         link.title = [customer.name, customer.number].filter(Boolean).join(" · ");
         link.append(node("span", "", customer.name));
-        link.addEventListener("click", () => window.stackShell?.setCustomer({ id: customer.id, name: customer.name, number: customer.number }));
+        link.addEventListener("click", () => window.stackShell?.followCustomer?.({ id: customer.id, name: customer.name, number: customer.number }));
         list.append(link);
       });
       $("recent-customers-section").classList.toggle("hidden", !list.children.length);

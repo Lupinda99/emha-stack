@@ -579,15 +579,13 @@ function setPageHeader(key, { primary = null } = {}) {
   setHeader({ crumb: `<a href="#/overview">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
 }
 
-// Regel 1.7: wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), setzt den
-// Kundenchip der Shell auf genau diesen Kunden — sonst zeigt der Chip einen anderen Kunden als die
-// Seite. Nur mit zentraler Kennung, und nur wenn sich wirklich etwas ändert (setCustomer speichert
-// in die Prefs und meldet `stack:customer`).
+// Wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), meldet ihn an die Shell.
+// Seit 2026-09-23 setzt das den Kundenchip nicht mehr von selbst (er bleibt leer, bis jemand einen
+// Kunden wählt); ist schon einer gewählt, folgt der Chip, damit er keinen anderen Kunden als die
+// Seite zeigt. Nur mit zentraler Kennung.
 function syncShellCustomer(customer) {
-  if (!customer || !customer.centralId || !window.stackShell || typeof window.stackShell.setCustomer !== "function") return;
-  const current = window.stackShell.customer;
-  if (current && current.id === customer.centralId) return;
-  window.stackShell.setCustomer({ id: customer.centralId, name: customer.name || "", number: customer.number || "" });
+  if (!customer || !customer.centralId || !window.stackShell || typeof window.stackShell.followCustomer !== "function") return;
+  window.stackShell.followCustomer({ id: customer.centralId, name: customer.name || "", number: customer.number || "" });
 }
 
 async function render() {
