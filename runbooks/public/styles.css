@@ -72,10 +72,16 @@
 .toolbar select,
 .toolbar input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
 
+/* Mehrere Badges nebeneinander (Status + „! Überfällig" in Tabellenzellen und im Durchlauf-Kopf):
+   ohne diese Hülle lagen sie nur durch ein Leerzeichen getrennt direkt im Zellinhalt und
+   überlappten sich beim Umbruch, weil eine <td> kein Flex-Kontext ist (Nutzer-Befund 2026-09-23,
+   Übersicht „Überfällig" und Durchläufe-Liste). statusBadge() in app.js setzt sie deshalb jetzt
+   immer selbst in `.badges`, nicht nur der Durchlauf-Kopf. */
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+
 /* --- Durchlauf-Kopf --------------------------------------------------------------------------- */
 .run-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3); }
 .run-head h2 { margin: 0; }
-.run-head .badges { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
 .run-head .actions-right { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .run-progress { margin-top: var(--space-4); }
 
