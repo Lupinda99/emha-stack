@@ -19,7 +19,8 @@ const EYE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" st
 const COPY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
 
 // Formularfelder für die Parameter einer Skriptversion. prefix trennt mehrere Formulare.
-function scriptArgsFieldsHtml(parameters, prefix, values = {}) {
+// stored: Namen geheimer Parameter, für die ein Wert gespeichert ist (Job bearbeiten).
+function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
   if (!parameters || parameters.length === 0) return `<p class="muted" style="margin:0;">Dieses Skript hat keine Parameter.</p>`;
   return parameters.map((p) => {
     const id = `${prefix}-${p.name}`;
@@ -36,7 +37,8 @@ function scriptArgsFieldsHtml(parameters, prefix, values = {}) {
     if (p.type === "secret") {
       return `<div class="field"><label for="${id}">${label}</label>
         <div class="cluster secret-field" style="flex-wrap:nowrap;">
-          <input id="${id}" type="password" autocomplete="off" data-arg="${escapeHtml(p.name)}" data-type="secret" style="flex:1;">
+          <input id="${id}" type="password" autocomplete="off" data-arg="${escapeHtml(p.name)}" data-type="secret" style="flex:1;"
+                 ${stored.includes(p.name) ? 'placeholder="gespeichert — leer lassen, um ihn zu behalten"' : ""}>
           <button type="button" class="icon-btn" data-reveal="${id}" aria-label="Wert anzeigen" aria-pressed="false">${EYE_ICON}</button>
           <button type="button" class="icon-btn" data-copy="${id}" aria-label="Wert kopieren">${COPY_ICON}</button>
         </div>${hint}</div>`;
@@ -67,6 +69,13 @@ function collectArgs(root) {
     else if (el.value !== "") args[el.dataset.arg] = el.dataset.type === "number" ? Number(el.value.replace(",", ".")) : el.value;
   });
   return args;
+}
+
+// Wert für <input type="datetime-local"> in ORTSZEIT. toISOString() wäre UTC, das Feld liest aber
+// Ortszeit zurück — jedes Speichern verschob den Termin um ein, zwei Stunden (Review Befund 4).
+function localDateTimeValue(d) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function outputBlockHtml(text) {
@@ -475,10 +484,19 @@ function stepParamsHtml(type, params, i, scripts) {
     case "RUN_POWERSHELL": case "RUN_CMD":
       return `<div class="field"><label for="st-cmd-${i}">Befehl</label><textarea id="st-cmd-${i}" data-p="command" rows="3" class="mono">${escapeHtml(p.command || "")}</textarea></div>`;
     case "RUN_SCRIPT": {
-      const cur = scripts.find((s) => s.version_id === (p.versionId || p.scriptVersionId));
+      const wanted = p.scriptVersionId || p.versionId;
+      let cur = scripts.find((s) => s.version_id === wanted);
+      // Ein Job, der auf eine ÄLTERE Version zeigt, steht nicht in der Liste (die kennt nur die
+      // neueste je Skript). Die Angaben dazu bringt der Job selbst mit (step.script, Review
+      // Befund 3) — sonst wählte der Editor still "nichts" und das Speichern scheiterte.
+      const older = !cur && p.script && wanted ? { version_id: wanted, name: p.script.name, version: p.script.version, parameters: p.script.parameters } : null;
+      if (older) cur = older;
+      const newer = p.script && p.script.latestId && p.script.latestId !== wanted ? p.script.latestVersion : null;
       return `<div class="field"><label for="st-script-${i}">Skript</label><select id="st-script-${i}" data-script="1"><option value="">– wählen –</option>
-        ${scripts.map((s) => `<option value="${s.version_id}" ${cur && cur.version_id === s.version_id ? "selected" : ""}>${escapeHtml(s.name)} v${s.version}</option>`).join("")}</select></div>
-        <div class="stack" data-args="1">${cur ? scriptArgsFieldsHtml(cur.parameters || [], `st-arg-${i}`, p.args || {}) : ""}</div>`;
+        ${older ? `<option value="${older.version_id}" selected>${escapeHtml(older.name)} v${older.version} (ältere Version)</option>` : ""}
+        ${scripts.map((s) => `<option value="${s.version_id}" ${cur && cur.version_id === s.version_id ? "selected" : ""}>${escapeHtml(s.name)} v${s.version}</option>`).join("")}</select>
+        ${newer ? `<p class="hint">Es gibt eine neuere Version (v${newer}) — zum Umstellen oben auswählen.</p>` : ""}</div>
+        <div class="stack" data-args="1">${cur ? scriptArgsFieldsHtml(cur.parameters || [], `st-arg-${i}`, p.args || {}, p.storedSecrets || []) : ""}</div>`;
     }
     default:
       return "";
@@ -535,7 +553,7 @@ async function renderJobEditor(view, id) {
           <div class="field"><label for="jb-skind">Wann</label><select id="jb-skind">
             ${[["manual", "von Hand"], ["once", "einmalig"], ["hourly", "stündlich"], ["daily", "täglich"], ["weekly", "wöchentlich"], ["onboarding", "bei jedem neuen Agenten"]]
               .map(([k, l]) => `<option value="${k}" ${sch.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-          <div class="field" data-sk="once"><label for="jb-at">Zeitpunkt</label><input id="jb-at" type="datetime-local" value="${sch.at ? new Date(sch.at).toISOString().slice(0, 16) : ""}"></div>
+          <div class="field" data-sk="once"><label for="jb-at">Zeitpunkt</label><input id="jb-at" type="datetime-local" value="${sch.at ? localDateTimeValue(new Date(sch.at)) : ""}"></div>
           <div class="field" data-sk="hourly"><label for="jb-every">Alle … Stunden</label><input id="jb-every" type="number" min="1" max="24" value="${sch.everyHours || 1}"></div>
           <div class="field" data-sk="daily weekly"><label for="jb-time">Uhrzeit</label><input id="jb-time" type="time" value="${sch.time || "22:00"}"></div>
         </div>
@@ -583,12 +601,12 @@ async function renderJobEditor(view, id) {
             <div class="cluster">${i > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-up="${i}">Nach oben</button>` : ""}
               ${steps.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button>` : ""}</div></div>
         </div>
-        ${stepParamsHtml(s.type, { ...(s.params || {}), scriptVersionId: s.scriptVersionId, args: s.args || (s.params && s.params.args) }, i, scripts)}
+        ${stepParamsHtml(s.type, { ...(s.params || {}), scriptVersionId: s.scriptVersionId, args: s.args || (s.params && s.params.args), script: s.script, storedSecrets: s.storedSecrets }, i, scripts)}
       </div>`).join("");
     stepsBox.querySelectorAll("[data-type]").forEach((sel) => sel.addEventListener("change", () => {
       readSteps();
       const i = Number(sel.closest(".step-row").dataset.i);
-      steps[i] = { type: sel.value, params: {}, continueOnError: steps[i].continueOnError };
+      steps[i] = { key: steps[i].key, type: sel.value, params: {}, continueOnError: steps[i].continueOnError };
       drawSteps();
     }));
     stepsBox.querySelectorAll("[data-script]").forEach((sel) => sel.addEventListener("change", () => { readSteps(); drawSteps(); }));
@@ -644,7 +662,11 @@ async function renderJobEditor(view, id) {
     const body = {
       name: view.querySelector("#jb-name").value, description: view.querySelector("#jb-desc").value,
       customerId: view.querySelector("#jb-cust").value || null,
-      steps: steps.map((s) => (s.type === "RUN_SCRIPT" ? { type: s.type, scriptVersionId: s.scriptVersionId, args: s.args, continueOnError: s.continueOnError } : { type: s.type, params: s.params || {}, continueOnError: s.continueOnError })),
+      // key: der stabile Schlüssel eines bestehenden Schritts — an ihm hängen gespeicherte geheime
+      // Werte, nicht an der Position (Review Befund 1).
+      steps: steps.map((s) => (s.type === "RUN_SCRIPT"
+        ? { key: s.key, type: s.type, scriptVersionId: s.scriptVersionId, args: s.args, continueOnError: s.continueOnError }
+        : { key: s.key, type: s.type, params: s.params || {}, continueOnError: s.continueOnError })),
       target: readTarget(), schedule, windowMinutes: Number(view.querySelector("#jb-window").value),
       enabled: view.querySelector("#jb-enabled").checked,
     };

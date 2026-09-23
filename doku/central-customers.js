@@ -658,6 +658,7 @@ const ENCRYPTED_SPECIAL_COLUMNS = [
   // sonst scheitert der nächste Lauf an einem nicht mehr entschlüsselbaren Wert.
   { table: "rmm_commands", column: "secret_params", key: "id", via: "customer" },
   { table: "rmm_jobs", column: "secret_args", key: "id", via: "customer" },
+  { table: "rmm_job_runs", column: "secret_args", key: "id", via: "customer" },
 ];
 
 function encryptedColumnsFor(recordTypes) {

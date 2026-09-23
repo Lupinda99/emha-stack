@@ -17,6 +17,7 @@ const permissions = require("./permissions");
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const policyStore = require("./policy-store");
+const policies = require("./policies");
 const featureFlags = require("./feature-flags");
 const rateLimit = require("./rate-limit");
 const metrics = require("./metrics");
@@ -3325,9 +3326,7 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   if (def.capability) {
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const v = eff.values[def.capability];
-    const needsFull = def.capabilityLevel === "full";
-    const allowed = v === true || (typeof v === "string" && v !== "none" && (!needsFull || v === "full"));
-    if (!allowed) {
+    if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) {
       await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
         action: "denied", detail: `${type}: Richtlinie ${def.capability}=${JSON.stringify(v)} (${eff.sources[def.capability]?.label || "Standard"})`,
         actor: currentUser(req), result: "denied" });
@@ -3351,7 +3350,10 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at)
      VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval)
      RETURNING id, expires_at`,
-    [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req), String(def.expiresMinutes)]
+    [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req),
+     // Befehle mit eigenem Zeitlimit (RUN_POWERSHELL/RUN_CMD) laufen mindestens so lange wie dieses
+     // plus zehn Minuten — sonst verfiele ein planmäßig laufender Befehl (Review 2026-09-23).
+     String(Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0))]
   );
   await logAudit(pool, {
     customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,

@@ -86,7 +86,11 @@ CREATE TABLE IF NOT EXISTS rmm_job_runs (
   started_by   TEXT NOT NULL DEFAULT '',
   started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at   TIMESTAMPTZ NOT NULL,
-  finished_at  TIMESTAMPTZ
+  finished_at  TIMESTAMPTZ,
+  -- Geheime Parameter zum Startzeitpunkt, wie steps eine Kopie: ein Job, der während eines Laufs
+  -- geändert oder gelöscht wird, darf einem späteren Schritt keine fremden oder gar keine Werte
+  -- unterschieben (Review 2026-09-23). Verschlüsselt, nach Abschluss des Laufs geleert.
+  secret_args  TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_job_runs_open ON rmm_job_runs (expires_at) WHERE finished_at IS NULL;
 

@@ -116,6 +116,20 @@ function effectivePolicy(layers) {
   return { values, sources };
 }
 
+// Erlaubt die effektive Richtlinie eine Fähigkeit? Eine Stelle für Server (Befehlsroute,
+// command-queue.js) — der Agent hat dieselbe Regel in Policy.cs.
+//   bool-Einstellung      muss true sein
+//   Zugriffs-Einstellung  (filesAccess, registryAccess) nicht "none"; level "full" verlangt "full"
+//   patchMode             nicht "off"; level "install" verlangt "approve" oder "auto"
+function allows(values, capability, level = "") {
+  if (!capability) return true;
+  const v = values ? values[capability] : undefined;
+  if (capability === "patchMode") return level === "install" ? v === "approve" || v === "auto" : typeof v === "string" && v !== "off";
+  if (typeof v === "boolean") return v;
+  if (typeof v !== "string" || v === "none") return false;
+  return level !== "full" || v === "full";
+}
+
 // Nur der Teil, den der Agent braucht (Kap. 61) — und damit auch nur der Teil, den ein
 // abgeflossenes Agent-Credential über diesen Rechner erfährt.
 function agentView(values) {
@@ -172,5 +186,5 @@ function inMaintenanceWindow(values, now) {
 
 module.exports = {
   SCOPES, SCOPE_LABELS, ROLES, SETTINGS, WEEKDAYS,
-  validateLayer, effectivePolicy, agentView, deriveRole, inMaintenanceWindow,
+  validateLayer, effectivePolicy, agentView, deriveRole, inMaintenanceWindow, allows,
 };

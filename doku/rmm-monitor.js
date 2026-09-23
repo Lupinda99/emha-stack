@@ -105,7 +105,7 @@ async function runChecks(pool, { logAudit } = {}) {
       : []);
     // Offene Alerts mit Behebung — für die Eskalation, wenn die Behebung nichts gebracht hat (Kap. 71).
     const remediated = new Map((await client.query(
-      `SELECT al.id, al.check_id, al.general_device_id, al.escalated_at, c.status AS command_status
+      `SELECT al.id, al.check_id, al.general_device_id, al.escalated_at, c.status AS command_status, c.finished_at AS command_finished_at
          FROM rmm_alerts al LEFT JOIN rmm_commands c ON c.id = al.remediation_command_id
         WHERE al.status IN ('open', 'acknowledged') AND al.remediation_command_id IS NOT NULL`)).rows
       .map((a) => [`${a.check_id}:${a.general_device_id}`, a]));
@@ -183,7 +183,13 @@ async function runChecks(pool, { logAudit } = {}) {
             // Alert steht schon. Hat die Behebung ihr Ergebnis und der Check scheitert zwei Runden
             // später immer noch, wird eskaliert (Kap. 71: "fehlgeschlagen → escalation") — einmal.
             const rem = remediated.get(`${check.id}:${dev.id}`);
-            if (rem && !rem.escalated_at && ["success", "failed", "expired"].includes(rem.command_status) && next.failures >= check.failure_threshold + 2) {
+            // Nur auf FRISCHE Daten hin (Review 2026-09-23, Befund 7): Checks laufen jede Minute,
+            // Messwerte kommen alle fünf. Ohne diese Bedingung wurde ein Dienst, den die Behebung
+            // längst gestartet hatte, auf Grund des alten "Stopped" als kritisch eskaliert.
+            const fresh = check.type === "script_check" ||
+              (dev.metrics && dev.metrics.collected_at && rem && rem.command_finished_at &&
+               new Date(dev.metrics.collected_at) > new Date(rem.command_finished_at));
+            if (rem && fresh && !rem.escalated_at && ["success", "failed", "expired"].includes(rem.command_status) && next.failures >= check.failure_threshold + 2) {
               await client.query(
                 `UPDATE rmm_alerts SET severity = 'critical', escalated_at = now(),
                         detail = detail || ' — automatische Behebung ohne Erfolg (' || $2 || ')' WHERE id = $1`,

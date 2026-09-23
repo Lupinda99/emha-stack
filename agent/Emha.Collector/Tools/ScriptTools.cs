@@ -21,6 +21,11 @@ internal static class ScriptTools
 {
     private const int KeepChars = 256 * 1024;
 
+    // Kommentare und Leerzeilen am Anfang überspringen, dann param(…), [CmdletBinding(…)] oder using.
+    private static readonly System.Text.RegularExpressions.Regex HeaderPattern = new(
+        @"^﻿?\s*(?:(?:#[^\n]*|<#[\s\S]*?#>)\s*)*(?:using\s|\[CmdletBinding|param\s*\()",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private static string RunDir => Path.Combine(Config.DataDir, "run");
 
     public static async Task<CommandRunner.Outcome> RunLibraryScriptAsync(string commandId, JsonElement pars, JsonElement command, CancellationToken ct)
@@ -96,29 +101,50 @@ internal static class ScriptTools
             ProcessStartInfo psi;
             if (language == "powershell")
             {
-                // Vorspann: Ausgabe als UTF-8 und die Parameter als typisierte Variablen. Der Wert
-                // kommt aus der Umgebung, nicht aus dem Skripttext — ein Parameterwert kann so nie
-                // zu Code werden.
-                var pre = new StringBuilder();
-                pre.AppendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
-                pre.AppendLine("$ErrorActionPreference = 'Continue'");
-                foreach (var name in values.Keys)
+                // Beginnt das Skript mit param(…), [CmdletBinding()] oder using, darf davor nichts
+                // stehen (Review 2026-09-23, Befund 10) — dann bekommt es seine Werte als benannte
+                // Argumente, wie beim Aufruf von Hand. Geheime Werte gehen auch dann NUR über die
+                // Umgebung ($env:EMHA_NAME), nie in die Befehlszeile, die jeder lokale Administrator
+                // in der Prozessliste sieht.
+                var hasHeader = HeaderPattern.IsMatch(body);
+                var text = new StringBuilder();
+                if (!hasHeader)
                 {
-                    var type = types.TryGetValue(name, out var t) ? t : "string";
-                    var env = $"[Environment]::GetEnvironmentVariable('EMHA_{name.ToUpperInvariant()}')";
-                    pre.AppendLine(type switch
+                    // Vorspann: Ausgabe als UTF-8 und die Parameter als typisierte Variablen. Der
+                    // Wert kommt aus der Umgebung, nicht aus dem Skripttext — ein Parameterwert kann
+                    // so nie zu Code werden.
+                    text.AppendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
+                    text.AppendLine("$ErrorActionPreference = 'Continue'");
+                    foreach (var name in values.Keys)
                     {
-                        "number" => $"${name} = [double]{env}",
-                        "boolean" => $"${name} = ({env} -eq 'true')",
-                        _ => $"${name} = {env}",
-                    });
+                        var type = types.TryGetValue(name, out var t) ? t : "string";
+                        var env = $"[Environment]::GetEnvironmentVariable('EMHA_{name.ToUpperInvariant()}')";
+                        text.AppendLine(type switch
+                        {
+                            "number" => $"${name} = [double]{env}",
+                            "boolean" => $"${name} = ({env} -eq 'true')",
+                            _ => $"${name} = {env}",
+                        });
+                    }
                 }
+                text.Append(body);
                 // UTF-8 MIT BOM: Windows PowerShell 5.1 liest eine Datei ohne BOM als ANSI, und jeder
                 // Umlaut im Skript würde verstümmelt.
-                await File.WriteAllTextAsync(file, pre + body, new UTF8Encoding(true), ct);
+                await File.WriteAllTextAsync(file, text.ToString(), new UTF8Encoding(true), ct);
                 psi = new ProcessStartInfo("powershell.exe");
                 foreach (var a in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file })
                     psi.ArgumentList.Add(a);
+                if (hasHeader)
+                {
+                    foreach (var (name, value) in values)
+                    {
+                        var type = types.TryGetValue(name, out var t) ? t : "string";
+                        if (type == "secret") continue;
+                        // -Name:$true bzw. -Name:$false bindet auch einen [switch] richtig.
+                        psi.ArgumentList.Add(type == "boolean" ? $"-{name}:${(value == "true" ? "true" : "false")}" : $"-{name}");
+                        if (type != "boolean") psi.ArgumentList.Add(value);
+                    }
+                }
             }
             else
             {

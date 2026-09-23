@@ -35,7 +35,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   }
 
   // Liest und prüft einen Job aus dem Request. Liefert die Spalten oder {error, status}.
-  async function readJob(req, body = req.body) {
+  // existing: {steps, secrets} des bisherigen Jobs beim Bearbeiten (siehe job-engine prepareSteps).
+  async function readJob(req, body = req.body, existing = null) {
     const b = body || {};
     const name = String(b.name || "").trim().slice(0, 120);
     if (!name) return { error: "Name fehlt." };
@@ -44,7 +45,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return { error: "Kunde nicht gefunden.", status: 404 };
     }
-    const prepared = await jobEngine.prepareSteps(b.steps, versionLookup, commandState);
+    const prepared = await jobEngine.prepareSteps(b.steps, versionLookup, commandState, { existing });
     if (prepared.error) return { error: prepared.error };
     for (const s of prepared.steps) {
       const def = commandState.commandDef(s.type);
@@ -91,7 +92,27 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const job = id ? (await pool.query(
       `SELECT j.*, c.name AS customer_name FROM rmm_jobs j LEFT JOIN customers c ON c.id = j.customer_id WHERE j.id = $1`, [id])).rows[0] : null;
     if (!job) return res.status(404).json({ error: "Job nicht gefunden." });
+    // Welche geheimen Parameter gespeichert sind (Namen, nie Werte) — die Oberfläche zeigt dann
+    // "gespeichert" statt eines leeren Pflichtfelds.
+    const stored = jobEngine.openJobSecrets(job);
     delete job.secret_args;
+    // Skript-Schritte mit Name, Parametern und der neuesten Version anreichern: der Editor kennt
+    // sonst nur die neueste Version jedes Skripts und fände eine ältere nicht wieder (Review,
+    // Befund 3).
+    const versionIds = job.steps.filter((s) => s.type === "RUN_SCRIPT").map((s) => Number(s.params && s.params.versionId)).filter(Boolean);
+    if (versionIds.length) {
+      const { rows: vs } = await pool.query(
+        `SELECT v.id, v.version, v.parameters, s.name, s.id AS script_id,
+                (SELECT id FROM rmm_script_versions WHERE script_id = s.id ORDER BY version DESC LIMIT 1) AS latest_id,
+                (SELECT max(version) FROM rmm_script_versions WHERE script_id = s.id) AS latest_version
+           FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = ANY($1::int[])`, [versionIds]);
+      const byId = new Map(vs.map((v) => [v.id, v]));
+      for (const s of job.steps) {
+        const v = s.type === "RUN_SCRIPT" ? byId.get(Number(s.params && s.params.versionId)) : null;
+        if (v) s.script = { name: v.name, version: v.version, parameters: v.parameters, latestId: v.latest_id, latestVersion: v.latest_version };
+        if (s.key && stored[s.key]) s.storedSecrets = Object.keys(stored[s.key]);
+      }
+    }
     const runs = (await pool.query(
       `SELECT r.id, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at,
               (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
@@ -122,13 +143,12 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const id = intId(req.params.id);
     const cur = id ? (await pool.query(`SELECT * FROM rmm_jobs WHERE id = $1`, [id])).rows[0] : null;
     if (!cur) return res.status(404).json({ error: "Job nicht gefunden." });
-    const j = await readJob(req);
-    if (j.error) return res.status(j.status || 400).json({ error: j.error });
     // Geheime Werte, die im Formular nicht erneut eingegeben wurden, bleiben erhalten — der Browser
-    // bekommt sie nie zurück und kann sie deshalb auch nicht mitschicken.
-    const oldSecrets = jobEngine.openJobSecrets(cur);
-    const merged = { ...oldSecrets };
-    for (const [step, vals] of Object.entries(j.secrets)) merged[step] = { ...(merged[step] || {}), ...vals };
+    // bekommt sie nie zurück. Übernommen wird nur, was zum selben Schritt (Schlüssel) und demselben
+    // Skript gehört; prepareSteps entscheidet das und liefert die fertige Zuordnung.
+    const j = await readJob(req, req.body, { steps: cur.steps, secrets: jobEngine.openJobSecrets(cur) });
+    if (j.error) return res.status(j.status || 400).json({ error: j.error });
+    const merged = j.secrets;
     const next = schedule.nextRunAt(j.schedule, new Date());
     await pool.query(
       `UPDATE rmm_jobs SET customer_id = $2, name = $3, description = $4, steps = $5, target = $6, schedule = $7,

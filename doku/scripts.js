@@ -16,7 +16,18 @@ const MAX_PARAMS = 20;
 const PARAM_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 // Umgebungsvariablen, die ein Parametername nicht überschreiben darf (EMHA_ + Name ist das Präfix,
 // Kollisionen mit Systemvariablen sind damit ausgeschlossen; diese Liste schützt eigene Namen).
-const RESERVED = new Set(["COMMANDID", "SCRIPTVERSION", "AGENTVERSION"]);
+// Dazu die automatischen Variablen von PowerShell: ein Parameter "Host" oder "PID" würde dort eine
+// schreibgeschützte Variable treffen (Fehler) oder eine eingebaute still überschreiben (Review
+// 2026-09-23, Befund 10).
+const RESERVED = new Set([
+  "COMMANDID", "SCRIPTVERSION", "AGENTVERSION",
+  "HOST", "PID", "ERROR", "ARGS", "INPUT", "PSITEM", "THIS", "TRUE", "FALSE", "NULL", "HOME", "PWD",
+  "SHELLID", "PSHOME", "EXECUTIONCONTEXT", "MYINVOCATION", "PSBOUNDPARAMETERS", "PSCOMMANDPATH",
+  "PSSCRIPTROOT", "MATCHES", "LASTEXITCODE", "STACKTRACE", "EVENT", "EVENTARGS", "SENDER", "SOURCEARGS",
+  "OFS", "PROFILE", "PSCULTURE", "PSUICULTURE", "PSVERSIONTABLE", "PSDEBUGCONTEXT", "PSSENDERINFO",
+  "CONSOLEFILENAME", "NESTEDPROMPTLEVEL", "FOREACH", "SWITCH", "ISWINDOWS", "ISLINUX", "ISMACOS", "ISCORECLR",
+  "ERRORACTIONPREFERENCE", "PROGRESSPREFERENCE", "VERBOSEPREFERENCE", "WARNINGPREFERENCE", "CONFIRMPREFERENCE",
+]);
 
 function sha256(text) {
   return nodeCrypto.createHash("sha256").update(String(text), "utf8").digest("hex");
@@ -91,7 +102,10 @@ function coerce(spec, value) {
 
 // Aufrufwerte gegen die Parameter einer Version. Geheime Werte werden getrennt zurückgegeben: sie
 // wandern verschlüsselt in rmm_commands.secret_params und nie in params, Audit oder Oberfläche.
-function validateArgs(parameters, args) {
+// presentSecrets: Namen geheimer Parameter, für die schon ein gespeicherter Wert existiert (Job
+// bearbeiten — der Browser bekommt den Wert nie zurück und kann ihn deshalb nicht mitschicken).
+// Ein solches Pflichtfeld darf leer bleiben; der gespeicherte Wert gilt weiter (Review, Befund 2).
+function validateArgs(parameters, args, { presentSecrets = new Set() } = {}) {
   const input = args && typeof args === "object" && !Array.isArray(args) ? args : {};
   for (const key of Object.keys(input)) {
     if (!parameters.some((p) => p.name === key)) return { error: `Unbekannter Parameter: ${String(key).slice(0, 40)}` };
@@ -102,7 +116,7 @@ function validateArgs(parameters, args) {
     let v = input[p.name];
     if (v === undefined || v === null || v === "") {
       if (p.default !== undefined) v = p.default;
-      else if (p.required) return { error: `Parameter „${p.label}" fehlt.` };
+      else if (p.required && !(p.type === "secret" && presentSecrets.has(p.name))) return { error: `Parameter „${p.label}" fehlt.` };
       else continue;
     }
     const c = coerce(p, v);

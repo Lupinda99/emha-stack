@@ -120,6 +120,24 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // Automatik zu bearbeiten, UND das Recht des Schritts selbst — die Behebung läuft später ohne
   // Menschen, also zählt die Prüfung jetzt. Geheime Parameter gehen hier nicht: eine Behebung
   // wird bei jedem Alarm neu erzeugt und hätte keinen Ort, an dem der Wert sicher wartet.
+  // Prüfskript eines script_check (Review 2026-09-23, Befund 8): dieselben Regeln wie für Skripte
+  // in Jobs und Behebungen — Version vorhanden und nicht archiviert, kundeneigenes Skript nur im
+  // Check desselben Kunden, Recht zum Ausführen. Pflichtparameter ohne Vorgabe gehen nicht: ein
+  // Prüflauf hat niemanden, der sie ausfüllt.
+  async function checkScriptCheck(req, c) {
+    if (c.type !== "script_check") return null;
+    if (!hasPermission(req, "rmm.script.run")) return { error: "Für ein Prüfskript fehlt das Recht rmm.script.run.", status: 403 };
+    const v = (await pool.query(
+      `SELECT v.parameters, s.customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+      [Number(c.params.versionId)])).rows[0];
+    if (!v) return { error: "Skriptversion nicht gefunden." };
+    if (v.archived_at) return { error: "Das Skript ist archiviert." };
+    if (v.customer_id && v.customer_id !== c.customer_id) return { error: "Ein kundeneigenes Skript geht nur in einem Check desselben Kunden." };
+    const missing = (v.parameters || []).filter((p) => p.required && p.default === undefined);
+    if (missing.length) return { error: `Das Prüfskript hat Pflichtparameter ohne Vorgabe (${missing.map((p) => p.name).join(", ")}).` };
+    return null;
+  }
+
   async function prepareRemediation(req, raw, customerId) {
     if (!raw) return { remediation: null };
     if (!hasPermission(req, "rmm.automation.edit")) return { error: "Für eine automatische Behebung fehlt das Recht (rmm.automation.edit).", status: 403 };
@@ -144,6 +162,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = checkBody(req);
     const err = checks.validateCheck(c);
     if (err) return res.status(400).json({ error: err });
+    const sc = await checkScriptCheck(req, c);
+    if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     const rem = await prepareRemediation(req, c.remediation, c.customer_id);
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
     const { rows } = await pool.query(
@@ -164,6 +184,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
     const err = checks.validateCheck(c);
     if (err) return res.status(400).json({ error: err });
+    if (req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id"))) {
+      const sc = await checkScriptCheck(req, c);
+      if (sc) return res.status(sc.status || 400).json({ error: sc.error });
+    }
     // Nur prüfen, wenn die Behebung mitgeschickt wurde — ein Umschalten "aktiv/aus" soll nicht an
     // einem Recht scheitern, das der Nutzer für die bestehende Behebung nicht hat.
     let remediation = cur.remediation;

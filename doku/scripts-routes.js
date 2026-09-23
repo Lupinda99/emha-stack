@@ -101,11 +101,26 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (last && last.sha256 === v.sha256 && JSON.stringify(last.parameters) === JSON.stringify(v.parameters) && last.timeout_seconds === v.timeoutSeconds) {
       return res.status(409).json({ error: "Nichts geändert — die neueste Version ist identisch." });
     }
-    const ver = (await pool.query(
-      `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
-       VALUES ($1, (SELECT COALESCE(max(version), 0) + 1 FROM rmm_script_versions WHERE script_id = $1), $2, $3, $4, $5, $6, $7)
-       RETURNING id, version, sha256`,
-      [id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, String(b.note || "").slice(0, 500), currentUser(req)])).rows[0];
+    // Die nächste Nummer unter einer Zeilensperre auf dem Skript vergeben: zwei gleichzeitige
+    // Veröffentlichungen liefen sonst in die UNIQUE-Bedingung und einer bekäme einen 500 (Review,
+    // Befund 11).
+    const client = await pool.connect();
+    let ver;
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT id FROM rmm_scripts WHERE id = $1 FOR UPDATE`, [id]);
+      ver = (await client.query(
+        `INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters, timeout_seconds, note, published_by)
+         VALUES ($1, (SELECT COALESCE(max(version), 0) + 1 FROM rmm_script_versions WHERE script_id = $1), $2, $3, $4, $5, $6, $7)
+         RETURNING id, version, sha256`,
+        [id, v.body, v.sha256, JSON.stringify(v.parameters), v.timeoutSeconds, String(b.note || "").slice(0, 500), currentUser(req)])).rows[0];
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
     await logAudit(pool, {
       customerId: s.customer_id || undefined, entityType: "rmm_scripts", entityName: s.name, action: "version-published",
       detail: `Version ${ver.version} (${ver.sha256.slice(0, 12)}…)${b.note ? `: ${String(b.note).slice(0, 200)}` : ""}`, actor: currentUser(req),

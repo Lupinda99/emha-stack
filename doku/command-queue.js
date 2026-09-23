@@ -14,6 +14,7 @@
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
 const policyStore = require("./policy-store");
+const policies = require("./policies");
 const commandBus = require("./lib/command-bus");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
@@ -44,9 +45,7 @@ async function refusal(db, agent, type) {
   }
   if (def.capability) {
     const eff = await policyStore.effectiveForAgent(db, agent);
-    const v = eff.values[def.capability];
-    const allowed = v === true || (typeof v === "string" && v !== "none" && (def.capabilityLevel !== "full" || v === "full"));
-    if (!allowed) return `Richtlinie erlaubt das nicht (${def.capability}, ${eff.sources[def.capability]?.label || "Standard"}).`;
+    if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) return `Richtlinie erlaubt das nicht (${def.capability}, ${eff.sources[def.capability]?.label || "Standard"}).`;
   }
   return null;
 }
@@ -61,6 +60,21 @@ async function enqueue(db, {
   const def = commandState.commandDef(type);
   const paramError = commandState.validateParams(type, params);
   if (paramError) return { error: paramError };
+
+  // Skripte und Befehle dürfen so lange laufen, wie ihr Zeitlimit sagt — der Ablauf des Befehls
+  // darf sie nicht vorher abschneiden (Review 2026-09-23, Befund 9). Serverseitig verfiele ein
+  // laufender Befehl sonst nach expires_at + Karenz, obwohl das Skript planmäßig noch arbeitet.
+  let runSeconds = 0;
+  if (type === "RUN_SCRIPT" && scriptVersionId) {
+    const v = (await db.query(`SELECT timeout_seconds FROM rmm_script_versions WHERE id = $1`, [scriptVersionId])).rows[0];
+    runSeconds = v ? v.timeout_seconds : 0;
+  } else if (type === "RUN_POWERSHELL" || type === "RUN_CMD") {
+    runSeconds = Number(params.timeoutSeconds) || 300;
+  }
+  if (runSeconds > 0) {
+    const floor = new Date(Date.now() + (runSeconds + 600) * 1000);
+    if (!expiresAt || new Date(expiresAt) < floor) expiresAt = floor;
+  }
 
   const secretText = secrets && Object.keys(secrets).length
     ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))

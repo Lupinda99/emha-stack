@@ -213,6 +213,51 @@ if (!enabled) {
     assert.equal((await db.pool.query(`SELECT status FROM rmm_alerts WHERE id = $1`, [alert.id])).rows[0].status, "resolved");
   });
 
+  test("Job: doppelte Fertigmeldung reicht den nächsten Schritt nur einmal ein", async () => {
+    const { customerId, agent } = await setup("J4");
+    const job = {
+      id: null, customer_id: customerId, name: "Doppelt", window_minutes: 60, secret_args: "",
+      steps: [{ key: "aaaaaa1", type: "RUN_METRICS", params: {} }, { key: "aaaaaa2", type: "RUN_INVENTORY", params: {} }],
+      target: { agentIds: [agent.id] },
+    };
+    const { run } = await jobEngine.startRun(db.pool, job, {});
+    const t = (await db.pool.query(`SELECT * FROM rmm_job_run_targets WHERE run_id = $1`, [run.id])).rows[0];
+    await db.pool.query(`UPDATE rmm_commands SET status = 'success', finished_at = now() WHERE id = $1`, [t.command_id]);
+    const cmd = (await db.pool.query(`SELECT * FROM rmm_commands WHERE id = $1`, [t.command_id])).rows[0];
+    await Promise.all([jobEngine.onCommandFinished(db.pool, cmd, {}), jobEngine.onCommandFinished(db.pool, cmd, {}), jobEngine.tick(db.pool, {})]);
+    const n = (await db.pool.query(`SELECT count(*)::int AS n FROM rmm_commands WHERE job_run_id = $1 AND type = 'RUN_INVENTORY'`, [run.id])).rows[0].n;
+    assert.equal(n, 1);
+  });
+
+  test("Job bearbeiten: geheime Werte hängen am Schritt, nicht an der Position", async () => {
+    const { customerId } = await setup("J5");
+    const va = await script(customerId, "Write-Output A", [{ name: "Kennwort", type: "secret", required: true }]);
+    const vb = await script(customerId, "Write-Output B", [{ name: "Kennwort", type: "secret" }]);
+    const lookup = async (id) => (await db.pool.query(`SELECT * FROM rmm_script_versions WHERE id = $1`, [id])).rows[0] || null;
+    const cs = require("./command-state");
+    const first = await jobEngine.prepareSteps([
+      { type: "RUN_SCRIPT", scriptVersionId: va.id, args: { Kennwort: "A-geheim" } },
+      { type: "RUN_SCRIPT", scriptVersionId: vb.id, args: {} },
+    ], lookup, cs);
+    assert.equal(first.error, undefined);
+    const [ka, kb] = first.steps.map((s) => s.key);
+    assert.deepEqual(first.secrets, { [ka]: { Kennwort: "A-geheim" } });
+
+    // Umsortiert, B jetzt vorne, Kennwort nicht erneut eingegeben: A behält seins, B bekommt KEINS.
+    const second = await jobEngine.prepareSteps([
+      { key: kb, type: "RUN_SCRIPT", scriptVersionId: vb.id, args: {} },
+      { key: ka, type: "RUN_SCRIPT", scriptVersionId: va.id, args: {} },
+    ], lookup, cs, { existing: { steps: first.steps, secrets: first.secrets } });
+    assert.equal(second.error, undefined, "Pflicht-Geheimnis darf leer bleiben, wenn es gespeichert ist");
+    assert.deepEqual(second.secrets, { [ka]: { Kennwort: "A-geheim" } });
+
+    // Schritt A zeigt jetzt auf ein ANDERES Skript: der alte Wert geht nicht mit.
+    const third = await jobEngine.prepareSteps([
+      { key: ka, type: "RUN_SCRIPT", scriptVersionId: vb.id, args: {} },
+    ], lookup, cs, { existing: { steps: first.steps, secrets: first.secrets } });
+    assert.deepEqual(third.secrets, {});
+  });
+
   test("Heartbeat: Überwachungsliste aus den Checks des Kunden", async () => {
     const { customerId, credential } = await setup("W1");
     await db.pool.query(`INSERT INTO rmm_checks (customer_id, name, type, params) VALUES ($1, 'Veeam', 'process_running', '{"process":"veeam.exe"}')`, [customerId]);
