@@ -10,6 +10,7 @@ const { getDb } = require("./lib/db");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { sameOriginGuard } = require("./lib/sameOrigin");
 const {
   validateCustomer,
   validateContact,
@@ -207,6 +208,7 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
+  app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
