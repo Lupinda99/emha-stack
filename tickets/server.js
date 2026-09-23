@@ -2800,7 +2800,13 @@ function createApp() {
     // Auf ganze Minuten aufgerundet, mindestens 1 — eine Messung mit „0 Minuten" wäre kein
     // erfassbarer Eintrag und die Validierung lehnte sie ab.
     const minutes = Math.max(1, Math.min(1440, Math.round(current.elapsedMs / 60000)));
-    res.json({ stopped: { ...current, minutes } });
+    // Zeitart-Vorbelegung für den Dialog gleich mitliefern (Vertragsvorgabe → zuletzt benutzte →
+    // AZ0, dieselbe Regel wie im Ticketdetail) — die Oberfläche muss dafür nicht extra das Ticket
+    // laden, auch nicht, wenn der Timer auf einer anderen Seite als der Akte gestoppt wurde.
+    const stoppedTicket = q.ticket.get(current.ticketId);
+    const stoppedContract = stoppedTicket && stoppedTicket.contract_id ? q.contract.get(stoppedTicket.contract_id) : null;
+    const activityDefault = AT.defaultFor(db, { contract: stoppedContract, username: u.username });
+    res.json({ stopped: { ...current, minutes, activityDefault } });
   });
 
   // Tätigkeit erfassen. Zwei Prüfschritte vor dem Schreiben: die Form (V.validateTimeEntry) und
