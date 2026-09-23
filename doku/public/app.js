@@ -6837,7 +6837,14 @@ async function renderAuditLog(customerId, requestId = "") {
   }
 }
 
-loadMe().then(route);
+// Erst routen, wenn auch die nach app.js eingebundenen Dateien (documents-ui.js … completeness-ui.js)
+// ausgeführt sind. Vorher lief route() gleich nach /api/me — kam die Antwort schneller als die
+// restlichen Skripte (kalter Cache direkt nach einem Deploy), brach die Kundenliste mit
+// „mountCompletenessBadges is not defined" ab (live gesehen 2026-09-23).
+const domReady = document.readyState === "loading"
+  ? new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }))
+  : Promise.resolve();
+Promise.all([loadMe(), domReady]).then(() => route());
 
 // ============================================================================
 // Geräteansicht (Master-Detail) und Agent-Installation
