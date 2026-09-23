@@ -217,13 +217,13 @@ function renderNetworkTool(panel, agent) {
         <thead><tr><th scope="col">Adresse</th><th scope="col">MAC</th><th scope="col">Name</th><th scope="col">SNMP</th><th scope="col">Doku</th></tr></thead>
         <tbody>${list.map((d) => `<tr>
           <th scope="row" data-label="Adresse" class="mono">${escapeHtml(d.ip)}${d.ping ? "" : ' <span class="muted" style="font-size:var(--fs-xs); font-weight:normal;">(kein Ping)</span>'}</th>
-          <td data-label="MAC" class="mono">${escapeHtml(d.mac || "–")}</td>
+          <td data-label="MAC"><span class="mono">${escapeHtml(d.mac || "–")}</span>${d.vendor ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(d.vendor)}</div>` : ""}</td>
           <td data-label="Name">${escapeHtml(d.name || "–")}</td>
           <td data-label="SNMP">${d.snmpName || d.snmpDescr ? `${escapeHtml(d.snmpName)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml((d.snmpDescr || "").slice(0, 120))}</div>` : "–"}</td>
           <td data-label="Doku">${d.known
             ? `${rmmStatusBadge("ok", d.known.kind === "agent" ? "Agent" : "dokumentiert")} ${d.known.kind === "device"
               ? `<a href="#/kunden/${agent.customer_id}/geraete/${d.known.id}">${escapeHtml(d.known.name)}</a>` : escapeHtml(d.known.name)}`
-            : rmmStatusBadge("warn", "nicht dokumentiert")}</td>
+            : `${rmmStatusBadge("warn", "nicht dokumentiert")}${meState.canWrite ? ` <button type="button" class="btn btn-ghost btn-sm" data-adopt="${escapeHtml(d.ip)}">Übernehmen …</button>` : ""}`}</td>
         </tr>`).join("")}</tbody>
       </table></div>`;
   }
@@ -258,10 +258,15 @@ function renderNetworkTool(panel, agent) {
         ${running || state.busy ? `<p class="muted" role="status" style="margin:0;">Suche läuft … (bei einem /24 etwa eine Minute)</p>` : ""}
         ${last && last.status === "failed" && !state.busy ? rmmErrorHtml("Letzte Suche fehlgeschlagen.", false) : ""}
         ${scan.scan ? scanTable(scan.scan) : `<p class="muted" style="margin:0;">Noch keine Suche.</p>`}
-        <p class="hint" style="margin:0;">Gefundene Geräte werden nicht automatisch in die Doku übernommen. Abgeglichen wird über MAC-Adresse, sonst IP.</p>
+        <p class="hint" style="margin:0;">Gefundene Geräte werden nicht automatisch in die Doku übernommen. Abgeglichen wird über MAC-Adresse, sonst IP.
+          SNMP v2c schickt die Community unverschlüsselt an jedes Gerät im Netz — nur eine reine Lese-Community verwenden.</p>
       </section>`;
     if (mayScan) wirePasswordInputs(panel);
     panel.querySelectorAll("[data-only]").forEach((b) => b.addEventListener("click", () => { state.onlyUnknown = b.dataset.only === "1"; draw(wake, scan); }));
+    panel.querySelectorAll("[data-adopt]").forEach((b) => b.addEventListener("click", async () => {
+      const d = scan.scan.devices.find((x) => x.ip === b.dataset.adopt);
+      if (await adoptScannedDevice(agent, d, scan.scan)) load();
+    }));
     panel.querySelector("[data-wake]")?.addEventListener("click", async () => {
       try {
         const out = await api(`/api/agents/${agent.id}/wake`, { method: "POST" });
@@ -424,4 +429,92 @@ async function renderRmmReport(customerId) {
     </section>
     <p class="hint">Konform heißt: kein Kriterium verletzt. „Keine Daten" zählt nicht als Verstoß — der Agent hat den Wert noch nicht gemeldet (Messwerte kommen nur von Geräten, die mit der Doku verknüpft sind).</p>`}`;
   view.querySelector("[data-print]")?.addEventListener("click", () => window.print());
+}
+
+// --- Netzwerksuche: gefundenes Gerät in die Doku übernehmen ----------------------------------------
+
+const ADOPT_TYPES = ["PC", "Notebook", "Server", "Drucker", "Switch", "Router", "Firewall", "Access Point", "NAS", "Telefon", "USV", "Kamera", "Sonstiges"];
+
+// Legt über die normale Geräte-Route ein Gerät an (Audit, Pflichtprüfungen wie beim Anlegen von Hand).
+async function adoptScannedDevice(agent, d, scan) {
+  const suggestedName = (d.name || d.snmpName || "").split(".")[0] || d.ip;
+  const note = [`Gefunden per Netzwerksuche am ${new Date(scan.created_at).toLocaleDateString("de-DE")}`,
+    d.vendor ? `Hersteller laut MAC: ${d.vendor}` : "", d.snmpDescr ? `SNMP: ${d.snmpDescr}` : ""].filter(Boolean).join("\n");
+  return rmmDialog(`
+    <h2>Gerät übernehmen</h2>
+    <form id="adopt-form" class="stack">
+      <p class="muted" style="margin:0;"><span class="mono">${escapeHtml(d.ip)}</span>${d.mac ? ` · <span class="mono">${escapeHtml(d.mac)}</span>` : ""}${d.vendor ? ` · ${escapeHtml(d.vendor)}` : ""}</p>
+      <div class="field"><label for="adopt-name">Name</label><input id="adopt-name" required maxlength="200" value="${escapeHtml(suggestedName)}"></div>
+      <div class="field"><label for="adopt-type">Gerätetyp</label><input id="adopt-type" list="adopt-types" maxlength="80">
+        <datalist id="adopt-types">${ADOPT_TYPES.map((t) => `<option value="${t}"></option>`).join("")}</datalist></div>
+      <div class="field"><label for="adopt-note">Bemerkungen</label><textarea id="adopt-note" rows="3">${escapeHtml(note)}</textarea></div>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">In die Doku übernehmen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "adopt-form", async (form) => {
+    const body = {
+      name: form.querySelector("#adopt-name").value.trim(), geraetetyp: form.querySelector("#adopt-type").value.trim(),
+      ip_adresse: d.ip, mac_adresse: d.mac || "", bemerkungen: form.querySelector("#adopt-note").value,
+      ...(agent.location_id ? { location_id: agent.location_id } : {}),
+    };
+    try {
+      await api(`/api/customers/${agent.customer_id}/general-devices`, { method: "POST", body: JSON.stringify(body) });
+      return true;
+    } catch (err) {
+      const el = form.querySelector(".form-error");
+      el.textContent = err.message;
+      el.hidden = false;
+      return undefined;
+    }
+  });
+}
+
+// --- Aufwecken aus der Geräteansicht ---------------------------------------------------------------
+
+// Mit Agent: dessen MAC; ohne Agent: die dokumentierte MAC. Geweckt wird über einen anderen Agenten
+// am Standort, der gerade online ist.
+function wireDeviceWake(btn, device, agent) {
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const base = agent ? `/api/agents/${agent.id}/wake` : `/api/devices/${device.id}/wake`;
+    btn.disabled = true;
+    btn.textContent = "Weckt …";
+    try {
+      const out = await api(base, { method: "POST" });
+      const c = await rmmFollow(out.id, 2);
+      alert(c.status === "success" ? `Weckruf über ${out.relay.hostname} gesendet. Das Gerät sollte in ein bis zwei Minuten erreichbar sein.` : rmmFailureText(c));
+    } catch (err) {
+      alert(err.message);
+    }
+    btn.disabled = false;
+    btn.textContent = "Aufwecken";
+  });
+}
+
+// --- Compliance über alle Kunden (RMM-Übersicht) ---------------------------------------------------
+
+async function mountComplianceOverview(el) {
+  if (!el) return;
+  let items;
+  try {
+    items = (await api("/api/rmm/compliance")).items;
+  } catch {
+    return;
+  }
+  if (!items.length) return;
+  el.innerHTML = `
+    <section class="dash-card" style="margin-top:var(--space-4);">
+      <header class="dash-card-head"><h2>Compliance je Kunde</h2></header>
+      <div class="table-wrap"><table class="data-table is-compact is-cards">
+        <caption class="sr-only">Anteil konformer Geräte je Kunde</caption>
+        <thead><tr><th scope="col">Kunde</th><th scope="col">Konform</th><th scope="col">Verstöße</th></tr></thead>
+        <tbody>${items.map((c) => {
+          const pct = Math.round((c.compliant / c.total) * 100);
+          return `<tr>
+            <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/bericht">${escapeHtml(c.name)}</a></th>
+            <td data-label="Konform">${rmmStatusBadge(pct === 100 ? "ok" : pct >= 80 ? "warn" : "danger", `${pct} % (${c.compliant}/${c.total})`)}</td>
+            <td data-label="Verstöße">${c.failing.length ? escapeHtml(c.failing.map((f) => `${f.label} ${f.n}`).join(" · ")) : '<span class="muted">keine</span>'}</td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>
+    </section>`;
 }

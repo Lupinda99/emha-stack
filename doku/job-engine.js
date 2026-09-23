@@ -265,7 +265,7 @@ async function onAgentEnrolled(db, agent, { logAudit = null } = {}) {
 // existing: { steps, secrets } des bisherigen Jobs beim Bearbeiten. Ein geheimer Wert wird nur dann
 // übernommen (carry), wenn der Schritt mit demselben Schlüssel weiterhin DASSELBE Skript ausführt
 // und der Parameter dort weiterhin geheim ist.
-async function prepareSteps(rawSteps, versionLookup, commandState, { existing = null } = {}) {
+async function prepareSteps(rawSteps, versionLookup, commandState, { existing = null, catalogLookup = null } = {}) {
   if (!Array.isArray(rawSteps) || rawSteps.length === 0) return { error: "Mindestens ein Schritt." };
   if (rawSteps.length > 20) return { error: "Höchstens 20 Schritte." };
   const oldSteps = new Map(((existing && existing.steps) || []).filter((s) => s && s.key).map((s) => [s.key, s]));
@@ -279,6 +279,12 @@ async function prepareSteps(rawSteps, versionLookup, commandState, { existing = 
     const def = commandState.commandDef(s.type);
     if (!def) return { error: `Schritt ${i + 1}: unbekannter Typ.` };
     if (def.lane === "interactive" && def.result) return { error: `Schritt ${i + 1}: ${def.label} ist eine Anzeige, kein Arbeitsschritt.` };
+    // Befehle mit eigener Route prüfen dort mehr als ihre Parameter (Übertragungseintrag, Terminal-
+    // Sitzung, MeshCentral-Adresse, Softwarekatalog). Als Jobschritt ginge das an dieser Prüfung
+    // vorbei — erlaubt sind nur die beiden, deren Prüfung hier nachgebaut ist.
+    if (def.dedicatedRoute && s.type !== "RUN_SCRIPT" && s.type !== "WINGET_INSTALL") {
+      return { error: `Schritt ${i + 1}: ${def.label} geht nicht als Jobschritt.` };
+    }
     let key = typeof s.key === "string" && STEP_KEY.test(s.key) && oldSteps.has(s.key) && !usedKeys.has(s.key) ? s.key : newStepKey();
     usedKeys.add(key);
     let params = s.params && typeof s.params === "object" ? { ...s.params } : {};
@@ -302,9 +308,19 @@ async function prepareSteps(rawSteps, versionLookup, commandState, { existing = 
       params = { versionId: v.id, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}) };
       if (Object.keys(a.secrets).length) secrets[key] = a.secrets;
     }
+    // Installieren nur aus dem Softwarekatalog — wie software-routes.js. Paket-ID und Version
+    // kommen aus dem Katalog, nie aus der Anfrage; ob der Eintrag zum Kunden des Jobs passt, prüft
+    // der Aufrufer über step.catalogCustomerId.
+    let catalog = null;
+    if (s.type === "WINGET_INSTALL") {
+      const entry = catalogLookup ? await catalogLookup(Number(params.catalogId || s.catalogId)) : null;
+      if (!entry) return { error: `Schritt ${i + 1}: Paket nicht im Softwarekatalog.` };
+      params = { packageId: entry.winget_id, ...(entry.version ? { version: entry.version } : {}) };
+      catalog = { catalogId: entry.id, catalogCustomerId: entry.customer_id || null };
+    }
     const err = commandState.validateParams(s.type, params);
     if (err) return { error: `Schritt ${i + 1}: ${err}` };
-    steps.push({ key, type: s.type, params, continueOnError: s.continueOnError === true, label: def.label });
+    steps.push({ key, type: s.type, params, continueOnError: s.continueOnError === true, label: def.label, ...(catalog || {}) });
   }
   // Übernommenes und neu Eingegebenes zusammen — neu Eingegebenes gewinnt.
   const merged = {};

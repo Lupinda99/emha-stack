@@ -18,6 +18,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   const versionLookup = async (id) => (id ? (await pool.query(
     `SELECT v.*, s.language, s.archived_at, s.customer_id AS script_customer_id FROM rmm_script_versions v
        JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`, [id])).rows[0] || null : null);
+  const catalogLookup = async (id) => (Number.isInteger(id) && id > 0 ? (await pool.query(
+    `SELECT * FROM rmm_software_catalog WHERE id = $1 AND archived_at IS NULL`, [id])).rows[0] || null : null);
 
   function validateTarget(t, customerId) {
     if (!t || typeof t !== "object") return { error: "Ziel fehlt." };
@@ -45,7 +47,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       const c = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]);
       if (!c.rowCount) return { error: "Kunde nicht gefunden.", status: 404 };
     }
-    const prepared = await jobEngine.prepareSteps(b.steps, versionLookup, commandState, { existing });
+    const prepared = await jobEngine.prepareSteps(b.steps, versionLookup, commandState, { existing, catalogLookup });
     if (prepared.error) return { error: prepared.error };
     for (const s of prepared.steps) {
       const def = commandState.commandDef(s.type);
@@ -55,6 +57,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         if (v.archived_at) return { error: "Ein Schritt nutzt ein archiviertes Skript." };
         if (v.script_customer_id && v.script_customer_id !== customerId) return { error: "Ein kundeneigenes Skript geht nur in einem Job desselben Kunden." };
       }
+      if (s.catalogCustomerId && s.catalogCustomerId !== customerId) return { error: "Ein kundeneigenes Katalogpaket geht nur in einem Job desselben Kunden." };
     }
     const target = validateTarget(b.target, customerId);
     if (target.error) return target;

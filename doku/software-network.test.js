@@ -45,6 +45,31 @@ test("Ergebnisdaten: Nullzeichen fallen weg (Postgres nimmt sie in JSONB nicht a
   assert.equal(commandState.redactOutput(`a${nul}b`), "ab");
 });
 
+test("Jobschritte: Befehle mit eigener Route nur als Skript oder Katalogpaket", async () => {
+  const jobEngine = require("./job-engine");
+  const noVersion = async () => null;
+  for (const type of ["FILE_PUSH", "TERMINAL_OPEN", "REMOTE_INSTALL", "WAKE_ON_LAN", "NETWORK_SCAN"]) {
+    const r = await jobEngine.prepareSteps([{ type, params: {} }], noVersion, commandState);
+    assert.match(r.error || "", /geht nicht als Jobschritt/, type);
+  }
+  const catalog = { 5: { id: 5, winget_id: "7zip.7zip", version: "", customer_id: 33 } };
+  const catalogLookup = async (id) => catalog[id] || null;
+  const miss = await jobEngine.prepareSteps([{ type: "WINGET_INSTALL", params: { packageId: "Evil.Tool" } }], noVersion, commandState, { catalogLookup });
+  assert.match(miss.error, /nicht im Softwarekatalog/);
+  const ok = await jobEngine.prepareSteps([{ type: "WINGET_INSTALL", params: { catalogId: 5, packageId: "Evil.Tool" } }], noVersion, commandState, { catalogLookup });
+  assert.deepEqual(ok.steps[0].params, { packageId: "7zip.7zip" }, "Paket-ID kommt aus dem Katalog, nicht aus der Anfrage");
+  assert.equal(ok.steps[0].catalogCustomerId, 33);
+  const up = await jobEngine.prepareSteps([{ type: "WINGET_UPGRADE", params: { packageId: "--all" } }], noVersion, commandState);
+  assert.equal(up.error, undefined);
+});
+
+test("Netzwerksuche nur in privaten Netzen; Version ohne führenden Bindestrich", () => {
+  for (const c of ["10.1.0.0/22", "172.20.5.0/24", "192.168.178.0/24", "100.64.1.0/24"]) assert.ok(network.isPrivateCidr(c), c);
+  for (const c of ["8.8.8.0/24", "172.32.0.0/24", "192.169.0.0/24", "100.128.0.0/24", "x"]) assert.ok(!network.isPrivateCidr(c), c);
+  assert.match(software.cleanEntry({ name: "x", wingetId: "A.B", version: "--force" }).error, /Version/);
+  assert.ok(commandState.validateParams("WINGET_INSTALL", { packageId: "A.B", version: "-x" }));
+});
+
 test("MAC normalisieren und /24 bestimmen", () => {
   assert.equal(network.normMac("aa-bb-cc-dd-ee-ff"), "AA:BB:CC:DD:EE:FF");
   assert.equal(network.normMac("aabbccddeeff"), "AA:BB:CC:DD:EE:FF");

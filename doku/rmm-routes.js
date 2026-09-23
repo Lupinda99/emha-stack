@@ -144,7 +144,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const versionLookup = async (id) => (id ? (await pool.query(
       `SELECT v.*, s.customer_id AS script_customer_id, s.archived_at FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
       [id])).rows[0] || null : null);
-    const prepared = await jobEngine.prepareSteps([raw], versionLookup, commandState);
+    const catalogLookup = async (id) => (Number.isInteger(id) && id > 0 ? (await pool.query(
+      `SELECT * FROM rmm_software_catalog WHERE id = $1 AND archived_at IS NULL`, [id])).rows[0] || null : null);
+    const prepared = await jobEngine.prepareSteps([raw], versionLookup, commandState, { catalogLookup });
     if (prepared.error) return { error: prepared.error.replace("Schritt 1: ", "Behebung: ") };
     if (Object.keys(prepared.secrets).length) return { error: "Behebung: geheime Parameter sind hier nicht möglich." };
     const step = prepared.steps[0];
@@ -154,6 +156,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const v = await versionLookup(step.params.versionId);
       if (v.script_customer_id && v.script_customer_id !== customerId) return { error: "Behebung: kundeneigenes Skript passt nicht zum Check." };
     }
+    if (step.catalogCustomerId && step.catalogCustomerId !== customerId) return { error: "Behebung: kundeneigenes Katalogpaket passt nicht zum Check." };
     return { remediation: step };
   }
 
