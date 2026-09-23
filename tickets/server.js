@@ -94,6 +94,19 @@ function headerUtf8(req, name) {
   const val = req.header(name);
   return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
+// true, wenn der Browser die Anfrage erkennbar von einer fremden Origin schickt.
+function crossSite(req) {
+  const site = String(req.get("sec-fetch-site") || "").toLowerCase();
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = req.get("origin");
+  if (!origin) return false;
+  try {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    return !host || new URL(origin).host.toLowerCase() !== host;
+  } catch {
+    return true;
+  }
+}
 function authUser(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   const username = headerUtf8(req, "X-Authentik-Username");
@@ -257,6 +270,17 @@ function createApp() {
     next();
   });
   app.set("trust proxy", true);
+  // CSRF-Schutz (Muster settings/server.js): eine ändernde Anfrage aus dem Browser muss von dieser
+  // Origin kommen. Ohne diese Sperre könnte eine Seite derselben Site (z. B. eine Kundenwebsite
+  // unter *.sites.<domain>, SameSite=Lax lässt die Sitzung dort mitgehen) per Formular mit
+  // text/plain Routen ohne Rumpf auslösen (Timer, Beobachten, Wartungsplan ausführen …).
+  // Sec-Fetch-Site kann keine Webseite fälschen; fehlt er, entscheidet Origin gegen den Host.
+  // Anfragen ohne beide Header kommen nicht aus einem Browser-Formular (Server, Tests) und bleiben.
+  app.use((req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+    if (crossSite(req)) return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+    next();
+  });
   // Einsatzprotokoll: die Unterschrift (PNG bis 200 KB) kommt base64 im JSON — nur diese eine Route
   // bekommt einen größeren Rumpf; der allgemeine Parser danach lässt den gelesenen Rumpf stehen.
   app.post("/api/tickets/:id/protocols", express.json({ limit: PROT.BODY_LIMIT }));
@@ -2472,6 +2496,9 @@ function createApp() {
     if (v.value.targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
     const target = q.ticket.get(v.value.targetId);
     if (!target) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    // Wie in der Vorschau: Tickets eines Kunden im Papierkorb werden nicht zusammengeführt.
+    if (!VIS.guardCustomer(db, source.customer_id, res)) return undefined;
+    if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
     if (source.status === "geschlossen" && db.prepare("SELECT 1 FROM ticket_links WHERE a_id = ? AND kind = 'duplikat'").get(source.id)) {
       return res.status(409).json({ error: "Dieses Ticket wurde bereits zusammengeführt" });
     }
@@ -2704,7 +2731,15 @@ function createApp() {
     sendAsAttachment(res, row.filename, row.mime || "application/octet-stream");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Length", String(row.size));
-    fs.createReadStream(full).pipe(res);
+    // Ohne Fehler-Listener würde ein Lesefehler (Datei zwischen Prüfung und Lesen entfernt) als
+    // 'error'-Ereignis ohne Empfänger den ganzen Prozess beenden.
+    fs.createReadStream(full)
+      .on("error", (err) => {
+        console.error("tickets: Anhang konnte nicht gelesen werden:", err.message);
+        if (!res.headersSent) res.status(404).json({ error: "Datei nicht mehr vorhanden" });
+        else res.destroy();
+      })
+      .pipe(res);
   });
 
   app.delete("/api/attachments/:id", (req, res) => {
@@ -3239,6 +3274,7 @@ function createApp() {
   }
 
   app.get("/f/:token", formPageLimiter, (req, res) => {
+    res.set("X-Robots-Tag", "noindex, nofollow");
     res.sendFile(path.join(__dirname, "public", "form.html"));
   });
 
@@ -3286,6 +3322,8 @@ function createApp() {
   }
 
   app.get("/t/:token", statusPageLimiter, (req, res) => {
+    // Der Statuslink ist ein Geheimnis: keine Suchmaschine soll ihn aufnehmen.
+    res.set("X-Robots-Tag", "noindex, nofollow");
     res.sendFile(path.join(__dirname, "public", "status.html"));
   });
 
@@ -3296,6 +3334,22 @@ function createApp() {
       .prepare("SELECT author, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
     const names = userDisplayNames();
+    const reporter = String(ticket.reporter_email || "").trim().toLowerCase();
+    // Absender einer öffentlichen Nachricht, aus Sicht des Melders:
+    //   „Sie"      — der Melder selbst (Statuslink oder Mail von seiner Adresse),
+    //   BRAND_NAME — ein Mitarbeiter („Wir" statt eines Namens: der Melder soll nicht sehen, welcher
+    //                Techniker gerade dran ist; Anzeigename und Benutzername bleiben intern),
+    //   „Weitere Person" — eine Mail von einer anderen Adresse mit [T-…] im Betreff. Die darf auf
+    //                keinen Fall unter dem Firmennamen erscheinen, sonst könnte jeder, der eine
+    //                Ticketnummer kennt, dem Melder Nachrichten „von uns" unterschieben.
+    const senderLabel = (author) => {
+      const a = String(author || "").trim().toLowerCase();
+      if (a === "melder" || (reporter && a === reporter)) return "Sie";
+      if (names.has(author) || !a.includes("@")) return BRAND_NAME;
+      return "Weitere Person";
+    };
+    res.set("Cache-Control", "no-store");
+    res.set("X-Robots-Tag", "noindex, nofollow");
     res.json({
       label: ticketLabel(ticket.number),
       title: ticket.title,
@@ -3307,9 +3361,8 @@ function createApp() {
       createdAt: ticket.created_at,
       updatedAt: ticket.updated_at,
       brandName: BRAND_NAME,
-      // „Wir" statt eines Namens: der Melder soll nicht sehen, welcher Techniker gerade dran ist.
       comments: comments.map((c) => ({
-        von: c.author === ticket.reporter_email || c.author === "melder" ? "Sie" : names.get(c.author) || BRAND_NAME,
+        von: senderLabel(c.author),
         body: c.body,
         createdAt: c.createdAt,
       })),
