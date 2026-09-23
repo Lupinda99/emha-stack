@@ -1089,7 +1089,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE agent_id = $1
             AND ( (status IN ('queued', 'delivered') AND expires_at < now())
                -- AP-4: der running-Zombie. Mit Karenz, siehe command-state.js.
-               OR (status = 'running' AND GREATEST(expires_at, COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval)
+               OR (status = 'running' AND GREATEST(expires_at, CASE WHEN run_limit_seconds > 0
+                                    THEN COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval
+                                    ELSE expires_at END)
                                   + ($2 || ' minutes')::interval < now()) )`,
         [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
       );

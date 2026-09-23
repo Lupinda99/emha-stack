@@ -262,8 +262,10 @@ if (!enabled) {
     const patchEngine = require("./patch-engine");
     const { customerId, agent, credential } = await setup("P1", { scripts: false });
     const U1 = "11111111-aaaa-bbbb-cccc-000000000001", U2 = "11111111-aaaa-bbbb-cccc-000000000002";
-    // Richtlinie: automatisch, nur kritische, Fenster täglich 00–24 Uhr (immer offen), Ring 0.
-    await db.pool.query(`UPDATE rmm_policies SET settings = '{"patchMode":"auto","patchAutoApprove":"critical","patchDay":"daily","patchHour":0,"patchHours":12,"patchRing":0}' WHERE scope = 'global'`);
+    // Richtlinie: automatisch, nur kritische, Fenster täglich ab der aktuellen Berliner Stunde, Ring 0.
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", hour: "2-digit", hour12: false }).format(new Date())) % 24;
+    await db.pool.query(`UPDATE rmm_policies SET settings = $1 WHERE scope = 'global'`,
+      [JSON.stringify({ patchMode: "auto", patchAutoApprove: "critical", patchDay: "daily", patchHour: hour, patchHours: 2, patchRing: 0 })]);
     await patchEngine.ingestScan(db.pool, agent, { pendingReboot: false, updates: [
       { id: U1, title: "Kritisch", severity: "Critical", categories: ["Security Updates"], type: 1 },
       { id: U2, title: "Optional", severity: "", categories: ["Feature Packs"], type: 1 },
@@ -271,9 +273,7 @@ if (!enabled) {
     let rows = (await db.pool.query(`SELECT update_id, status FROM rmm_device_patches WHERE agent_id = $1 ORDER BY update_id`, [agent.id])).rows;
     assert.deepEqual(rows.map((r) => r.status), ["detected", "detected"]);
 
-    // Fenster offen (egal welche Uhrzeit: 0 + 12 h und 12 + 12 h, zweimal prüfen reicht nicht immer —
-    // daher now so wählen, dass es sicher im Fenster liegt).
-    const now = new Date(); now.setUTCHours(4, 0, 0, 0);
+    const now = new Date(Date.now() + 1000);
     const r = await patchEngine.tick(db.pool, { now });
     assert.equal(r.installs, 1);
     const cmd = (await db.pool.query(`SELECT * FROM rmm_commands WHERE agent_id = $1 AND type = 'PATCH_INSTALL'`, [agent.id])).rows[0];
