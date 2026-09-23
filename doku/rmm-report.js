@@ -1,0 +1,156 @@
+// Compliance-Bericht je Kunde (Masterplan Kap. 110–112): der Stand aller Agenten auf einer Seite,
+// druckbar und als CSV — das, was ein Kunde im Quartalsgespräch sehen will.
+//
+// Jedes Gerät wird gegen feste Kriterien geprüft. Ein Kriterium ist "ok", "warn", "fail" oder
+// "unknown" (keine Daten — das ist KEIN Verstoß, wird aber gezählt, damit Lücken auffallen).
+// Ein Gerät gilt als konform, wenn kein Kriterium "fail" ist.
+const commandState = require("./command-state");
+
+const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
+
+const CRITERIA = [
+  { key: "online", label: "Erreichbar" },
+  { key: "agent", label: "Agent aktuell" },
+  { key: "patches", label: "Updates" },
+  { key: "defender", label: "Virenschutz" },
+  { key: "firewall", label: "Firewall" },
+  { key: "bitlocker", label: "Verschlüsselung" },
+  { key: "disk", label: "Speicherplatz" },
+  { key: "reboot", label: "Neustart" },
+  { key: "alerts", label: "Alarme" },
+];
+
+// Reine Bewertung einer Zeile — testbar ohne Datenbank.
+function assess(row, { now = Date.now(), recommended = "" } = {}) {
+  const r = {};
+  const contact = row.last_contact ? new Date(row.last_contact).getTime() : null;
+  const hours = contact ? (now - contact) / 3600000 : null;
+  r.online = hours === null ? ["fail", "nie gemeldet"]
+    : hours <= 1 ? ["ok", "online"]
+    : hours <= 24 * 7 ? ["warn", `zuletzt vor ${hours < 48 ? Math.round(hours) + " h" : Math.round(hours / 24) + " Tagen"}`]
+    : ["fail", `seit ${Math.round(hours / 24)} Tagen offline`];
+
+  if (!recommended || !row.agent_version) r.agent = ["unknown", row.agent_version || "–"];
+  else r.agent = commandState.compareVersions(row.agent_version, recommended) >= 0
+    ? ["ok", row.agent_version] : ["warn", `${row.agent_version} (empfohlen ${recommended})`];
+
+  const crit = Number(row.patches_critical) || 0;
+  const open = Number(row.patches_open) || 0;
+  const old = Number(row.patches_old) || 0;
+  if (!row.patches_scanned) r.patches = ["unknown", "noch nicht gesucht"];
+  else if (old > 0 || crit > 0) r.patches = ["fail", `${open} offen${crit ? `, ${crit} kritisch` : ""}${old ? `, ${old} älter als 30 Tage` : ""}`];
+  else if (open > 0) r.patches = ["warn", `${open} offen`];
+  else r.patches = ["ok", "aktuell"];
+
+  const bool = (v, yes, no) => (v === true ? ["ok", yes] : v === false ? ["fail", no] : ["unknown", "keine Daten"]);
+  r.defender = bool(row.defender_ok, "aktiv", "nicht aktiv");
+  r.firewall = bool(row.firewall_ok, "aktiv", "aus");
+  const bl = String(row.bitlocker || "");
+  r.bitlocker = !bl ? ["unknown", "keine Daten"] : bl === "Aktiviert" ? ["ok", bl] : ["warn", bl];
+
+  const disks = Array.isArray(row.disks) ? row.disks : [];
+  if (!disks.length) r.disk = ["unknown", "keine Daten"];
+  else {
+    const worst = disks.reduce((w, d) => {
+      const pct = d.totalGb > 0 ? (d.freeGb / d.totalGb) * 100 : 100;
+      return !w || pct < w.pct ? { pct, drive: d.drive, free: d.freeGb } : w;
+    }, null);
+    const text = `${worst.drive} ${Math.round(worst.pct)} % frei`;
+    r.disk = worst.pct < 5 ? ["fail", text] : worst.pct < 15 ? ["warn", text] : ["ok", text];
+  }
+
+  r.reboot = row.pending_reboot === true ? ["warn", "ausstehend"] : row.pending_reboot === false ? ["ok", "nicht nötig"] : ["unknown", "keine Daten"];
+  const alerts = Number(row.open_alerts) || 0;
+  r.alerts = alerts ? [row.worst_alert === "critical" || row.worst_alert === "error" ? "fail" : "warn", `${alerts} offen`] : ["ok", "keine"];
+
+  const compliant = !Object.values(r).some(([s]) => s === "fail");
+  return { checks: r, compliant };
+}
+
+async function buildReport(db, customerId) {
+  const customer = (await db.query(`SELECT id, name FROM customers WHERE id = $1`, [customerId])).rows[0];
+  if (!customer) return null;
+  const versions = (await db.query(`SELECT recommended_version, current_version FROM rmm_agent_versions WHERE id = 1`)).rows[0] || {};
+  const recommended = versions.recommended_version || versions.current_version || "";
+  const { rows } = await db.query(
+    `SELECT a.id, a.hostname, a.os, a.agent_version, a.status, l.name AS location_name, ${LAST_CONTACT("a")} AS last_contact,
+            m.defender_ok, m.firewall_ok, m.bitlocker, m.disks, m.pending_reboot, m.collected_at AS metrics_at,
+            p.open AS patches_open, p.critical AS patches_critical, p.old AS patches_old, p.scanned AS patches_scanned,
+            al.n AS open_alerts, al.worst AS worst_alert
+       FROM rmm_agents a
+       LEFT JOIN locations l ON l.id = a.location_id
+       LEFT JOIN LATERAL (
+         SELECT * FROM rmm_device_metrics dm
+          WHERE a.general_device_id IS NOT NULL AND dm.general_device_id = a.general_device_id
+          ORDER BY dm.collected_at DESC LIMIT 1) m ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE dp.status IN ('detected', 'failed', 'installing'))::int AS open,
+                count(*) FILTER (WHERE dp.status IN ('detected', 'failed', 'installing') AND dp.severity = 'Critical')::int AS critical,
+                count(*) FILTER (WHERE dp.status IN ('detected', 'failed', 'installing') AND dp.first_seen_at < now() - interval '30 days')::int AS old,
+                count(*) > 0 OR EXISTS (SELECT 1 FROM rmm_commands c WHERE c.agent_id = a.id AND c.type = 'PATCH_SCAN' AND c.status = 'success') AS scanned
+           FROM rmm_device_patches dp WHERE dp.agent_id = a.id) p ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS n,
+                (array_agg(x.severity ORDER BY CASE x.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END))[1] AS worst
+           FROM rmm_alerts x
+          WHERE a.general_device_id IS NOT NULL AND x.general_device_id = a.general_device_id AND x.status IN ('open', 'acknowledged')) al ON true
+      WHERE a.customer_id = $1 AND a.status <> 'revoked'
+      ORDER BY lower(a.hostname)`,
+    [customerId]);
+  const now = Date.now();
+  const devices = rows.map((row) => {
+    const { checks, compliant } = assess(row, { now, recommended });
+    return {
+      id: row.id, hostname: row.hostname, os: row.os, location: row.location_name || "", agentVersion: row.agent_version,
+      lastContact: row.last_contact, metricsAt: row.metrics_at, checks, compliant,
+    };
+  });
+  const summary = {};
+  for (const c of CRITERIA) {
+    summary[c.key] = { ok: 0, warn: 0, fail: 0, unknown: 0 };
+    for (const d of devices) summary[c.key][d.checks[c.key][0]]++;
+  }
+  return {
+    customer, generatedAt: new Date(now).toISOString(), recommended, criteria: CRITERIA, devices, summary,
+    total: devices.length, compliant: devices.filter((d) => d.compliant).length,
+  };
+}
+
+function csvCell(v) {
+  const s = String(v ?? "");
+  // Formel-Injektion in Tabellenprogrammen verhindern (=, +, -, @ am Anfang).
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[";\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function toCsv(report) {
+  const head = ["Gerät", "Standort", "Betriebssystem", "Konform", ...report.criteria.map((c) => c.label)];
+  const lines = [head.map(csvCell).join(";")];
+  for (const d of report.devices) {
+    lines.push([d.hostname, d.location, d.os, d.compliant ? "ja" : "nein",
+      ...report.criteria.map((c) => d.checks[c.key][1])].map(csvCell).join(";"));
+  }
+  return "﻿" + lines.join("\r\n") + "\r\n";
+}
+
+function register(app, { pool, requirePermission, logAudit, currentUser }) {
+  app.get("/api/customers/:id/rmm-report", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const report = await buildReport(pool, Number(req.params.id));
+    if (!report) return res.status(404).json({ error: "Kunde nicht gefunden." });
+    if (req.query.format === "csv") {
+      // Export ist ein Datenabfluss — ins Audit wie andere Exporte.
+      await logAudit(pool, {
+        customerId: report.customer.id, entityType: "rmm_report", entityName: report.customer.name, action: "export",
+        detail: `Compliance-Bericht CSV (${report.total} Geräte)`, actor: currentUser(req),
+      });
+      const date = report.generatedAt.slice(0, 10);
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="compliance-${report.customer.id}-${date}.csv"`);
+      return res.send(toCsv(report));
+    }
+    res.json(report);
+  });
+}
+
+module.exports = { register, assess, buildReport, toCsv, CRITERIA };

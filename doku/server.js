@@ -2606,7 +2606,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
 
   // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
   const agentRes = await pool.query(
-    `SELECT id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
+    `SELECT id, customer_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
        FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
     [device.id]
   );
@@ -4104,6 +4104,9 @@ const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });
 require("./remote-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./agent-releases").register(app, {
   pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR, multer,
 });

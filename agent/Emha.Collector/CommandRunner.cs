@@ -66,12 +66,20 @@ internal static class CommandRunner
         ["TERMINAL_OPEN"] = new("interactive", "terminalEnabled", "", TimeSpan.FromMinutes(1)),
         ["REMOTE_INSTALL"] = new("job", "", "", TimeSpan.FromMinutes(15)),
         ["REMOTE_UNINSTALL"] = new("job", "", "", TimeSpan.FromMinutes(5)),
+        ["SOFTWARE_LIST"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(2)),
+        ["SOFTWARE_UPGRADES"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(6)),
+        ["WINGET_INSTALL"] = new("job", "softwareEnabled", "", TimeSpan.FromMinutes(35)),
+        ["WINGET_UPGRADE"] = new("job", "softwareEnabled", "", TimeSpan.FromMinutes(35)),
+        ["WINGET_UNINSTALL"] = new("job", "softwareEnabled", "", TimeSpan.FromMinutes(35)),
+        ["WAKE_ON_LAN"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["NETWORK_SCAN"] = new("job", "toolsEnabled", "", TimeSpan.FromMinutes(20)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
     // eigene Laufzeitgrenze (run_limit_seconds, Migration 024). Eine Installation, die kurz vor Ende
     // des Wartungsfensters beginnt, darf fertig werden.
-    public static bool RunsPastExpiry(string type) => type is "PATCH_INSTALL" or "PATCH_SCAN" or "RUN_SCRIPT" or "RUN_POWERSHELL" or "RUN_CMD" or "FILE_PULL" or "FILE_PUSH";
+    public static bool RunsPastExpiry(string type) => type is "PATCH_INSTALL" or "PATCH_SCAN" or "RUN_SCRIPT" or "RUN_POWERSHELL" or "RUN_CMD" or "FILE_PULL" or "FILE_PUSH"
+        or "WINGET_INSTALL" or "WINGET_UPGRADE" or "WINGET_UNINSTALL" or "NETWORK_SCAN";
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
 
@@ -191,6 +199,25 @@ internal static class CommandRunner
                     return await RemoteTools.InstallAsync(pars, serverUrl, ct);
                 case "REMOTE_UNINSTALL":
                     return RemoteTools.Uninstall();
+                case "SOFTWARE_LIST":
+                    return SoftwareTools.ListInstalled();
+                case "SOFTWARE_UPGRADES":
+                    return SoftwareTools.ListUpgrades(ct);
+                case "WINGET_INSTALL":
+                    return SoftwareTools.Winget("install", Str(pars, "packageId"), Str(pars, "version"), ct);
+                case "WINGET_UPGRADE":
+                    return SoftwareTools.Winget("upgrade", Str(pars, "packageId"), "", ct);
+                case "WINGET_UNINSTALL":
+                    return SoftwareTools.Winget("uninstall", Str(pars, "packageId"), "", ct);
+                case "WAKE_ON_LAN":
+                    return NetworkTools.WakeOnLan(Str(pars, "mac"));
+                case "NETWORK_SCAN":
+                {
+                    // Die SNMP-Community kommt als Geheimnis neben params (nie in params selbst).
+                    var community = command.ValueKind == JsonValueKind.Object && command.TryGetProperty("secrets", out var sec)
+                        ? Str(sec, "community") : "";
+                    return await NetworkTools.ScanAsync(Str(pars, "cidr"), community, ct);
+                }
                 case "PATCH_SCAN":
                     return PatchTools.Scan(ct);
                 case "PATCH_INSTALL":
