@@ -389,7 +389,8 @@ function restoreActivityFocus() {
 // --- Tätigkeitsdialog (Bearbeiten, Timer außerhalb der Ticketakte) --------------------------------
 async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = null, prefill = {}, onSaved }) {
   await Promise.all([loadActivityTypes(), usersCache.length ? null : loadUsers().catch(() => [])]);
-  const e = entry || { ...prefill, author: me.username, workedOn: todayIso() };
+  // Vorbelegung darf Mitarbeiter und Datum überschreiben („Als Tätigkeit erfassen" aus einem Termin).
+  const e = entry || { author: me.username, workedOn: todayIso(), ...prefill };
   const type = e.activityType || prefill.activityType || lastActivityTypeChoice || "AZ0";
   const overlay = openDialog(`
     <h2>${entry ? "Tätigkeit bearbeiten" : "Tätigkeit erfassen"}</h2>

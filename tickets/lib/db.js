@@ -434,6 +434,34 @@ const MIGRATIONS = [
       DEFAULT_TEAMS.forEach((name, i) => insert.run(name, (i + 1) * 10, now));
     },
   },
+  // 2026-09-23: Planung — Termine am Ticket (Vorbild Altsystem „Planungs-Zeiten") und die
+  // Wochenansicht nach Technikern. Ein Termin gehört einer Person ODER einer Gruppe (mindestens
+  // eins, geprüft in lib/appointments.js). Zeiten als ms seit Epoche wie überall in tickets.
+  // Geht das Ticket, gehen seine Termine mit; eine gelöschte Gruppe lässt den Termin stehen.
+  {
+    version: 9,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_appointments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+          username TEXT,
+          team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
+          starts_at INTEGER NOT NULL,
+          ends_at INTEGER NOT NULL,
+          location TEXT NOT NULL DEFAULT 'vor_ort',
+          note TEXT,
+          status TEXT NOT NULL DEFAULT 'geplant',
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_appointments_start ON ticket_appointments(starts_at);
+        CREATE INDEX IF NOT EXISTS idx_appointments_user ON ticket_appointments(username, starts_at);
+        CREATE INDEX IF NOT EXISTS idx_appointments_ticket ON ticket_appointments(ticket_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

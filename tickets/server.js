@@ -47,6 +47,7 @@ const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
 const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
+const APPT = require("./lib/appointments");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -1740,8 +1741,13 @@ function createApp() {
     const names = userDisplayNames();
     // Tags in EINER Abfrage für alle Zeilen der Seite statt einer je Ticket.
     const tagMap = tagsForTickets(rows.map((r) => r.id));
+    // Planung: nächster geplanter Termin je Zeile (nur hier in der Liste, nicht in ticketRow).
+    const nextAppt = APPT.nextForTickets(db, rows.map((r) => r.id), now, names);
     const out = {
-      tickets: rows.map((r) => ({ ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [] })),
+      tickets: rows.map((r) => {
+        const next = nextAppt.get(r.id);
+        return { ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [], ...(next ? { nextAppointmentAt: next.at, nextAppointmentWho: next.who } : {}) };
+      }),
       total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     };
     // Zähler für die Leisten der Ticketliste: je Status (ohne Statusfilter) und je Zuständigkeit
@@ -1872,6 +1878,7 @@ function createApp() {
     t.billedMinutes = t.timeEntries.reduce((s, e) => s + e.billedMinutes, 0);
     t.activitySummary = AT.summarize(t.timeEntries, types);
     t.activityDefault = AT.defaultFor(db, { contract, username: u.username });
+    t.appointments = APPT.forTicket(db, row.id, names);
     t.events = db.prepare("SELECT id, actor, kind, payload, created_at AS createdAt FROM ticket_events WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((e) => {
         let payload = {};
@@ -2682,6 +2689,9 @@ function createApp() {
     })();
     res.json({ ok: true });
   });
+
+  // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
+  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
 
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------
   app.get("/api/recurring", (req, res) => {
