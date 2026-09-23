@@ -164,3 +164,52 @@ test("Mehrfachauswahl: Gruppen, Personen und „nicht zugewiesen“ per ODER; Ze
   const list = (await call("GET", "/api/tickets")).data.tickets;
   assert.ok(list.every((t) => t.totalMinutes === 0));
 });
+
+test("Gruppen verwalten: anlegen, umbenennen, deaktivieren; Löschen nur ohne Tickets", async () => {
+  let r = await call("POST", "/api/teams", { name: "Projekte", sortOrder: 30, active: true });
+  assert.equal(r.status, 201);
+  const id = r.data.id;
+  assert.equal((await call("POST", "/api/teams", { name: "Projekte", sortOrder: 40, active: true })).status, 409);
+  r = await call("PUT", `/api/teams/${id}`, { name: "Projektteam", sortOrder: 30, active: false });
+  assert.equal(r.status, 200);
+  const list = (await call("GET", "/api/teams")).data.teams;
+  const g = list.find((x) => x.id === id);
+  assert.equal(g.name, "Projektteam");
+  assert.equal(g.active, false);
+  // Inaktive Gruppe lässt sich nicht neu zuweisen.
+  assert.equal((await call("POST", "/api/tickets", { customerId, title: "x", teamId: id })).status, 400);
+  // Benutzte Gruppe (Werkstatt) lässt sich nicht löschen, die unbenutzte schon.
+  assert.equal((await call("DELETE", `/api/teams/${werkstatt}`)).status, 409);
+  assert.equal((await call("DELETE", `/api/teams/${id}`)).status, 200);
+});
+
+test("Übersicht nach Kunde: customerId schränkt Kennzahlen und Listen ein", async () => {
+  const other = db.prepare("INSERT INTO customers (name, active, created_at) VALUES (?, 1, ?)").run("Andere GmbH", Date.now()).lastInsertRowid;
+  await call("POST", "/api/tickets", { customerId: other, title: "Fremd", priority: "normal" });
+  const all = (await call("GET", "/api/dashboard")).data;
+  const scoped = (await call("GET", `/api/dashboard?customerId=${customerId}`)).data;
+  assert.equal(all.openTotal, scoped.openTotal + 1);
+  assert.ok(!scoped.newUnassigned.some((t) => t.title === "Fremd"));
+});
+
+test("Reklamation: neues Ticket beim selben Kunden, hoch, verknüpft, übernimmt Gruppe und Melder", async () => {
+  const orig = await newTicket({ title: "Drucker", teamId: werkstatt, reporterName: "Petra", reporterEmail: "p@example.test" });
+  assert.equal((await call("POST", `/api/tickets/${orig}/complaint`, {})).status, 400);
+  const r = await call("POST", `/api/tickets/${orig}/complaint`, { description: "Druckt wieder nicht" });
+  assert.equal(r.status, 201);
+  const t = (await call("GET", `/api/tickets/${r.data.id}`)).data;
+  assert.equal(t.priority, "hoch");
+  assert.equal(t.category, "Reklamation");
+  assert.equal(t.teamName, "Werkstatt");
+  assert.equal(t.reporterEmail, "p@example.test");
+  assert.match(t.title, /^Reklamation zu T-\d+: Drucker$/);
+  assert.ok(t.links.some((l) => l.otherId === orig && l.word === "Reklamation zu"));
+  const o = (await call("GET", `/api/tickets/${orig}`)).data;
+  assert.ok(o.links.some((l) => l.otherId === r.data.id && l.word === "reklamiert in"));
+});
+
+test("Nutzerliste liefert workCount", async () => {
+  const users = (await call("GET", "/api/users")).data.users;
+  const anna = users.find((u) => u.username === "a.schmidt");
+  assert.ok(anna.workCount > 0);
+});

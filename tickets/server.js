@@ -725,9 +725,12 @@ function createApp() {
           dedupeKey: `${N.EVENTS.assigned}:${ticket.id}:${ticket.assignee}:anlage`,
         });
       } else {
+        // Gruppen haben keine eigene Empfängerliste — die Mail geht wie bisher an tool-tickets,
+        // sagt aber, in welcher Warteschlange das Ticket liegt.
+        const team = ticket.team_id ? teamName(ticket.team_id) : null;
         N.sendEvent({
           event: N.EVENTS.newUnassigned, ticket, url, actor,
-          text: "Neues Ticket ohne Zuständigen",
+          text: team ? `Neues Ticket für die Gruppe „${team}“ (noch ohne Bearbeiter)` : "Neues Ticket ohne Zuständigen",
           recipients: { groups: ["tool-tickets"] },
           dedupeKey: `${N.EVENTS.newUnassigned}:${ticket.id}`,
         });
@@ -1115,8 +1118,8 @@ function createApp() {
   };
 
   // --- Verknüpfungen ------------------------------------------------------------------------------
-  const LINK_WORDS = { bezug: "Bezug zu", duplikat: "Duplikat von", blockiert: "blockiert" };
-  const LINK_WORDS_REVERSE = { bezug: "Bezug zu", duplikat: "hat als Duplikat", blockiert: "wird blockiert von" };
+  const LINK_WORDS = { bezug: "Bezug zu", duplikat: "Duplikat von", blockiert: "blockiert", reklamation: "Reklamation zu" };
+  const LINK_WORDS_REVERSE = { bezug: "Bezug zu", duplikat: "hat als Duplikat", blockiert: "wird blockiert von", reklamation: "reklamiert in" };
 
   function linksFor(ticketId) {
     const rows = db
@@ -1148,14 +1151,62 @@ function createApp() {
   });
 
   app.get("/api/users", (req, res) => {
-    const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
+    // workCount = Tickets, Tätigkeiten und Kommentare dieser Person. Die Personenleiste der Liste
+    // zeigt nur, wer im Service Desk tatsächlich arbeitet — Test- und Zweitkonten, die die App nur
+    // einmal geöffnet haben, fallen so heraus.
+    const rows = db.prepare(
+      `SELECT u.username, u.name, u.email, u.last_seen_at AS lastSeenAt,
+         (SELECT COUNT(*) FROM tickets t WHERE t.assignee = u.username)
+         + (SELECT COUNT(*) FROM time_entries e WHERE e.author = u.username)
+         + (SELECT COUNT(*) FROM ticket_comments c WHERE c.author = u.username) AS workCount
+       FROM users_seen u ORDER BY u.name COLLATE NOCASE ASC, u.username ASC`
+    ).all();
     res.json({ users: rows });
   });
 
   // Gruppen (Warteschlangen) für die Zuständigkeit — gepflegt per Migration, Verwaltung folgt.
   app.get("/api/teams", (req, res) => {
-    const rows = db.prepare("SELECT id, name, active FROM teams ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
+    const rows = db.prepare(
+      `SELECT tm.id, tm.name, tm.active, tm.sort_order AS sortOrder,
+         (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id) AS ticketCount
+       FROM teams tm ORDER BY tm.sort_order ASC, tm.name COLLATE NOCASE ASC`
+    ).all();
     res.json({ teams: rows.map((r) => ({ ...r, active: !!r.active })) });
+  });
+  // Dieselbe Form wie Kategorien (Name, Reihenfolge, aktiv) — also dieselbe Prüfung.
+  app.post("/api/teams", requireAdmin, (req, res) => {
+    const v = V.validateCategory(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      const info = db.prepare("INSERT INTO teams (name, sort_order, active, created_at) VALUES (?, ?, ?, ?)").run(v.value.name, v.value.sortOrder, v.value.active, Date.now());
+      res.status(201).json({ id: info.lastInsertRowid });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Gruppe gibt es bereits" });
+      throw err;
+    }
+  });
+  app.put("/api/teams/:id", requireAdmin, (req, res) => {
+    const row = q.team.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateCategory(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    try {
+      db.prepare("UPDATE teams SET name = ?, sort_order = ?, active = ? WHERE id = ?").run(v.value.name, v.value.sortOrder, v.value.active, row.id);
+      res.json({ ok: true });
+    } catch (err) {
+      if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Gruppe gibt es bereits" });
+      throw err;
+    }
+  });
+  // Löschen nur, solange kein Ticket die Gruppe trägt — sonst verlören diese Tickets still ihre
+  // Warteschlange. Für benutzte Gruppen gibt es „inaktiv".
+  app.delete("/api/teams/:id", requireAdmin, (req, res) => {
+    const row = q.team.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE team_id = ?").get(row.id).n;
+    if (used) return res.status(409).json({ error: `Die Gruppe hängt an ${used} Ticket(s) — statt zu löschen bitte deaktivieren.` });
+    db.prepare("DELETE FROM teams WHERE id = ?").run(row.id);
+    res.json({ ok: true });
   });
 
   app.get("/api/meta", (req, res) => {
@@ -2203,6 +2254,35 @@ function createApp() {
     res.json({ links: linksFor(row.id) });
   });
 
+  // Reklamation: neues Ticket beim selben Kunden (Vertrag, Melder, Gerät, Zuständigkeit übernommen),
+  // Priorität hoch, Kategorie „Reklamation", mit Verknüpfung „Reklamation zu" auf das Original.
+  app.post("/api/tickets/:id/complaint", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const reason = typeof (req.body || {}).description === "string" ? req.body.description.trim().slice(0, V.LIMITS.description) : "";
+    if (!reason) return res.status(400).json({ error: "Bitte kurz beschreiben, was reklamiert wird" });
+    const u = authUser(req);
+    const now = Date.now();
+    const label = ticketLabel(row.number);
+    const value = {
+      customerId: row.customer_id, contractId: row.contract_id, title: `Reklamation zu ${label}: ${row.title}`.slice(0, V.LIMITS.title),
+      description: reason, priority: "hoch", category: "Reklamation", assignee: row.assignee || null, teamId: row.team_id || null,
+      reporterName: row.reporter_name, reporterEmail: row.reporter_email, dueAt: null, tagIds: [], templateId: null,
+    };
+    const result = createTicket({ value, source: "intern", actor: u.username || null, now });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    const created = result.ticket;
+    db.transaction(() => {
+      if (row.device_ref_json) db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ?").run(row.device_ref_json, created.id);
+      db.prepare("INSERT INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'reklamation', ?, ?)").run(created.id, row.id, u.username || null, now);
+      addEvent(created.id, u.username, "link", { kind: "reklamation", other: row.number }, now);
+      addEvent(row.id, u.username, "link", { kind: "reklamation", other: created.number, reverse: true }, now);
+    })();
+    announceNewTicket(created.id, u.username);
+    res.status(201).json({ id: created.id, number: created.number, label: ticketLabel(created.number) });
+  });
+
   app.post("/api/tickets/:id/links", (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -2869,8 +2949,11 @@ function createApp() {
     const names = userDisplayNames();
     const byStatus = {};
     for (const s of V.STATUSES) byStatus[s] = 0;
-    // Auch die Kennzahlen der Übersicht sehen Kunden im Papierkorb nicht mehr.
-    const visible = VIS.activeCustomerSql("t.customer_id");
+    // Auch die Kennzahlen der Übersicht sehen Kunden im Papierkorb nicht mehr. Ist oben in der
+    // Shell ein Kunde gewählt, zählt die Übersicht nur dessen Tickets (ganze Zahl, also sicher
+    // direkt in der Bedingung).
+    const scopeCustomer = Number.isInteger(Number(req.query.customerId)) && Number(req.query.customerId) > 0 ? Number(req.query.customerId) : null;
+    const visible = `${VIS.activeCustomerSql("t.customer_id")}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}`;
     for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
     const openRows = db.prepare(`SELECT t.*, c.name AS customer_name FROM tickets t JOIN customers c ON c.id = t.customer_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));
@@ -2886,7 +2969,7 @@ function createApp() {
     // der Browser schickt seinen eigenen Kalendertag mit, damit es abends nicht um einen Tag kippt.
     const today = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.today || "")) ? String(req.query.today) : todayIso(now);
     const todayMinutes = u.username
-      ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id")}`).get(u.username, today).m
+      ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id")}${scopeCustomer ? ` AND e.customer_id = ${scopeCustomer}` : ""}`).get(u.username, today).m
       : 0;
     // SLA verletzt zuerst, dann bald fällig — beide in einer Liste, die dringendsten oben.
     const slaAttention = [...slaViolated, ...slaSoon.sort((a, b) => (a.sla.remainingMs ?? 0) - (b.sla.remainingMs ?? 0))];

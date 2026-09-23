@@ -665,6 +665,8 @@ tr.is-inactive td { color: var(--muted); }
   .status-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
 }
 
+.scope-note { margin: 0 0 var(--space-3); }
+
 /* Zeitspalte der Liste: Summe plus zwei Schnellaktionen (Tätigkeit erfassen, Zeit messen). */
 .time-cell { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .time-sum { margin-right: 4px; font-variant-numeric: tabular-nums; }
