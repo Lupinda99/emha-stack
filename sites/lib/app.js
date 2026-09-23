@@ -5,6 +5,10 @@ const { slugFromHost, loadRegistry, getEntry } = require('./registry');
 const { createVerifyCache, parseBasicAuth } = require('./auth');
 const { createFailureLimiter } = require('./ratelimit');
 
+// Express 4 (send/mime@1) kennt AVIF nicht und lieferte .avif als application/octet-stream —
+// mit nosniff ist das formal kein Bild. Astro erzeugt AVIF standardmäßig (Befund 2026-09-19).
+express.static.mime.define({ 'image/avif': ['avif'] });
+
 const LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const LIMIT_MAX_FAILURES = 10;
 
