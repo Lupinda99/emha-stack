@@ -10,7 +10,7 @@ const { parseCsvRows } = require("./lib/csvImport");
 const { buildEntries, buildTextEntries, buildCableEntries } = require("./lib/labelEntries");
 const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
-const { validateLogo, MAX_LOGO_BYTES } = require("./lib/logo");
+const { validateLogo } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
 const { createCustomersProxy } = require("./lib/customers-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("./lib/customer-trash");
@@ -75,7 +75,9 @@ app.use((req, res, next) => {
   next();
 });
 app.set("trust proxy", true);
-app.use(express.json());
+// 1 MB statt der Voreinstellung 100 kB: ein Vorlagen-Export mit Logo (bis 500 kB, base64 ~670 kB)
+// liess sich sonst nicht wieder importieren (413).
+app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 
 function headerUtf8(req, name) {
@@ -455,11 +457,24 @@ app.get("/api/labels/templates/:id/export", async (req, res) => {
 
 app.post("/api/labels/templates/import", (req, res) => {
   const data = req.body || {};
-  if (!data.type || !data.formatId) return res.status(400).json({ error: "Ungültige Vorlagen-Datei" });
-  if (data.logoBase64 && Buffer.byteLength(data.logoBase64, "base64") > MAX_LOGO_BYTES) {
-    return res.status(400).json({ error: "Logo in der Datei ist zu groß" });
+  const isShortString = (v) => typeof v === "string" && v.length > 0 && v.length <= 100;
+  if (!isShortString(data.type) || !isShortString(data.formatId)) return res.status(400).json({ error: "Ungültige Vorlagen-Datei" });
+  if (data.codeType !== undefined && data.codeType !== null && !isShortString(data.codeType)) {
+    return res.status(400).json({ error: "Ungültige Vorlagen-Datei" });
   }
-  const record = templateStore.save(data);
+  // Das Logo einer importierten Datei durchläuft dieselbe Prüfung wie ein hochgeladenes
+  // (Größe + PNG/JPEG-Signatur); logoMime kommt aus der Erkennung, nie aus der Datei. Vorher
+  // warf ein Nicht-String-Logo hier einen 500, und ein Nicht-Bild scheiterte erst beim Drucken.
+  let logoMime = null;
+  let logoBase64 = null;
+  if (data.logoBase64) {
+    if (typeof data.logoBase64 !== "string") return res.status(400).json({ error: "Ungültige Vorlagen-Datei" });
+    const result = validateLogo(Buffer.from(data.logoBase64, "base64"));
+    if (!result.ok) return res.status(400).json({ error: `Logo in der Datei: ${result.error}` });
+    logoMime = result.mime;
+    logoBase64 = result.buffer.toString("base64");
+  }
+  const record = templateStore.save({ ...data, logoMime, logoBase64 });
   res.json({ id: record.id });
 });
 
