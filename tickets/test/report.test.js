@@ -70,3 +70,10 @@ test("validateRange: nur echte Tage, Ende nicht vor Anfang", () => {
   assert.match(validateRange("2026-09-31", "2026-10-01"), /JJJJ-MM-TT/);
   assert.match(validateRange("2026-09-02", "2026-09-01"), /vor dem Anfang/);
 });
+
+test("materialCents rechnet ganzzahlig (kein Gleitkomma-Rundungsfehler)", () => {
+  const { materialCents } = require("../lib/report");
+  assert.equal(materialCents(1.005, 100), 101);
+  assert.equal(materialCents(2, 599), 1198);
+  assert.equal(materialCents(0.333, 300), 100);
+});

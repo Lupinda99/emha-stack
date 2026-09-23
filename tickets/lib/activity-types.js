@@ -200,11 +200,15 @@ function validate(body, { existing = null } = {}) {
 
 // Beim Anlegen einer frischen Datenbank und in Migration 5: die Zeitarten ab Werk. INSERT OR
 // IGNORE — eine vom Admin geänderte Bezeichnung überlebt jeden Neustart.
-function seedDefaults(db) {
+// `only`: nur diese Codes anlegen (spätere Migrationen tragen einzelne neue Standardarten nach).
+function seedDefaults(db, { only = null } = {}) {
   const insert = db.prepare(
     "INSERT OR IGNORE INTO activity_types (code, label, billable, counts_quota, factor, round_minutes, color, sort, active) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1)"
   );
-  for (const t of DEFAULT_TYPES) insert.run(t.code, t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.sort);
+  for (const t of DEFAULT_TYPES) {
+    if (only && !only.includes(t.code)) continue;
+    insert.run(t.code, t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.sort);
+  }
 }
 
 module.exports = {

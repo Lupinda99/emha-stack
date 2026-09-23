@@ -29,7 +29,7 @@ const { computeDueDates, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = req
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
-const { leistungsnachweis, toCsv, validateRange } = require("./lib/report");
+const { leistungsnachweis, toCsv, validateRange, materialCents } = require("./lib/report");
 const settings = require("./lib/settings");
 const A = require("./lib/attachments");
 const { lookupCustomerByEmail } = require("./lib/customer-lookup");
@@ -581,7 +581,7 @@ function createApp() {
       unitPriceCents: m.unit_price_cents,
       // Netto-Summe der Zeile; bleibt null (statt 0), solange der Preis offen ist — eine 0 läse
       // sich wie ein Nulltarif.
-      totalCents: m.unit_price_cents != null ? Math.round(m.quantity * m.unit_price_cents) : null,
+      totalCents: m.unit_price_cents != null ? materialCents(m.quantity, m.unit_price_cents) : null,
       serialNo: m.serial_no,
       note: m.note,
       usedOn: m.used_on,
@@ -2448,6 +2448,8 @@ function createApp() {
         times: count("SELECT COUNT(*) AS n FROM time_entries WHERE ticket_id = ?"),
         minutes: db.prepare("SELECT COALESCE(SUM(minutes), 0) AS n FROM time_entries WHERE ticket_id = ?").get(source.id).n,
         materials: count("SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?"),
+        appointments: count("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ticket_id = ?"),
+        protocolsStay: count("SELECT COUNT(*) AS n FROM ticket_protocols WHERE ticket_id = ?"),
         attachments: count("SELECT COUNT(*) AS n FROM attachments WHERE ticket_id = ?"),
         tags: count("SELECT COUNT(*) AS n FROM ticket_tags WHERE ticket_id = ?"),
         watchers: N.watchers(db, source.id).length,
@@ -2478,7 +2480,7 @@ function createApp() {
       const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
         .run(target.id, target.customer_id, target.contract_id, source.id).changes;
       // Geplante Termine gehören zur Arbeit, nicht zur Nummer — sie ziehen ins Ziel mit.
-      db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id);
+      const appointments = db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
       // Materialien ebenso (nur Kunde, keinen Vertrag).
       const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = ? WHERE ticket_id = ?")
         .run(target.id, target.customer_id, source.id).changes;
@@ -2496,8 +2498,8 @@ function createApp() {
 
       db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'duplikat', ?, ?)").run(source.id, target.id, u.username || null, now);
       setStatus(source, "geschlossen", u.username, now);
-      addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, attachments }, now);
-      addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, attachments }, now);
+      addEvent(source.id, u.username, "merge", { richtung: "quelle", other: target.number, comments, times, materials, appointments, attachments }, now);
+      addEvent(target.id, u.username, "merge", { richtung: "ziel", other: source.number, comments, times, materials, appointments, attachments }, now);
       if (v.value.comment) {
         db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(target.id, u.username || "unbekannt", v.value.comment, now);
       }
@@ -2867,6 +2869,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM time_entries WHERE id = ?").run(row.id);
@@ -2893,7 +2896,7 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT name, article_no, unit, unit_price_cents FROM ticket_materials
-         WHERE name LIKE ? ESCAPE '\\' ORDER BY created_at DESC, id DESC LIMIT 500`
+         WHERE name LIKE ? ESCAPE '\\' AND ${VIS.activeCustomerSql("customer_id")} ORDER BY created_at DESC, id DESC LIMIT 500`
       )
       .all(like);
     const seen = new Map();
@@ -2958,6 +2961,9 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es löschen" });
+    const ticket = q.ticket.get(row.ticket_id);
+    if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
     const now = Date.now();
     db.transaction(() => {
       db.prepare("DELETE FROM ticket_materials WHERE id = ?").run(row.id);
@@ -3498,6 +3504,12 @@ function createApp() {
 function start() {
   process.on("unhandledRejection", (err) => {
     console.error("Unhandled rejection (request failed, service kept running):", err);
+  });
+  // Eine Ausnahme außerhalb jeder Anfrage (z. B. in einem Bibliotheks-Rückruf) hinterlässt einen
+  // undefinierten Zustand: protokollieren und geordnet beenden — Docker startet den Dienst neu.
+  process.on("uncaughtException", (err) => {
+    console.error("Uncaught exception — tickets beendet sich und wird neu gestartet:", err);
+    process.exit(1);
   });
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
   const PORT = Number(process.env.PORT) || 3000;

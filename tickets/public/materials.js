@@ -25,7 +25,8 @@ function parseGermanNumber(input) {
   const s = String(input == null ? "" : input).trim();
   if (!s) return null;
   let norm = s.replace(/\s/g, "");
-  if (/,/.test(norm)) norm = norm.replace(/\./g, "").replace(",", ".");
+  // „1.234" ohne Komma ist deutsch geschrieben tausendzweihundertvierunddreißig, nicht 1,234.
+  if (/,/.test(norm) || /^\d{1,3}(\.\d{3})+$/.test(norm)) norm = norm.replace(/\./g, "").replace(",", ".");
   const n = Number(norm);
   return Number.isFinite(n) ? n : null;
 }

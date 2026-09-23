@@ -2015,7 +2015,7 @@ function eventTextFor(e) {
   if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
-  if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""})` : `In T-${p.other} zusammengeführt`;
+  if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en)${p.materials ? `, ${p.materials} Material(ien)` : ""}${p.appointments ? `, ${p.appointments} Termin(e)` : ""})` : `In T-${p.other} zusammengeführt`;
   if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
@@ -2941,7 +2941,8 @@ function openMergeDialog(t) {
     }
     const m = previewData.moves;
     preview.innerHTML = `<strong>Vorschau:</strong> ${escapeHtml(previewData.source.label)} → ${escapeHtml(previewData.target.label)} „${escapeHtml(previewData.target.title)}“.
-      Es wandern ${m.comments} Kommentar(e), ${m.times} Zeiteintrag/-einträge (${fmtMinutes(m.minutes)}), ${m.attachments} Anhang/Anhänge, ${m.tags} Tag(s) und ${m.watchers} Beobachter.
+      Es wandern ${m.comments} Kommentar(e), ${m.times} Zeiteintrag/-einträge (${fmtMinutes(m.minutes)}), ${m.materials || 0} Material(ien), ${m.appointments || 0} Termin(e), ${m.attachments} Anhang/Anhänge, ${m.tags} Tag(s) und ${m.watchers} Beobachter.
+      ${m.protocolsStay ? `<br>${m.protocolsStay} Einsatzprotokoll(e) bleiben an ${escapeHtml(previewData.source.label)} — sie sind unveränderliche Schnappschüsse.` : ""}
       ${previewData.customerChanges ? `<br><strong>Achtung:</strong> Der Kunde wechselt von ${escapeHtml(previewData.source.customerName || "—")} zu ${escapeHtml(previewData.target.customerName || "—")} — die Zeiten landen im Leistungsnachweis des Ziels.` : ""}`;
     preview.classList.remove("hidden");
   }

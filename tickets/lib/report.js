@@ -108,7 +108,7 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
     id: m.id, ticketId: m.ticket_id, ticketNumber: m.number, ticketTitle: m.title,
     name: m.name, articleNo: m.article_no, quantity: m.quantity, unit: m.unit,
     unitPriceCents: m.unit_price_cents,
-    totalCents: m.unit_price_cents != null ? Math.round(m.quantity * m.unit_price_cents) : null,
+    totalCents: m.unit_price_cents != null ? materialCents(m.quantity, m.unit_price_cents) : null,
     serialNo: m.serial_no, usedOn: m.used_on,
     createdBy: m.created_by, createdByName: m.created_by_name || m.created_by,
   }));
@@ -256,4 +256,10 @@ function validateRange(from, to) {
   return null;
 }
 
-module.exports = { leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, kmCell, addKm, LOCATION_WORDS, qtyText };
+// Zeilensumme in Cent ganzzahlig: Menge hat höchstens 3 Nachkommastellen, also erst in Tausendstel
+// umrechnen — Gleitkomma rundete sonst halbe Cent falsch (1,005 × 100 ergäbe 100 statt 101).
+function materialCents(quantity, unitPriceCents) {
+  return Math.round((Math.round(Number(quantity) * 1000) * unitPriceCents) / 1000);
+}
+
+module.exports = { materialCents, leistungsnachweis, toCsv, CSV_HEADER, validateRange, groupByActivity, csvCell, kmCell, addKm, LOCATION_WORDS, qtyText };

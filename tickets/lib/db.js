@@ -445,7 +445,10 @@ const MIGRATIONS = [
         ALTER TABLE time_entries ADD COLUMN km REAL;
         ALTER TABLE time_entries ADD COLUMN travel_mode TEXT;
       `);
-      require("./activity-types").seedDefaults(db);
+      // Nur RZ nachtragen — seedDefaults() legte auch Standard-Zeitarten wieder an, die ein Admin
+      // bewusst gelöscht hat.
+      const AT = require("./activity-types");
+      AT.seedDefaults(db, { only: ["RZ"] });
     },
   },
   // 2026-09-23: Materialien je Ticket (Vorbild Altsystem Docbee, Block „Materialien"). Kein

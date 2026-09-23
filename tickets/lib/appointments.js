@@ -270,6 +270,15 @@ function registerAppointmentRoutes(app, deps) {
     insertNotification.run(a.username, ticket.id, text.slice(0, 300), now);
   }
 
+  // Die BISHERIGE Person erfährt, wenn ihr Termin abgesagt, gelöscht oder jemand anderem gegeben
+  // wird — sonst führe sie mit der alten Glocke „Termin geplant" im Kopf trotzdem hin.
+  function notifyFormerTechnician(ticket, row, actorUser, what, now) {
+    if (!row.username || row.username === actorUser.username || row.status !== "geplant") return;
+    const by = actorUser.name || actorUser.username || "jemand";
+    const text = `${ticketLabel(ticket.number)}: Termin ${fmtSpan(row.starts_at, row.ends_at)} ${what}, von ${by}`;
+    insertNotification.run(row.username, ticket.id, text.slice(0, 300), now);
+  }
+
   function loadTicketOr404(id, res) {
     const ticket = getTicket.get(id);
     if (!ticket) { res.status(404).json({ error: "Nicht gefunden" }); return null; }
@@ -335,8 +344,11 @@ function registerAppointmentRoutes(app, deps) {
       payload.from = before;
       addEvent(ticket.id, u.username, "appointment_changed", payload, now);
       touchTicket.run(now, ticket.id);
-      if (reassigned) notifyTechnician(ticket, a, u, "geplant", now);
-      else if (moved) notifyTechnician(ticket, a, u, "verschoben", now);
+      if (a.status === "abgesagt" && row.status !== "abgesagt") notifyFormerTechnician(ticket, row, u, "abgesagt", now);
+      else if (reassigned) {
+        notifyFormerTechnician(ticket, row, u, `an ${a.username ? names.get(a.username) || a.username : "eine Gruppe"} übergeben`, now);
+        notifyTechnician(ticket, a, u, "geplant", now);
+      } else if (moved) notifyTechnician(ticket, a, u, "verschoben", now);
     })();
     const conflicts = a.status === "abgesagt" ? [] : conflictsFor(db, { username: a.username, startsAt: a.startsAt, endsAt: a.endsAt, excludeId: row.id }, names);
     res.json({ appointment: rowOut(getAppointment.get(row.id), names), conflicts });
@@ -353,6 +365,7 @@ function registerAppointmentRoutes(app, deps) {
     const names = userDisplayNames();
     db.transaction(() => {
       db.prepare("DELETE FROM ticket_appointments WHERE id = ?").run(row.id);
+      notifyFormerTechnician(ticket, row, u, "gelöscht", now);
       addEvent(ticket.id, u.username, "appointment_deleted", eventPayload({
         startsAt: row.starts_at, endsAt: row.ends_at, location: row.location, status: row.status, username: row.username, teamId: row.team_id,
       }, names), now);

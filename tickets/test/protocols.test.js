@@ -311,3 +311,24 @@ test("Unbekanntes Ticket: 404", async () => {
   assert.equal((await call("GET", "/api/tickets/999999/protocols")).status, 404);
   assert.equal((await call("POST", "/api/tickets/999999/protocols", { body: {} })).status, 404);
 });
+
+test("Unterschrift: kaputte Bilddaten, falscher CRC und fremde kritische Blöcke werden abgelehnt (kein Absturz im PDF)", () => {
+  const good = makePng();
+  // IDAT-Inhalt durch Müll ersetzen (CRC passend neu berechnet) — früher angenommen, dann stürzte
+  // pdfkit/png-js beim PDF-Abruf asynchron ab.
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(10, 0); ihdr.writeUInt32BE(10, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const garbage = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", Buffer.from("garbage-not-zlib")), chunk("IEND", Buffer.alloc(0))]);
+  assert.ok(parseSignaturePng(dataUrl(garbage)).error);
+  // Falsches Filter-Byte in einer Zeile
+  const raw = Buffer.alloc(10 * (1 + 10 * 4)); raw[0] = 9;
+  const badFilter = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  assert.ok(parseSignaturePng(dataUrl(badFilter)).error);
+  // CRC kaputt
+  const flipped = Buffer.from(good); flipped[33 - 1] ^= 0xff;
+  assert.ok(parseSignaturePng(dataUrl(flipped)).error);
+  // Zu breit
+  assert.match(parseSignaturePng(dataUrl(makePng(2000, 10))).error, /Bildgröße/);
+  // Gültiges bleibt gültig
+  assert.ok(!parseSignaturePng(dataUrl(good)).error);
+});

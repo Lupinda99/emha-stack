@@ -27,6 +27,26 @@ const PNG_MAX_BYTES = 200 * 1024;
 const BODY_LIMIT = "400kb";
 const IDS_MAX = 500;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// Obergrenzen der Bildmaße: der Browser liefert höchstens 900 px Breite (public/protocol.js).
+const PNG_MAX_WIDTH = 1400;
+const PNG_MAX_HEIGHT = 800;
+const zlib = require("zlib");
+
+// CRC-32 (PNG/zlib-Polynom), Tabelle einmal aufgebaut — Node 20 hat noch kein zlib.crc32.
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
 
 function isIsoDay(v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ""))) return false;
@@ -62,16 +82,54 @@ function parseSignaturePng(raw) {
   if (Math.floor((m[1].length * 3) / 4) > PNG_MAX_BYTES + 3) return { error: "Unterschrift ist zu groß (höchstens 200 KB)" };
   const buf = Buffer.from(m[1], "base64");
   if (buf.length > PNG_MAX_BYTES) return { error: "Unterschrift ist zu groß (höchstens 200 KB)" };
-  const iend = Buffer.from("IEND", "ascii");
-  const ok = buf.length >= 45
-    && buf.subarray(0, 8).equals(PNG_SIGNATURE)
-    && buf.readUInt32BE(8) === 13
-    && buf.toString("ascii", 12, 16) === "IHDR"
-    && buf.subarray(buf.length - 8, buf.length - 4).equals(iend);
-  if (!ok) return { error: "Unterschrift ist kein gültiges PNG-Bild" };
-  const width = buf.readUInt32BE(16);
-  const height = buf.readUInt32BE(20);
-  if (width < 1 || height < 1 || width > 4000 || height > 4000) return { error: "Unterschrift: ungültige Bildgröße" };
+  const bad = { error: "Unterschrift ist kein gültiges PNG-Bild" };
+  if (buf.length < 45 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) return bad;
+  // Das Bild wird später von pdfkit/png-js dekodiert — und png-js wirft Dekodierfehler in einem
+  // asynchronen Rückruf, den kein try/catch mehr fängt (der Prozess stürbe bei jedem PDF-Abruf).
+  // Deshalb hier vollständig prüfen: jeder Block mit CRC, nur die Blöcke, die canvas.toDataURL
+  // erzeugt, 8 Bit ohne Palette und Interlace, und die Bilddaten einmal probehalber
+  // entpacken — Länge und Filter-Bytes müssen stimmen.
+  let pos = 8;
+  let ihdr = null;
+  const idat = [];
+  let ended = false;
+  while (pos + 12 <= buf.length) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString("ascii", pos + 4, pos + 8);
+    if (pos + 12 + len > buf.length) return bad;
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (crc32(buf.subarray(pos + 4, pos + 8 + len)) !== buf.readUInt32BE(pos + 8 + len)) return bad;
+    if (!ihdr && type !== "IHDR") return bad;
+    if (type === "IHDR") {
+      if (ihdr || len !== 13) return bad;
+      ihdr = { width: data.readUInt32BE(0), height: data.readUInt32BE(4), depth: data[8], color: data[9], comp: data[10], filter: data[11], interlace: data[12] };
+    } else if (type === "IDAT") {
+      idat.push(data);
+    } else if (type === "IEND") {
+      ended = true;
+      pos += 12 + len;
+      break;
+    } else if (!/^[a-z]/.test(type)) {
+      return bad; // unbekannter kritischer Block (PLTE, fremde Großbuchstaben-Typen …)
+    }
+    pos += 12 + len;
+  }
+  if (!ihdr || !ended || pos !== buf.length || idat.length === 0) return bad;
+  const { width, height } = ihdr;
+  if (width < 1 || height < 1 || width > PNG_MAX_WIDTH || height > PNG_MAX_HEIGHT) return { error: "Unterschrift: ungültige Bildgröße" };
+  // 8 Bit ohne Palette und ohne Interlace: Graustufen (0), RGB (2), Graustufen+Alpha (4), RGBA (6).
+  const CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 };
+  if (ihdr.depth !== 8 || !CHANNELS[ihdr.color] || ihdr.comp !== 0 || ihdr.filter !== 0 || ihdr.interlace !== 0) return bad;
+  const rowBytes = 1 + width * CHANNELS[ihdr.color];
+  const expected = rowBytes * height;
+  let pixels;
+  try {
+    pixels = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: expected + 1 });
+  } catch {
+    return bad;
+  }
+  if (pixels.length !== expected) return bad;
+  for (let row = 0; row < height; row += 1) if (pixels[row * rowBytes] > 4) return bad;
   return { value: buf };
 }
 
