@@ -107,8 +107,6 @@ const CLIP_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>';
 const MAIL_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22 6 12 13 2 6"></polyline></svg>';
-const CHEVRON_ICON =
-  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 const CLOCK_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>';
 const LINK_ICON =
@@ -2072,68 +2070,16 @@ async function onActivityRowAction(ev) {
 
 // Ein- und ausgeklappte Bereiche der Akte merkt sich dieser Browser (Schlüssel = Bereich), damit
 // jeder nur sieht, was er braucht — Seltenes bleibt zu, bis man es einmal aufklappt.
-const FOLD_PREFS_KEY = "tickets.detailFolds";
-function foldPrefs() {
-  try { return JSON.parse(localStorage.getItem(FOLD_PREFS_KEY) || "{}") || {}; } catch { return {}; }
-}
-function foldOpen(key, fallback) {
-  const prefs = foldPrefs();
-  return Object.prototype.hasOwnProperty.call(prefs, key) ? !!prefs[key] : fallback;
-}
-function saveFold(key, open) {
-  const prefs = foldPrefs();
-  prefs[key] = open;
-  try { localStorage.setItem(FOLD_PREFS_KEY, JSON.stringify(prefs)); } catch { /* nur diese Sitzung */ }
-}
-// Macht jede <section data-fold="…"> der Akte ein- und ausklappbar: Kopf bleibt, der Rest wandert
-// in einen Körper, den ein Knopf mit aria-expanded zeigt oder verbirgt.
-function wireCollapsibleCards(scope) {
-  scope.querySelectorAll("section[data-fold]").forEach((section) => {
-    const key = section.dataset.fold;
-    let head = section.querySelector(":scope > .card-head");
-    if (!head) {
-      const h = section.querySelector(":scope > h2");
-      if (!h) return;
-      head = document.createElement("div");
-      head.className = "card-head fold-head";
-      h.replaceWith(head);
-      head.appendChild(h);
-    }
-    head.classList.add("fold-head");
-    const body = document.createElement("div");
-    body.className = "fold-card-body";
-    body.id = `fold-body-${key}`;
-    while (head.nextSibling) body.appendChild(head.nextSibling);
-    section.appendChild(body);
-    const title = (head.querySelector("h2") || head).textContent.trim().replace(/\s*\(\d+\)$/, "");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "icon-btn fold-toggle no-print";
-    btn.setAttribute("aria-controls", body.id);
-    btn.setAttribute("aria-label", `${title} ein- oder ausklappen`);
-    btn.innerHTML = CHEVRON_ICON;
-    head.appendChild(btn);
-    const apply = (open) => {
-      body.hidden = !open;
-      btn.setAttribute("aria-expanded", String(open));
-      section.classList.toggle("is-folded", !open);
-    };
-    apply(foldOpen(key, section.dataset.foldDefault !== "closed"));
-    btn.addEventListener("click", () => {
-      const open = body.hidden;
-      apply(open);
-      saveFold(key, open);
-    });
-  });
+// Die Karten (<section data-fold="…">) klappt shared/fold.js (window.stackFold), gleicher Schlüssel
+// wie zuvor, damit gespeicherte Zustände erhalten bleiben. Nur die <details class="ticket-fold">
+// von foldHtml() (Checkliste, Anhänge, Verknüpfungen, Verlauf) bleiben app-eigen — shared/fold.js
+// kennt nur <section data-fold>, keine <details>.
+const FOLD_STORAGE_KEY = "tickets.detailFolds";
+function wireCollapsibleDetails(scope) {
   scope.querySelectorAll("details.ticket-fold[id]").forEach((d) => {
-    d.open = foldOpen(d.id, d.open);
-    d.addEventListener("toggle", () => saveFold(d.id, d.open));
+    d.open = window.stackFold.isOpen(FOLD_STORAGE_KEY, d.id, d.open);
+    d.addEventListener("toggle", () => window.stackFold.save(FOLD_STORAGE_KEY, d.id, d.open));
   });
-}
-function openFoldedCard(key) {
-  const section = document.querySelector(`section[data-fold="${key}"]`);
-  const btn = section && section.querySelector(".fold-toggle");
-  if (btn && btn.getAttribute("aria-expanded") === "false") btn.click();
 }
 
 // Strg+Klick (Mac: ⌘+Klick) auf ein Feld mit data-inline bearbeitet es an Ort und Stelle — ohne
@@ -2335,11 +2281,7 @@ async function renderTicketDetail(id) {
          änderbar und speichern sofort. -->
     <div class="fact-row" aria-label="Fakten">
       <div class="fact-item"><span class="fact-label">Kunde</span><span class="fact-value">${customerLinkHtml(t)}</span></div>
-      <div class="fact-item fact-status"><span class="fact-label" id="fact-status-label">Status</span>
-        <div class="segmented no-print" role="group" aria-labelledby="fact-status-label">
-          ${meta.statuses.map((s) => `<button type="button" class="seg-btn${s === t.status ? " is-active" : ""}" data-status="${s}" aria-pressed="${s === t.status}">${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</button>`).join("")}
-        </div>
-      </div>
+      <div class="fact-item"><label class="fact-label" for="td-status">Status</label><select id="td-status" class="fact-select">${meta.statuses.map((s) => `<option value="${s}" ${s === t.status ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</option>`).join("")}</select></div>
       <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select></div>
       ${teamsCache.length ? `<div class="fact-item"><label class="fact-label" for="td-team">Gruppe</label><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></div>` : ""}
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
@@ -2364,8 +2306,8 @@ async function renderTicketDetail(id) {
             : `<p class="muted inline-field" ${inlineAttrs("description")}>Keine Beschreibung.</p>`}
         </section>
 
-        ${appointmentCardHtml(t)}
-
+        <!-- Direkt nach der Beschreibung (Nutzerwunsch 2026-09-23: „Tätigkeiten brauchen mehr Platz",
+             kein inneres Scrollen — die Karte darf die Seite länger machen, siehe styles.css .act-*). -->
         <section class="card" id="activities" data-fold="activities" aria-labelledby="h-act">
           <div class="card-head"><h2 class="card-title" id="h-act">Tätigkeiten <span class="muted">(${t.timeEntries.length})</span></h2></div>
           ${activitySummaryHtml(t)}
@@ -2377,7 +2319,7 @@ async function renderTicketDetail(id) {
 
         ${protocolsCardHtml(t)}
 
-        <section class="card" data-fold="comm" aria-labelledby="h-comm">
+        <section class="card" data-fold="comm" data-fold-default="closed" aria-labelledby="h-comm">
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
@@ -2450,6 +2392,9 @@ async function renderTicketDetail(id) {
             <button type="button" class="chip log-chip" data-log="kunde" aria-pressed="false">Kundenkommunikation</button>
           </div>
           <ul class="timeline" id="timeline">${timelineHtml(t, "alle", eventTextFor)}</ul>`)}
+
+        <!-- Ans Ende der Hauptspalte (Nutzerwunsch 2026-09-23: „Planung kann runter"). -->
+        ${appointmentCardHtml(t)}
       </div>
 
       <aside class="stack side-col" aria-label="Weitere Angaben">
@@ -2494,7 +2439,8 @@ async function renderTicketDetail(id) {
     </div>
     ${detailBarHtml(t, timerRunning)}
   `;
-  wireCollapsibleCards(view);
+  window.stackFold.wire(view, { storageKey: FOLD_STORAGE_KEY });
+  wireCollapsibleDetails(view);
   wireAppointmentCard(t); // planning.js
 
   const statusError = document.getElementById("status-error");
@@ -2514,13 +2460,24 @@ async function renderTicketDetail(id) {
       await api(`/api/tickets/${t.id}`, { method: "PATCH", body });
       pendingAutosave = `Gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
       render();
+      return true;
     } catch (err) {
       setAutosave("error", "Nicht gespeichert");
       showStatusError(err.message);
+      return false;
     }
   }
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
-  view.querySelectorAll(".seg-btn[data-status]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.status !== t.status) patch({ status: b.dataset.status }); }));
+  // Statusauswahl statt Segmentleiste (Nutzerwunsch 2026-09-23): dieselbe PATCH-Logik wie zuvor am
+  // Segment-Knopf. Ein natives <select> zeigt den neuen Wert schon vor dem Speichern an — schlägt
+  // das PATCH fehl (oder bricht eine künftige Rückfrage ab), springt es auf den alten Status zurück.
+  document.getElementById("td-status").addEventListener("change", async (e) => {
+    const select = e.target;
+    const value = select.value;
+    if (value === t.status) return;
+    const ok = await patch({ status: value });
+    if (!ok) select.value = t.status;
+  });
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
@@ -2541,7 +2498,7 @@ async function renderTicketDetail(id) {
     else if (act === "plan") openAppointmentDialog({ ticket: t });
     else if (act === "top") window.scrollTo({ top: 0, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     else if (act === "comment") {
-      openFoldedCard("comm");
+      window.stackFold.open("comm");
       const box = document.getElementById("cf-body");
       box.scrollIntoView({ block: "center" });
       box.focus({ preventScroll: true });
@@ -2550,7 +2507,7 @@ async function renderTicketDetail(id) {
 
   // --- Kopf: Tätigkeit erfassen, Zeit messen, Mehr-Menü ---
   document.getElementById("hdr-activity").addEventListener("click", () => {
-    openFoldedCard("activities");
+    window.stackFold.open("activities");
     const form = document.getElementById("act-form");
     form.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     document.getElementById("act-desc").focus({ preventScroll: true });
