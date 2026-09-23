@@ -140,7 +140,9 @@
     if (!api || typeof api.method !== "string" || typeof api.path !== "string") return false;
     // Muss ein relativer Pfad auf dieser Herkunft bleiben: kein Schema, kein "//host", kein ".."
     // (Pfadauflösung normalisiert ".." weg und könnte so ein anderes Ziel treffen als angezeigt).
-    if (!api.path.startsWith("/") || api.path.startsWith("//") || api.path.includes("..")) return false;
+    // "%2e" zählt mit: der URL-Parser behandelt "%2e%2e" und ".%2e" ebenfalls als "..", und auch
+    // "\" wird dort wie "/" gelesen ("/\host" wäre ein fremder Host).
+    if (!api.path.startsWith("/") || api.path.startsWith("//") || api.path.includes("..") || /%2e|\\/i.test(api.path)) return false;
     const method = api.method.toUpperCase();
     return allowedActions().some((a) => a.method.toUpperCase() === method && a.pattern.test(api.path));
   }

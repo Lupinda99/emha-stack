@@ -67,7 +67,18 @@
     } catch {
       // Privater Modus oder blockierte Website-Daten — dann eben nur das Cookie.
     }
-    return getCookie(COOKIE_NAME) || ls || "light";
+    // Nur "dark" oder "light": das Cookie gilt für die ganze Basisdomain und kann damit auch von
+    // einer Kundenseite unter sites.<domain> gesetzt werden. Ein kaputter Wert (z. B. "%") ließ
+    // decodeURIComponent werfen und theme.js im <head> abbrechen; ein beliebiger Wert wanderte
+    // unverändert zurück ins Cookie.
+    let cookie = null;
+    try {
+      cookie = getCookie(COOKIE_NAME);
+    } catch {
+      cookie = null;
+    }
+    const stored = cookie || ls;
+    return stored === "dark" ? "dark" : "light";
   }
 
   function applyTheme(theme) {
