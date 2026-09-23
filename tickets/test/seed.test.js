@@ -67,6 +67,8 @@ test("Seed legt Tags, Ticket-Tags und eine Vorlage an — beim zweiten Lauf nich
   const again = run();
   assert.equal(again.tagsCreated, 0);
   assert.equal(again.templatesCreated, 0);
+  assert.equal(again.textTemplatesCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM text_templates").get().n, 5);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tags").get().n, 4);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_tags").get().n, tagged);
 });

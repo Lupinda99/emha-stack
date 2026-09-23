@@ -347,7 +347,19 @@ button.kpi:hover { background: var(--accent-wash); }
 }
 .filter-more .field-row { margin-bottom: var(--space-2); }
 .view-chips { margin-bottom: var(--space-3); }
+/* Ansichten (public/saved-views.js): gleiche Höhe wie die Zuständigkeitsleiste; das ⋯ der aktiven
+   eigenen Ansicht ist ein schmaler Chip direkt dahinter, „Ansicht speichern" gestrichelt. */
+.view-chips .chip { min-height: 34px; }
+.view-chips .view-menu { display: inline-flex; }
+.view-chips .view-more { padding-inline: 0.55rem; }
+.view-chips .view-save { border-style: dashed; color: var(--muted); }
+.view-chips .view-save:hover { color: var(--text); }
 .active-chips { margin-bottom: var(--space-3); }
+/* Textvorlagen (public/text-templates.js): Label links, Knopf „Vorlage" rechts in derselben Zeile. */
+.tpl-label-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; }
+.tpl-label-row .tpl-btn { padding-block: 0.15rem; }
+.tpl-menu .more-menu-list { min-width: 18rem; }
+.tt-table .tt-body { white-space: pre-line; color: var(--muted); max-width: 40rem; }
 .chip-remove { border-style: dashed; }
 
 /* --- Spalten- und Dichtemenü ------------------------------------------------------------------ */

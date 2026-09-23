@@ -431,6 +431,7 @@ const PAGES = {
   contracts: { title: "Verträge", group: "Stammdaten" },
   customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
+  textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
   kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", adminOnly: true },
   automationen: { title: "Automationen", group: "System", adminOnly: true },
   wartungsplaene: { title: "Wartungspläne", group: "System", adminOnly: true },
@@ -532,6 +533,7 @@ function moduleMenuItemsHtml() {
       link("#/contracts", "Verträge"),
       link("#/customers", "Kunden-Meldeformulare"),
       link("#/zeitarten", "Zeitarten"),
+      link("#/textvorlagen", "Textvorlagen"),
       allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
     ]],
     ["System", [
@@ -662,6 +664,11 @@ async function renderPage(tab, query) {
     setPageHeader(tab, me.isAdmin ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
+  } else if (tab === "textvorlagen") {
+    // Für alle Nutzer (Rechte siehe lib/text-templates.js), deshalb nicht auf der Admin-Seite.
+    setPageHeader(tab, { primary: { id: "hdr-new-text-tpl", label: "Vorlage anlegen", icon: PLUS_ICON } });
+    document.getElementById("hdr-new-text-tpl").addEventListener("click", () => openTextTemplateDialog(null));
+    await renderTextTemplatesPage();
   } else if (tab === "automationen") {
     setPageHeader(tab, { primary: { id: "hdr-new-rule", label: "Regel anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-rule").addEventListener("click", () => openAutomationDialog(null));
@@ -959,7 +966,7 @@ const EMPTY_FILTER = {
   // „Weitere Filter" — sie stecken im aufklappbaren Bereich und erscheinen als entfernbare Chips.
   priority: "", tagId: "", category: "", contractId: "", source: "", from: "", to: "",
   // Von den gespeicherten Ansichten gesetzt, ohne eigenes Bedienelement in der Leiste.
-  unassigned: "", sla: "", dueToday: "", unbilled: "",
+  unassigned: "", sla: "", dueToday: "", unbilled: "", staleDays: "",
   // Ziel der Kachel „Heute erfasst": Tickets mit einer Tätigkeit an diesem Tag (von mir).
   timeDay: "", timeAuthor: "",
   sort: "updated", dir: "desc", page: 1,
@@ -973,7 +980,8 @@ const EXTRA_FILTERS = [
   { key: "source", label: "Quelle", value: (v) => SOURCE_LABELS[v] || v },
   { key: "from", label: "Angelegt ab", value: (v) => fmtDay(v) },
   { key: "to", label: "Angelegt bis", value: (v) => fmtDay(v) },
-  { key: "sla", label: "SLA", value: (v) => (v === "verletzt" ? "verletzt" : "bald fällig") },
+  { key: "sla", label: "SLA", value: (v) => ({ verletzt: "verletzt", gefahr: "in Gefahr" })[v] || "bald fällig" },
+  { key: "staleDays", label: "Status unverändert", value: (v) => `seit ≥ ${v} Tagen` },
   { key: "dueToday", label: "Fälligkeit", value: () => "heute" },
   { key: "unbilled", label: "Abrechnung", value: () => "gelöst, Zeit offen" },
   { key: "timeDay", label: "Tätigkeit am", value: (v) => `${fmtDay(v)}${ticketFilter.timeAuthor === "me" ? " (von mir)" : ""}` },
@@ -1004,103 +1012,8 @@ let contextCustomerId = "";
 let filterPanelOpen = false;
 let contractsCache = [];
 
-// Gespeicherte Ansichten. Die vier festen stehen im Code (sie leiten sich aus Feldern ab, die es
-// ohnehin gibt); eigene kommen aus den Console-Prefs, ersatzweise aus dem lokalen Speicher.
-function builtinViews() {
-  return [
-    // „Nicht zugewiesen" und „Wartet auf Kunde" stehen seit 2026-09-23 als Schaltflächen in der
-    // Zuständigkeits- bzw. Statusleiste und sind hier deshalb nicht noch einmal.
-    { key: "mine", name: "Meine offenen", filter: { status: "open", assignee: me.username || "" } },
-    { key: "sla", name: "SLA kritisch", filter: { sla: "verletzt" } },
-    { key: "due", name: "Heute fällig", filter: { status: "open", dueToday: "1" } },
-    { key: "unbilled", name: "Gelöst, nicht abgerechnet", filter: { unbilled: "1" } },
-  ];
-}
-
-const SAVED_VIEWS_KEY = "tickets.savedFilters";
-let savedViews = [];
-let savedViewsLocalOnly = false;
-// Gespeicherte Ansichten liegen serverseitig in den Console-Prefs (`savedFilters.tickets`). Gibt es
-// die Console-API auf diesem Host nicht (statischer Betrieb, 404), fällt die Ansicht auf den
-// lokalen Speicher zurück — und sagt das auch, statt still nur in diesem Browser zu wirken.
-async function loadSavedViews() {
-  try {
-    const res = await fetch("/api/console/prefs", { headers: { accept: "application/json" } });
-    if (res.ok) {
-      const data = await res.json();
-      const list = ((data.savedFilters || {}).tickets) || [];
-      savedViews = Array.isArray(list) ? list.filter((v) => v && v.name) : [];
-      savedViewsLocalOnly = false;
-      return;
-    }
-  } catch {
-    /* kein Netz zur Console — unten weiter mit dem lokalen Speicher */
-  }
-  savedViewsLocalOnly = true;
-  try {
-    const raw = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) || "[]");
-    savedViews = Array.isArray(raw) ? raw.filter((v) => v && v.name) : [];
-  } catch {
-    savedViews = [];
-  }
-}
-async function persistSavedViews() {
-  if (!savedViewsLocalOnly) {
-    try {
-      const res = await fetch("/api/console/prefs", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ savedFilters: { tickets: savedViews } }),
-      });
-      if (res.ok) return true;
-    } catch {
-      /* siehe unten */
-    }
-    savedViewsLocalOnly = true;
-  }
-  try {
-    localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify(savedViews));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// Filter -> Abfragezeichenkette (ohne Seite), damit sich eine Ansicht als Text speichern und
-// später wieder einlesen lässt.
-function filterToQuery(filter) {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(filter)) {
-    if (k === "page" || !v) continue;
-    params.set(k, String(v));
-  }
-  return params.toString();
-}
-function queryToFilter(query) {
-  const params = new URLSearchParams(query || "");
-  const out = { ...EMPTY_FILTER };
-  for (const key of Object.keys(EMPTY_FILTER)) {
-    if (key === "page") continue;
-    const v = params.get(key);
-    if (v) out[key] = v;
-  }
-  return out;
-}
-function sameFilter(a, b) {
-  return filterToQuery(a) === filterToQuery({ ...EMPTY_FILTER, ...b });
-}
-
-function savedViewsHtml() {
-  const views = [...builtinViews(), ...savedViews.map((v, i) => ({ key: `own-${i}`, name: v.name, filter: queryToFilter(v.query), own: true, index: i }))];
-  return `<div class="chips view-chips no-print" role="group" aria-label="Gespeicherte Ansichten">
-    <span class="chip-group-label">Ansichten</span>
-    ${views
-      .map((v) => `<button type="button" class="chip view-chip" data-view="${v.key}" aria-pressed="${sameFilter(ticketFilter, v.filter)}">${escapeHtml(v.name)}${v.own ? `<span class="sr-only"> (eigene Ansicht)</span>` : ""}</button>`)
-      .join("")}
-    <button type="button" class="chip" id="save-view-btn">${PLUS_ICON} Ansicht speichern</button>
-    ${savedViewsLocalOnly ? `<span class="muted" style="font-size:var(--fs-xs)">nur in diesem Browser gespeichert</span>` : ""}
-  </div>`;
-}
+// Gespeicherte Ansichten: eingebaute und eigene (serverseitig je Benutzer) stehen in
+// public/saved-views.js — savedViewsHtml(), wireSavedViews(), loadSavedViews().
 
 function activeExtraChips() {
   return EXTRA_FILTERS.filter((f) => ticketFilter[f.key]).map((f) => ({ ...f, raw: ticketFilter[f.key] }));
@@ -1202,7 +1115,7 @@ async function renderTickets() {
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
-  for (const k of ["customerId", "assignee", "teamId", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "timeDay", "timeAuthor", "q", "sort", "dir"]) {
+  for (const k of ["customerId", "assignee", "teamId", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "staleDays", "timeDay", "timeAuthor", "q", "sort", "dir"]) {
     if (ticketFilter[k]) params.set(k, ticketFilter[k]);
   }
   params.set("page", ticketFilter.page);
@@ -1213,11 +1126,13 @@ async function renderTickets() {
   // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
   if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
 
-  // Oben die zwei Leisten (Zuständigkeit, Status) mit Zählern, darunter die Werkzeugleiste: Suche,
+  // Ganz oben die Ansichten (ein Klick statt Filter zusammenklicken), dann die zwei Leisten
+  // (Zuständigkeit, Status) mit Zählern, darunter die Werkzeugleiste: Suche,
   // Kunde, Sortierung, „Weitere Filter", „Zurücksetzen" nur, wenn etwas gefiltert ist. Spalten &
   // Dichte sitzen als Symbolknopf am Kopf der Tabelle.
   const dirAsc = ticketFilter.dir === "asc";
   view.innerHTML = `
+    ${savedViewsHtml()}
     ${respBarHtml(data.facets)}
     ${statusBarHtml(data.facets)}
     <form class="toolbar list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
@@ -1231,7 +1146,6 @@ async function renderTickets() {
       <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
       ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
     </form>
-    ${savedViewsHtml()}
     <div class="filter-more${filterPanelOpen ? "" : " hidden"}" id="more-panel">
       <div class="field-row">
         ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
@@ -1302,17 +1216,8 @@ async function renderTickets() {
     renderTickets();
   }));
 
-  // Gespeicherte Ansichten
-  const allViews = [...builtinViews(), ...savedViews.map((v, i) => ({ key: `own-${i}`, name: v.name, filter: queryToFilter(v.query) }))];
-  view.querySelectorAll(".view-chip").forEach((b) =>
-    b.addEventListener("click", () => {
-      const v = allViews.find((x) => x.key === b.dataset.view);
-      if (!v) return;
-      ticketFilter = sameFilter(ticketFilter, v.filter) ? { ...EMPTY_FILTER } : { ...EMPTY_FILTER, ...v.filter };
-      renderTickets();
-    })
-  );
-  document.getElementById("save-view-btn").addEventListener("click", () => openSaveViewDialog());
+  // Gespeicherte Ansichten (public/saved-views.js)
+  wireSavedViews(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -1354,43 +1259,6 @@ async function renderTickets() {
   }));
   document.getElementById("pg-prev")?.addEventListener("click", () => { ticketFilter.page -= 1; renderTickets(); });
   document.getElementById("pg-next")?.addEventListener("click", () => { ticketFilter.page += 1; renderTickets(); });
-}
-
-function openSaveViewDialog() {
-  const query = filterToQuery(ticketFilter);
-  if (!query) {
-    const info = openDialog(`<h2>Nichts zu speichern</h2><p>Es ist gerade kein Filter gesetzt. Zuerst filtern, dann die Ansicht speichern.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Schließen</button></div>`);
-    info.querySelector("#dlg-cancel").addEventListener("click", () => info.remove());
-    return;
-  }
-  const chips = activeExtraChips();
-  const overlay = openDialog(`
-    <h2>Ansicht speichern</h2>
-    <p class="muted">Gespeichert wird der aktuelle Filter: ${escapeHtml([
-      ticketFilter.status ? `Status ${ticketFilter.status === "open" ? "alle offenen" : splitList(ticketFilter.status).map((x) => STATUS_LABELS[x] || x).join(" oder ")}` : "",
-      ticketFilter.customerId ? `Kunde ${customerName(ticketFilter.customerId)}` : "",
-      ticketFilter.assignee ? `Zuständig ${splitList(ticketFilter.assignee).map(userLabel).join(" oder ")}` : "",
-      ticketFilter.teamId ? `Gruppe ${splitList(ticketFilter.teamId).map((id) => (teamsCache.find((t) => String(t.id) === id) || {}).name || id).join(" oder ")}` : "",
-      ticketFilter.unassigned ? "nicht zugewiesen" : "",
-      ticketFilter.q ? `Suche „${ticketFilter.q}“` : "",
-      ...chips.map((c) => `${c.label}: ${c.value(c.raw)}`),
-    ].filter(Boolean).join(" · "))}</p>
-    <form id="view-form" class="stack">
-      ${field(`<label for="vf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="vf-name" required maxlength="60" placeholder="z. B. Meine kritischen">`)}
-      <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
-    </form>
-  `);
-  wireDialogForm(overlay, "#view-form", async () => {
-    const name = overlay.querySelector("#vf-name").value.trim();
-    if (!name) { showFormError(overlay, "Name erforderlich."); return; }
-    savedViews = [...savedViews.filter((v) => v.name !== name), { name, query }];
-    const ok = await persistSavedViews();
-    overlay.remove();
-    flash(ok ? (savedViewsLocalOnly ? `Ansicht „${name}“ gespeichert — nur in diesem Browser.` : `Ansicht „${name}“ gespeichert.`) : "Die Ansicht konnte nicht gespeichert werden.", ok ? "ok" : "warn");
-    await renderTickets();
-    drainFlash();
-  });
 }
 
 // --- Massenaktionen ------------------------------------------------------------------------------
@@ -2664,6 +2532,7 @@ async function renderTicketDetail(id) {
   const bodyEl = document.getElementById("cf-body");
   const draftStatus = document.getElementById("draft-status");
   const draftNote = document.getElementById("draft-note");
+  wireTextTemplateButton(bodyEl, "reply", { ticket: t }); // „Vorlage" am Label (text-templates.js)
   function readDraft() {
     try { return localStorage.getItem(draftKey) || ""; } catch { return ""; }
   }

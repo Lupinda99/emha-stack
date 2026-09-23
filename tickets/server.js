@@ -49,6 +49,8 @@ const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
+const VIEWS = require("./lib/saved-views");
+const TXT = require("./lib/text-templates");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -1792,26 +1794,29 @@ function createApp() {
     const nowMs = Date.now();
     // „Nicht zugewiesen" (oben in der Zuständigkeit) = weder Bearbeiter noch Gruppe. Ein Ticket in
     // der Werkstatt-Gruppe liegt in deren Warteschlange und ist damit nicht herrenlos.
+    // Spiegelt lib/sla.js für OFFENE Tickets. „verletzt": eine Frist ohne Erledigung und in der
+    // Vergangenheit. „bald_faellig": Restzeit unter 25 % der Gesamtzeit, gerechnet auf die gerade
+    // laufende Frist (sla.js: `openDue` = Reaktionsfrist, solange keine erste Antwort da ist, sonst
+    // Lösungsfrist). „gefahr" = eins von beiden (eingebaute Ansicht „SLA in Gefahr").
+    const slaViolatedSql = `((t.first_response_at IS NULL AND t.sla_response_due_at IS NOT NULL AND t.sla_response_due_at < ?)
+           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`;
+    const openDueSql = "COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0)";
+    const slaSoonSql = `(${openDueSql} > ? AND (${openDueSql} - ?) < (${openDueSql} - t.created_at) * 0.25)`;
+    const openSql = "t.status NOT IN ('geloest','geschlossen')";
     if (f.sla === "verletzt") {
-      // Spiegelt lib/sla.js für OFFENE Tickets: eine Frist ohne Erledigung und in der Vergangenheit.
-      cond(
-        "other",
-        `t.status NOT IN ('geloest','geschlossen') AND (
-           (t.first_response_at IS NULL AND t.sla_response_due_at IS NOT NULL AND t.sla_response_due_at < ?)
-           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`,
-        nowMs, nowMs
-      );
+      cond("other", `${openSql} AND ${slaViolatedSql}`, nowMs, nowMs);
     } else if (f.sla === "bald_faellig") {
-      // Restzeit unter 25 % der Gesamtzeit, gerechnet auf die gerade laufende Frist (sla.js:
-      // `openDue` = Reaktionsfrist, solange keine erste Antwort da ist, sonst Lösungsfrist).
-      cond(
-        "other",
-        `t.status NOT IN ('geloest','geschlossen')
-         AND COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) > ?
-         AND (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - ?)
-             < (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - t.created_at) * 0.25`,
-        nowMs, nowMs
-      );
+      cond("other", `${openSql} AND ${slaSoonSql}`, nowMs, nowMs);
+    } else if (f.sla === "gefahr") {
+      cond("other", `${openSql} AND (${slaViolatedSql} OR ${slaSoonSql})`, nowMs, nowMs, nowMs, nowMs);
+    }
+    // „Seit N Tagen unverändert" im aktuellen Status: gemessen am letzten Statuswechsel im Verlauf
+    // (ticket_events kind 'status'), ersatzweise an der Anlage. updated_at taugt dafür nicht — jede
+    // interne Notiz und jede Zeitbuchung schiebt es nach vorn, obwohl der Kunde weiter schweigt.
+    const staleDays = Number(f.staleDays);
+    if (Number.isInteger(staleDays) && staleDays >= 1 && staleDays <= 365) {
+      cond("other", "COALESCE((SELECT MAX(e.created_at) FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'status'), t.created_at) <= ?",
+        nowMs - staleDays * 24 * 3600 * 1000);
     }
     if (f.dueToday === "1") {
       const bounds = CONSOLE.dayBounds(nowMs);
@@ -2885,6 +2890,9 @@ function createApp() {
   APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName: BRAND_NAME, todayIso });
+  // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------
+  VIEWS.registerSavedViewRoutes(app, { db, authUser });
+  TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
   // --- Materialien -----------------------------------------------------------------------------
   // Vorschläge vor den ":id"-Routen registriert: bei gleichem Verb entschiede sonst die
   // Reihenfolge, ob "suggest" als Kennung gelesen wird (heute gibt es kein GET /api/materials/:id).
