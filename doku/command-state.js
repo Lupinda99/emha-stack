@@ -28,7 +28,7 @@ const MAX_PARAMS_BYTES = 4096;
 
 // Liefert einen deutschen Fehlertext oder null, wenn die Parameter zum Typ passen.
 function validateParams(type, params) {
-  const def = COMMAND_TYPES[type];
+  const def = Object.prototype.hasOwnProperty.call(COMMAND_TYPES, type) ? COMMAND_TYPES[type] : null;
   if (!def) return `Unbekannter Befehlstyp: ${String(type).slice(0, 40)}`;
   const p = params && typeof params === "object" && !Array.isArray(params) ? params : {};
   for (const [name, kind] of Object.entries(def.params)) {
