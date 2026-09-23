@@ -3,6 +3,21 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const cs = require("./command-state");
 
+test("Datei- und Registry-Parameter: absolute Pfade, keine Jokerzeichen, gültige Namen", () => {
+  assert.equal(cs.validateParams("FILE_LIST", {}), null);
+  assert.equal(cs.validateParams("FILE_LIST", { path: "C:\\Windows" }), null);
+  assert.equal(cs.validateParams("FILE_LIST", { path: "\\\\srv\\share\\x" }), null);
+  assert.match(cs.validateParams("FILE_LIST", { path: "relativ\\pfad" }), /unzulässige Zeichen/);
+  assert.match(cs.validateParams("FILE_LIST", { path: "C:\\*.txt" }), /unzulässige Zeichen/);
+  assert.equal(cs.validateParams("FILE_RENAME", { path: "C:\\a.txt", newName: "b.txt" }), null);
+  assert.match(cs.validateParams("FILE_RENAME", { path: "C:\\a.txt", newName: "..\\b" }), /unzulässige Zeichen/);
+  assert.equal(cs.validateParams("REG_LIST", { hive: "HKLM", path: "SOFTWARE\\Microsoft" }), null);
+  assert.match(cs.validateParams("REG_LIST", { hive: "HKXX" }), /unzulässigen Wert/);
+  assert.equal(cs.validateParams("REG_SET_VALUE", { hive: "HKLM", path: "SOFTWARE\\EMHA\\Test", name: "x", type: "REG_DWORD", data: "1" }), null);
+  assert.equal(cs.COMMAND_TYPES.FILE_PUSH.dedicatedRoute, true);
+  assert.equal(cs.COMMAND_TYPES.TERMINAL_OPEN.dedicatedRoute, true);
+});
+
 // Audit 2026-09-23: Schlüssel des Objekt-Prototyps sind keine Befehlstypen.
 test("validateParams: constructor/__proto__/toString sind unbekannte Typen", () => {
   for (const t of ["constructor", "__proto__", "toString"]) {

@@ -20,12 +20,22 @@ if (!enabled) {
   before(async () => {
     db = await freshDb();
     const app = express();
-    agentApi.register(app, {
+    const channels = agentApi.register(app, {
       pool: db.pool, express, deviceMatch: require("./device-match"),
       logAudit: async (_db, e) => { audit.push(e); },
       syncSuggestions: require("./sync-suggestions"), commandState: require("./command-state"),
       metrics: { inc() {}, observeRequest() {} }, agentFileInfo: () => null,
     });
+    // Browserseite ohne SSO: ein fester Benutzer mit allen Rechten (die Rechteprüfung selbst testet
+    // permissions.test.js).
+    app.use(express.json());
+    const sso = {
+      pool: db.pool, express, logAudit: async (_db, e) => { audit.push(e); },
+      requirePermission: () => true, hasPermission: () => true, currentUser: () => "tester@example.com",
+      requireAgent: channels.requireAgent,
+    };
+    require("./terminal-routes").register(app, sso);
+    require("./files-routes").register(app, { ...sso, uploadDir: require("os").tmpdir() });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
   });
@@ -297,6 +307,91 @@ if (!enabled) {
     assert.deepEqual(rows.map((x) => x.status), ["reboot_required", "installed"]);
     await db.pool.query(`UPDATE rmm_policies SET settings = '{}' WHERE scope = 'global'`);
     void customerId;
+  });
+
+  const browser = (method, path, body, headers = {}) =>
+    fetch(base + path, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : (Buffer.isBuffer(body) ? body : JSON.stringify(body)) });
+
+  test("Datei vom Gerät: Blöcke lückenlos, Prüfsumme am Ende, nur dann abholbar", async () => {
+    const { customerId, agent, credential } = await setup("F1");
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"filesAccess":"read"}')
+                         ON CONFLICT (scope, COALESCE(role, ''), COALESCE(customer_id, 0), COALESCE(location_id, 0), COALESCE(general_device_id, 0))
+                         DO UPDATE SET settings = rmm_policies.settings || '{"filesAccess":"read"}'`, [customerId]);
+    const pull = await (await browser("POST", `/api/agents/${agent.id}/files/pull`, { path: "C:\\Temp\\a.txt" })).json();
+    assert.ok(pull.transferId, JSON.stringify(pull));
+    const put = (offset, buf) => fetch(`${base}/api/agent/v1/transfers/${pull.transferId}/chunk?offset=${offset}`,
+      { method: "PUT", headers: { authorization: `Bearer ${credential}`, "content-type": "application/octet-stream" }, body: buf });
+    assert.equal((await put(0, Buffer.from("Hallo "))).status, 200);
+    assert.equal((await put(0, Buffer.from("doppelt"))).status, 409, "falscher Versatz");
+    assert.equal((await put(6, Buffer.from("Welt"))).status, 200);
+    // Noch nicht fertig → Browser bekommt 409.
+    assert.equal((await browser("GET", `/api/transfers/${pull.transferId}/file`)).status, 409);
+    const sha = require("crypto").createHash("sha256").update("Hallo Welt").digest("hex");
+    const bad = await call("POST", `/api/agent/v1/transfers/${pull.transferId}/complete`, credential, { size: 10, sha256: "0".repeat(64) });
+    assert.equal(bad.status, 422);
+    // Nach falscher Prüfsumme ist die Übertragung gescheitert und bleibt es.
+    const t = (await db.pool.query(`SELECT status FROM rmm_file_transfers WHERE id = $1`, [pull.transferId])).rows[0];
+    assert.equal(t.status, "failed");
+    void sha;
+
+    // Neuer Versuch, diesmal richtig.
+    const pull2 = await (await browser("POST", `/api/agents/${agent.id}/files/pull`, { path: "C:\\Temp\\a.txt" })).json();
+    await fetch(`${base}/api/agent/v1/transfers/${pull2.transferId}/chunk?offset=0`,
+      { method: "PUT", headers: { authorization: `Bearer ${credential}`, "content-type": "application/octet-stream" }, body: Buffer.from("Hallo Welt") });
+    const ok = await call("POST", `/api/agent/v1/transfers/${pull2.transferId}/complete`, credential,
+      { size: 10, sha256: require("crypto").createHash("sha256").update("Hallo Welt").digest("hex") });
+    assert.equal(ok.status, 200);
+    const file = await browser("GET", `/api/transfers/${pull2.transferId}/file`);
+    assert.equal(file.status, 200);
+    assert.equal(await file.text(), "Hallo Welt");
+    // Ein anderer Agent kommt an die Übertragung nicht heran.
+    const other = await setup("F2");
+    const foreign = await fetch(`${base}/api/agent/v1/transfers/${pull2.transferId}/chunk?offset=10`,
+      { method: "PUT", headers: { authorization: `Bearer ${other.credential}` }, body: Buffer.from("x") });
+    assert.equal(foreign.status, 404);
+  });
+
+  test("Datei aufs Gerät: nur mit filesAccess full, Agent holt sie mit Prüfsumme", async () => {
+    const { customerId, agent, credential } = await setup("F3");
+    const denied = await browser("POST", `/api/agents/${agent.id}/files/push?path=${encodeURIComponent("C:\\Temp\\b.txt")}`, Buffer.from("Inhalt"), { "content-type": "application/octet-stream" });
+    assert.equal(denied.status, 409, "ohne Richtlinie kein Hochladen");
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"filesAccess":"full"}')
+                         ON CONFLICT (scope, COALESCE(role, ''), COALESCE(customer_id, 0), COALESCE(location_id, 0), COALESCE(general_device_id, 0))
+                         DO UPDATE SET settings = rmm_policies.settings || '{"filesAccess":"full"}'`, [customerId]);
+    const r = await (await browser("POST", `/api/agents/${agent.id}/files/push?path=${encodeURIComponent("C:\\Temp\\b.txt")}`, Buffer.from("Inhalt"), { "content-type": "application/octet-stream" })).json();
+    assert.ok(r.transferId, JSON.stringify(r));
+    const got = await fetch(`${base}/api/agent/v1/transfers/${r.transferId}/content`, { headers: { authorization: `Bearer ${credential}` } });
+    assert.equal(await got.text(), "Inhalt");
+    assert.equal(got.headers.get("x-content-sha256"), r.sha256);
+    const cmd = (await db.pool.query(`SELECT params FROM rmm_commands WHERE id = $1`, [r.commandId])).rows[0];
+    assert.equal(cmd.params.sha256, r.sha256);
+  });
+
+  test("Live-Terminal: Eingabe zum Agenten, Ausgabe zum Browser, Eingaben protokolliert", async () => {
+    const { customerId, agent, credential } = await setup("T1");
+    const denied = await browser("POST", `/api/agents/${agent.id}/terminal`, { shell: "powershell" });
+    assert.equal(denied.status, 409, "ohne Richtlinie kein Terminal");
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"terminalEnabled":true}')
+                         ON CONFLICT (scope, COALESCE(role, ''), COALESCE(customer_id, 0), COALESCE(location_id, 0), COALESCE(general_device_id, 0))
+                         DO UPDATE SET settings = rmm_policies.settings || '{"terminalEnabled":true}'`, [customerId]);
+    const { sessionId } = await (await browser("POST", `/api/agents/${agent.id}/terminal`, { shell: "powershell" })).json();
+    assert.ok(sessionId);
+    const agentIn = call("GET", `/api/agent/v1/terminal/${sessionId}/input?wait=5`, credential);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await browser("POST", `/api/terminal/${sessionId}/input`, { text: "Get-Date" })).status, 200);
+    assert.deepEqual((await (await agentIn).json()).lines, ["Get-Date"]);
+    const outWait = browser("GET", `/api/terminal/${sessionId}/output?after=0&wait=5`);
+    await new Promise((r) => setTimeout(r, 100));
+    await call("POST", `/api/agent/v1/terminal/${sessionId}/output`, credential, { text: "Mittwoch, 23. September 2026" });
+    const out = await (await outWait).json();
+    assert.equal(out.chunks[0].text, "Mittwoch, 23. September 2026");
+    const logged = (await db.pool.query(`SELECT text FROM rmm_terminal_input WHERE session_id = $1`, [sessionId])).rows;
+    assert.deepEqual(logged.map((r) => r.text), ["Get-Date"]);
+    // Ein anderer Agent sieht die Sitzung als geschlossen, nicht ihre Eingaben.
+    const other = await setup("T2");
+    assert.equal((await (await call("GET", `/api/agent/v1/terminal/${sessionId}/input`, other.credential)).json()).closed, true);
+    await browser("POST", `/api/terminal/${sessionId}/close`);
+    assert.ok((await db.pool.query(`SELECT closed_at FROM rmm_terminal_sessions WHERE id = $1`, [sessionId])).rows[0].closed_at);
   });
 
   test("Heartbeat: Überwachungsliste aus den Checks des Kunden", async () => {

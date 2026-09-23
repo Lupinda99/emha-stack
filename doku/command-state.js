@@ -22,6 +22,12 @@
 //
 // Parameter: "string" (Pflicht-Text) oder ein Objekt {kind, optional, max, min, values, re}.
 const SERVICE_NAME_SPEC = { kind: "service" };
+// Windows-Pfad: absolut (Laufwerk oder UNC), ohne Steuerzeichen und ohne Jokerzeichen. Was genau
+// dahinter liegt, prüft der Agent — hier nur die Form, damit nichts Unsinniges eingereiht wird.
+const WIN_PATH_SPEC = { kind: "text", max: 1024, re: /^(?:[A-Za-z]:\\|\\\\[^\\/:*?"<>|]+\\)[^*?"<>|]*$/ };
+const UUID_SPEC = { kind: "text", max: 36, re: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ };
+const REG_HIVE_SPEC = { kind: "enum", values: ["HKLM", "HKCU", "HKCR", "HKU", "HKCC"] };
+const REG_PATH_SPEC = { kind: "text", max: 1024, re: /^[^\u0000-\u001f]*$/ };
 const COMMAND_TYPES = {
   RUN_INVENTORY:   { label: "Inventar jetzt",      expiresMinutes: 60 * 24, params: {},                    permission: "rmm.command.inventory", lane: "job" },
   RUN_METRICS:     { label: "Messwerte jetzt",     expiresMinutes: 30,      params: {},                    permission: "rmm.command.inventory", lane: "job" },
@@ -102,6 +108,48 @@ const COMMAND_TYPES = {
       deadlineHours: { kind: "int", min: 1, max: 720, optional: true },
     },
   },
+
+  // Dateien (Kap. 80, 81). Lesen mit filesAccess "read", Ändern/Löschen/Hochladen nur mit "full".
+  // Übertragungen (FILE_PULL/FILE_PUSH) haben ihre eigene Route (files-routes.js), die den
+  // Übertragungseintrag anlegt — daher dedicatedRoute.
+  FILE_LIST:   { label: "Ordner anzeigen", expiresMinutes: 5, permission: "rmm.files.read", lane: "interactive", capability: "filesAccess", audit: "read", result: true,
+                 params: { path: { ...WIN_PATH_SPEC, optional: true } } },
+  FILE_HASH:   { label: "Prüfsumme berechnen", expiresMinutes: 10, permission: "rmm.files.read", lane: "interactive", capability: "filesAccess", audit: "read", result: true,
+                 params: { path: WIN_PATH_SPEC } },
+  FILE_MKDIR:  { label: "Ordner anlegen", expiresMinutes: 10, permission: "rmm.files.write", lane: "interactive", capability: "filesAccess", capabilityLevel: "full",
+                 params: { path: WIN_PATH_SPEC } },
+  FILE_RENAME: { label: "Umbenennen", expiresMinutes: 10, permission: "rmm.files.write", lane: "interactive", capability: "filesAccess", capabilityLevel: "full",
+                 params: { path: WIN_PATH_SPEC, newName: { kind: "text", max: 255, re: /^[^\\/:*?"<>|]{1,255}$/ } } },
+  FILE_COPY:   { label: "Kopieren", expiresMinutes: 30, permission: "rmm.files.write", lane: "job", capability: "filesAccess", capabilityLevel: "full",
+                 params: { path: WIN_PATH_SPEC, target: WIN_PATH_SPEC } },
+  FILE_MOVE:   { label: "Verschieben", expiresMinutes: 30, permission: "rmm.files.write", lane: "job", capability: "filesAccess", capabilityLevel: "full",
+                 params: { path: WIN_PATH_SPEC, target: WIN_PATH_SPEC } },
+  FILE_DELETE: { label: "Löschen", expiresMinutes: 10, permission: "rmm.files.delete", lane: "interactive", capability: "filesAccess", capabilityLevel: "full",
+                 params: { path: WIN_PATH_SPEC, recursive: { kind: "bool", optional: true } } },
+  FILE_PULL:   { label: "Datei herunterladen", expiresMinutes: 30, permission: "rmm.files.read", lane: "job", capability: "filesAccess", dedicatedRoute: true,
+                 runLimitSeconds: 3600, params: { transferId: UUID_SPEC, path: WIN_PATH_SPEC } },
+  FILE_PUSH:   { label: "Datei hochladen", expiresMinutes: 30, permission: "rmm.files.write", lane: "job", capability: "filesAccess", capabilityLevel: "full", dedicatedRoute: true,
+                 runLimitSeconds: 3600,
+                 params: { transferId: UUID_SPEC, path: WIN_PATH_SPEC, sha256: { kind: "text", max: 64, re: /^[0-9a-f]{64}$/ }, overwrite: { kind: "bool", optional: true } } },
+
+  // Registry (Kap. 82): lokale Registry-API des Agenten, kein Remote-Registry-Dienst.
+  REG_LIST:         { label: "Registry anzeigen", expiresMinutes: 5, permission: "rmm.registry.read", lane: "interactive", capability: "registryAccess", audit: "read", result: true,
+                      params: { hive: REG_HIVE_SPEC, path: { ...REG_PATH_SPEC, optional: true } } },
+  REG_SET_VALUE:    { label: "Registry-Wert setzen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
+                      params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC, name: { kind: "text", max: 255, optional: true },
+                                type: { kind: "enum", values: ["REG_SZ", "REG_EXPAND_SZ", "REG_DWORD", "REG_QWORD", "REG_MULTI_SZ", "REG_BINARY"] },
+                                data: { kind: "text", max: 8000, multiline: true, optional: true } } },
+  REG_DELETE_VALUE: { label: "Registry-Wert löschen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
+                      params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC, name: { kind: "text", max: 255, optional: true } } },
+  REG_CREATE_KEY:   { label: "Registry-Schlüssel anlegen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
+                      params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
+  REG_DELETE_KEY:   { label: "Registry-Schlüssel löschen", expiresMinutes: 10, permission: "rmm.registry.write", lane: "interactive", capability: "registryAccess", capabilityLevel: "full",
+                      params: { hive: REG_HIVE_SPEC, path: REG_PATH_SPEC } },
+
+  // Live-Terminal (Kap. 86, Interactive Mode). Der Befehl startet nur die Sitzung; Ein- und Ausgabe
+  // laufen über den Terminal-Kanal (lib/terminal-hub.js). Recht je Shell prüft terminal-routes.js.
+  TERMINAL_OPEN: { label: "Live-Terminal öffnen", expiresMinutes: 2, permission: "rmm.terminal.powershell", lane: "interactive", capability: "terminalEnabled", dedicatedRoute: true,
+                   params: { sessionId: UUID_SPEC, shell: { kind: "enum", values: ["powershell", "cmd"] } } },
 };
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
