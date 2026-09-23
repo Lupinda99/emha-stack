@@ -30,7 +30,19 @@ internal static class ServiceInstaller
             error = e1;
             return false;
         }
-        if (!created) Run($"config {Name} binPath= \"\\\"{exe}\\\" --service\" start= auto", out _);
+        if (!created)
+        {
+            Run($"config {Name} binPath= \"\\\"{exe}\\\" --service\" start= auto", out _);
+            // Update: läuft noch der Prozess der alten Version (die MSI tauscht die Datei per
+            // Umbenennen, der alte Prozess lebt weiter), würde "sc start" nur 1056 melden und die
+            // neue Version liefe erst nach dem nächsten Neustart. Also erst anhalten.
+            Run($"stop {Name}", out _);
+            for (var i = 0; i < 20; i++)
+            {
+                if (!Run($"query {Name}", out var q) || q.Contains("STOPPED")) break;
+                Thread.Sleep(1000);
+            }
+        }
 
         Run($"description {Name} \"Meldet Zustand und Inventar dieses Geräts an emha.app und führt freigegebene Befehle aus.\"", out _);
         // Nach einem Absturz dreimal neu starten, jeweils nach einer Minute; Zähler täglich zurück.
