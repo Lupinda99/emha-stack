@@ -68,6 +68,8 @@ function readTravelActivity(scope) {
     km,
     travelMode: val("mode") || null,
     workedOn: val("date") || null,
+    // Wer fährt, ist unterwegs zum Kunden — „remote" wäre im Nachweis irreführend.
+    location: "vor_ort",
   };
   const author = val("author");
   if (author) body.author = author;

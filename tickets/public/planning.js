@@ -385,7 +385,10 @@ async function renderPlanning() {
   }
 
   const chip = (key, label) => barChipHtml(key, label, counts.get(key) || 0, key === "all" ? selected.size === 0 : selected.has(key));
-  const others = usersCache.filter((u) => u.username !== me.username);
+  // Wie in der Ticketliste: nur Personen, die im Service Desk arbeiten, gewählt sind oder in der
+  // Woche Termine haben — Test- und Zweitkonten bleiben draußen.
+  const others = usersCache.filter((u) => u.username !== me.username
+    && (u.workCount > 0 || selected.has(`user:${u.username}`) || (counts.get(`user:${u.username}`) || 0) > 0));
   const teams = teamsCache.filter((t) => t.active || selected.has(`team:${t.id}`));
   const dayHead = (iso) => {
     const d = planDayDate(iso);

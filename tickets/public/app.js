@@ -614,7 +614,7 @@ async function render() {
   // In der Ticketakte führt die Brotkrume „Tickets / T-…" zurück; die Reiter darunter standen dort
   // nur verloren zwischen Titel und Inhalt.
   const tablist = document.querySelector('.tabs[role="tablist"]');
-  if (tablist) tablist.hidden = tab === "tickets" && !!id;
+  if (tablist) tablist.classList.toggle("hidden", tab === "tickets" && !!id);
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
@@ -776,8 +776,9 @@ function saveTablePrefs(prefs) {
 }
 let tablePrefs = loadTablePrefs();
 
-function visibleColumns({ showCustomer = true } = {}) {
-  return TICKET_COLUMNS.filter((c) => (c.core || tablePrefs.columns.includes(c.key)) && (c.key !== "customer" || showCustomer));
+// Die Zeitspalte gibt es nur in der Ticketliste — die Übersicht-Tabellen kennen die Summe nicht.
+function visibleColumns({ showCustomer = true, showTime = false } = {}) {
+  return TICKET_COLUMNS.filter((c) => (c.core || tablePrefs.columns.includes(c.key)) && (c.key !== "customer" || showCustomer) && (c.key !== "time" || showTime));
 }
 
 function ticketCellHtml(col, t, { actions = false } = {}) {
@@ -820,7 +821,7 @@ function columnHeadHtml(c, sort) {
 // liegt in einer eigenen Zelle, damit es ein Fingerziel ist und nicht die Zeile öffnet.
 // `sort` ({ sort, dir }) macht die Spaltenköpfe zu Sortierknöpfen.
 function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
-  const cols = visibleColumns({ showCustomer });
+  const cols = visibleColumns({ showCustomer, showTime: selectable });
   const cls = `data-table is-cards${tablePrefs.compact ? " is-compact" : ""}`;
   return `<div class="table-wrap"><table class="${cls}">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
@@ -4230,6 +4231,18 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
   view.addEventListener("click", onActivityRowAction);
   view.addEventListener("click", onMaterialRowAction);
   wireInlineEditing();
+  // Den beim Laden schon gewählten Kunden der Shell übernehmen — das Ereignis stack:customer kommt
+  // nur bei einem Wechsel.
+  const shellCustomer = window.stackShell && window.stackShell.customer;
+  if (shellCustomer && shellCustomer.id) {
+    try {
+      const localId = await resolveCustomerParam(shellCustomer.id);
+      if (localId) {
+        contextCustomerId = String(localId);
+        boardFilter = { ...boardFilter, customerId: contextCustomerId };
+      }
+    } catch { /* ohne Kundenkontext weiter */ }
+  }
   if (!location.hash) history.replaceState(null, "", "#/overview");
   render();
 })();
