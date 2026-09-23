@@ -123,7 +123,9 @@ internal static class SoftwareTools
     {
         var lines = s.Replace("\r\n", "\n").Split('\n').Select(l => l.Contains('\r') ? l[(l.LastIndexOf('\r') + 1)..] : l)
             .Select(l => Regex.Replace(l, @"[\u0000-\u0008\u000B-\u001F]", "").TrimEnd())
-            .Where(l => l.Length > 0 && !Regex.IsMatch(l, @"^[\s\-\\|/█▒]+$"));
+            // Drehzeichen (eine Zeile aus -, \, |, /) und Fortschrittsbalken fallen weg; die
+            // Trennlinie der Tabelle (viele "-") muss bleiben — ParseTable sucht genau sie.
+            .Where(l => l.Length > 0 && !Regex.IsMatch(l, @"^\s*[-\\|/]\s*$") && !l.Contains('█') && !l.Contains('▒'));
         return string.Join("\n", lines);
     }
 

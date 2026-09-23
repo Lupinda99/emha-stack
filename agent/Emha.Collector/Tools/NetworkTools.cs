@@ -69,6 +69,7 @@ internal static class NetworkTools
                 if (reply.Status != IPStatus.Success && mac.Length == 0) return;
                 var name = "";
                 try { name = (await Dns.GetHostEntryAsync(h.ToString(), ct)).HostName; } catch { }
+                if (name == h.ToString()) name = "";   // ohne PTR-Eintrag kommt die Adresse selbst zurück
                 var snmp = community.Length > 0 ? await SnmpSysAsync(h, community) : ("", "");
                 found.Add(new()
                 {
