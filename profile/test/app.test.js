@@ -163,6 +163,9 @@ test("validateProfileBody: fehlende Felder sind leer, Objekt-Fremdkoerper werden
 
 test("vCard: Sonderzeichen werden escaped, TEL nur mit Telefonnummer", () => {
   assert.equal(escapeVcardField("a;b,c\\d"), "a\\;b\\,c\\\\d");
+  // Kein Zeilenumbruch darf eine eigene vCard-Zeile beginnen.
+  assert.equal(escapeVcardField("0731\r\nURL:https://x.test\nEMAIL:y"), "0731\\nURL:https://x.test\\nEMAIL:y");
+  assert.equal(buildVcardQrContent({ name: "A\nURL:x", phone: "", email: "" }).split("\n").filter((l) => l.startsWith("URL:")).length, 0);
   const withPhone = buildVcardQrContent({ name: "Müller; Jörg", phone: "+49,1", email: "a@b.test" });
   assert.equal(withPhone, "BEGIN:VCARD\nVERSION:3.0\nN:;Müller\\; Jörg;;;\nFN:Müller\\; Jörg\nTEL:+49\\,1\nEMAIL:a@b.test\nEND:VCARD");
   const noPhone = buildVcardQrContent({ name: "N", phone: "", email: "" });

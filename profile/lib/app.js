@@ -42,7 +42,11 @@ function validateProfileBody(body) {
 // (duplicated rather than cross-service-called, matching this stack's per-app-independence
 // philosophy — see go.emha.app's own duplicated MAC-vendor lookup for the same reasoning).
 function escapeVcardField(v) {
-  return String(v || "").replace(/([\\;,])/g, "\\$1");
+  // Zeilenumbrüche als \n (RFC 2426 5.8.4): roh würde ein Umbruch im Namen oder in der Telefonnummer
+  // eine eigene vCard-Zeile beginnen (z. B. eine fremde URL: oder EMAIL: in den QR-Code schmuggeln).
+  return String(v || "")
+    .replace(/([\\;,])/g, "\\$1")
+    .replace(/\r\n|\r|\n/g, "\\n");
 }
 function buildVcardQrContent({ name, phone, email }) {
   const lines = ["BEGIN:VCARD", "VERSION:3.0", `N:;${escapeVcardField(name)};;;`, `FN:${escapeVcardField(name)}`];

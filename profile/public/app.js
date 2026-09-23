@@ -8,14 +8,26 @@ const form = document.getElementById("profile-form");
 const saveStatus = document.getElementById("save-status");
 
 function escapeHtml(str) {
-  const d = document.createElement("div");
-  d.textContent = str ?? "";
-  return d.innerHTML;
+  return String(str ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// Der QR-Code kommt als PNG-Data-URL vom eigenen Server; alles andere nicht als src einsetzen.
+function qrSrc(v) {
+  return typeof v === "string" && v.startsWith("data:image/png;base64,") ? v : "";
 }
 
 async function load() {
-  const res = await fetch("/api/profile");
-  const data = await res.json();
+  let data;
+  try {
+    const res = await fetch("/api/profile");
+    data = await res.json();
+    if (!res.ok) throw new Error();
+  } catch (err) {
+    nameEl.removeAttribute("aria-busy");
+    emailEl.removeAttribute("aria-busy");
+    saveStatus.textContent = "Profil konnte nicht geladen werden.";
+    return;
+  }
   nameEl.removeAttribute("aria-busy");
   emailEl.removeAttribute("aria-busy");
   nameEl.textContent = data.name || "-";
@@ -57,11 +69,11 @@ async function loadVcard() {
     area.removeAttribute("role");
     area.removeAttribute("aria-busy");
     if (!res.ok) {
-      area.innerHTML = `<p class="muted">${data.error || "Nicht verfügbar"}</p>`;
+      area.innerHTML = `<p class="muted">${escapeHtml(data.error || "Nicht verfügbar")}</p>`;
       return;
     }
     area.innerHTML = `
-      <img src="${data.qr}" alt="Visitenkarte QR-Code" class="vcard-qr">
+      <img src="${qrSrc(data.qr)}" alt="Visitenkarte QR-Code" class="vcard-qr">
       <div class="vcard-details muted">
         <div>${escapeHtml(data.name)}</div>
         ${data.phone ? `<div>${escapeHtml(data.phone)}</div>` : ""}
@@ -72,7 +84,7 @@ async function loadVcard() {
     document.getElementById("print-vcard-btn").addEventListener("click", () => {
       document.getElementById("print-area").innerHTML = `
         <div class="vcard-print">
-          <img src="${data.qr}" alt="">
+          <img src="${qrSrc(data.qr)}" alt="">
           <div>
             <div class="vp-name">${escapeHtml(data.name)}</div>
             ${data.phone ? `<div>${escapeHtml(data.phone)}</div>` : ""}
