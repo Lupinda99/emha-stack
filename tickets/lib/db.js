@@ -320,6 +320,7 @@ CREATE TABLE IF NOT EXISTS automation_runs (
 const UNASSIGNED_CUSTOMER = "Unzugeordnet";
 
 const DEFAULT_CATEGORIES = ["Störung", "Anfrage", "Änderung", "Projekt"];
+const DEFAULT_TEAMS = ["Ad-hoc", "Werkstatt"];
 
 // Nummerierte, idempotente Schritte für spätere ALTER-Änderungen. Version 1 ist das Grundschema
 // oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
@@ -409,6 +410,28 @@ const MIGRATIONS = [
       require("./activity-types").seedDefaults(db);
       db.prepare("UPDATE time_entries SET activity_type = CASE WHEN billable = 1 THEN 'AZ0' ELSE 'AZOB' END WHERE activity_type IS NULL").run();
       db.prepare("UPDATE time_entries SET created_by = author WHERE created_by IS NULL").run();
+    },
+  },
+  // 2026-09-23: Gruppen als Zuständigkeit neben der Person (Warteschlangen „Ad-hoc" und
+  // „Werkstatt"). Ein Ticket hat höchstens eine Gruppe und höchstens einen Bearbeiter, beides
+  // unabhängig. Rein additiv; ON DELETE SET NULL, damit eine gelöschte Gruppe kein Ticket mitnimmt.
+  {
+    version: 6,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS teams (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          sort_order INTEGER NOT NULL DEFAULT 100,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL
+        );
+        ALTER TABLE tickets ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_tickets_team ON tickets(team_id);
+      `);
+      const now = Date.now();
+      const insert = db.prepare("INSERT OR IGNORE INTO teams (name, sort_order, active, created_at) VALUES (?, ?, 1, ?)");
+      DEFAULT_TEAMS.forEach((name, i) => insert.run(name, (i + 1) * 10, now));
     },
   },
 ];
@@ -516,7 +539,7 @@ async function deactivateUnassignedCentrally(db, { baseUrl, secret, fetchImpl, t
 
 module.exports = {
   getDb, migrate, openDb, nextTicketNumber, dataDir, attachmentsDir, unassignedCustomerId,
-  deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER, DEFAULT_CATEGORIES,
+  deactivateUnassignedCentrally, newPublicToken, UNASSIGNED_CUSTOMER, DEFAULT_CATEGORIES, DEFAULT_TEAMS,
   // Für den Migrationstest (Altbestand auf Version 4 anlegen, dann auf den aktuellen Stand heben).
   SCHEMA, MIGRATIONS,
 };

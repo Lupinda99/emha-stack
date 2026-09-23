@@ -2,6 +2,7 @@ const view = document.getElementById("view");
 let me = { username: "", name: "", email: "", isAdmin: false, emailAvailable: false };
 let customersCache = [];
 let usersCache = [];
+let teamsCache = [];
 let tagsCache = [];
 let templatesCache = [];
 let meta = {
@@ -244,6 +245,19 @@ async function loadUsers() {
   const data = await api("/api/users");
   usersCache = data.users;
   return usersCache;
+}
+async function loadTeams() {
+  const data = await api("/api/teams");
+  teamsCache = data.teams;
+  return teamsCache;
+}
+// Gruppen-Auswahl: inaktive nur, wenn sie der aktuelle Wert sind (wie bei Kunden).
+function teamOptionsHtml(selected, { empty = "— keine Gruppe —" } = {}) {
+  const options = teamsCache.filter((t) => t.active || String(t.id) === String(selected));
+  return `<option value="">${empty}</option>` + options.map((t) => `<option value="${t.id}" ${String(selected) === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`).join("");
+}
+function teamBadgeHtml(name) {
+  return name ? `<span class="badge team-badge">${escapeHtml(name)}</span>` : "";
 }
 async function loadTags() {
   const data = await api("/api/tags");
@@ -741,22 +755,39 @@ function ticketCellHtml(col, t) {
   if (col.key === "customer") return escapeHtml(t.customerName || "—");
   if (col.key === "status") return statusBadge(t.status);
   if (col.key === "priority") return priorityBadge(t.priority);
-  if (col.key === "assignee") return escapeHtml(t.assigneeName || "—");
+  if (col.key === "assignee") {
+    if (!t.assigneeName && !t.teamName) return "—";
+    return `${t.assigneeName ? `<span class="assignee-name">${escapeHtml(t.assigneeName)}</span>` : ""}${teamBadgeHtml(t.teamName)}`;
+  }
   if (col.key === "sla") return slaCell(t);
   if (col.key === "category") return escapeHtml(t.category || "—");
   if (col.key === "source") return escapeHtml(SOURCE_LABELS[t.source] || t.source || "—");
   return fmtDate(t.updatedAt);
 }
 
+// Spalte → Sortierschlüssel des Servers (SORTABLE in server.js). Spalten ohne Eintrag sind nicht
+// sortierbar.
+const COLUMN_SORT = { number: "number", title: "title", customer: "customer", status: "status", priority: "priority", assignee: "assignee", sla: "due", updated: "updated" };
+function columnHeadHtml(c, sort) {
+  const key = sort && COLUMN_SORT[c.key];
+  const cls = c.mobile ? "" : ' class="col-desk"';
+  if (!key) return `<th scope="col"${cls}>${c.label}</th>`;
+  const active = sort.sort === key;
+  const ariaSort = active ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
+  const arrow = active ? (sort.dir === "asc" ? "↑" : "↓") : "";
+  return `<th scope="col"${cls} aria-sort="${ariaSort}"><button type="button" class="th-sort${active ? " is-active" : ""}" data-sort="${key}">${c.label}<span class="th-arrow" aria-hidden="true">${arrow}</span></button></th>`;
+}
+
 // `selectable` ergänzt eine Auswahlspalte für die Massenaktionen. Das Kästchen ist 24 px groß und
 // liegt in einer eigenen Zelle, damit es ein Fingerziel ist und nicht die Zeile öffnet.
-function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste" } = {}) {
+// `sort` ({ sort, dir }) macht die Spaltenköpfe zu Sortierknöpfen.
+function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
   const cols = visibleColumns({ showCustomer });
   const cls = `data-table is-cards${tablePrefs.compact ? " is-compact" : ""}`;
   return `<div class="table-wrap"><table class="${cls}">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
     <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
-      .map((c) => `<th scope="col"${c.mobile ? "" : ' class="col-desk"'}>${c.label}</th>`)
+      .map((c) => columnHeadHtml(c, sort))
       .join("")}</tr></thead>
     <tbody>${tickets
       .map(
@@ -887,7 +918,7 @@ async function renderOverview() {
 
 // --- Tickets ------------------------------------------------------------------------------------
 const EMPTY_FILTER = {
-  status: "", customerId: "", assignee: "", q: "",
+  status: "", customerId: "", assignee: "", teamId: "", q: "",
   // „Weitere Filter" — sie stecken im aufklappbaren Bereich und erscheinen als entfernbare Chips.
   priority: "", tagId: "", category: "", contractId: "", source: "", from: "", to: "",
   // Von den gespeicherten Ansichten gesetzt, ohne eigenes Bedienelement in der Leiste.
@@ -905,7 +936,6 @@ const EXTRA_FILTERS = [
   { key: "source", label: "Quelle", value: (v) => SOURCE_LABELS[v] || v },
   { key: "from", label: "Angelegt ab", value: (v) => fmtDay(v) },
   { key: "to", label: "Angelegt bis", value: (v) => fmtDay(v) },
-  { key: "unassigned", label: "Zuständigkeit", value: () => "nicht zugewiesen" },
   { key: "sla", label: "SLA", value: (v) => (v === "verletzt" ? "verletzt" : "bald fällig") },
   { key: "dueToday", label: "Fälligkeit", value: () => "heute" },
   { key: "unbilled", label: "Abrechnung", value: () => "gelöst, Zeit offen" },
@@ -915,14 +945,14 @@ let ticketFilter = { ...EMPTY_FILTER };
 let filterPanelOpen = false;
 let contractsCache = [];
 
-// Gespeicherte Ansichten. Die sechs festen stehen im Code (sie leiten sich aus Feldern ab, die es
+// Gespeicherte Ansichten. Die vier festen stehen im Code (sie leiten sich aus Feldern ab, die es
 // ohnehin gibt); eigene kommen aus den Console-Prefs, ersatzweise aus dem lokalen Speicher.
 function builtinViews() {
   return [
+    // „Nicht zugewiesen" und „Wartet auf Kunde" stehen seit 2026-09-23 als Schaltflächen in der
+    // Zuständigkeits- bzw. Statusleiste und sind hier deshalb nicht noch einmal.
     { key: "mine", name: "Meine offenen", filter: { status: "open", assignee: me.username || "" } },
-    { key: "unassigned", name: "Nicht zugewiesen", filter: { status: "open", unassigned: "1" } },
     { key: "sla", name: "SLA kritisch", filter: { sla: "verletzt" } },
-    { key: "waiting", name: "Wartet auf Kunde", filter: { status: "wartet_kunde" } },
     { key: "due", name: "Heute fällig", filter: { status: "open", dueToday: "1" } },
     { key: "unbilled", name: "Gelöst, nicht abgerechnet", filter: { unbilled: "1" } },
   ];
@@ -1023,33 +1053,93 @@ function filterActive(filter) {
   return Object.entries(filter).some(([k, v]) => !["sort", "dir", "page"].includes(k) && v);
 }
 
+// Zuständigkeitsleiste: genau eine Wahl — alle, meine, niemand, eine Gruppe oder eine Person.
+function respKey(filter) {
+  if (filter.unassigned === "1") return "none";
+  if (filter.teamId) return `team:${filter.teamId}`;
+  if (filter.assignee) return filter.assignee === me.username ? "me" : `user:${filter.assignee}`;
+  return "all";
+}
+function respFilter(key) {
+  const out = { assignee: "", teamId: "", unassigned: "" };
+  if (key === "none") out.unassigned = "1";
+  else if (key === "me") out.assignee = me.username || "";
+  else if (key.startsWith("team:")) out.teamId = key.slice(5);
+  else if (key.startsWith("user:")) out.assignee = key.slice(5);
+  return out;
+}
+function barChipHtml(key, label, count, pressed, cls = "resp-chip") {
+  return `<button type="button" class="chip ${cls}" data-key="${escapeHtml(key)}" aria-pressed="${pressed}">${pressed ? CHECK_ICON : ""}${escapeHtml(label)}<span class="chip-count">${count}</span></button>`;
+}
+function respBarHtml(facets) {
+  const current = respKey(ticketFilter);
+  const f = facets || { all: 0, unassigned: 0, assignees: {}, teams: {} };
+  const count = (map, k) => (map && map[k]) || 0;
+  const chip = (key, label, n) => barChipHtml(key, label, n, current === key);
+  // Personen: alle, die tickets schon benutzt haben, dazu Zuständige aus den Treffern, die (noch)
+  // nicht in users_seen stehen. Der Angemeldete steht als „Meine" vorn und nicht noch einmal.
+  const people = usersCache.map((u) => ({ username: u.username, name: u.name || u.username }));
+  for (const username of Object.keys(f.assignees || {})) if (!people.some((p) => p.username === username)) people.push({ username, name: username });
+  const others = people.filter((p) => p.username !== me.username);
+  const teams = teamsCache.filter((t) => t.active || current === `team:${t.id}`);
+  return `<div class="bar-row resp-bar no-print" role="group" aria-label="Zuständigkeit">
+    <span class="chip-group-label">Zuständig</span>
+    ${chip("all", "Alle", f.all)}
+    ${me.username ? chip("me", "Meine", count(f.assignees, me.username)) : ""}
+    ${chip("none", "Nicht zugewiesen", f.unassigned)}
+    ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name, count(f.teams, t.id))).join("")}` : ""}
+    ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((p) => chip(`user:${p.username}`, p.name, count(f.assignees, p.username))).join("")}` : ""}
+  </div>`;
+}
+// Statusleiste: „Aktiv" = alles außer gelöst und geschlossen; „Alle" ohne Statusfilter.
+function statusBarHtml(facets) {
+  const st = (facets && facets.status) || {};
+  const active = (st.neu || 0) + (st.offen || 0) + (st.wartet_kunde || 0);
+  const current = ticketFilter.status || "all";
+  const seg = (key, label, n) => `<button type="button" class="seg-btn status-seg${current === key ? " is-active" : ""}" data-key="${key}" aria-pressed="${current === key}">${label} <span class="chip-count">${n}</span></button>`;
+  return `<div class="bar-row no-print"><div class="segmented status-bar" role="group" aria-label="Status">
+    ${seg("open", "Aktiv", active)}
+    ${meta.statuses.map((s) => seg(s, `${STATUS_SIGN[s]} ${STATUS_LABELS[s]}`, st[s] || 0)).join("")}
+    ${seg("all", "Alle", (facets && facets.statusAll) || 0)}
+  </div></div>`;
+}
+const SORT_OPTIONS = [
+  ["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["title", "Titel"], ["status", "Status"],
+  ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"], ["assignee", "Bearbeiter"], ["team", "Gruppe"],
+];
+// Neue Sortierung: Texte von A nach Z, Zeiten und Priorität mit dem Neuesten/Dringendsten zuerst.
+const SORT_DEFAULT_DIR = { updated: "desc", created: "desc", number: "desc", priority: "desc", due: "asc" };
+
 async function renderTickets() {
-  await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
-  for (const k of ["customerId", "assignee", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "timeDay", "timeAuthor", "q", "sort", "dir"]) {
+  for (const k of ["customerId", "assignee", "teamId", "priority", "tagId", "category", "contractId", "source", "from", "to", "unassigned", "sla", "dueToday", "unbilled", "timeDay", "timeAuthor", "q", "sort", "dir"]) {
     if (ticketFilter[k]) params.set(k, ticketFilter[k]);
   }
   params.set("page", ticketFilter.page);
+  params.set("facets", "1");
   const data = await api(`/api/tickets?${params}`);
   const chips = activeExtraChips();
   // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
   if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
 
-  // Werkzeugleiste nach Spec 1, Regel 3: Suche zuerst, drei Filter, „Weitere Filter", und
-  // „Zurücksetzen" nur, wenn etwas gefiltert ist. Spalten & Dichte sitzen als Symbolknopf am Kopf
-  // der Tabelle.
+  // Oben die zwei Leisten (Zuständigkeit, Status) mit Zählern, darunter die Werkzeugleiste: Suche,
+  // Kunde, Sortierung, „Weitere Filter", „Zurücksetzen" nur, wenn etwas gefiltert ist. Spalten &
+  // Dichte sitzen als Symbolknopf am Kopf der Tabelle.
+  const dirAsc = ticketFilter.dir === "asc";
   view.innerHTML = `
+    ${respBarHtml(data.facets)}
+    ${statusBarHtml(data.facets)}
     <form class="toolbar list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <label class="sr-only" for="f-q">Suche</label>
       <input id="f-q" class="list-search" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
-      <label class="sr-only" for="f-status">Status</label>
-      <select id="f-status"><option value="">Alle Status</option><option value="open" ${ticketFilter.status === "open" ? "selected" : ""}>Alle offenen</option>${meta.statuses.map((s) => `<option value="${s}" ${ticketFilter.status === s ? "selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}</select>
       <label class="sr-only" for="f-customer">Kunde</label>
       <select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>
-      <label class="sr-only" for="f-assignee">Zuständig</label>
-      <select id="f-assignee">${userOptionsHtml(ticketFilter.assignee, { empty: "Alle Zuständigen" })}</select>
+      <label class="sr-only" for="f-sort">Sortierung</label>
+      <select id="f-sort">${SORT_OPTIONS.map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>Sortierung: ${l}</option>`).join("")}</select>
+      <button type="button" class="btn btn-secondary btn-sm" id="f-dir" aria-label="Richtung: ${dirAsc ? "aufsteigend" : "absteigend"}, umschalten" title="Richtung umschalten">${dirAsc ? "↑ aufsteigend" : "↓ absteigend"}</button>
       <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
       ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
     </form>
@@ -1068,10 +1158,6 @@ async function renderTickets() {
         ${field(`<label for="f-from">Angelegt ab</label>`, `<input id="f-from" type="date" value="${escapeHtml(ticketFilter.from)}">`)}
         ${field(`<label for="f-to">Angelegt bis</label>`, `<input id="f-to" type="date" value="${escapeHtml(ticketFilter.to)}">`)}
       </div>
-      <div class="field-row">
-        ${field(`<label for="f-sort">Sortierung</label>`, `<select id="f-sort">${[["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["priority", "Priorität"], ["due", "SLA-Fälligkeit"], ["customer", "Kunde"]].map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-        ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${ticketFilter.dir === "desc" ? "selected" : ""}>↓ absteigend</option><option value="asc" ${ticketFilter.dir === "asc" ? "selected" : ""}>↑ aufsteigend</option></select>`)}
-      </div>
     </div>
     ${chips.length ? `<div class="chips active-chips" role="group" aria-label="Aktive weitere Filter">${chips.map((c) => `<button type="button" class="chip chip-remove" data-clear="${c.key}">${escapeHtml(c.label)}: ${escapeHtml(String(c.value(c.raw)))} <span aria-hidden="true">✕</span><span class="sr-only">Filter entfernen</span></button>`).join("")}</div>` : ""}
     <div class="list-head">
@@ -1086,9 +1172,7 @@ async function renderTickets() {
   const apply = () => {
     ticketFilter = {
       ...ticketFilter,
-      status: val("f-status"),
       customerId: val("f-customer"),
-      assignee: val("f-assignee"),
       q: val("f-q").trim(),
       priority: val("f-priority"),
       tagId: val("f-tag"),
@@ -1097,15 +1181,24 @@ async function renderTickets() {
       source: val("f-source"),
       from: val("f-from"),
       to: val("f-to"),
-      sort: val("f-sort") || ticketFilter.sort,
-      dir: val("f-dir") || ticketFilter.dir,
       page: 1,
     };
     renderTickets();
   };
-  ["f-status", "f-customer", "f-assignee", "f-priority", "f-tag", "f-category", "f-contract", "f-source", "f-from", "f-to", "f-sort", "f-dir"].forEach((id) =>
+  ["f-customer", "f-priority", "f-tag", "f-category", "f-contract", "f-source", "f-from", "f-to"].forEach((id) =>
     document.getElementById(id)?.addEventListener("change", apply)
   );
+  const setSort = (sort, dir) => { ticketFilter = { ...ticketFilter, sort, dir, page: 1 }; renderTickets(); };
+  document.getElementById("f-sort").addEventListener("change", (e) => setSort(e.target.value, SORT_DEFAULT_DIR[e.target.value] || "asc"));
+  document.getElementById("f-dir").addEventListener("click", () => setSort(ticketFilter.sort, dirAsc ? "desc" : "asc"));
+  view.querySelectorAll(".resp-chip").forEach((b) => b.addEventListener("click", () => {
+    ticketFilter = { ...ticketFilter, ...respFilter(b.dataset.key), page: 1 };
+    renderTickets();
+  }));
+  view.querySelectorAll(".status-seg").forEach((b) => b.addEventListener("click", () => {
+    ticketFilter = { ...ticketFilter, status: b.dataset.key === "all" ? "" : b.dataset.key, page: 1 };
+    renderTickets();
+  }));
   document.getElementById("filter-form").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
@@ -1145,8 +1238,13 @@ async function renderTickets() {
         <button type="button" class="btn btn-ghost btn-sm" id="pg-prev" ${data.page <= 1 ? "disabled" : ""}>← Zurück</button>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter →</button></div>`
     : "";
-  body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true }) + pager;
+  body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
   wireBulkBar(body);
+  body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
+    const key = b.dataset.sort;
+    if (ticketFilter.sort === key) setSort(key, ticketFilter.dir === "asc" ? "desc" : "asc");
+    else setSort(key, SORT_DEFAULT_DIR[key] || "asc");
+  }));
   document.getElementById("pg-prev")?.addEventListener("click", () => { ticketFilter.page -= 1; renderTickets(); });
   document.getElementById("pg-next")?.addEventListener("click", () => { ticketFilter.page += 1; renderTickets(); });
 }
@@ -1165,6 +1263,8 @@ function openSaveViewDialog() {
       ticketFilter.status ? `Status ${ticketFilter.status === "open" ? "alle offenen" : STATUS_LABELS[ticketFilter.status] || ticketFilter.status}` : "",
       ticketFilter.customerId ? `Kunde ${customerName(ticketFilter.customerId)}` : "",
       ticketFilter.assignee ? `Zuständig ${userLabel(ticketFilter.assignee)}` : "",
+      ticketFilter.teamId ? `Gruppe ${(teamsCache.find((t) => String(t.id) === String(ticketFilter.teamId)) || {}).name || ticketFilter.teamId}` : "",
+      ticketFilter.unassigned ? "nicht zugewiesen" : "",
       ticketFilter.q ? `Suche „${ticketFilter.q}“` : "",
       ...chips.map((c) => `${c.label}: ${c.value(c.raw)}`),
     ].filter(Boolean).join(" · "))}</p>
@@ -1197,6 +1297,8 @@ function bulkBarHtml() {
     <select id="bulk-status"><option value="">Status unverändert</option>${meta.statuses.map((s) => `<option value="${s}">${STATUS_LABELS[s]}</option>`).join("")}</select>
     <label class="sr-only" for="bulk-assignee">Zuständig setzen</label>
     <select id="bulk-assignee"><option value="">Zuständig unverändert</option><option value="__none__">— niemand —</option>${usersCache.map((u) => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.name || u.username)}</option>`).join("")}</select>
+    ${teamsCache.length ? `<label class="sr-only" for="bulk-team">Gruppe setzen</label>
+    <select id="bulk-team"><option value="">Gruppe unverändert</option><option value="__none__">— keine Gruppe —</option>${teamsCache.filter((t) => t.active).map((t) => `<option value="${t.id}">${escapeHtml(t.name)}</option>`).join("")}</select>` : ""}
     <label class="sr-only" for="bulk-priority">Priorität setzen</label>
     <select id="bulk-priority"><option value="">Priorität unverändert</option>${meta.priorities.map((p) => `<option value="${p}">${PRIORITY_LABELS[p]}</option>`).join("")}</select>
     ${tagsCache.length ? `<label class="sr-only" for="bulk-add-tag">Tag hinzufügen</label>
@@ -1237,12 +1339,14 @@ function wireBulkBar(scope) {
     const status = scope.querySelector("#bulk-status").value;
     const assignee = scope.querySelector("#bulk-assignee").value;
     const priority = scope.querySelector("#bulk-priority").value;
+    const teamId = scope.querySelector("#bulk-team")?.value || "";
     const addTagId = scope.querySelector("#bulk-add-tag")?.value || "";
     const removeTagId = scope.querySelector("#bulk-remove-tag")?.value || "";
     const customerId = scope.querySelector("#bulk-customer").value;
     if (status) body.status = status;
     if (assignee) body.assignee = assignee === "__none__" ? "" : assignee;
     if (priority) body.priority = priority;
+    if (teamId) body.teamId = teamId === "__none__" ? null : Number(teamId);
     if (addTagId) body.addTagId = Number(addTagId);
     if (removeTagId) body.removeTagId = Number(removeTagId);
     if (customerId) body.customerId = Number(customerId);
@@ -1254,12 +1358,13 @@ function wireBulkBar(scope) {
     const changes = [
       status ? `Status → ${STATUS_LABELS[status] || status}` : "",
       assignee ? `Zuständig → ${assignee === "__none__" ? "niemand" : userLabel(assignee)}` : "",
+      teamId ? `Gruppe → ${teamId === "__none__" ? "keine" : (teamsCache.find((t) => String(t.id) === teamId) || {}).name || teamId}` : "",
       priority ? `Priorität → ${PRIORITY_LABELS[priority] || priority}` : "",
       addTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === addTagId) || {}).name || addTagId}“ hinzufügen` : "",
       removeTagId ? `Tag „${(tagsCache.find((t) => String(t.id) === removeTagId) || {}).name || removeTagId}“ entfernen` : "",
       customerId ? `Kunde → ${customerName(Number(customerId))}` : "",
     ].filter(Boolean);
-    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
+    if (changes.length === 0) { error.textContent = "Nichts zu ändern (Status, Zuständiger, Gruppe, Priorität, Tag oder Kunde angeben)."; error.hidden = false; return; }
     const ok = await confirmDialog(
       `${ticketIds.length === 1 ? "1 Ticket ist betroffen" : `${ticketIds.length} Tickets sind betroffen`}: ${changes.join(", ")}. Die Änderung wird sofort wirksam.`,
       "Jetzt anwenden"
@@ -1283,7 +1388,7 @@ function wireBulkBar(scope) {
 // rechts wählt die Zielspalte, Enter verschiebt) und über das Menü „Verschieben nach …". Jeder
 // dieser drei Wege löst genau denselben Aufruf aus: PATCH /api/tickets/:id mit { status }.
 const BOARD_LIMIT = 50;
-const EMPTY_BOARD_FILTER = { customerId: "", assignee: "", priority: "", tagId: "", q: "" };
+const EMPTY_BOARD_FILTER = { customerId: "", assignee: "", teamId: "", priority: "", tagId: "", q: "" };
 let boardFilter = { ...EMPTY_BOARD_FILTER };
 // Zielspalte, die die Tastaturbedienung gerade vorschlägt: { ticketId, status } oder null.
 let boardPending = null;
@@ -1298,7 +1403,7 @@ function boardCardHtml(t) {
       </div>
       <p class="board-card-title">${escapeHtml(t.title)}</p>
       <p class="board-card-meta">${escapeHtml(t.customerName || "—")}</p>
-      <p class="board-card-meta">Zuständig: ${escapeHtml(t.assigneeName || "niemand")}</p>
+      <p class="board-card-meta">Zuständig: ${escapeHtml(t.assigneeName || (t.teamName ? "" : "niemand"))}${teamBadgeHtml(t.teamName)}</p>
       <p class="board-card-meta">SLA-Rest: ${slaCell(t)}</p>
       ${tagListHtml(t.tags)}
       <div class="board-card-actions no-print">
@@ -1311,9 +1416,9 @@ function boardCardHtml(t) {
 }
 
 async function renderBoard() {
-  await Promise.all([loadCustomers(), loadUsers(), loadTags()]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
   const params = new URLSearchParams();
-  for (const k of ["customerId", "assignee", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
+  for (const k of ["customerId", "assignee", "teamId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
   // Eine Abfrage je Spalte: so stimmt der Zähler je Status auch dann, wenn eine Spalte länger ist
   // als eine Seite.
   const columns = await Promise.all(
@@ -1338,6 +1443,8 @@ async function renderBoard() {
       <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
       <label class="sr-only" for="b-assignee">Zuständig</label>
       <select id="b-assignee">${userOptionsHtml(boardFilter.assignee, { empty: "Alle Zuständigen" })}</select>
+      ${teamsCache.length ? `<label class="sr-only" for="b-team">Gruppe</label>
+      <select id="b-team">${teamOptionsHtml(boardFilter.teamId, { empty: "Alle Gruppen" })}</select>` : ""}
       <label class="sr-only" for="b-priority">Priorität</label>
       <select id="b-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${boardFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>
       ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
@@ -1363,13 +1470,14 @@ async function renderBoard() {
     boardFilter = {
       customerId: document.getElementById("b-customer").value,
       assignee: document.getElementById("b-assignee").value,
+      teamId: document.getElementById("b-team")?.value || "",
       priority: document.getElementById("b-priority").value,
       tagId: document.getElementById("b-tag")?.value || "",
       q: document.getElementById("b-q").value.trim(),
     };
     renderBoard();
   };
-  ["b-customer", "b-assignee", "b-priority", "b-tag"].forEach((id) => document.getElementById(id)?.addEventListener("change", apply));
+  ["b-customer", "b-assignee", "b-team", "b-priority", "b-tag"].forEach((id) => document.getElementById(id)?.addEventListener("change", apply));
   document.getElementById("board-filter").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("b-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
@@ -1495,7 +1603,7 @@ function defaultCustomerId(prefillId) {
 // Bearbeiten (`existing`) nutzt denselben Dialog ohne Schalter, Vorlage und Gerät.
 // `prefill` = { customerId, title, source } aus der Adresse (#/new?…) belegt nur Felder vor.
 async function openTicketDialog(existing, template, prefill) {
-  await Promise.all([loadCustomers(), loadUsers(), loadTemplates().catch(() => []), loadActivityTypes().catch(() => ({}))]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTemplates().catch(() => []), loadActivityTypes().catch(() => ({}))]);
   if (customersCache.length === 0) {
     const overlay = openDialog(`<h2>Zuerst einen Kunden anlegen</h2><p>Jedes Ticket gehört zu einem Kunden. Es gibt noch keinen.</p><div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="dlg-customer">Kunden anlegen</button></div>`);
     overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
@@ -1524,7 +1632,7 @@ async function openTicketDialog(existing, template, prefill) {
       ${field(`<label for="tf-description">Beschreibung</label>`, `<textarea id="tf-description" rows="4" maxlength="20000">${escapeHtml(t.description || "")}</textarea>`)}
       ${existing ? "" : field(`<label for="tf-priority">Priorität</label>`, `<select id="tf-priority">${meta.priorities.map((pr) => `<option value="${pr}" ${(t.priority || "normal") === pr ? "selected" : ""}>${PRIORITY_LABELS[pr]}</option>`).join("")}</select>`)}
       <details class="fold" id="tf-more"${extrasFilled ? " open" : ""}>
-        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, Zuständig, Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
+        <summary>Erweitert <span class="fold-count">Kategorie, Vertrag, ${existing ? "" : "Zuständig, Gruppe, "}Melder, Fälligkeit${existing ? "" : ", Vorlage, Gerät"}</span></summary>
         <div class="fold-body stack">
           ${existing ? "" : field(`<label for="tf-template">Vorlage</label>`, `<select id="tf-template"><option value="">— keine —</option>${templatesCache.map((tp) => `<option value="${tp.id}" ${template && template.id === tp.id ? "selected" : ""}>${escapeHtml(tp.name)}</option>`).join("")}</select>`, `<span class="hint" id="tf-template-hint">Füllt leere Felder vor und bringt Tags und Checkliste mit.</span>`)}
           <div class="field-row">
@@ -1533,6 +1641,9 @@ async function openTicketDialog(existing, template, prefill) {
           </div>
           <div class="field-row">
             ${existing ? "" : field(`<label for="tf-assignee">Zuständig</label>`, `<select id="tf-assignee">${userOptionsHtml(t.assignee || "")}</select>`)}
+            ${existing || teamsCache.length === 0 ? "" : field(`<label for="tf-team">Gruppe</label>`, `<select id="tf-team">${teamOptionsHtml(t.teamId || "")}</select>`)}
+          </div>
+          <div class="field-row">
             ${field(`<label for="tf-due">Fälligkeitsdatum</label>`, `<input id="tf-due" type="date" value="${t.dueAt ? localIsoDay(new Date(t.dueAt)) : ""}">`)}
           </div>
           <div class="field-row">
@@ -1693,6 +1804,8 @@ async function openTicketDialog(existing, template, prefill) {
     }
     body.priority = overlay.querySelector("#tf-priority").value;
     body.assignee = overlay.querySelector("#tf-assignee").value;
+    const teamSel = overlay.querySelector("#tf-team");
+    if (teamSel && teamSel.value) body.teamId = Number(teamSel.value);
     const templateId = overlay.querySelector("#tf-template")?.value;
     if (templateId) body.templateId = Number(templateId);
     if (deviceSel && deviceSel.value !== "" && deviceSel._devices) {
@@ -1776,6 +1889,7 @@ function eventTextFor(e) {
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
   if (e.kind === "status") return `Status ${STATUS_LABELS[p.from] || p.from || "—"} → ${STATUS_LABELS[p.to] || p.to}${p.auto ? " (automatisch)" : ""}`;
   if (e.kind === "assignee") return `Zuständig: ${userLabel(p.from)} → ${userLabel(p.to)}`;
+  if (e.kind === "team") return `Gruppe: ${p.from || "keine"} → ${p.to || "keine"}`;
   if (e.kind === "priority") return `Priorität ${PRIORITY_LABELS[p.from] || p.from} → ${PRIORITY_LABELS[p.to] || p.to}${p.auto ? ` (Regel „${p.regel || "automatisch"}“)` : ""}`;
   if (e.kind === "link") return `Verknüpft mit T-${p.other} (${LINK_KIND_LABELS[p.kind] || p.kind})`;
   if (e.kind === "merge") return p.richtung === "ziel" ? `T-${p.other} wurde hier eingegliedert (${p.comments} Kommentar(e), ${p.times} Tätigkeit(en))` : `In T-${p.other} zusammengeführt`;
@@ -1848,7 +1962,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
 }
 
 async function renderTicketDetail(id) {
-  await Promise.all([loadCustomers(), loadUsers(), loadTags(), loadActivityTypes().catch(() => ({}))]);
+  await Promise.all([loadCustomers(), loadUsers(), loadTeams().catch(() => []), loadTags(), loadActivityTypes().catch(() => ({}))]);
   let t;
   try {
     t = await api(`/api/tickets/${id}`);
@@ -1900,6 +2014,7 @@ async function renderTicketDetail(id) {
         </div>
       </div>
       <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select></div>
+      ${teamsCache.length ? `<div class="fact-item"><label class="fact-label" for="td-team">Gruppe</label><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></div>` : ""}
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
       <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${t.deviceRef ? escapeHtml(t.deviceRef.name) : '<span class="muted">keins</span>'}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
@@ -2067,6 +2182,7 @@ async function renderTicketDetail(id) {
   if (pendingAutosave) { setAutosave("saved", pendingAutosave); pendingAutosave = null; }
   view.querySelectorAll(".seg-btn[data-status]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.status !== t.status) patch({ status: b.dataset.status }); }));
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
+  document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
 
   // --- Kopf: Tätigkeit erfassen, Zeit messen, Mehr-Menü ---

@@ -91,7 +91,7 @@ function classify(row, now, bounds) {
       impact: `Priorität ${PRIORITY_WORDS[row.priority] || row.priority}`,
     };
   }
-  if (!row.assignee && row.created_at <= now - HOUR) {
+  if (!row.assignee && !row.team_id && row.created_at <= now - HOUR) {
     return {
       key: "unassigned",
       problem: "Seit über einer Stunde niemandem zugewiesen",

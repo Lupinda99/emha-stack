@@ -270,6 +270,7 @@ function createApp() {
     customer: db.prepare("SELECT * FROM customers WHERE id = ?"),
     contract: db.prepare("SELECT * FROM contracts WHERE id = ?"),
     ticket: db.prepare("SELECT * FROM tickets WHERE id = ?"),
+    team: db.prepare("SELECT * FROM teams WHERE id = ?"),
     recurring: db.prepare("SELECT * FROM recurring_tickets WHERE id = ?"),
     automation: db.prepare("SELECT * FROM automations WHERE id = ?"),
     touchUser: db.prepare(
@@ -392,6 +393,16 @@ function createApp() {
   function customerName(id) {
     const c = id ? q.customer.get(id) : null;
     return c ? c.name : null;
+  }
+  function teamName(id) {
+    const t = id ? q.team.get(id) : null;
+    return t ? t.name : null;
+  }
+  // Nur aktive Gruppen lassen sich neu zuweisen; eine schon gesetzte inaktive bleibt stehen.
+  function teamError(teamId, currentTeamId = null) {
+    if (teamId == null || teamId === currentTeamId) return null;
+    const t = q.team.get(teamId);
+    return t && t.active ? null : "Gruppe nicht gefunden";
   }
   function userDisplayNames() {
     const map = new Map();
@@ -560,6 +571,8 @@ function createApp() {
       category: row.category,
       assignee: row.assignee,
       assigneeName: row.assignee ? (names ? names.get(row.assignee) || row.assignee : row.assignee) : null,
+      teamId: row.team_id || null,
+      teamName: row.team_name !== undefined ? row.team_name : teamName(row.team_id),
       reporterName: row.reporter_name,
       reporterEmail: row.reporter_email,
       source: row.source,
@@ -645,20 +658,24 @@ function createApp() {
     const due = computeDueDates({ createdAt: now, priority: value.priority, contract, defaults: slaDefaults() });
     const template = value.templateId ? db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(value.templateId) : null;
     if (value.templateId && !template) return { error: "Vorlage nicht gefunden", status: 404 };
+    const teamId = value.teamId || null;
+    const badTeam = teamError(teamId);
+    if (badTeam) return { error: badTeam, status: 400 };
     const insert = db.prepare(
-      `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee,
+      `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, team_id,
          reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const id = db.transaction(() => {
       const number = nextTicketNumber(db);
       const info = insert.run(
-        number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee,
+        number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee, teamId,
         value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(), now, now
       );
       const ticketId = info.lastInsertRowid;
       addEvent(ticketId, actor, "created", { source, priority: value.priority }, now);
       if (value.assignee) addEvent(ticketId, actor, "assignee", { from: null, to: value.assignee }, now);
+      if (teamId) addEvent(ticketId, actor, "team", { from: null, to: teamName(teamId) }, now);
       // Tags des Tickets = ausdrücklich gewählte plus die der Vorlage.
       const tagIds = new Set(value.tagIds || []);
       if (template) {
@@ -1134,6 +1151,12 @@ function createApp() {
     res.json({ users: rows });
   });
 
+  // Gruppen (Warteschlangen) für die Zuständigkeit — gepflegt per Migration, Verwaltung folgt.
+  app.get("/api/teams", (req, res) => {
+    const rows = db.prepare("SELECT id, name, active FROM teams ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
+    res.json({ teams: rows.map((r) => ({ ...r, active: !!r.active })) });
+  });
+
   app.get("/api/meta", (req, res) => {
     // Kategorien kommen aus der Verwaltung; ist dort nichts gepflegt, bleiben die Vorschläge aus
     // dem Code übrig, damit das Kategoriefeld nie leer dasteht.
@@ -1596,104 +1619,137 @@ function createApp() {
   });
 
   // --- Tickets --------------------------------------------------------------------------------------
-  const SORTABLE = { updated: "t.updated_at", created: "t.created_at", number: "t.number", priority: "prio_rank", status: "t.status", customer: "c.name", due: "t.sla_resolve_due_at" };
+  // Status nach Arbeitsablauf statt alphabetisch; Titel, Kunde, Bearbeiter und Gruppe ohne
+  // Groß-/Kleinschreibung. Leere Bearbeiter/Gruppen stehen bei aufsteigender Sortierung vorn.
+  const SORTABLE = {
+    updated: "t.updated_at", created: "t.created_at", number: "t.number", priority: "prio_rank",
+    status: "CASE t.status WHEN 'neu' THEN 1 WHEN 'offen' THEN 2 WHEN 'wartet_kunde' THEN 3 WHEN 'geloest' THEN 4 ELSE 5 END",
+    customer: "c.name COLLATE NOCASE", due: "t.sla_resolve_due_at", title: "t.title COLLATE NOCASE",
+    assignee: "COALESCE(t.assignee, '') COLLATE NOCASE", team: "COALESCE(tm.name, '') COLLATE NOCASE",
+  };
 
   app.get("/api/tickets", (req, res) => {
-    const where = [];
-    const params = [];
+    // Jede Bedingung trägt ihre Dimension: die Zähler der Status- und der Zuständigkeitsleiste
+    // (facets=1) rechnen mit allen Filtern AUSSER der eigenen Dimension — sonst zeigte jede
+    // nicht gewählte Schaltfläche 0.
+    const conds = [];
+    const cond = (dim, sql, ...values) => conds.push({ dim, sql, values });
     const f = req.query;
     if (f.status) {
       const list = String(f.status).split(",").filter((s) => V.STATUSES.includes(s));
-      if (list.length) {
-        where.push(`t.status IN (${list.map(() => "?").join(",")})`);
-        params.push(...list);
-      }
+      if (list.length) cond("status", `t.status IN (${list.map(() => "?").join(",")})`, ...list);
     } else if (f.open === "1") {
-      where.push("t.status NOT IN ('geloest','geschlossen')");
+      cond("status", "t.status NOT IN ('geloest','geschlossen')");
     }
-    if (f.customerId) { where.push("t.customer_id = ?"); params.push(Number(f.customerId) || 0); }
-    if (f.assignee) { where.push("t.assignee = ?"); params.push(String(f.assignee)); }
-    if (f.priority && V.PRIORITIES.includes(f.priority)) { where.push("t.priority = ?"); params.push(f.priority); }
-    if (f.category) { where.push("t.category = ?"); params.push(String(f.category).slice(0, V.LIMITS.category)); }
-    if (f.tagId) { where.push("EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_id = ?)"); params.push(Number(f.tagId) || 0); }
-    if (f.contractId) { where.push("t.contract_id = ?"); params.push(Number(f.contractId) || 0); }
-    if (f.source && V.SOURCES.includes(f.source)) { where.push("t.source = ?"); params.push(f.source); }
+    if (f.customerId) cond("customer", "t.customer_id = ?", Number(f.customerId) || 0);
+    if (f.assignee) cond("resp", "t.assignee = ?", String(f.assignee));
+    if (f.teamId) cond("resp", "t.team_id = ?", Number(f.teamId) || 0);
+    if (f.priority && V.PRIORITIES.includes(f.priority)) cond("other", "t.priority = ?", f.priority);
+    if (f.category) cond("other", "t.category = ?", String(f.category).slice(0, V.LIMITS.category));
+    if (f.tagId) cond("other", "EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id AND tt.tag_id = ?)", Number(f.tagId) || 0);
+    if (f.contractId) cond("other", "t.contract_id = ?", Number(f.contractId) || 0);
+    if (f.source && V.SOURCES.includes(f.source)) cond("other", "t.source = ?", f.source);
     // Zeitraum der Anlage, als Tag (YYYY-MM-DD) — „von" ab 00:00, „bis" einschließlich 23:59:59.
     const dayStart = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? new Date(`${iso}T00:00:00`).getTime() : null);
-    if (dayStart(f.from) != null) { where.push("t.created_at >= ?"); params.push(dayStart(f.from)); }
-    if (dayStart(f.to) != null) { where.push("t.created_at < ?"); params.push(dayStart(f.to) + 24 * 3600 * 1000); }
+    if (dayStart(f.from) != null) cond("other", "t.created_at >= ?", dayStart(f.from));
+    if (dayStart(f.to) != null) cond("other", "t.created_at < ?", dayStart(f.to) + 24 * 3600 * 1000);
     // --- Gespeicherte Ansichten -------------------------------------------------------------------
     // Diese vier Filter gibt es, weil die Oberfläche sie als Chip-Reihe anbietet und jede Ansicht
     // seitenweise blättern muss — nachträglich im Browser zu filtern würde die Seitenzahlen brechen.
     const nowMs = Date.now();
-    if (f.unassigned === "1") where.push("(t.assignee IS NULL OR t.assignee = '')");
+    // „Nicht zugewiesen" = weder Bearbeiter noch Gruppe. Ein Ticket in der Werkstatt-Gruppe liegt
+    // in deren Warteschlange und ist damit nicht herrenlos.
+    if (f.unassigned === "1") cond("resp", "(t.assignee IS NULL OR t.assignee = '') AND t.team_id IS NULL");
     if (f.sla === "verletzt") {
       // Spiegelt lib/sla.js für OFFENE Tickets: eine Frist ohne Erledigung und in der Vergangenheit.
-      where.push(
+      cond(
+        "other",
         `t.status NOT IN ('geloest','geschlossen') AND (
            (t.first_response_at IS NULL AND t.sla_response_due_at IS NOT NULL AND t.sla_response_due_at < ?)
-           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`
+           OR (t.sla_resolve_due_at IS NOT NULL AND t.sla_resolve_due_at < ?))`,
+        nowMs, nowMs
       );
-      params.push(nowMs, nowMs);
     } else if (f.sla === "bald_faellig") {
       // Restzeit unter 25 % der Gesamtzeit, gerechnet auf die gerade laufende Frist (sla.js:
       // `openDue` = Reaktionsfrist, solange keine erste Antwort da ist, sonst Lösungsfrist).
-      where.push(
+      cond(
+        "other",
         `t.status NOT IN ('geloest','geschlossen')
          AND COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) > ?
          AND (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - ?)
-             < (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - t.created_at) * 0.25`
+             < (COALESCE(CASE WHEN t.first_response_at IS NULL THEN t.sla_response_due_at ELSE t.sla_resolve_due_at END, 0) - t.created_at) * 0.25`,
+        nowMs, nowMs
       );
-      params.push(nowMs, nowMs);
     }
     if (f.dueToday === "1") {
       const bounds = CONSOLE.dayBounds(nowMs);
-      where.push("t.due_at IS NOT NULL AND t.due_at BETWEEN ? AND ?");
-      params.push(bounds.start, bounds.end);
+      cond("other", "t.due_at IS NOT NULL AND t.due_at BETWEEN ? AND ?", bounds.start, bounds.end);
     }
     // „Gelöst, aber nicht abgerechnet": tickets kennt keine Rechnungsmarke an der Zeitbuchung
     // (time_entries hat keine), deshalb gilt laut Auftrag der Ersatz: gelöst und mit abrechenbarer
     // Zeit daran. Kommt die Marke später, ändert sich nur diese eine Bedingung.
     if (f.unbilled === "1") {
-      where.push("t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
+      cond("other", "t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
     }
     // Tickets mit einer Tätigkeit an einem Tag, optional von einem Mitarbeiter — Ziel der Kachel
     // „Heute erfasst" in der Übersicht. `timeAuthor=me` steht für den Angemeldeten.
     if (/^\d{4}-\d{2}-\d{2}$/.test(String(f.timeDay || ""))) {
       const author = f.timeAuthor === "me" ? authUser(req).username : f.timeAuthor ? String(f.timeAuthor).slice(0, V.LIMITS.username) : null;
-      where.push(`EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.worked_on = ?${author ? " AND te.author = ?" : ""})`);
-      params.push(String(f.timeDay));
-      if (author) params.push(author);
+      cond("other", `EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.worked_on = ?${author ? " AND te.author = ?" : ""})`,
+        ...(author ? [String(f.timeDay), author] : [String(f.timeDay)]));
     }
     if (f.q) {
       const like = `%${String(f.q).slice(0, 100)}%`;
       const numeric = String(f.q).replace(/^t-?/i, "");
-      where.push("(t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)");
-      params.push(like, like, like, numeric);
+      cond("other", "(t.title LIKE ? OR t.description LIKE ? OR t.reporter_name LIKE ? OR CAST(t.number AS TEXT) = ?)", like, like, like, numeric);
     }
     // Papierkorb: Tickets eines gelöschten Kunden sind aus jeder Liste raus (lib/visibility.js).
-    where.push(VIS.activeCustomerSql("t.customer_id"));
+    // Papierkorb-Bedingung steht immer drin — damit hat jede Abfrage unten ein WHERE.
+    cond("trash", VIS.activeCustomerSql("t.customer_id"));
     const sortCol = SORTABLE[f.sort] || SORTABLE.updated;
     const dir = f.dir === "asc" ? "ASC" : "DESC";
     const page = Math.max(1, Number(f.page) || 1);
-    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const base = `FROM tickets t JOIN customers c ON c.id = t.customer_id ${whereSql}`;
-    const total = db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params).n;
+    const fromSql = (skipDim) => {
+      const used = conds.filter((c) => c.dim !== skipDim);
+      return {
+        sql: `FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id
+         WHERE ${used.map((c) => c.sql).join(" AND ")}`,
+        params: used.flatMap((c) => c.values),
+      };
+    };
+    const base = fromSql(null);
+    const total = db.prepare(`SELECT COUNT(*) AS n ${base.sql}`).get(...base.params).n;
     const rows = db
       .prepare(
-        `SELECT t.*, c.name AS customer_name,
+        `SELECT t.*, c.name AS customer_name, tm.name AS team_name,
            CASE t.priority WHEN 'kritisch' THEN 4 WHEN 'hoch' THEN 3 WHEN 'normal' THEN 2 ELSE 1 END AS prio_rank
-         ${base} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`
+         ${base.sql} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`
       )
-      .all(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE);
+      .all(...base.params, PAGE_SIZE, (page - 1) * PAGE_SIZE);
     const now = Date.now();
     const names = userDisplayNames();
     // Tags in EINER Abfrage für alle Zeilen der Seite statt einer je Ticket.
     const tagMap = tagsForTickets(rows.map((r) => r.id));
-    res.json({
+    const out = {
       tickets: rows.map((r) => ({ ...ticketRow(r, now, names), tags: tagMap.get(r.id) || [] })),
       total, page, pageSize: PAGE_SIZE, pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
-    });
+    };
+    // Zähler für die Leisten der Ticketliste: je Status (ohne Statusfilter) und je Zuständigkeit
+    // (ohne Zuständigkeitsfilter). Nur auf Anfrage — die übrigen Aufrufer brauchen sie nicht.
+    if (f.facets === "1") {
+      const st = fromSql("status");
+      const status = Object.fromEntries(V.STATUSES.map((k) => [k, 0]));
+      for (const r of db.prepare(`SELECT t.status AS k, COUNT(*) AS n ${st.sql} GROUP BY t.status`).all(...st.params)) status[r.k] = r.n;
+      const rp = fromSql("resp");
+      const assignees = {};
+      for (const r of db.prepare(`SELECT t.assignee AS k, COUNT(*) AS n ${rp.sql} AND t.assignee IS NOT NULL AND t.assignee <> '' GROUP BY t.assignee`).all(...rp.params)) assignees[r.k] = r.n;
+      const teams = {};
+      for (const r of db.prepare(`SELECT t.team_id AS k, COUNT(*) AS n ${rp.sql} AND t.team_id IS NOT NULL GROUP BY t.team_id`).all(...rp.params)) teams[r.k] = r.n;
+      const all = db.prepare(`SELECT COUNT(*) AS n ${rp.sql}`).get(...rp.params).n;
+      const unassigned = db.prepare(`SELECT COUNT(*) AS n ${rp.sql} AND (t.assignee IS NULL OR t.assignee = '') AND t.team_id IS NULL`).get(...rp.params).n;
+      out.facets = { status, statusAll: Object.values(status).reduce((a, b) => a + b, 0), assignees, teams, all, unassigned };
+    }
+    res.json(out);
   });
 
   // Anlegen. Zwei Zusätze der Übersicht-Runde (Spec 2.5):
@@ -1876,6 +1932,8 @@ function createApp() {
     const v = V.validateTicketPatch(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
+    const badTeam = p.teamId !== undefined ? teamError(p.teamId, row.team_id) : null;
+    if (badTeam) return res.status(400).json({ error: badTeam });
     const u = authUser(req);
     const now = Date.now();
     let resolvedNow = false;
@@ -1897,6 +1955,10 @@ function createApp() {
           db.prepare("UPDATE tickets SET status = 'offen' WHERE id = ?").run(row.id);
           addEvent(row.id, u.username, "status", { from: "neu", to: "offen", auto: true }, now);
         }
+      }
+      if (p.teamId !== undefined && p.teamId !== (row.team_id || null)) {
+        db.prepare("UPDATE tickets SET team_id = ?, updated_at = ? WHERE id = ?").run(p.teamId, now, row.id);
+        addEvent(row.id, u.username, "team", { from: teamName(row.team_id), to: teamName(p.teamId) }, now);
       }
       if (p.priority !== undefined && p.priority !== row.priority) {
         const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
@@ -2034,6 +2096,7 @@ function createApp() {
 
     if (changes.customerId != null && !q.customer.get(changes.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, changes.customerId, res)) return undefined;
+    if (changes.teamId != null && teamError(changes.teamId)) return res.status(404).json({ error: "Gruppe nicht gefunden" });
     for (const key of ["addTagId", "removeTagId"]) {
       if (changes[key] && !db.prepare("SELECT 1 FROM tags WHERE id = ?").get(changes[key])) return res.status(404).json({ error: "Tag nicht gefunden" });
     }
@@ -2067,6 +2130,11 @@ function createApp() {
           addEvent(row.id, u.username, "assignee", { from: row.assignee, to: changes.assignee, bulk: true }, now);
           if (changes.assignee) N.addWatcher(db, row.id, changes.assignee, now);
           notices.push({ ticketId: row.id, kind: "assignee", text: changes.assignee ? "Ticket wurde zugewiesen (Massenaktion)" : "Zuständigkeit wurde entfernt (Massenaktion)" });
+          touched = true;
+        }
+        if (changes.teamId !== undefined && changes.teamId !== (row.team_id || null)) {
+          db.prepare("UPDATE tickets SET team_id = ?, updated_at = ? WHERE id = ?").run(changes.teamId, now, row.id);
+          addEvent(row.id, u.username, "team", { from: teamName(row.team_id), to: teamName(changes.teamId), bulk: true }, now);
           touched = true;
         }
         if (changes.priority !== undefined && changes.priority !== row.priority) {
@@ -2800,10 +2868,10 @@ function createApp() {
     const slaSoon = open.filter((t) => t.sla.worst === "bald_faellig");
     const mine = open.filter((t) => t.assignee && t.assignee === u.username);
     const overdue = open.filter((t) => t.dueAt && t.dueAt < now);
-    const unassigned = open.filter((t) => !t.assignee);
+    const unassigned = open.filter((t) => !t.assignee && !t.teamId);
     const resolvedLast7 = db.prepare(`SELECT COUNT(*) AS n FROM tickets t WHERE resolved_at >= ? AND ${visible}`).get(now - 7 * 24 * 3600 * 1000).n;
-    // Neu UND niemandem zugewiesen — die Eingangsliste der Übersicht.
-    const newUnassigned = open.filter((t) => t.status === "neu" && !t.assignee);
+    // Neu UND niemandem zugewiesen (weder Person noch Gruppe) — die Eingangsliste der Übersicht.
+    const newUnassigned = open.filter((t) => t.status === "neu" && !t.assignee && !t.teamId);
     // „Heute erfasst": Minuten des Angemeldeten am heutigen Tag. `today` ist der Tag des Servers;
     // der Browser schickt seinen eigenen Kalendertag mit, damit es abends nicht um einen Tag kippt.
     const today = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.today || "")) ? String(req.query.today) : todayIso(now);
