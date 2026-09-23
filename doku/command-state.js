@@ -85,6 +85,23 @@ const COMMAND_TYPES = {
     label: "CMD-Befehl", expiresMinutes: 30, permission: "rmm.terminal.cmd", lane: "job", capability: "scriptsEnabled", maxParamsBytes: 20000,
     params: { command: { kind: "text", max: 16000, multiline: true }, timeoutSeconds: { kind: "int", min: 10, max: 3600, optional: true } },
   },
+
+  // Windows Update (Kap. 90–94). Suchen ist harmlos und läuft mit patchMode "scan"; Installieren von
+  // Hand ebenso (ein Techniker entscheidet ausdrücklich), automatisch nur mit approve/auto
+  // (patch-engine.js). runLimitSeconds: darf über das Startfenster hinaus fertig werden (Migration 024).
+  PATCH_SCAN: {
+    label: "Nach Updates suchen", expiresMinutes: 120, permission: "rmm.patch.scan", lane: "job", capability: "patchMode",
+    audit: "read", result: true, runLimitSeconds: 35 * 60, params: {},
+  },
+  PATCH_INSTALL: {
+    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode",
+    result: true, runLimitSeconds: 3 * 3600 + 600,
+    params: {
+      updateIds: { kind: "list", maxItems: 200, item: { kind: "text", max: 36, re: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/ } },
+      reboot: { kind: "enum", values: ["never", "window", "notify", "force_after_deadline"] },
+      deadlineHours: { kind: "int", min: 1, max: 720, optional: true },
+    },
+  },
 };
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles

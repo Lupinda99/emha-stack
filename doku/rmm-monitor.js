@@ -30,7 +30,8 @@ async function expireStaleCommands(db) {
   const { rowCount } = await db.query(
     `UPDATE rmm_commands SET status = 'expired', finished_at = now()
       WHERE ( (status IN ('queued', 'delivered') AND expires_at < now())
-           OR (status = 'running' AND expires_at + ($1 || ' minutes')::interval < now()) )`,
+           OR (status = 'running' AND GREATEST(expires_at, COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval)
+                                  + ($1 || ' minutes')::interval < now()) )`,
     [String(commandState.RUNNING_GRACE_MINUTES)]
   );
   return rowCount;

@@ -120,6 +120,13 @@ internal static class Policy
     public static bool Allows(string capability, string level = "")
     {
         if (string.IsNullOrEmpty(capability)) return true;
+        // Windows Update: "off" heißt nicht verwalten; installieren automatisch nur mit approve/auto
+        // (dieselbe Regel wie policies.js allows()).
+        if (capability == "patchMode")
+        {
+            var mode = Text("patchMode");
+            return level == "install" ? mode is "approve" or "auto" : mode.Length > 0 && mode != "off";
+        }
         if (Defaults.TryGetValue(capability, out var d) && d is bool) return Bool(capability);
         var v = Text(capability);
         if (v.Length == 0 || v == "none") return false;

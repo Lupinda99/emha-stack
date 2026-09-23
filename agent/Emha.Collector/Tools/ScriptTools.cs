@@ -107,19 +107,19 @@ internal static class ScriptTools
                 // Umgebung ($env:EMHA_NAME), nie in die Befehlszeile, die jeder lokale Administrator
                 // in der Prozessliste sieht.
                 var hasHeader = HeaderPattern.IsMatch(body);
-                var text = new StringBuilder();
+                var script = new StringBuilder();
                 if (!hasHeader)
                 {
                     // Vorspann: Ausgabe als UTF-8 und die Parameter als typisierte Variablen. Der
                     // Wert kommt aus der Umgebung, nicht aus dem Skripttext — ein Parameterwert kann
                     // so nie zu Code werden.
-                    text.AppendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
-                    text.AppendLine("$ErrorActionPreference = 'Continue'");
+                    script.AppendLine("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8");
+                    script.AppendLine("$ErrorActionPreference = 'Continue'");
                     foreach (var name in values.Keys)
                     {
                         var type = types.TryGetValue(name, out var t) ? t : "string";
                         var env = $"[Environment]::GetEnvironmentVariable('EMHA_{name.ToUpperInvariant()}')";
-                        text.AppendLine(type switch
+                        script.AppendLine(type switch
                         {
                             "number" => $"${name} = [double]{env}",
                             "boolean" => $"${name} = ({env} -eq 'true')",
@@ -127,10 +127,10 @@ internal static class ScriptTools
                         });
                     }
                 }
-                text.Append(body);
+                script.Append(body);
                 // UTF-8 MIT BOM: Windows PowerShell 5.1 liest eine Datei ohne BOM als ANSI, und jeder
                 // Umlaut im Skript würde verstümmelt.
-                await File.WriteAllTextAsync(file, text.ToString(), new UTF8Encoding(true), ct);
+                await File.WriteAllTextAsync(file, script.ToString(), new UTF8Encoding(true), ct);
                 psi = new ProcessStartInfo("powershell.exe");
                 foreach (var a in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file })
                     psi.ArgumentList.Add(a);

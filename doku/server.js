@@ -3347,13 +3347,15 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   }
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
   const { rows } = await pool.query(
-    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at)
-     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval)
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds)
+     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7)
      RETURNING id, expires_at`,
     [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req),
      // Befehle mit eigenem Zeitlimit (RUN_POWERSHELL/RUN_CMD) laufen mindestens so lange wie dieses
      // plus zehn Minuten — sonst verfiele ein planmäßig laufender Befehl (Review 2026-09-23).
-     String(Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0))]
+     String(Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0)),
+     // Laufzeitgrenze getrennt vom Startfenster (Migration 024).
+     Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0)]
   );
   await logAudit(pool, {
     customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
@@ -4094,6 +4096,7 @@ rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdmi
 require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 
 // --- Hintergrundjobs (Kap. 66–69, 131) --------------------------------------------------------
 // Beides im doku-Prozess per Intervall, mit Advisory-Lock in rmm-monitor.js. Ein eigener Worker
@@ -4137,6 +4140,17 @@ setInterval(async () => {
     console.error("Job-Lauf fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
+// Windows Update (patch-engine.js): alle fünf Minuten fällige Suchen anstoßen und im Wartungsfenster
+// installieren.
+const patchEngine = require("./patch-engine");
+setInterval(async () => {
+  try {
+    const r = await patchEngine.tick(pool, { logAudit });
+    if (r && (r.scans || r.installs)) console.log(`Patches: ${r.scans} Suchen, ${r.installs} Installationen angestoßen`);
+  } catch (err) {
+    console.error("Patch-Lauf fehlgeschlagen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
 setInterval(async () => {
   // Der Papierkorb-Lauf bekommt ein EIGENES try/catch (Review Runde 1, Befund wichtig 2): scheitert
   // er (z. B. ein einzelner kaputter Dateiname beim Unlink), dürfen rmmMonitor.runRetention() und

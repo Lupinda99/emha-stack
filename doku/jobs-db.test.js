@@ -258,6 +258,47 @@ if (!enabled) {
     assert.deepEqual(third.secrets, {});
   });
 
+  test("Patches: Scan übernehmen, im Wartungsfenster freigegebene installieren, Ergebnis verbuchen", async () => {
+    const patchEngine = require("./patch-engine");
+    const { customerId, agent, credential } = await setup("P1", { scripts: false });
+    const U1 = "11111111-aaaa-bbbb-cccc-000000000001", U2 = "11111111-aaaa-bbbb-cccc-000000000002";
+    // Richtlinie: automatisch, nur kritische, Fenster täglich 00–24 Uhr (immer offen), Ring 0.
+    await db.pool.query(`UPDATE rmm_policies SET settings = '{"patchMode":"auto","patchAutoApprove":"critical","patchDay":"daily","patchHour":0,"patchHours":12,"patchRing":0}' WHERE scope = 'global'`);
+    await patchEngine.ingestScan(db.pool, agent, { pendingReboot: false, updates: [
+      { id: U1, title: "Kritisch", severity: "Critical", categories: ["Security Updates"], type: 1 },
+      { id: U2, title: "Optional", severity: "", categories: ["Feature Packs"], type: 1 },
+    ] });
+    let rows = (await db.pool.query(`SELECT update_id, status FROM rmm_device_patches WHERE agent_id = $1 ORDER BY update_id`, [agent.id])).rows;
+    assert.deepEqual(rows.map((r) => r.status), ["detected", "detected"]);
+
+    // Fenster offen (egal welche Uhrzeit: 0 + 12 h und 12 + 12 h, zweimal prüfen reicht nicht immer —
+    // daher now so wählen, dass es sicher im Fenster liegt).
+    const now = new Date(); now.setUTCHours(4, 0, 0, 0);
+    const r = await patchEngine.tick(db.pool, { now });
+    assert.equal(r.installs, 1);
+    const cmd = (await db.pool.query(`SELECT * FROM rmm_commands WHERE agent_id = $1 AND type = 'PATCH_INSTALL'`, [agent.id])).rows[0];
+    assert.deepEqual(cmd.params.updateIds, [U1]);
+    assert.ok(cmd.run_limit_seconds > 3 * 3600);
+    // Zweiter Lauf im selben Fenster installiert nicht noch einmal.
+    assert.equal((await patchEngine.tick(db.pool, { now })).installs, 0);
+
+    // Ergebnis: installiert, Neustart nötig.
+    await call("GET", "/api/agent/v1/commands", credential);
+    await call("POST", `/api/agent/v1/commands/${cmd.id}/result`, credential, {
+      resultId: "p1", status: "success", exitCode: 0, output: "1 installiert",
+      data: { rebootRequired: true, result: { installed: [{ id: U1, resultCode: 2 }] } },
+    });
+    rows = (await db.pool.query(`SELECT update_id, status FROM rmm_device_patches WHERE agent_id = $1 ORDER BY update_id`, [agent.id])).rows;
+    assert.deepEqual(rows.map((x) => x.status), ["reboot_required", "detected"]);
+
+    // Nächster Scan ohne U1 → bleibt installiert; U2 nicht mehr gemeldet → installiert.
+    await patchEngine.ingestScan(db.pool, agent, { updates: [] });
+    rows = (await db.pool.query(`SELECT status FROM rmm_device_patches WHERE agent_id = $1 ORDER BY update_id`, [agent.id])).rows;
+    assert.deepEqual(rows.map((x) => x.status), ["reboot_required", "installed"]);
+    await db.pool.query(`UPDATE rmm_policies SET settings = '{}' WHERE scope = 'global'`);
+    void customerId;
+  });
+
   test("Heartbeat: Überwachungsliste aus den Checks des Kunden", async () => {
     const { customerId, credential } = await setup("W1");
     await db.pool.query(`INSERT INTO rmm_checks (customer_id, name, type, params) VALUES ($1, 'Veeam', 'process_running', '{"process":"veeam.exe"}')`, [customerId]);

@@ -34,6 +34,7 @@ const policyStore = require("./policy-store");
 const commandBus = require("./lib/command-bus");
 const commandQueue = require("./command-queue");
 const jobEngine = require("./job-engine");
+const patchEngine = require("./patch-engine");
 
 const TOKEN_PREFIX = "emha_";
 const MAX_METRICS_BYTES = 64 * 1024;
@@ -1088,7 +1089,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE agent_id = $1
             AND ( (status IN ('queued', 'delivered') AND expires_at < now())
                -- AP-4: der running-Zombie. Mit Karenz, siehe command-state.js.
-               OR (status = 'running' AND expires_at + ($2 || ' minutes')::interval < now()) )`,
+               OR (status = 'running' AND GREATEST(expires_at, COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval)
+                                  + ($2 || ' minutes')::interval < now()) )`,
         [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
       );
       // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
@@ -1179,6 +1181,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         if (cur.job_run_id) {
           await jobEngine.onCommandFinished(pool, { ...cur, status: next }, { logAudit })
             .catch((err) => console.error("Job weiterschalten:", err.message));
+        }
+        // Windows Update (Kap. 90): Suchergebnis und Installationsergebnis in die Patchliste.
+        try {
+          if (cur.type === "PATCH_SCAN" && next === "success") await patchEngine.ingestScan(pool, agent, b.data);
+          if (cur.type === "PATCH_INSTALL") await patchEngine.ingestInstall(pool, agent, { ...cur, status: next, output }, b.data);
+        } catch (err) {
+          console.error("Patchergebnis übernehmen:", err.message);
         }
       }
       // Lesende Werkzeuge (audit: "read") protokollieren nur Fehlschläge — das Anlegen steht

@@ -657,6 +657,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(renderRmmScripts(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(renderRmmJobRun(parts[3]));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));
+  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -856,7 +857,7 @@ function dokuStartTabsHtml(active) {
 
 // Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
 function dokuStartMoreMenuHtml() {
-  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit");
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit") || can("rmm.patch.approve");
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
@@ -870,6 +871,7 @@ function dokuStartMoreMenuHtml() {
     ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
     ...(can("rmm.script.run") || can("rmm.scripts.edit") ? [{ label: "Skriptbibliothek", href: "#/rmm/skripte" }] : []),
     ...(can("rmm.jobs.edit") ? [{ label: "Jobs und Massenaktionen", href: "#/rmm/jobs" }] : []),
+    ...(can("rmm.patch.approve") ? [{ label: "Windows Update", href: "#/rmm/updates" }] : []),
     ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
     ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
     ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),

@@ -48,6 +48,7 @@ internal sealed class AgentLoop
     {
         _serverUrl = serverUrl;
         Policy.Load();
+        Tools.PatchTools.ClearRebootMarkerIfBooted();
         _nextInventory = NextDaily();
         _done = Config.LoadCommandHistory();
     }
@@ -358,7 +359,9 @@ internal sealed class AgentLoop
         // AP-4: Zeitgrenze aus expiresAt, gedeckelt durch die Obergrenze des Typs. Mindestens 30
         // Sekunden, damit ein knapp vor Ablauf abgeholter Befehl noch eine Chance bekommt.
         var limit = CommandRunner.LimitFor(type);
-        if (expiresAt is { } deadline)
+        // Skripte und Update-Installationen laufen über das Startfenster hinaus (eigene
+        // Laufzeitgrenze am Server, Migration 024); alles andere endet spätestens mit expiresAt.
+        if (expiresAt is { } deadline && !CommandRunner.RunsPastExpiry(type))
         {
             var remaining = deadline - DateTime.UtcNow;
             if (remaining < limit) limit = remaining;

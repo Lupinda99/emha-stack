@@ -75,17 +75,20 @@ async function enqueue(db, {
     const floor = new Date(Date.now() + (runSeconds + 600) * 1000);
     if (!expiresAt || new Date(expiresAt) < floor) expiresAt = floor;
   }
+  // Laufzeitgrenze getrennt vom Startfenster (Migration 024): ab Zustellung so lange, wie der Typ
+  // bzw. das Skript braucht.
+  const runLimit = Math.max(def.runLimitSeconds || 0, runSeconds ? runSeconds + 600 : 0);
 
   const secretText = secrets && Object.keys(secrets).length
     ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))
     : "";
   const { rows } = await db.query(
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
-                               script_version_id, job_run_id, secret_params)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11)
+                               script_version_id, job_run_id, secret_params, run_limit_seconds)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12)
      RETURNING id, expires_at`,
     [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
-     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText]
+     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit]
   );
   if (logAudit) {
     const secretNote = secrets && Object.keys(secrets).length ? ` + geheim: ${Object.keys(secrets).join(", ")}` : "";

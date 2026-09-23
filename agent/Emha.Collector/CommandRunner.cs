@@ -47,7 +47,14 @@ internal static class CommandRunner
         ["RUN_SCRIPT"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(4) + TimeSpan.FromMinutes(1)),
         ["RUN_POWERSHELL"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1)),
         ["RUN_CMD"] = new("job", "scriptsEnabled", "", TimeSpan.FromHours(1) + TimeSpan.FromMinutes(1)),
+        ["PATCH_SCAN"] = new("job", "patchMode", "", TimeSpan.FromMinutes(30)),
+        ["PATCH_INSTALL"] = new("job", "patchMode", "", TimeSpan.FromHours(3) + TimeSpan.FromMinutes(5)),
     };
+
+    // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
+    // eigene Laufzeitgrenze (run_limit_seconds, Migration 024). Eine Installation, die kurz vor Ende
+    // des Wartungsfensters beginnt, darf fertig werden.
+    public static bool RunsPastExpiry(string type) => type is "PATCH_INSTALL" or "PATCH_SCAN" or "RUN_SCRIPT" or "RUN_POWERSHELL" or "RUN_CMD";
 
     public static bool IsInteractive(string type) => Specs.TryGetValue(type, out var s) && s.Lane == "interactive";
 
@@ -131,6 +138,10 @@ internal static class CommandRunner
                 }
                 case "COLLECT_LOGS":
                     return new Outcome(true, 0, TailOfLog(15000));
+                case "PATCH_SCAN":
+                    return PatchTools.Scan(ct);
+                case "PATCH_INSTALL":
+                    return PatchTools.Install(pars, ct);
                 case "RUN_SCRIPT":
                     return await ScriptTools.RunLibraryScriptAsync(IdOf(command), pars, command, ct);
                 case "RUN_POWERSHELL":
