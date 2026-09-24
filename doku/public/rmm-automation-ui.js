@@ -248,14 +248,18 @@ async function renderRmmScripts(id) {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Skriptbibliothek</h1></div>
-      ${can("rmm.scripts.edit") ? `<div class="cluster"><a class="btn btn-primary" href="#/rmm/skripte/neu">Neues Skript</a></div>` : ""}
+      <div class="cluster">
+        <a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Vorlagen durchsuchen …</a>
+        ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Neues Skript</a>` : ""}
+      </div>
     </div>
     <section class="card stack">
       <p style="margin:0;">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
         so bleibt nachvollziehbar, welcher Code wann auf welchem Gerät lief. Ausführen geht am Gerät (Werkzeuge → Skripte), in einem Job oder als Prüfskript.</p>
     </section>
-    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Skripte</h2><p>Leg das erste an — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
-      ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Erstes Skript anlegen</a>` : ""}</div>` : [...byCat].map(([cat, items]) => `
+    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
+      <div class="cluster"><a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Bibliothek durchsuchen</a>
+      ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Eigenes Skript anlegen</a>` : ""}</div></div>` : [...byCat].map(([cat, items]) => `
       <section class="card" style="margin-top:var(--space-4);">
         <h2 style="margin-top:0;">${escapeHtml(cat)}</h2>
         <table class="data-table is-compact is-cards">
@@ -290,7 +294,10 @@ async function renderScriptDetail(view, id) {
         ${s.customer_name ? rmmStatusBadge("info", `nur ${s.customer_name}`) : rmmStatusBadge("info", "alle Kunden")}
         ${s.archived_at ? rmmStatusBadge("warn", "archiviert") : ""}</div>
       ${s.description ? `<p style="margin:0;">${escapeHtml(s.description)}</p>` : ""}
+      ${s.library_id ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Herkunft: Bibliothek
+        <a href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">${escapeHtml(s.library_id)}</a>@${s.library_version}</p>` : ""}
     </section>
+    ${s.library_id ? `<div id="library-outdated-hint"></div>` : ""}
     ${s.versions.map((v, i) => `
       <section class="card" style="margin-top:var(--space-4);" ${i > 0 ? 'data-fold="v' + v.id + '" data-fold-default="closed"' : ""}>
         <h2 style="margin-top:0;">Version ${v.version}${i === 0 ? " (aktuell)" : ""}</h2>
@@ -307,6 +314,21 @@ async function renderScriptDetail(view, id) {
       renderRmmScripts(String(s.id));
     } catch (err) { stackDialog.error(err.message); }
   });
+  // Kommt dieses Skript aus der Bibliothek, prüfen, ob die Bibliothek inzwischen weiter ist —
+  // getrennt vom eigentlichen Rendern, damit ein 404 (Bibliothekseintrag inzwischen entfernt)
+  // die Detailseite nicht zum Absturz bringt.
+  const hint = view.querySelector("#library-outdated-hint");
+  if (hint) {
+    api(`/api/rmm/script-library/${encodeURIComponent(s.library_id)}`).then((entry) => {
+      if (entry.version > s.library_version) {
+        hint.innerHTML = `<section class="card" style="margin-top:var(--space-4); border-color:var(--warn);">
+          <div class="cluster" style="justify-content:space-between;">
+            <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}" ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
+            <a class="btn btn-ghost btn-sm" href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">Unterschied ansehen</a>
+          </div></section>`;
+      }
+    }).catch(() => { /* Bibliothekseintrag nicht (mehr) lesbar — kein Hinweis, kein Fehler auf der Seite */ });
+  }
 }
 
 // Editor für ein neues Skript oder eine neue Version eines bestehenden.

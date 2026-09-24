@@ -207,6 +207,15 @@ Alle drei verlangen `X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET`; falsches oder 
 Geheimnis und unbekannter Kunde antworten gleichermaßen mit 404. Sie geben nie Konfigurations-
 geheimnisse heraus (Heartbeat-Token, Basic-Auth-Passwörter, Webhook-Adressen).
 
+**Geräteakte (doku, seit 24.09.2026)**: zwei weitere interne Endpunkte, dieselbe Auth.
+`GET /api/internal/monitors/by-target?targets=<komma-getrennt, bis 200>` liefert Monitore zu
+mehreren Zielen (IP/Hostname) auf einmal — für die Karte „Überwachung" der Geräteakte UND für
+doku's Geräteliste (ein Sammelaufruf für alle Zeilen einer Seite statt eines Aufrufs je Zeile;
+höchstens 10 Ziele reichen für ein einzelnes Gerät, die Liste braucht mehr). `POST
+/api/internal/monitors/from-device` legt aus doku's „In status überwachen" einen Ping-Monitor auf
+die IP/den Hostnamen eines Geräts an — dieselbe Idempotenz wie `…/from-lookup` (gleiche Art +
+gleiches Ziel liefert den vorhandenen Monitor statt eines zweiten).
+
 **Ereignisse**: bei jedem Zustandswechsel legt status ein Ereignis nach `stack.event/1` in eine
 lokale Outbox und schickt es an den Kundenstamm — `monitor.failed`, `monitor.recovered` und
 `backup.heartbeat.missed` (letzteres für Heartbeat-Monitore). Ohne

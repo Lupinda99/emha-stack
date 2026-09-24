@@ -35,6 +35,13 @@ Vor-Ort-Einsatz. Keine feinere Rechtestufe.
   exportieren/importieren. Kunden kommen aus dem Kundenstamm (Freitext bleibt möglich); Vorlagen
   von Kunden mit Status „inaktiv" oder im Papierkorb erscheinen nicht in der Auswahl, der
   Kundenname ist der aktuelle.
+- **„Aus doku übernehmen"**: Geräte eines Kunden aus der IT-Dokumentation als Asset-Tag,
+  Seriennummer-, Geräte- oder URL-Etikett übernehmen (`GET /api/doku/devices?customerId=`). Von
+  doku aus vorbelegt (`?doku=<zentrale Kunden-ID>&devices=<Geräteakte-Schlüssel, kommagetrennt>`,
+  z. B. `devices=g12,r44` — seit der Geräteakte 24.09.2026; eine alte nackte Zahl gilt weiter als
+  `g<Zahl>`, Rückwärtskompatibilität für Lesezeichen von vor der Geräteakte). Der QR-Code eines
+  Asset-/Seriennummer-/URL-Etiketts zeigt auf die Geräteakte des jeweiligen Geräts, nicht auf den
+  alten Datensatz-Dialog.
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -59,4 +66,3 @@ nicht gespeichert. Im stackweiten Backup.
 - Kein Direktdruck aus dem Browser an einen Etikettendrucker — PDF bzw. PNG/ZPL herunterladen und
   mit der Druckersoftware drucken.
 - ZPL nur für feste (gestanzte) Formate.
-- Keine Übernahme von Geräten direkt aus doku; Einträge per Eingabe oder CSV.

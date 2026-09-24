@@ -194,6 +194,71 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## Skript-Vorlagenbibliothek (RMM, seit 24.09.2026)
+
+Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses (Datenträgerbereinigung,
+Laufwerksbelegung, Windows-Update-Status, Defender-Schnellscan, BitLocker-Status, lokale Admins,
+Autostart-Einträge, Uptime, …), damit niemand ein Skript für „Temp-Ordner leeren" jedes Mal neu
+schreibt. Die Bibliothek ist **nicht direkt ausführbar** — sie ist read-only, ein Admin übernimmt
+einen Baustein erst per Klick als eigenes Skript (`rmm_scripts`/`rmm_script_versions`, Migration
+023) und durchläuft dabei dieselbe Prüfung, Versionierung und Freigabelogik wie ein von Hand
+eingegebenes Skript.
+
+### Dateien
+
+- `doku/data/script-library/index.json` — Liste der Bausteine: `id` (kebab-case), `name`,
+  `category`, `description`, `file`, `version` (ganzzahlig, hochgezählt bei jeder inhaltlichen
+  Änderung), `language`, `parameters` (dieselbe Form wie bei einem selbst angelegten Skript —
+  `scripts.js`s `validateParamSpec`), `requiredRights`, `estimatedRuntime`, `changesSystem`
+  (bool), `minWindowsVersion`.
+- `doku/data/script-library/*.ps1` — der eigentliche Text, referenziert über `file`. Jedes Skript:
+  `#Requires -Version 5.1`, `$ErrorActionPreference = 'Stop'`, try/catch, eine kurze
+  `ERGEBNIS:`-Zeile gefolgt von `Details:`, Exit 0/1/2 (ok/Warnung/Fehler — der Agent kennt heute
+  nur `success`/`failed` als Endzustand, ein Exitcode ungleich 0 landet also so oder so als
+  „fehlgeschlagen"; 1 vs. 2 unterscheidet nur die Kurzausgabe/das Vorzeichen der Meldung, nicht
+  den gemeldeten Laufstatus). Kein Netzwerkzugriff, keine Geheimnisse, keine destruktive Aktion
+  ohne einen booleschen Parameter `Apply` (Standard `false` = nur melden). Parameter kommen wie
+  bei jedem übernommenen Skript als vorab gesetzte Variablen herein, kein `param()`-Block — ohne
+  Übernahme (z. B. beim reinen Syntaxtest) sind sie leer, jedes Skript fällt dann auf einen
+  sicheren Standardwert zurück.
+- `doku/script-library.js` — liest und prüft `index.json` + `*.ps1` (Schema, Bijektion Datei↔
+  Eintrag, verbotene Muster wie `Invoke-WebRequest`/`iwr`/`curl`/`wget`/`DownloadString`/
+  `Invoke-Expression`/`iex`/Klartext-Kennwörter, und lässt jeden Text zusätzlich durch
+  `scripts.validateVersionInput` laufen), zwischengespeichert nach dem ersten Laden.
+- `doku/script-library-routes.js` — `GET /api/rmm/script-library` (Liste, `rmm.view`),
+  `GET /api/rmm/script-library/:id` (Detail, Code nur mit `rmm.script.run`/`rmm.scripts.edit`),
+  `POST /api/rmm/script-library/:id/adopt` (**Admin-Pflicht `rmm.scripts.edit`**) — ohne
+  `targetScriptId` legt das ein neues `rmm_scripts`-Objekt an, mit `targetScriptId` veröffentlicht
+  es eine neue Version eines bereits übernommenen eigenen Skripts (Sperre: das Zielskript muss aus
+  demselben Bibliothekseintrag stammen).
+- `doku/public/rmm-script-library-ui.js` — Reiter „Bibliothek" unter RMM → Skripte
+  (`#/rmm/skripte/bibliothek`): Suche/Kategorie-Filter, Detailseite (Beschreibung, Parameter,
+  Rechte/Laufzeit/Mindestversion, Code in `<pre>`), „Als eigenes Skript übernehmen" (eigene Seite
+  mit Name/Kunde/Kategorie, `#/…/uebernehmen`). Ist eine bereits übernommene Fassung veraltet,
+  zeigt sowohl die Bibliotheks-Detailseite als auch das übernommene Skript selbst einen Hinweis
+  „Neue Bibliotheksversion verfügbar" mit Zeilen-Diff (wiederverwendet `DokuDiff`/`docDiffRowHtml`
+  aus der Dokumenten-Versionshistorie, kein zweites Diff-Bauteil) und einem Knopf „Als neue Version
+  übernehmen".
+
+### Herkunft und Versionsvergleich
+
+Migration `033_script_library_adoption.sql` fügt `rmm_scripts.library_id` und
+`.library_version` hinzu (beide `NULL` bei einem selbst angelegten Skript). Beim Übernehmen wird
+die Bibliotheks-`id`/`version` gespeichert; `library.isOutdated(adoptedVersion, currentVersion)`
+vergleicht das gegen die aktuelle `index.json`-Version desselben Eintrags.
+
+### Tests
+
+`doku/script-library.test.js` (Schema, Bijektion, Pflichtkopf/Exit-Code-Konvention per
+Textprüfung, verbotene Muster, Versionsvergleich, Fehlerpfade gegen eine Fixture-Bibliothek),
+`doku/script-library-routes.test.js` (Admin-Pflicht, Validierung, Herkunft — Pool-Double wie bei
+`device-file-routes.test.js`), `doku/script-library-dockerfile.test.js` (die eigentliche
+Bibliothek liegt unter `data/`, `dockerfile-copy.test.js` prüft nur `.js`-`require()`-Ketten und
+würde ein fehlendes `COPY data ./data` nicht bemerken). Ein echter PowerShell-Parse
+(`[System.Management.Automation.Language.Parser]::ParseFile`) jeder `.ps1` lief einmalig gegen
+`mcr.microsoft.com/powershell:lts-alpine-3.20` (danach wieder entfernt) — im Testcontainer selbst
+ist kein PowerShell verfügbar, die laufende CI verlässt sich auf die Textprüfung.
+
 ## IT-Dokumentation Runde 3: sechs Reiter, Zugänge, Papierkorb, Schränke, Werkzeuge (seit 22.09.2026)
 
 Befund vor der Runde: neun Reiter, davon zwei fachlich derselbe Datensatztyp (Provider und
@@ -597,6 +662,75 @@ Zeile die nächste anstehende Stufe oder „Erinnerung aus".
 Migration: `031_deadline_reminders.sql` (`doku_reminder_settings`, `doku_reminder_overrides`,
 `doku_reminder_log` — rein additiv, keine verschlüsselten Felder).
 
+## Geräteakte und Geräteliste (Paket T/T2, seit 24.09.2026)
+
+Für ein Gerät das, was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zu diesem
+Gerät zusammenläuft — aus doku selbst und aus tickets/status/know — mit Sprüngen in die jeweilige
+App. `doku/public/device-file-ui.js` (Oberfläche), `doku/device-file-routes.js` und
+`doku/rack-routes.js` (Routen). Eigene Dateien statt eines Blocks in `server.js`: beide sind ohne
+laufenden Pool/`app.listen()` mit `node --test` ladbar, `server.js` ist das nicht.
+
+**Geräteschlüssel.** `g<id>` für `general_devices`, `r<id>` für ein Schrankgerät (`devices`) — die
+nackte `id` ist über beide Tabellen NICHT eindeutig (Schrankgerät 50 und Gerät 50 können beide
+existieren), deshalb überall der Schlüssel statt der Zahl. Adresse in doku:
+`#/kunden/<id>/geraet/<key>`; Deep-Link von außen: `https://doku.<domain>/?customer=<centralId>&device=<key>#/geraet`
+(`doku/public/deep-link.js`, `normalizeDeviceKey` bildet eine alte nackte Zahl auf `g<Zahl>` ab,
+ohne `device` landet die Route auf der kombinierten Geräteliste).
+
+**Ein Gerät, eine Akte.** Ein Schrankgerät lässt sich mit einem Eintrag aus der Geräteliste
+verknüpfen (`general_devices.linked_device_id`, additiv seit Migration 001, TEXT-Spalte ohne
+Fremdschlüssel). Zwei Wege dahin: der bestehende Rack-Bearbeiten-Dialog (`rn-inventory`-Auswahl,
+`PATCH /api/devices/:id/inventory`) und die Karte „Verknüpfen“ der Rack-Akte selbst
+(Namensvorschläge zuerst, dann die volle Liste). Ist ein Schrankgerät verknüpft, leitet seine
+`r<id>`-Adresse auf die `g<id>`-Akte um; die g-Akte zeigt „Im Schrank: … HE …“ mit Link und
+„Verknüpfung lösen“ (`stackDialog.confirm`, ruft denselben `…/inventory`-Endpunkt mit
+`general_device_id: null`).
+
+**Karten der Akte** (einklappbar, `fold.js`): Kopf (Typ/Standort/IP/Status-Zeichen, „Ticket
+anlegen“, Mehr-Menü mit Etikett drucken/In lookup prüfen/In status überwachen/Bearbeiten/Löschen),
+Stammdaten (inkl. „Garantie bis“, general_devices.warranty_until, Migration 032, TEXT wie
+`ablaufdatum` — reitet auf dem generischen `registerRecordType()`-String-Pfad mit), Verknüpfung,
+Zugänge (general_devices' eigene Benutzername/Passwort-Felder, dieselbe maskierte
+Auge/Kopieren-Komponente wie überall — `sensitiveWrapHtml`/`wireSensitiveDisplays`, `app.js`; KEIN
+Bezug zu `access_credentials`, das hat kein Gerätefeld), RMM (nur mit Agent), Tickets, Überwachung,
+Wissen (`know_url` des Schrankgeräts + bis zu 5 know-Treffer zur Modell-/Gerätebezeichnung),
+Dokumente & Anhänge, Verlauf. Eine Karte, deren Quelle nicht erreichbar ist, zeigt „nicht
+verfügbar“ statt die Seite zu blockieren (3 s Zeitlimit je Fremd-App).
+
+**Zentrale Geräteliste.** `#/kunden/<id>/geraete-alle` (je Kunde) und `#/geraete-alle`
+(kundenübergreifend, Mehr-Menü „Alle Geräte“ der Startseite — Papierkorb immer raus, inaktive
+Kunden nur mit Schalter). Spalten: Name, [Kunde], Typ, Standort, IP, Online, Patches offen,
+Überwachung, Tickets offen, Garantie bis; Standort/Garantie fallen unter 640 px weg
+(`.data-table.is-cards .col-desk`, wie tickets' Spaltenwahl). Überwachungszustand und offene
+Tickets kommen NICHT aus der Listen-Abfrage selbst, sondern aus je einem Sammelaufruf NACH dem
+ersten Rendern (`device-file-monitors`/`device-file-monitors-all`, `device-file-tickets-batch`) —
+ein Aufruf je App für die ganze Seite, nicht je Zeile. Die Tickets-Spalte bleibt in der
+kundenübergreifenden Liste leer: tickets' interner Endpunkt nimmt bisher genau eine `central_id`
+je Aufruf (offener Punkt, siehe unten). Ein Hinweisbanner oben in der Kundenliste („N
+Schrankgeräte könnten zu Geräten der Liste gehören — prüfen“) erscheint, wenn unverknüpfte
+Schrankgeräte nach Namen zu Geräten der Liste passen (dieselbe Ähnlichkeitsfunktion wie das
+Verknüpfen-Formular).
+
+**Interne Endpunkte** (`X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET`, wie die übrigen
+`/api/internal/*`-Routen im Stack):
+
+| Endpunkt | App | Zweck |
+|---|---|---|
+| `GET /api/internal/monitors/by-target?targets=` | status | Monitore zu bis zu 200 Zielen (IP/Hostname) |
+| `POST /api/internal/monitors/from-device` | status | legt einen Ping-Monitor auf ein Gerät an |
+| `GET /api/internal/devices/tickets?customer=&device=` | tickets | offene/letzte 10 erledigte Tickets EINES Geräts |
+| `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
+| `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
+| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
+
+**Grenzen/offene Punkte:** tickets' Sammelendpunkt braucht eine `central_id` je Aufruf — die
+kundenübergreifende Liste kann die Tickets-Spalte deshalb nicht befüllen, ohne einen Aufruf je
+Kunde zu machen (bewusst unterlassen). status' Monitor-Detail zeigt noch kein „Gerät: <Name>“ (ein
+`GET /api/internal/devices/by-ip?ips=` in doku wäre billig genug, ist aber noch nicht gebaut). Die
+Kundenakte-Kachel „mit Problemen“ ist ein günstiger Näherungswert ohne Fan-out zu status/tickets
+(offene Alarme, abgelaufene Garantie) — die echte Zahl (inkl. Überwachung/Tickets) steht nur in der
+Geräteliste selbst.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/healthz`, `/readyz` — Betriebszustand, keine Daten.
@@ -619,6 +753,7 @@ hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
 | `INTERNAL_SECRET` | Internal-Auth-Middleware |
 | `CUSTOMERS_URL` | Basisadresse des zentralen Kundenstamms, Vorgabe `http://customers:3000` |
 | `CUSTOMERS_INTERNAL_SECRET` | Geheimnis für den Kundenstamm-Abgleich; fehlt es, ist der Abgleich komplett aus |
+| `TICKETS_URL`, `STATUS_URL`, `KNOW_URL` | Basisadressen für die Geräteakte-Karten Tickets/Überwachung/Wissen, Vorgabe `http://tickets:3000`/`http://status:3000`/`http://know:3000` — dasselbe `CUSTOMERS_INTERNAL_SECRET` dient hier als Header |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
