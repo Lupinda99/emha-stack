@@ -200,5 +200,12 @@ test("IMAP-Adapter übergibt TLS, Benutzer und Passwort an imapflow", async () =
   const r = await createImap({ host: "imap.x.de", port: 993, tls: true, user: "u", folder: "INBOX" }, "pw", { imapflow: { ImapFlow } }).verify();
   assert.match(r.detail, /3 Nachrichten, 1 ungelesen/);
   assert.equal(opts.secure, true);
+  assert.equal(opts.doSTARTTLS, undefined);
   assert.deepEqual(opts.auth, { user: "u", pass: "pw" });
+  await createImap({ host: "imap.x.de", port: 143, security: "starttls", user: "u", folder: "INBOX" }, "pw", { imapflow: { ImapFlow } }).verify();
+  assert.equal(opts.secure, false);
+  assert.equal(opts.doSTARTTLS, true);
+  await createImap({ host: "imap.x.de", port: 143, security: "none", allowPlain: true, user: "u", folder: "INBOX" }, "pw", { imapflow: { ImapFlow } }).verify();
+  assert.equal(opts.secure, false);
+  assert.equal(opts.doSTARTTLS, false);
 });

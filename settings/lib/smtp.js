@@ -3,6 +3,7 @@
 // Alles, was eine Verbindung aufbaut, bekommt seine Bibliothek über `deps` — die Tests reichen
 // Attrappen herein, im Betrieb sind es nodemailer und imapflow.
 "use strict";
+const { imapSecurity } = require("./validate");
 
 // Ohne Grenzen wartet nodemailer bei einem hängenden Server bis zu 10 Minuten.
 const TIMEOUTS = { connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 30000 };
@@ -37,10 +38,13 @@ function createSmtp(smtp, password, deps = {}) {
 }
 
 function imapOptions(imap, password) {
+  // tls = implizites TLS (993), starttls = Upgrade erzwingen, none = nie upgraden (nur mit Häkchen).
+  const security = imapSecurity(imap) || "tls";
   return {
     host: imap.host,
     port: imap.port,
-    secure: imap.tls !== false,
+    secure: security === "tls",
+    doSTARTTLS: security === "starttls" ? true : security === "none" ? false : undefined,
     auth: { user: imap.user, pass: password || "" },
     logger: false,
     socketTimeout: 45000,

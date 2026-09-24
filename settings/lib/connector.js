@@ -4,7 +4,8 @@
 // Gespeichert unter kv "mail":
 //   { kind: "smtp"|"m365"|null, inboundToTickets,
 //     smtp: { host, port, security, allowPlain, user, from, passwordEnc? },
-//     imap: { enabled, host, port, tls, user, folder, passwordEnc? },
+//     imap: { enabled, host, port, security, allowPlain, user, folder, passwordEnc? },
+//           (ältere Stände: `tls` statt `security`, siehe validate.imapSecurity)
 //     m365: { tenantId, clientId, mailbox, inbound, clientSecretEnc? } }
 // Die *Enc-Felder verlassen dieses Modul nie; publicConfig() ersetzt sie durch { set: true }.
 "use strict";

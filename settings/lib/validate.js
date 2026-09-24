@@ -139,6 +139,16 @@ function hostError(host) {
   return null;
 }
 
+// Verschlüsselung des IMAP-Eingangs: "tls" (SSL/TLS, 993), "starttls" (erzwungen, 143) oder "none".
+// Stände vor 2026-09-24 kennen nur das Häkchen `tls` — true = SSL/TLS, false = ohne (mit Pflicht-Häkchen).
+function imapSecurity(imap) {
+  const i = imap || {};
+  if (["tls", "starttls", "none"].includes(i.security)) return i.security;
+  if (i.tls === true) return "tls";
+  if (i.tls === false) return "none";
+  return null;
+}
+
 // Geheimnis eines Abschnitts übernehmen. Ändert sich eines der „bindenden" Felder (Server, Port,
 // Benutzer, Sicherheit bzw. Tenant/Client-ID) gegenüber dem gespeicherten Stand, wird das
 // gespeicherte Geheimnis verworfen und muss neu eingegeben werden — sonst könnte ein Admin es per
@@ -202,27 +212,31 @@ function validateMailConfig(input, existing = {}) {
 
     const i = src.imap || {};
     const pi = prev.imap || {};
+    const imapSec = i.security === undefined && i.tls === undefined ? "tls" : imapSecurity(i);
     const imap = {
       enabled: i.enabled === true,
       host: line(i.host, 253),
-      port: port(i.port, i.tls === false ? 143 : 993),
-      tls: i.tls !== false,
+      port: port(i.port, imapSec === "tls" || !imapSec ? 993 : 143),
+      security: imapSec || "tls",
       allowPlain: i.allowPlain === true,
       user: line(i.user, 254),
       folder: line(i.folder, 200) || "INBOX",
       passwordSet: !!pi.passwordEnc,
     };
-    const ip = takeSecret({ input: i.password, clear: i.clearPassword, prevEnc: pi.passwordEnc, prevSection: prev.imap, next: imap, bound: ["host", "port", "user", "tls"], field: "imap.password", max: 1000, value, errors });
+    if (!imapSec) errors["imap.security"] = "Unbekannte Verschlüsselung.";
+    // Alte Stände auf `security` abbilden, sonst verwirft der Vergleich das gespeicherte Passwort.
+    const prevImap = prev.imap ? { ...prev.imap, security: imapSecurity(prev.imap) || "tls" } : prev.imap;
+    const ip = takeSecret({ input: i.password, clear: i.clearPassword, prevEnc: pi.passwordEnc, prevSection: prevImap, next: imap, bound: ["host", "port", "user", "security"], field: "imap.password", max: 1000, value, errors });
     imap.passwordSet = ip.set;
     if (imap.enabled) {
       const imapHostErr = hostError(imap.host);
       if (imapHostErr) errors["imap.host"] = imapHostErr;
       if (Number.isNaN(imap.port)) errors["imap.port"] = "Port zwischen 1 und 65535.";
       if (!imap.user) errors["imap.user"] = "Bitte den Benutzernamen angeben.";
-      if (!imap.tls && !imap.allowPlain) errors["imap.allowPlain"] = "Ohne TLS nur mit dem Häkchen „internes Postfach ohne Verschlüsselung“.";
+      if (imap.security === "none" && !imap.allowPlain) errors["imap.allowPlain"] = "Ohne Verschlüsselung nur mit dem Häkchen „internes Postfach ohne Verschlüsselung“.";
       if (!imap.passwordSet) {
         errors["imap.password"] = ip.invalidated
-          ? "Server, Port, Benutzer oder TLS geändert — bitte das Passwort neu eingeben."
+          ? "Server, Port, Benutzer oder Verschlüsselung geändert — bitte das Passwort neu eingeben."
           : "Bitte das Passwort angeben.";
       }
     }
@@ -373,5 +387,5 @@ function validateNotify(input, getEvent) {
 
 module.exports = {
   WEEKDAYS, WEEKDAY_LABELS, MAX_ATTACHMENT_TOTAL,
-  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify, forbiddenHost,
+  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify, forbiddenHost, imapSecurity,
 };

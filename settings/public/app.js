@@ -387,6 +387,9 @@
     const kind = c.kind || "none";
     const radio = (val, label) => '<label class="check"><input type="radio" name="kind" value="' + val + '"' + (kind === val ? " checked" : "") + "> " + label + "</label>";
     const secOpt = (val, label) => '<option value="' + val + '"' + (s.security === val ? " selected" : "") + ">" + label + "</option>";
+    // Ältere Stände speichern bei IMAP nur das Häkchen `tls`.
+    const imapSec = i.security || (i.tls === false ? "none" : "tls");
+    const imapOpt = (val, label) => '<option value="' + val + '"' + (imapSec === val ? " selected" : "") + ">" + label + "</option>";
     return (
       '<form class="stack-lg" id="mail-form" novalidate autocomplete="off">' +
       '<section class="card stack"><h2>Art des Konnektors</h2>' +
@@ -399,7 +402,7 @@
       '<section class="card stack" data-kind="smtp"' + (kind === "smtp" ? "" : " hidden") + "><h2>Ausgang (SMTP)</h2>" +
       '<div class="field-row">' + textField("smtp.host", "Server", s.host, { placeholder: "smtp.firma.de" }) + textField("smtp.port", "Port", s.port, { inputmode: "numeric", placeholder: "587" }) + "</div>" +
       '<div class="field"><label for="f-smtp-security">Verschlüsselung</label><select id="f-smtp-security" name="smtp.security">' +
-      secOpt("starttls", "STARTTLS (Port 587)") + secOpt("tls", "TLS (Port 465)") + secOpt("none", "keine") + "</select></div>" +
+      secOpt("tls", "SSL/TLS (Port 465)") + secOpt("starttls", "STARTTLS (Port 587)") + secOpt("none", "keine") + "</select></div>" +
       '<label class="check plain-relay"' + (s.security === "none" ? "" : " hidden") + '><input type="checkbox" name="smtp.allowPlain"' + (s.allowPlain ? " checked" : "") + '> internes Relay ohne Verschlüsselung (nur im eigenen Netz)</label>' +
       '<div class="field-row">' + textField("smtp.user", "Benutzer", s.user, { autocomplete: "off" }) + "</div>" +
       secretField("smtp.password", "Passwort", s.password && s.password.set, "smtp.clearPassword") +
@@ -409,8 +412,9 @@
       '<label class="check"><input type="checkbox" name="imap.enabled"' + (i.enabled ? " checked" : "") + "> Eingang über IMAP abrufen</label>" +
       '<div class="stack imap-fields"' + (i.enabled ? "" : " hidden") + ">" +
       '<div class="field-row">' + textField("imap.host", "Server", i.host, { placeholder: "imap.firma.de" }) + textField("imap.port", "Port", i.port, { inputmode: "numeric", placeholder: "993" }) + "</div>" +
-      '<label class="check"><input type="checkbox" name="imap.tls"' + (i.tls !== false ? " checked" : "") + "> TLS</label>" +
-      '<label class="check"><input type="checkbox" name="imap.allowPlain"' + (i.allowPlain ? " checked" : "") + "> internes Postfach ohne Verschlüsselung (nur wenn TLS aus ist, nur im eigenen Netz)</label>" +
+      '<div class="field"><label for="f-imap-security">Verschlüsselung</label><select id="f-imap-security" name="imap.security">' +
+      imapOpt("tls", "SSL/TLS (Port 993)") + imapOpt("starttls", "STARTTLS (Port 143)") + imapOpt("none", "keine") + "</select></div>" +
+      '<label class="check plain-imap"' + (imapSec === "none" ? "" : " hidden") + '><input type="checkbox" name="imap.allowPlain"' + (i.allowPlain ? " checked" : "") + "> internes Postfach ohne Verschlüsselung (nur im eigenen Netz)</label>" +
       '<div class="field-row">' + textField("imap.user", "Benutzer", i.user) + textField("imap.folder", "Ordner", i.folder || "INBOX") + "</div>" +
       secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
       "</div></section>" +
@@ -507,6 +511,12 @@
       const port = form.querySelector('[name="smtp.port"]');
       if (!port.value || port.value === "587" || port.value === "465" || port.value === "25") port.value = sec.value === "tls" ? "465" : sec.value === "none" ? "25" : "587";
     });
+    const imapSec = form.querySelector('[name="imap.security"]');
+    imapSec.addEventListener("change", () => {
+      form.querySelector(".plain-imap").hidden = imapSec.value !== "none";
+      const port = form.querySelector('[name="imap.port"]');
+      if (!port.value || port.value === "993" || port.value === "143") port.value = imapSec.value === "tls" ? "993" : "143";
+    });
     const imapOn = form.querySelector('[name="imap.enabled"]');
     imapOn.addEventListener("change", () => { form.querySelector(".imap-fields").hidden = !imapOn.checked; });
     form.addEventListener("submit", async (ev) => {
@@ -517,7 +527,7 @@
       const body = { kind, inboundToTickets: chk("inboundToTickets") };
       if (kind === "smtp") {
         body.smtp = { host: val("smtp.host"), port: val("smtp.port"), security: val("smtp.security"), allowPlain: chk("smtp.allowPlain"), user: val("smtp.user"), password: val("smtp.password"), from: val("smtp.from"), clearPassword: chk("smtp.clearPassword") };
-        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), tls: chk("imap.tls"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
+        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), security: val("imap.security"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
       }
       if (kind === "m365") {
         body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), clearSecret: chk("m365.clearSecret") };

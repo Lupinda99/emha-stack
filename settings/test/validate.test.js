@@ -107,11 +107,29 @@ test("Server: Docker-Dienste, localhost, Loopback, Link-Local gesperrt; LAN erla
   }
 });
 
-test("IMAP ohne TLS nur mit Pflicht-Häkchen", () => {
+test("IMAP ohne Verschlüsselung nur mit Pflicht-Häkchen", () => {
   const smtp = { host: "smtp.firma.de", security: "tls", from: "a@b.de" };
-  const imap = { enabled: true, host: "imap.firma.de", port: 143, tls: false, user: "u", password: "p" };
+  const imap = { enabled: true, host: "imap.firma.de", port: 143, security: "none", user: "u", password: "p" };
   assert.ok(V.validateMailConfig({ kind: "smtp", smtp, imap }).errors["imap.allowPlain"]);
   assert.equal(V.validateMailConfig({ kind: "smtp", smtp, imap: { ...imap, allowPlain: true } }).errors, undefined);
+  // STARTTLS ist verschlüsselt und braucht kein Häkchen; Standardport 143.
+  const st = V.validateMailConfig({ kind: "smtp", smtp, imap: { ...imap, security: "starttls", port: "" } });
+  assert.equal(st.errors, undefined);
+  assert.equal(st.value.imap.port, 143);
+  assert.equal(st.value.imap.security, "starttls");
+  assert.ok(V.validateMailConfig({ kind: "smtp", smtp, imap: { ...imap, security: "ssl3" } }).errors["imap.security"]);
+});
+
+test("IMAP: alter Stand mit tls-Häkchen behält das Passwort, Wechsel auf STARTTLS verwirft es", () => {
+  const smtp = { host: "smtp.firma.de", security: "tls", from: "a@b.de" };
+  const prev = { smtp: { ...smtp, port: 465 }, imap: { enabled: true, host: "imap.firma.de", port: 993, tls: true, user: "it", passwordEnc: "v1:y" } };
+  const same = V.validateMailConfig({ kind: "smtp", smtp, imap: { enabled: true, host: "imap.firma.de", port: 993, security: "tls", user: "it" } }, prev);
+  assert.equal(same.errors, undefined);
+  assert.equal(same.value.imap.passwordSet, true);
+  const changed = V.validateMailConfig({ kind: "smtp", smtp, imap: { enabled: true, host: "imap.firma.de", port: 993, security: "starttls", user: "it" } }, prev);
+  assert.ok(changed.errors["imap.password"]);
+  assert.equal(V.imapSecurity({ tls: false }), "none");
+  assert.equal(V.imapSecurity({}), null);
 });
 
 test("Versand: höchstens 20 Empfänger (An + Cc)", () => {
