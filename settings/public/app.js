@@ -460,6 +460,7 @@
       secretField("m365.clientSecret", "Geheimer Clientschlüssel", m.clientSecret && m.clientSecret.set, "m365.clearSecret") +
       textField("m365.mailbox", "Postfach", m.mailbox, { type: "email", placeholder: "service@firma.de", hint: "UPN eines Benutzers oder ein freigegebenes Postfach." }) +
       '<label class="check"><input type="checkbox" name="m365.inbound"' + (m.inbound ? " checked" : "") + "> Posteingang lesen (braucht Mail.ReadWrite)</label>" +
+      textField("m365.dmarcFolder", "Ordner für DMARC-Berichte (optional)", m.dmarcFolder, { placeholder: "z. B. DMARC", hint: "Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet status sie aus (Monitor-Art „DMARC-Berichte“). Nachrichten in diesem Ordner werden als gelesen markiert, nie gelöscht. Braucht ebenfalls Mail.ReadWrite." }) +
       "</section>" +
       // Service Desk
       '<section class="card stack" data-kind-any' + (kind === "none" ? " hidden" : "") + "><h2>Service Desk</h2>" +
@@ -565,7 +566,7 @@
         body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), security: val("imap.security"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), dmarcFolder: val("imap.dmarcFolder"), clearPassword: chk("imap.clearPassword") };
       }
       if (kind === "m365") {
-        body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), clearSecret: chk("m365.clearSecret") };
+        body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), dmarcFolder: val("m365.dmarcFolder"), clearSecret: chk("m365.clearSecret") };
       }
       formError(form, "");
       try {

@@ -51,6 +51,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku**: Fristen-Erinnerungen mit Vorlaufstufen (Standard 60/30/7 Tage je Fristart, je Frist
   änderbar oder abschaltbar), täglich eine Sammelmail mit neu erreichten Stufen; der Wochen-Digest
   bleibt.
+- **status**: Monitor-Abhängigkeiten — ist der Eltern-Monitor (z. B. Firewall) gestört, laufen
+  Störungen dahinter als „Folge von …“ ohne eigene Alarmierung und gruppiert unter dem Eltern-Alarm;
+  im SLA-Bericht als Folge markiert. Öffentliche Statusseite mit Kundenlogo und optional „betreut
+  von“ mit Logo des IT-Betriebs.
+- **settings**: DMARC-Berichtsordner auch bei Microsoft 365 (Graph, Ordner per Name).
 - **runbooks**: Durchläufe nach Zeitplan (wöchentlich/monatlich/quartalsweise/jährlich, je
   Kundenauswahl, mit Zuständigen) automatisch starten, Mail „Runbook automatisch gestartet“;
   Regeln Ticket-Kategorie → Runbook, in der Ticketakte „Runbook starten“ per Klick, Durchlauf und

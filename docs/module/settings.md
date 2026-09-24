@@ -22,12 +22,17 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
    - *SMTP/IMAP (eigener Mailserver)*: Ausgang mit Server, Port, Verschlüsselung
      (SSL/TLS 465, STARTTLS 587 oder keine — nur mit ausdrücklichem Häkchen für ein internes
      Relay), Benutzer, Passwort, Absenderadresse. Eingang optional per IMAP (SSL/TLS 993,
-     STARTTLS 143 oder keine mit Häkchen), Ordner.
+     STARTTLS 143 oder keine mit Häkchen), Ordner, optional „Ordner für DMARC-Berichte".
    - *Microsoft 365*: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel und Postfach einer
-     App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`).
+     App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`), optional
+     „Ordner für DMARC-Berichte" (per Anzeigename gesucht, braucht ebenfalls `Mail.ReadWrite` —
+     auch wenn „Posteingang lesen" für den Service Desk aus bleibt). Fehlt die Berechtigung, sagt
+     „Verbindung testen" es klar (`Mail.ReadWrite`), nicht nur „fehlgeschlagen".
    „Verbindung testen" und „Testmail an mich" prüfen die Einrichtung.
-   Optional „Ordner für DMARC-Berichte": settings wertet die Sammelberichte darin aus und stellt
-   sie status bereit (siehe status.md, Abschnitt DMARC-Berichte).
+   Der DMARC-Ordner steht bei beiden Konnektor-Arten zur Verfügung: settings wertet die
+   Sammelberichte darin aus (per IMAP oder über Microsoft Graph, je nach gewählter Art) und stellt
+   sie status bereit (siehe status.md, Abschnitt DMARC-Berichte). Bei M365 darf der Ordner nicht
+   „Inbox" heißen — dort liest bereits der Service-Desk-Eingang.
 3. **Service Desk**: „Eingehende Mails als Tickets übernehmen" leitet das Postfach an tickets.
 4. **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen per Mail, ohne Konnektor
    einmalig angezeigt), Gruppen/Werkzeuge zuweisen, Passwort zurücksetzen, deaktivieren.

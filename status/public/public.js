@@ -20,6 +20,24 @@ function dailyBarHtml(bars) {
   </div>`;
 }
 
+// Ein Logo, das es nicht gibt (404) oder das kaputt ist, bleibt einfach versteckt — kein
+// natives Bild-Platzhaltersymbol, kein Inline-Handler (CSP `script-src 'self'`).
+// `shown` wird erst aufgerufen, wenn das Bild wirklich geladen ist — ohne hinterlegtes Logo
+// (404) bleibt alles verborgen, auch eine Beschriftung wie „betreut von“.
+function wireLogo(img, url, alt, shown) {
+  if (!url) {
+    img.hidden = true;
+    return;
+  }
+  img.alt = alt;
+  img.addEventListener("error", () => { img.hidden = true; });
+  img.addEventListener("load", () => {
+    img.hidden = false;
+    if (shown) shown();
+  });
+  img.src = url;
+}
+
 async function init() {
   const token = location.pathname.split("/").filter(Boolean).pop();
   const main = document.getElementById("public-main");
@@ -29,6 +47,12 @@ async function init() {
     const data = await res.json();
     document.title = data.title;
     document.getElementById("page-title").textContent = data.title;
+    wireLogo(document.getElementById("customer-logo"), data.logoUrl, `Logo — ${data.title}`);
+    if (data.operatorLogoUrl) {
+      wireLogo(document.getElementById("operator-logo"), data.operatorLogoUrl, "Logo des betreuenden IT-Betriebs", () => {
+        document.getElementById("public-footer").hidden = false;
+      });
+    }
 
     const maintenanceActive = data.maintenance.filter((m) => m.active);
     main.innerHTML = `

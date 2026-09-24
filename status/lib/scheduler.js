@@ -13,6 +13,7 @@ const { sendToChannel } = require("./alerts");
 const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
 const { emitStackEvent } = require("./events");
 const { notifyTransition } = require("./mail-notify");
+const { consequenceOf } = require("./dependencies");
 
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${process.env.DOMAIN || "localhost"}`;
 const BRAND_NAME = process.env.BRAND_NAME || process.env.DOMAIN || "";
@@ -118,6 +119,14 @@ function loadState(db, monitorId) {
   return { state: row.state, consecutiveFail: row.consecutiveFail, consecutiveOk: row.consecutiveOk, flapTransitions: JSON.parse(row.flapTransitions || "[]") };
 }
 
+// Statt eines Alarms über Kanäle/Mail ein Eintrag im Änderungslog — sichtbar im Reiter „Alarme",
+// aber ohne dass irgendjemand geweckt wird. `channel_id` bleibt NULL (kein Kanal war beteiligt).
+function logSuppressed(db, monitor, consequence, now) {
+  db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, NULL, 'suppressed', ?, 1, ?)").run(
+    monitor.id, now, `Folge von „${consequence.name}“ — kein eigener Alarm`
+  );
+}
+
 async function dispatchAlerts(db, monitor, kind, detail, now) {
   const rules = db.prepare("SELECT * FROM alert_rules WHERE monitor_id = ? OR monitor_id IS NULL").all(monitor.id);
   if (rules.length === 0) return;
@@ -149,6 +158,10 @@ async function runEscalations(db, now) {
     .prepare(`SELECT m.* FROM monitors m JOIN monitor_state s ON s.monitor_id = m.id WHERE s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id")}`)
     .all();
   for (const monitor of downMonitors) {
+    // Eine Folgestörung eskaliert nicht gesondert — sie hat ja nie einen eigenen Alarm bekommen,
+    // den man erinnern müsste. Ist der Eltern-Monitor inzwischen wieder da, zählt dieser Monitor ab
+    // dem nächsten Tick wieder normal mit (kein Zustand hier gespeichert, jede Prüfung ist frisch).
+    if (consequenceOf(db, monitor)) continue;
     const rules = db.prepare("SELECT * FROM alert_rules WHERE (monitor_id = ? OR monitor_id IS NULL) AND (escalate_after_minutes IS NOT NULL OR repeat_minutes IS NOT NULL)").all(monitor.id);
     if (rules.length === 0) continue;
     const incident = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id);
@@ -245,6 +258,17 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   // client/stack-events.js). `emit()` schreibt für SQLite synchron, passt also hinein.
   // Der Alarmversand bleibt bewusst draußen — er spricht mit dem Netz und darf keine
   // Schreibsperre halten.
+  // Hängt dieser Monitor an einem Eltern-Monitor, der gerade selbst gestört ist, ist eine neue
+  // Störung hier eine FOLGE davon: kein eigener Alarm über Kanäle oder die persönliche Mail — der
+  // Ausfall wird trotzdem ganz normal als Vorfall geführt (Verfügbarkeit, Attention Queue), nur
+  // still. `consequence` wird auch für die Wiederherstellung gebraucht: ob DIESE Störung beim
+  // Öffnen als Folge markiert war, entscheidet — nicht der (möglicherweise inzwischen andere)
+  // Zustand des Eltern-Monitors im Moment der Erholung.
+  const consequence = transition === "down" ? consequenceOf(db, monitor) : null;
+  const openIncidentBefore =
+    transition === "up" ? db.prepare("SELECT started_at, consequence_of_id FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id) : null;
+  const wasConsequence = !!(openIncidentBefore && openIncidentBefore.consequence_of_id != null);
+
   const writeTransition = db.transaction(() => {
     db.prepare(
       `UPDATE monitor_state SET state = ?, consecutive_fail = ?, consecutive_ok = ?, last_change_at = ?, last_check_at = ?, last_up = ?, last_latency_ms = ?, last_detail = ?, last_meta = ?, flap_transitions = ? WHERE monitor_id = ?`
@@ -255,7 +279,7 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     if (result.up) db.prepare("UPDATE monitor_state SET last_ok_at = ? WHERE monitor_id = ?").run(now, monitor.id);
 
     if (transition === "down") {
-      db.prepare("INSERT INTO incidents (monitor_id, started_at, cause) VALUES (?, ?, ?)").run(monitor.id, now, result.detail || null);
+      db.prepare("INSERT INTO incidents (monitor_id, started_at, cause, consequence_of_id) VALUES (?, ?, ?, ?)").run(monitor.id, now, result.detail || null, consequence ? consequence.id : null);
       emitTransitionEvent(db, monitor, "down", result.detail, now);
     } else if (transition === "up") {
       db.prepare("UPDATE incidents SET resolved_at = ? WHERE monitor_id = ? AND resolved_at IS NULL").run(now, monitor.id);
@@ -267,10 +291,16 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     }
   });
   // Beginn des Vorfalls, der gleich geschlossen wird — für „Dauer der Störung" in der Mail.
-  const openIncident = transition === "up" ? db.prepare("SELECT started_at FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id) : null;
+  const openIncident = transition === "up" ? openIncidentBefore : null;
   writeTransition();
 
-  if (transition) {
+  // Folgestörungen bekommen weder die persönliche Mail noch einen Kanal-Alarm — weder beim
+  // Auftreten noch bei der Erholung (die käme sonst ohne vorausgegangene Meldung aus heiterem
+  // Himmel). Stattdessen ein stiller Hinweis im Änderungslog, damit die Unterdrückung nachvollzogen
+  // werden kann.
+  const suppressed = transition === "down" ? consequence : transition === "up" && wasConsequence ? openIncidentBefore : null;
+
+  if (transition && !suppressed) {
     // Persönliche Mail an tool-status über settings (lib/mail-notify.js), läuft im Hintergrund.
     const customer = monitor.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(monitor.customer_id) : null;
     notifyTransition({
@@ -280,8 +310,9 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   }
 
   if (transition === "down") {
-    await dispatchAlerts(db, monitor, "down", result.detail, now);
-  } else if (transition === "up") {
+    if (consequence) logSuppressed(db, monitor, consequence, now);
+    else await dispatchAlerts(db, monitor, "down", result.detail, now);
+  } else if (transition === "up" && !wasConsequence) {
     await dispatchAlerts(db, monitor, "up", result.detail, now);
   }
 

@@ -90,7 +90,7 @@ test("Migration ist idempotent: central_id/number/active/central_version stehen 
   assert.doesNotThrow(() => migrate(db));
   assert.doesNotThrow(() => migrate(db));
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6], "schema_version bekommt jede Migration nur einmal");
+  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9], "schema_version bekommt jede Migration nur einmal");
   // customers.created_at bekam per Rebuild ein DEFAULT (siehe lib/db.js) — ein Insert wie
   // sqliteAdapter.insert() ihn ausführt (ohne created_at) darf nicht mehr scheitern.
   assert.doesNotThrow(() => db.prepare("INSERT INTO customers (name, central_id, number, active, central_version) VALUES (?, ?, ?, ?, ?)").run("Migrationstest GmbH", null, null, 1, null));

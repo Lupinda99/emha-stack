@@ -278,7 +278,10 @@ async function verify(db, { deps = {}, timeoutMs = SEND_TIMEOUT_MS } = {}) {
       results.push((await withTimeout(a.out.verify(), timeoutMs, "SMTP")).detail);
       if (a.in) results.push((await withTimeout(a.in.verify(), timeoutMs, "IMAP")).detail);
     } else {
-      results.push((await withTimeout(a.graph.verify({ inbound: !!cfg.m365.inbound }), timeoutMs, "Microsoft 365")).detail);
+      // Mail.ReadWrite wird für den Posteingang UND für den DMARC-Ordner gebraucht (beides liest im
+      // selben Postfach) — „Verbindung testen" prüft die Berechtigung also auch dann, wenn nur der
+      // DMARC-Ordner eingerichtet ist, nicht der Service-Desk-Eingang.
+      results.push((await withTimeout(a.graph.verify({ inbound: !!(cfg.m365.inbound || cfg.m365.dmarcFolder) }), timeoutMs, "Microsoft 365")).detail);
     }
     recordRuntime(db, { lastVerifiedAt: Date.now(), lastVerifyError: null });
     return { ok: true, detail: results.join(" ") };
@@ -290,13 +293,24 @@ async function verify(db, { deps = {}, timeoutMs = SEND_TIMEOUT_MS } = {}) {
 }
 
 // Eingangsquelle für lib/inbound.js, oder null, wenn der zentrale Eingang nicht aktiv ist.
-// DMARC-Sammelberichte (lib/dmarc.js): derselbe IMAP-Zugang, aber der eigene Ordner. Unabhängig
-// davon, ob der Service-Desk-Eingang an ist.
+// DMARC-Sammelberichte (lib/dmarc.js): derselbe Postfach-Zugang, aber der eigene Ordner —
+// unabhängig davon, ob der Service-Desk-Eingang an ist. Zwei Wege: SMTP/IMAP (eigener Ordner per
+// Name, siehe smtp.js) oder Microsoft 365 über Graph (Ordner ebenfalls per Anzeigename, siehe
+// graph.js' `folderSegment`). Beide liefern dieselbe Schnittstelle nach draußen (`source.fetchUnread`),
+// lib/dmarc.js unterscheidet die Quelle nicht.
 function dmarcSource(db, deps = {}) {
   const cfg = stored(db);
-  if (cfg.kind !== "smtp" || !inboundSourceConfigured(cfg) || !cfg.imap.dmarcFolder) return null;
-  const imap = { ...cfg.imap, folder: cfg.imap.dmarcFolder };
-  return { source: createImap(imap, secret(cfg, "imap.password"), deps), scrub: (m) => scrub(cfg, m), folder: imap.folder };
+  if (cfg.kind === "smtp") {
+    if (!inboundSourceConfigured(cfg) || !cfg.imap.dmarcFolder) return null;
+    const imap = { ...cfg.imap, folder: cfg.imap.dmarcFolder };
+    return { source: createImap(imap, secret(cfg, "imap.password"), deps), scrub: (m) => scrub(cfg, m), folder: imap.folder };
+  }
+  if (cfg.kind === "m365") {
+    if (!cfg.m365 || !cfg.m365.dmarcFolder || !isConfigured(cfg)) return null;
+    const g = createGraph({ ...cfg.m365, clientSecret: secret(cfg, "m365.clientSecret"), folder: cfg.m365.dmarcFolder }, deps);
+    return { source: g, scrub: (m) => scrub(cfg, m), folder: cfg.m365.dmarcFolder };
+  }
+  return null;
 }
 
 function inboundSource(db, deps = {}) {
