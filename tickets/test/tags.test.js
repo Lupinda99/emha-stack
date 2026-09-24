@@ -165,3 +165,14 @@ test("Signatur: Länge begrenzt, wird gespeichert und zurückgeliefert", async (
   assert.equal(r.status, 200);
   assert.equal((await call("GET", "/api/settings")).data.signature, "Anna Schmidt\nService Desk");
 });
+
+test("Monatsbericht automatisch versenden: Vorgabe aus, nur Administratoren schalten um (Paket Q)", async () => {
+  assert.equal((await call("GET", "/api/settings")).data.reportMonthlyAuto, false);
+  assert.equal((await call("PUT", "/api/settings/report-monthly-auto", { body: { enabled: "ja" } })).status, 400);
+  assert.equal((await call("PUT", "/api/settings/report-monthly-auto", { body: { enabled: true }, headers: USER })).status, 403);
+  const r = await call("PUT", "/api/settings/report-monthly-auto", { body: { enabled: true } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.reportMonthlyAuto, true);
+  assert.equal((await call("GET", "/api/settings")).data.reportMonthlyAuto, true);
+  await call("PUT", "/api/settings/report-monthly-auto", { body: { enabled: false } });
+});

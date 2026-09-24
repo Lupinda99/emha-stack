@@ -93,6 +93,23 @@ function catchUp(currentMs, plan, now = Date.now()) {
   return next;
 }
 
+// Alle Termine eines Plans in [fromMs, toMs) — für den Wartungskalender (Paket Q, Ausbau-Runde
+// 2026-09-24). Reine Datumsrechnung wie firstRunAt()/advance() oben, unabhängig vom in der
+// Datenbank gespeicherten next_run_at: der Kalender zeigt auch vergangene und weiter entfernte
+// Monate, nicht nur den je Plan nächsten Termin. `limit` deckelt die Schleife wie bei catchUp().
+function occurrencesInRange(plan, fromMs, toMs, { limit = 500 } = {}) {
+  const out = [];
+  if (!(toMs > fromMs)) return out;
+  let next = firstRunAt(plan, fromMs);
+  let i = 0;
+  while (next != null && next < toMs && i < limit) {
+    out.push(next);
+    next = advance(next, plan);
+    i += 1;
+  }
+  return out;
+}
+
 // Beschreibung des Takts als Satz — steht so in der Verwaltung und im Verlaufseintrag.
 const WEEKDAY_NAMES = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
 
@@ -104,4 +121,4 @@ function describe({ interval, weekday, dayOfMonth }) {
   return "";
 }
 
-module.exports = { INTERVALS, RUN_HOUR_UTC, DAY_MS, WEEKDAY_NAMES, firstRunAt, advance, catchUp, due, describe, isoWeekday };
+module.exports = { INTERVALS, RUN_HOUR_UTC, DAY_MS, WEEKDAY_NAMES, firstRunAt, advance, catchUp, due, describe, isoWeekday, occurrencesInRange };

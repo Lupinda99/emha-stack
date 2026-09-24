@@ -39,6 +39,21 @@ function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// Perzentil einer Zahlenliste (lineare Interpolation zwischen den beiden nächsten Rängen, wie
+// Excel/NumPy Standard, "R-7"). Für p=50 identisch mit median() oben. Leere Liste: kein Wert
+// (null), nicht 0 — wie bei median() ist "keine Daten" etwas anderes als "null Stunden".
+function percentile(values, p) {
+  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  if (sorted.length === 1) return sorted[0];
+  const rank = (Math.max(0, Math.min(100, p)) / 100) * (sorted.length - 1);
+  const lower = Math.floor(rank);
+  const upper = Math.ceil(rank);
+  if (lower === upper) return sorted[lower];
+  const frac = rank - lower;
+  return sorted[lower] + frac * (sorted[upper] - sorted[lower]);
+}
+
 function monthKey(ms) {
   const d = new Date(ms);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -82,16 +97,18 @@ function ticketsByCustomerMonth(db, { start, end }) {
 // --- Durchlaufzeit ------------------------------------------------------------------------------
 // Gezählt werden Tickets, die IM Zeitraum gelöst wurden (nicht die im Zeitraum angelegten): sonst
 // wäre die Zahl für den laufenden Monat immer zu gut, weil die langen Fälle noch offen sind.
-function cycleTime(db, { start, end }) {
+// `customerId` (optional) schränkt auf einen Kunden ein — für den Monatsbericht (lib/monthly-report.js);
+// ohne Angabe unverändert wie bisher über alle Kunden.
+function cycleTime(db, { start, end }, customerId = null) {
   const rows = db
     .prepare(
       `SELECT t.priority, t.created_at AS createdAt, COALESCE(t.resolved_at, t.closed_at) AS doneAt
          FROM tickets t
         WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
           AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
-          AND ${ACTIVE_CUSTOMER}`
+          AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`
     )
-    .all(start, end);
+    .all(...(customerId ? [start, end, customerId] : [start, end]));
   const all = rows.map((r) => r.doneAt - r.createdAt);
   const byPriority = {};
   for (const r of rows) {
@@ -104,18 +121,45 @@ function cycleTime(db, { start, end }) {
     count: rows.length,
     medianMs: medianAll,
     medianHours: asHours(medianAll),
+    // 90.-Perzentil zusätzlich zum Median (Monatsbericht, lib/monthly-report.js) — der Median
+    // allein verdeckt einzelne sehr langsame Fälle, die dem Kunden trotzdem aufgefallen sind.
+    p90Hours: asHours(percentile(all, 90)),
     byPriority: Object.fromEntries(
       Object.entries(byPriority).map(([p, list]) => [p, { count: list.length, medianHours: asHours(median(list)) }])
     ),
   };
 }
 
+// --- Reaktionszeit --------------------------------------------------------------------------------
+// Wie cycleTime() oben (im Zeitraum gelöste Tickets), aber die Zeit bis zur ERSTEN öffentlichen
+// Antwort (first_response_at), nicht bis zur Lösung. Ein Ticket ohne first_response_at (nie
+// beantwortet, direkt gelöst) fließt nicht ein — „keine Reaktion nötig" ist keine Reaktionszeit.
+function responseTime(db, { start, end }, customerId = null) {
+  const rows = db
+    .prepare(
+      `SELECT t.created_at AS createdAt, t.first_response_at AS firstResponseAt
+         FROM tickets t
+        WHERE COALESCE(t.resolved_at, t.closed_at) IS NOT NULL
+          AND COALESCE(t.resolved_at, t.closed_at) >= ? AND COALESCE(t.resolved_at, t.closed_at) < ?
+          AND t.first_response_at IS NOT NULL
+          AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`
+    )
+    .all(...(customerId ? [start, end, customerId] : [start, end]));
+  const all = rows.map((r) => r.firstResponseAt - r.createdAt);
+  const asHours = (ms) => (ms == null ? null : round1(ms / 3600000));
+  const medianAll = median(all);
+  return { count: all.length, medianHours: asHours(medianAll), p90Hours: asHours(percentile(all, 90)) };
+}
+
 // --- SLA-Quote ----------------------------------------------------------------------------------
 // Quote = eingehalten / entschieden. „Entschieden" heißt: die Frist ist entweder erfüllt oder
 // verletzt. Ein noch laufendes Ticket, dessen Frist weder erreicht noch überschritten ist, zählt
 // in keine der beiden Richtungen — sonst schönte jede frische Anlage die Quote.
-function slaQuote(db, { start, end }, now = Date.now()) {
-  const rows = db.prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}`).all(start, end);
+// `customerId` (optional) wie bei cycleTime() — für den Monatsbericht.
+function slaQuote(db, { start, end }, now = Date.now(), customerId = null) {
+  const rows = db
+    .prepare(`SELECT t.* FROM tickets t WHERE t.created_at >= ? AND t.created_at < ? AND ${ACTIVE_CUSTOMER}${customerId ? " AND t.customer_id = ?" : ""}`)
+    .all(...(customerId ? [start, end, customerId] : [start, end]));
   const tally = { response: { met: 0, missed: 0 }, resolve: { met: 0, missed: 0 } };
   for (const row of rows) {
     const sla = ticketSla(row, now);
@@ -168,7 +212,9 @@ function utilization(db, from, to) {
 // Je Zeitart erfasste und abgerechnete Dauer (Takt + Faktor), dazu die Kreuzungen Mitarbeiter ×
 // Zeitart und Kunde × Zeitart. Abgerechnet wird über AT.entryBilling — dieselbe Funktion, die der
 // Leistungsnachweis benutzt; für einen Kunden und Zeitraum stimmen die Zahlen deshalb überein.
-function activityBreakdown(db, from, to) {
+// `customerId` (optional) schränkt auf einen Kunden ein — für den Monatsbericht; ohne Angabe
+// unverändert wie bisher über alle Kunden (Reiter „Berichte").
+function activityBreakdown(db, from, to, customerId = null) {
   const types = AT.typeMap(db);
   const rows = db
     .prepare(
@@ -176,9 +222,9 @@ function activityBreakdown(db, from, to) {
          FROM time_entries e
          JOIN customers c ON c.id = e.customer_id
          LEFT JOIN users_seen u ON u.username = e.author
-        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME}`
+        WHERE e.worked_on >= ? AND e.worked_on <= ? AND ${ACTIVE_CUSTOMER_TIME}${customerId ? " AND e.customer_id = ?" : ""}`
     )
-    .all(from, to);
+    .all(...(customerId ? [from, to, customerId] : [from, to]));
   const empty = () => ({ minutes: 0, billedMinutes: 0, entries: 0 });
   const add = (acc, m, billed) => { acc.minutes += m; acc.billedMinutes += billed; acc.entries += 1; };
   const byType = new Map();
@@ -344,7 +390,7 @@ function toCsv(report, table) {
 }
 
 module.exports = {
-  rangeMs, validateRange, median, monthKey,
-  ticketsByCustomerMonth, cycleTime, slaQuote, utilization, activityBreakdown, topCategories, overview,
+  rangeMs, validateRange, median, percentile, monthKey,
+  ticketsByCustomerMonth, cycleTime, responseTime, slaQuote, utilization, activityBreakdown, topCategories, overview,
   toCsv, buildCsv, CSV_TABLES,
 };

@@ -456,12 +456,14 @@ const DAILY_TABS = ["overview", "tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
   report: { title: "Leistungsnachweis", group: "Abrechnung" },
+  monatsbericht: { title: "Monatsberichte", group: "Abrechnung" },
   stats: { title: "Berichte", group: "Abrechnung" },
   contracts: { title: "Verträge", group: "Stammdaten" },
   customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
   kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", adminOnly: true },
+  kalender: { title: "Wartungskalender", group: "System" },
   automationen: { title: "Automationen", group: "System", adminOnly: true },
   wartungsplaene: { title: "Wartungspläne", group: "System", adminOnly: true },
   email: { title: "E-Mail-Eingang", group: "System", adminOnly: true },
@@ -557,6 +559,7 @@ function moduleMenuItemsHtml() {
       link("#/report", "Leistungsnachweis"),
       link("#/report?export=invoice", "Rechnungs-Export (CSV)"),
       link("#/stats", "Berichte"),
+      link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF"),
     ]],
     ["Stammdaten", [
       link("#/contracts", "Verträge"),
@@ -567,6 +570,7 @@ function moduleMenuItemsHtml() {
     ]],
     ["System", [
       allowed("automationen") ? link("#/automationen", "Automationen") : "",
+      link("#/kalender", "Wartungskalender"),
       allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
       allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
@@ -678,6 +682,12 @@ async function renderPage(tab, query) {
   if (tab === "report") {
     setPageHeader(tab);
     await renderReport({ focusInvoice: params.get("export") === "invoice" });
+  } else if (tab === "monatsbericht") {
+    setPageHeader(tab);
+    await renderMonatsbericht(await resolveCustomerParam(params.get("customer")));
+  } else if (tab === "kalender") {
+    setPageHeader(tab);
+    await renderKalender(await resolveCustomerParam(params.get("customer")));
   } else if (tab === "stats") {
     setPageHeader(tab);
     await renderStats();
@@ -715,7 +725,7 @@ async function renderPage(tab, query) {
     await renderAdmin(["mail", "sig"]);
   } else {
     setPageHeader(tab);
-    await renderAdmin(["sla"]);
+    await renderAdmin(["sla", "reportauto"]);
   }
 }
 
@@ -3060,7 +3070,7 @@ async function renderCustomers() {
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
       <td>${c.formEnabled ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
-      <td><div class="cluster"><button type="button" class="btn btn-ghost btn-sm customer-edit-btn" data-id="${c.id}">Bearbeiten</button><button type="button" class="btn btn-ghost btn-sm customer-form-btn" data-id="${c.id}">Meldeformular</button>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm customer-delete-btn" data-id="${c.id}">Deaktivieren</button>` : ""}</div></td>
+      <td><div class="cluster"><button type="button" class="btn btn-ghost btn-sm customer-edit-btn" data-id="${c.id}">Bearbeiten</button><button type="button" class="btn btn-ghost btn-sm customer-form-btn" data-id="${c.id}">Meldeformular</button><a class="btn btn-ghost btn-sm" href="#/monatsbericht?customer=${c.id}">Monatsbericht</a>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm customer-delete-btn" data-id="${c.id}">Deaktivieren</button>` : ""}</div></td>
     </tr>`).join("")}</tbody>
   </table></div>`;
   body.querySelectorAll(".customer-edit-btn").forEach((b) => b.addEventListener("click", () => openCustomerDialog(customersCache.find((c) => c.id === Number(b.dataset.id)))));
@@ -3374,6 +3384,238 @@ async function loadReport({ focusInvoice = false } = {}) {
   if (focusInvoice) document.getElementById("rp-invoice").focus();
 }
 
+// --- Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24) ----------------------------------------------
+// Vormonat als Vorgabe (im Browser gerechnet; Format/Zukunft prüft der Server ohnehin noch einmal).
+function defaultReportMonth() {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+let monatsberichtState = { customerId: "", month: "" };
+const MONTHLY_SLA_LABELS = { erfuellt: "✓ erfüllt", teilweise: "! teilweise verletzt", offen: "keine Daten" };
+
+async function renderMonatsbericht(customerParam) {
+  await loadCustomers();
+  if (customerParam) monatsberichtState = { customerId: String(customerParam), month: monatsberichtState.month || defaultReportMonth() };
+  if (!monatsberichtState.month) monatsberichtState.month = defaultReportMonth();
+  view.innerHTML = `
+    <form class="card report-form" id="mb-form">
+      <p class="muted">SLA- und Leistungsbericht eines Kunden für einen Kalendermonat: Kennzahlen, Ticketliste, Kontingent und Tätigkeiten je Mitarbeiter — mit Logos als PDF, wie der Leistungsnachweis.</p>
+      <div class="field-row">
+        ${field(`<label for="mb-customer">Kunde <span aria-hidden="true">*</span></label>`, `<select id="mb-customer" required>${customerOptionsHtml(monatsberichtState.customerId)}</select>`)}
+        ${field(`<label for="mb-month">Monat</label>`, `<input id="mb-month" type="month" required value="${monatsberichtState.month}" max="${todayIso().slice(0, 7)}">`)}
+      </div>
+      <p class="field-error form-error" hidden></p>
+      <div class="actions" style="justify-content:flex-start;">
+        <button type="submit" class="btn btn-primary">Anzeigen</button>
+        <a class="btn btn-ghost" id="mb-zip" href="/api/reports/monatsberichte.zip?month=${monatsberichtState.month}">${DOWNLOAD_ICON} Alle als ZIP</a>
+      </div>
+    </form>
+    <div id="mb-body" style="margin-top:var(--space-5);"></div>
+  `;
+  const form = document.getElementById("mb-form");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    monatsberichtState = { customerId: document.getElementById("mb-customer").value, month: document.getElementById("mb-month").value };
+    document.getElementById("mb-zip").href = `/api/reports/monatsberichte.zip?month=${monatsberichtState.month}`;
+    if (!monatsberichtState.customerId) { showFormError(form, "Bitte einen Kunden wählen."); return; }
+    showFormError(form, "");
+    await loadMonatsbericht();
+  });
+  document.getElementById("mb-month").addEventListener("change", (e) => {
+    document.getElementById("mb-zip").href = `/api/reports/monatsberichte.zip?month=${e.target.value}`;
+  });
+  if (monatsberichtState.customerId) {
+    await loadMonatsbericht();
+    return;
+  }
+  document.getElementById("mb-body").innerHTML = customersCache.length === 0
+    ? `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Ein Monatsbericht braucht einen Kunden mit Tickets oder Tätigkeiten.</p></div>`
+    : `<div class="empty-state"><h2>Kunde und Monat wählen</h2><p>Dann erscheinen hier Kennzahlen, SLA-Einhaltung, Ticketliste und Tätigkeiten — mit PDF-Download.</p></div>`;
+}
+
+function monthlySlaHtml(s, label) {
+  if (s.percent == null) return `<div><dt>SLA ${label}</dt><dd><span class="status-unknown">${MONTHLY_SLA_LABELS.offen}</span></dd></div>`;
+  const key = s.percent >= 100 ? "erfuellt" : "teilweise";
+  const cls = s.percent >= 100 ? "status-ok" : "status-warn";
+  return `<div><dt>SLA ${label}</dt><dd><span class="${cls}">${MONTHLY_SLA_LABELS[key]}</span> ${s.percent.toLocaleString("de-DE", { maximumFractionDigits: 1 })} % <span class="muted">(${s.met} von ${s.decided} entschieden)</span></dd></div>`;
+}
+
+async function loadMonatsbericht() {
+  const body = document.getElementById("mb-body");
+  body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Monatsbericht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div></div>`;
+  const qs = new URLSearchParams({ customerId: monatsberichtState.customerId, month: monatsberichtState.month }).toString();
+  let r;
+  try {
+    r = await api(`/api/reports/monatsbericht?${qs}`);
+  } catch (err) {
+    body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  const t = r.tickets;
+  const activityRows = [];
+  for (const u of r.activities.byUser) {
+    for (const code of Object.keys(u.types)) {
+      const cell = u.types[code];
+      const type = r.activities.types.find((g) => g.code === code);
+      activityRows.push({ author: u.authorName, code, label: type ? type.label : code, billable: type ? type.billable : true, minutes: cell.minutes, billedMinutes: cell.billedMinutes });
+    }
+  }
+  body.innerHTML = `
+    <div class="report-head">
+      <h1>Monatsbericht ${escapeHtml(r.customer.name)}</h1>
+      <p>${escapeHtml(r.monthLabel)} · erstellt ${fmtDate(r.generatedAt)} · ${escapeHtml(me.brandName || "")}</p>
+    </div>
+    <div class="toolbar no-print report-actions">
+      <h2 style="margin:0;">${escapeHtml(r.customer.name)} <span class="muted">${escapeHtml(r.monthLabel)}</span></h2>
+      <span class="spacer"></span>
+      <a class="btn btn-ghost btn-sm" href="/api/reports/monatsbericht?${qs}&format=pdf" download>${DOWNLOAD_ICON} PDF</a>
+      <button type="button" class="btn btn-ghost btn-sm" id="mb-print">${PRINT_ICON} Drucken</button>
+    </div>
+    <ul class="kpi-grid kpi-row" aria-label="Tickets im Monat">
+      <li><div class="kpi is-neutral"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
+      <li><div class="kpi is-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
+      <li><div class="kpi is-neutral"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
+    </ul>
+    <section class="card" style="margin-top:var(--space-4);">
+      <h3>Reaktions- und Lösungszeit</h3>
+      <div class="facts">
+        <div><dt>Reaktionszeit Median</dt><dd>${r.responseTime.medianHours != null ? `${r.responseTime.medianHours.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : "keine Daten"}</dd></div>
+        <div><dt>Reaktionszeit 90 % der Fälle</dt><dd>${r.responseTime.p90Hours != null ? `${r.responseTime.p90Hours.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : "keine Daten"}</dd></div>
+        <div><dt>Lösungszeit Median</dt><dd>${r.resolutionTime.medianHours != null ? `${r.resolutionTime.medianHours.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : "keine Daten"}</dd></div>
+        <div><dt>Lösungszeit 90 % der Fälle</dt><dd>${r.resolutionTime.p90Hours != null ? `${r.resolutionTime.p90Hours.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : "keine Daten"}</dd></div>
+        ${monthlySlaHtml(r.sla.response, "Reaktion")}
+        ${monthlySlaHtml(r.sla.resolve, "Lösung")}
+      </div>
+    </section>
+    ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Kontingentverbrauch im Monat</h3><div class="table-wrap"><table class="data-table">
+      <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Verbrauch im Monat</th><th scope="col" class="num">Betrag</th><th scope="col">Ablauf</th></tr></thead>
+      <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td>${quotaHtml(c.usageInMonth)}</td><td class="num">${c.amountInMonth != null ? c.amountInMonth.toLocaleString("de-DE", { style: "currency", currency: "EUR" }) : "—"}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
+    </table></div></section>` : ""}
+    <section class="card" style="margin-top:var(--space-4);">
+      <h3>Tickets im Monat</h3>
+      ${t.list.length === 0 ? `<p class="muted">Keine Tickets im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets im Berichtsmonat</caption>
+        <thead><tr><th scope="col">Ticket</th><th scope="col">Kategorie</th><th scope="col">Priorität</th><th scope="col">Status</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
+        <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="mono">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
+      </table></div>`}
+    </section>
+    <section class="card" style="margin-top:var(--space-4);">
+      <h3>Tätigkeiten je Mitarbeiter und Zeitart</h3>
+      ${activityRows.length === 0 ? `<p class="muted">Keine Tätigkeiten im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tätigkeiten je Mitarbeiter und Zeitart</caption>
+        <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
+        <tbody>${activityRows.map((a) => `<tr><td>${escapeHtml(a.author)}</td><td>${activityPillHtml(a.code, { label: a.label })}</td><td>${a.billable ? "abrechenbar" : "ohne Berechnung"}</td><td class="num">${fmtHm(a.minutes)}</td><td class="num">${a.billable ? fmtHm(a.billedMinutes) : "—"}</td></tr>`).join("")}</tbody>
+      </table></div>`}
+    </section>
+  `;
+  document.getElementById("mb-print").addEventListener("click", () => window.print());
+}
+
+// --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24) --------------------------------------------
+// Monatsraster (Liste auf schmalen Schirmen per CSS, siehe .cal-list/.cal-grid), Filter Kunde und
+// Zuständig, heute markiert (mit Wort, nicht nur Farbe). Klick öffnet den Wartungsplan — bei
+// Administratoren direkt im Bearbeiten-Dialog, sonst auf der Verwaltungsseite (dort steht, warum
+// sie ihn nicht ändern können).
+let kalenderState = { customerId: "", assignee: "", year: 0, month: 0 };
+
+function kalenderMonthBounds(year, month0) {
+  const from = new Date(year, month0, 1);
+  const to = new Date(year, month0 + 1, 1);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return { from: iso(from), to: iso(new Date(to.getTime() - 86400000)) };
+}
+
+async function renderKalender(customerParam) {
+  await Promise.all([loadCustomers(), loadUsers()]);
+  const today = new Date();
+  if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", year: today.getFullYear(), month: today.getMonth() };
+  else if (customerParam) kalenderState.customerId = customerParam;
+  view.innerHTML = `
+    <form class="card filter-bar" id="cal-filter">
+      <div class="field-row">
+        ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
+        ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
+      </div>
+      <div class="actions" style="justify-content:flex-start;">
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">‹ Vormonat</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-next">Folgemonat ›</button>
+      </div>
+    </form>
+    <div id="cal-body" style="margin-top:var(--space-4);"></div>
+  `;
+  document.getElementById("cal-customer").addEventListener("change", (e) => { kalenderState.customerId = e.target.value; loadKalender(); });
+  document.getElementById("cal-assignee").addEventListener("change", (e) => { kalenderState.assignee = e.target.value; loadKalender(); });
+  document.getElementById("cal-prev").addEventListener("click", () => { kalenderState.month -= 1; if (kalenderState.month < 0) { kalenderState.month = 11; kalenderState.year -= 1; } loadKalender(); });
+  document.getElementById("cal-next").addEventListener("click", () => { kalenderState.month += 1; if (kalenderState.month > 11) { kalenderState.month = 0; kalenderState.year += 1; } loadKalender(); });
+  document.getElementById("cal-today").addEventListener("click", () => { kalenderState.year = today.getFullYear(); kalenderState.month = today.getMonth(); loadKalender(); });
+  await loadKalender();
+}
+
+async function openPlanFromCalendar(recurringId) {
+  if (!me.isAdmin) { navigate("#/wartungsplaene"); return; }
+  const list = await api("/api/recurring");
+  const plan = list.recurring.find((p) => p.id === recurringId);
+  if (plan) openRecurringDialog(plan);
+}
+
+async function loadKalender() {
+  const body = document.getElementById("cal-body");
+  body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Kalender …</span><div class="skeleton-block"></div></div>`;
+  const { from, to } = kalenderMonthBounds(kalenderState.year, kalenderState.month);
+  const params = new URLSearchParams({ from, to });
+  if (kalenderState.customerId) params.set("customer", kalenderState.customerId);
+  if (kalenderState.assignee) params.set("assignee", kalenderState.assignee);
+  let r;
+  try {
+    r = await api(`/api/recurring/calendar?${params.toString()}`);
+  } catch (err) {
+    body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  const monthName = new Date(kalenderState.year, kalenderState.month, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+  const byDay = new Map();
+  for (const e of r.events) {
+    const day = localIsoDay(new Date(e.at));
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(e);
+  }
+  const todayStr = todayIso();
+  // Monatsraster: Montag zuerst, volle Wochen (auch Tage aus dem Nachbarmonat, damit keine Woche
+  // abgeschnitten wirkt) — Termine dieser Tage bleiben leer, sie gehören nicht in diesen Monat.
+  const first = new Date(kalenderState.year, kalenderState.month, 1);
+  const startOffset = (first.getDay() + 6) % 7; // 0 = Montag
+  const gridStart = new Date(kalenderState.year, kalenderState.month, 1 - startOffset);
+  const cells = [];
+  for (let i = 0; i < 42; i += 1) {
+    const d = new Date(gridStart.getTime() + i * 86400000);
+    cells.push(d);
+  }
+  const inMonth = (d) => d.getMonth() === kalenderState.month;
+  const dayCellHtml = (d) => {
+    const iso = localIsoDay(d);
+    const events = byDay.get(iso) || [];
+    const isToday = iso === todayStr;
+    return `<div class="cal-cell${inMonth(d) ? "" : " is-outside"}${isToday ? " is-today" : ""}">
+      <div class="cal-cell-head">${d.getDate()}${isToday ? ' <span class="status-ok">heute</span>' : ""}</div>
+      ${events.map((e) => `<button type="button" class="cal-event" data-id="${e.recurringId}" title="${escapeHtml(e.title)} · ${escapeHtml(e.customerName)}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)}</button>`).join("")}
+    </div>`;
+  };
+  const weekdayHead = WEEKDAY_LABELS ? [1, 2, 3, 4, 5, 6, 7].map((w) => `<div class="cal-weekday">${WEEKDAY_LABELS[w].slice(0, 2)}</div>`).join("") : "";
+  body.innerHTML = `
+    <h2 style="margin:0 0 var(--space-3);">${monthName}${r.events.length ? "" : ` — keine Termine`}</h2>
+    <div class="cal-grid" role="table" aria-label="Wartungskalender ${monthName}">
+      <div class="cal-weekdays" role="row">${weekdayHead}</div>
+      <div class="cal-days">${cells.map(dayCellHtml).join("")}</div>
+    </div>
+    <ul class="cal-list">
+      ${[...byDay.keys()].sort().map((day) => `<li class="cal-list-day"><strong>${fmtDay(day)}${day === todayStr ? " (heute)" : ""}</strong>
+        <ul>${byDay.get(day).map((e) => `<li><button type="button" class="cal-event" data-id="${e.recurringId}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)} <span class="muted">${e.assignee ? `· ${escapeHtml(userLabel(e.assignee))}` : ""} · ${escapeHtml(e.rhythm)}</span></button></li>`).join("")}</ul>
+      </li>`).join("") || `<li class="muted">Keine Termine in diesem Zeitraum.</li>`}
+    </ul>
+  `;
+  body.querySelectorAll(".cal-event").forEach((btn) => btn.addEventListener("click", () => openPlanFromCalendar(Number(btn.dataset.id))));
+}
 
 // --- Laufende Zeitmessung (Leiste am unteren Rand) ------------------------------------------------
 // Die Uhr zählt jede Sekunde sichtbar hoch, meldet sich aber nur alle 60 Sekunden bei
@@ -3716,7 +3958,7 @@ async function loadStats() {
 }
 
 // --- Verwaltung ---------------------------------------------------------------------------------
-async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "mail", "sig"]) {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "mail", "sig", "reportauto"]) {
   if (!me.isAdmin) {
     view.innerHTML = `<div class="empty-state"><h2>Nur für Administratoren</h2><p>Kategorien, Tags, Vorlagen, SLA-Standardwerte und das E-Mail-Konto pflegt die Administration.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
@@ -3878,6 +4120,13 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
     </section>
+
+    <section class="card admin-sec" data-sec="reportauto">
+      <h2>Monatsbericht</h2>
+      <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
+      <label class="check-line"><input type="checkbox" id="ra-enabled" ${cfg.reportMonthlyAuto ? "checked" : ""}> Monatsbericht automatisch versenden</label>
+      <p class="field-error form-error" hidden></p>
+    </section>
   `;
   // data-link im nachgeladenen Markup (Link zu den Einstellungen) auflösen.
   if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
@@ -3970,6 +4219,18 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       flash("SLA-Standardwerte gespeichert. Sie gelten ab sofort für neue Tickets.");
       render();
     } catch (err) { showFormError(slaForm, err.message); }
+  });
+
+  const raSection = view.querySelector("#ra-enabled")?.closest("section");
+  view.querySelector("#ra-enabled")?.addEventListener("change", async (e) => {
+    const enabled = e.target.checked;
+    try {
+      await api("/api/settings/report-monthly-auto", { method: "PUT", body: { enabled } });
+      flash(enabled ? "Monatsbericht wird ab dem nächsten Monatsersten automatisch versendet." : "Automatischer Monatsbericht ausgeschaltet.");
+    } catch (err) {
+      e.target.checked = !enabled;
+      showFormError(raSection, err.message);
+    }
   });
 
   const sigForm = view.querySelector("#sig-form");

@@ -8,6 +8,7 @@ const KEYS = {
   slaResponse: "sla_default_response",
   slaResolve: "sla_default_resolve",
   signature: "mail_signature",
+  reportMonthlyAuto: "report_monthly_auto",
 };
 
 const SIGNATURE_MAX = 1000;
@@ -66,4 +67,14 @@ function setSignature(db, text, actor) {
   writeRaw(db, KEYS.signature, String(text == null ? "" : text).slice(0, SIGNATURE_MAX), actor);
 }
 
-module.exports = { KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, readRaw, writeRaw };
+// Monatlicher Versand des Monatsberichts an tool-tickets (Paket Q, Ausbau-Runde 2026-09-24) —
+// Vorgabe: aus, wie beim RMM-Monatsbericht in doku (Muster createMonthlyReportJob).
+function reportMonthlyAuto(db) {
+  return readRaw(db, KEYS.reportMonthlyAuto) === "1";
+}
+
+function setReportMonthlyAuto(db, enabled, actor) {
+  writeRaw(db, KEYS.reportMonthlyAuto, enabled ? "1" : "0", actor);
+}
+
+module.exports = { KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw };

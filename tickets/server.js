@@ -46,6 +46,10 @@ const knowSearch = require("./lib/know-search");
 const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
+const MR = require("./lib/monthly-report");
+const monthlyReportPdf = require("./lib/monthly-report-pdf");
+const { buildZip } = require("./lib/simple-zip");
+const stackMail = require("./lib/stack-mail");
 const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
 const VIS = require("./lib/visibility");
@@ -94,6 +98,19 @@ function statusUrl(ticket) {
 function sendAsAttachment(res, filename, contentType) {
   res.setHeader("Content-Type", contentType);
   res.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/[^A-Za-z0-9._-]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+}
+
+// Ein pdfkit-Dokument (bufferPages: true) als Puffer statt in eine Antwort geschrieben — für den
+// ZIP-Sammelbericht und den Mailanhang des automatischen Versands. Die Zuhörer MÜSSEN vor dem
+// ersten Schreiben angemeldet sein (siehe lib/nachweis-pdf.js/doku documentPdfBuffer-Muster),
+// deshalb ruft der Aufrufer dies auf, BEVOR er render() aufruft und doc.end() aufruft.
+function pdfToBuffer(doc) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+  });
 }
 
 function headerUtf8(req, name) {
@@ -1297,10 +1314,52 @@ function createApp() {
     return flagged;
   }
 
+  // Automatischer Monatsbericht-Versand (Paket Q, Ausbau-Runde 2026-09-24): am 1. jedes Monats an
+  // tool-tickets, nur wenn in der Verwaltung eingeschaltet (Vorgabe: aus,
+  // settings.reportMonthlyAuto). Merkt sich den zuletzt verschickten Monat im Speicher (ein
+  // Prozess) als erste Bremse; settings' dedupeKey wirkt als zweite gegen Doppelversand nach einem
+  // Neustart im selben Zeitfenster — gleiches Muster wie der RMM-Monatsbericht in doku
+  // (rmm-monthly-report-routes.js createMonthlyReportJob). Kunden ohne Aktivität im Monat bleiben
+  // ohne Mail — ein leeres PDF hilft niemandem.
+  let lastMonthlyReportMonth = null;
+  async function runMonthlyReportSend(now = Date.now()) {
+    if (!settings.reportMonthlyAuto(db)) return { skipped: "aus" };
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!MR.inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
+    const month = MR.previousMonthKey(now);
+    if (lastMonthlyReportMonth === month) return { skipped: "schon-gesendet" };
+    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
+    let sentCustomers = 0;
+    let allOk = true;
+    for (const c of customers) {
+      const report = MR.buildMonthlyReport(db, c.id, month, { now });
+      if (!report) continue;
+      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
+      if (!hasActivity) continue;
+      const buffer = await monthlyReportPdfBuffer(report);
+      const r = await stackMail.notify({
+        app: "tickets",
+        event: "tickets.report_monthly",
+        recipients: { groups: ["tool-tickets"] },
+        subject: `Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
+        text: `Monatsbericht für ${report.customer.name} (${report.monthLabel}): ${report.tickets.new} neue, ${report.tickets.closed} gelöste Tickets. Anhang: PDF.`,
+        dedupeKey: `tickets.report_monthly:${month}:${c.id}`,
+        attachments: [{ filename: MR.reportFileName(report.customer.name, month), contentType: "application/pdf", contentBase64: buffer.toString("base64") }],
+      });
+      if (r && r.ok) sentCustomers += 1;
+      else {
+        allOk = false;
+        console.error(`tickets: Monatsbericht (${report.customer.name}) nicht zugestellt:`, (r && r.reason) || "unbekannt");
+      }
+    }
+    if (allOk) lastMonthlyReportMonth = month;
+    return { sent: allOk, month, customers: sentCustomers };
+  }
+
   // Ein Durchlauf des Minutenjobs. Exportiert (app.runMinuteJob), damit die Tests ihn mit
   // gestellter Zeit aufrufen können, ohne auf einen Timer zu warten.
   app.runMinuteJob = async (now = Date.now()) => {
-    const out = { recurring: [], automations: [], slaAtRisk: [], slaBreached: [] };
+    const out = { recurring: [], automations: [], slaAtRisk: [], slaBreached: [], monthlyReportSend: null };
     try {
       out.recurring = await runDueRecurring(now);
     } catch (err) {
@@ -1320,6 +1379,11 @@ function createApp() {
       out.slaBreached = runSlaBreachWatch(now);
     } catch (err) {
       console.error("tickets: SLA-Verletzungswache konnte nicht laufen:", err.message);
+    }
+    try {
+      out.monthlyReportSend = await runMonthlyReportSend(now);
+    } catch (err) {
+      console.error("tickets: Monatsbericht-Versand konnte nicht laufen:", err.message);
     }
     return out;
   };
@@ -1663,6 +1727,7 @@ function createApp() {
       slaDefaults: slaDefaults(),
       builtinSla: DEFAULT_SLA,
       signature: settings.signature(db),
+      reportMonthlyAuto: settings.reportMonthlyAuto(db),
       mail: {
         // via: "umgebung" (TICKETS_SMTP_*), "zentral" (Konnektor in Einstellungen) oder null.
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
@@ -1688,6 +1753,13 @@ function createApp() {
     if (v.error) return res.status(400).json({ error: v.error });
     settings.setSignature(db, v.value.signature, authUser(req).username);
     res.json({ ok: true, signature: settings.signature(db) });
+  });
+
+  // Monatlicher Versand des Monatsberichts an tool-tickets — Vorgabe: aus (Paket Q).
+  app.put("/api/settings/report-monthly-auto", requireAdmin, (req, res) => {
+    if (typeof req.body.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
+    settings.setReportMonthlyAuto(db, req.body.enabled, authUser(req).username);
+    res.json({ ok: true, reportMonthlyAuto: settings.reportMonthlyAuto(db) });
   });
 
   // --- Customers ------------------------------------------------------------------------------------
@@ -3329,6 +3401,39 @@ function createApp() {
     res.status(201).json(mine);
   });
 
+  // --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24) --------------------------------------------
+  // Vorberechnete Termine je Wartungsplan im gewählten Zeitraum — dieselbe Terminlogik wie der
+  // Minutenjob (lib/recurring.js), hier ohne Datenbankspur: der Kalender liest next_run_at nicht,
+  // sondern rechnet jeden Termin im Fenster frisch aus firstRunAt()/advance() zusammen (auch
+  // vergangene und weiter entfernte Monate, nicht nur den je Plan nächsten Termin).
+  app.get("/api/recurring/calendar", (req, res) => {
+    const from = String(req.query.from || "");
+    const to = String(req.query.to || "");
+    const rangeErr = R.validateRange(from, to);
+    if (rangeErr) return res.status(400).json({ error: rangeErr });
+    const window = R.rangeMs(from, to);
+    const customerId = Number.isInteger(Number(req.query.customer)) && Number(req.query.customer) > 0 ? Number(req.query.customer) : null;
+    const assignee = req.query.assignee ? String(req.query.assignee) : null;
+    const params = [];
+    let sql = `SELECT r.* FROM recurring_tickets r WHERE r.active = 1 AND ${VIS.activeCustomerSql("r.customer_id")}`;
+    if (customerId) { sql += " AND r.customer_id = ?"; params.push(customerId); }
+    if (assignee) { sql += " AND r.assignee = ?"; params.push(assignee); }
+    const plans = db.prepare(sql).all(...params);
+    const events = [];
+    for (const plan of plans) {
+      const occ = recurring.occurrencesInRange({ interval: plan.interval, weekday: plan.weekday, dayOfMonth: plan.day_of_month }, window.start, window.end);
+      for (const at of occ) {
+        events.push({
+          at, recurringId: plan.id, title: plan.title, customerId: plan.customer_id, customerName: customerName(plan.customer_id),
+          assignee: plan.assignee, priority: plan.priority, category: plan.category,
+          rhythm: recurring.describe({ interval: plan.interval, weekday: plan.weekday, dayOfMonth: plan.day_of_month }),
+        });
+      }
+    }
+    events.sort((a, b) => a.at - b.at || a.recurringId - b.recurringId);
+    res.json({ from, to, events });
+  });
+
   // --- Verwaltung: Automatisierungsregeln ---------------------------------------------------------
   function automationRow(row) {
     const rule = AU.fromRow(row);
@@ -3433,6 +3538,72 @@ function createApp() {
       return undefined;
     }
     res.json(report);
+  });
+
+  // --- Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24) ----------------------------------------------
+  // Dieselben Rechte wie der Leistungsnachweis oben: kein requireAdmin, jeder angemeldete Nutzer von
+  // tickets darf ihn sehen (Muster docs/module/tickets.md „Leistungsnachweis"); ein Kunde im
+  // Papierkorb ist 404 (VIS.guardCustomer), ein ungültiger oder zukünftiger Monat 400.
+  function resolveMonth(req, res) {
+    const raw = req.query.month;
+    const key = raw ? String(raw) : MR.previousMonthKey();
+    if (!MR.parseMonthKey(key)) {
+      res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein." });
+      return null;
+    }
+    if (MR.isFutureMonth(key)) {
+      res.status(400).json({ error: "Monat liegt in der Zukunft." });
+      return null;
+    }
+    return key;
+  }
+
+  async function monthlyReportPdfBuffer(report) {
+    const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(report.customer.id);
+    const logos = await branding.load(centralRow ? centralRow.central_id : null).catch(() => null);
+    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Monatsbericht ${report.customer.name}`, Author: BRAND_NAME } });
+    const bufferPromise = pdfToBuffer(doc);
+    monthlyReportPdf.render(doc, report, { brandName: BRAND_NAME, branding: logos, drawLogos });
+    doc.end();
+    return bufferPromise;
+  }
+
+  app.get("/api/reports/monatsbericht", async (req, res) => {
+    const customerId = Number(req.query.customerId);
+    if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "customerId erforderlich" });
+    if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+    const month = resolveMonth(req, res);
+    if (!month) return undefined;
+    const report = MR.buildMonthlyReport(db, customerId, month);
+    if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    if (req.query.format === "pdf") {
+      const buffer = await monthlyReportPdfBuffer(report);
+      sendAsAttachment(res, MR.reportFileName(report.customer.name, month), "application/pdf");
+      return res.send(buffer);
+    }
+    res.json(report);
+  });
+
+  // Sammel-ZIP für alle Kunden mit Aktivität im Monat (Ticket neu/gelöst oder erfasste Tätigkeit) —
+  // Kunden ganz ohne Berührung im Monat bekämen sonst ein leeres, nichtssagendes PDF.
+  app.get("/api/reports/monatsberichte.zip", async (req, res) => {
+    const month = resolveMonth(req, res);
+    if (!month) return undefined;
+    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name`).all();
+    const files = [];
+    for (const c of customers) {
+      const report = MR.buildMonthlyReport(db, c.id, month);
+      if (!report) continue;
+      const hasActivity = report.tickets.new > 0 || report.tickets.closed > 0 || report.tickets.list.length > 0 || report.activities.totals.entries > 0;
+      if (!hasActivity) continue;
+      const buffer = await monthlyReportPdfBuffer(report);
+      files.push({ name: MR.reportFileName(report.customer.name, month), data: buffer });
+    }
+    sendAsAttachment(res, `Monatsberichte_${month}.zip`, "application/zip");
+    if (files.length === 0) {
+      return res.send(buildZip([{ name: "keine_Aktivitaet.txt", data: Buffer.from(`Kein Kunde hatte im Monat ${MR.monthLabel(month)} Ticket-Aktivität.`, "utf8") }]));
+    }
+    res.send(buildZip(files));
   });
 
   // --- Dashboard ------------------------------------------------------------------------------------

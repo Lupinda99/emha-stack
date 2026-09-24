@@ -327,6 +327,25 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   (`aktiv` aus) laufen nicht mit, lassen sich aber weiterhin von Hand ausführen.
 - Eine Änderung am Takt setzt den nächsten Termin neu; eine Änderung nur am Titel lässt ihn stehen.
 
+### Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24)
+- `#/kalender`: Monatsraster (ab 640 px) bzw. chronologische Liste (schmale Schirme, dieselben
+  Daten), mit den vorberechneten Terminen **aller** Wartungspläne im gewählten Zeitraum — nicht
+  nur der je Plan nächste Termin. Die Rechnung liegt als reine Funktion
+  `lib/recurring.js#occurrencesInRange` (wiederverwendet `firstRunAt()`/`advance()`, unabhängig
+  vom in der Datenbank gespeicherten `next_run_at`) hinter `GET /api/recurring/calendar?from=&to=
+  &customer=&assignee=` (ISO-Tage, Fenster wie bei den Berichten).
+  „Heute“ ist zusätzlich zur Hervorhebung mit dem Wort „heute“ markiert.
+- Filter Kunde und Zuständiger, Klick auf einen Termin öffnet den Wartungsplan (Administratoren
+  direkt im Bearbeiten-Dialog, alle anderen auf der Verwaltungsseite, die ihnen sagt, warum sie
+  ihn nicht ändern dürfen — Pläne anlegen/ändern bleibt admin-only, das Ansehen im Kalender nicht).
+- Pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
+  (`lib/visibility.js`).
+- **Nicht enthalten**: runbooks' automatisch gestartete Zeitpläne desselben Kunden. runbooks hat
+  (Stand 2026-09-24) keinen internen Endpunkt, der bevorstehende Zeitplan-Termine auflistet (nur
+  `GET /api/internal/rules?category=` und `.../tickets/:id/runs` für bereits gestartete
+  Durchläufe) — das anzulegen wäre eine Änderung an runbooks selbst und keine billige Ergänzung
+  hier, siehe Auftrag „sonst weglassen und im Bericht nennen“.
+
 ### Timer (Stoppuhr)
 - Im Ticketkopf „Zeit messen“. Je Nutzer läuft höchstens **eine** Uhr; ein Start auf einem anderen
   Ticket löst die vorige ab und sagt das in der Antwort, statt sie stillschweigend zu verwerfen.
@@ -397,6 +416,46 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   0 und dem Zusatz „(nicht abrechenbar)“ drin, statt zu fehlen — sonst müsste man raten, warum
   Minuten fehlen.
 - Druckansicht über den Knopf „Drucken“ (`@media print` blendet Kopfzeile, Reiter und Formular aus).
+
+### Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24)
+- SLA-/Leistungsbericht **je Kunde und Kalendermonat** (`JJJJ-MM`, Europe/Berlin — anders als die
+  „Berichte“ oben, die reine UTC-Tage nehmen: ein Monatsbericht muss zur Ortszeit des Kunden
+  passen, siehe `lib/monthly-report.js#monthBounds`, das auch die Zeitumstellung im März/Oktober
+  richtig rechnet). Rechte wie der Leistungsnachweis: kein `requireAdmin`, jeder angemeldete
+  Nutzer von tickets darf ihn sehen; ein Kunde im Papierkorb ist 404.
+- **Deckblatt**: Kunde, Ansprechpartner, Zeitraum, Erstellungszeitpunkt.
+- **Kennzahlen**: Tickets neu / gelöst / zurzeit offen (Schnappschuss zur Berichtserstellung, kein
+  rückwirkender Monatswert — es gibt keine Statushistorie, aus der sich der Bestand an einem
+  vergangenen Tag rekonstruieren ließe), Reaktions- und Lösungszeit als Median **und**
+  90.-Perzentil (`lib/reports.js#percentile`, „keine Daten“ statt 0 bei leerer Liste), SLA-
+  Einhaltung in Prozent je Frist mit erfüllt/verletzt **als Wort** (im PDF kein ✓/✕ — außerhalb
+  WinAnsi, siehe unten; in der Oberfläche die gewohnten Zeichen), Kontingentverbrauch je Vertrag
+  **im Berichtsmonat** (nicht die laufende Vertragsperiode), abrechenbar vs. nicht abrechenbar je
+  Zeitart.
+- **Ticketliste**: jedes Ticket, das im Monat angelegt **oder** gelöst wurde **oder** eine
+  Tätigkeit im Monat hat (weiter gearbeitet an einem älteren Fall) — mit Kategorie, Priorität,
+  Status, im Monat erfasster und abgerechneter Zeit.
+- **Tätigkeiten-Summen je Mitarbeiter und Zeitart** — dieselbe Funktion wie im Reiter „Berichte“
+  (`lib/reports.js#activityBreakdown`, jetzt mit optionalem `customerId`), damit beide Ansichten
+  für denselben Kunden und Zeitraum dieselben Zahlen zeigen.
+- Aufruf: „Monatsbericht“ an jedem Kunden in den Kunden-Meldeformularen
+  (`#/monatsbericht?customer=<id>`) oder über das Mehr-Menü → „Monatsberichte“; Monat wählbar
+  (`<input type="month">`), Vorgabe **Vormonat**. Sammel-ZIP über „Alle als ZIP“ — nur Kunden mit
+  Aktivität im Monat bekommen ein PDF, sonst wäre die Datei nur leeres Papier.
+- **PDF** (`?format=pdf`): dasselbe Kopfband wie der Leistungsnachweis (Logos, Titel, Markenname),
+  jetzt als gemeinsamer Baustein in `lib/nachweis-pdf.js` (`headerBand`/`tableHead`/`tableRow`/
+  `ensureSpace`/`winAnsi`, parametrisiert statt kopiert) — Zeichenlogik in
+  `lib/monthly-report-pdf.js`. Das ZIP baut `lib/simple-zip.js` (Methode „store“, keine
+  Kompression) — bewusst ohne die npm-Abhängigkeit `archiver`, die anderen PDF-Berichte im Stack
+  kommen ebenfalls ohne zusätzliche Pakete aus.
+- **Optionaler monatlicher Versand**: Verwaltung → Schalter „Monatsbericht automatisch versenden“
+  (Vorgabe **aus**, `lib/settings.js#reportMonthlyAuto`). Eingeschaltet verschickt der Minutenjob
+  am 1. jedes Monats, 06:00–07:59 Uhr Ortszeit, an `tool-tickets` je Kunde mit Aktivität im
+  Vormonat ein Ereignis `tickets.report_monthly` mit dem PDF als Anhang (settings-notify kann seit
+  2026-09-24 Anhänge, Vertrag Einstellungen 5.3). Merker im Speicher plus settings' `dedupeKey`
+  verhindern Doppelversand, wie beim RMM-Monatsbericht in `doku`
+  (`rmm-monthly-report-routes.js#createMonthlyReportJob`, dasselbe Muster).
+- Keine Migration: reine Auswertung vorhandener Tabellen (`tickets`, `time_entries`, `contracts`).
 
 ### Meldeformular (öffentlich)
 - Je Kunde ein Token (24 Byte, base64url), aktivieren / deaktivieren / erneuern in der
