@@ -20,6 +20,61 @@ function fillTemplateClient(body, values) {
   });
 }
 
+// --- Pausen ("[pause 1s]") + Aussprache-Wörterbuch, Client-Spiegel für die Vorschau -------------
+// Dieselbe Logik wie lib/pauses.js bzw. lib/pronunciation.js auf dem Server (genau angewandt wird
+// serverseitig synthetisiert, siehe synth.js) — nach demselben Muster wie extractPlaceholdersClient/
+// fillTemplateClient oben schon vorher: eine kleine, reine Spiegelfunktion fürs sofortige visuelle
+// Feedback beim Tippen, ohne für jeden Tastendruck einen Netzwerk-Roundtrip zu brauchen. Die
+// Vorschau kennt nur das GLOBALE Wörterbuch (kein Kunde ist beim Tippen schon ausgewählt) — die
+// tatsächliche Synthese wendet zusätzlich die Regeln des gewählten Kunden an, siehe
+// docs/module/speak.md.
+const PAUSE_RE_CLIENT = /\[\s*pause\s+(\d+(?:[.,]\d+)?)\s*(ms|s)?\s*\]/gi;
+function stripPauseMarkersClient(text) {
+  PAUSE_RE_CLIENT.lastIndex = 0;
+  return String(text || "").replace(PAUSE_RE_CLIENT, " ").replace(/\s+/g, " ").trim();
+}
+function escapeRegexClient(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function applyDictionaryClient(text, entries) {
+  const input = String(text || "");
+  const list = Array.isArray(entries) ? entries.filter((e) => e && e.word) : [];
+  if (!input || list.length === 0) return input;
+  let result = input;
+  const sensitive = list.filter((e) => e.caseSensitive);
+  if (sensitive.length) {
+    const map = new Map(sensitive.map((e) => [e.word, e.replacement]));
+    const words = sensitive.map((e) => escapeRegexClient(e.word)).sort((a, b) => b.length - a.length);
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.join("|")})(?![\\p{L}\\p{N}_])`, "gu");
+    result = result.replace(re, (m) => (map.has(m) ? map.get(m) : m));
+  }
+  const insensitive = list.filter((e) => !e.caseSensitive);
+  if (insensitive.length) {
+    const map = new Map(insensitive.map((e) => [e.word.toLowerCase(), e.replacement]));
+    const words = insensitive.map((e) => escapeRegexClient(e.word)).sort((a, b) => b.length - a.length);
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${words.join("|")})(?![\\p{L}\\p{N}_])`, "gui");
+    result = result.replace(re, (m) => {
+      const rep = map.get(m.toLowerCase());
+      return rep === undefined ? m : rep;
+    });
+  }
+  return result;
+}
+// Für die Vorschau: Pausenmarker als kleines Zeichen mit Dauer statt der rohen "[pause 1s]"-Syntax.
+function pauseMarkersAsGlyphsClient(text) {
+  return String(text || "").replace(PAUSE_RE_CLIENT, (m, amount, unit) => {
+    const n = parseFloat(String(amount).replace(",", "."));
+    const seconds = unit === "ms" ? n / 1000 : n;
+    return ` ‖ Pause ${Number.isFinite(seconds) ? seconds.toString().replace(".", ",") : "?"} s ‖ `;
+  });
+}
+function speechPreviewHtml(text) {
+  const withDict = applyDictionaryClient(text, pronunciationGlobal);
+  const withGlyphs = pauseMarkersAsGlyphsClient(withDict);
+  if (!withGlyphs.trim()) return "";
+  return `<p class="muted speech-preview"><strong>Wird gesprochen als:</strong> ${escapeHtml(withGlyphs)}</p>`;
+}
+
 // Nummer vor dem Namen (Kundenstamm-Anbindung, siehe docs/module/customers.md). Kunden ohne
 // Nummer (noch nicht im Kundenstamm übernommen) zeigen nur den Namen.
 function customerOptionLabel(c) {
@@ -47,15 +102,23 @@ let libraryTags = [];
 let pricing = null;
 let library = [];
 let holidayStates = [];
+let pronunciationGlobal = []; // globales Aussprache-Wörterbuch, für die Vorschau in "Erzeugen"
+let musicBedsGlobal = []; // globale Musikbetten, in "Erzeugen" wählbar (Kunde steht dort noch nicht fest)
+let translateAvailable = false; // ANTHROPIC_API_KEY gesetzt? (siehe /api/me)
 
-let section = "erzeugen"; // erzeugen | vorlagen | feiertage | bibliothek
+let section = "erzeugen"; // erzeugen | vorlagen | feiertage | zweisprachig | bibliothek | aussprache | musik
 let selectedTemplateId = "";
 let templatePlaceholderValues = {};
 let currentText = "";
-let lastGenerated = null; // { text, engine, voice, speed, volume, bitDepth, preset } — für "In Bibliothek speichern"
+let lastGenerated = null; // { text, engine, voice, speed, volume, bitDepth, preset, musicBedId, musicDb, ... } — für "In Bibliothek speichern"
 let libFilters = { customerId: "", tag: "", q: "" };
 let holidayForm = { state: "", year: new Date().getFullYear(), templateId: "", customerId: "", engine: "azure", preset: "generic", placeholders: {} };
 let bibSearchDebounce = null;
+let bilingualForm = { customerId: "", engineDe: "azure", engineEn: "azure", mode: "separate", translate: false, preset: "generic" };
+let bilingualMusicBeds = []; // global + Betten des gewählten Kunden, neu geladen bei Kundenwechsel
+let feiertageMusicBeds = []; // dito für die Feiertage-Ansicht
+let ausspracheScope = { customerId: "" }; // Bereich (global/Kunde) für die Wörterbuch-Verwaltung
+let musikScope = { customerId: "" }; // Bereich (global/Kunde) für die Musikbett-Verwaltung
 
 function renderLoadingSkeleton() {
   view.innerHTML = `
@@ -91,21 +154,25 @@ function buildLibraryUrl() {
 
 async function loadAll() {
   renderLoadingSkeleton();
-  let azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes;
+  let azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes, pronRes, musicRes, meRes;
   try {
-    [azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes] = await Promise.all([
-      fetch("/api/azure-voices").then((r) => r.json()),
-      fetch("/api/elevenlabs-voices").then((r) => r.json()),
-      fetch("/api/elevenlabs-quota").then((r) => r.json()),
-      fetch("/api/piper-voices").then((r) => r.json()),
-      fetch("/api/library").then((r) => r.json()),
-      fetch("/api/presets").then((r) => r.json()),
-      fetch("/api/templates").then((r) => r.json()),
-      fetch("/api/customers").then((r) => r.json()),
-      fetch("/api/library/tags").then((r) => r.json()),
-      fetch("/api/pricing").then((r) => r.json()),
-      fetch("/api/holiday-states").then((r) => r.json()),
-    ]);
+    [azRes, elRes, quotaRes, piperRes, libRes, presetsRes, templatesRes, customersRes, tagsRes, pricingRes, statesRes, pronRes, musicRes, meRes] =
+      await Promise.all([
+        fetch("/api/azure-voices").then((r) => r.json()),
+        fetch("/api/elevenlabs-voices").then((r) => r.json()),
+        fetch("/api/elevenlabs-quota").then((r) => r.json()),
+        fetch("/api/piper-voices").then((r) => r.json()),
+        fetch("/api/library").then((r) => r.json()),
+        fetch("/api/presets").then((r) => r.json()),
+        fetch("/api/templates").then((r) => r.json()),
+        fetch("/api/customers").then((r) => r.json()),
+        fetch("/api/library/tags").then((r) => r.json()),
+        fetch("/api/pricing").then((r) => r.json()),
+        fetch("/api/holiday-states").then((r) => r.json()),
+        fetch("/api/pronunciation").then((r) => r.json()),
+        fetch("/api/music-beds").then((r) => r.json()),
+        fetch("/api/me").then((r) => r.json()),
+      ]);
   } catch (err) {
     renderLoadError(err);
     return;
@@ -132,8 +199,18 @@ async function loadAll() {
   libraryTags = tagsRes.items || [];
   pricing = pricingRes;
   holidayStates = statesRes.items || [];
+  pronunciationGlobal = pronRes.global || [];
+  musicBedsGlobal = musicRes.items || [];
+  bilingualMusicBeds = musicBedsGlobal;
+  feiertageMusicBeds = musicBedsGlobal;
+  translateAvailable = !!meRes.translateAvailable;
   if (!azureAvailable) engine = elevenlabsAvailable ? "elevenlabs" : "piper";
   holidayForm.engine = engine;
+  bilingualForm.engineDe = engine;
+  // Englisch kann nie Piper sein (voices.js hat nur deutsche Stimmen) — Standard ist die erste
+  // verfügbare Cloud-Engine, damit die Dropdown-Vorauswahl und der tatsächlich ausgewählte Wert
+  // im ersten Render übereinstimmen (bilingualEngineOptionsHtml lässt Piper hier ohnehin weg).
+  bilingualForm.engineEn = azureAvailable ? "azure" : elevenlabsAvailable ? "elevenlabs" : "azure";
   applyDeepLinkFromHash();
   render();
 }
@@ -183,6 +260,113 @@ async function reloadTemplates() {
   const data = await (await fetch("/api/templates")).json();
   templates = data.items;
   templateCategories = data.categories;
+}
+async function reloadPronunciationGlobal() {
+  const data = await (await fetch("/api/pronunciation")).json();
+  pronunciationGlobal = data.global || [];
+}
+async function reloadMusicBedsGlobal() {
+  const data = await (await fetch("/api/music-beds")).json();
+  musicBedsGlobal = data.items || [];
+}
+// Global + (falls gewählt) die Betten dieses Kunden — für Formulare mit eigenem Kundenfeld
+// (Feiertage, Zweisprachig). Ohne Kunde liefert der Server ohnehin nur die globalen.
+async function loadMusicBedsFor(customerId) {
+  const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : "";
+  const data = await (await fetch(`/api/music-beds${qs}`)).json();
+  return data.items || [];
+}
+
+// --- Pause einfügen: gemeinsamer Baustein neben jedem Ansagetext-Feld ---------------------------
+const PAUSE_LENGTH_OPTIONS = [
+  { value: "0.5", label: "0,5 s" },
+  { value: "1", label: "1 s" },
+  { value: "1.5", label: "1,5 s" },
+  { value: "2", label: "2 s" },
+  { value: "3", label: "3 s" },
+];
+function pauseInsertHtml(prefix) {
+  return `
+    <div class="pause-insert-row">
+      <select id="${prefix}-pause-len" aria-label="Pausenlänge">
+        ${PAUSE_LENGTH_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === "1" ? "selected" : ""}>${o.label}</option>`).join("")}
+      </select>
+      <button type="button" class="btn btn-ghost btn-sm" id="${prefix}-pause-insert">Pause einfügen</button>
+    </div>`;
+}
+// Fügt "[pause Xs]" an der Cursorposition ein (oder ersetzt die Auswahl) und löst danach ein
+// "input"-Ereignis am Textfeld aus, damit Vorschau/Kostenschätzung sofort mitziehen.
+function wirePauseInsert(container, prefix, textareaId) {
+  const btn = container.querySelector(`#${prefix}-pause-insert`);
+  const lenSelect = container.querySelector(`#${prefix}-pause-len`);
+  const textarea = container.querySelector(`#${textareaId}`);
+  if (!btn || !lenSelect || !textarea) return;
+  btn.addEventListener("click", () => {
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    const marker = `[pause ${lenSelect.value}s]`;
+    textarea.value = textarea.value.slice(0, start) + marker + textarea.value.slice(end);
+    const caret = start + marker.length;
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+// --- Musikbett-Auswahl: gemeinsamer Baustein für Erzeugen/Feiertage/Zweisprachig -----------------
+// Ein <details class="fold"> mit Bett-Auswahl + Ducking/Vor-Nachlauf/Ein-Ausblenden — überall
+// exakt gleich aufgebaut (id-Präfix unterscheidet die Felder je Formular), damit "Musikbett
+// mischen" nicht dreimal leicht unterschiedlich implementiert ist.
+function musicFieldsHtml(prefix, beds) {
+  return `
+    <details class="fold" data-fold-default="closed">
+      <summary>Musikbett (optional)</summary>
+      <p class="muted hint">Nur eigene oder lizenzfreie Musik verwenden — Hintergrundmusik unterliegt dem Urheberrecht (GEMA).</p>
+      <label for="${prefix}-music-bed">Musikbett</label>
+      <select id="${prefix}-music-bed">
+        <option value="">Kein Musikbett</option>
+        ${beds.map((b) => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}${b.customer_id ? "" : " (global)"}</option>`).join("")}
+      </select>
+      <div class="placeholder-grid">
+        <div>
+          <label for="${prefix}-music-db">Lautstärke der Musik <span class="muted" id="${prefix}-music-db-val">−18 dB</span></label>
+          <input type="range" id="${prefix}-music-db" min="-40" max="0" step="1" value="-18">
+        </div>
+        <div>
+          <label for="${prefix}-music-leadin">Vorlauf (Sekunden)</label>
+          <input type="number" id="${prefix}-music-leadin" min="0" max="10" step="0.5" value="1.5">
+        </div>
+        <div>
+          <label for="${prefix}-music-leadout">Nachlauf (Sekunden)</label>
+          <input type="number" id="${prefix}-music-leadout" min="0" max="10" step="0.5" value="1.5">
+        </div>
+        <div>
+          <label for="${prefix}-music-fade">Ein-/Ausblenden (Sekunden)</label>
+          <input type="number" id="${prefix}-music-fade" min="0" max="5" step="0.5" value="1">
+        </div>
+      </div>
+    </details>`;
+}
+function wireMusicFields(container, prefix) {
+  const dbInput = container.querySelector(`#${prefix}-music-db`);
+  const dbVal = container.querySelector(`#${prefix}-music-db-val`);
+  if (dbInput && dbVal) {
+    dbInput.addEventListener("input", (ev) => {
+      dbVal.textContent = `${ev.target.value} dB`;
+    });
+  }
+}
+// Werte aus den Feldern lesen -> Request-Body-Fragment (musicBedId leer -> gar kein Musikbett).
+function readMusicFields(container, prefix) {
+  const bedId = container.querySelector(`#${prefix}-music-bed`)?.value || "";
+  if (!bedId) return { musicBedId: undefined };
+  return {
+    musicBedId: bedId,
+    musicDb: Number(container.querySelector(`#${prefix}-music-db`)?.value ?? -18),
+    musicLeadIn: Number(container.querySelector(`#${prefix}-music-leadin`)?.value ?? 1.5),
+    musicLeadOut: Number(container.querySelector(`#${prefix}-music-leadout`)?.value ?? 1.5),
+    musicFade: Number(container.querySelector(`#${prefix}-music-fade`)?.value ?? 1),
+  };
 }
 
 function engineLabel(e) {
@@ -266,22 +450,40 @@ function costLabelFor(eng, chars) {
 function updateCostEstimate() {
   const el = document.getElementById("cost-estimate");
   if (!el) return;
-  el.textContent = `${currentText.length} von 2000 Zeichen · ${costLabelFor(engine, currentText.length)}`;
+  // Pausenmarker zählen für die Kostenschätzung nicht mit — sie werden nie an eine kostenpflichtige
+  // Engine geschickt (lib/pauses.js schneidet sie vor der Synthese heraus).
+  const spokenLength = stripPauseMarkersClient(currentText).length;
+  el.textContent = `${currentText.length} von 2000 Zeichen · ${costLabelFor(engine, spokenLength)}`;
 }
 
 // ============================== Seiten-Tabs ==============================
 
+const PAGE_TABS = ["erzeugen", "vorlagen", "feiertage", "zweisprachig", "bibliothek"];
 function render() {
+  const isTab = PAGE_TABS.includes(section);
   view.innerHTML = `
-    <div class="view-header"><div><h1>Ansagen-Studio</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets für jede Firma in wenigen Minuten. Das Zielformat richtet sich nach der gewählten Telefonanlage, wird per ffmpeg erzwungen und per ffprobe verifiziert.</p></div></div>
+    <div class="view-header">
+      <div><h1>Ansagen-Studio</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets für jede Firma in wenigen Minuten. Das Zielformat richtet sich nach der gewählten Telefonanlage, wird per ffmpeg erzwungen und per ffprobe verifiziert.</p></div>
+      <div class="more-menu actions">
+        <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
+          Mehr
+        </button>
+        <div class="menu more-menu-list" id="speak-more-dropdown" role="menu" hidden>
+          <button type="button" class="menu-item" role="menuitem" data-more-section="aussprache">Aussprache-Wörterbuch</button>
+          <button type="button" class="menu-item" role="menuitem" data-more-section="musik">Musikbett-Bibliothek</button>
+        </div>
+      </div>
+    </div>
     <div class="card">
       <div class="tabs" role="tablist" aria-label="Bereich" id="page-tabs">
         <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen">Erzeugen</button>
         <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen">Vorlagen</button>
         <button type="button" role="tab" id="ptab-feiertage" aria-selected="${section === "feiertage"}" aria-controls="section-view" class="tab-btn ${section === "feiertage" ? "active" : ""}" data-section="feiertage">Feiertage</button>
+        <button type="button" role="tab" id="ptab-zweisprachig" aria-selected="${section === "zweisprachig"}" aria-controls="section-view" class="tab-btn ${section === "zweisprachig" ? "active" : ""}" data-section="zweisprachig">Zweisprachig</button>
         <button type="button" role="tab" id="ptab-bibliothek" aria-selected="${section === "bibliothek"}" aria-controls="section-view" class="tab-btn ${section === "bibliothek" ? "active" : ""}" data-section="bibliothek">Bibliothek</button>
       </div>
-      <div role="tabpanel" id="section-view" aria-labelledby="ptab-${section}"></div>
+      <div role="tabpanel" id="section-view" ${isTab ? `aria-labelledby="ptab-${section}"` : ""}></div>
     </div>
   `;
 
@@ -291,11 +493,20 @@ function render() {
     render();
     document.getElementById(targetId)?.focus();
   });
+  view.querySelectorAll("[data-more-section]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      section = btn.dataset.moreSection;
+      render();
+    });
+  });
 
   const panel = document.getElementById("section-view");
   if (section === "erzeugen") renderErzeugen(panel);
   else if (section === "vorlagen") renderVorlagenSection(panel);
   else if (section === "feiertage") renderFeiertageSection(panel);
+  else if (section === "zweisprachig") renderZweisprachigSection(panel);
+  else if (section === "aussprache") renderAusspracheSection(panel);
+  else if (section === "musik") renderMusikSection(panel);
   else renderBibliothekSection(panel);
 }
 
@@ -370,7 +581,9 @@ function renderErzeugen(panel) {
     <form id="speak-form">
       <label for="sp-text">Ansagetext</label>
       <textarea id="sp-text" rows="5" maxlength="2000" placeholder="Text für die Ansage..." required>${escapeHtml(currentText)}</textarea>
+      ${pauseInsertHtml("sp")}
       <p class="muted cost-estimate" id="cost-estimate"></p>
+      <div id="sp-preview">${speechPreviewHtml(currentText)}</div>
 
       <label for="sp-voice">Stimme</label>
       <select id="sp-voice">${voiceOptionsHtml()}</select>
@@ -397,6 +610,8 @@ function renderErzeugen(panel) {
       <input id="sp-volume" type="range" min="0.2" max="3" step="0.1" value="1">
 
       ${preset.allowBitToggle ? `<label class="checkbox-row-single"><input type="checkbox" id="sp-8bit"> 8-bit statt 16-bit (nur für ältere TK-Anlagen)</label>` : ""}
+
+      ${musicFieldsHtml("sp", musicBedsGlobal)}
 
       <button type="submit" class="btn btn-primary" id="sp-submit">Erzeugen</button>
     </form>
@@ -426,6 +641,7 @@ function renderErzeugen(panel) {
       const ta = document.getElementById("sp-text");
       ta.value = currentText;
       updateCostEstimate();
+      document.getElementById("sp-preview").innerHTML = speechPreviewHtml(currentText);
     });
   });
   document.getElementById("sp-preset").addEventListener("change", (ev) => {
@@ -435,7 +651,10 @@ function renderErzeugen(panel) {
   document.getElementById("sp-text").addEventListener("input", (ev) => {
     currentText = ev.target.value;
     updateCostEstimate();
+    document.getElementById("sp-preview").innerHTML = speechPreviewHtml(currentText);
   });
+  wirePauseInsert(panel, "sp", "sp-text");
+  wireMusicFields(panel, "sp");
   updateCostEstimate();
 
   const speedInput = document.getElementById("sp-speed");
@@ -464,6 +683,7 @@ function renderErzeugen(panel) {
     const bitDepthBox = document.getElementById("sp-8bit");
     const bitDepth = bitDepthBox && bitDepthBox.checked ? "8" : "16";
     const model = engine === "elevenlabs" ? (document.getElementById("sp-model")?.value || elevenlabsModel) : undefined;
+    const music = readMusicFields(panel, "sp");
     const tplName = templates.find((t) => t.id === selectedTemplateId)?.name;
     const resultEl = document.getElementById("speak-result");
     const submitBtn = document.getElementById("sp-submit");
@@ -473,13 +693,13 @@ function renderErzeugen(panel) {
       const res = await fetch("/api/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, name: tplName, model }),
+        body: JSON.stringify({ text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, name: tplName, model, ...music }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Fehler (${res.status})`);
       }
-      lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, model };
+      lastGenerated = { text, engine, voice: voiceId, speed, volume, bitDepth, preset: presetId, model, ...music };
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const presetInfo = presetsById[presetId] || presetsById.generic;
@@ -710,6 +930,8 @@ function renderFeiertageSection(panel) {
       <label for="hol-preset">Telefonanlage</label>
       <select id="hol-preset">${presetOptionsHtmlFor(holidayForm.preset)}</select>
 
+      ${musicFieldsHtml("hol", feiertageMusicBeds)}
+
       <button type="submit" class="btn btn-primary" id="hol-submit">Set erzeugen</button>
     </form>
     <div id="holiday-result"></div>
@@ -727,9 +949,12 @@ function renderFeiertageSection(panel) {
     holidayForm.templateId = ev.target.value;
     renderFeiertageSection(panel);
   });
-  document.getElementById("hol-customer").addEventListener("change", (ev) => {
+  document.getElementById("hol-customer").addEventListener("change", async (ev) => {
     holidayForm.customerId = ev.target.value;
+    feiertageMusicBeds = await loadMusicBedsFor(holidayForm.customerId);
+    renderFeiertageSection(panel);
   });
+  wireMusicFields(panel, "hol");
   document.getElementById("hol-engine").addEventListener("change", (ev) => {
     holidayForm.engine = ev.target.value;
     renderFeiertageSection(panel);
@@ -752,6 +977,7 @@ function renderFeiertageSection(panel) {
       return;
     }
     const voice = document.getElementById("hol-voice").value;
+    const music = readMusicFields(panel, "hol");
     btn.disabled = true;
     resultEl.innerHTML = `<p class="muted">Erzeuge Feiertagsset — das kann je nach Anzahl der Feiertage etwas dauern...</p>`;
     try {
@@ -769,6 +995,7 @@ function renderFeiertageSection(panel) {
           speed: 1,
           volume: 1,
           preset: holidayForm.preset,
+          ...music,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -787,6 +1014,387 @@ function renderFeiertageSection(panel) {
   });
 
   updateHolidayPreview();
+}
+
+// ============================== Zweisprachig ==============================
+// Ein Ansagen-Set in Deutsch + Englisch in einem Rutsch: getrennte Engines/Stimmen je Sprache
+// (Piper kann nur Deutsch, siehe voices.js), optional KI-Übersetzung des englischen Texts
+// (nur wenn ANTHROPIC_API_KEY gesetzt ist, siehe translateAvailable/api/me), Ausgabe als zwei
+// Dateien + ZIP oder als eine Datei "Deutsch, dann Englisch".
+
+function bilingualEngineOptionsHtml(selected, { allowPiper }) {
+  const opts = [];
+  if (azureAvailable) opts.push(["azure", "Azure"]);
+  if (elevenlabsAvailable) opts.push(["elevenlabs", "ElevenLabs"]);
+  if (allowPiper) opts.push(["piper", "Piper (offline)"]);
+  return opts.map(([v, label]) => `<option value="${v}" ${v === selected ? "selected" : ""}>${label}</option>`).join("");
+}
+
+function renderZweisprachigSection(panel) {
+  if (!bilingualForm.customerId) bilingualForm.customerId = "";
+  panel.innerHTML = `
+    <p class="muted">Ein Ansagen-Set in Deutsch und Englisch in einem Rutsch erzeugen — mit eigener Stimme je Sprache.</p>
+    <form id="bilingual-form">
+      <label for="bs-name">Name des Sets</label>
+      <input id="bs-name" type="text" maxlength="100" placeholder="z.B. Öffnungszeiten" required>
+
+      <label for="bs-text-de">Text Deutsch</label>
+      <textarea id="bs-text-de" rows="4" maxlength="2000" required></textarea>
+      ${pauseInsertHtml("bs-de")}
+      <div id="bs-preview-de">${speechPreviewHtml("")}</div>
+
+      <label for="bs-engine-de">Engine (Deutsch)</label>
+      <select id="bs-engine-de">${bilingualEngineOptionsHtml(bilingualForm.engineDe, { allowPiper: true })}</select>
+      <label for="bs-voice-de">Stimme (Deutsch)</label>
+      <select id="bs-voice-de">${voiceOptionsHtmlFor(bilingualForm.engineDe)}</select>
+
+      ${
+        translateAvailable
+          ? `<label class="check"><input type="checkbox" id="bs-translate"${bilingualForm.translate ? " checked" : ""}> Automatisch ins Englische übersetzen (KI)</label>`
+          : `<p class="muted hint">Automatische Übersetzung ist nicht eingerichtet (kein ANTHROPIC_API_KEY) — englischen Text bitte von Hand eingeben.</p>`
+      }
+
+      <label for="bs-text-en">Text Englisch${translateAvailable ? " (leer lassen, wenn automatisch übersetzt werden soll)" : ""}</label>
+      <textarea id="bs-text-en" rows="4" maxlength="2000"></textarea>
+      ${pauseInsertHtml("bs-en")}
+      <div id="bs-preview-en">${speechPreviewHtml("")}</div>
+
+      <label for="bs-engine-en">Engine (Englisch)</label>
+      <select id="bs-engine-en">${bilingualEngineOptionsHtml(bilingualForm.engineEn === "piper" ? "azure" : bilingualForm.engineEn, { allowPiper: false })}</select>
+      <p class="muted hint">Piper spricht nur Deutsch — für Englisch Azure oder ElevenLabs wählen.</p>
+      <label for="bs-voice-en">Stimme (Englisch)</label>
+      <select id="bs-voice-en">${voiceOptionsHtmlFor(bilingualForm.engineEn === "piper" ? "azure" : bilingualForm.engineEn)}</select>
+
+      <label for="bs-customer">Kunde (optional)</label>
+      <select id="bs-customer">
+        <option value="">Kein Kunde</option>
+        ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === bilingualForm.customerId ? "selected" : ""}>${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
+      </select>
+
+      <label for="bs-preset">Telefonanlage</label>
+      <select id="bs-preset">${presetOptionsHtmlFor(bilingualForm.preset)}</select>
+
+      <label for="bs-mode">Ausgabe</label>
+      <select id="bs-mode">
+        <option value="separate" ${bilingualForm.mode === "separate" ? "selected" : ""}>Getrennte Dateien je Sprache (ZIP)</option>
+        <option value="combined" ${bilingualForm.mode === "combined" ? "selected" : ""}>Eine Datei — Deutsch, dann Englisch</option>
+      </select>
+      ${
+        bilingualForm.mode === "combined"
+          ? `<label for="bs-pause-between">Pause zwischen den Sprachen (Sekunden)</label>
+             <input id="bs-pause-between" type="number" min="0.3" max="5" step="0.5" value="1.5">`
+          : ""
+      }
+
+      ${musicFieldsHtml("bs", bilingualMusicBeds)}
+
+      <button type="submit" class="btn btn-primary" id="bs-submit">Set erzeugen</button>
+    </form>
+    <div id="bilingual-result"></div>
+  `;
+
+  document.getElementById("bs-text-de").addEventListener("input", (ev) => {
+    document.getElementById("bs-preview-de").innerHTML = speechPreviewHtml(ev.target.value);
+  });
+  document.getElementById("bs-text-en").addEventListener("input", (ev) => {
+    document.getElementById("bs-preview-en").innerHTML = speechPreviewHtml(ev.target.value);
+  });
+  wirePauseInsert(panel, "bs-de", "bs-text-de");
+  wirePauseInsert(panel, "bs-en", "bs-text-en");
+  wireMusicFields(panel, "bs");
+
+  document.getElementById("bs-engine-de").addEventListener("change", (ev) => {
+    bilingualForm.engineDe = ev.target.value;
+    document.getElementById("bs-voice-de").innerHTML = voiceOptionsHtmlFor(bilingualForm.engineDe);
+  });
+  document.getElementById("bs-engine-en").addEventListener("change", (ev) => {
+    bilingualForm.engineEn = ev.target.value;
+    document.getElementById("bs-voice-en").innerHTML = voiceOptionsHtmlFor(bilingualForm.engineEn);
+  });
+  const translateBox = document.getElementById("bs-translate");
+  if (translateBox) {
+    translateBox.addEventListener("change", (ev) => {
+      bilingualForm.translate = ev.target.checked;
+    });
+  }
+  document.getElementById("bs-customer").addEventListener("change", async (ev) => {
+    bilingualForm.customerId = ev.target.value;
+    bilingualMusicBeds = await loadMusicBedsFor(bilingualForm.customerId);
+    renderZweisprachigSection(panel);
+  });
+  document.getElementById("bs-preset").addEventListener("change", (ev) => {
+    bilingualForm.preset = ev.target.value;
+  });
+  document.getElementById("bs-mode").addEventListener("change", (ev) => {
+    bilingualForm.mode = ev.target.value;
+    renderZweisprachigSection(panel);
+  });
+
+  document.getElementById("bilingual-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const resultEl = document.getElementById("bilingual-result");
+    const btn = document.getElementById("bs-submit");
+    const name = document.getElementById("bs-name").value.trim();
+    const textDe = document.getElementById("bs-text-de").value.trim();
+    const textEn = document.getElementById("bs-text-en").value.trim();
+    const translate = translateBox ? translateBox.checked : false;
+    if (!textEn && !translate) {
+      resultEl.innerHTML = `<p class="field-error">Englischen Text eingeben oder automatische Übersetzung aktivieren.</p>`;
+      return;
+    }
+    const music = readMusicFields(panel, "bs");
+    btn.disabled = true;
+    resultEl.innerHTML = `<p class="muted">Erzeuge Set — das kann etwas dauern (zwei Sprachen, ggf. Übersetzung)...</p>`;
+    try {
+      const res = await fetch("/api/bilingual-sets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          textDe,
+          textEn: textEn || undefined,
+          translate,
+          engineDe: bilingualForm.engineDe,
+          voiceDe: document.getElementById("bs-voice-de").value,
+          engineEn: bilingualForm.engineEn === "piper" ? "azure" : bilingualForm.engineEn,
+          voiceEn: document.getElementById("bs-voice-en").value,
+          customerId: bilingualForm.customerId || undefined,
+          preset: bilingualForm.preset,
+          mode: bilingualForm.mode,
+          pauseBetween: document.getElementById("bs-pause-between")?.value,
+          speed: 1,
+          volume: 1,
+          ...music,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+      const zipLink = data.setId ? `<a class="btn btn-ghost" href="/api/library/sets/${data.setId}/zip">Als ZIP herunterladen</a>` : "";
+      resultEl.innerHTML = `
+        <p class="format-badge"><span class="badge badge-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>${data.items.length} Datei${data.items.length === 1 ? "" : "en"} erzeugt und in der Bibliothek gespeichert</span></p>
+        <div class="holiday-items">
+          ${data.items
+            .map(
+              (it) => `
+            <div class="library-item">
+              <div class="library-item-info">
+                <div class="library-item-name">${escapeHtml(it.name)} <span class="muted">· ${it.language === "de+en" ? "Deutsch + Englisch" : it.language === "en" ? "Englisch" : "Deutsch"}</span></div>
+              </div>
+              <div class="library-item-actions"><a class="btn btn-ghost" href="/api/library/${it.id}/download">Herunterladen</a></div>
+            </div>`
+            )
+            .join("")}
+        </div>
+        <div style="margin-top:var(--space-3);">${zipLink}</div>`;
+      await reloadTags();
+    } catch (err) {
+      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+// ============================== Aussprache-Wörterbuch ==============================
+// Erreichbar über das "Mehr"-Menü im Seitenkopf (kein eigener Reiter — selten gebraucht, siehe
+// docs/ui-playbook.md). Bereich global ODER genau ein Kunde, nie beides gleichzeitig editierbar.
+
+function pronunciationRowsHtml(entries) {
+  if (entries.length === 0) return `<p class="muted">Keine Einträge.</p>`;
+  return `
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead><tr><th scope="col">Wort</th><th scope="col">Sprechweise</th><th scope="col">Groß-/Kleinschreibung</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>
+          ${entries
+            .map(
+              (e) => `
+            <tr>
+              <td>${escapeHtml(e.word)}</td>
+              <td>${escapeHtml(e.replacement)}</td>
+              <td>${e.caseSensitive ? "✓ beachten" : "– egal"}</td>
+              <td><button type="button" class="btn btn-ghost pron-delete" data-id="${e.id}" style="color:var(--danger);">Löschen</button></td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function renderAusspracheSection(panel) {
+  panel.innerHTML = `
+    <p class="muted">Wörter, die vor jeder Sprachausgabe automatisch ersetzt werden — z. B. „emha“ → „Emm-Ha“ oder „GmbH“ → „G m b H“. Kunden-Einträge überschreiben einen gleichnamigen globalen Eintrag nur für diesen Kunden.</p>
+    <label for="pron-scope">Bereich</label>
+    <select id="pron-scope">
+      <option value="">Global (für alle)</option>
+      ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === ausspracheScope.customerId ? "selected" : ""}>${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
+    </select>
+
+    <h2 class="library-heading">Einträge</h2>
+    <div id="pron-list"><p class="muted">Lade...</p></div>
+
+    <h2 class="library-heading">Eintrag hinzufügen</h2>
+    <form id="pron-form">
+      <label for="pron-word">Wort (wie es im Text steht)</label>
+      <input id="pron-word" type="text" maxlength="100" required>
+      <label for="pron-replacement">Sprechweise</label>
+      <input id="pron-replacement" type="text" maxlength="200" required placeholder="z.B. Emm-Ha">
+      <label class="check"><input type="checkbox" id="pron-case"> Groß-/Kleinschreibung beachten</label>
+      <button type="submit" class="btn btn-primary" id="pron-submit" style="margin-top:var(--space-2);">Hinzufügen</button>
+    </form>
+    <div id="pron-form-result"></div>
+  `;
+
+  async function reloadList() {
+    const listEl = document.getElementById("pron-list");
+    listEl.innerHTML = `<p class="muted">Lade...</p>`;
+    const qs = ausspracheScope.customerId ? `?customerId=${encodeURIComponent(ausspracheScope.customerId)}` : "";
+    const data = await (await fetch(`/api/pronunciation${qs}`)).json();
+    pronunciationGlobal = data.global || [];
+    const entries = ausspracheScope.customerId ? data.customer || [] : data.global || [];
+    listEl.innerHTML = pronunciationRowsHtml(entries);
+    listEl.querySelectorAll(".pron-delete").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!(await stackDialog.confirm(`Eintrag „${btn.closest("tr").children[0].textContent}“ löschen?`))) return;
+        await fetch(`/api/pronunciation/${btn.dataset.id}`, { method: "DELETE" });
+        await reloadList();
+      });
+    });
+  }
+
+  document.getElementById("pron-scope").addEventListener("change", (ev) => {
+    ausspracheScope.customerId = ev.target.value;
+    reloadList();
+  });
+
+  document.getElementById("pron-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const word = document.getElementById("pron-word").value.trim();
+    const replacement = document.getElementById("pron-replacement").value.trim();
+    const caseSensitive = document.getElementById("pron-case").checked;
+    const resultEl = document.getElementById("pron-form-result");
+    const btn = document.getElementById("pron-submit");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/pronunciation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ word, replacement, caseSensitive, customerId: ausspracheScope.customerId || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Speichern fehlgeschlagen");
+      document.getElementById("pron-form").reset();
+      resultEl.innerHTML = "";
+      await reloadList();
+    } catch (err) {
+      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  reloadList();
+}
+
+// ============================== Musikbett-Bibliothek ==============================
+// Ebenfalls nur über das "Mehr"-Menü erreichbar. Upload per <input type="file">, direkt gesendet
+// (kein eigenes Multipart-Wrapper-Modul nötig für eine einzelne Datei).
+
+function musicBedRowsHtml(beds) {
+  if (beds.length === 0) return `<p class="muted">Keine Musikbetten.</p>`;
+  return beds
+    .map(
+      (b) => `
+    <div class="library-item" data-id="${b.id}">
+      <div class="library-item-info">
+        <div class="library-item-name">${escapeHtml(b.name)}</div>
+        <div class="muted">${b.duration_seconds ? Math.round(b.duration_seconds) + " s" : ""}</div>
+        <audio controls src="/api/music-beds/${b.id}/audio" style="width:100%; max-width:320px; margin-top:var(--space-1);"></audio>
+      </div>
+      <div class="library-item-actions">
+        <button type="button" class="btn btn-ghost music-delete" data-id="${b.id}" style="color:var(--danger);">Löschen</button>
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function renderMusikSection(panel) {
+  panel.innerHTML = `
+    <p class="muted">Hintergrundmusik zum Mischen unter eine Ansage — global oder je Kunde.</p>
+    <p class="hint">Nur eigene oder lizenzfreie Musik hochladen. Hintergrundmusik unterliegt dem Urheberrecht (GEMA) — bei Kundenprojekten unbedingt eine passende Lizenz sicherstellen.</p>
+    <label for="music-scope">Bereich</label>
+    <select id="music-scope">
+      <option value="">Global (für alle)</option>
+      ${activeCustomers().map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === musikScope.customerId ? "selected" : ""}>${escapeHtml(customerOptionLabel(c))}</option>`).join("")}
+    </select>
+
+    <h2 class="library-heading">Musikbetten</h2>
+    <div id="music-list"><p class="muted">Lade...</p></div>
+
+    <h2 class="library-heading">Musikbett hochladen</h2>
+    <form id="music-upload-form">
+      <label for="music-name">Name</label>
+      <input id="music-name" type="text" maxlength="100" required placeholder="z.B. Klassik leise">
+      <label for="music-file">Datei (MP3 oder WAV)</label>
+      <input id="music-file" type="file" accept="audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" required>
+      <button type="submit" class="btn btn-primary" id="music-submit" style="margin-top:var(--space-2);">Hochladen</button>
+    </form>
+    <div id="music-form-result"></div>
+  `;
+
+  async function reloadList() {
+    const listEl = document.getElementById("music-list");
+    listEl.innerHTML = `<p class="muted">Lade...</p>`;
+    const qs = musikScope.customerId ? `?customerId=${encodeURIComponent(musikScope.customerId)}` : "";
+    const data = await (await fetch(`/api/music-beds${qs}`)).json();
+    const beds = musikScope.customerId ? data.items.filter((b) => b.customer_id) : data.items;
+    listEl.innerHTML = musicBedRowsHtml(beds);
+    if (!musikScope.customerId) musicBedsGlobal = data.items;
+    listEl.querySelectorAll(".music-delete").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!(await stackDialog.confirm("Dieses Musikbett wirklich löschen?"))) return;
+        await fetch(`/api/music-beds/${btn.dataset.id}`, { method: "DELETE" });
+        await reloadList();
+      });
+    });
+  }
+
+  document.getElementById("music-scope").addEventListener("change", (ev) => {
+    musikScope.customerId = ev.target.value;
+    reloadList();
+  });
+
+  document.getElementById("music-upload-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = document.getElementById("music-name").value.trim();
+    const fileInput = document.getElementById("music-file");
+    const file = fileInput.files[0];
+    const resultEl = document.getElementById("music-form-result");
+    const btn = document.getElementById("music-submit");
+    if (!file) return;
+    const form = new FormData();
+    form.append("name", name);
+    if (musikScope.customerId) form.append("customerId", musikScope.customerId);
+    form.append("file", file);
+    btn.disabled = true;
+    resultEl.innerHTML = `<p class="muted">Lade hoch...</p>`;
+    try {
+      const res = await fetch("/api/music-beds", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Hochladen fehlgeschlagen");
+      document.getElementById("music-upload-form").reset();
+      resultEl.innerHTML = "";
+      await reloadList();
+    } catch (err) {
+      resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  reloadList();
 }
 
 // ============================== Bibliothek ==============================

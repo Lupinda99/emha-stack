@@ -43,6 +43,7 @@ const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
+const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const assistant = require("./lib/assistant");
@@ -283,6 +284,32 @@ function createApp() {
       counts.set(r.device_key, (counts.get(r.device_key) || 0) + 1);
     }
     res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });
+  });
+
+  // --- Wissensdatenbank (know, Ausbau-Runde 2026-09-24 "Rückverweise"): welche(s) Ticket(s) hat
+  // diesen Wissensartikel erzeugt ("Verwendet in Tickets" in der know-Artikelansicht) -----------
+  //
+  // Dieselbe Auth/Antwortregel wie oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt 403/400).
+  // know_entry_id ist heute 1:1 (ein Ticket erzeugt höchstens einen Artikel über
+  // POST /api/tickets/:id/know-entry, siehe unten) -- die Route liefert trotzdem eine Liste, damit
+  // sich daran künftig nichts ändern müsste, sollte ein Artikel einmal von mehreren Tickets aus
+  // referenziert werden können.
+  app.get("/api/internal/tickets/by-know-entry/:entryId", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const entryId = Number(req.params.entryId);
+    if (!Number.isInteger(entryId) || entryId <= 0) return res.status(404).end();
+    logConsoleCaller(req, "tickets/by-know-entry");
+    const rows = db.prepare(`SELECT id, number, title, status FROM tickets WHERE know_entry_id = ?`).all(entryId);
+    const tickets = rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      label: ticketLabel(r.number),
+      title: r.title,
+      status: r.status,
+      statusWord: STATUS_WORDS[r.status] || r.status,
+      url: `${PUBLIC_BASE_URL}/#/tickets/${r.id}`,
+    }));
+    res.json({ tickets });
   });
 
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
@@ -2743,6 +2770,16 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     res.json(await runbooksClient.fetchLinkedRuns(row.id));
+  });
+
+  // Mit diesem Ticket verknüpfte Freigaben (Ticketakte, Karte "Hilfen", Ausbau-Runde 2026-09-24
+  // "Rückverweise"): share liefert sie über seinen eigenen Index (ticketNumber), tickets fragt
+  // nur mit der eigenen Ticketnummer ab.
+  app.get("/api/tickets/:id/shares", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    res.json(await sharesClient.sharesForTicket(row.number));
   });
 
   // "Als Wissensartikel übernehmen" (Mehr-Menü, nur bei gelöst/geschlossen -- Ausbau-Playbook Paket

@@ -175,3 +175,32 @@
 #lib-new-customer-form:not(:empty) { margin-bottom: var(--space-3); }
 #lib-new-customer-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin-bottom: 3px; }
 #lib-new-customer-form input { width: 100%; max-width: 320px; }
+
+/* --- Pause einfügen (Erzeugen, Zweisprachig) ---------------------------------- */
+.pause-insert-row { display: flex; gap: var(--space-2); align-items: center; margin: var(--space-2) 0; }
+.pause-insert-row select { width: auto; }
+.speech-preview:not(:empty) {
+  margin: 0 0 var(--space-3);
+  padding: 0.5rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* --- Musikbett-Auswahl (Erzeugen, Feiertage, Zweisprachig) -------------------- */
+details.fold { margin: var(--space-3) 0; }
+details.fold summary { cursor: pointer; font-weight: var(--fw-semibold); color: var(--accent); }
+details.fold .hint { margin: var(--space-2) 0; }
+details.fold label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-2) 0 5px; }
+details.fold select, details.fold input { width: 100%; }
+
+/* --- Zweisprachig -------------------------------------------------------------- */
+#bilingual-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+#bilingual-form select, #bilingual-form input, #bilingual-form textarea { width: 100%; }
+#bilingual-form .btn { margin-top: var(--space-4); }
+
+/* --- Aussprache-Wörterbuch, Musikbett-Bibliothek (nur über "Mehr" erreichbar) - */
+#pron-scope, #music-scope { width: 100%; max-width: 320px; margin-bottom: var(--space-3); }
+#pron-form label, #music-upload-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
+#pron-form input, #music-upload-form input { width: 100%; max-width: 420px; }
+#pron-form .check { margin-top: var(--space-3); }

@@ -4,6 +4,10 @@
 const assert = require("node:assert/strict");
 const BASE = "http://localhost:3000";
 const SECRET = process.env.INTERNAL_SECRET;
+// Ausbau-Runde 2026-09-24 "Rückverweise": die neuen /api/internal/* Routen prüfen ausschließlich
+// CUSTOMERS_INTERNAL_SECRET, nicht INTERNAL_SECRET oben -- muss beim `docker exec` mitgegeben sein
+// (echter Wert aus der Umgebung des Containers, kein Test-Geheimnis).
+const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET;
 const STAFF = { "X-Internal-Auth": SECRET, "X-Authentik-Email": "itest@emha.app", "X-Authentik-Username": "itest", "Content-Type": "application/json" };
 const PUB = (extra = {}) => ({ "X-Internal-Auth": SECRET, ...extra });
 const results = [];
@@ -161,6 +165,84 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     const restore = await api("POST", `/api/shares/${id}/restore`);
     assert.equal(restore.status, 200);
     assert.equal(restore.json.status, "active");
+  });
+
+  // --- Zuordnung zu Kunde/Ticket (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3) -----
+  let assignedId, assignedToken;
+  await t("staff: Freigabe mit Kunde (Freitext) + Ticket anlegen, beides in der Antwort", async () => {
+    const r = await api("POST", "/api/shares", {
+      kind: "send",
+      title: "__itest__assigned",
+      ttl: "1h",
+      customer: { name: "__itest__ Musterbau GmbH" },
+      ticket: { number: "__itest__9001", url: "https://tickets.example.test/#/tickets/9001" },
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.customerName, "__itest__ Musterbau GmbH");
+    assert.equal(r.json.customerCentralId, null, "ohne central_id (Freitext) bleibt sie null");
+    assert.equal(r.json.ticketNumber, "__itest__9001");
+    assert.equal(r.json.ticketUrl, "https://tickets.example.test/#/tickets/9001");
+    assignedId = r.json.id;
+    assignedToken = r.json.token;
+    created.push(assignedId);
+  });
+
+  await t("staff: GET /api/shares?customer=/&ticket= filtert auf die Zuordnung", async () => {
+    const byTicket = await api("GET", "/api/shares?ticket=__itest__9001");
+    assert.ok(byTicket.json.items.some((i) => i.id === assignedId));
+    const byOtherTicket = await api("GET", "/api/shares?ticket=__itest__nichtvorhanden");
+    assert.ok(!byOtherTicket.json.items.some((i) => i.id === assignedId));
+  });
+
+  await t("staff: PATCH kann die Zuordnung ändern und mit null wieder entfernen", async () => {
+    const changed = await api("PATCH", `/api/shares/${assignedId}`, { ticket: { number: "__itest__9002" } });
+    assert.equal(changed.json.ticketNumber, "__itest__9002");
+    const cleared = await api("PATCH", `/api/shares/${assignedId}`, { customer: null, ticket: null });
+    assert.equal(cleared.json.customerName, null);
+    assert.equal(cleared.json.ticketNumber, null);
+  });
+
+  await t("intern: /api/internal/tickets/:number/shares -- falsches/fehlendes Secret ist 404, nie 403", async () => {
+    const noAuth = await fetch(BASE + "/api/internal/tickets/__itest__9001/shares", { headers: PUB() });
+    assert.equal(noAuth.status, 404);
+    const wrong = await fetch(BASE + "/api/internal/tickets/__itest__9001/shares", { headers: PUB({ "X-Internal-Auth": "falsch" }) });
+    assert.equal(wrong.status, 404);
+  });
+
+  await t("intern: /api/internal/tickets/:number/shares findet die zugeordnete Freigabe, keine Geheimnisse in der Antwort", async () => {
+    // Re-Zuordnung fuer diesen Test (die vorherige wurde oben wieder geloescht).
+    await api("PATCH", `/api/shares/${assignedId}`, { ticket: { number: "__itest__9003" } });
+    if (!CUSTOMERS_SECRET) {
+      console.log("     (CUSTOMERS_INTERNAL_SECRET nicht gesetzt -- interne Kundenstamm-Routen werden übersprungen)");
+      return;
+    }
+    const r = await fetch(BASE + "/api/internal/tickets/__itest__9003/shares", { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.ok(body.shares.some((s) => s.id === assignedId));
+    const text = JSON.stringify(body);
+    assert.doesNotMatch(text, /token|passwordHash/i, "die Ticket-Fan-out-Antwort darf keine Tokens/Passwort-Hashes tragen");
+  });
+
+  await t("intern: /api/internal/customers/:centralId/summary zaehlt aktive Freigaben, falsches Secret ist 404", async () => {
+    if (!CUSTOMERS_SECRET) return;
+    const wrong = await fetch(BASE + "/api/internal/customers/__itest__central/summary", { headers: { "X-Internal-Auth": "falsch" } });
+    assert.equal(wrong.status, 404);
+    await api("PATCH", `/api/shares/${assignedId}`, { customer: { name: "__itest__ Musterbau GmbH", centralId: "__itest__central" } });
+    const r = await fetch(BASE + "/api/internal/customers/__itest__central/summary", { headers: { "X-Internal-Auth": CUSTOMERS_SECRET } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.items[0].label, "Aktive Freigaben");
+    assert.ok(body.items[0].value >= 1);
+    assert.ok(body.items[0].url.includes("__itest__central"));
+  });
+
+  await t("öffentlich: /d/:token zeigt NIE die Zuordnung (Kundenname/Ticketnummer/-URL)", async () => {
+    const page = await fetch(BASE + `/d/${assignedToken}`, { headers: PUB() });
+    const html = await page.text();
+    assert.doesNotMatch(html, /Musterbau/, "Kundenname darf im öffentlichen Download-Pfad nicht erscheinen");
+    assert.doesNotMatch(html, /__itest__9/, "Ticketnummer darf im öffentlichen Download-Pfad nicht erscheinen");
+    assert.doesNotMatch(html, /tickets\.example\.test/, "Ticket-URL darf im öffentlichen Download-Pfad nicht erscheinen");
   });
 
   // Aufraeumen: alle im Test angelegten Freigaben wieder entfernen.

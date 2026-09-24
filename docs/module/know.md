@@ -36,6 +36,10 @@ zwischen Einträgen ("Siehe auch"), Versionshistorie mit Wort-Diff und Wiederher
 im Detail (Trigram-Ähnlichkeit), Prüfzyklus je Kategorie mit „⚠ Prüfung fällig"-Kennzeichen in
 Ergebnisliste und Detail, anonymes Hilfreich-Feedback.
 
+Ein aus einem Ticket entstandener Artikel zeigt im Detail „Entstanden aus Ticket T-<Nr>" (Link auf
+das Ticket) sowie „Verwendet in Tickets" (welche Ticket(s) über `know_entry_id` auf diesen Artikel
+verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise").
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/share/:token` — schreibgeschützte Ansicht eines einzelnen Eintrags ohne Login (Ablauf/Widerruf

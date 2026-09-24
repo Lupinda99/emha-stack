@@ -23,6 +23,9 @@ const COCKPIT_APPS = [
   // speak hat seit dem 21.09. einen funktionierenden summary-Endpunkt (speak/server.js), war
   // aber nie verdrahtet (Architektur Z6).
   { slug: "speak", label: "Ansagen" },
+  // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam noch nie eine Kundenstamm-Anbindung --
+  // die Kachel zeigt die Zahl aktiver Freigaben dieses Kunden (share/server.js summary-Route).
+  { slug: "share", label: "Freigaben" },
 ];
 
 function summaryPath(centralId) {

@@ -113,6 +113,18 @@ app-eigenen `INTERNAL_SECRET` — tickets kennt dieses Secret bereits, kein neue
 | `POST /api/internal/runs` | Legt den Durchlauf für den Kunden des Tickets an (`{templateId, customerCentralId, ticket:{id,number,title,url}, requestedBy}`); setzt `runs.source = "ticket"`, `runs.ticket_id` (für die Rückfrage unten) und `runs.ticket_ref` auf die absolute Ticket-URL — die rendert im Durchlauf automatisch als Link (`ticket_ref` prüft schon `/^https?:\/\//`, keine eigene Oberflächen-Änderung nötig). 404 bei unbekanntem/inaktivem Kunden, 400 bei archivierter Vorlage. |
 | `GET /api/internal/tickets/:ticketId/runs` | Mit dem Ticket verknüpfte Durchläufe samt Fortschritt und Link — tickets zeigt sie in der Ticketakte, keine tickets-Migration nötig (die Verknüpfung steht in runbooks, `runs.ticket_id`). |
 
+### Optionales Gerät am Durchlauf + Anbindung an doku (Ausbau-Runde 2026-09-24 "Rückverweise")
+
+Beim Anlegen eines Durchlaufs lässt sich zusätzlich zum Kunden ein Gerät aus doku wählen
+(`GET /api/customers/:id/devices`, Proxy zu doku's `GET
+/api/internal/customers/<centralId>/devices` mit `CUSTOMERS_INTERNAL_SECRET`, `lib/doku-devices.js`
+— Kopie der Leseseite von tickets/lib/doku-devices.js). Gespeichert wird additiv `runs.device_key`
+(Geräteakte-Schlüssel `g<id>`/`r<id>`) und `runs.device_name` (Anzeigename zum Auswahlzeitpunkt,
+denormalisiert). Der Durchlauf verlinkt dann in der Detailansicht auf die Geräteakte
+(`.../?customer=<centralId>&device=<key>#/geraet`). Umgekehrt fragt doku's Geräteakte
+`GET /api/internal/devices/runs?customer=<centralId>&device=<key>` (dieselbe Auth) ab und zeigt die
+Treffer in der Karte „Runbooks“.
+
 ### Kunde im Papierkorb
 
 Ein Kunde mit `active = 0` (Soft-Delete im Kundenstamm) gilt für runbooks überall als nicht

@@ -19,6 +19,31 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `scp`/Server-Skript (Zip-Slip-/Symlink-Schutz, Größen-/Dateityp-Grenzen, atomischer Wechsel über
   einen `current`-Symlink, die letzten 3 Versionen bleiben mit „Zurückrollen" erhalten). Ältere,
   per `scp` befüllte Websites laufen unverändert weiter.
+- **Rückverweise** (Ausbau-Runde 2026-09-24, Paket U): fehlende Rückrichtungen bestehender
+  Verknüpfungen, über die vorhandenen internen Endpunkte (Fehler → Abschnitt/Karte blendet sich
+  aus, nie die Seite blockierend). know zeigt an einem aus einem Ticket entstandenen Artikel
+  „Entstanden aus Ticket T-<Nr>" (neue Spalten `ticket_number`/`ticket_url`, additiv) und
+  „Verwendet in Tickets" (live von tickets' neuem `GET /api/internal/tickets/by-know-entry/:id`).
+  runbooks-Durchläufe können jetzt optional ein Gerät aus doku tragen (`device_key`/`device_name`,
+  additiv); doku's Geräteakte bekommt dafür eine Karte „Runbooks" (`GET
+  /api/customers/:id/device-file/:key/runbooks` → runbooks' neuer `GET
+  /api/internal/devices/runs`). doku's Geräteakte zeigt außerdem „Im Notfallplan: Kritikalität …
+  (Wiederanlauf-Reihenfolge N)", wenn das Gerät dort als System geführt wird (emergency's neuer
+  `GET /api/internal/customers/:centralId/systems/by-source`). share bekam erstmals eine
+  Kundenstamm-Anbindung: eine Freigabe lässt sich optional einem Kunden (Vorschlagsfeld,
+  Freitext bleibt möglich) und/oder einem Ticket (Nummer/URL) zuordnen; tickets zeigt „Freigaben
+  zu diesem Ticket" und „Datei sicher teilen" (Vorbelegung per Deep-Link), customers' Kundenakte
+  die Zahl aktiver Freigaben. Die öffentlichen `/d`/`/u`-Pfade von share zeigen die Zuordnung
+  nirgends (eigener Integrationstest).
+- **speak**: Musikbett unter eine Ansage mischen (eigene MP3/WAV-Bibliothek global oder je Kunde,
+  Ducking in dB, Vor-/Nachlauf, Ein-/Ausblenden, per ffmpeg — Hinweis auf GEMA/Lizenzen im
+  Formular); Pausen im Text (`[pause 1s]`, Schaltfläche „Pause einfügen“, bei allen drei Engines
+  über Segmente + Stille statt SSML, damit Azure/ElevenLabs/Piper gleich behandelt werden) und ein
+  Aussprache-Wörterbuch (global bzw. je Kunde, Wortgrenzen-sicher auch bei Umlauten, vor der
+  Synthese angewandt, in einer Vorschau „Wird gesprochen als“ sichtbar); neuer Reiter
+  „Zweisprachig“ für ein Ansagen-Set in Deutsch + Englisch in einem Rutsch (eigene Engine/Stimme je
+  Sprache, optionale KI-Übersetzung sofern `ANTHROPIC_API_KEY` gesetzt ist, Ausgabe als zwei
+  Dateien + ZIP oder eine Datei „Deutsch, dann Englisch“ mit Pause dazwischen).
 - **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
   die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
   Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die

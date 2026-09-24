@@ -46,7 +46,11 @@ const MODULES = [
   // Kundenbezug. Die Shell darf dort kein `?customer=` anhängen — der Parameter liefe ins Leere.
   { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: false, capabilities: [] },
   { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
-  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: [] },
+  // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam eine summary-Route (Zahl aktiver
+  // Freigaben je Kunde). customerAware bleibt false -- share zeigt bewusst keinen Kundenchip in
+  // der Shell (`data-shell-customer="off"`, public/index.html), die Zuordnung ist rein optional
+  // pro Freigabe, nicht "diese ganze Ansicht gehört zu einem Kunden".
+  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary"] },
   // speak hat `summary` und seit dem 22.09.2026 auch `/api/internal/search` (als Unter-Router
   // unter `/api/internal` eingehängt, speak/server.js). Die Fähigkeit stand hier zwischenzeitlich
   // nicht drin, weil die Route noch fehlte — beides ist jetzt vorhanden und vom Wächter in

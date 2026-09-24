@@ -33,6 +33,18 @@ verwalten sie. Empfänger brauchen kein Konto.
 - Benachrichtigung des Erstellers über den zentralen Mail-Konnektor (Einstellungen) oder ein
   eigenes SMTP (`SHARE_SMTP_*`).
 - Abgelaufene Freigaben werden regelmäßig entfernt; nach 30 Tagen auch ihr Listeneintrag.
+- **Zuordnung zu Kunde/Ticket (Ausbau-Runde 2026-09-24 "Rückverweise")**: eine Freigabe lässt sich
+  beim Anlegen (oder später per PATCH) optional einem Kunden zuordnen (Vorschlagsfeld aus dem
+  Kundenstamm, Freitext bleibt möglich — nur bei exaktem Treffer wird die central_id mitgeschickt)
+  und/oder einem Ticket (Ticketnummer, optional dessen URL). tickets' Ticketakte zeigt "Freigaben
+  zu diesem Ticket" und "Datei sicher teilen" (öffnet share mit vorbelegtem Kunden/Ticket über
+  `?prefillCustomer=…&prefillCustomerName=…&prefillTicketNumber=…&prefillTicketUrl=…`); die
+  Kundenakte (customers) zeigt die Zahl aktiver Freigaben. `?customer=<centralId>`/`?ticket=<Nr>`
+  in der Adresse filtern share's eigene Liste (Deep-Link aus beiden Apps). Die Zuordnung ist reiner
+  Text + optionale central_id (kein eigener Datensatztyp) und taucht **nirgends** auf den
+  öffentlichen `/d`/`/u`-Pfaden auf — deren Antworten bauen ihre eigenen, festen Feldlisten
+  (`renderEntry` in server.js), die Zuordnungsfelder werden dort nie gelesen (per Integrationstest
+  geprüft, `test/integration.js`).
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -47,8 +59,10 @@ Teilstück-Uploads, damit große Dateien nicht abbrechen).
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`SHARE_INTERNAL_SECRET`), `PUBLIC_BASE_URL`, `SETTINGS_INTERNAL_SECRET`/
-`SETTINGS_URL` (zentraler Mail-Konnektor), optional `SHARE_SMTP_HOST`/`_PORT`/`_SECURE`/`_USER`/
-`_PASS`/`_FROM` (eigener Versand, hat Vorrang), `DOMAIN`/`BRAND_NAME`.
+`SETTINGS_URL` (zentraler Mail-Konnektor), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL` (Kundenstamm
+— Vorschlagsfeld beim Zuordnen, Cockpit-Kachel, seit Ausbau-Runde 2026-09-24 "Rückverweise"),
+optional `SHARE_SMTP_HOST`/`_PORT`/`_SECURE`/`_USER`/`_PASS`/`_FROM` (eigener Versand, hat
+Vorrang), `DOMAIN`/`BRAND_NAME`.
 
 ## Datenhaltung und Backup
 

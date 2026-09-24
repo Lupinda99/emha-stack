@@ -184,6 +184,22 @@ const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_runs_ticket_id ON runs(ticket_id);
       `),
   },
+  {
+    // Optionales Gerät am Durchlauf (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2):
+    // dasselbe Muster wie ticket_ref oben (Geräteakte lebt in doku, runbooks kennt selbst keine
+    // Geräte) -- `device_key` ist der Geräteakte-Schlüssel (g<id>/r<id>), `device_name` der Anzeige-
+    // name zum Zeitpunkt der Auswahl (denormalisiert wie template_name/assignee_name an anderer
+    // Stelle bereits abgeleitet werden, hier aber direkt gespeichert statt live nachgeschlagen --
+    // ein Durchlauf soll auch dann noch zeigen, an welchem Gerät er hing, wenn es in doku später
+    // umbenannt oder entfernt wurde).
+    version: 5,
+    up: (db) =>
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN device_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE runs ADD COLUMN device_name TEXT NOT NULL DEFAULT '';
+        CREATE INDEX IF NOT EXISTS idx_runs_device_key ON runs(customer_id, device_key) WHERE device_key <> '';
+      `),
+  },
 ];
 
 function migrate(db) {

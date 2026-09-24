@@ -454,6 +454,8 @@ services:
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}
       AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION}
+      # Optionale KI-Übersetzung für zweisprachige Sets; ohne Schlüssel bleibt der Zweittext von Hand.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - speak_library:/data/library
     networks:
@@ -473,6 +475,11 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${SHARE_INTERNAL_SECRET}
+      # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/. Ausbau-Runde
+      # 2026-09-24 "Rückverweise": share bekommt erstmals eine Kundenstamm-Anbindung (Zuordnung
+      # einer Freigabe zu einem Kunden) -- dasselbe, schon vorhandene Secret, kein neues Geheimnis.
+      CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      CUSTOMERS_URL: http://customers:3000
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000

@@ -43,6 +43,15 @@ CREATE INDEX IF NOT EXISTS idx_entries_customer_central_id ON entries (customer_
 -- gespeicherte Feldschema selbst bleibt für alle Vorlagen gleich.
 ALTER TABLE entries ADD COLUMN IF NOT EXISTS template TEXT NOT NULL DEFAULT 'stoerung_loesung';
 
+-- Herkunft aus einem Ticket (Ausbau-Runde 2026-09-24 "Rückverweise"): POST
+-- /api/internal/entries/from-ticket (siehe server.js, lib/ticketEntry.js) trug die Ticketnummer
+-- bisher nur in created_by ein ("... (Ticket <Nr>)"), die Ticket-URL ging komplett verloren --
+-- die Detailansicht konnte "Entstanden aus Ticket" nie verlinken. Rein additiv: Altbestand (vor
+-- diesem Feld angelegte Einträge, und jeder Eintrag, der nicht aus einem Ticket entstand) bleibt
+-- NULL, die Oberfläche zeigt den Hinweis nur, wenn beides gesetzt ist.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS ticket_number TEXT;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS ticket_url TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_entries_search_trgm ON entries USING gin (search_text gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_entries_category ON entries (category);
 CREATE INDEX IF NOT EXISTS idx_entries_tags ON entries USING gin (tags);

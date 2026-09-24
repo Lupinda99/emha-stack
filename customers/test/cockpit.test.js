@@ -9,7 +9,7 @@ const { summaryUrl, COCKPIT_APPS } = require("../lib/apps");
 
 test("Die Summary-URL zeigt auf den Dienstnamen im Docker-Netz", () => {
   assert.equal(summaryUrl("tickets", "abc-123"), "http://tickets:3000/api/internal/customers/abc-123/summary");
-  assert.deepEqual(COCKPIT_APPS.map((a) => a.slug), ["tickets", "doku", "status", "runbooks", "emergency", "know", "go", "speak"]);
+  assert.deepEqual(COCKPIT_APPS.map((a) => a.slug), ["tickets", "doku", "status", "runbooks", "emergency", "know", "go", "speak", "share"]);
 });
 
 test("Fremde Antworten werden misstrauisch gelesen", () => {
