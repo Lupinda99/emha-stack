@@ -22,6 +22,17 @@ const offsetYInput = document.getElementById("offset-y");
 const pdfResult = document.getElementById("pdf-result");
 const pdfDownloadLink = document.getElementById("pdf-download-link");
 
+// --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
+const dokuImportToggleBtn = document.getElementById("doku-import-toggle-btn");
+const dokuImportPanel = document.getElementById("doku-import-panel");
+const dokuCustomerSelect = document.getElementById("doku-customer-select");
+const dokuImportStatus = document.getElementById("doku-import-status");
+const dokuDeviceList = document.getElementById("doku-device-list");
+const dokuDeviceAll = document.getElementById("doku-device-all");
+const dokuDeviceRows = document.getElementById("doku-device-rows");
+const dokuImportApplyBtn = document.getElementById("doku-import-apply-btn");
+const dokuImportCancelBtn = document.getElementById("doku-import-cancel-btn");
+
 // Gruppiert (statt einer flachen Reiterleiste) — bei 11 Arten würden Reiter auf 375px Breite
 // mehrzeilig umbrechen oder abgeschnitten werden, ein <select> skaliert dafür sauber.
 const TYPE_GROUPS = [
@@ -366,6 +377,16 @@ typeSelect.addEventListener("change", () => {
   onTypeChanged();
 });
 
+// Kein sichtbares Formularfeld — nur gesetzt, wenn "Aus doku übernehmen" einen Deep-Link auf das
+// Gerät in doku als Code-Inhalt hinterlegt hat (siehe applyDokuDevicesToRows unten und
+// lib/labelEntries.js, buildEntries "asset"/"serial"). Leer/fehlt bei jeder normal angelegten
+// Zeile — {} statt {qrContent:""} lässt Object.keys() in den CSV-/Vorlage-Restore-Pfaden in Ruhe.
+function qrContentOverride(row) {
+  const input = row.querySelector(".f-qrContent");
+  const value = input ? input.value.trim() : "";
+  return value ? { qrContent: value } : {};
+}
+
 function readRow(row) {
   if (labelType === "wifi") {
     return {
@@ -391,12 +412,14 @@ function readRow(row) {
       inventarnummer: row.querySelector(".f-inventarnummer").value.trim(),
       bezeichnung: row.querySelector(".f-bezeichnung").value.trim(),
       eigentuemer: row.querySelector(".f-eigentuemer").value.trim(),
+      ...qrContentOverride(row),
     };
   }
   if (labelType === "serial") {
     return {
       seriennummer: row.querySelector(".f-seriennummer").value.trim(),
       geraet: row.querySelector(".f-geraet").value.trim(),
+      ...qrContentOverride(row),
     };
   }
   if (labelType === "device") {
@@ -954,7 +977,233 @@ function applyUrlCustomer() {
   const hit = centralCustomers.find((c) => c.id === id);
   if (hit) templateCustomerInput.value = hit.name;
 }
-loadCentralCustomers().then(applyUrlCustomer);
+
+// --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
+// Nur für die Etiketten-Arten sinnvoll, die ein Gerät aus doku tragen können: Asset-Tag (Titel +
+// Inventarnummer/Seriennummer als Code), Seriennummer, Gerätename (Text-Etikett) und URL (Titel +
+// Deep-Link als Code). Für die übrigen Arten (WLAN, Kontakt, Netzwerkdose, Regal-/Lagerplatz,
+// Kabel, Patchfeld) hat doku kein passendes Feld — der Knopf warnt dort statt eine leere Liste zu
+// öffnen.
+const DOKU_IMPORT_TYPES = new Set(["asset", "serial", "device", "url"]);
+
+let dokuLoadedDevices = [];
+
+function dokuParamsFromUrl() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const centralId = params.get("doku");
+    if (!centralId) return null;
+    const devicesParam = params.get("devices");
+    const deviceIds = devicesParam
+      ? devicesParam.split(",").map((s) => s.trim()).filter(Boolean)
+      : null;
+    return { centralId, deviceIds };
+  } catch {
+    return null;
+  }
+}
+
+function populateDokuCustomerSelect() {
+  const current = dokuCustomerSelect.value;
+  dokuCustomerSelect.innerHTML =
+    '<option value="">— Kunde wählen —</option>' +
+    centralCustomers.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join("");
+  if (current) dokuCustomerSelect.value = current;
+}
+
+function updateDokuApplyBtn() {
+  const checks = Array.from(dokuDeviceRows.querySelectorAll(".doku-device-check"));
+  const checkedCount = checks.filter((cb) => cb.checked).length;
+  dokuDeviceAll.checked = checks.length > 0 && checkedCount === checks.length;
+  dokuDeviceAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
+  dokuImportApplyBtn.disabled = checkedCount === 0;
+  dokuImportApplyBtn.textContent = checkedCount > 0 ? `Übernehmen (${checkedCount})` : "Übernehmen";
+}
+
+// Ohne Vorauswahl (normaler Aufruf über den Knopf) startet alles angekreuzt — der häufigste Fall
+// ist "alle Geräte dieses Kunden bedrucken", "Alle" dient dann zum Abwählen. Mit Vorauswahl (Deep-
+// Link aus doku, `?devices=…`) sind nur genau die übergebenen Geräte angekreuzt.
+function renderDokuDeviceRows(preselectIds) {
+  const preselect = preselectIds ? new Set(preselectIds.map(String)) : null;
+  dokuDeviceRows.innerHTML = dokuLoadedDevices
+    .map((d) => {
+      const bits = [d.kind, d.location, d.ip ? `IP: ${d.ip}` : "", d.serial ? `S/N: ${d.serial}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      const checked = preselect ? preselect.has(String(d.id)) : true;
+      return `<label class="check doku-device-row">
+        <input type="checkbox" class="doku-device-check" value="${escapeHtml(d.id)}" ${checked ? "checked" : ""}>
+        <span>${escapeHtml(d.name)}${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
+      </label>`;
+    })
+    .join("");
+  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) => cb.addEventListener("change", updateDokuApplyBtn));
+  updateDokuApplyBtn();
+}
+
+async function loadDokuDevices(centralId, preselectIds) {
+  dokuDeviceList.classList.add("hidden");
+  dokuDeviceRows.innerHTML = "";
+  dokuLoadedDevices = [];
+  dokuImportApplyBtn.disabled = true;
+  if (!centralId) {
+    dokuImportStatus.textContent = "";
+    return;
+  }
+  dokuImportStatus.textContent = "Lädt Geräte …";
+  try {
+    const res = await fetch(`/api/doku/devices?customerId=${encodeURIComponent(centralId)}`);
+    const data = await res.json();
+    if (!data.available) {
+      dokuImportStatus.textContent = "doku ist gerade nicht erreichbar.";
+      return;
+    }
+    if (data.notFound) {
+      dokuImportStatus.textContent = "Dieser Kunde ist in doku nicht angebunden oder liegt im Papierkorb.";
+      return;
+    }
+    dokuLoadedDevices = Array.isArray(data.devices) ? data.devices : [];
+    if (dokuLoadedDevices.length === 0) {
+      dokuImportStatus.textContent = "Keine Geräte gefunden.";
+      return;
+    }
+    dokuImportStatus.textContent = `${dokuLoadedDevices.length} Gerät(e) gefunden — ankreuzen und übernehmen.`;
+    renderDokuDeviceRows(preselectIds);
+    dokuDeviceList.classList.remove("hidden");
+  } catch (err) {
+    dokuImportStatus.textContent = "Fehler: " + err.message;
+  }
+}
+
+function dokuImportSkipReason() {
+  if (labelType === "url") return "ohne Link in doku";
+  if (labelType === "device") return "";
+  return "ohne Seriennummer";
+}
+
+// Füllt die Etikettenzeilen passend zur gewählten Art (Auftrag Paket C): bestehende Zeilen werden
+// ersetzt, wie beim CSV-Import (csvApplyBtn oben) — dieselbe Erwartung, dieselbe Stelle im Ablauf.
+// asset/serial bekommen den Deep-Link als QR-Inhalt (qrContentOverride/lib/labelEntries.js) statt
+// der Inventar-/Seriennummer als Klartext im Code; Geräte ohne Seriennummer bzw. ohne Link werden
+// übersprungen und gezählt, nicht stillschweigend mit einer leeren Pflichtangabe eingetragen.
+function applyDokuDevicesToRows(devices) {
+  const values = [];
+  let skipped = 0;
+  for (const d of devices) {
+    if (labelType === "asset") {
+      if (!d.serial) {
+        skipped++;
+        continue;
+      }
+      values.push({ inventarnummer: d.serial, bezeichnung: d.name, eigentuemer: "", qrContent: d.url || "" });
+    } else if (labelType === "serial") {
+      if (!d.serial) {
+        skipped++;
+        continue;
+      }
+      values.push({ seriennummer: d.serial, geraet: d.name, qrContent: d.url || "" });
+    } else if (labelType === "device") {
+      values.push({ hostname: d.name, ip: d.ip || "" });
+    } else if (labelType === "url") {
+      if (!d.url) {
+        skipped++;
+        continue;
+      }
+      values.push({ title: d.name, url: d.url });
+    }
+  }
+  if (values.length === 0) {
+    formStatus.textContent = `Keine Geräte übernommen${skipped > 0 ? ` (${skipped} ${dokuImportSkipReason()})` : ""}.`;
+    return;
+  }
+  rowsEl.innerHTML = "";
+  values.forEach((v) => {
+    addRow();
+    const row = rowsEl.lastElementChild;
+    Object.entries(v).forEach(([key, val]) => {
+      if (key === "qrContent") {
+        if (!val) return;
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.className = "f-qrContent";
+        hidden.value = val;
+        row.appendChild(hidden);
+        return;
+      }
+      const input = row.querySelector(`.f-${key}`);
+      if (input) input.value = val;
+    });
+  });
+  renumberRows();
+  formStatus.textContent = `${values.length} Gerät(e) aus doku übernommen${skipped > 0 ? `, ${skipped} übersprungen (${dokuImportSkipReason()})` : ""}.`;
+}
+
+function openDokuImportPanel() {
+  populateDokuCustomerSelect();
+  dokuImportPanel.classList.remove("hidden");
+  if (dokuCustomerSelect.value) loadDokuDevices(dokuCustomerSelect.value);
+  else {
+    dokuImportStatus.textContent = centralCustomers.length ? "" : "Kundenstamm nicht verfügbar.";
+    dokuCustomerSelect.focus();
+  }
+}
+
+dokuImportToggleBtn.addEventListener("click", () => {
+  if (!DOKU_IMPORT_TYPES.has(labelType)) {
+    stackDialog.warn(
+      `Für „${TYPE_LABELS[labelType]}“ gibt es keine Übernahme aus doku. Bitte „Asset-Tag“, „Seriennummer“, „Gerätename“ oder „URL“ wählen.`
+    );
+    return;
+  }
+  if (dokuImportPanel.classList.contains("hidden")) openDokuImportPanel();
+  else dokuImportPanel.classList.add("hidden");
+});
+
+dokuImportCancelBtn.addEventListener("click", () => {
+  dokuImportPanel.classList.add("hidden");
+});
+
+dokuCustomerSelect.addEventListener("change", () => {
+  loadDokuDevices(dokuCustomerSelect.value);
+});
+
+dokuDeviceAll.addEventListener("change", () => {
+  dokuDeviceRows.querySelectorAll(".doku-device-check").forEach((cb) => (cb.checked = dokuDeviceAll.checked));
+  updateDokuApplyBtn();
+});
+
+dokuImportApplyBtn.addEventListener("click", () => {
+  const ids = new Set(
+    Array.from(dokuDeviceRows.querySelectorAll(".doku-device-check:checked")).map((cb) => cb.value)
+  );
+  const selected = dokuLoadedDevices.filter((d) => ids.has(String(d.id)));
+  if (selected.length === 0) return;
+  applyDokuDevicesToRows(selected);
+  dokuImportPanel.classList.add("hidden");
+});
+
+// Von doku aus verlinkt (`?doku=<centralId>&devices=1,2,3`, siehe doku/public/app.js
+// openLabelsForDevices: "Etiketten drucken" in der Geräteliste bzw. im Mehr-Menü eines Geräts).
+// Etiketten-Art wechselt nur auf „Asset-Tag", wenn die aktuelle (Vorgabe beim Laden: „Asset-Label")
+// gar nicht zu doku passt — steht sie schon auf einer unterstützten Art, bleibt sie stehen.
+function applyDokuUrlParams() {
+  const params = dokuParamsFromUrl();
+  if (!params) return;
+  if (!DOKU_IMPORT_TYPES.has(labelType)) {
+    labelType = "asset";
+    typeSelect.value = "asset";
+    onTypeChanged();
+  }
+  populateDokuCustomerSelect();
+  dokuCustomerSelect.value = params.centralId;
+  dokuImportPanel.classList.remove("hidden");
+  loadDokuDevices(params.centralId, params.deviceIds);
+}
+
+loadCentralCustomers().then(() => {
+  applyUrlCustomer();
+  applyDokuUrlParams();
+});
 
 templateLoadBtn.addEventListener("click", async () => {
   const id = templateSelect.value;

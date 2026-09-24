@@ -174,7 +174,7 @@ async function resolveCustomerDeepLink(hash, query) {
     return true;
   }
   history.replaceState(null, "", window.location.pathname);
-  window.location.hash = target(localId);
+  window.location.hash = target(localId, plan.deviceId);
   return true;
 }
 
@@ -4991,6 +4991,29 @@ async function createItUserChecklist(item, kind) {
   }
 }
 
+// "Etiketten drucken" (Geräteliste, Mehr-Menü eines Geräts): öffnet labels mit dem Kunden und den
+// ausgewählten general_devices vorausgewählt (Paket C, labels' "Aus doku übernehmen"). labels
+// kennt nur die zentrale Kunden-ID (Kundenstamm), nie dokus lokale — deshalb erst nachschlagen,
+// nie `customerId` selbst mitschicken. Kein data-link/app:labels hier: die Ziel-URL trägt eine
+// Query, die data-link (nur ein Hostlabel) nicht bilden kann.
+async function openLabelsForDevices(customerId, deviceIds) {
+  let customer;
+  try {
+    ({ customer } = await api(`/api/customers/${customerId}`));
+  } catch {
+    stackDialog.error("Kunde konnte nicht geladen werden.");
+    return;
+  }
+  if (!customer || !customer.central_id) {
+    stackDialog.warn("Dieser Kunde ist nicht mit dem Kundenstamm verknüpft — labels kann ihn dort nicht finden.");
+    return;
+  }
+  const base = window.stack && window.stack.url ? window.stack.url("labels") : "";
+  const params = new URLSearchParams({ doku: customer.central_id });
+  if (deviceIds && deviceIds.length) params.set("devices", deviceIds.join(","));
+  window.open(`${base}/?${params.toString()}`, "_blank", "noopener");
+}
+
 // `openId` (aus dem Deep-Link `?tab=<key>&open=<id>`) öffnet nach dem Zeichnen den
 // Bearbeiten-Dialog genau dieses Datensatzes — der Weg, auf dem ein Suchtreffer oder eine
 // Verknüpfung direkt in den Eintrag führt statt nur in die Liste.
@@ -5065,7 +5088,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           { label: "Offboarding-Checkliste", run: (item) => createItUserChecklist(item, "offboarding") },
           { label: "Onboarding-Checkliste", run: (item) => createItUserChecklist(item, "onboarding") },
         ]
-      : [];
+      : rt.key === "general-devices"
+        ? [{ label: "Etikett drucken", run: (item) => openLabelsForDevices(customerId, [item.id]) }]
+        : [];
   const state = listStateFor(rt.key);
   // Columns are the visible fields plus, for a taggable type, one synthetic "Tags" column. Sorting
   // is offered on everything except password columns (their displayed value is "••••••••" for
@@ -5178,6 +5203,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     <div class="view-header rt-section-head" style="margin-top:0;">
       <div></div>
       <div class="cluster">
+        ${
+          // Etiketten drucken ist rein lesend (kein Schreibzugriff auf doku nötig) — anders als die
+          // übrigen Sammel-Aktionen unten deshalb NICHT hinter meState.canWrite versteckt.
+          rt.key === "general-devices"
+            ? `<button class="btn btn-ghost" id="rt-bulk-labels-btn" style="display:none;">Etiketten drucken</button>`
+            : ""
+        }
         ${
           !meState.canWrite
             ? ""
@@ -5590,6 +5622,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   const bulkDeleteBtn = document.getElementById("rt-bulk-delete-btn");
   const bulkTagBtn = document.getElementById("rt-bulk-tag-btn");
   const bulkLocationBtn = document.getElementById("rt-bulk-location-btn");
+  const bulkLabelsBtn = document.getElementById("rt-bulk-labels-btn");
   function selectedIds() {
     if (!table) return [];
     return [...table.querySelectorAll(".rt-select:checked")].map((cb) => cb.closest("tr").dataset.id);
@@ -5607,6 +5640,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (bulkLocationBtn) {
       bulkLocationBtn.style.display = checked > 0 ? "" : "none";
       bulkLocationBtn.textContent = `Standort zuweisen (${checked})`;
+    }
+    if (bulkLabelsBtn) {
+      bulkLabelsBtn.style.display = checked > 0 ? "" : "none";
+      bulkLabelsBtn.textContent = `Etiketten drucken (${checked})`;
     }
   }
   const selectAllBox = document.getElementById("rt-select-all");
@@ -5647,6 +5684,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       const ids = selectedIds();
       if (ids.length === 0) return;
       openBulkLocationDialog(customerId, ids, () => renderRecordListSection(container, customerId, rt));
+    });
+  }
+  if (bulkLabelsBtn) {
+    bulkLabelsBtn.addEventListener("click", () => {
+      const ids = selectedIds();
+      if (ids.length === 0) return;
+      openLabelsForDevices(customerId, ids);
     });
   }
 

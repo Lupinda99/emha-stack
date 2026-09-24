@@ -202,16 +202,41 @@ test("buildDevices: unbekannte central_id liefert null", async () => {
   assert.equal(await buildDevices(pool, "central-x"), null);
 });
 
-test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zugangsdaten-Spalten", async () => {
+test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zugangsdaten-Spalten, je Gerät ein Deep-Link", async () => {
   const pool = fakePool([
     [/FROM customers/, [{ id: 7 }]],
     [/FROM devices d/, [{ id: 1, name: "SRV-01", kind: "Rack-Gerät", location: "Serverraum" }]],
+    [
+      /FROM general_devices/,
+      [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro", ip: "10.0.0.5", serial: "SN-42" }],
+    ],
+  ]);
+  const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
+  assert.equal(devices.length, 2);
+  assert.deepEqual(Object.keys(devices[0]).sort(), ["id", "ip", "kind", "location", "name", "serial", "source", "url"].sort());
+  assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
+  // Rack-Geräte: kein eigener Datensatz-Dialog in der IT-Dokumentation -> Link auf die Geräteliste.
+  assert.equal(devices[0].source, "rack");
+  assert.equal(devices[0].ip, "");
+  assert.equal(devices[0].url, "https://doku.example.test/?customer=central-x#/geraete");
+  // general_devices: IP/Seriennummer durchgereicht, Link öffnet genau diesen Datensatz.
+  const gd = devices[1];
+  assert.equal(gd.source, "general");
+  assert.equal(gd.ip, "10.0.0.5");
+  assert.equal(gd.serial, "SN-42");
+  assert.equal(gd.url, "https://doku.example.test/?customer=central-x&device=2#/geraet");
+});
+
+test("buildDevices: ohne domain fällt der Deep-Link auf localhost zurück statt zu crashen", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM devices d/, []],
     [/FROM general_devices/, [{ id: 2, name: "PC-Buero1", kind: "Client", location: "Büro" }]],
   ]);
   const { devices } = await buildDevices(pool, "central-x");
-  assert.equal(devices.length, 2);
-  assert.deepEqual(Object.keys(devices[0]).sort(), ["id", "kind", "location", "name"]);
-  assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
+  assert.match(devices[0].url, /^https:\/\/doku\.localhost\//);
+  assert.equal(devices[0].ip, "");
+  assert.equal(devices[0].serial, "");
 });
 
 // --- Benutzer für das „Betrifft"-Feld in tickets (Übersicht-Runde, Vertrag 2.6) ---------------

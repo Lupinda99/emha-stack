@@ -63,6 +63,32 @@ test("serial type requires seriennummer", () => {
   assert.equal(out[0].qrContent, "SN123");
 });
 
+// "Aus doku übernehmen" (Paket C, 2026-09-24) füllt neben inventarnummer/seriennummer optional
+// einen Deep-Link auf das Gerät in doku — der Code soll auf den Datensatz zeigen, nicht bloß den
+// Text der Nummer tragen. Titel/Zusatz bleiben unverändert (die sichtbare Beschriftung), nur der
+// QR-Inhalt wird überschrieben.
+test("asset type: qrContent überschreibt die Inventarnummer im Code, wenn gesetzt (Deep-Link)", () => {
+  const out = buildEntries("asset", [
+    { inventarnummer: "INV-042", bezeichnung: "Laptop Dell", qrContent: "https://doku.example.test/?customer=c-1&device=2#/geraet" },
+  ]);
+  assert.equal(out[0].title, "Laptop Dell");
+  assert.equal(out[0].subtitle, "Inv.-Nr. INV-042");
+  assert.equal(out[0].qrContent, "https://doku.example.test/?customer=c-1&device=2#/geraet");
+});
+
+test("asset type: ohne qrContent bleibt es wie bisher bei der Inventarnummer im Code", () => {
+  const out = buildEntries("asset", [{ inventarnummer: "INV-1", qrContent: "" }]);
+  assert.equal(out[0].qrContent, "INV-1");
+});
+
+test("serial type: qrContent überschreibt die Seriennummer im Code, wenn gesetzt (Deep-Link)", () => {
+  const out = buildEntries("serial", [
+    { seriennummer: "SN123", geraet: "Switch", qrContent: "https://doku.example.test/?customer=c-1#/geraete" },
+  ]);
+  assert.equal(out[0].subtitle, "S/N: SN123");
+  assert.equal(out[0].qrContent, "https://doku.example.test/?customer=c-1#/geraete");
+});
+
 test("buildTextEntries: device needs hostname, ip optional", () => {
   const out = buildTextEntries("device", [{ hostname: "srv-01", ip: "10.0.0.5" }, { hostname: "" }]);
   assert.equal(out.length, 1);

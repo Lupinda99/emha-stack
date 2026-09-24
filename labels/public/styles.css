@@ -86,6 +86,16 @@
 .csv-col-row select { flex: 1; min-width: 160px; }
 #csv-errors { margin-top: var(--space-2); padding-left: var(--space-4); color: var(--danger); font-size: var(--fs-sm); }
 
+/* --- Aus doku übernehmen (Paket C, 2026-09-24) -------------------------------- */
+#doku-import-panel { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+#doku-import-panel .label-row { margin-top: 0; }
+#doku-customer-select { min-width: 260px; }
+#doku-import-status { margin-top: var(--space-2); }
+/* Größe/Haken des Ankreuzfelds selbst bleiben zentral (shared/tokens.css) — hier nur der Abstand
+   zwischen den Gerätezeilen und zur "Alle"-Zeile darüber. */
+#doku-device-list { margin-top: var(--space-2); }
+#doku-device-rows { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+
 /* --- Format & Kalibrierung -------------------------------------------------- */
 .format-picker { margin-top: var(--space-4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .format-picker label { font-size: var(--fs-sm); color: var(--muted); }

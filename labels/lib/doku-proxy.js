@@ -1,0 +1,79 @@
+"use strict";
+
+// Server-Proxy zu doku: liefert die Geräte eines Kunden für "Aus doku übernehmen" (Paket C,
+// docs/plans/2026-09-24-ausbau-playbook.md). Kein Cache wie lib/customers-proxy.js — das ist kein
+// Tastendruck-Feld, sondern ein bewusster Klick ("Geräte laden" nach Kundenauswahl), und die Liste
+// soll dann immer den aktuellen Stand zeigen statt bis zu 60s alt zu sein.
+//
+// Dasselbe Geheimnis wie der Kundenstamm-Proxy (CUSTOMERS_INTERNAL_SECRET): doku sichert seinen
+// Cockpit-Endpunkt (/api/internal/customers/:centralId/devices) damit, nicht mit einem eigenen
+// (siehe doku/server.js, doku/central-customers.js — derselbe Router, der auch die Summary/Users-
+// Kacheln beantwortet). labels braucht kein neues Geheimnis in .env.
+//
+// Verhalten:
+//   - ohne CUSTOMERS_INTERNAL_SECRET oder ohne centralId: { devices: [], available: false }
+//   - Kunde unbekannt ODER im zentralen Papierkorb (doku antwortet dann 404, central-customers.js
+//     findLocalId({activeOnly:true})): { devices: [], available: true, notFound: true } — ein
+//     Aufrufer unterscheidet damit "doku nicht erreichbar" von "dieser Kunde hat hier nichts".
+//   - Netzfehler/Timeout/anderer HTTP-Fehler/kaputtes JSON: { devices: [], available: false }
+//
+// Jedes Gerät wird auf eine feste, geprüfte Form gebracht (nur die Felder, die labels braucht) —
+// eine spätere Erweiterung von doku antwortet also nie mit unerwarteten zusätzlichen Feldern in
+// labels' Etikettenzeilen.
+
+const DEFAULT_TIMEOUT_MS = 5000;
+
+function toDevice(d) {
+  return {
+    id: String(d.id),
+    source: d.source === "rack" ? "rack" : "general",
+    name: String(d.name || ""),
+    kind: d.kind ? String(d.kind) : "",
+    location: d.location ? String(d.location) : "",
+    ip: d.ip ? String(d.ip) : "",
+    serial: d.serial ? String(d.serial) : "",
+    url: typeof d.url === "string" ? d.url : "",
+  };
+}
+
+function createDokuProxy({ baseUrl = "http://doku:3000", secret, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, log = console } = {}) {
+  const root = String(baseUrl).replace(/\/+$/, "");
+  const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
+
+  function warn(msg) {
+    if (log && typeof log.warn === "function") log.warn(`doku-proxy: ${msg}`);
+  }
+
+  return {
+    async devices(centralId) {
+      if (!secret || !centralId) return { devices: [], available: false };
+      let res;
+      try {
+        res = await doFetch(`${root}/api/internal/customers/${encodeURIComponent(centralId)}/devices`, {
+          headers: { "X-Internal-Auth": secret, accept: "application/json" },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (err) {
+        warn(`Abruf fehlgeschlagen: ${(err && err.message) || err}`);
+        return { devices: [], available: false };
+      }
+      if (res.status === 404) return { devices: [], available: true, notFound: true };
+      if (!res.ok) {
+        warn(`HTTP ${res.status}`);
+        return { devices: [], available: false };
+      }
+      let data;
+      try {
+        data = await res.json();
+      } catch (err) {
+        warn(`Antwort nicht lesbar: ${(err && err.message) || err}`);
+        return { devices: [], available: false };
+      }
+      const rows = Array.isArray(data.devices) ? data.devices : [];
+      const devices = rows.filter((d) => d && d.id != null && d.name).map(toDevice);
+      return { devices, available: true };
+    },
+  };
+}
+
+module.exports = { createDokuProxy };

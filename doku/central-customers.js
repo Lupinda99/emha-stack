@@ -152,24 +152,55 @@ function agentSeverity(lastContact) {
 
 // Geräte ohne Zugangsdaten (Auftrag Punkt 1: general_devices UND das feste Rack-Geräteinventar
 // (devices), aber keine Passwörter/Benutzernamen — die Kundenfabrik braucht nur den Bestand).
-async function buildDevices(pool, centralId) {
+//
+// Erweitert für labels' "Aus doku übernehmen" (Paket C, 2026-09-24): IP/Seriennummer, wo
+// vorhanden (general_devices; das feste Rack-Inventar kennt beide Felder nicht), und je Gerät ein
+// fertiger Deep-Link — derselbe `deep()`-Aufbau wie in buildSummary oben, damit labels dieselbe
+// Konvention benutzt (`?customer=<uuid>[&device=<id>]#<route>`) und nicht selbst raten muss, wie
+// doku seine Routen baut. Rack-Geräte haben in der IT-Dokumentation keinen eigenen Datensatz-Dialog
+// (nur general_devices unterstützt `?open=<id>`, siehe deep-link.js "/geraet") — ihr Link geht auf
+// die Geräteliste des Kunden statt auf einen einzelnen Datensatz.
+async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
+  const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}${hash}`;
   const [rackRes, generalRes] = await Promise.all([
     pool.query(
-      `SELECT d.id, d.name, 'Rack-Gerät' AS kind, r.name AS location
+      `SELECT d.id, d.name, COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location
        FROM devices d JOIN racks r ON r.id = d.rack_id
        WHERE r.customer_id = $1 ORDER BY d.name`,
       [customerId]
     ),
     pool.query(
-      `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind, COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location
+      `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind,
+              COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
+              NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial
        FROM general_devices gd LEFT JOIN locations l ON l.id = gd.location_id
        WHERE gd.customer_id = $1 ORDER BY gd.name`,
       [customerId]
     ),
   ]);
-  return { devices: [...rackRes.rows, ...generalRes.rows] };
+  const rack = rackRes.rows.map((r) => ({
+    id: r.id,
+    source: "rack",
+    name: r.name,
+    kind: r.kind,
+    location: r.location,
+    ip: "",
+    serial: "",
+    url: deep("#/geraete"),
+  }));
+  const general = generalRes.rows.map((r) => ({
+    id: r.id,
+    source: "general",
+    name: r.name,
+    kind: r.kind,
+    location: r.location,
+    ip: r.ip || "",
+    serial: r.serial || "",
+    url: deep(`&device=${encodeURIComponent(r.id)}#/geraet`),
+  }));
+  return { devices: [...rack, ...general] };
 }
 
 // Benutzer eines Kunden für das „Betrifft"-Feld einer Tätigkeit in tickets (Übersicht-Runde
@@ -869,7 +900,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
         ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
-          : buildDevices(pool, centralId);
+          : buildDevices(pool, centralId, { domain });
     // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
     // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
     // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
