@@ -96,6 +96,7 @@
   --ok: #3f7d4e;                /* 4,8:1 */
   --warn: #856009;              /* 5,6:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
   --danger: #b42332;            /* 6,4:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
+  --danger-solid: #b42332;      /* Fläche mit weißer Schrift (6,4:1) */
   --info: var(--accent);
   --neutral: var(--muted);
 
@@ -236,6 +237,7 @@
   --ok: #6aae7c;                /* 5,9:1 */
   --warn: #e6c271;              /* 9,2:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
   --danger: #ff9b9e;            /* 7,8:1 (2026-09-22: vom Dashboard-Redesign übernommen) */
+  --danger-solid: #c62f3d;      /* Fläche mit weißer Schrift (5,2:1) — --danger ist hier Textfarbe */
 
   /* Im Dunklen tragen die Ränder, nicht die Schatten. --shadow-sm ist
      absichtlich leer: ein Schatten unter einer Karte auf #14191f ist nicht zu
@@ -998,7 +1000,7 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .btn-secondary:hover { border-color: var(--accent-solid); }
 
 .btn-danger { background: transparent; border-color: var(--border); color: var(--danger); }
-.btn-danger:hover { border-color: var(--danger); background: var(--danger); color: #fff; }
+.btn-danger:hover { border-color: var(--danger-solid); background: var(--danger-solid); color: #fff; }
 
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 
@@ -1890,7 +1892,7 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 /* Mehrzeilige Meldungen (\n) aus stackDialog.notice/error bleiben mehrzeilig. */
 .toast, .stack-modal-text { white-space: pre-line; }
 /* Gefahr-Knopf als Hauptaktion eines Bestätigungsdialogs (stackDialog.confirm). */
-.btn-danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger-solid { background: var(--danger-solid); border-color: var(--danger-solid); color: #fff; }
 .btn-danger-solid:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: no-preference) {
   .toast { animation: fade-in var(--dur-2) var(--ease-out); }
