@@ -4110,6 +4110,7 @@ const agentChannels = agentApi.register(app, { pool, express, deviceMatch, logAu
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
 require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
+require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });

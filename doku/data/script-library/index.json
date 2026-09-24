@@ -1,0 +1,413 @@
+[
+  {
+    "id": "temp-cleanup",
+    "name": "Datenträgerbereinigung (Temp, Windows-Update-Cache)",
+    "category": "Wartung",
+    "description": "Räumt die Temp-Ordner (System und alle Benutzerprofile) und den Windows-Update-Downloadcache (SoftwareDistribution\\Download) auf. Ohne -Apply nur eine Meldung, wie viel Platz das bringen würde.",
+    "file": "temp-cleanup.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Wirklich löschen (statt nur zu melden)",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "10 Sekunden bis 2 Minuten (abhängig von der Datenmenge)",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "disk-usage-report",
+    "name": "Laufwerksbelegung melden",
+    "category": "Wartung",
+    "description": "Meldet für jedes lokale Laufwerk Größe, freien Platz und Prozent frei. Warnung unter 15% frei, Fehler unter 5% frei.",
+    "file": "disk-usage-report.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "WarnPercent",
+        "label": "Warnschwelle (% frei)",
+        "type": "number",
+        "required": false,
+        "default": 15
+      },
+      {
+        "name": "ErrorPercent",
+        "label": "Fehlerschwelle (% frei)",
+        "type": "number",
+        "required": false,
+        "default": 5
+      }
+    ],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "eventlog-errors-24h",
+    "name": "Ereignisprotokoll-Fehler der letzten 24 Stunden",
+    "category": "Wartung",
+    "description": "Zählt Fehler- und kritische Einträge in System- und Anwendungsprotokoll der letzten 24 Stunden und listet die zehn häufigsten Quellen.",
+    "file": "eventlog-errors-24h.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Hours",
+        "label": "Zeitraum (Stunden)",
+        "type": "number",
+        "required": false,
+        "default": 24
+      }
+    ],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "5 bis 20 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "pending-reboot-check",
+    "name": "Ausstehende Neustarts prüfen",
+    "category": "Updates",
+    "description": "Prüft die üblichen Windows-Fundstellen für einen ausstehenden Neustart (CBS, Windows Update, Dateiumbenennung, Domänenbeitritt).",
+    "file": "pending-reboot-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "windows-update-status",
+    "name": "Windows-Update-Status und letzte Installation",
+    "category": "Updates",
+    "description": "Meldet Datum der letzten erfolgreichen Update-Installation (COM-API UpdateSearcher/HistoryCount) und Anzahl fehlgeschlagener Versuche.",
+    "file": "windows-update-status.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "WarnAfterDays",
+        "label": "Warnen ab (Tage seit letztem Update)",
+        "type": "number",
+        "required": false,
+        "default": 45
+      }
+    ],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "5 bis 15 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "defender-quick-scan",
+    "name": "Defender-Schnellscan und Signaturupdate",
+    "category": "Sicherheit",
+    "description": "Aktualisiert die Defender-Signaturen und startet (mit -Apply) einen Schnellscan; meldet ohne -Apply nur Signaturalter und Schutzstatus.",
+    "file": "defender-quick-scan.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Schnellscan wirklich starten (statt nur Status zu melden)",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "5 Sekunden (Status) bis 15 Minuten (mit Scan)",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016 (Microsoft Defender aktiv)"
+  },
+  {
+    "id": "bitlocker-status",
+    "name": "BitLocker-Status aller Laufwerke",
+    "category": "Sicherheit",
+    "description": "Meldet je Laufwerk, ob BitLocker aktiv ist, den Verschlüsselungsfortschritt und die Schutzmethode. Systemlaufwerk ohne Verschlüsselung ist eine Warnung.",
+    "file": "bitlocker-status.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 Pro/Enterprise / Server 2016"
+  },
+  {
+    "id": "local-admins-list",
+    "name": "Lokale Administratoren auflisten",
+    "category": "Sicherheit",
+    "description": "Listet alle Mitglieder der lokalen Gruppe Administratoren (Benutzer und Gruppen, inkl. Domänenmitglieder).",
+    "file": "local-admins-list.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "print-spooler-restart",
+    "name": "Druckwarteschlange neu starten",
+    "category": "Wartung",
+    "description": "Meldet die Anzahl wartender Druckaufträge und die aktuelle Größe des Spooler-Ordners; startet mit -Apply den Dienst Spooler neu.",
+    "file": "print-spooler-restart.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Spooler wirklich neu starten",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "< 15 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "dns-flush-ipconfig",
+    "name": "DNS-Cache leeren und Netzwerkkonfiguration melden",
+    "category": "Netzwerk",
+    "description": "Meldet die aktuelle IP-Konfiguration aller Adapter (wie ipconfig /all) und leert mit -Apply den lokalen DNS-Resolver-Cache.",
+    "file": "dns-flush-ipconfig.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "DNS-Cache wirklich leeren",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (für das Leeren), Lesen ohne Rechte möglich",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "network-adapter-overview",
+    "name": "Netzwerkadapter-Übersicht",
+    "category": "Netzwerk",
+    "description": "Listet alle physischen und virtuellen Netzwerkadapter mit Status, Geschwindigkeit und MAC-Adresse.",
+    "file": "network-adapter-overview.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "installed-software-registry",
+    "name": "Installierte Software (Registry, schnell)",
+    "category": "Wartung",
+    "description": "Liest die Uninstall-Registryzweige (64- und 32-Bit, HKLM und aktueller Benutzer) statt der langsamen Win32_Product-WMI-Abfrage.",
+    "file": "installed-software-registry.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "services-auto-not-running",
+    "name": "Dienste mit Starttyp Automatisch, die nicht laufen",
+    "category": "Wartung",
+    "description": "Listet Dienste mit StartType Automatic, deren Status nicht Running ist; versucht sie mit -Apply zu starten.",
+    "file": "services-auto-not-running.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Gefundene Dienste wirklich starten",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (zum Starten), Lesen ohne Rechte möglich",
+    "estimatedRuntime": "< 15 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "time-sync-check",
+    "name": "Zeitsynchronisation prüfen und erzwingen",
+    "category": "Wartung",
+    "description": "Meldet den w32time-Dienststatus und die letzte Synchronisationsquelle; erzwingt mit -Apply eine sofortige Resynchronisation.",
+    "file": "time-sync-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Synchronisation wirklich erzwingen",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (für -Apply), Lesen ohne Rechte möglich",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "outlook-teams-cache-clear",
+    "name": "Outlook-/Teams-Cache leeren",
+    "category": "Benutzer",
+    "description": "Ermittelt Größe der Outlook- (RoamCache/OST) und Teams-Caches aller lokalen Benutzerprofile; löscht sie mit -Apply. Nur nach Absprache mit dem Benutzer, beide Programme sollten vorher geschlossen sein.",
+    "file": "outlook-teams-cache-clear.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Cache wirklich löschen (Programme vorher schließen!)",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (das Skript läuft als SYSTEM und liest fremde Benutzerprofile)",
+    "estimatedRuntime": "10 bis 60 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "disk-smart-health",
+    "name": "SMART-/Datenträgerzustand",
+    "category": "Hardware",
+    "description": "Liest den Zustand jeder physischen Festplatte (Get-PhysicalDisk HealthStatus) und, falls verfügbar, die SMART-Fehlervorhersage.",
+    "file": "disk-smart-health.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "power-settings-report",
+    "name": "Energieeinstellungen melden",
+    "category": "Wartung",
+    "description": "Meldet das aktive Energieschema und die konfigurierten Zeiten bis Bildschirm-/Ruhezustand (Netz und Akku, falls vorhanden).",
+    "file": "power-settings-report.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "autostart-entries",
+    "name": "Autostart-Einträge auflisten",
+    "category": "Wartung",
+    "description": "Listet Autostart-Einträge aus Win32_StartupCommand (Ordner, Registry Run/RunOnce, alle Benutzer) mit Befehl und Herkunft.",
+    "file": "autostart-entries.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "uptime-report",
+    "name": "Systemlaufzeit (Uptime) melden",
+    "category": "Wartung",
+    "description": "Meldet Zeitpunkt des letzten Starts und die Laufzeit seitdem; Warnung ab 30 Tagen ohne Neustart.",
+    "file": "uptime-report.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "WarnDays",
+        "label": "Warnschwelle (Tage ohne Neustart)",
+        "type": "number",
+        "required": false,
+        "default": 30
+      }
+    ],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "firewall-profile-status",
+    "name": "Windows-Firewall-Profile Status",
+    "category": "Sicherheit",
+    "description": "Meldet je Profil (Domäne/Privat/Öffentlich), ob die Firewall aktiv ist und was bei eingehenden Verbindungen Standard ist.",
+    "file": "firewall-profile-status.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "memory-usage-report",
+    "name": "Arbeitsspeicher-Auslastung melden",
+    "category": "Wartung",
+    "description": "Meldet Gesamt-, belegten und freien Arbeitsspeicher sowie die fünf Prozesse mit dem höchsten Verbrauch.",
+    "file": "memory-usage-report.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "WarnPercent",
+        "label": "Warnschwelle (% belegt)",
+        "type": "number",
+        "required": false,
+        "default": 90
+      }
+    ],
+    "requiredRights": "Standardbenutzer",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "local-user-accounts",
+    "name": "Lokale Benutzerkonten übersicht",
+    "category": "Sicherheit",
+    "description": "Listet alle lokalen Benutzerkonten mit Aktiv-Status, letztem Anmeldedatum und ob ein Kennwort erforderlich ist.",
+    "file": "local-user-accounts.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Lokaler Administrator",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  }
+]

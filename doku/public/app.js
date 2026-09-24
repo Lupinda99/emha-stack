@@ -657,6 +657,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
   if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(renderRmmPolicies());
   // rmm-automation-ui.js: Skriptbibliothek, Jobs, Läufe
+  // rmm-script-library-ui.js: Vorlagenbibliothek (Ausbau-Playbook 2026-09-24, Paket M) — eigene
+  // Route VOR der generischen "skripte"-Route, sonst würde "bibliothek" als Skript-id gelesen.
+  if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(renderScriptLibrary(parts[3] || null, parts[4] || null));
   if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(renderRmmScripts(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(renderRmmJobRun(parts[3]));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));

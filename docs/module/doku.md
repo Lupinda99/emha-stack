@@ -194,6 +194,71 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## Skript-Vorlagenbibliothek (RMM, seit 24.09.2026)
+
+Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses (Datenträgerbereinigung,
+Laufwerksbelegung, Windows-Update-Status, Defender-Schnellscan, BitLocker-Status, lokale Admins,
+Autostart-Einträge, Uptime, …), damit niemand ein Skript für „Temp-Ordner leeren" jedes Mal neu
+schreibt. Die Bibliothek ist **nicht direkt ausführbar** — sie ist read-only, ein Admin übernimmt
+einen Baustein erst per Klick als eigenes Skript (`rmm_scripts`/`rmm_script_versions`, Migration
+023) und durchläuft dabei dieselbe Prüfung, Versionierung und Freigabelogik wie ein von Hand
+eingegebenes Skript.
+
+### Dateien
+
+- `doku/data/script-library/index.json` — Liste der Bausteine: `id` (kebab-case), `name`,
+  `category`, `description`, `file`, `version` (ganzzahlig, hochgezählt bei jeder inhaltlichen
+  Änderung), `language`, `parameters` (dieselbe Form wie bei einem selbst angelegten Skript —
+  `scripts.js`s `validateParamSpec`), `requiredRights`, `estimatedRuntime`, `changesSystem`
+  (bool), `minWindowsVersion`.
+- `doku/data/script-library/*.ps1` — der eigentliche Text, referenziert über `file`. Jedes Skript:
+  `#Requires -Version 5.1`, `$ErrorActionPreference = 'Stop'`, try/catch, eine kurze
+  `ERGEBNIS:`-Zeile gefolgt von `Details:`, Exit 0/1/2 (ok/Warnung/Fehler — der Agent kennt heute
+  nur `success`/`failed` als Endzustand, ein Exitcode ungleich 0 landet also so oder so als
+  „fehlgeschlagen"; 1 vs. 2 unterscheidet nur die Kurzausgabe/das Vorzeichen der Meldung, nicht
+  den gemeldeten Laufstatus). Kein Netzwerkzugriff, keine Geheimnisse, keine destruktive Aktion
+  ohne einen booleschen Parameter `Apply` (Standard `false` = nur melden). Parameter kommen wie
+  bei jedem übernommenen Skript als vorab gesetzte Variablen herein, kein `param()`-Block — ohne
+  Übernahme (z. B. beim reinen Syntaxtest) sind sie leer, jedes Skript fällt dann auf einen
+  sicheren Standardwert zurück.
+- `doku/script-library.js` — liest und prüft `index.json` + `*.ps1` (Schema, Bijektion Datei↔
+  Eintrag, verbotene Muster wie `Invoke-WebRequest`/`iwr`/`curl`/`wget`/`DownloadString`/
+  `Invoke-Expression`/`iex`/Klartext-Kennwörter, und lässt jeden Text zusätzlich durch
+  `scripts.validateVersionInput` laufen), zwischengespeichert nach dem ersten Laden.
+- `doku/script-library-routes.js` — `GET /api/rmm/script-library` (Liste, `rmm.view`),
+  `GET /api/rmm/script-library/:id` (Detail, Code nur mit `rmm.script.run`/`rmm.scripts.edit`),
+  `POST /api/rmm/script-library/:id/adopt` (**Admin-Pflicht `rmm.scripts.edit`**) — ohne
+  `targetScriptId` legt das ein neues `rmm_scripts`-Objekt an, mit `targetScriptId` veröffentlicht
+  es eine neue Version eines bereits übernommenen eigenen Skripts (Sperre: das Zielskript muss aus
+  demselben Bibliothekseintrag stammen).
+- `doku/public/rmm-script-library-ui.js` — Reiter „Bibliothek" unter RMM → Skripte
+  (`#/rmm/skripte/bibliothek`): Suche/Kategorie-Filter, Detailseite (Beschreibung, Parameter,
+  Rechte/Laufzeit/Mindestversion, Code in `<pre>`), „Als eigenes Skript übernehmen" (eigene Seite
+  mit Name/Kunde/Kategorie, `#/…/uebernehmen`). Ist eine bereits übernommene Fassung veraltet,
+  zeigt sowohl die Bibliotheks-Detailseite als auch das übernommene Skript selbst einen Hinweis
+  „Neue Bibliotheksversion verfügbar" mit Zeilen-Diff (wiederverwendet `DokuDiff`/`docDiffRowHtml`
+  aus der Dokumenten-Versionshistorie, kein zweites Diff-Bauteil) und einem Knopf „Als neue Version
+  übernehmen".
+
+### Herkunft und Versionsvergleich
+
+Migration `032_script_library_adoption.sql` fügt `rmm_scripts.library_id` und
+`.library_version` hinzu (beide `NULL` bei einem selbst angelegten Skript). Beim Übernehmen wird
+die Bibliotheks-`id`/`version` gespeichert; `library.isOutdated(adoptedVersion, currentVersion)`
+vergleicht das gegen die aktuelle `index.json`-Version desselben Eintrags.
+
+### Tests
+
+`doku/script-library.test.js` (Schema, Bijektion, Pflichtkopf/Exit-Code-Konvention per
+Textprüfung, verbotene Muster, Versionsvergleich, Fehlerpfade gegen eine Fixture-Bibliothek),
+`doku/script-library-routes.test.js` (Admin-Pflicht, Validierung, Herkunft — Pool-Double wie bei
+`device-file-routes.test.js`), `doku/script-library-dockerfile.test.js` (die eigentliche
+Bibliothek liegt unter `data/`, `dockerfile-copy.test.js` prüft nur `.js`-`require()`-Ketten und
+würde ein fehlendes `COPY data ./data` nicht bemerken). Ein echter PowerShell-Parse
+(`[System.Management.Automation.Language.Parser]::ParseFile`) jeder `.ps1` lief einmalig gegen
+`mcr.microsoft.com/powershell:lts-alpine-3.20` (danach wieder entfernt) — im Testcontainer selbst
+ist kein PowerShell verfügbar, die laufende CI verlässt sich auf die Textprüfung.
+
 ## IT-Dokumentation Runde 3: sechs Reiter, Zugänge, Papierkorb, Schränke, Werkzeuge (seit 22.09.2026)
 
 Befund vor der Runde: neun Reiter, davon zwei fachlich derselbe Datensatztyp (Provider und
