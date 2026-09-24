@@ -99,13 +99,16 @@ async function notify(payload) {
 }
 
 // GET /api/internal/company → Firmenname des IT-Betriebs (Einstellungen → Unternehmen) für
-// PDF-Köpfe. 5 Minuten zwischengespeichert; leer, wenn nichts eingetragen oder settings nicht
+// PDF-Köpfe (sonst Markenname). 5 Minuten zwischengespeichert; leer, wenn nichts eingetragen oder settings nicht
 // erreichbar ist — der Aufrufer nimmt dann seinen bisherigen Text.
 let companyCache = { at: 0, name: "" };
 async function companyName() {
   if (Date.now() - companyCache.at < 5 * 60 * 1000) return companyCache.name;
   const r = await call("GET", "/api/internal/company", undefined, TIMEOUT_STATUS_MS);
-  const name = r.ok && typeof r.data.name === "string" ? r.data.name.trim().slice(0, 120) : "";
+  // Ohne eingetragenen Firmennamen der Markenname der Installation (BRAND_NAME), nie leer, solange
+  // settings antwortet.
+  const pick = (v) => (typeof v === "string" ? v.trim() : "");
+  const name = r.ok ? (pick(r.data.name) || pick(r.data.brandName)).slice(0, 120) : "";
   companyCache = { at: Date.now(), name };
   return name;
 }
