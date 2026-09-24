@@ -823,6 +823,10 @@ textarea.inline-editor { resize: vertical; }
   min-height: 44px;
 }
 .plan-card:hover { background: var(--accent-wash); }
+.plan-card[draggable="true"] { cursor: grab; }
+.plan-card.is-dragging { opacity: 0.5; }
+/* Ablageziel beim Ziehen: gestrichelter Rahmen UND Fläche, nicht nur Farbe. */
+.plan-cell.is-drop { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-wash); }
 .plan-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .plan-card.is-erledigt { border-left-color: var(--ok); }
 .plan-card.is-abgesagt { border-left-color: var(--border); color: var(--muted); }

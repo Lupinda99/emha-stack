@@ -313,11 +313,12 @@ function planRowKey(a) {
   return "none";
 }
 
-function planCardHtml(a, { withWho = false } = {}) {
+function planCardHtml(a, { withWho = false, draggable = false } = {}) {
   const s = APPT_STATUS[a.status] || APPT_STATUS.geplant;
   const prio = a.priority === "hoch" || a.priority === "kritisch" ? `<span class="plan-prio" title="Priorität ${escapeHtml(PRIORITY_LABELS[a.priority])}">${PRIORITY_SIGN[a.priority]}<span class="sr-only"> Priorität ${escapeHtml(PRIORITY_LABELS[a.priority])}</span></span>` : "";
   const title = a.ticketTitle.length > 48 ? `${a.ticketTitle.slice(0, 46)}…` : a.ticketTitle;
-  return `<a class="plan-card is-${escapeHtml(a.status)}" href="#/tickets/${a.ticketId}" title="${escapeHtml(`${a.ticketLabel} · ${a.ticketTitle} · ${s.word}`)}">
+  const drag = draggable && mayEditAppointment(a) ? ` draggable="true" data-appt-id="${a.id}"` : "";
+  return `<a class="plan-card is-${escapeHtml(a.status)}"${drag} href="#/tickets/${a.ticketId}" title="${escapeHtml(`${a.ticketLabel} · ${a.ticketTitle} · ${s.word}`)}">
     <span class="plan-card-top"><span class="plan-card-time">${apptClock(a.startsAt)}–${apptClock(a.endsAt)}</span><span class="plan-card-status" aria-hidden="true">${s.sign}</span><span class="sr-only">${s.word}</span>${prio}</span>
     <span class="plan-card-ticket"><strong>${escapeHtml(a.ticketLabel)}</strong> · ${escapeHtml(a.customerName || "—")}</span>
     <span class="plan-card-title">${escapeHtml(title)}</span>
@@ -422,7 +423,7 @@ async function renderPlanning() {
         <th scope="row" class="plan-who">${escapeHtml(r.label)} <span class="chip-count">${counts.get(r.key) || 0}</span></th>
         ${days.map((iso, i) => {
           const list = cell.get(`${r.key}|${i}`) || [];
-          return `<td class="plan-cell${iso === today ? " is-today" : ""}">${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a)}</li>`).join("")}</ul>` : '<span class="sr-only">frei</span>'}</td>`;
+          return `<td class="plan-cell${iso === today ? " is-today" : ""}" data-row="${escapeHtml(r.key)}" data-day="${i}">${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a, { draggable: true })}</li>`).join("")}</ul>` : '<span class="sr-only">frei</span>'}</td>`;
         }).join("")}
       </tr>`).join("")}</tbody>
     </table></div>
@@ -433,7 +434,7 @@ async function renderPlanning() {
         ${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a, { withWho: true })}</li>`).join("")}</ul>` : '<p class="muted">Keine Termine.</p>'}
       </section>`;
     }).join("")}</div>`}
-    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt. Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
+    <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt. In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen (per Tastatur: in der Ticketakte „Bearbeiten"). Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
   `;
 
   // Über render(): Ladezustand, Fehleranzeige und Kopf kommen so vom selben Weg wie beim Reiterwechsel.
@@ -444,6 +445,7 @@ async function renderPlanning() {
   document.getElementById("plan-prev").addEventListener("click", () => go(planAddDays(from, -7)));
   document.getElementById("plan-next").addEventListener("click", () => go(planAddDays(from, 7)));
   document.getElementById("plan-today").addEventListener("click", () => go(planMonday(todayIso())));
+  wirePlanDragDrop(view, appts, days);
   view.querySelectorAll(".plan-filter [data-key]").forEach((b) =>
     b.addEventListener("click", () => {
       const key = b.dataset.key;
@@ -455,4 +457,88 @@ async function renderPlanning() {
       render().then(() => document.querySelector(`.plan-filter [data-key="${CSS.escape(key)}"]`)?.focus());
     })
   );
+}
+
+// Ziehen & Ablegen in der Wochentabelle: ein Termin wandert auf einen anderen Tag (gleiche Uhrzeit)
+// und/oder in eine andere Zeile (Person bzw. Gruppe). Gespeichert wird über dasselbe PATCH wie im
+// Dialog, also mit denselben Rechten, Überschneidungs-Hinweisen und Benachrichtigungen. Nur Termine,
+// die man ändern darf, sind ziehbar; die Tagesliste für schmale Bildschirme bleibt ohne Ziehen.
+function wirePlanDragDrop(root, appts, days) {
+  const grid = root.querySelector(".plan-grid");
+  if (!grid) return;
+  const byId = new Map(appts.map((a) => [String(a.id), a]));
+  let dragged = null;
+  grid.addEventListener("dragstart", (ev) => {
+    const card = ev.target.closest && ev.target.closest(".plan-card[data-appt-id]");
+    if (!card) return;
+    dragged = byId.get(card.dataset.apptId) || null;
+    if (!dragged) return;
+    ev.dataTransfer.effectAllowed = "move";
+    ev.dataTransfer.setData("text/plain", card.dataset.apptId);
+    card.classList.add("is-dragging");
+  });
+  grid.addEventListener("dragend", (ev) => {
+    ev.target.closest && ev.target.closest(".plan-card")?.classList.remove("is-dragging");
+    grid.querySelectorAll(".plan-cell.is-drop").forEach((c) => c.classList.remove("is-drop"));
+    dragged = null;
+  });
+  const targetCell = (ev) => {
+    const cell = ev.target.closest && ev.target.closest(".plan-cell[data-row]");
+    return cell && dragged && cell.dataset.row !== "none" ? cell : null;
+  };
+  grid.addEventListener("dragover", (ev) => {
+    const cell = targetCell(ev);
+    if (!cell) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "move";
+    if (!cell.classList.contains("is-drop")) {
+      grid.querySelectorAll(".plan-cell.is-drop").forEach((c) => c.classList.remove("is-drop"));
+      cell.classList.add("is-drop");
+    }
+  });
+  grid.addEventListener("dragleave", (ev) => {
+    const cell = ev.target.closest && ev.target.closest(".plan-cell");
+    if (cell && !cell.contains(ev.relatedTarget)) cell.classList.remove("is-drop");
+  });
+  grid.addEventListener("drop", async (ev) => {
+    const cell = targetCell(ev);
+    if (!cell) return;
+    ev.preventDefault();
+    const a = dragged;
+    dragged = null;
+    cell.classList.remove("is-drop");
+    const fromDay = days.indexOf(localIsoDay(new Date(a.startsAt)));
+    const shift = Number(cell.dataset.day) - (fromDay >= 0 ? fromDay : 0);
+    const row = cell.dataset.row;
+    let username = a.username;
+    let teamId = a.teamId;
+    if (row.startsWith("user:")) username = row.slice(5);
+    else if (row.startsWith("team:")) {
+      username = null;
+      teamId = Number(row.slice(5));
+    }
+    if (shift === 0 && username === a.username && teamId === a.teamId) return;
+    // Über Date statt + n × 24 h, damit ein Wechsel der Sommerzeit die Uhrzeit nicht verschiebt.
+    const moveDays = (ts) => {
+      const d = new Date(ts);
+      d.setDate(d.getDate() + shift);
+      return d.getTime();
+    };
+    const body = {
+      startsAt: moveDays(a.startsAt),
+      endsAt: moveDays(a.endsAt),
+      username,
+      teamId,
+      location: a.location,
+      note: a.note || "",
+      status: a.status,
+    };
+    try {
+      const r = await api(`/api/appointments/${a.id}`, { method: "PATCH", body });
+      flashAppointmentConflicts(r.conflicts, `Termin verschoben: ${apptSpan(r.appointment)} · ${apptWho(r.appointment)}.`);
+    } catch (err) {
+      flash(err.message, "warn");
+    }
+    render();
+  });
 }
