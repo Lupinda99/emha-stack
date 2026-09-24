@@ -71,7 +71,7 @@ if [ -z "${CI_SKIP_APPS:-}" ]; then
                  pass:test:test/ share:test:test/unit/ labels:tests:tests/ status:test:test/ go:test:test/unit/ \
                  sites:test:test/unit/ sites-admin:test:test/unit/ profile:test:test/ \
                  customers:test:test/ tickets:test:test/ runbooks:test:test/ emergency:test:test/ \
-                 settings:test:test/; do
+                 settings:test:test/ portal:test:test/; do
     app="${eintrag%%:*}"; rest="${eintrag#*:}"; dir="${rest%%:*}"; ziel="${rest#*:}"
     [ -d "$app/$dir" ] || continue
     echo "== $app: node --test $ziel =="
@@ -93,7 +93,7 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert
 # Minuten und sagt bei einer Doku-Änderung nichts aus. CI_BUILD_ALL=1 erzwingt alle.
-for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin customers tickets runbooks emergency settings; do
+for app in doku know go profile status labels share speak lookup convert authbrand dashboard pass sites sites-admin customers tickets runbooks emergency settings portal; do
   [ -f "$app/Dockerfile" ] || continue
   if [ -z "${CI_BUILD_ALL:-}" ] && [ -n "$CHANGED" ] && ! grep -qx "$app" <<<"$CHANGED"; then continue; fi
   echo "-- build $app"
