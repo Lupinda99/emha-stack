@@ -737,6 +737,68 @@ Kundenakte-Kachel „mit Problemen“ ist ein günstiger Näherungswert ohne Fan
 (offene Alarme, abgelaufene Garantie) — die echte Zahl (inkl. Überwachung/Tickets) steht nur in der
 Geräteliste selbst.
 
+## Netzwerkplan (Paket R, seit 24.09.2026)
+
+Automatisch aus den vorhandenen Daten erzeugte Grafik je Kunde (und je Standort filterbar):
+Internet → Firewall/Router → Switch → Endgerät, abgeleitet aus den Kabelwegen (`connections`
+zwischen `ports`), gruppiert nach Standort/Schrank. `network-plan.js` (reine, mit `node --test`
+geprüfte Funktionen: Graph bauen, geschichtet layouten, als SVG-Dokument oder mit pdfkit-Befehlen
+zeichnen — kein DOM/Pool/pdfkit-Import, siehe Dateikopf für die Begründung gegen eine zusätzliche
+Layout-/SVG-Bibliothek), `network-plan-routes.js` (HTTP-Schicht, eigenes Modul aus demselben Grund
+wie rack-routes.js: ohne laufenden Pool mit `node --test` ladbar), `public/network-plan-ui.js`
+(Oberfläche: `#/kunden/<id>/netzwerkplan`).
+
+**Graph.** Ein Schrankgerät (`devices`) und ein damit verknüpftes Listengerät
+(`general_devices.linked_device_id`) werden EIN Knoten (Schlüssel `g<id>`, dieselbe Regel wie die
+Geräteakte: „ein Gerät, eine Akte"). Die Hierarchie-Ebene kommt allein aus dem Gerätetyp
+(`classifyDevice`: `firewall`/`router` → 1, `switch`/`patchpanel` → 2, alles andere → 3) — nie aus
+einer Graph-Traversierung, deshalb robust gegen Ringe/Zyklen in den Verbindungen (es gibt gar
+keinen rekursiven Abstieg, der darin hängen bleiben könnte). Der Internet-Knoten je Standort ist
+virtuell (kein Datensatz, keine echte Portverbindung) und erscheint nur, wenn der Standort ein
+verkabeltes Firewall/Router-Gerät oder eine eigene Netzwerk-Übersicht hat. Ein Gerät ganz ohne
+Kabelverbindung — jedes general_devices ohne Verknüpfung eingeschlossen, das Datenmodell erlaubt
+dafür gar keine echte `connections`-Zeile — landet je Standort in einer eigenen, gestrichelt
+umrandeten Gruppe „Nicht verkabelt dokumentiert" statt in der Hierarchie.
+
+**Layout.** Geschichtet nach Ebene (`layoutTopology`): Ebene 3 zuerst, nach Schrank gruppiert und
+der Reihe nach aufgereiht, jede darüberliegende Ebene rückt an den x-Schwerpunkt ihrer schon
+platzierten Nachbarn — ein einfacher Schwerpunkt-Durchlauf ohne Kreuzungsminimierung, für eine
+Kundentopologie dieser Größe ausreichend (Auftrag: „geschichtetes Layout nach Hierarchie-Ebene
+reicht"). Mehrfachverbindungen zwischen denselben zwei Geräten bleiben als eigene, seitlich
+versetzte Kanten erhalten statt sich zu überlagern.
+
+**Oberfläche.** Selbst gerendertes SVG (kein CDN, CSP bleibt `script-src 'self'`), Zoom/Pan über
+das `viewBox`-Attribut der `<svg>` selbst (Mausrad, Ziehen, Pfeiltasten, „Einpassen"-Knopf) — kein
+CSS-Transform auf einer inneren Ebene, damit Strichstärken bei jeder Zoomstufe gleich bleiben.
+Symbole aus einem kleinen, immer nur aus `rect`/`circle`/`line` bestehenden Raster (`ICON_SHAPES`),
+dieselbe Datenform interpretiert von der Oberfläche (echte SVG-Elemente), vom SVG-Export
+(`renderSvgDocument`, String) und vom PDF-Export (`drawTopologyPdf`, pdfkit-Primitive) — die
+Oberfläche hält davon eine bewusste, kleine Kopie (dieselbe Begründung wie device-file-ui.js'
+`agentOnlineState`: eine Serverdatei lässt sich nicht per `<script>` einbinden). Status nie nur über
+Farbe: Zeichen + Wort (✓ Online / – Zuletzt gemeldet, kein Agent / ✕ Offline) direkt am Knoten, wie
+überall sonst in doku. Klick auf einen Geräteknoten → Geräteakte; Kanten zeigen Portbezeichnung/
+VLAN/Kabeltyp/Notiz als Titel-Tooltip und als eingeblendeten Text bei Hover/Fokus.
+
+**Export.** `GET /api/customers/:id/network-plan/export.svg` (Standalone-SVG-Datei, feste Farben
+statt Tokens — eine heruntergeladene Datei hat kein Stylesheet der Seite) und `…/export.pdf?size=
+A4|A3` (dieselbe Layout-Geometrie mit pdfkit-Zeichenbefehlen statt SVG — bewusst KEINE zusätzliche
+Bibliothek wie `svg-to-pdfkit`: die App zeichnet PDF-Inhalte an anderer Stelle längst von Hand,
+siehe `buildRackPdfBuffer` in `server.js`, und die Geometrie ist klein genug, dass sich das ohne
+Parser lohnt), Logos über `pdfHeaderBand`/`pdfBrandingFor` wie jeder andere doku-Export. Beide
+Routen: reines Lesen, keine eigene Rechteprüfung (wie jedes andere Kundenlesen), ein Kunde im
+Papierkorb liefert 404 (`deleted_at IS NULL`, dieselbe Regel wie `export-all`).
+
+**Einstiege.** Mehr-Menü der IT-Dokumentation („Netzwerkplan"), Knopf auf der Geräteliste
+(`#/kunden/<id>/geraete-alle`, nur dort — die kundenübergreifende Liste hat keinen Sinn für eine
+Grafik, die nach Standort/Schrank EINES Kunden gruppiert), und aus der Geräteakte „Im Netzwerkplan
+zeigen“ (`?geraet=<key>`, hebt den Knoten hervor und ignoriert dafür einen aktiven Standort-Filter
+— das Gerät soll unabhängig vom gerade gewählten Standort auffindbar sein).
+
+**Grenzen/offene Punkte:** keine Kreuzungsminimierung (siehe oben, laut Auftrag nicht nötig); ein
+Gerät, dessen einzige Verbindung zu einem durch den Standort-Filter ausgeblendeten Gerät führt,
+erscheint in der gefilterten Ansicht als „nicht verkabelt dokumentiert“ (korrekt für das, was an
+diesem Standort dokumentiert ist, aber ohne Standort-Filter wäre dieselbe Verbindung sichtbar).
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/healthz`, `/readyz` — Betriebszustand, keine Daten.

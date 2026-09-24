@@ -6314,8 +6314,10 @@ const PDF_FONT_DIR = "/usr/share/fonts/dejavu";
 // `layout` ist neu (Kundendokumente, 2026-09-21): breite Datensatztabellen brauchen Querformat,
 // ein Fließtext-Dokument dagegen Hochformat — 800 pt breite Textzeilen liest niemand gern.
 // Ohne Argument bleibt es beim bisherigen Querformat, alle bestehenden Aufrufe sind unverändert.
-function pdfNewDoc(layout) {
-  const doc = new PDFDocument({ size: "A4", layout: layout || "landscape", margin: PDF_MARGIN, bufferPages: true });
+// `size` ist neu (Netzwerkplan, Paket R 2026-09-24): A4 oder A3, beide quer wählbar — alle
+// bestehenden Aufrufe lassen den Parameter weg und bekommen wie bisher A4.
+function pdfNewDoc(layout, size) {
+  const doc = new PDFDocument({ size: size || "A4", layout: layout || "landscape", margin: PDF_MARGIN, bufferPages: true });
   doc.registerFont("Body", `${PDF_FONT_DIR}/DejaVuSans.ttf`);
   doc.registerFont("Body-Bold", `${PDF_FONT_DIR}/DejaVuSans-Bold.ttf`);
   return doc;
@@ -6940,6 +6942,27 @@ const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
 });
 rmmMonthlyReportJob.start();
+
+// --- Netzwerkplan (Ausbau-Playbook 2026-09-24, Paket R) -----------------------------------------
+// Ebenfalls erst hier registriert, aus demselben Grund wie documentsRoutes/rmmMonthlyReportRoutes
+// direkt darüber (TDZ der PDF-Farbkonstanten). Reines Lesen (JSON + SVG-/PDF-Export), keine eigene
+// Rechteprüfung — siehe network-plan-routes.js Dateikopf.
+const networkPlanRoutes = require("./network-plan-routes");
+networkPlanRoutes.register(app, {
+  pool,
+  logAudit,
+  currentUser,
+  viaAssistant,
+  pdf: {
+    newDoc: pdfNewDoc,
+    headerBand: pdfHeaderBand,
+    brandingFor: pdfBrandingFor,
+    footer: pdfFooter,
+    toBuffer: pdfToBuffer,
+    margin: PDF_MARGIN,
+    colors: { accent: PDF_ACCENT, accentLight: PDF_ACCENT_LIGHT, text: PDF_TEXT, muted: PDF_MUTED, border: PDF_BORDER, ok: "#3f7d4e", danger: "#b42332", unwiredBorder: "#b45309" },
+  },
+});
 
 // --- Flexible Assets, Verknüpfungen, Ablauf (2026-09-21) ---------------------------------------
 // expiringLicenses/expiringCredentials reichen die vorhandene Ablauflogik herein, statt sie im

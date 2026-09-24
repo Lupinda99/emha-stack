@@ -711,6 +711,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete-alle")
     return dispatchRoute(renderDeviceFileList(parts[1]));
+  // Netzwerkplan (Paket R, 2026-09-24, network-plan-ui.js): automatisch aus Schränken/
+  // Verbindungen/Geräteliste erzeugte Grafik. ?location=<id> filtert auf einen Standort,
+  // ?geraet=<key> kommt aus der Geräteakte ("Im Netzwerkplan zeigen") und hebt den Knoten hervor.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "netzwerkplan")
+    return dispatchRoute(renderNetworkPlan(parts[1], query));
   // "Alle Geräte" (Paket T2, Mehr-Menü der Startseite): dieselbe Liste kundenübergreifend, mit
   // Kundenspalte — kein Kundenpfad davor, deshalb ein eigener Top-Level-Ast statt einer weiteren
   // /kunden/…-Zeile oben.
@@ -3677,6 +3682,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             { group: "Kunde" },
             { label: "Übersicht (Kennzahlen, Standorte, Agent)", href: `#/kunden/${customerId}` },
             { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
+            { label: "Netzwerkplan", href: `#/kunden/${customerId}/netzwerkplan` },
             { label: "Verlauf", href: `#/verlauf/${customerId}` },
             { label: "Fristen", href: `#/ablauf?tage=90&kunde=${customerId}` },
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },

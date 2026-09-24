@@ -14,3 +14,20 @@ main { max-width: var(--w-page); margin: 0 auto; padding: var(--space-5) var(--s
 .col-pw .input-with-actions { max-width: 260px; }
 
 table.table td, table.table th { vertical-align: middle; }
+
+/* Verwalten-Zeile je Kunde (Ziel 1/2/3, Ausbau-Runde 2026-09-24): drei Bloecke (Domain,
+   Kontaktformular, Veroeffentlichen) nebeneinander, auf schmalen Bildschirmen gestapelt. Die
+   .fold/.field/.switch-line/.check/.hint/.badge/.table-Bausteine selbst kommen aus
+   shared/tokens.css -- hier nur das Rasterlayout, keine eigene Kopie dieser Komponenten. */
+tr.detail-row > td { padding: 0; border-top: none; }
+.manage-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(240px, 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+.manage-block h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
+.manage-block .hint { margin: 0 0 var(--space-3); }
+@media (max-width: 900px) {
+  .manage-grid { grid-template-columns: 1fr; }
+}

@@ -593,6 +593,48 @@ go.{$DOMAIN} {
 	reverse_proxy sites-gateway:3000
 }
 
+# Ziel 1 (Ausbau-Runde 2026-09-24, Paket P, eigene Kundendomain fuer eine Website unter sites):
+# faengt jeden Host auf, der zu KEINEM der anderen, namentlich benannten Bloecke in dieser Datei
+# passt. Caddy sortiert Host-Matcher immer vor einem Catch-all -- ein echter Block wie
+# "sites.{$DOMAIN}" oder "auth.{$DOMAIN}" hat also IMMER Vorrang und wird durch diesen Block nie
+# ueberschattet. Der Block ist trotzdem noetig: eine Kundendomain (z. B. "www.kunde.de") ist
+# strukturell nicht im Voraus aufzaehlbar, anders als *.sites.{$DOMAIN} gibt es kein gemeinsames
+# Suffix, an dem ein engerer Host-Matcher anknuepfen koennte -- ohne DIESEN Block wuerde Caddy fuer
+# so einen Host ueberhaupt keine Route und kein Zertifikat versuchen (heutiger, sicherer Zustand).
+#
+# Warum trotzdem sicher, so offen fuer JEDEN SNI-Namen zu sein (siehe auch
+# docs/superpowers/specs/2026-09-17-client-sites-hosting-design.md):
+#   - Derselbe globale, fail-closed /ask-Endpunkt oben (on_demand_tls -> sites-gateway:3000/ask)
+#     entscheidet ueber JEDE Zertifikatsanfrage, auch fuer diesen Block. sites-gateway prueft dafuer
+#     die Registry auf eine per DNS-Pruefknopf VERIFIZIERTE Kundendomain (sites/lib/registry.js
+#     `findCustomDomain`) -- eine fremde Domain, die zufaellig per DNS auf diesen Server zeigt, aber
+#     nie in sites-admin angelegt UND bestaetigt wurde, bekommt weiterhin KEIN Zertifikat.
+#   - Ohne gueltiges Zertifikat schlaegt der TLS-Handshake fehl: ein Scanner, der zufaellige
+#     SNI-Namen oder die nackte IP anspricht, bekommt nie mehr als einen Verbindungsabbruch.
+#   - Missbrauchsrisiko von On-Demand-TLS ist damit strukturell auf "wie oft ruft jemand /ask auf"
+#     begrenzt, nicht auf "wie viele echte Zertifikate werden ausgestellt" -- Let's-Encrypt-Limits
+#     koennen ueber diesen Weg nicht getroffen werden, weil nie mehr als die vom Kunden angelegten
+#     Domains ein 200 bekommen.
+#   - Caddys Caddyfile kennt fuer on_demand_tls kein `interval`/`burst` mehr (aus dem aktuellen
+#     Options-Schema entfernt); eine zusaetzliche Drossel der Zertifikat-ANFRAGEN selbst muesste
+#     ueber das externe caddy-ratelimit-Modul kommen, das einen eigenen xcaddy-Build braucht --
+#     dieser Stack faehrt bewusst das Standard-Image `caddy:2-alpine`. Das bleibt eine mögliche
+#     Weiterentwicklung (siehe Bericht), ist fuer den Start aber nicht noetig: /ask selbst ist
+#     billig (ein JSON-Datei-Read, keine externen Aufrufe) und bleibt trotzdem fail-closed.
+#   - Gleiche Haertungs-Snippets wie *.sites.{$DOMAIN} direkt darueber (nur oeffentliche Haertung,
+#     kein SSO/keine emha-CSP -- Kundencode darf hier so frei laufen wie unter der eigenen
+#     Subdomain). KEINE Aenderung an einem der anderen, bestehenden Host-Bloecke in dieser Datei.
+https:// {
+	tls {
+		on_demand
+	}
+	import accesslog
+	import security_headers
+	import hardening_public
+	import perf
+	reverse_proxy sites-gateway:3000
+}
+
 # Fernsteuerung (MeshCentral, Dienst "remote"). Kein SSO davor: die Agenten verbinden sich hierher
 # (agent.ashx) und haben kein Browser-Login; die Oberfläche selbst hat keine offenen Konten — ein
 # Techniker kommt nur über ein kurzlebiges Login-Token aus doku hinein (remote-routes.js).
