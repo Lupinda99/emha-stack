@@ -17,6 +17,7 @@
 const assets = require("./assets");
 const docs = require("./documents");
 const { attachmentHeader } = require("./lib/content-disposition");
+const deadlineReminder = require("./lib/deadline-reminder");
 
 // Muss WÖRTLICH dem Indexausdruck aus 015_assets_relations.sql entsprechen, sonst liest Postgres
 // die Tabelle vollständig statt den GIN-Index zu benutzen (dieselbe Falle wie DOC_TSVECTOR).
@@ -116,7 +117,12 @@ function refDisplay(target, names, customerId) {
 // Gelesen werden nur Assets, deren TYP überhaupt ein Ablauffeld hat — ohne diese Einschränkung
 // liefe die Abfrage über jedes Asset jedes Kunden, nur um in JavaScript festzustellen, dass dort
 // nichts abläuft.
-async function expiringAssets(pool, { days, customerId, today } = {}) {
+// `activeOnly` (Fristen-Erinnerungen, Welle 3 Paket I): zusätzlich zum Papierkorb (deleted_at,
+// immer aktiv) auch inaktive Kunden (active=false, z. B. im Kundenstamm zusammengeführt/gelöscht)
+// ausschließen. Nur für den Erinnerungs-Takt gesetzt — das Ablauf-Dashboard selbst zeigt weiterhin
+// auch inaktive Kunden, wie jede andere Ansicht in doku (Kundenliste blendet sie standardmäßig
+// aus, zeigt sie aber auf Wunsch).
+async function expiringAssets(pool, { days, customerId, today, activeOnly } = {}) {
   const window = Number.isInteger(days) ? days : 90;
   const params = [];
   let filter = "";
@@ -130,7 +136,7 @@ async function expiringAssets(pool, { days, customerId, today } = {}) {
        JOIN asset_types t ON t.id = a.type_id
        JOIN customers c ON c.id = a.customer_id
       WHERE a.deleted_at IS NULL AND c.deleted_at IS NULL
-        AND t.fields_json @> '[{"expires": true}]'::jsonb${filter}`,
+        AND t.fields_json @> '[{"expires": true}]'::jsonb${activeOnly ? " AND c.active" : ""}${filter}`,
     params
   );
 
@@ -141,6 +147,11 @@ async function expiringAssets(pool, { days, customerId, today } = {}) {
       items.push({
         kind: "asset",
         id: row.id,
+        // fieldKey/typeId (Fristen-Erinnerungen): identifizieren die Frist eindeutig — ein
+        // Asset kann mehrere Ablauffelder haben (assets.expiryEntries liefert dann mehrere
+        // Einträge für dieselbe row.id), und die Vorlaufstufen gelten je Asset-TYP.
+        fieldKey: entry.key,
+        typeId: row.type_id,
         customerId: row.customer_id,
         customer: row.customer_name,
         typeName: row.type_name,
@@ -156,6 +167,75 @@ async function expiringAssets(pool, { days, customerId, today } = {}) {
     }
   }
   return items;
+}
+
+// --- Zusammengeführte Ablaufliste, auch vom Fristen-Erinnerungs-Takt benutzt --------------------
+//
+// Eine Stelle für drei Aufrufer: GET /api/ablauf (Anzeige), der Fristen-Erinnerungs-Takt
+// (lib/deadline-reminder.js) und die Fristen-Leiste (fristen-ui.js, über GET /api/ablauf). Der
+// Wochen-Digest (lib/deadline-digest.js) bleibt bewusst außen vor — er hat seine eigene, schlankere
+// Abbildung ohne fieldKey/typeId, weil er nur zusammenfasst und nichts protokolliert.
+//
+// id/fieldKey identifizieren eine Frist eindeutig (ein Asset kann mehrere Ablauffelder haben);
+// typeId trägt nur ein Asset (License/Zugangsdaten haben genau eine "Fristart", siehe
+// deadlineReminder.fristartKey). `activeOnly` s. expiringAssets oben — greift hier für alle drei
+// Quellen gleich durch.
+async function collectAblaufItems(pool, { days, customerId, kind, expiringLicenses, expiringCredentials, activeOnly } = {}) {
+  const wantAssets = !kind || kind === "asset";
+  const wantLicenses = !kind || kind === "license";
+  const wantCredentials = !kind || kind === "credential";
+
+  const [assetItems, licenseRows, credentialRows] = await Promise.all([
+    wantAssets ? expiringAssets(pool, { days, customerId, activeOnly }) : [],
+    wantLicenses && typeof expiringLicenses === "function" ? expiringLicenses(days, customerId, activeOnly) : [],
+    wantCredentials && typeof expiringCredentials === "function" ? expiringCredentials(days, customerId, activeOnly) : [],
+  ]);
+
+  const licenseItems = (licenseRows || []).map((l) => {
+    const daysLeft = assets.daysUntil(l.ablaufdatum);
+    return {
+      kind: "license",
+      id: l.id,
+      fieldKey: "ablaufdatum",
+      typeId: null,
+      customerId: l.customer_id,
+      customer: l.customer_name,
+      typeName: "Lizenz",
+      icon: "file-text",
+      title: l.produkt || "(ohne Produkt)",
+      field: "Ablaufdatum",
+      date: l.ablaufdatum,
+      daysLeft,
+      word: assets.expiryWord(daysLeft),
+      level: assets.expiryLevel(daysLeft),
+      url: `/kunden/${l.customer_id}/it-doku?tab=licenses`,
+    };
+  });
+
+  const credentialItems = (credentialRows || []).map((c) => {
+    const daysLeft = assets.daysUntil(c.rotate_date);
+    return {
+      kind: "credential",
+      id: c.id,
+      fieldKey: "rotation",
+      typeId: null,
+      customerId: c.customer_id,
+      customer: c.customer_name,
+      typeName: "Zugangsdaten",
+      icon: "lock",
+      title: c.anwendung || "(ohne Anwendung)",
+      field: "Erneuerung fällig",
+      date: c.rotate_date,
+      daysLeft,
+      word: assets.expiryWord(daysLeft),
+      level: assets.expiryLevel(daysLeft),
+      url: `/kunden/${c.customer_id}/it-doku?tab=access-credentials`,
+    };
+  });
+
+  return [...assetItems, ...licenseItems, ...credentialItems].sort(
+    (a, b) => String(a.date).localeCompare(String(b.date)) || a.customer.localeCompare(b.customer, "de")
+  );
 }
 
 // --- Volltextsuche für die globale Suche in server.js --------------------------------------------
@@ -663,69 +743,24 @@ function register(app, { pool, logAudit, currentUser, isAdminReq, customerNameOf
   // Ablauf-Dashboard
   // ===============================================================================================
   //
-  // Eine Liste für zwei Quellen: die Ablauffelder der Assets und die vorhandene Lizenz-Ablauflogik.
-  // Letztere wird NICHT abgeschrieben, sondern als Funktion hereingereicht (server.js,
-  // expiringLicenseRows) — dieselbe Abfrage mit ihrem Schutz gegen krumme Freitext-Datumsangaben
-  // bedient weiterhin /api/licenses/expiring.
+  // Eine Liste für drei Quellen (collectAblaufItems oben): die Ablauffelder der Assets, die
+  // vorhandene Lizenz-Ablauflogik (server.js, expiringLicenseRows — dieselbe Abfrage bedient
+  // weiterhin /api/licenses/expiring) und die Zugangsdaten-Erneuerung (expiringCredentialRows).
+  //
+  // `reminder` je Zeile (Fristen-Erinnerungen, Welle 3 Paket I): welche Vorlaufstufe als Nächstes
+  // kommt bzw. dass für diese Frist keine Erinnerung (mehr) aussteht — rein aus der aktuellen
+  // Konfiguration errechnet, ohne das Protokoll zu befragen (das entscheidet nur, OB eine bereits
+  // erreichte Stufe schon verschickt wurde, nicht, welche als Nächstes ansteht).
   app.get("/api/ablauf", async (req, res) => {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 90, 1), 365);
     const customerId = /^\d+$/.test(String(req.query.customerId || "")) ? Number(req.query.customerId) : null;
     const kind = ["asset", "license", "credential"].includes(String(req.query.art || "")) ? String(req.query.art) : "";
 
-    const wantAssets = kind === "" || kind === "asset";
-    const wantLicenses = kind === "" || kind === "license";
-    // Erneuerungs-Erinnerung für Zugangsdaten (Auftrag 2026-09-21, Punkt 2): dieselbe Liste wie
-    // Assets und Lizenzen, gespeist von server.js' expiringCredentialRows (last_rotated_at bzw.
-    // created_at + rotation_interval_days) statt einem festen Ablaufdatum.
-    const wantCredentials = kind === "" || kind === "credential";
-
-    const [assetItems, licenseRows, credentialRows] = await Promise.all([
-      wantAssets ? expiringAssets(pool, { days, customerId }) : [],
-      wantLicenses && typeof expiringLicenses === "function" ? expiringLicenses(days, customerId) : [],
-      wantCredentials && typeof expiringCredentials === "function" ? expiringCredentials(days, customerId) : [],
+    const [items, reminderConfig] = await Promise.all([
+      collectAblaufItems(pool, { days, customerId, kind, expiringLicenses, expiringCredentials }),
+      deadlineReminder.loadReminderConfig(pool),
     ]);
-
-    const licenseItems = licenseRows.map((l) => {
-      const daysLeft = assets.daysUntil(l.ablaufdatum);
-      return {
-        kind: "license",
-        id: l.id,
-        customerId: l.customer_id,
-        customer: l.customer_name,
-        typeName: "Lizenz",
-        icon: "file-text",
-        title: l.produkt || "(ohne Produkt)",
-        field: "Ablaufdatum",
-        date: l.ablaufdatum,
-        daysLeft,
-        word: assets.expiryWord(daysLeft),
-        level: assets.expiryLevel(daysLeft),
-        url: `/kunden/${l.customer_id}/it-doku?tab=licenses`,
-      };
-    });
-
-    const credentialItems = credentialRows.map((c) => {
-      const daysLeft = assets.daysUntil(c.rotate_date);
-      return {
-        kind: "credential",
-        id: c.id,
-        customerId: c.customer_id,
-        customer: c.customer_name,
-        typeName: "Zugangsdaten",
-        icon: "lock",
-        title: c.anwendung || "(ohne Anwendung)",
-        field: "Erneuerung fällig",
-        date: c.rotate_date,
-        daysLeft,
-        word: assets.expiryWord(daysLeft),
-        level: assets.expiryLevel(daysLeft),
-        url: `/kunden/${c.customer_id}/it-doku?tab=access-credentials`,
-      };
-    });
-
-    const items = [...assetItems, ...licenseItems, ...credentialItems].sort(
-      (a, b) => String(a.date).localeCompare(String(b.date)) || a.customer.localeCompare(b.customer, "de")
-    );
+    for (const item of items) item.reminder = deadlineReminder.reminderInfoFor(item, reminderConfig);
     res.json({ items, days, total: items.length });
   });
 
@@ -832,4 +867,7 @@ async function existingDocumentLink(pool, pair) {
   return rows[0] || null;
 }
 
-module.exports = { register, expiringAssets, searchAssets, relatedFor, resolveNames, ASSET_TSVECTOR, OWNER_SQL, NAME_SQL };
+module.exports = {
+  register, expiringAssets, collectAblaufItems, searchAssets, relatedFor, resolveNames,
+  ASSET_TSVECTOR, OWNER_SQL, NAME_SQL,
+};

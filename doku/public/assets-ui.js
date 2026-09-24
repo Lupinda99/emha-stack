@@ -943,7 +943,7 @@ async function renderAblaufView(query) {
                 Ablauffelder legt ein Administrator je Asset-Typ fest.</p>
            </div>`
         : `<div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Datum</th><th>Zustand</th><th>Kunde</th><th>Was</th><th>Art</th><th>Feld</th></tr></thead>
+      <thead><tr><th>Datum</th><th>Zustand</th><th>Kunde</th><th>Was</th><th>Art</th><th>Feld</th><th>Erinnerung</th></tr></thead>
       <tbody>
         ${data.items
           .map(
@@ -954,12 +954,22 @@ async function renderAblaufView(query) {
           <td><a href="#${escapeHtml(i.url)}">${escapeHtml(i.title)}</a></td>
           <td>${assetIconHtml(i.icon, 13)} ${escapeHtml(i.typeName)}</td>
           <td class="muted">${escapeHtml(i.field)}</td>
+          <td class="ablauf-erinnerung-zelle">${reminderBadgeHtml(i)} ${reminderEditButtonHtml(i)}</td>
         </tr>`
           )
           .join("")}
       </tbody>
     </table></div>`
     }`;
+
+  view.querySelectorAll(".frist-reminder-edit").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const it = data.items.find(
+        (i) => i.kind === btn.dataset.kind && String(i.id) === btn.dataset.id && (i.fieldKey || "") === btn.dataset.field
+      );
+      if (it) openFristUeberschreibungDialog(it, () => dispatchRoute(renderAblaufView(query)));
+    });
+  });
 
   function applyFilter() {
     const p = new URLSearchParams();

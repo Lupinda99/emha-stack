@@ -641,6 +641,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return;
   }
   if (parts[0] === "verwaltung" && parts[1] === "asset-typen") return dispatchRoute(renderAssetTypesView());
+  if (parts[0] === "verwaltung" && parts[1] === "fristen-erinnerungen") return dispatchRoute(renderFristenEinstellungenView());
   // Verwaltung (Ops-Console 2026-09-22): alles, was die Kundenliste bisher als Anhängsel trug —
   // der Papierkorb stand unter der Kundenliste und war dort für die tägliche Arbeit im Weg.
   if (parts[0] === "verwaltung" && parts[1] === "papierkorb") return dispatchRoute(renderTrashView());
@@ -909,6 +910,7 @@ function dokuStartMoreMenuHtml() {
     { group: "Verwaltung" },
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
+    ...(meState.isAdmin ? [{ label: "Fristen-Erinnerungen", href: "#/verwaltung/fristen-erinnerungen" }] : []),
     { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
     ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
     ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
@@ -1237,6 +1239,16 @@ async function renderVerwaltungView() {
           <div class="meta">Felder und Ablaufdaten der flexiblen Assets</div>
         </a>
       </div>
+      ${
+        meState.isAdmin
+          ? `<div class="list-row">
+        <a href="#/verwaltung/fristen-erinnerungen" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Fristen-Erinnerungen</div>
+          <div class="meta">Vorlaufstufen je Fristart, zusätzlich zum Wochen-Digest</div>
+        </a>
+      </div>`
+          : ""
+      }
       <div class="list-row">
         <a href="#/verlauf" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
           <div class="name">Änderungsverlauf</div>

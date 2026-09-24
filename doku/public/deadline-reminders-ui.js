@@ -1,0 +1,226 @@
+// Fristen-Erinnerungen (Welle 3, Paket I) — Oberfläche für zwei Dinge:
+//   1. In der Ablauf-Ansicht (assets-ui.js' renderAblaufView) je Frist eine Spalte, welche
+//      Vorlaufstufe als Nächstes kommt bzw. dass die Erinnerung abgeschaltet ist, mit einem
+//      Bearbeiten-Knopf für eine Überschreibung/Abschaltung genau dieser einen Frist.
+//   2. Die Admin-Ansicht der Fristart-Vorgaben (#/verwaltung/fristen-erinnerungen).
+//
+// Eigene Datei nach dem Muster von fristen-ui.js/trash-ui.js — geladen nach app.js/assets-ui.js,
+// benutzt deren globale Bausteine (escapeHtml, api, openDialog, closeDialog, dispatchRoute,
+// stackDialog, assetIconHtml, setHeaderPath, loadingHtml, meState). Kein eigenes Popup — Bearbeiten
+// läuft über openDialog wie jeder andere Dialog dieser App (Hausregel: nie alert/confirm/prompt).
+"use strict";
+
+// Zustand nie nur über Farbe: das Wort steht immer dabei, ein Glyph nur bei "aus" (echter
+// Status-Wechsel), nicht bei der reinen Auskunft "so viele Tage vorher".
+function reminderBadgeHtml(item) {
+  const r = item.reminder;
+  if (!r) return "";
+  if (!r.enabled) {
+    return `<span class="status-fail"><span aria-hidden="true">✕</span> Erinnerung aus</span>`;
+  }
+  if (r.next === null) {
+    return `<span class="muted">keine weitere Stufe</span>`;
+  }
+  return `<span class="status-ok">nächste Stufe in ${r.next} Tagen Vorlauf</span>`;
+}
+
+function reminderEditButtonHtml(item) {
+  if (!meState.canWrite) return "";
+  return `<button type="button" class="btn-icon frist-reminder-edit"
+            data-kind="${escapeHtml(item.kind)}" data-id="${item.id}" data-field="${escapeHtml(item.fieldKey || "")}"
+            title="Erinnerung für diese Frist bearbeiten" aria-label="Erinnerung für „${escapeHtml(item.title)}“ bearbeiten">✎</button>`;
+}
+
+const FRIST_MODE_DEFAULT = "default";
+const FRIST_MODE_CUSTOM = "custom";
+const FRIST_MODE_OFF = "off";
+
+function reminderModeFor(reminder) {
+  if (!reminder.overridden) return FRIST_MODE_DEFAULT;
+  return reminder.stages.length === 0 ? FRIST_MODE_OFF : FRIST_MODE_CUSTOM;
+}
+
+function parseStagesInput(value) {
+  return value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number);
+}
+
+function stagesAreValid(stages) {
+  return stages.every((n) => Number.isInteger(n) && n >= 1 && n <= 365) && stages.length <= 6;
+}
+
+// Überschreibung/Abschaltung EINER einzelnen Frist. `onSaved` lädt die aufrufende Ansicht neu.
+function openFristUeberschreibungDialog(item, onSaved) {
+  const r = item.reminder || { stages: [], enabled: true, overridden: false, next: null };
+  const mode = reminderModeFor(r);
+
+  openDialog(`
+    <h2>Erinnerung bearbeiten</h2>
+    <p class="hint">${escapeHtml(item.typeName || "")} „${escapeHtml(item.title)}“${item.field ? ` — ${escapeHtml(item.field)}` : ""}</p>
+    <form id="fo-form">
+      <label for="fo-mode">Vorlaufstufen</label>
+      <select id="fo-mode">
+        <option value="${FRIST_MODE_DEFAULT}">Vorgabe der Fristart verwenden</option>
+        <option value="${FRIST_MODE_CUSTOM}">Eigene Stufen für diese Frist</option>
+        <option value="${FRIST_MODE_OFF}">Für diese Frist nie erinnern</option>
+      </select>
+      <div id="fo-stages-line">
+        <label for="fo-stages">Tage vor Ablauf, mit Komma getrennt</label>
+        <input id="fo-stages" type="text" maxlength="60" placeholder="z. B. 60, 30, 7">
+      </div>
+      <div class="field-error" id="fo-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="fo-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>`);
+
+  const modeSelect = document.getElementById("fo-mode");
+  const stagesLine = document.getElementById("fo-stages-line");
+  const stagesInput = document.getElementById("fo-stages");
+  modeSelect.value = mode;
+  stagesInput.value = (r.overridden ? r.stages : []).join(", ");
+  const sync = () => { stagesLine.hidden = modeSelect.value !== FRIST_MODE_CUSTOM; };
+  modeSelect.addEventListener("change", sync);
+  sync();
+
+  document.getElementById("fo-cancel").addEventListener("click", closeDialog);
+  document.getElementById("fo-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const chosen = modeSelect.value;
+    let stages;
+    if (chosen === FRIST_MODE_DEFAULT) {
+      stages = null;
+    } else if (chosen === FRIST_MODE_OFF) {
+      stages = [];
+    } else {
+      stages = parseStagesInput(stagesInput.value);
+      if (!stagesAreValid(stages)) {
+        document.getElementById("fo-error").textContent = "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.";
+        return;
+      }
+    }
+    try {
+      await api("/api/fristen/override", {
+        method: "PUT",
+        body: JSON.stringify({ kind: item.kind, recordId: item.id, fieldKey: item.fieldKey || "", stages }),
+      });
+      closeDialog();
+      if (onSaved) onSaved();
+    } catch (err) {
+      document.getElementById("fo-error").textContent = err.message || "Konnte nicht gespeichert werden.";
+    }
+  });
+}
+
+// ============================================================================
+// Fristart-Vorgaben (#/verwaltung/fristen-erinnerungen) — nur Administratoren
+// ============================================================================
+
+async function renderFristenEinstellungenView() {
+  setHeaderPath(["Verwaltung", "#/verwaltung"], "Fristen-Erinnerungen");
+  view.innerHTML = loadingHtml("Lädt Fristen-Vorgaben …");
+  let data;
+  try {
+    data = await api("/api/fristen/einstellungen");
+  } catch (err) {
+    view.innerHTML = `<div class="view-header"><h1>Fristen-Erinnerungen</h1></div>
+      <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
+    return;
+  }
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div>
+        <div class="crumb"><a href="#/verwaltung">Verwaltung</a></div>
+        <h1>Fristen-Erinnerungen</h1>
+        <p class="muted" style="margin:0.2rem 0 0;">
+          Standard-Vorlaufstufen je Fristart (z. B. ${escapeHtml(data.defaultStages.join("/"))} Tage vorher). Der
+          tägliche Takt meldet jede erreichte Stufe einmal per Mail an tool-doku, zusätzlich zum
+          bestehenden Wochen-Digest. Einzelne Fristen lassen sich in der
+          <a href="#/ablauf">Ablauf-Ansicht</a> eigens einstellen oder abschalten.
+        </p>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Fristart</th><th>Vorlaufstufen</th><th>Zustand</th><th></th></tr></thead>
+      <tbody>
+        ${data.items
+          .map(
+            (i) => `
+          <tr>
+            <td>${assetIconHtml(i.icon, 15)} ${escapeHtml(i.label)}</td>
+            <td class="mono">${i.stages.length ? `${i.stages.join(" / ")} Tage` : "–"}${
+              i.custom ? ` <span class="muted">(eigene Vorgabe)</span>` : ""
+            }</td>
+            <td>${
+              i.enabled
+                ? `<span class="status-ok"><span aria-hidden="true">✓</span> aktiv</span>`
+                : `<span class="status-fail"><span aria-hidden="true">✕</span> abgeschaltet</span>`
+            }</td>
+            <td><button type="button" class="btn btn-ghost btn-sm frist-edit" data-fristart="${escapeHtml(i.fristart)}">Bearbeiten</button></td>
+          </tr>`
+          )
+          .join("")}
+      </tbody>
+    </table></div>`;
+
+  view.querySelectorAll(".frist-edit").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = data.items.find((i) => i.fristart === btn.dataset.fristart);
+      if (item) openFristartDialog(item);
+    });
+  });
+}
+
+function openFristartDialog(item) {
+  openDialog(`
+    <h2>Vorlaufstufen bearbeiten</h2>
+    <p class="hint">${assetIconHtml(item.icon, 16)} ${escapeHtml(item.label)}</p>
+    <form id="fa-form">
+      <label class="switch-line"><input id="fa-enabled" type="checkbox" role="switch"> Erinnerungen für diese Fristart aktiv</label>
+      <label for="fa-stages">Vorlaufstufen (Tage vor Ablauf), mit Komma getrennt</label>
+      <input id="fa-stages" type="text" maxlength="60" placeholder="z. B. 60, 30, 7">
+      <div class="field-error" id="fa-error"></div>
+      <div class="actions">
+        ${item.custom ? `<button type="button" class="btn btn-ghost" id="fa-reset">Auf Standard zurücksetzen</button>` : ""}
+        <button type="button" class="btn btn-ghost" id="fa-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>`);
+
+  document.getElementById("fa-enabled").checked = item.enabled;
+  document.getElementById("fa-stages").value = item.stages.join(", ");
+
+  document.getElementById("fa-cancel").addEventListener("click", closeDialog);
+  document.getElementById("fa-reset")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/fristen/einstellungen/${encodeURIComponent(item.fristart)}`, { method: "DELETE" });
+      closeDialog();
+      dispatchRoute(renderFristenEinstellungenView());
+    } catch (err) {
+      document.getElementById("fa-error").textContent = err.message || "Konnte nicht zurückgesetzt werden.";
+    }
+  });
+  document.getElementById("fa-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const stages = parseStagesInput(document.getElementById("fa-stages").value);
+    if (!stagesAreValid(stages)) {
+      document.getElementById("fa-error").textContent = "Bitte höchstens 6 ganze Tage (1–365), mit Komma getrennt.";
+      return;
+    }
+    try {
+      await api(`/api/fristen/einstellungen/${encodeURIComponent(item.fristart)}`, {
+        method: "PUT",
+        body: JSON.stringify({ stages, enabled: document.getElementById("fa-enabled").checked }),
+      });
+      closeDialog();
+      dispatchRoute(renderFristenEinstellungenView());
+    } catch (err) {
+      document.getElementById("fa-error").textContent = err.message || "Konnte nicht gespeichert werden.";
+    }
+  });
+}
