@@ -1,5 +1,6 @@
 // RMM-Monatsbericht: Zeitfenster und Versandschleife von createMonthlyReportJob — ohne Datenbank
 // (listCustomers/buildReport/buildPdf sind Attrappen, wie collectDeps in deadline-digest.test.js).
+// Seit rmm-bericht2: EINE Sammelmail mit allen Kunden-PDFs statt einer Mail je Kunde.
 const { test, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const RR = require("./rmm-monthly-report-routes");
@@ -13,7 +14,7 @@ function report(customer, total = 2) {
   return {
     customer, month: "2026-09", monthLabel: "September 2026",
     devices: { total, online: total, offline: 0 },
-    patching: { installedTotal: 1 },
+    patching: { installedTotal: 1, openTotal: 0, criticalTotal: 0, failedTotal: 0 },
     alerts: { monthTotal: 0, byMonthSeverity: {}, openNow: 0 },
     disk: { count: 0 },
   };
@@ -66,11 +67,11 @@ test("runOnce: Kunden ohne Geräte in diesem Monat bekommen keine Mail", async (
   assert.equal(notified.length, 0);
 });
 
-test("runOnce: Mail je Kunde mit PDF-Anhang, Vormonat, keine Kundenadressen", async () => {
+test("runOnce: eine Sammelmail mit beiden PDFs im Anhang, Vormonat, keine Kundenadressen", async () => {
   const notified = [];
   const job = RR.createMonthlyReportJob({
     listCustomers: async () => [{ id: 1, name: "Beispiel GmbH" }, { id: 2, name: "Zweite AG" }],
-    buildReport: async (id, month) => report({ id, name: id === 1 ? "Beispiel GmbH" : "Zweite AG" }),
+    buildReport: async (id) => report({ id, name: id === 1 ? "Beispiel GmbH" : "Zweite AG" }),
     buildPdf: async () => Buffer.from("%PDF-1.4 fake"),
     notify: async (p) => { notified.push(p); return { ok: true, sent: 3 }; },
     baseUrl: "https://doku.example",
@@ -79,18 +80,49 @@ test("runOnce: Mail je Kunde mit PDF-Anhang, Vormonat, keine Kundenadressen", as
   const r = await job.runOnce({ now: OCT1_0630 });
   assert.equal(r.sent, true);
   assert.equal(r.customers, 2);
-  assert.equal(r.mails, 6);
-  assert.equal(notified.length, 2);
-  for (const p of notified) {
-    assert.equal(p.event, "doku.rmm_report_monthly");
-    assert.deepEqual(p.recipients, { groups: ["tool-doku"] });
-    assert.equal(p.recipients.users, undefined);
-    assert.equal(p.attachments.length, 1);
-    assert.equal(p.attachments[0].contentType, "application/pdf");
-    assert.match(p.attachments[0].contentBase64, /^[A-Za-z0-9+/=]+$/);
-    assert.match(p.dedupeKey, /^doku\.rmm_report_monthly:2026-09:\d+$/);
-    assert.match(p.subject, /September 2026/);
+  assert.equal(r.mails, 3);
+  assert.equal(r.parts, 1);
+  assert.equal(notified.length, 1); // EINE Mail, nicht eine je Kunde
+  const p = notified[0];
+  assert.equal(p.event, "doku.rmm_report_monthly");
+  assert.deepEqual(p.recipients, { groups: ["tool-doku"] });
+  assert.equal(p.recipients.users, undefined);
+  assert.equal(p.attachments.length, 2); // beide Kunden-PDFs in derselben Mail
+  for (const a of p.attachments) {
+    assert.equal(a.contentType, "application/pdf");
+    assert.match(a.contentBase64, /^[A-Za-z0-9+/=]+$/);
   }
+  assert.equal(p.dedupeKey, "doku.rmm_report_monthly:2026-09"); // ohne Teilnummer bei einem Teil
+  assert.match(p.subject, /September 2026/);
+  assert.doesNotMatch(p.subject, /Teil/);
+  assert.match(p.text, /Beispiel GmbH/);
+  assert.match(p.text, /Zweite AG/);
+});
+
+test("runOnce: sprengt die Anzahl der PDFs die Anhang-Grenze, wird in Teile mit eigenem dedupeKey aufgeteilt", async () => {
+  const customers = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, name: `Kunde ${String(i + 1).padStart(2, "0")}` }));
+  const notified = [];
+  const job = RR.createMonthlyReportJob({
+    listCustomers: async () => customers,
+    buildReport: async (id) => report(customers.find((c) => c.id === id)),
+    buildPdf: async () => Buffer.from("pdf"),
+    notify: async (p) => { notified.push(p); return { ok: true, sent: 1 }; },
+    baseUrl: "https://doku.example",
+    log: { error: () => {} },
+  });
+  const r = await job.runOnce({ now: OCT1_0630 });
+  assert.equal(r.sent, true);
+  assert.equal(r.customers, 25); // kein Kunde geht verloren
+  assert.equal(r.parts, 2); // 20 + 5 (settings erlaubt höchstens 20 Anhänge je Mail)
+  assert.equal(notified.length, 2);
+  const totalAttachments = notified.reduce((s, p) => s + p.attachments.length, 0);
+  assert.equal(totalAttachments, 25);
+  assert.deepEqual(notified.map((p) => p.dedupeKey).sort(), [
+    "doku.rmm_report_monthly:2026-09:1",
+    "doku.rmm_report_monthly:2026-09:2",
+  ]);
+  assert.match(notified[0].subject, /Teil 1\/2/);
+  assert.match(notified[1].subject, /Teil 2\/2/);
 });
 
 test("runOnce: nur einmal je Monat (Merker), force umgeht Fenster und Merker", async () => {
@@ -111,7 +143,7 @@ test("runOnce: nur einmal je Monat (Merker), force umgeht Fenster und Merker", a
   assert.equal(calls, 2);
 });
 
-test("runOnce: scheitert der Versand für einen Kunden, bleibt der Monatsmerker aus (nächster Takt versucht erneut)", async () => {
+test("runOnce: scheitert der Versand eines Teils, bleibt der Monatsmerker aus (nächster Takt versucht erneut)", async () => {
   let attempt = 0;
   const job = RR.createMonthlyReportJob({
     listCustomers: async () => [{ id: 1, name: "Wackel GmbH" }],

@@ -194,6 +194,36 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
+
+PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
+RMM-Tabellen (Migrationen 003–030), keine eigene Tabelle. Abrufbar einzeln in der RMM-Ansicht eines
+Kunden ("Monatsbericht" im Mehr-Menü, `GET /api/customers/:id/rmm-monthly-report?month=JJJJ-MM`,
+Vormonat als Vorgabe) und als ZIP für alle Kunden mit Agenten (`GET
+/api/rmm/monthly-reports.zip?month=JJJJ-MM`, `doku/rmm-monthly-report-routes.js`,
+`doku/lib/rmm-monthly-report.js`).
+
+**Abschnitt Sicherheit** zeigt neben Virenschutz und Verschlüsselung jetzt auch die
+Windows-Firewall (Zeichen + Wort, z. B. „✓ aktiv" / „✕ nicht aktiv" / „– unbekannt"). Der Agent
+meldet dafür nur EIN Bit — `firewallOk` ist nur `true`, wenn alle drei Profile (Domäne, Privat,
+Öffentlich) an sind (`agent/Emha.Collector/Collectors/MetricsCollector.cs`); eine Aufschlüsselung
+je Profil gibt es weder im Agenten noch in der Datenbank (`rmm_device_metrics.firewall_ok` ist eine
+einzelne Spalte). Der Bericht zeigt deshalb den einen zusammengefassten Stand, „unbekannt" ohne
+Messwert — nie geraten. Dieselbe Reihenfolge (Virenschutz, Firewall, Verschlüsselung) wie im
+Compliance-Bericht (`rmm-report.js`).
+
+**Automatischer Versand** (Ereignis `doku.rmm_report_monthly`, Vorgabe aus — der Betreiber schaltet
+ihn selbst in seinem Konto ein) läuft am 1. jedes Monats, 06:00–07:59 Europe/Berlin
+(`createMonthlyReportJob`, Muster wie `lib/deadline-digest.js`). Er schickt **EINE Sammelmail** an
+die Abonnenten von `tool-doku` mit den PDFs ALLER Kunden mit Geräten im Anhang und einer kurzen
+Übersicht je Kunde im Mailtext (Geräte, davon offline, Patches offen, Laufwerke knapp — keine
+Gerätenamen, keine Einzelalarme). Sprengen Anzahl (> 20) oder Gesamtgröße (> 10 MB) der PDFs die
+Anhang-Grenzen aus `settings/lib/validate.js`' `parseAttachments()`, teilt
+`packReportsByLimit()` die Sammelmail in mehrere Mails „Teil 1/2 …" auf — nie fällt dabei still ein
+Kunde raus, ein einzelnes PDF über der Grenze bekommt notfalls einen eigenen Teil. `dedupeKey` ist
+`doku.rmm_report_monthly:JJJJ-MM` bzw. mit Teilnummer `doku.rmm_report_monthly:JJJJ-MM:N`; settings
+schützt darüber eine Stunde lang vor Doppelversand desselben Teils.
+
 ## Skript-Vorlagenbibliothek (RMM, seit 24.09.2026)
 
 Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses (Datenträgerbereinigung,

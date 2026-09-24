@@ -1,7 +1,7 @@
-// rmm-monthly-report.js — RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): reine
-// Bausteine ohne Datenbank — Monatsrechnung, Bewertung von Geräten/Platten, Mailtext, Dateiname.
-// Die Datenbankabfragen und der PDF-Aufbau stehen in ../rmm-monthly-report-routes.js, der
-// Cron-Versand ebenda (createMonthlyReportJob), nach demselben Muster wie deadline-digest.js.
+// rmm-monthly-report.js — RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E, Nachlieferung
+// „rmm-bericht2"): reine Bausteine ohne Datenbank — Monatsrechnung, Bewertung von Geräten/Platten,
+// Sammelmail-Aufteilung, Mailtext, Dateiname. Die Datenbankabfragen und der PDF-Aufbau stehen in
+// ../rmm-monthly-report-routes.js, der Cron-Versand ebenda (createMonthlyReportJob).
 "use strict";
 
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -11,6 +11,17 @@ const MONTH_NAMES = [
 ];
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
 const SEVERITY_ORDER = ["critical", "error", "warning", "info"];
+
+// Grenzen der Sammelmail — MÜSSEN mit settings/lib/validate.js' parseAttachments() übereinstimmen
+// (MAX_ATTACHMENT_TOTAL, die feste Grenze 20 Anhänge). doku hat zur Laufzeit keinen Zugriff auf
+// das settings-Modul (eigener Container), deshalb hier als eigene Konstanten dupliziert, wie schon
+// ONLINE_THRESHOLD_MIN/DISK_*_PCT weiter unten dieselben Schwellen wie rmm-report.js dupliziert.
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 20;
+
+// Zeichen je Status — dieselben wie network-plan.js' statusSign() (✓/✕), "–" statt "?" für
+// unbekannt, damit ein Statuswort nie allein von der Farbe abhängt (Bauregel 20).
+const STATUS_GLYPH = { ok: "✓", fail: "✕", unknown: "–" };
 
 // Wie der Standard-Check "Agent seit 30 min offline" (migrations/011_checks_alerts.sql) und die
 // Offline-Kachel der RMM-Übersicht (/api/rmm/overview): ein Gerät gilt hier als online, wenn es
@@ -121,6 +132,25 @@ function boolStatus(value, yes, no) {
   return { state: "unknown", label: "keine Daten" };
 }
 
+// Windows-Firewall (Entscheidung Betreiber, rmm-bericht2): der Agent meldet dafür nur EIN Bit —
+// true, wenn ALLE DREI Profile (Domäne, Privat, Öffentlich) an sind (agent/Emha.Collector/
+// Collectors/MetricsCollector.cs, "Firewall: alle drei Profile müssen an sein, sonst ist die
+// Aussage 'Firewall an' irreführend"). Eine Aufschlüsselung je Profil liefert die Datenbank nicht
+// (rmm_device_metrics.firewall_ok ist eine einzelne Spalte, Migration 003) — der Bericht zeigt
+// deshalb nur diesen einen zusammengefassten Stand statt erfundener Einzelwerte, "unbekannt" ohne
+// Daten (nie geraten).
+function firewallStatus(value) {
+  if (value === true) return { state: "ok", label: "aktiv" };
+  if (value === false) return { state: "fail", label: "nicht aktiv" };
+  return { state: "unknown", label: "unbekannt" };
+}
+
+// Zeichen + Wort in einer Zelle (Entscheidung Betreiber für die Firewall-Spalte).
+function statusCell(status) {
+  const s = status || { state: "unknown", label: "unbekannt" };
+  return `${STATUS_GLYPH[s.state] || STATUS_GLYPH.unknown} ${s.label}`;
+}
+
 function sanitizeFilePart(s) {
   const cleaned = String(s || "")
     .replace(/[^\p{L}\p{N} _-]+/gu, "_")
@@ -134,27 +164,75 @@ function reportFileName(customerName, monthKey) {
   return `RMM-Monatsbericht_${sanitizeFilePart(customerName)}_${monthKey}.pdf`;
 }
 
-// Text der Mail (Vertrag Einstellungen 5.3, `doku.rmm_report_monthly`) — der Anhang ist das PDF,
-// der Text bleibt eine kurze Zusammenfassung ohne Details (keine Gerätenamen, keine Einzelalarme
-// — die stehen im PDF).
-function buildMailText(report, { baseUrl } = {}) {
-  const bySeverity = SEVERITY_ORDER.filter((s) => report.alerts.byMonthSeverity[s])
-    .map((s) => `${report.alerts.byMonthSeverity[s]} ${SEVERITY_LABEL[s]}`)
-    .join(", ");
+// Eine Zeile Übersicht je Kunde (Entscheidung Betreiber, rmm-bericht2: "Geräte, offline, Patches
+// offen, Speicher knapp" — bewusst knapper als der frühere Volltext je Kunde, weil die Sammelmail
+// mehrere Kunden auf einmal zeigt). Keine Gerätenamen, keine Einzelalarme — die stehen im PDF.
+function customerOverviewLine(report) {
+  const d = report.devices;
+  const diskCount = report.disk.count;
+  return `${report.customer.name}: ${d.total} Gerät${d.total === 1 ? "" : "e"} (${d.offline} offline), `
+    + `${report.patching.openTotal} Patch${report.patching.openTotal === 1 ? "" : "es"} offen, `
+    + `${diskCount} Laufwerk${diskCount === 1 ? "" : "e"} knapp.`;
+}
+
+// Betreff der Sammelmail — mit Teilnummer, sobald mehr als ein Teil nötig ist (Grenzen der
+// Benachrichtigungs-Anhänge, siehe packReportsByLimit).
+function collectiveMailSubject(month, { partIndex = 1, totalParts = 1 } = {}) {
+  const suffix = totalParts > 1 ? ` — Teil ${partIndex}/${totalParts}` : "";
+  return `RMM-Monatsbericht ${monthLabel(month)}${suffix}`;
+}
+
+// Text der Sammelmail (Vertrag Einstellungen 5.3, `doku.rmm_report_monthly`, Entscheidung
+// Betreiber rmm-bericht2: EINE Mail an die Abonnenten statt einer je Kunde). `reports` ist bereits
+// der Teil, der in dieser Mail steckt (siehe packReportsByLimit) — alphabetisch nach Kundenname,
+// damit die Sortierung unabhängig von der internen Verarbeitungsreihenfolge ist.
+function buildCollectiveMailText(reports, { baseUrl, month, partIndex = 1, totalParts = 1 } = {}) {
+  const sorted = reports.slice().sort((a, b) => a.customer.name.localeCompare(b.customer.name, "de"));
+  const totalDevices = sorted.reduce((s, r) => s + r.devices.total, 0);
+  const offlineDevices = sorted.reduce((s, r) => s + r.devices.offline, 0);
+  const partNote = totalParts > 1 ? ` (Teil ${partIndex}/${totalParts}, wegen der Anzahl/Größe der PDFs aufgeteilt)` : "";
   const lines = [
-    `RMM-Monatsbericht für ${report.customer.name} — ${monthLabel(report.month)}.`,
+    `RMM-Monatsbericht ${monthLabel(month)}${partNote}: ${sorted.length} Kunde${sorted.length === 1 ? "" : "n"}, `
+      + `${totalDevices} Geräte gesamt (${offlineDevices} offline). Je Kunde ein PDF im Anhang.`,
     "",
-    `Geräte: ${report.devices.total} (${report.devices.online} online, ${report.devices.offline} offline).`,
-    `Updates installiert im Monat: ${report.patching.installedTotal}.`,
-    `Alarme im Monat: ${report.alerts.monthTotal}${bySeverity ? ` (${bySeverity})` : ""}, davon ${report.alerts.openNow} noch offen.`,
-    `Speicherplatz knapp: ${report.disk.count} Laufwerk${report.disk.count === 1 ? "" : "e"}.`,
   ];
-  if (baseUrl) lines.push("", `Ansehen: ${baseUrl}/#/kunden/${report.customer.id}/bericht`);
+  for (const r of sorted) lines.push(`- ${customerOverviewLine(r)}`);
+  if (baseUrl) lines.push("", `Übersicht: ${baseUrl}/#/rmm`);
   return lines.join("\n");
+}
+
+// Kunden-PDFs auf Mailteile verteilen ("Teil 1/2 …" statt still Kunden wegzulassen), wenn Anzahl
+// oder Gesamtgröße der Anhänge die settings-Grenzen sprengen würden (parseAttachments in
+// settings/lib/validate.js: höchstens 20 Anhänge, zusammen höchstens 10 MB). `items` ist eine
+// Liste von { ...beliebige Felder, pdfBytes: Zahl }, in der Reihenfolge, in der sie einsortiert
+// werden sollen (der Aufrufer sortiert nach Kundenname). Ein einzelnes PDF über der Bytegrenze
+// bekommt trotzdem einen eigenen Teil, statt den Kunden ganz zu überspringen — reine Funktion,
+// keine Ahnung von Mailversand.
+function packReportsByLimit(items, { maxBytes = MAX_ATTACHMENT_BYTES, maxAttachments = MAX_ATTACHMENTS } = {}) {
+  const parts = [];
+  let current = [];
+  let currentBytes = 0;
+  for (const item of items) {
+    const size = Number(item.pdfBytes) || 0;
+    const tooManyAttachments = current.length + 1 > maxAttachments;
+    const tooManyBytes = current.length > 0 && currentBytes + size > maxBytes;
+    if (current.length && (tooManyAttachments || tooManyBytes)) {
+      parts.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += size;
+  }
+  if (current.length) parts.push(current);
+  return parts;
 }
 
 module.exports = {
   MONTH_RE, SEVERITY_LABEL, SEVERITY_ORDER, ONLINE_THRESHOLD_MIN, DISK_FAIL_PCT, DISK_WARN_PCT,
+  MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, STATUS_GLYPH,
   berlinParts, parseMonthKey, monthKeyOf, previousMonthKey, monthLabel, monthBounds, isFutureMonth,
-  classifyOnline, diskWarnings, bitlockerStatus, boolStatus, sanitizeFilePart, reportFileName, buildMailText,
+  classifyOnline, diskWarnings, bitlockerStatus, boolStatus, firewallStatus, statusCell,
+  sanitizeFilePart, reportFileName, customerOverviewLine, collectiveMailSubject, buildCollectiveMailText,
+  packReportsByLimit,
 };

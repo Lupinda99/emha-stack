@@ -1,4 +1,4 @@
-// RMM-Monatsbericht: Monatsrechnung, Bewertung, Mailtext — ohne Datenbank.
+// RMM-Monatsbericht: Monatsrechnung, Bewertung, Sammelmail-Aufteilung/-Text — ohne Datenbank.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const R = require("./rmm-monthly-report");
@@ -89,26 +89,104 @@ test("boolStatus: true/false/unbekannt", () => {
   assert.equal(R.boolStatus(null, "an", "aus").state, "unknown");
 });
 
+test("firewallStatus: aktiv/nicht aktiv/unbekannt — nie geraten ohne Daten", () => {
+  assert.deepEqual(R.firewallStatus(true), { state: "ok", label: "aktiv" });
+  assert.deepEqual(R.firewallStatus(false), { state: "fail", label: "nicht aktiv" });
+  assert.deepEqual(R.firewallStatus(null), { state: "unknown", label: "unbekannt" });
+  assert.deepEqual(R.firewallStatus(undefined), { state: "unknown", label: "unbekannt" });
+});
+
+test("statusCell: Zeichen + Wort", () => {
+  assert.equal(R.statusCell(R.firewallStatus(true)), "✓ aktiv");
+  assert.equal(R.statusCell(R.firewallStatus(false)), "✕ nicht aktiv");
+  assert.equal(R.statusCell(R.firewallStatus(null)), "– unbekannt");
+});
+
 test("reportFileName: säubert den Kundennamen, behält Umlaute", () => {
   assert.equal(R.reportFileName("Bäckerei Müller & Co./GmbH", "2026-09"), "RMM-Monatsbericht_Bäckerei_Müller_Co_GmbH_2026-09.pdf");
   assert.equal(R.reportFileName("", "2026-09"), "RMM-Monatsbericht_Bericht_2026-09.pdf");
 });
 
-test("buildMailText: Zusammenfassung ohne Gerätenamen oder Einzelalarme", () => {
-  const report = {
-    customer: { id: 5, name: "Beispiel GmbH" },
+function report(id, name, { total = 4, online = 3, offline = 1, openPatches = 2, diskCount = 1 } = {}) {
+  return {
+    customer: { id, name },
     month: "2026-09",
-    devices: { total: 4, online: 3, offline: 1 },
-    patching: { installedTotal: 7 },
+    devices: { total, online, offline },
+    patching: { installedTotal: 7, openTotal: openPatches, criticalTotal: 0, failedTotal: 0 },
     alerts: { monthTotal: 3, byMonthSeverity: { critical: 1, warning: 2 }, openNow: 1 },
-    disk: { count: 2 },
+    disk: { count: diskCount },
   };
-  const text = R.buildMailText(report, { baseUrl: "https://doku.example" });
-  assert.match(text, /Beispiel GmbH — September 2026/);
-  assert.match(text, /Geräte: 4 \(3 online, 1 offline\)/);
-  assert.match(text, /Updates installiert im Monat: 7/);
-  assert.match(text, /Alarme im Monat: 3 \(1 Kritisch, 2 Warnung\), davon 1 noch offen/);
-  assert.match(text, /Speicherplatz knapp: 2 Laufwerke/);
-  assert.match(text, /doku\.example\/#\/kunden\/5\/bericht/);
-  assert.doesNotMatch(text, /PC01|Server/); // keine Gerätenamen im Text
+}
+
+test("customerOverviewLine: Geräte, offline, Patches offen, Speicher knapp — keine Gerätenamen", () => {
+  const line = R.customerOverviewLine(report(1, "Beispiel GmbH"));
+  assert.equal(line, "Beispiel GmbH: 4 Geräte (1 offline), 2 Patches offen, 1 Laufwerk knapp.");
+  assert.doesNotMatch(line, /PC01|Server/);
+});
+
+test("customerOverviewLine: Einzahl bei genau 1", () => {
+  const line = R.customerOverviewLine(report(1, "Solo AG", { total: 1, offline: 0, openPatches: 1, diskCount: 1 }));
+  assert.match(line, /1 Gerät \(/);
+  assert.match(line, /1 Patch offen/);
+  assert.match(line, /1 Laufwerk knapp/);
+});
+
+test("collectiveMailSubject: Teilnummer nur ab zwei Teilen", () => {
+  assert.equal(R.collectiveMailSubject("2026-09"), "RMM-Monatsbericht September 2026");
+  assert.equal(R.collectiveMailSubject("2026-09", { partIndex: 1, totalParts: 1 }), "RMM-Monatsbericht September 2026");
+  assert.equal(R.collectiveMailSubject("2026-09", { partIndex: 1, totalParts: 2 }), "RMM-Monatsbericht September 2026 — Teil 1/2");
+});
+
+test("buildCollectiveMailText: eine Zeile je Kunde, alphabetisch, keine Gerätenamen/Einzelalarme", () => {
+  const reports = [report(2, "Zweite AG", { total: 2, offline: 0, openPatches: 0, diskCount: 0 }), report(1, "Beispiel GmbH")];
+  const text = R.buildCollectiveMailText(reports, { baseUrl: "https://doku.example", month: "2026-09" });
+  const lines = text.split("\n");
+  // Beispiel GmbH vor Zweite AG (alphabetisch), unabhängig von der Reihenfolge im Input.
+  assert.ok(lines.findIndex((l) => l.includes("Beispiel GmbH")) < lines.findIndex((l) => l.includes("Zweite AG")));
+  assert.match(text, /2 Kunden, 6 Geräte gesamt \(1 offline\)/);
+  assert.match(text, /doku\.example\/#\/rmm/);
+  assert.doesNotMatch(text, /PC01|Server|Kritisch|Warnung/);
+});
+
+test("buildCollectiveMailText: Hinweis auf Aufteilung nur bei mehreren Teilen", () => {
+  const reports = [report(1, "Beispiel GmbH")];
+  const one = R.buildCollectiveMailText(reports, { month: "2026-09" });
+  assert.doesNotMatch(one, /Teil/);
+  const two = R.buildCollectiveMailText(reports, { month: "2026-09", partIndex: 2, totalParts: 3 });
+  assert.match(two, /Teil 2\/3/);
+});
+
+test("packReportsByLimit: passt alles in einen Teil, wenn Grenzen nicht überschritten werden", () => {
+  const items = [{ id: 1, pdfBytes: 1000 }, { id: 2, pdfBytes: 2000 }];
+  const parts = R.packReportsByLimit(items, { maxBytes: 10000, maxAttachments: 20 });
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].length, 2);
+});
+
+test("packReportsByLimit: teilt bei der Anzahl der Anhänge (kein Kunde geht verloren)", () => {
+  const items = Array.from({ length: 5 }, (_, i) => ({ id: i, pdfBytes: 10 }));
+  const parts = R.packReportsByLimit(items, { maxBytes: 1_000_000, maxAttachments: 2 });
+  assert.equal(parts.length, 3);
+  assert.deepEqual(parts.map((p) => p.length), [2, 2, 1]);
+  assert.equal(parts.flat().length, 5);
+});
+
+test("packReportsByLimit: teilt bei der Gesamtgröße (kein Kunde geht verloren)", () => {
+  const items = [{ id: 1, pdfBytes: 6000 }, { id: 2, pdfBytes: 6000 }, { id: 3, pdfBytes: 6000 }];
+  const parts = R.packReportsByLimit(items, { maxBytes: 10000, maxAttachments: 20 });
+  // 6000+6000 > 10000 -> jedes Element bekommt hier einen eigenen Teil.
+  assert.equal(parts.length, 3);
+  assert.equal(parts.flat().length, 3);
+});
+
+test("packReportsByLimit: ein einzelnes PDF über der Grenze bekommt trotzdem einen eigenen Teil statt wegzufallen", () => {
+  const items = [{ id: 1, pdfBytes: 500 }, { id: 2, pdfBytes: 50000 }, { id: 3, pdfBytes: 500 }];
+  const parts = R.packReportsByLimit(items, { maxBytes: 10000, maxAttachments: 20 });
+  assert.equal(parts.flat().length, 3);
+  const oversized = parts.find((p) => p.some((it) => it.id === 2));
+  assert.equal(oversized.length, 1);
+});
+
+test("packReportsByLimit: leere Liste ergibt keine Teile", () => {
+  assert.deepEqual(R.packReportsByLimit([]), []);
 });
