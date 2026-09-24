@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 # Ghostscript rasterizes the PNG export (label PDFs this same server just generated, at 300dpi) —
 # a system package via apk, not a native npm build, so it doesn't need build-base/python3/g++.

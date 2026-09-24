@@ -1,4 +1,4 @@
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 # DejaVu Sans: an actual embeddable Unicode TTF for pdfkit-generated PDFs (see server.js's
 # /api/entries/:id/pdf export). pdfkit's built-in "Helvetica" standard font only has

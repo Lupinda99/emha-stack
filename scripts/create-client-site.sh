@@ -30,7 +30,7 @@ docker run --rm \
   -v "$DATA_DIR:/data/sites" \
   -e DATA_DIR=/data/sites \
   -w /app \
-  node:20-alpine node scripts/create-client.js "$SLUG" "$LABEL" "${EXTRA[@]}"
+  node:24-alpine node scripts/create-client.js "$SLUG" "$LABEL" "${EXTRA[@]}"
 
 echo "Ordner: $DATA_DIR/$SLUG"
 echo "Website-Dateien jetzt dort ablegen, z.B.:"

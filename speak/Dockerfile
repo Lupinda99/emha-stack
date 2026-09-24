@@ -1,7 +1,7 @@
 # Debian (glibc), not Alpine — Piper's official release binary is glibc-linked; musl
 # compatibility (Alpine) would need a gcompat shim, and it's simpler/more reliable to just use a
 # base that already matches what the upstream binary expects.
-FROM node:20-slim
+FROM node:24-slim
 WORKDIR /app
 
 # python3/make/g++ are only a fallback for better-sqlite3's native module: npm normally pulls a

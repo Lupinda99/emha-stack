@@ -439,7 +439,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     healthcheck:
-      # speak is Debian-based (node:20-slim, for Piper's glibc binary) with curl, not wget.
+      # speak is Debian-based (node:24-slim, for Piper's glibc binary) with curl, not wget.
       test: ["CMD", "curl", "-fsS", "http://localhost:3000/healthz"]
       start_period: 10s
       interval: 30s

@@ -62,7 +62,7 @@ docker network connect staging_internal doku-dev
 docker start doku-dev >/dev/null
 docker run -d --name doku-dev-proxy --network host -v '$REMOTE_DIR':/w:ro -w /w \
   -e INTERNAL_SECRET=dev-secret -e DOMAIN=localhost -e BRAND_NAME -e BRAND_WORDMARK -e BRAND_TAGLINE \
-  node:20-alpine node scripts/dev/dev-proxy.js --app doku --upstream 3998 --port 8099 >/dev/null
+  node:24-alpine node scripts/dev/dev-proxy.js --app doku --upstream 3998 --port 8099 >/dev/null
 sleep 4
 docker logs --tail 5 doku-dev 2>&1 | grep -iv 'password\|secret' || true
 curl -s -o /dev/null -w 'dev-proxy: HTTP %{http_code}\n' http://127.0.0.1:8099/api/me"

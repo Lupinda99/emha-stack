@@ -33,7 +33,7 @@ done
 scripts/install/test.sh
 
 echo "== doku: node --test =="
-docker run --rm -v "$PWD/doku:/app:ro" -w /app node:20-alpine node --test
+docker run --rm -v "$PWD/doku:/app:ro" -w /app node:24-alpine node --test
 
 echo "== doku: API-Tests gegen Wegwerf-Datenbank (TEST_DB=1) =="
 # Braucht den Superuser (legt eine Datenbank an) und das doku-Image (npm ci steckt dort).
@@ -76,7 +76,9 @@ if [ -z "${CI_SKIP_APPS:-}" ]; then
     [ -d "$app/$dir" ] || continue
     echo "== $app: node --test $ziel =="
     image_bereit "$app"
-    docker run --rm -v "$PWD/$app/$dir:/app/$dir:ro" -w /app "stack-$app" node --test "$ziel"
+    # Seit Node 22 nimmt `node --test` kein Verzeichnis mehr an (sucht dann ein Modul „test") —
+    # deshalb ein Glob-Muster, das Node selbst auflöst (in Anführungszeichen, nicht die Shell).
+    docker run --rm -v "$PWD/$app/$dir:/app/$dir:ro" -w /app "stack-$app" node --test "${ziel}**/*.test.js"
   done
 fi
 
@@ -84,7 +86,7 @@ echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
 # Diese Tests lesen Dateien ANDERER Module (Blueprint, doku-Routen, Kopien der Sync-Bibliothek).
 # Im App-Image oben liegt nur das eigene Modul, dort überspringen sie sich still — so blieb am
 # 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
-docker run --rm -v "$PWD:/repo:ro" -w /repo node:20-alpine node --test \
+docker run --rm -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js customers/test/client-copies.test.js \
   settings/test/client-copies.test.js
 

@@ -1,4 +1,4 @@
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 WORKDIR /app
 
 # Kein wget/curl auf diesem Debian-Basisimage (anders als das vorherige Alpine-Image) — der
