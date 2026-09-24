@@ -179,15 +179,19 @@ function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brand
     // INTERNEN Kommentar bleibt gesperrt, selbst wenn er selbst als public markiert wäre. Vorher
     // prüfte diese Route nur a.public=1 und verließ sich darauf, dass die Ticketdetail-Antwort
     // interne Kommentare schon vorher herausfiltert — der Download-Pfad selbst prüfte das nie.
+    //
+    // Befund 1 ("Stichtag"): derselbe VISIBLE_SQL-Filter wie Liste/Detail -- ein Anhang eines
+    // Tickets, das im Portal (noch) gar nicht sichtbar ist, darf über eine erratene/geleakte
+    // portal_ref nicht trotzdem herunterladbar sein.
     const row = db
       .prepare(
         `SELECT a.*, t.customer_id AS ticket_customer_id, t.contact_central_id AS ticket_contact_central_id
            FROM attachments a
            JOIN tickets t ON t.id = a.ticket_id
            LEFT JOIN ticket_comments c ON c.id = a.comment_id
-          WHERE a.portal_ref = ? AND a.public = 1 AND (a.comment_id IS NULL OR c.internal = 0)`
+          WHERE a.portal_ref = ? AND a.public = 1 AND (a.comment_id IS NULL OR c.internal = 0) AND ${VISIBLE_SQL}`
       )
-      .get(ref);
+      .get(ref, ctx.portalEnabledAt);
     if (!row || row.ticket_customer_id !== ctx.localCustomerId) return res.status(404).end();
     if (ctx.scope === "own" && row.ticket_contact_central_id !== ctx.contactId) return res.status(404).end();
     const full = A.absolutePath(attachmentsDir, row.path);

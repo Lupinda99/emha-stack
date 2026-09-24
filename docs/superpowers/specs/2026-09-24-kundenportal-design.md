@@ -454,9 +454,11 @@ Test, der den Befund vorher rot und nachher grün zeigt. Entscheidungen und Umse
   stehen. `tickets.portal_visible` (additive Migration 15, Vorgabe 0) erlaubt die gezielte
   Einzelfreigabe eines älteren Tickets. Der Stichtag reist im signierten Kontext (siehe Befund 2)
   zu tickets, das im Portal nur Tickets mit `created_at >= portalEnabledAt OR portal_visible = 1`
-  zeigt (`tickets/lib/portal-internal.js`, `VISIBLE_SQL`) — fehlt der Stichtag im Kontext (sollte
-  bei einem berechtigten Kontakt nicht vorkommen), bleiben nur einzeln freigegebene Tickets
-  sichtbar, nie alle (fail closed). Ticketakte: Schalter „Im Kundenportal sichtbar" (nur wenn der
+  zeigt (`tickets/lib/portal-internal.js`, `VISIBLE_SQL`, gilt für Liste, Detail UND Anhang-
+  Download — ein Anhang eines noch nicht sichtbaren Tickets ist auch über eine erratene/geleakte
+  `portal_ref` nicht herunterladbar) — fehlt der Stichtag im Kontext (sollte bei einem berechtigten
+  Kontakt nicht vorkommen), bleiben nur einzeln freigegebene Tickets sichtbar, nie alle (fail
+  closed). Ticketakte: Schalter „Im Kundenportal sichtbar" (nur wenn der
   Kunde das Portal hat, Live-Abfrage `tickets/lib/customer-portal-status.js`, fail soft), Hinweis
   „für den Kunden im Portal sichtbar" an nicht-internen Kommentaren, wenn das Ticket sichtbar ist.
 - **2 — Vertrauensmodell, signierter Kontext statt Klartext-Header:** neues Geheimnis

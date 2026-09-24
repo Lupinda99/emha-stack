@@ -250,6 +250,30 @@ test("Anhänge: nur public=1 wird ausgeliefert, Mandantengrenze gilt auch beim D
   assert.equal(wrongCustomer.status, 404);
 });
 
+// Review 2026-09-24, Befund 1 ("Stichtag"): ein öffentlicher Anhang eines Tickets, das VOR dem
+// Stichtag entstand und nicht einzeln freigegeben ist, darf über eine erratene/geleakte portal_ref
+// nicht trotzdem herunterladbar sein.
+test("Anhänge: ein Anhang eines Tickets vor dem Stichtag ist gesperrt, bis das Ticket freigegeben wird", async () => {
+  const oldTicket = (await call("POST", "/api/tickets", { body: { customerId, title: "Altes Ticket mit Anhang" } })).data.id;
+  db.prepare("UPDATE tickets SET contact_central_id = 'contact-petra', created_at = 100 WHERE id = ?").run(oldTicket);
+  const dataDir = process.env.TICKETS_DATA_DIR;
+  fs.mkdirSync(path.join(dataDir, "attachments", "pub"), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, "attachments", "pub", "altes-dokument.txt"), "Inhalt");
+  db.prepare(
+    "INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, public, portal_ref, created_at) VALUES (?, NULL, 'altes-dokument.txt', 'text/plain', 6, 'pub/altes-dokument.txt', 1, 'att-vor-stichtag', ?)"
+  ).run(oldTicket, Date.now());
+
+  const ctxAfterStichtag = withContext({ portalEnabledAt: 1_000_000 });
+  const before = await call("GET", "/api/internal/portal/attachments/att-vor-stichtag", { headers: ctxAfterStichtag });
+  assert.equal(before.status, 404, "Anhang eines nicht sichtbaren Tickets bleibt gesperrt");
+
+  db.prepare("UPDATE tickets SET portal_visible = 1 WHERE id = ?").run(oldTicket);
+  const after = await call("GET", "/api/internal/portal/attachments/att-vor-stichtag", { headers: ctxAfterStichtag });
+  assert.equal(after.status, 200, "nach Freigabe des Tickets ist der Anhang herunterladbar");
+
+  db.prepare("UPDATE tickets SET portal_visible = 0 WHERE id = ?").run(oldTicket); // aufräumen
+});
+
 // Review 2026-09-24, Befund 5: ein Anhang an einem INTERNEN Kommentar bleibt auch dann gesperrt,
 // wenn er selbst public=1 wäre — die Detailansicht filtert interne Kommentare zwar schon vorher
 // heraus, der Download-Pfad selbst prüfte das vor dem Fix NIE (nur a.public=1).
