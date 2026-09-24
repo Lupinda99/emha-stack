@@ -46,10 +46,12 @@
   // Seitenende noch ein Behälter mit overflow (Tabellen mit .table-scroll) sie ab. Standard: unter
   // dem Knopf, rechtsbündig. Reicht der Platz darunter nicht und oben ist mehr, geht sie nach oben
   // auf; passt sie nirgends ganz hinein, wird sie auf den größeren Platz begrenzt und scrollt.
+  // Auch für eigene Aufklapper anderer Apps (z. B. das Zeilen-„⋯" in doku): stackMoreMenu.placeAt().
   const GAP = 4, EDGE = 8;
   function place() {
-    if (!open) return;
-    const { btn, list } = open;
+    if (open) placeAt(open.btn, open.list);
+  }
+  function placeAt(btn, list) {
     const b = btn.getBoundingClientRect();
     const vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const s = list.style;
@@ -57,13 +59,17 @@
     s.right = "auto";
     s.bottom = "auto";
     s.maxHeight = "";
+    s.overflowY = "";
     s.top = "0px";
     s.left = "0px";
     const w = list.offsetWidth, h = list.scrollHeight;
     const below = vh - b.bottom - GAP - EDGE, above = b.top - GAP - EDGE;
     const up = h > below && above > below;
     const room = up ? above : below;
-    if (h > room) s.maxHeight = `${Math.max(120, room)}px`;
+    if (h > room) {
+      s.maxHeight = `${Math.max(120, room)}px`;
+      s.overflowY = "auto";
+    }
     const height = Math.min(h, Math.max(120, room));
     s.top = `${up ? b.top - GAP - height : b.bottom + GAP}px`;
     // Rechtsbündig am Knopf; ragt sie links hinaus, linksbündig; nie über den Fensterrand.
@@ -80,7 +86,7 @@
     const { btn, list } = open;
     open = null;
     list.hidden = true;
-    for (const p of ["position", "top", "left", "right", "bottom", "maxHeight"]) list.style[p] = "";
+    for (const p of ["position", "top", "left", "right", "bottom", "maxHeight", "overflowY"]) list.style[p] = "";
     list.classList.remove("is-up");
     btn.setAttribute("aria-expanded", "false");
     if (returnFocus && document.contains(btn)) btn.focus();
@@ -160,5 +166,5 @@
   }, true);
   window.addEventListener("resize", () => place());
 
-  window.stackMoreMenu = { close: () => close(false) };
+  window.stackMoreMenu = { close: () => close(false), placeAt };
 })();

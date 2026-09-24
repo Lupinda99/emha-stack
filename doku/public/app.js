@@ -823,6 +823,24 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") closeRowMoreMenu();
 });
+// Platzierung wie beim gemeinsamen Mehr-Menü (shared/more-menu.js): unter dem Knopf, oder darüber,
+// wenn unten nicht genug Platz ist; passt es nirgends ganz, begrenzt und scrollbar. Folgt beim
+// Scrollen (auch der Tabelle) und bei Größenänderung.
+function placeRowMoreMenu() {
+  if (!openRowMoreMenu) return;
+  if (!document.contains(openRowMoreMenuBtn)) return closeRowMoreMenu();
+  if (window.stackMoreMenu && window.stackMoreMenu.placeAt) {
+    window.stackMoreMenu.placeAt(openRowMoreMenuBtn, openRowMoreMenu);
+    return;
+  }
+  const rect = openRowMoreMenuBtn.getBoundingClientRect();
+  openRowMoreMenu.style.top = `${rect.bottom + 4}px`;
+  openRowMoreMenu.style.left = `${Math.max(8, rect.right - openRowMoreMenu.offsetWidth)}px`;
+}
+window.addEventListener("scroll", (ev) => {
+  if (openRowMoreMenu && !(ev.target instanceof Node && openRowMoreMenu.contains(ev.target))) placeRowMoreMenu();
+}, true);
+window.addEventListener("resize", placeRowMoreMenu);
 
 // --- Kundenliste ---
 // showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
@@ -5705,11 +5723,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
             if (action) action.run(item);
           });
         });
-        const rect = btn.getBoundingClientRect();
-        menu.style.top = `${rect.bottom + 4}px`;
-        menu.style.left = `${Math.max(8, rect.right - menu.offsetWidth)}px`;
         openRowMoreMenu = menu;
         openRowMoreMenuBtn = btn;
+        placeRowMoreMenu();
       });
     });
     table.querySelectorAll(".rt-select").forEach((cb) => cb.addEventListener("change", updateBulkButtons));
