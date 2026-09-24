@@ -72,10 +72,15 @@ Die Reihenfolge folgt der Dringlichkeit, nicht der Technik:
 | Alter | seit wann der Zustand anhält, mit Zeitstempel |
 | Letzte erfolgreiche Prüfung | Zeitpunkt des letzten guten Laufs (`monitor_state.last_ok_at`) |
 | Kunde | zugeordneter Kunde oder „stackintern" |
-| Abhängig von | nur, wenn der Monitor eine Angabe `dependsOn` in seiner Konfiguration hat; ohne Angabe fehlt die Zeile — sie wird nicht geraten |
+| Abhängig von | nur, wenn der Monitor „hängt ab von" gepflegt hat (siehe Monitor-Abhängigkeiten unten); ohne Angabe fehlt die Zeile — sie wird nicht geraten |
 | Wartungsfenster | ob gerade eines aktiv ist |
 | Zuständig | Name oder „nicht zugewiesen" |
 | Quittiert / Eskaliert / Ticket | sobald gesetzt |
+
+Ist der Eltern-Monitor selbst gerade gestört, trägt die Karte zusätzlich `↳ Folge von „<Eltern>“`
+(Zeichen und Wort, nicht nur eine andere Farbe), steht auf Schweregrad „Hinweis" und hängt in der
+Übersicht als „weitere" unter der Karte des Eltern-Monitors, statt eine eigene zu bekommen — siehe
+„Monitor-Abhängigkeiten" unten.
 
 Aktionen: **Quittieren** (wahlweise befristet, mit Notiz), **Übernehmen** / Zuständigkeit abgeben,
 **Eskalieren** (an wen, Pflichtangabe), **Ticket anlegen** (öffnet `tickets` mit vorbelegtem
@@ -93,25 +98,62 @@ erfasste Basis), `smtp`, `dmarc` (Sammelberichte), `heartbeat`. Erlaubte Interva
 stehen in `lib/kinds.js` und kommen über `/api/kinds` auch ins Formular, damit Oberfläche und
 Validierung nie auseinanderlaufen.
 
-### DMARC-Berichte (seit 2026-09-24)
+### DMARC-Berichte (seit 2026-09-24, Microsoft 365 als Quelle seit derselben Runde)
 
 Die Mailanbieter der Empfänger schicken täglich Sammelberichte an die `rua=`-Adresse im
 DMARC-Eintrag einer Domain. Einrichtung:
 
 1. Im DMARC-Eintrag der Kundendomain `rua=mailto:<Adresse>` auf ein Postfach setzen, das der
-   Mail-Konnektor lesen kann (eigenes Postfach oder Ordner per Serverregel).
-2. **Einstellungen → E-Mail → Eingang (IMAP)**: „Ordner für DMARC-Berichte" eintragen (z. B.
-   `DMARC`). settings holt dort alle 10 Minuten ungelesene Mails, packt die Berichte aus (XML,
-   `.gz`, `.zip`), markiert die Mails als gelesen und hält die Auswertung 90 Tage bereit.
+   Mail-Konnektor lesen kann (eigenes Postfach, Ordner per Serverregel, oder ein Ordner im
+   Microsoft-365-Postfach).
+2. **Einstellungen → E-Mail**: „Ordner für DMARC-Berichte" eintragen (z. B. `DMARC`) — bei
+   SMTP/IMAP unter „Eingang", bei Microsoft 365 direkt im Konnektor-Formular (per Anzeigename im
+   Postfach gesucht, braucht die Anwendungsberechtigung `Mail.ReadWrite`, auch wenn „Posteingang
+   lesen" für den Service Desk dort aus bleibt — fehlt sie, sagt „Verbindung testen" das
+   ausdrücklich). settings holt dort alle 10 Minuten ungelesene Mails, packt die Berichte aus
+   (XML, `.gz`, `.zip`), markiert die Mails als gelesen und hält die Auswertung 90 Tage bereit.
 3. status holt die Berichte alle 10 Minuten ab (`GET settings/api/internal/dmarc/reports`,
-   `SETTINGS_INTERNAL_SECRET`) und legt sie 180 Tage ab (`dmarc_reports`).
+   `SETTINGS_INTERNAL_SECRET`) und legt sie 180 Tage ab (`dmarc_reports`). status selbst
+   unterscheidet die Quelle nicht — der Unterschied SMTP/IMAP vs. Microsoft 365 bleibt vollständig
+   in settings.
 4. Monitor der Art **DMARC-Berichte** je Domain anlegen: Zeitraum (1–30 Tage, Standard 7) und
    Warnschwelle für durchgefallene Mails (Standard 2 %). Über der Schwelle warnt der Monitor
    (kein Ausfall); die Detailansicht zeigt Mails gesamt/bestanden/durchgefallen, die
    veröffentlichte Richtlinie, die Berichtenden und die Absender-IPs mit durchgefallenen Mails
    samt SPF-/DKIM-Ergebnis. „Bestanden" heißt SPF oder DKIM mit ausgerichteter Domain.
 
-Nur mit SMTP/IMAP-Konnektor; Microsoft 365 als Quelle fehlt noch.
+Der DMARC-Ordner darf bei Microsoft 365 nicht „Inbox" heißen — dort liest bereits der
+Service-Desk-Eingang, zwei Abrufe würden sich sonst dieselben Mails streitig machen.
+
+### Monitor-Abhängigkeiten (seit 2026-09-24)
+
+Ein Monitor kann „hängt ab von" einem anderen Monitor haben — das klassische Beispiel: alle
+Monitore eines Kunden hinter dessen Firewall/Internetleitung hängen am Ping dieser Firewall. Beim
+Anlegen/Bearbeiten steht dafür ein Auswahlfeld zur Verfügung (`lib/dependencies.js`); die
+Auswahlliste zeigt alle anderen Monitore, die Prüfung vor dem Speichern lehnt einen Selbstbezug,
+einen Ringschluss (auch über mehrere Stufen) und Ketten länger als acht Stufen ab.
+
+- **Ist der Eltern-Monitor gerade selbst gestört oder instabil**, gilt eine Störung des
+  Kind-Monitors als **Folge**: kein eigener Alarm über Kanäle oder die persönliche Mail — weder
+  beim Auftreten noch bei der Erholung (die käme sonst ohne vorausgegangene Meldung). Im
+  Änderungslog steht stattdessen ein stiller Eintrag „Alarm unterdrückt (Folge)". Der Ausfall
+  bleibt ein ganz normaler Vorfall: er zählt in die Verfügbarkeit und öffnet/schließt einen
+  Eintrag in `incidents` wie jeder andere.
+- In der Übersicht und der Attention Queue steht die Folgestörung leiser (Schweregrad „Hinweis")
+  mit `↳ Folge von „<Eltern>"` im Text und hängt als „weitere" unter der Karte des
+  Eltern-Monitors — auch dann, wenn Host oder Zeitpunkt nicht zur bisherigen Gruppierungs-
+  Heuristik passen (`lib/attention.js`, `groupAlerts`).
+- **Erholt sich der Eltern-Monitor**, laufen Kind-Monitore ab der nächsten Prüfung wieder ganz
+  normal mit: nichts wird gespeichert („war mal Folge") — jede Auswertung fragt den aktuellen
+  Zustand der Kette frisch ab. Ist ein Kind zu diesem Zeitpunkt weiterhin gestört, bekommt es
+  seinen eigenen, vollen Alarm.
+- Der SLA-Bericht zählt eine Folgestörung weiterhin als Ausfall in der Verfügbarkeit, weist sie im
+  Text aber als „Folge" aus.
+
+Die Kette wird bis zu acht Stufen weit verfolgt (nicht nur der direkte Eltern-Monitor): hängt der
+Eltern-Monitor selbst an einem weiteren Monitor, der gerade gestört ist, aber die eigenen
+Wiederholungen noch nicht erreicht hat (also selbst noch nicht als „gestört" gilt), zählt bereits
+das als Ursache.
 
 Ziele externer Monitore laufen durch den SSRF-Schutz (`lib/ssrf.js`): private Adressen,
 Loopback, Link-Local und Container-Namen des Stacks sind ausgeschlossen — beim Speichern und bei
@@ -138,8 +180,13 @@ Wartungsfenster einmalig oder wöchentlich, je Monitor oder je Kunde; Prüfungen
 in die Verfügbarkeit und lösen keine Alarme aus. Manuelle Störungsmeldungen mit Statusverlauf
 (untersucht / Ursache erkannt / wird beobachtet / behoben) erscheinen auf der Kundenstatusseite.
 Öffentliche Statusseiten `/p/<Token>` zeigen nur ausgewählte Monitore, 90 Tage Verlaufsbalken und
-offene Störungen; der Token lässt sich zurückziehen. SLA-Berichte je Kunde und Zeitraum als
-Vorschau oder PDF.
+offene Störungen; der Token lässt sich zurückziehen. Oben steht — sofern hinterlegt — das Logo des
+Kunden (aus dem Kundenstamm, folgt automatisch mit); unten optional „betreut von …" mit dem Logo
+des IT-Betriebs (Einstellungen → Unternehmen), je Seite an-/abschaltbar
+(„Logo-Einstellungen" im Reiter „Kunden-Seiten"). Beide Bilder kommen ausschließlich über den
+Token-Pfad (`/p/<Token>/logo`, `/p/<Token>/operator-logo`), nie über eine Kunden-ID — so verrät
+die öffentliche Seite nie, welcher zentrale Kunde dahintersteht. SLA-Berichte je Kunde und
+Zeitraum als Vorschau oder PDF, mit denselben Logos wie die anderen PDFs des Stacks.
 
 ### Kundenstamm
 
@@ -195,7 +242,8 @@ Zertifikats- und Domain-Ablauf-Monitore lassen sich auch direkt aus der lookup-W
 | Pfad | Ohne Anmeldung | Inhalt |
 |---|---|---|
 | `/h/<Token>` | ja | nimmt ein Heartbeat-Signal entgegen, antwortet nur „OK" (120 Anfragen/Minute) |
-| `/p/<Token>` und `/api/public/<Token>` | ja | Titel, freigegebene Monitore mit Zustand und 90-Tage-Balken, offene Störungsmeldungen, aktive Wartungsfenster (60 Anfragen/Minute). Keine Ziele, keine Konfiguration, kein Kundenname außer dem selbst gewählten Titel |
+| `/p/<Token>` und `/api/public/<Token>` | ja | Titel, freigegebene Monitore mit Zustand und 90-Tage-Balken, offene Störungsmeldungen, aktive Wartungsfenster, Logo-Adressen (60 Anfragen/Minute). Keine Ziele, keine Konfiguration, kein Kundenname außer dem selbst gewählten Titel |
+| `/p/<Token>/logo`, `/p/<Token>/operator-logo` | ja | Kundenlogo bzw. Logo des IT-Betriebs als Bild (60 Anfragen/Minute, 5 min Cache). Ausschließlich über den Token, nie über eine Kunden-ID — kein Logo hinterlegt oder Funktion aus: 404 ohne Rumpf, nicht unterscheidbar von einem unbekannten Token |
 | `/healthz`, `/readyz` | ja | „ok" |
 
 Ein zurückgezogener Token und ein Kunde im Papierkorb antworten beide mit 404 — nicht
@@ -238,9 +286,9 @@ Backup-Heartbeat und einer öffentlichen Statusseite an. Idempotent, `--dry-run`
 - **Kein Assistent-Backend** — nur das Profil (siehe oben).
 - **Kein Port 25 nach außen**: der VPS-Anbieter sperrt ihn, SMTP-Monitore auf Port 25 von außen
   laufen deshalb ins Leere. Submission-Ports (587/465) funktionieren.
-- **Keine echten Alarm-Abhängigkeiten**: die Karte zeigt eine `dependsOn`-Angabe, wenn sie am
-  Monitor gepflegt ist, leitet aber nichts daraus ab. Ein Ausfall-Stammbaum ist bewusst
-  Folgearbeit.
+- **Monitor-Abhängigkeiten sind ein einzelnes Feld** („hängt ab von" einem anderen Monitor,
+  Kette bis acht Stufen verfolgt) — kein grafischer Abhängigkeitsbaum, keine Mehrfachabhängigkeit
+  (ein Monitor hängt höchstens von einem einzigen anderen ab).
 - **Keine Agenten auf Kundengeräten** — das macht `doku`/RMM.
 - **Keine Kapazitäts- oder Trendanalyse**, keine Log-Auswertung, keine synthetischen Klickpfade.
-- **DMARC nur Sammelberichte (rua)**, keine Einzelberichte (ruf); Quelle nur IMAP, nicht Microsoft 365.
+- **DMARC nur Sammelberichte (rua)**, keine Einzelberichte (ruf).

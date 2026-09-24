@@ -11,6 +11,7 @@
 
 const { loadActiveWindows, isInMaintenance } = require("./maintenance");
 const { visibleCustomerSql } = require("./customer-visibility");
+const { loadDependencyMap, consequenceOfMap } = require("./dependencies");
 
 // Fristen für Zertifikate und Domains. Beides sind Kalenderereignisse, keine Ausfälle: drei Tage
 // vorher ist es kritisch (danach steht der Dienst still), vierzehn Tage vorher eine Warnung.
@@ -122,7 +123,7 @@ function applySuppression(alert) {
 function monitorRowsWithState(db, customerId) {
   const scope = customerId == null ? "" : "AND m.customer_id = ? ";
   const stmt = db.prepare(
-    `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref,
+    `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref, m.depends_on_id,
             s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
             c.central_id, c.name AS customer_name, c.number AS customer_number
        FROM monitors m
@@ -143,13 +144,18 @@ const OBJECT_TYPE_BY_KIND = { heartbeat: "backup", tls: "certificate", domain: "
 function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null } = {}) {
   const windows = loadActiveWindows(db);
   const acks = loadAcks(db, now, customerId);
+  // Für die Ableitung "Ist der Eltern-Monitor gestört?" — unabhängig vom `customerId`-Filter unten:
+  // ein Eltern-Monitor (z. B. die Firewall eines Kunden) kann außerhalb des gerade angefragten
+  // Ausschnitts liegen (die Kundenakte ruft dies je Kunde auf), seinen aktuellen Zustand braucht
+  // die Kette trotzdem vollständig.
+  const depMap = loadDependencyMap(db);
   const alerts = [];
 
   for (const row of monitorRowsWithState(db, customerId)) {
     const meta = parseJson(row.last_meta);
-    const config = parseJson(row.config) || {};
     const customer = customerOf(row);
     const maintenanceActive = isInMaintenance(windows, row.id, row.customer_id, now);
+    const dependsOnEntry = row.depends_on_id != null ? depMap.get(row.depends_on_id) : null;
     const base = {
       id: `status:monitor-${row.id}`,
       monitorId: row.id,
@@ -161,8 +167,11 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       lastOkAt: row.last_ok_at ?? null,
       lastCheckAt: row.last_check_at ?? null,
       maintenanceActive,
-      // Nur übernehmen, was wirklich gepflegt ist — nichts erfinden (Auftrag Punkt 3).
-      dependsOn: typeof config.dependsOn === "string" && config.dependsOn.trim() ? config.dependsOn.trim() : null,
+      // Statisch gepflegte Angabe "hängt ab von" — unabhängig davon, ob der Eltern-Monitor gerade
+      // gestört ist (das ist die live abgeleitete `causedBy` weiter unten).
+      dependsOn: row.depends_on_id != null ? { id: row.depends_on_id, name: dependsOnEntry ? dependsOnEntry.name : null } : null,
+      isConsequence: false,
+      causedBy: null,
       // Zwei Felder, zwei Aufgaben: `owner` ist der Username, gegen den die Attention Queue
       // „Meine Arbeit" filtert; `ownerName` ist das, was in der Oberfläche steht.
       owner: row.owner || null,
@@ -176,27 +185,35 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
     };
 
     if (row.state === "down") {
+      // Hängt dieser Monitor (direkt oder über mehrere Stufen) an einem Eltern-Monitor, der gerade
+      // selbst gestört ist, ist dies eine FOLGE — kein eigener Alarm (lib/scheduler.js), hier nur
+      // die Anzeige: leiser (severity "info", wie eine Quittierung) und mit Ursache im Text.
+      const consequence = consequenceOfMap(depMap, row.id);
+      const rawProblem = row.kind === "heartbeat" ? `Kein Signal — ${row.last_detail || "überfällig"}` : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`;
       alerts.push(
         applySuppression({
           ...base,
-          severity: "critical",
+          severity: consequence ? "info" : "critical",
           objectType: row.kind === "heartbeat" ? "backup" : base.objectType,
-          problem:
-            row.kind === "heartbeat"
-              ? `Kein Signal — ${row.last_detail || "überfällig"}`
-              : `Nicht erreichbar — ${row.last_detail || "Prüfung fehlgeschlagen"}`,
+          problem: consequence ? `Folge von „${consequence.name}“ — ${rawProblem}` : rawProblem,
           since: row.last_change_at ?? row.last_check_at ?? null,
+          isConsequence: !!consequence,
+          causedBy: consequence,
         })
       );
       continue;
     }
     if (row.state === "flapping") {
+      const consequence = consequenceOfMap(depMap, row.id);
+      const rawProblem = `Instabil — wechselt ständig zwischen erreichbar und gestört (${row.last_detail || "zuletzt unklar"})`;
       alerts.push(
         applySuppression({
           ...base,
-          severity: "warning",
-          problem: `Instabil — wechselt ständig zwischen erreichbar und gestört (${row.last_detail || "zuletzt unklar"})`,
+          severity: consequence ? "info" : "warning",
+          problem: consequence ? `Folge von „${consequence.name}“ — ${rawProblem}` : rawProblem,
           since: row.last_change_at ?? row.last_check_at ?? null,
+          isConsequence: !!consequence,
+          causedBy: consequence,
         })
       );
       continue;
@@ -243,6 +260,8 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       lastCheckAt: null,
       maintenanceActive: false,
       dependsOn: null,
+      isConsequence: false,
+      causedBy: null,
       owner: null,
       ownerName: null,
       escalatedAt: null,
@@ -262,12 +281,25 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
   return alerts;
 }
 
-// Gleiche Ursache zusammenfassen: gleicher Host (oder, ohne Host, gleicher Kunde) und
-// Zustandsbeginn im selben Zwei-Minuten-Fenster. Der erste Alarm der Gruppe führt, der Rest
-// hängt als `others` daran und wird in der Karte als „n weitere" gezeigt.
+// Gleiche Ursache zusammenfassen. Zwei Wege dorthin:
+// 1. Eine echte Abhängigkeit (`causedBy`, aus `depends_on_id`): ein Folgealarm hängt IMMER an der
+//    Karte seines Eltern-Monitors, wenn die schon existiert — das ist eine gepflegte Beziehung,
+//    kein Zufall.
+// 2. Ohne Abhängigkeit (oder wenn der Eltern-Monitor gerade keine eigene Karte hat, z. B. weil er
+//    quittiert wurde und woanders steht): gleicher Host (oder, ohne Host, gleicher Kunde) und
+//    Zustandsbeginn im selben Zwei-Minuten-Fenster — die bisherige Heuristik.
+// Der erste Alarm der Gruppe führt, der Rest hängt als `others` daran und wird in der Karte als
+// „n weitere" gezeigt.
 function groupAlerts(alerts) {
   const groups = [];
   for (const alert of alerts) {
+    if (alert.isConsequence && alert.causedBy) {
+      const parentGroup = groups.find((g) => g.monitorId === alert.causedBy.id);
+      if (parentGroup) {
+        parentGroup.others.push(alert);
+        continue;
+      }
+    }
     const key = alert.host || (alert.customer ? `customer:${alert.customer.localId}` : null);
     const lead =
       key == null
@@ -297,7 +329,9 @@ function toAttentionItems(alerts) {
     object: { type: a.objectType, label: a.label, url: a.url },
     problem: a.problem,
     since: a.since ? new Date(a.since).toISOString() : null,
-    impact: a.dependsOn ? `Hängt ab von: ${a.dependsOn}` : null,
+    // `causedBy` (live: der Eltern-Monitor ist gerade selbst gestört) sagt mehr als die statische
+    // `dependsOn`-Angabe — bevorzugt, wenn beides da ist.
+    impact: a.causedBy ? `Folge von: ${a.causedBy.name}` : a.dependsOn ? `Hängt ab von: ${a.dependsOn.name || "?"}` : null,
     // `owner` ist der **Username** — genau das, was die Attention Queue mit
     // `X-Authentik-Username` vergleicht, wenn jemand „Nur meine" wählt. Bis zur Korrekturrunde
     // stand hier der Anzeigename, und die Ansicht blieb deshalb immer leer
