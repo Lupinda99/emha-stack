@@ -55,6 +55,10 @@ Dieses Dokument ist Plan UND Arbeitsanweisung für Agents. Stand und Haken werde
 | Q `tickets-berichte` | SLA-/Leistungsbericht je Kunde und Monat (PDF mit Logos), Wartungsplan-Kalender |
 | R `doku-netzplan` | Netzwerkplan als Grafik aus Schränken/Verbindungen |
 
+### Zusatz (Nutzerwunsch 2026-09-24: „alles miteinander verknüpft“)
+| T `geraeteakte` | Zentrale Geräteakte in doku (alles zu einem Gerät aus allen Apps), Geräteliste je Kunde und kundenübergreifend, Schrankgerät ↔ Gerät verknüpfen — Spec `docs/plans/2026-09-24-geraeteakte.md` |
+| U `rueckverweise` | Rückverweise überall: know-Artikel zeigt Quell-Ticket/Geräte, runbooks ↔ Tickets/Geräte, emergency ↔ doku, share-Links am Ticket/Kunden, status-Monitor ↔ Gerät/Kunde |
+
 ### Welle 5 (eigene Konzeptrunde)
 | S `kundenportal` | Kunden sehen eigene Tickets, eröffnen und antworten (Anmeldung per Magic-Link je Kontakt) — Sicherheitskonzept zuerst, Opus |
 
@@ -85,7 +89,7 @@ Dieses Dokument ist Plan UND Arbeitsanweisung für Agents. Stand und Haken werde
 ## Stand
 
 - [x] Welle 1: A ✓ · B ✓ · C ✓ · D ✓ (live 545089b)
-- [ ] Welle 2: E · F ✓ · G ✓ · H
+- [ ] Welle 2: E ✓ · F ✓ · G ✓ · H
 - [ ] Welle 3: I · J · K · L · M
 - [ ] Welle 4: N · O · P · Q · R
 - [ ] Welle 5: S (Konzept, dann Bau)

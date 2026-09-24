@@ -24,6 +24,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   beim Zusammenführen.
 - **lookup → status**: Watchlist-Eintrag per „Dauerhaft überwachen" als Zertifikats- bzw.
   Domain-Ablauf-Monitor in status anlegen (nie doppelt).
+- **doku**: RMM-Monatsbericht je Kunde als PDF mit Logos (Geräte, Patchstand, Speicher, Sicherheit,
+  Alarme des Monats), alle Kunden als ZIP, optional monatlich per Mail an tool-doku (Ereignis
+  „RMM-Monatsbericht“, Vorgabe aus). settings-Benachrichtigungen können jetzt Anhänge tragen.
 - **convert**: Videos verkleinern — höchstens 1080p/720p/480p/360p, Qualität hoch/mittel/klein,
   Bildrate, Ton entfernen.
 - **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
