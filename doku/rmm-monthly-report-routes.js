@@ -1,9 +1,15 @@
-// rmm-monthly-report-routes.js — RMM-Monatsbericht je Kunde (Ausbau-Playbook 2026-09-24, Paket E).
+// rmm-monthly-report-routes.js — RMM-Monatsbericht je Kunde (Ausbau-Playbook 2026-09-24, Paket E;
+// Nachlieferung „rmm-bericht2" 2026-09-24: Sammelmail statt Mail je Kunde, Firewall im Abschnitt
+// Sicherheit).
 //
 // PDF mit Logos (pdfHeaderBand), abrufbar in der RMM-Ansicht eines Kunden ("Monatsbericht" im
 // Mehr-Menü) und als ZIP für alle Kunden in der RMM-Übersicht. Automatischer Versand am 1. jedes
-// Monats an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus, Muster wie
-// lib/deadline-digest.js) — createMonthlyReportJob().
+// Monats an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus, Betreiber schaltet selbst ein)
+// — createMonthlyReportJob(). EINE Sammelmail mit allen Kunden-PDFs im Anhang statt einer Mail je
+// Kunde (Entscheidung Betreiber): settings' Anhang-Grenzen (parseAttachments in
+// settings/lib/validate.js — höchstens 20 Anhänge, zusammen höchstens 10 MB) teilen die Mail bei
+// Bedarf in "Teil 1/2 …" auf (lib/rmm-monthly-report.js' packReportsByLimit), nie wird dabei still
+// ein Kunde weggelassen.
 //
 // Datengrundlage ausschließlich vorhandene RMM-Tabellen (Migrationen 003–030), keine neue Tabelle,
 // keine Migration: Geräte/Kontakt aus rmm_agents + der jeweils letzte rmm_device_metrics-Wert,
@@ -49,7 +55,7 @@ async function customersWithAgents(db) {
 async function agentsWithData(db, customerId, bounds) {
   const { rows } = await db.query(
     `SELECT a.id AS agent_id, a.hostname, a.os, l.name AS location_name, ${LAST_CONTACT("a")} AS last_contact,
-            m.defender_ok, m.bitlocker, m.disks, m.collected_at AS metrics_at,
+            m.defender_ok, m.firewall_ok, m.bitlocker, m.disks, m.collected_at AS metrics_at,
             pend.open AS patches_open, pend.critical AS patches_critical, pend.failed AS patches_failed,
             inst.installed AS patches_installed_month
        FROM rmm_agents a
@@ -128,6 +134,7 @@ async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() }
     },
     disk: R.diskWarnings(row.disks),
     defender: R.boolStatus(row.defender_ok, "aktiv", "nicht aktiv"),
+    firewall: R.firewallStatus(row.firewall_ok),
     bitlocker: R.bitlockerStatus(row.bitlocker),
     metricsAt: row.metrics_at,
   }));
@@ -228,10 +235,17 @@ async function buildReportPdf(pdf, report) {
   });
 
   sectionHeading(doc, "Sicherheit");
+  // Firewall-Spalte: Entscheidung Betreiber (rmm-bericht2). Gleiche Reihenfolge wie im
+  // Compliance-Bericht (rmm-report.js' CRITERIA: Virenschutz, Firewall, Verschlüsselung).
   table(doc, {
     x: margin, width,
-    columns: [{ label: "Gerät", weight: 3 }, { label: "Virenschutz", weight: 2 }, { label: "Verschlüsselung", weight: 2 }],
-    rows: report.devices.list.map((d) => ({ cells: [d.hostname, d.defender.label, d.bitlocker.label] })),
+    columns: [
+      { label: "Gerät", weight: 3 }, { label: "Virenschutz", weight: 2 },
+      { label: "Firewall", weight: 2 }, { label: "Verschlüsselung", weight: 2 },
+    ],
+    rows: report.devices.list.map((d) => ({
+      cells: [d.hostname, d.defender.label, R.statusCell(d.firewall), d.bitlocker.label],
+    })),
   });
 
   sectionHeading(doc, "Alarme im Monat");
@@ -340,10 +354,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, pdf }) 
 }
 
 // --- Automatischer Versand ------------------------------------------------------------------------
-// Am 1. jedes Monats früh an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus). Muster wie
-// createDigestJob in lib/deadline-digest.js: Zeitfenster + Monatsmerker im Speicher (ein
-// doku-Prozess), zusätzlich schützt settings selbst per dedupeKey eine Stunde lang gegen
-// Doppelversand desselben Kunden. Kein Versand an Kundenadressen (nur `recipients.groups`).
+// Am 1. jedes Monats früh an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus, Betreiber
+// schaltet selbst ein). Muster wie createDigestJob in lib/deadline-digest.js: Zeitfenster +
+// Monatsmerker im Speicher (ein doku-Prozess), zusätzlich schützt settings selbst per dedupeKey
+// eine Stunde lang gegen Doppelversand desselben Teils. Kein Versand an Kundenadressen (nur
+// `recipients.groups`).
+//
+// EINE Sammelmail statt einer je Kunde (Entscheidung Betreiber, rmm-bericht2): alle Kunden-PDFs
+// als Anhang, Mailtext mit kurzer Übersicht je Kunde. Sprengt die Zahl oder Größe der Anhänge die
+// settings-Grenzen (parseAttachments in settings/lib/validate.js), teilt packReportsByLimit in
+// mehrere Mails "Teil 1/2 …" auf — nie wird dabei still ein Kunde weggelassen.
 function inSendWindow(now) {
   const p = R.berlinParts(now);
   return p.day === 1 && p.hour >= 6 && p.hour < 8;
@@ -366,41 +386,55 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
     running = true;
     try {
       const customers = await listCustomers();
-      let sentCustomers = 0;
-      let sentMails = 0;
-      let allOk = true;
+      const items = [];
       for (const c of customers) {
         const report = await buildReport(c.id, month, { now });
         if (!report || !report.devices.total) continue;
         const buffer = await buildPdf(report);
+        items.push({
+          report, buffer, pdfBytes: buffer.length,
+          filename: R.reportFileName(report.customer.name, month),
+        });
+      }
+      items.sort((a, b) => a.report.customer.name.localeCompare(b.report.customer.name, "de"));
+      const parts = R.packReportsByLimit(items);
+
+      let sentCustomers = 0;
+      let sentMails = 0;
+      let allOk = true;
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        const partIndex = i + 1;
+        const totalParts = parts.length;
+        const reports = part.map((it) => it.report);
         const payload = {
           app: "doku",
           event: EVENT,
           recipients: { groups: ["tool-doku"] },
-          subject: `RMM-Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
-          text: R.buildMailText(report, { baseUrl }),
-          dedupeKey: `${EVENT}:${month}:${c.id}`,
-          attachments: [{
-            filename: R.reportFileName(report.customer.name, month),
+          subject: R.collectiveMailSubject(month, { partIndex, totalParts }),
+          text: R.buildCollectiveMailText(reports, { baseUrl, month, partIndex, totalParts }),
+          dedupeKey: totalParts > 1 ? `${EVENT}:${month}:${partIndex}` : `${EVENT}:${month}`,
+          attachments: part.map((it) => ({
+            filename: it.filename,
             contentType: "application/pdf",
-            contentBase64: buffer.toString("base64"),
-          }],
+            contentBase64: it.buffer.toString("base64"),
+          })),
         };
-        if (baseUrl) payload.url = `${baseUrl}/#/kunden/${c.id}/bericht`;
+        if (baseUrl) payload.url = `${baseUrl}/#/rmm`;
         const r = await notify(payload);
         if (r && r.ok) {
-          sentCustomers += 1;
+          sentCustomers += part.length;
           sentMails += r.sent || 0;
         } else {
           allOk = false;
-          log.error(`doku: RMM-Monatsbericht (${report.customer.name}) nicht zugestellt: ${(r && r.reason) || "unbekannt"}`);
+          log.error(`doku: RMM-Monatsbericht (Teil ${partIndex}/${totalParts}) nicht zugestellt: ${(r && r.reason) || "unbekannt"}`);
         }
       }
       // Nur bei vollem Erfolg als erledigt merken — bei einem Fehlschlag versucht es der nächste
-      // Takt im selben Fenster erneut; settings' dedupeKey verhindert dabei doppelte Mails an
-      // bereits erfolgreich beschickte Kunden (wie beim Fristen-Digest).
+      // Takt im selben Fenster erneut (baut alle Teile neu); settings' dedupeKey verhindert dabei
+      // doppelte Mails für bereits erfolgreich beschickte Teile (wie beim Fristen-Digest).
       if (allOk) lastMonth = month;
-      return { sent: allOk, month, customers: sentCustomers, mails: sentMails };
+      return { sent: allOk, month, customers: sentCustomers, mails: sentMails, parts: parts.length };
     } catch (err) {
       log.error("doku: RMM-Monatsbericht fehlgeschlagen:", err.message);
       return { error: true };

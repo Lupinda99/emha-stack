@@ -160,6 +160,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku**: RMM-Monatsbericht je Kunde als PDF mit Logos (Geräte, Patchstand, Speicher, Sicherheit,
   Alarme des Monats), alle Kunden als ZIP, optional monatlich per Mail an tool-doku (Ereignis
   „RMM-Monatsbericht“, Vorgabe aus). settings-Benachrichtigungen können jetzt Anhänge tragen.
+  **Nachlieferung**: der automatische Versand schickt jetzt EINE Sammelmail mit allen Kunden-PDFs im
+  Anhang statt einer Mail je Kunde (kurze Übersicht je Kunde im Mailtext: Geräte, offline, Patches
+  offen, Speicher knapp), aufgeteilt in „Teil 1/2 …“, sobald Anzahl oder Größe der PDFs die
+  settings-Anhang-Grenzen (20 Anhänge/10 MB) sprengen — nie fällt dabei ein Kunde weg. Der Abschnitt
+  Sicherheit zeigt jetzt zusätzlich die Windows-Firewall (Zeichen + Wort), zusammengefasst aus dem
+  einen Bit, das der Agent dafür liefert (alle drei Profile an/aus), „unbekannt“ ohne Messwert.
 - **go**: Kurzlinks mit Passwortschutz, Klick-Limit und Ablaufdatum, Vorschau für Messenger
   (OG-Tags), Weiterleitung nach Gerät oder Land, wöchentlicher Klickbericht per Mail.
 - **doku**: Fristen-Erinnerungen mit Vorlaufstufen (Standard 60/30/7 Tage je Fristart, je Frist
