@@ -30,6 +30,12 @@ const branding = createBranding({ app: "status" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;
 
+// Nur ein nackter Hostname (Buchstaben, Ziffern, Punkt, Bindestrich) — die lookup-Watchlist
+// speichert Hosts ohne Schema und Port. Ob das Ziel erlaubt ist, prüft der Checker beim Lauf.
+function isPlainHost(host) {
+  return host.length > 0 && host.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host);
+}
+
 function createApp() {
   const app = express();
 
@@ -80,6 +86,33 @@ function createApp() {
     if (!consoleSecretOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   }
+
+  // Übernahme aus der lookup-Watchlist (Ausbau-Playbook 2026-09-24, Paket F): ein Watchlist-Eintrag
+  // wird zum dauerhaften Monitor. lookup prüft vorher, dass der Nutzer Admin ist (wie POST
+  // /api/monitors hier). Doppelt anlegen gibt es nicht: gleiche Art + gleiches Ziel liefert den
+  // vorhandenen Monitor zurück. Der Kunde kommt als zentrale uuid; ohne lokalen Treffer bleibt der
+  // Monitor ohne Kunde statt die Übernahme abzulehnen.
+  app.post("/api/internal/monitors/from-lookup", requireConsoleSecret, express.json({ limit: "8kb" }), (req, res) => {
+    const body = req.body || {};
+    const kind = { ssl: "tls", domain: "domain" }[body.type];
+    if (!kind) return res.status(400).json({ error: "Unbekannter Typ" });
+    const host = String(body.host || "").trim().toLowerCase();
+    if (!isPlainHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+    const existing = db.prepare("SELECT id, name FROM monitors WHERE kind = ? AND lower(target) = ?").get(kind, host);
+    if (existing) return res.json({ monitor: existing, existing: true });
+    const centralId = String(body.customerCentralId || "").trim();
+    const customer = centralId ? db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId) : null;
+    const name = `${kind === "tls" ? "Zertifikat" : "Domain-Ablauf"} ${host}`;
+    const now = Date.now();
+    const info = db
+      .prepare(
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '{}', ?, 2, 1, 0, 0, ?, ?)`
+      )
+      .run(kind, name, customer ? customer.id : null, host, intervalBoundsFor(kind).default, now, now);
+    db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
+    res.status(201).json({ monitor: { id: info.lastInsertRowid, name }, existing: false });
+  });
 
   // Der Fan-out der Operations Console. Ohne Kundenfilter — die Console filtert selbst (2.2).
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt

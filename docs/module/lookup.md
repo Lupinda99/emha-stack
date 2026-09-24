@@ -39,6 +39,10 @@ Mitarbeitern zur Verfügung.
   bleibt möglich). Einträge von Kunden mit Status „inaktiv" sind ausgeblendet, bis „Inaktive
   Kunden zeigen" gesetzt ist; Kunden im Papierkorb erscheinen nicht. Der Gruppenname ist der
   aktuelle Kundenname.
+- **Dauerhaft überwachen** (nur Administratoren): legt aus einem Watchlist-Eintrag in status einen
+  Zertifikats- bzw. Domain-Ablauf-Monitor an (mit Kunde, falls aus dem Kundenstamm gewählt). Danach
+  zeigt die Zeile „In status überwacht" mit Link auf den Monitor; Warnungen laufen dann über die
+  Alarmkanäle von status. Gibt es den Monitor schon, wird nur verknüpft.
 
 Alle Prüfungen laufen einzeln und mit harter Zeitgrenze; keine Bereichs- oder Massen-Scans.
 DNS-Abfragen laufen über Node-Bordmittel, nie über eine Shell.
