@@ -4107,6 +4107,7 @@ require("./remote-routes").register(app, { pool, requirePermission, logAudit, cu
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./agent-releases").register(app, {
   pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR, multer,
 });
@@ -4146,6 +4147,21 @@ setInterval(async () => {
     console.error("Check-Lauf fehlgeschlagen:", err.message);
   }
 }, CHECK_INTERVAL_MS).unref();
+// Alarm-Benachrichtigungen (lib/alert-notifier.js): eigener Takt, versetzt zum Check-Lauf — was
+// der gerade geöffnet hat, geht spätestens eine halbe Minute später raus.
+const alertNotifier = require("./lib/alert-notifier");
+setTimeout(() => setInterval(async () => {
+  try {
+    const r = await alertNotifier.run(pool, {
+      openSecret: require("./notification-routes").openSecret,
+      stackMail: require("./lib/stack-mail"),
+      baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+    });
+    if (r && (r.sent || r.failed)) console.log(`Alarm-Benachrichtigungen: ${r.sent} gesendet, ${r.failed} fehlgeschlagen`);
+  } catch (err) {
+    console.error("Alarm-Benachrichtigung fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref(), 30 * 1000).unref();
 // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
 const jobEngine = require("./job-engine");
 setInterval(async () => {

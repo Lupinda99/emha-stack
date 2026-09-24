@@ -1,0 +1,162 @@
+// Alarm-Benachrichtigungen (#/rmm/benachrichtigungen): Regeln, Test, Versandprotokoll.
+//
+// Geladen nach rmm-tools-ui.js (rmmDialog, rmmStatusBadge) und app.js (api, escapeHtml, can,
+// loadingHtml, setHeaderPath, EYE_ICON, COPY_ICON, wirePasswordInputs).
+"use strict";
+
+const NOTIFY_CHANNELS = {
+  email: "E-Mail", teams: "Microsoft Teams", ntfy: "Push (ntfy)", webhook: "Webhook",
+};
+const NOTIFY_SEVERITY = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
+const NOTIFY_KIND = { opened: "Neu", escalated: "Eskaliert", repeat: "Erinnerung", resolved: "Behoben", test: "Test" };
+
+function notifyChannelHint(channel) {
+  return {
+    email: "Adressen und/oder Authentik-Gruppen (z. B. rmm-admin), durch Komma getrennt. Gruppen gehen über die Benachrichtigungen in den Einstellungen — jeder kann sie dort für sich abschalten.",
+    teams: "In Teams: Kanal → Workflows → „Benachrichtigungen erhalten, wenn eine Webhookanforderung empfangen wird“ → die erzeugte Adresse hier eintragen.",
+    ntfy: "Push aufs Handy mit der App ntfy: ein schwer zu erratendes Thema abonnieren (z. B. https://ntfy.sh/emha-a8f3k2…) oder den eigenen ntfy-Server. Token nur bei geschütztem Thema.",
+    webhook: "Beliebiger Empfänger, der JSON per POST annimmt (event, title, text, url, severity, alert). Optional mit Bearer-Token.",
+  }[channel] || "";
+}
+
+async function renderRmmNotifications() {
+  const view = document.getElementById("view");
+  view.innerHTML = loadingHtml("Lädt Benachrichtigungen …");
+  const [data, log, customers] = await Promise.all([
+    api("/api/rmm/notification-rules"),
+    api("/api/rmm/notification-log").catch(() => ({ items: [] })),
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+  ]);
+  setHeaderPath("Benachrichtigungen");
+  const mayEdit = can("rmm.notifications.edit");
+  const quiet = (r) => (r.quiet_start == null ? "keine" : `${r.quiet_start}–${r.quiet_end} Uhr${r.quiet_except_critical ? ", Kritisches trotzdem" : ""}`);
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Benachrichtigungen</h1></div>
+      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Regel anlegen</button></div>` : ""}
+    </div>
+    <section class="card stack">
+      <p style="margin:0;">Offene Alarme gehen je Regel per E-Mail, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
+        auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
+      ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
+    </section>
+    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p></div>` : `
+    <section class="card" style="margin-top:var(--space-4);"><div class="table-scroll">
+      <table class="data-table is-compact is-cards">
+        <caption class="sr-only">Alarmregeln</caption>
+        <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
+        <tbody>${data.items.map((r) => `<tr>
+          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(r.channel === "email" ? r.recipients : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.repeat_minutes} min` : ""}</div></th>
+          <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}</td>
+          <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
+          <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
+          <td data-label="Ruhezeit">${escapeHtml(quiet(r))}</td>
+          <td data-label="Status">${r.enabled ? rmmStatusBadge("ok", "aktiv") : rmmStatusBadge("info", "aus")}</td>
+          ${mayEdit ? `<td data-label="Aktionen"><div class="cluster">
+            <button type="button" class="btn btn-ghost btn-sm" data-test="${r.id}">Test senden</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-edit="${r.id}">Bearbeiten</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-del="${r.id}">Löschen</button></div></td>` : ""}
+        </tr>`).join("")}</tbody>
+      </table></div>
+    </section>`}
+    <section class="card" style="margin-top:var(--space-4);">
+      <h2 style="margin-top:0;">Versandprotokoll</h2>
+      ${log.items.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
+        <caption class="sr-only">Zuletzt versandte Benachrichtigungen</caption>
+        <thead><tr><th scope="col">Zeit</th><th scope="col">Regel</th><th scope="col">Art</th><th scope="col">Alarm</th><th scope="col">Ergebnis</th></tr></thead>
+        <tbody>${log.items.map((l) => `<tr>
+          <td data-label="Zeit">${escapeHtml(new Date(l.created_at).toLocaleString("de-DE"))}</td>
+          <th scope="row" data-label="Regel">${escapeHtml(l.rule_name)}</th>
+          <td data-label="Art">${escapeHtml(NOTIFY_KIND[l.kind] || l.kind)}</td>
+          <td data-label="Alarm">${l.alert_title ? `${escapeHtml(l.device_name || "")}: ${escapeHtml(l.alert_title)}` : '<span class="muted">–</span>'}</td>
+          <td data-label="Ergebnis">${l.ok ? rmmStatusBadge("ok", "gesendet") : rmmStatusBadge("danger", "fehlgeschlagen")} <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(l.detail)}</span></td>
+        </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch nichts versandt.</p>`}
+    </section>`;
+
+  view.querySelector("[data-new]")?.addEventListener("click", () => editNotifyRule(null, customers));
+  view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers)));
+  view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
+    const r = data.items.find((x) => x.id === Number(b.dataset.del));
+    if (!confirm(`Regel „${r.name}" löschen?`)) return;
+    try { await api(`/api/rmm/notification-rules/${r.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+    renderRmmNotifications();
+  }));
+  view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    b.textContent = "Sendet …";
+    try {
+      const r = await api(`/api/rmm/notification-rules/${b.dataset.test}/test`, { method: "POST" });
+      alert(`Testnachricht gesendet (${r.detail}).`);
+    } catch (err) {
+      alert(err.message);
+    }
+    renderRmmNotifications();
+  }));
+}
+
+async function editNotifyRule(rule, customers) {
+  const r = rule || { enabled: true, channel: "email", min_severity: "error", quiet_except_critical: true, notify_resolved: true, repeat_minutes: 0 };
+  const hours = (sel) => `<option value="">–</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${sel === h ? "selected" : ""}>${h} Uhr</option>`).join("")}`;
+  const saved = await rmmDialog(`
+    <h2>${rule ? "Regel bearbeiten" : "Regel anlegen"}</h2>
+    <form id="nr-form" class="stack">
+      <div class="field"><label for="nr-name">Name</label><input id="nr-name" required maxlength="120" value="${escapeHtml(r.name || "")}" placeholder="z. B. Bereitschaft kritisch"></div>
+      <div class="field-row">
+        <div class="field"><label for="nr-channel">Kanal</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label for="nr-sev">Ab Schwere</label><select id="nr-sev">${Object.entries(NOTIFY_SEVERITY).map(([k, l]) => `<option value="${k}" ${r.min_severity === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      </div>
+      <p class="hint" data-hint style="margin:0;"></p>
+      <div class="field" data-for="email"><label for="nr-recipients">Empfänger</label><input id="nr-recipients" maxlength="1000" value="${escapeHtml(r.recipients || "")}" placeholder="bereitschaft@firma.de, rmm-admin"></div>
+      <div class="field" data-for="url"><label for="nr-url">Adresse${rule && r.channel !== "email" && r.target_host ? ` (gespeichert: ${escapeHtml(r.target_host)} — leer lassen zum Behalten)` : ""}</label>
+        <div class="input-with-actions"><input id="nr-url" type="password" class="mono" autocomplete="off" maxlength="1000" placeholder="https://…">
+          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-url" title="Anzeigen">${EYE_ICON}</button>
+          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-url" title="Kopieren">${COPY_ICON}</button></div></div>
+      <div class="field" data-for="token"><label for="nr-token">Token (optional)${r.has_token ? " — gespeichert, leer lassen zum Behalten" : ""}</label>
+        <div class="input-with-actions"><input id="nr-token" type="password" class="mono" autocomplete="off" maxlength="500">
+          <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-token" title="Anzeigen">${EYE_ICON}</button>
+          <button type="button" class="btn-icon pw-copy-btn" data-target="nr-token" title="Kopieren">${COPY_ICON}</button></div></div>
+      <div class="field"><label for="nr-customer">Gilt für</label><select id="nr-customer"><option value="">alle Kunden</option>
+        ${customers.map((c) => `<option value="${c.id}" ${r.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+      <div class="field-row">
+        <div class="field"><label for="nr-qs">Ruhezeit von</label><select id="nr-qs">${hours(r.quiet_start)}</select></div>
+        <div class="field"><label for="nr-qe">bis</label><select id="nr-qe">${hours(r.quiet_end)}</select></div>
+      </div>
+      <label class="checkbox"><input type="checkbox" id="nr-qc" ${r.quiet_except_critical ? "checked" : ""}> Kritische Alarme auch in der Ruhezeit senden</label>
+      <div class="field"><label for="nr-repeat">Erinnerung, solange unbestätigt</label><select id="nr-repeat">
+        ${[[0, "keine"], [15, "alle 15 Minuten"], [30, "alle 30 Minuten"], [60, "jede Stunde"], [240, "alle 4 Stunden"], [1440, "täglich"]].map(([v, l]) => `<option value="${v}" ${Number(r.repeat_minutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <label class="checkbox"><input type="checkbox" id="nr-resolved" ${r.notify_resolved ? "checked" : ""}> Melden, wenn der Alarm behoben ist</label>
+      <label class="checkbox"><input type="checkbox" id="nr-enabled" ${r.enabled ? "checked" : ""}> Regel aktiv</label>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "nr-form", async (form) => {
+    const v = (id) => form.querySelector(id).value;
+    const body = {
+      name: v("#nr-name"), channel: v("#nr-channel"), minSeverity: v("#nr-sev"), recipients: v("#nr-recipients"),
+      url: v("#nr-url"), token: v("#nr-token"), customerId: v("#nr-customer") || null,
+      quietStart: v("#nr-qs"), quietEnd: v("#nr-qe"), quietExceptCritical: form.querySelector("#nr-qc").checked,
+      repeatMinutes: Number(v("#nr-repeat")), notifyResolved: form.querySelector("#nr-resolved").checked,
+      enabled: form.querySelector("#nr-enabled").checked,
+    };
+    try {
+      await api(rule ? `/api/rmm/notification-rules/${rule.id}` : "/api/rmm/notification-rules", { method: rule ? "PUT" : "POST", body: JSON.stringify(body) });
+      return true;
+    } catch (err) {
+      const el = form.querySelector(".form-error");
+      el.textContent = err.message;
+      el.hidden = false;
+      return undefined;
+    }
+  }, (form) => {
+    wirePasswordInputs(form);
+    const sync = () => {
+      const ch = form.querySelector("#nr-channel").value;
+      form.querySelector("[data-hint]").textContent = notifyChannelHint(ch);
+      form.querySelector('[data-for="email"]').hidden = ch !== "email";
+      form.querySelector('[data-for="url"]').hidden = ch === "email";
+      form.querySelector('[data-for="token"]').hidden = ch === "email" || ch === "teams";
+    };
+    form.querySelector("#nr-channel").addEventListener("change", sync);
+    sync();
+  });
+  if (saved) renderRmmNotifications();
+}

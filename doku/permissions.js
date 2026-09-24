@@ -29,7 +29,7 @@ const ADMIN_TOOLS = [
   "rmm.terminal.powershell", "rmm.terminal.cmd", "rmm.script.run", "rmm.scripts.edit",
   "rmm.policies.edit", "rmm.patch.approve", "rmm.patch.install", "rmm.jobs.edit",
   "rmm.software.install", "rmm.remote.desktop", "rmm.agent.update", "rmm.automation.edit",
-  "rmm.software.catalog", "rmm.network.scan",
+  "rmm.software.catalog", "rmm.network.scan", "rmm.notifications.edit",
 ];
 const GROUP_GRANTS = {
   "rmm-operator": ["rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.agent.link", ...OPERATOR_TOOLS],
