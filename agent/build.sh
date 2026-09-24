@@ -46,7 +46,10 @@ if [ ! -f Emha.Collector/emha.ico ]; then
 fi
 
 echo "=== 1/2  EmhaCollector.exe ==="
-docker run --rm \
+# Speicher und CPU begrenzt: der Build läuft auf dem Produktiv-VPS (8 GB, ohne Swap) neben dem
+# ganzen Stack. Ein ungebremster Restore+Trim hat dort am 2026-09-24 den Rechner zum Stehen
+# gebracht — lieber scheitert der Build mit "Out of memory" als der Server.
+docker run --rm --memory=2500m --memory-swap=2500m --cpus=2 \
   -v "$(pwd):/src" \
   -v emha_nuget:/root/.nuget/packages \
   -w /src/Emha.Collector \

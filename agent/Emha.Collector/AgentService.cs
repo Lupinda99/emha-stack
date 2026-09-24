@@ -33,6 +33,9 @@ internal sealed class AgentLoop
     private int _heartbeatSec = 60, _pollSec = 20, _pollWaitSec = 0, _metricsSec = 300;
     private DateTime _nextHeartbeat = DateTime.MinValue, _nextMetrics = DateTime.MinValue;
     private DateTime _nextInventory;
+    // Seit 2.6: Tray in jeder Sitzung (jede Minute nachsehen), Schlüssel/Kennwörter (stündlich
+    // prüfen, BitLocker nur bei Änderung senden, LAPS nach Richtlinie).
+    private DateTime _nextTray = DateTime.MinValue, _nextSecrets = DateTime.UtcNow.AddMinutes(10);
     private readonly HashSet<string> _done;
     private readonly object _doneGate = new();
     private volatile bool _quarantined;
@@ -66,6 +69,7 @@ internal sealed class AgentLoop
         // Befehle holt eine eigene Schleife ab: der Long-Poll wartet bis zu 25 s auf dem Server,
         // und in der Zeit sollen Heartbeat und Messwerte nicht stehen.
         var poller = Task.Run(() => PollLoopAsync(api, ct));
+        Tools.HelpPipe.Start(_serverUrl, ct);
 
         while (!ct.IsCancellationRequested)
         {
@@ -96,6 +100,25 @@ internal sealed class AgentLoop
                 {
                     await Modes.UploadInventoryAsync(Program.CollectAll(Program.Options.Parse(new[] { "--quiet" })), _serverUrl);
                     _nextInventory = NextDaily();
+                }
+                if (now >= _nextTray)
+                {
+                    _nextTray = now.AddMinutes(1);
+                    if (Policy.Bool("trayEnabled")) Tools.UserSession.EnsureTray();
+                }
+                if (now >= _nextSecrets && !_quarantined)
+                {
+                    _nextSecrets = now.AddHours(1);
+                    if (Policy.Bool("bitlockerBackup"))
+                    {
+                        var b = await Tools.SecretsTools.BackupBitLockerAsync(_serverUrl, force: false, ct);
+                        if (!b.Ok) Config.Log(b.Output);
+                    }
+                    if (Tools.SecretsTools.LapsDue())
+                    {
+                        var l = await Tools.SecretsTools.RotateLapsAsync(_serverUrl, ct);
+                        Config.Log($"LAPS: {l.Output}");
+                    }
                 }
             }
             catch (Exception ex)
@@ -214,6 +237,7 @@ internal sealed class AgentLoop
                 var hourBefore = Policy.Int("inventoryHour");
                 Policy.Apply(pol.GetRawText());
                 if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
+                Tools.UpdatePolicy.Apply();
             }
             _quarantined = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";

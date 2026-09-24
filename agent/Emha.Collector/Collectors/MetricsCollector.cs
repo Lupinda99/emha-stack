@@ -47,7 +47,11 @@ internal static class MetricsCollector
             () => FillLoggedOnUser(m),
             () => FillPendingReboot(m),
             () => FillSecurity(m),
-            () => FillWatch(m));
+            () => FillWatch(m),
+            () => FillProbes(m),
+            () => m.DiskHealth = Tools.HealthTools.Disks(),
+            () => m.Vms = Tools.HealthTools.Vms(),
+            () => FillSnmp(m));
 
         return m;
     }
@@ -84,6 +88,23 @@ internal static class MetricsCollector
             }
         }
         m.Watch = w;
+    }
+
+    // Proben (seit 2.6): Ereignisanzeige, Ping, Port, HTTP, Zertifikat — Messung hier, Urteil beim Server.
+    private static void FillProbes(MetricsPayload m)
+    {
+        var probes = Watch.Probes();
+        if (probes.Count == 0) return;
+        m.Watch ??= new WatchInfo();
+        m.Watch.Probes = Tools.ProbeTools.RunAll(probes);
+    }
+
+    // SNMP-Ziele, für die dieser Agent Standort-Poller ist (seit 2.6).
+    private static void FillSnmp(MetricsPayload m)
+    {
+        var targets = Watch.Snmp();
+        if (targets.Count == 0) return;
+        m.Snmp = Tools.SnmpPoller.PollAll(targets);
     }
 
     // Ein einzelner nicht verfügbarer Anbieter darf nicht das ganze Paket kosten — dann käme ein
@@ -270,12 +291,16 @@ public sealed class MetricsPayload
     [JsonPropertyName("firewallOk")] public bool? FirewallOk { get; set; }
     [JsonPropertyName("bitlocker")] public string BitLocker { get; set; } = "";
     [JsonPropertyName("watch")] public WatchInfo? Watch { get; set; }
+    [JsonPropertyName("diskHealth")] public List<Tools.DiskHealthInfo>? DiskHealth { get; set; }
+    [JsonPropertyName("vms")] public List<Tools.VmInfo>? Vms { get; set; }
+    [JsonPropertyName("snmp")] public List<Tools.SnmpResult>? Snmp { get; set; }
 }
 
 public sealed class WatchInfo
 {
     [JsonPropertyName("services")] public Dictionary<string, string> Services { get; set; } = new();
     [JsonPropertyName("processes")] public Dictionary<string, bool> Processes { get; set; } = new();
+    [JsonPropertyName("probes")] public Dictionary<string, Tools.ProbeResult>? Probes { get; set; }
 }
 
 public sealed class DiskInfo

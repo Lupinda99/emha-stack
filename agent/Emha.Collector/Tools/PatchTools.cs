@@ -119,11 +119,10 @@ for ($i = 0; $i -lt $coll.Count; $i++) {{
                     StartShutdown(600, "Die Frist für den Neustart nach Windows-Updates ist abgelaufen. Neustart in 10 Minuten (EMHA).");
                     return " — Frist abgelaufen, Neustart in 10 Minuten";
                 }
-                Notify($"Nach Windows-Updates ist ein Neustart nötig. Spätestens in {Math.Max(1, deadlineHours - (int)(DateTime.UtcNow - since).TotalHours)} Stunden startet der Rechner selbst neu.");
-                return " — Benutzer benachrichtigt, Frist läuft";
+                // Seit 2.6 fragt der Server den Benutzer (Neustart jetzt/später bis zur Frist).
+                return " — Rückfrage an den Benutzer folgt, Frist läuft";
             case "notify":
-                Notify("Nach Windows-Updates ist ein Neustart nötig. Bitte bei Gelegenheit neu starten.");
-                return " — Benutzer benachrichtigt";
+                return " — Rückfrage an den Benutzer folgt";
             default:
                 return " — kein automatischer Neustart (Richtlinie)";
         }
@@ -160,14 +159,6 @@ for ($i = 0; $i -lt $coll.Count; $i++) {{
     {
         var psi = new ProcessStartInfo("shutdown.exe") { UseShellExecute = false, CreateNoWindow = true };
         foreach (var a in new[] { "/r", "/t", seconds.ToString(), "/c", message }) psi.ArgumentList.Add(a);
-        try { using var p = Process.Start(psi); p?.WaitForExit(10000); } catch { }
-    }
-
-    // Eine Nachricht an alle angemeldeten Sitzungen (msg.exe gibt es auf Pro/Enterprise/Server).
-    private static void Notify(string message)
-    {
-        var psi = new ProcessStartInfo("msg.exe") { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var a in new[] { "*", "/TIME:3600", message }) psi.ArgumentList.Add(a);
         try { using var p = Process.Start(psi); p?.WaitForExit(10000); } catch { }
     }
 

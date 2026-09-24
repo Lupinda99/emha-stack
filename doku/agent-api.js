@@ -38,9 +38,12 @@ const patchEngine = require("./patch-engine");
 const agentReleases = require("./agent-releases");
 const remoteRoutes = require("./remote-routes");
 const networkRoutes = require("./network-routes");
+const agentExtras = require("./agent-extras");
 
 const TOKEN_PREFIX = "emha_";
-const MAX_METRICS_BYTES = 64 * 1024;
+// Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
+// mit — deshalb 256 KB statt 64 KB.
+const MAX_METRICS_BYTES = 256 * 1024;
 const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
 
 // Pro Credential und Minute. Bei einem Takt von fünf Minuten ist das großzügig genug für
@@ -163,6 +166,7 @@ function normalizeWatch(value) {
   return JSON.stringify({
     services: pick(value.services, (v) => (typeof v === "string" ? v.slice(0, 20) : undefined)),
     processes: pick(value.processes, (v) => (typeof v === "boolean" ? v : undefined)),
+    probes: agentExtras.normalizeProbes(value.probes),
   });
 }
 
@@ -668,6 +672,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const m = req.body || {};
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
+      // SNMP-Ergebnisse gehören zu den abgefragten Geräten, nicht zum Poller — auch ein Poller ohne
+      // verknüpftes Gerät darf sie liefern.
+      await agentExtras.ingestSnmp(pool, agent, m.snmp).catch((err) => console.error("SNMP übernehmen:", err.message));
 
       // Ohne verknüpftes Gerät gibt es nichts, woran die Messwerte hängen könnten.
       //
@@ -690,8 +697,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await pool.query(
         `INSERT INTO rmm_device_metrics
            (general_device_id, agent_id, collected_at, cpu_percent, mem_percent, mem_total_gb,
-            disks, uptime_seconds, logged_on_user, pending_reboot, defender_ok, firewall_ok, bitlocker, watch)
-         VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            disks, uptime_seconds, logged_on_user, pending_reboot, defender_ok, firewall_ok, bitlocker, watch, disk_health, vms)
+         VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
           agent.general_device_id, agent.id,
           collectedAtOrNull(m.collectedAt),
@@ -702,6 +709,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           bool(m.pendingReboot), bool(m.defenderOk), bool(m.firewallOk),
           String(m.bitlocker || "").slice(0, 60),
           normalizeWatch(m.watch),
+          agentExtras.normalizeDiskHealth(m.diskHealth),
+          agentExtras.normalizeVms(m.vms),
         ]
       );
 
@@ -995,7 +1004,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         policy: policies.agentView(pv),
         // Dienste/Prozesse, deren Zustand Checks dieses Kunden sehen wollen (service_running,
         // process_running). Der Agent meldet sie mit den Messwerten.
-        watch: await watchListFor(agent.customer_id),
+        // Seit 2.6 dazu: Proben aus den Checks (Ereignisanzeige, Ping, Port, HTTP, Zertifikat) und
+        // die SNMP-Ziele, die dieser Agent abfragen soll (agent-extras.js).
+        watch: { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)) },
         // Kap. 96: Selbstupdate-Angebot (signiertes Manifest). Der Agent entscheidet selbst, ob er
         // ihm traut — Signatur, Prüfsumme, Authenticode.
         agentUpdate: await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
@@ -1207,6 +1218,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "PATCH_INSTALL") await patchEngine.ingestInstall(pool, agent, { ...cur, status: next, output }, b.data);
           if (cur.type === "REMOTE_INSTALL" || cur.type === "REMOTE_UNINSTALL") await remoteRoutes.ingestResult(pool, agent, cur, next, b.data);
           if (cur.type === "NETWORK_SCAN" && next === "success") await networkRoutes.ingestScan(pool, agent, cur, b.data);
+          // Agent 2.6: Neustart-Rückfrage, Softwarebestand
+          if (cur.type === "REBOOT_PROMPT") await require("./reboot-requests").ingestResult(pool, agent, cur, next, b.data);
+          if (cur.type === "SOFTWARE_LIST" && next === "success") await require("./software-inventory").ingestList(pool, agent, b.data);
+          if (cur.type === "SOFTWARE_UPGRADES" && next === "success") await require("./software-inventory").ingestUpgrades(pool, agent, b.data);
+          // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
+          // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
+          if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }

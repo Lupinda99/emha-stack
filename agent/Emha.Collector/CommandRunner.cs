@@ -73,6 +73,10 @@ internal static class CommandRunner
         ["WINGET_UNINSTALL"] = new("job", "softwareEnabled", "", TimeSpan.FromMinutes(35)),
         ["WAKE_ON_LAN"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["NETWORK_SCAN"] = new("job", "toolsEnabled", "", TimeSpan.FromMinutes(20)),
+        ["USER_MESSAGE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
+        ["REBOOT_PROMPT"] = new("interactive", "", "", TimeSpan.FromMinutes(12)),
+        ["BITLOCKER_BACKUP"] = new("interactive", "bitlockerBackup", "", TimeSpan.FromMinutes(3)),
+        ["LAPS_ROTATE"] = new("job", "lapsEnabled", "", TimeSpan.FromMinutes(3)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
@@ -218,6 +222,17 @@ internal static class CommandRunner
                         ? Str(sec, "community") : "";
                     return await NetworkTools.ScanAsync(Str(pars, "cidr"), community, ct);
                 }
+                case "USER_MESSAGE":
+                {
+                    var n = UserSession.Notify(Str(pars, "title").Length > 0 ? Str(pars, "title") : "Nachricht Ihrer IT", Str(pars, "text"), Bool(pars, "warning"));
+                    return new Outcome(true, 0, n == 0 ? "Niemand angemeldet — Nachricht nicht zugestellt" : $"An {n} Sitzung(en) zugestellt");
+                }
+                case "REBOOT_PROMPT":
+                    return RebootPrompt(pars);
+                case "BITLOCKER_BACKUP":
+                    return await SecretsTools.BackupBitLockerAsync(serverUrl, force: true, ct);
+                case "LAPS_ROTATE":
+                    return await SecretsTools.RotateLapsAsync(serverUrl, ct);
                 case "PATCH_SCAN":
                     return PatchTools.Scan(ct);
                 case "PATCH_INSTALL":
@@ -285,6 +300,31 @@ internal static class CommandRunner
         {
             return $"Protokoll nicht lesbar: {ex.Message}";
         }
+    }
+
+    // Neustart mit Rückfrage (seit 2.6, Kap. 94/99): "Jetzt" startet in einer Minute neu, "Später"
+    // meldet der Server als Aufschub und fragt nach der Aufschubzeit erneut. Niemand angemeldet →
+    // sofort neu starten (es gibt niemanden, dessen Arbeit verloren ginge).
+    private static Outcome RebootPrompt(JsonElement pars)
+    {
+        var text = Str(pars, "text");
+        var timeout = Math.Clamp(Int(pars, "timeoutSeconds") ?? 300, 30, 600);
+        var (answer, user) = UserSession.Ask("Neustart erforderlich", text, timeout);
+        string Restart(string reason)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("shutdown.exe") { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var a in new[] { "/r", "/t", "60", "/c", "Neustart durch Ihre IT (EMHA) in einer Minute. Bitte Arbeit speichern." }) psi.ArgumentList.Add(a);
+            try { using var p = System.Diagnostics.Process.Start(psi); p?.WaitForExit(10000); } catch { }
+            return reason;
+        }
+        return answer switch
+        {
+            UserSession.Answer.Yes => new Outcome(true, 0, Restart($"{user} hat zugestimmt — Neustart in einer Minute"), new { answer = "now", user }),
+            UserSession.Answer.Nobody => new Outcome(true, 0, Restart("Niemand angemeldet — Neustart in einer Minute"), new { answer = "nobody" }),
+            UserSession.Answer.No => new Outcome(true, 0, $"{user} hat auf später verschoben", new { answer = "later", user }),
+            UserSession.Answer.Timeout => new Outcome(true, 0, "Keine Antwort — gilt als später", new { answer = "timeout" }),
+            _ => new Outcome(false, 1, "Rückfrage konnte nicht angezeigt werden", new { answer = "failed" }),
+        };
     }
 
     private static string IdOf(JsonElement command) =>

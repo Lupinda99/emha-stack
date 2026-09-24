@@ -12,6 +12,15 @@ const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
 const CRITICAL_CATS = ["critical updates", "kritische updates"];
 const SECURITY_CATS = ["security updates", "sicherheitsupdates", "definition updates", "definitionsupdates"];
 const DRIVER_CATS = ["drivers", "treiber"];
+// Funktionsupdates (neue Windows-Version): Kategorie "Upgrades" bzw. Titel "Feature update"/"Funktionsupdate".
+const FEATURE_CATS = ["upgrades"];
+
+function isFeatureUpdate(patch) {
+  return hasCategory(patch, FEATURE_CATS) || /feature update|funktionsupdate/i.test(String(patch.title || ""));
+}
+function isDriverUpdate(patch) {
+  return patch.update_type === 2 || hasCategory(patch, DRIVER_CATS);
+}
 
 function hasCategory(patch, list) {
   const cats = (patch.categories || []).map((c) => String(c).toLowerCase());
@@ -43,6 +52,11 @@ function decide(patch, approvals, policy, customerId, now = new Date()) {
     } else {
       return { decision: explicit.decision, since: new Date(explicit.decided_at), source: own ? "customer" : "global" };
     }
+  }
+  // Funktionsupdates nie automatisch; Treiber automatisch nur, wenn die Richtlinie es ausdrücklich will.
+  if (policy && policy.patchMode === "auto" && isFeatureUpdate(patch)) return { decision: "pending", since: null, source: "none" };
+  if (policy && policy.patchMode === "auto" && policy.driverUpdates === "auto" && isDriverUpdate(patch) && policy.patchAutoApprove !== "none") {
+    return { decision: "approved", since: new Date(patch.first_seen_at || now), source: "rule" };
   }
   if (policy && policy.patchMode === "auto" && autoApproves(policy.patchAutoApprove, patch)) {
     return { decision: "approved", since: new Date(patch.first_seen_at || now), source: "rule" };
@@ -96,4 +110,4 @@ function normalizeInstall(data) {
   };
 }
 
-module.exports = { RING_DELAY_DAYS, GUID, autoApproves, decide, ringAllows, normalizeScan, normalizeInstall };
+module.exports = { RING_DELAY_DAYS, GUID, autoApproves, decide, isFeatureUpdate, isDriverUpdate, ringAllows, normalizeScan, normalizeInstall };

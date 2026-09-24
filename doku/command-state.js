@@ -184,6 +184,19 @@ const COMMAND_TYPES = {
   NETWORK_SCAN: { label: "Netzwerk absuchen", expiresMinutes: 30, permission: "rmm.network.scan", lane: "job", capability: "toolsEnabled", result: true,
                   dedicatedRoute: true, runLimitSeconds: 20 * 60, minAgent: "2.5.0",
                   params: { cidr: { kind: "text", max: 18, re: /^(?:\d{1,3}\.){3}\d{1,3}\/(?:2[2-9]|30)$/, optional: true } } },
+
+  // Seit Agent 2.6 (Kap. 99, 100). REBOOT_PROMPT legt nur die Neustart-Steuerung an
+  // (reboot-requests.js) — deshalb dedicatedRoute.
+  USER_MESSAGE:     { label: "Nachricht an den Benutzer", expiresMinutes: 30, permission: "rmm.user.message", lane: "interactive", capability: "toolsEnabled",
+                      minAgent: "2.6.0",
+                      params: { title: { kind: "text", max: 80, optional: true }, text: { kind: "text", max: 1000, multiline: true }, warning: { kind: "bool", optional: true } } },
+  REBOOT_PROMPT:    { label: "Neustart mit Rückfrage", expiresMinutes: 30, permission: "rmm.command.reboot", lane: "interactive", dedicatedRoute: true, result: true,
+                      runLimitSeconds: 12 * 60, minAgent: "2.6.0",
+                      params: { text: { kind: "text", max: 1000, multiline: true }, timeoutSeconds: { kind: "int", min: 30, max: 600, optional: true } } },
+  BITLOCKER_BACKUP: { label: "BitLocker-Schlüssel sichern", expiresMinutes: 30, permission: "rmm.secrets.backup", lane: "interactive", capability: "bitlockerBackup",
+                      minAgent: "2.6.0", params: {} },
+  LAPS_ROTATE:      { label: "Admin-Kennwort neu setzen (LAPS)", expiresMinutes: 60, permission: "rmm.secrets.backup", lane: "job", capability: "lapsEnabled",
+                      minAgent: "2.6.0", params: {} },
 };
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles

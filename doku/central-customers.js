@@ -661,6 +661,9 @@ const ENCRYPTED_SPECIAL_COLUMNS = [
   { table: "rmm_job_runs", column: "secret_args", key: "id", via: "customer" },
   // Alarmregeln (Migration 029): Teams-/ntfy-/Webhook-Adresse einer kundengebundenen Regel.
   { table: "rmm_notification_rules", column: "target_secret", key: "id", via: "customer" },
+  // Agent 2.6 (Migration 030): BitLocker/LAPS und SNMP-Communities.
+  { table: "rmm_device_secrets", column: "secret_enc", key: "id", via: "customer" },
+  { table: "rmm_snmp_targets", column: "community_enc", key: "id", via: "customer" },
 ];
 
 function encryptedColumnsFor(recordTypes) {
