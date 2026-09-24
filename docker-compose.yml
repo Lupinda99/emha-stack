@@ -130,6 +130,7 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      PORTAL_INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
       # settings: Caddy stempelt die Oberflaeche mit dem Proxy-Secret, NICHT mit dem internen
       # (das kennen tickets/status/share/doku — siehe Kopf von settings/server.js).
       SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
