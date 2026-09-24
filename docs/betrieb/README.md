@@ -5,9 +5,10 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Thema | Datei | Kurz |
 |---|---|---|
 | Kundeninstallation | [installation.md](installation.md) | `install.sh`/`update.sh`, Anforderungen, DNS, Dienste, Benutzer & Gruppen, Fremddienste |
-| Modul-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je Modul (tickets, runbooks, emergency), übrige folgen |
+| Modul-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je Modul (alle 17) |
 | Produktübersicht | [../produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md) | für Vertrieb/Entscheider: je Modul Funktionen, öffentliche Teile, Fremddienste, Grenzen; Betrieb in Kürze |
-| Changelog | [../../CHANGELOG.md](../../CHANGELOG.md) | Keep-a-Changelog, nach Datum; Versions-Tags vorgesehen |
+| Changelog | [../../CHANGELOG.md](../../CHANGELOG.md) | Keep-a-Changelog, Versions-Tags ab `v2026.09` |
+| Versionen & Auslieferung | [releases.md](releases.md) | Tag-Schema, `scripts/release.sh`, Übernahme per `update.sh <tag>` |
 | Produkt vs. emha-intern | [produkt-vs-emha.md](produkt-vs-emha.md) | was ins Produkt gehört, was nur emha's eigene Infrastruktur ist |
 | Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
 | Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |

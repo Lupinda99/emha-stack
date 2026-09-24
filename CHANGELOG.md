@@ -1,11 +1,60 @@
 # Changelog
 
 Alle nennenswerten Änderungen am Stack, nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/)
-gegliedert. Versions-Tags (`vJJJJ.MM`) sind vorgesehen, aber noch nicht vergeben; bis dahin sind
-die Abschnitte nach Datum sortiert. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
+gegliedert. Seit 2026-09-24 gibt es Versions-Tags (`vJJJJ.MM`, Nachlieferungen `vJJJJ.MM.N`,
+siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschnitte sind nach
+Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
-## [Unreleased] — 2026-09-22 (doku Runde 3)
+## [v2026.09] — 2026-09-24
+
+Erster Versions-Tag. Er umfasst alles bis zu diesem Tag, also auch die datierten Abschnitte
+darunter.
+
+### Hinzugefügt
+- **settings** (neu): zentrales Einstellungen-Portal — Firmendaten, E-Mail-Konnektor (SMTP/IMAP
+  oder Microsoft 365) für Versand und Eingang des ganzen Stacks, Mail-Benachrichtigungen je Nutzer
+  und Ereignis, Benutzer & Rechte über die Authentik-API (Einladen, Zurücksetzen, Deaktivieren),
+  Werkzeuge-Reiter, Protokoll.
+- **tickets**: Gruppen (Ad-hoc/Werkstatt), Mehrfachauswahl, gespeicherte Ansichten, Textvorlagen,
+  Zeitmessung, Reisezeit, Materialien, Einsatzprotokoll mit Kundenunterschrift, Planung mit
+  Terminen am Ticket und Wochenplan (Termine per Ziehen verschieben), Reklamation.
+- **doku/RMM**: Agent 2.1–2.6 — Richtlinien, Skriptbibliothek, Jobs und Massenaktionen,
+  Windows-Patchmanagement mit Ringen und Wartungsfenstern, Datei-Browser, Registry, Terminal,
+  Fernsteuerung über selbst gehostetes MeshCentral, Selbstupdate mit signierten Manifesten,
+  Softwarebestand mit Schwachstellen-Abgleich, SNMP, BitLocker/LAPS, Alarm-Benachrichtigungen per
+  E-Mail, Teams, ntfy und Webhook.
+- **doku**: wöchentlicher Fristen-Digest per Mail; **status**: Störung/Entwarnung per Mail über den
+  zentralen Konnektor.
+- **know**: interner Pfad `POST /api/internal/assistant`; der doku-Assistent fällt damit wirklich
+  auf die Wissensdatenbank zurück (vorher immer 403).
+- **docs**: Handbücher für alle Module (`docs/module/`), UI-Playbook (`docs/ui-playbook.md`),
+  Versions-Tags und Auslieferung (`docs/betrieb/releases.md`, `scripts/release.sh`).
+
+### Geändert
+- Alle Apps laufen auf **Node 24** (vorher Node 20 ohne Sicherheitsupdates); better-sqlite3 12.
+- **Authentik** 2026.5.7 → 2026.8.3.
+- Oberfläche stackweit: gestaltete Auswahllisten und Ankreuzfelder, Vorschlagslisten für
+  `<input list>`, Klappkarten, Navigation immer ausgeschrieben, Seitenbreite 1280 px,
+  `redesign.css` in `tokens.css` aufgegangen.
+- **go**: Aufbau nach UI-Playbook (fünf Reiter, Mehr-Menü statt zehn Reitern).
+- **know/go/lookup/labels**: Datensätze inaktiver Kunden standardmäßig ausgeblendet (einblendbar),
+  überall der aktuelle Kundenname nach Umbenennen oder Zusammenführen.
+- **settings**: Verschlüsselung heißt „SSL/TLS"; IMAP mit Auswahl SSL/TLS, STARTTLS (erzwungen)
+  oder keine.
+- Mehr- und Zeilenmenüs klappen nach oben auf, wenn unten kein Platz ist (auch das
+  Zeilenmenü „⋯" in doku).
+
+### Behoben
+- Sicherheitsaudit 2026-09-23 in allen Apps: CSRF-Sperren für ändernde Anfragen, SSRF-Lücken
+  (status, lookup), XSS im Störungsstatus, Validierung von LLM-Ausgaben (know), Grenzen für
+  Uploads und Antworten, Sicherheits-Header am Ursprung (authbrand).
+- Angekreuzte Kästchen sahen seit 2026-09-23 überall leer aus; in Dialogen wurden Kästchen zu
+  Balken über die ganze Breite.
+- **lookup**: Spamhaus-Ablehnungscodes (127.255.255.252–255) galten als „Gelistet",
+  Zeitüberschreitungen als „Sauber" — jetzt „Nicht geprüft" bzw. „Fehler".
+
+## 2026-09-22 (doku Runde 3)
 
 ### Geändert
 - **doku**: IT-Dokumentation von neun auf sechs Reiter konsolidiert (Netzwerk inkl. IP-Plan/VLANs,
@@ -57,7 +106,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `doku/tools-db.test.js`, `doku/data-migrations.test.js`, `doku/attachments-routes.test.js`,
   `doku/lib/ip-plan.test.js`, `doku/lib/completeness.test.js`.
 
-## [Unreleased] — 2026-09-21 (Runde 2)
+## 2026-09-21 (Runde 2)
 
 ### Hinzugefügt
 - Neuer Dienst **customers**: zentraler Kundenstamm (Stammdaten, Ansprechpartner, Tags, Notizen,
@@ -95,7 +144,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `_FOLDER` für den E-Mail-Eingang von tickets; `ANTHROPIC_API_KEY` zusätzlich für tickets
   (KI-Assistent).
 
-## [Unreleased] — 2026-09-21
+## 2026-09-21
 
 ### Hinzugefügt
 - Modul **tickets**: Service Desk mit SLA, Zeiterfassung, Wartungsverträgen mit Stundenkontingent,
