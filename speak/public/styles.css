@@ -33,7 +33,6 @@
   cursor: pointer;
   margin-top: var(--space-3) !important;
 }
-.checkbox-row-single input { width: auto; }
 
 /* Das erzeugte Format ist eine Zusage an die Telefonanlage (WAV, mono, 8 kHz,
    16 bit) — deshalb als Zustandsetikett und nicht als grüner Fließtext. */

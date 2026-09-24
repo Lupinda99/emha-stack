@@ -539,8 +539,8 @@
       }
       const resetBtn = el.querySelector(".su-reset-pw");
       if (resetBtn) {
-        resetBtn.addEventListener("click", () => {
-          if (!window.confirm(`Neuen Link zum Festlegen des Passworts für ${user.name || user.username} erzeugen?`)) return;
+        resetBtn.addEventListener("click", async () => {
+          if (!await stackDialog.confirm(`Neuen Link zum Festlegen des Passworts für ${user.name || user.username} erzeugen?`)) return;
           busy(resetBtn, async () => {
             const r = await api(`/${user.pk}/reset-password`, { method: "POST" });
             setResult(linkBoxHtml(r.invite, "reset"));
@@ -551,9 +551,9 @@
       }
       const toggle = el.querySelector(".su-toggle");
       if (toggle) {
-        toggle.addEventListener("click", () => {
+        toggle.addEventListener("click", async () => {
           const deactivate = user.active;
-          if (deactivate && !window.confirm(`${user.name || user.username} deaktivieren? Die Anmeldung wird sofort gesperrt.`)) return;
+          if (deactivate && !await stackDialog.confirm(`${user.name || user.username} deaktivieren? Die Anmeldung wird sofort gesperrt.`)) return;
           busy(toggle, async () => {
             const r = await api(`/${user.pk}/${deactivate ? "deactivate" : "activate"}`, { method: "POST" });
             toast(deactivate ? "Nutzer deaktiviert." : "Nutzer aktiviert.");

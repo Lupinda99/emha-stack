@@ -88,7 +88,7 @@ echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
 # 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
 docker run --rm -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js customers/test/client-copies.test.js \
-  settings/test/client-copies.test.js
+  settings/test/client-copies.test.js scripts/test/ui-conventions.test.js
 
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert

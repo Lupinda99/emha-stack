@@ -1,0 +1,101 @@
+"use strict";
+// Oberflächen-Regeln aus docs/ui-playbook.md, die sich mechanisch prüfen lassen. Läuft in der CI
+// im Abschnitt „Modulübergreifend" mit dem ganzen Repo (nur Node-Bordmittel). Schlägt ein Test
+// fehl, nicht die Regel aufweichen, sondern den Code an die Regel anpassen — die Begründungen
+// stehen im Playbook.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+// Browser-Code, der nicht von uns stammt oder keine Stack-Oberfläche ist.
+const SKIP_DIRS = new Set(["node_modules", ".git", "sites", "agent", "docs", "test", "tests", "vendor"]);
+
+function walk(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(p, out);
+    else out.push(p);
+  }
+  return out;
+}
+
+const rel = (p) => path.relative(ROOT, p).split(path.sep).join("/");
+const all = walk(ROOT);
+// Browser-Skripte: alles unter <app>/public/ und shared/, dazu authbrand und dashboard.
+const browserJs = all.filter((p) => /\.js$/.test(p) && !/\.min\.js$/.test(p) && /^(\w[\w-]*\/public\/|shared\/|authbrand\/|dashboard\/)/.test(rel(p)));
+const appCss = all.filter((p) => /\.css$/.test(p) && /^\w[\w-]*\/public\//.test(rel(p)));
+const appPages = all.filter((p) => /^\w[\w-]*\/public\/index\.html$/.test(rel(p)));
+
+function codeLines(file) {
+  let inBlock = false;
+  return fs.readFileSync(file, "utf8").split("\n").map((line, i) => {
+    const t = line.trim();
+    if (inBlock) {
+      if (t.includes("*/")) inBlock = false;
+      return [i + 1, ""];
+    }
+    if (t.startsWith("/*") && !t.includes("*/")) {
+      inBlock = true;
+      return [i + 1, ""];
+    }
+    if (t.startsWith("//") || t.startsWith("*")) return [i + 1, ""];
+    return [i + 1, line];
+  });
+}
+
+test("keine Browser-Popups (alert/confirm/prompt) — stackDialog aus shared/dialog.js", () => {
+  const re = /(?<![\w$.])(?:window\.)?(alert|confirm|prompt)\s*\(/;
+  const hits = [];
+  for (const f of browserJs) {
+    for (const [n, line] of codeLines(f)) {
+      if (re.test(line)) hits.push(`${rel(f)}:${n}: ${line.trim().slice(0, 100)}`);
+    }
+  }
+  assert.deepEqual(hits, [], "Statt alert/confirm/prompt: stackDialog.notice/warn/error, await stackDialog.confirm(), await stackDialog.prompt()");
+});
+
+test("jede App-Seite lädt shared/dialog.js vor shared/app-shell.js", () => {
+  const bad = [];
+  for (const f of appPages) {
+    const s = fs.readFileSync(f, "utf8");
+    const shell = s.indexOf("/shared/app-shell.js");
+    if (shell < 0) continue;
+    const dialog = s.indexOf("/shared/dialog.js");
+    if (dialog < 0 || dialog > shell) bad.push(rel(f));
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("jede App mit Shell hat einen Seitenkopf (.view-header)", () => {
+  const bad = [];
+  for (const f of appPages) {
+    if (!fs.readFileSync(f, "utf8").includes("/shared/app-shell.js")) continue;
+    const dir = path.dirname(f);
+    const has = walk(dir).some((p) => /\.(js|html)$/.test(p) && fs.readFileSync(p, "utf8").includes("view-header"));
+    if (!has) bad.push(rel(dir));
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("Ankreuzfelder werden nur zentral gestaltet (Größe über --check-size)", () => {
+  const FORBIDDEN = /^(width|height|min-width|min-height|max-width|max-height|appearance|-webkit-appearance|background|background-color|border|border-color|border-radius|accent-color|flex|flex-grow|flex-shrink|flex-basis)$/;
+  const bad = [];
+  for (const f of appCss) {
+    const css = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = ruleRe.exec(css))) {
+      const selectors = m[1].split(",").map((s) => s.replace(/:not\([^)]*\)/g, "").trim());
+      const targetsCheckbox = selectors.some((s) => /input/.test(s) && /checkbox|radio/.test(s) && /input[^\s>+~]*$/.test(s.replace(/::?[\w-]+(\([^)]*\))?$/g, "")));
+      if (!targetsCheckbox) continue;
+      for (const decl of m[2].split(";")) {
+        const prop = decl.split(":")[0].trim().toLowerCase();
+        if (FORBIDDEN.test(prop)) bad.push(`${rel(f)}: ${m[1].trim().slice(0, 80)} { ${decl.trim()} }`);
+      }
+    }
+  }
+  assert.deepEqual(bad, [], "Ankreuzfelder nicht in App-CSS umgestalten; für eine andere Größe --check-size setzen");
+});

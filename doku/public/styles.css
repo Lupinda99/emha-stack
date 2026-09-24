@@ -133,7 +133,6 @@ main { display: flex; flex-direction: column; gap: var(--space-5); }
 .dialog-card select,
 .dialog-card textarea { width: 100%; }
 .dialog-card .checkbox-row { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
-.dialog-card .checkbox-row input { width: auto; }
 .dialog-card .checkbox-row label { margin: 0; font-weight: var(--fw-normal); }
 .dialog-card form > .field-group { margin-top: var(--space-5); }
 .dialog-card .field-group + .field-error { margin-top: var(--space-3); }
@@ -877,7 +876,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* Aufgabenlisten in Dokumenten (- [ ] / - [x]). Im Lesemodus sind die Kästchen
    anklickbar (documents-ui.js), in Vorschau und Druck bleiben sie gesperrt. */
 .md-body li.task { list-style: none; margin-left: -1.2em; display: flex; align-items: baseline; gap: 8px; }
-.md-body li.task > input[type="checkbox"] { width: auto; margin: 0; flex: none; }
+.md-body li.task > input[type="checkbox"] { margin: 0; }
 .md-body li.task > input[type="checkbox"]:not(:disabled) { cursor: pointer; }
 .md-body li.task > input[type="checkbox"]:checked + span { color: var(--muted); text-decoration: line-through; }
 .md-task-hint { font-size: var(--fs-xs); margin: var(--space-2) 0 var(--space-4); }
@@ -896,7 +895,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 .diff-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: 3px 0; }
 .diff-label { min-width: 9rem; font-weight: var(--fw-semibold); }
 .diff-conflict label { display: inline-flex; align-items: center; gap: 5px; font-weight: var(--fw-normal); margin: 0; }
-.diff-conflict input[type="radio"] { width: auto; margin: 0; }
+.diff-conflict input[type="radio"] { margin: 0; }
 
 .dup-group {
   border: 1px solid var(--border);

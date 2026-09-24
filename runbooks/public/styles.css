@@ -97,8 +97,8 @@
 .step-item:last-child { border-bottom: 0; }
 .step-check-wrap { display: flex; align-items: flex-start; padding-top: 2px; }
 /* Große Trefferfläche: das Ankreuzfeld selbst ist 24 px, die Beschriftung daneben ist mit klickbar. */
-/* tokens.css setzt input[type="checkbox"] auf 16 px (0,1,1) — die Klasse allein (0,1,0) verlöre. */
-input[type="checkbox"].step-check { width: 24px; height: 24px; margin: 0; cursor: pointer; flex: none; }
+/* Größe nur über --check-size (tokens.css nagelt width/height fest, UI-Playbook). */
+input[type="checkbox"].step-check { --check-size: 24px; margin: 0; cursor: pointer; }
 input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 .step-body { min-width: 0; }
 .step-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

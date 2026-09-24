@@ -300,12 +300,19 @@
         <input id="d7" list="d7-list" placeholder="Freitext oder Vorschlag"><datalist id="d7-list"><option value="Handwerk"><option value="Handel"><option value="Arztpraxis"></datalist>
         <span class="hint"><code>&lt;input list&gt;</code> + <code>&lt;datalist&gt;</code>. Die Liste zeichnet shared/combobox.js — nie eine eigene bauen.</span>
       </div>
-      <div class="cluster" style="font-size:var(--fs-sm)">
-        <label style="display:flex; gap:8px; align-items:center"><input type="checkbox"> Ankreuzfeld</label>
-        <label style="display:flex; gap:8px; align-items:center"><input type="checkbox" checked> gewählt</label>
-        <label style="display:flex; gap:8px; align-items:center"><input type="radio" name="d8"> Auswahlknopf</label>
-        <label style="display:flex; gap:8px; align-items:center"><input type="radio" name="d8" checked> gewählt</label>
+      <div class="cluster">
+        <label class="check"><input type="checkbox"> Ankreuzfeld</label>
+        <label class="check"><input type="checkbox" checked> gewählt</label>
+        <label class="check"><input type="checkbox" class="demo-indeterminate"> teilweise</label>
+        <label class="check"><input type="checkbox" disabled> gesperrt</label>
+        <label class="check" style="--check-size: 24px"><input type="checkbox" checked> groß (--check-size)</label>
+        <label class="check"><input type="radio" name="d8"> Auswahlknopf</label>
+        <label class="check"><input type="radio" name="d8" checked> gewählt</label>
+        <label class="switch-line"><input type="checkbox" role="switch" checked> Schalter</label>
       </div>
+      <pre><code>&lt;label class="check"&gt;&lt;input type="checkbox"&gt; Text&lt;/label&gt;
+&lt;label class="switch-line"&gt;&lt;input type="checkbox" role="switch"&gt; Text&lt;/label&gt;
+/* Größe nur so, nie width/height: */  .checkliste input[type="checkbox"] { --check-size: 24px; }</code></pre>
       <fieldset class="field-group">
         <legend>Thematische Gruppe</legend>
         <div class="field"><label for="d6">Feld in der Gruppe</label><input id="d6" type="text"></div>
@@ -649,6 +656,22 @@ window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
          Genau so ist die Monitorliste erst unbedienbar geworden.</p>
     </div>
 
+    <h3>Rückfrage, Eingabe, Meldung</h3>
+    <p>Nie <code>alert()</code>, <code>confirm()</code>, <code>prompt()</code> — dafür
+       <code>/shared/dialog.js</code>. Ausprobieren:</p>
+    <div class="demo block">
+      <div class="cluster">
+        <button type="button" class="btn btn-secondary" data-demo="confirm">Rückfrage</button>
+        <button type="button" class="btn btn-secondary" data-demo="danger">Löschen-Rückfrage</button>
+        <button type="button" class="btn btn-secondary" data-demo="prompt">Eingabe</button>
+        <button type="button" class="btn btn-secondary" data-demo="notice">Meldung</button>
+        <button type="button" class="btn btn-secondary" data-demo="error">Fehler</button>
+      </div>
+      <pre><code>if (!(await stackDialog.confirm(`Schrank „${name}" löschen?`))) return;
+const name = await stackDialog.prompt("Name des Ordners:", { title: "Neuer Ordner", confirmLabel: "Anlegen" });
+stackDialog.notice("Gespeichert.");  stackDialog.warn("…");  stackDialog.error(err.message);</code></pre>
+    </div>
+
     <h3>Sidepanel und Sheet</h3>
     <p>Detail <em>neben</em> dem Zusammenhang statt an seiner Stelle (<code>.sidepanel</code>,
        rechts) und das Menü von unten für den Daumen (<code>.sheet</code>). Beide sind modal:
@@ -798,6 +821,7 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
 
 </main>
 <script src="/shared/fold.js"></script>
+<script src="/shared/dialog.js"></script>
 <script src="/shared/combobox.js"></script>
 <script src="/shared/design.js"></script>
 </body>

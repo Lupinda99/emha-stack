@@ -477,7 +477,7 @@ code {
   cursor: pointer;
   font-size: var(--fs-sm);
 }
-.import-preview-row input[type="checkbox"] { margin-top: 3px; width: auto; flex-shrink: 0; }
+.import-preview-row input[type="checkbox"] { margin-top: 3px; }
 
 /* --- KI-Assistent ---------------------------------------------------------
    know hat diesen eigenen Assistenten statt des stackweiten Ops-Widgets: er

@@ -781,7 +781,7 @@
   async function deleteTag(t) {
     if (!t) return;
     const who = t.count ? " Er wird bei " + t.count + " Kunden entfernt." : "";
-    if (!window.confirm("Tag „" + t.name + "“ löschen?" + who)) return;
+    if (!(await stackDialog.confirm("Tag „" + t.name + "“ löschen?" + who))) return;
     try {
       await api("/api/tools/customers/tags/" + encodeURIComponent(t.name), { method: "DELETE" });
       toast("Tag „" + t.name + "“ gelöscht.");

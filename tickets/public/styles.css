@@ -143,13 +143,13 @@ button.kpi:hover { background: var(--accent-wash); }
 .checklist { list-style: none; margin: 0; padding: 0; }
 .check-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) 0; border-top: 1px solid var(--border); }
 .check-item:first-child { border-top: 0; }
-.check-item input[type="checkbox"] { width: 24px; height: 24px; flex: 0 0 24px; margin: 0; cursor: pointer; }
+.check-item input[type="checkbox"] { --check-size: 24px; margin: 0; cursor: pointer; }
 .check-item label { flex: 1; min-width: 0; margin: 0; cursor: pointer; font-weight: var(--fw-normal); }
 .check-item.is-done label { text-decoration: line-through; color: var(--muted); }
 .check-meta { font-size: var(--fs-xs); white-space: nowrap; }
 /* Beschriftung mit Ankreuzfeld in einer Zeile (Kommentarform, Dialoge). */
 .check-line { display: flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
-.check-line input[type="checkbox"] { width: 20px; height: 20px; flex: 0 0 20px; margin: 0; }
+.check-line input[type="checkbox"] { --check-size: 20px; margin: 0; }
 
 /* Anhänge. */
 .file-list { list-style: none; margin: 0; padding: 0; }
@@ -275,7 +275,7 @@ button.kpi:hover { background: var(--accent-wash); }
    das Ticket, statt es auszuwählen (Review 2, E3). Auf dem Telefon wird die Zelle zu einem
    eigenen Block, dort ist der Rand entsprechend breiter. */
 .data-table .select-cell { width: 40px; position: relative; z-index: 1; }
-.data-table .select-cell input[type="checkbox"] { width: 24px; height: 24px; margin: 0; cursor: pointer; }
+.data-table .select-cell input[type="checkbox"] { --check-size: 24px; margin: 0; cursor: pointer; }
 .bulk-bar {
   display: flex;
   flex-wrap: wrap;
@@ -630,35 +630,7 @@ tr.is-inactive td { color: var(--muted); }
 .dialog-card .fold > summary .fold-count { font-size: var(--fs-xs); }
 .done-toggle { border: 1px dashed var(--border); border-radius: var(--radius-md); padding: var(--space-3); }
 .done-toggle > .stack { margin-top: var(--space-3); }
-.switch-line { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--fs-sm); }
-.switch-line input[type="checkbox"] {
-  appearance: none;
-  flex: none;
-  width: 40px;
-  height: 22px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong, var(--border));
-  background: var(--surface-2, var(--bg));
-  position: relative;
-  cursor: pointer;
-  transition: background var(--dur-1) var(--ease-out);
-}
-.switch-line input[type="checkbox"]::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--muted);
-  transition: transform var(--dur-1) var(--ease-out);
-}
-.switch-line input[type="checkbox"]:checked { background: var(--accent-solid); border-color: var(--accent-solid); }
-/* Der zentrale Haken (tokens.css, ::before) gehört nicht in den Schalter. */
-.switch-line input[type="checkbox"]::before { content: none; }
-.switch-line input[type="checkbox"]:checked::after { transform: translateX(18px); background: #fff; }
-.switch-line input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Schalter .switch-line: zentral in shared/tokens.css. */
 
 /* --- Leistungsnachweis je Zeitart --------------------------------------------------------------- */
 .report-actions { margin-bottom: var(--space-3); }
@@ -666,9 +638,6 @@ tr.is-inactive td { color: var(--muted); }
 .report-table tbody + tbody .group-row th { border-top: 2px solid var(--border); }
 .report-table tfoot th, .report-table tfoot td { border-top: 2px solid var(--border); }
 
-@media (prefers-reduced-motion: reduce) {
-  .switch-line input[type="checkbox"], .switch-line input[type="checkbox"]::after { transition: none; }
-}
 
 /* Leistungsnachweis-Kopf für den Druck. */
 .report-head { display: none; }

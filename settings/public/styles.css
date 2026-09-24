@@ -31,8 +31,6 @@
 .nowrap { white-space: nowrap; }
 
 /* Ankreuzfelder mit Beschriftung in einer Zeile (Formularfelder selbst brauchen keine Klasse). */
-.check { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); min-height: 32px; }
-.check[hidden] { display: none; }
 .kind-choice { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
 
 .form-actions { display: flex; gap: var(--space-2); }

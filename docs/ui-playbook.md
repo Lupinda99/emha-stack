@@ -7,7 +7,8 @@ niemand ein Problem zum zweiten Mal löst.
 
 ## 1. Aufbau jeder Ansicht
 
-1. `.view-header`: Brotkrume, H1, höchstens zwei Knöpfe, dazu genau ein „Mehr"-Menü
+1. `.view-header` — in JEDER App, auch in einfachen Werkzeugen (H1 und Einleitung stehen darin,
+   nicht in der ersten Karte): Brotkrume, H1, höchstens zwei Knöpfe, dazu genau ein „Mehr"-Menü
    (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …).
 2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches.
 3. Dann Werkzeugleiste (`.toolbar`/`.filter-bar`): Suche und Filter **linksbündig in einer Reihe**,
@@ -33,10 +34,48 @@ niemand ein Problem zum zweiten Mal löst.
 | Freitext mit Vorschlägen (Branche, Kategorie, Rolle) | `<input list>` + `<datalist>` — die Liste zeichnet `shared/combobox.js` |
 | 2–3 Werte, die man ständig umschaltet (Ansicht, Zeitraum) | Segmentknöpfe `.tabs.is-pills` |
 | Filter mit Mehrfachauswahl (Status, Gruppen) | Chips `.chip[aria-pressed]` |
-| Ja/Nein | Ankreuzfeld (zentral gestaltet, grau/Akzent + Haken) |
+| Ja/Nein | Ankreuzfeld `<label class="check"><input type="checkbox"> Text</label>` (zentral gestaltet, grau/Akzent + Haken) |
+| An/Aus mit sofortiger Wirkung (Schalter) | `<label class="switch-line"><input type="checkbox" role="switch"> Text</label>` |
 
 Nie: eigene Dropdown-Komponenten, eigene `select`-Farben, Segmentleisten über die ganze Breite
 für vier und mehr Werte (die gehören in ein `<select>`).
+
+## 3a. Ankreuzfelder und Schalter
+
+- Immer das echte `<input type="checkbox">` (bzw. `radio`) in einer Beschriftung — Aussehen,
+  Haken, Zustände (`:checked`, `:indeterminate`, `:hover`, `:disabled`) und Größe kommen
+  ausschließlich aus `shared/tokens.css`.
+- App-CSS setzt an Ankreuzfeldern **nie** `width`, `height`, `min-/max-*`, `appearance`,
+  `background`, `border`, `accent-color` oder `flex`. Eine andere Größe (große Abhakfelder in
+  Checklisten, Tabellenauswahl) nur über `--check-size: 24px` am Feld oder Eltern-Element.
+- Warum so streng: die Grundregel hat bewusst Attributgewicht, damit `input { width: 100% }`
+  der Apps sie nicht aushebelt. Zustandsregeln mit weniger Gewicht verloren (angekreuzte Felder
+  sahen leer aus), App-Regeln mit gleichem Gewicht machten Kästchen zu Balken (2026-09-24).
+  Deshalb sind Breite/Höhe zentral festgenagelt und Zustände tragen dasselbe Gewicht plus
+  Pseudoklasse.
+- Schalter `.switch-line` ist ein zentrales Bauteil (kein Haken, wandernder Knopf); der Zustand
+  steht zusätzlich im Text bzw. `aria-checked`.
+
+## 3b. Rückfragen, Eingaben und Meldungen
+
+Nie `alert()`, `confirm()` oder `prompt()` — sie blockieren die ganze Seite (auch
+Browser-Automatisierung), sehen fremd aus und lassen sich nicht gestalten. Stattdessen
+`shared/dialog.js` (auf jeder Seite vor `app-shell.js` geladen):
+
+```js
+if (!(await stackDialog.confirm(`Gerät „${name}" löschen?`))) return;       // true/false
+const name = await stackDialog.prompt("Name des Ordners:", { title: "Neuer Ordner", value: "", confirmLabel: "Anlegen" });  // string oder null
+stackDialog.error(err.message);     // Toast „✕ …", 10 s
+stackDialog.warn("Keine Updates ausgewählt.");   // „! …"
+stackDialog.notice("3 Datensätze übernommen.");
+```
+
+- `confirm` leitet Knopfwort und Gefahr aus dem Text ab („… löschen?" → roter Knopf „Löschen",
+  Fokus auf „Abbrechen"); ausdrücklich über `{ title, confirmLabel, cancelLabel, danger }`.
+- Die Frage nennt das Objekt und die Folge („… in den Papierkorb legen? Lässt sich 30 Tage
+  wiederherstellen."), nicht nur „Sind Sie sicher?".
+- Aufrufende Funktion muss `async` sein. Liegt schon ein App-Dialog offen, bekommt er danach
+  seine Fokusfalle zurück.
 
 ## 4. Formularfelder
 
@@ -65,7 +104,14 @@ eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Da
 Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben. Wird es eng, rücken
 sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger).
 
-## 8. Ablauf für Änderungen
+## 8. Automatisch geprüft
+
+`scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und
+lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
+`app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS. Schlägt
+die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
+
+## 9. Ablauf für Änderungen
 
 1. Feedback sammeln: Screenshot + ein Satz je Punkt (Ordner `emha-feedback`) oder Liste im Chat.
 2. Gruppieren: (a) zentral in `shared/` für alle Apps, (b) pro App, (c) Geschmacksfragen.
