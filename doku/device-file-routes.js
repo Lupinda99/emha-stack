@@ -182,11 +182,15 @@ async function queryDeviceFileItems(pool, customerId) {
               a.id AS agent_id,
               (SELECT count(*)::int FROM rmm_alerts al
                 WHERE al.general_device_id = gd.id AND al.status IN ('open', 'acknowledged')) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_sync_suggestions s
-                WHERE s.general_device_id = gd.id AND s.status = 'pending') AS patches_open
+              (SELECT count(*)::int FROM rmm_device_patches dp
+                WHERE dp.agent_id IN (SELECT ra2.id FROM rmm_agents ra2
+                                       WHERE ra2.general_device_id = gd.id AND ra2.status <> 'revoked')
+                  AND dp.status IN ('detected', 'installing')) AS patches_open
          FROM general_devices gd
          LEFT JOIN locations l ON l.id = gd.location_id
-         LEFT JOIN rmm_agents a ON a.general_device_id = gd.id AND a.status <> 'revoked'
+         LEFT JOIN LATERAL (SELECT ra.id FROM rmm_agents ra
+                     WHERE ra.general_device_id = gd.id AND ra.status <> 'revoked'
+                     ORDER BY ra.id DESC LIMIT 1) a ON true
         WHERE gd.customer_id = $1
         ORDER BY lower(gd.name)`,
       [customerId]
@@ -252,13 +256,17 @@ async function queryDeviceFileItemsAllCustomers(pool, { activeOnly = false, limi
               a.id AS agent_id,
               (SELECT count(*)::int FROM rmm_alerts al
                 WHERE al.general_device_id = gd.id AND al.status IN ('open', 'acknowledged')) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_sync_suggestions s
-                WHERE s.general_device_id = gd.id AND s.status = 'pending') AS patches_open,
+              (SELECT count(*)::int FROM rmm_device_patches dp
+                WHERE dp.agent_id IN (SELECT ra2.id FROM rmm_agents ra2
+                                       WHERE ra2.general_device_id = gd.id AND ra2.status <> 'revoked')
+                  AND dp.status IN ('detected', 'installing')) AS patches_open,
               c.id AS customer_id, c.name AS customer_name
          FROM general_devices gd
          JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL${activeSql}
          LEFT JOIN locations l ON l.id = gd.location_id
-         LEFT JOIN rmm_agents a ON a.general_device_id = gd.id AND a.status <> 'revoked'
+         LEFT JOIN LATERAL (SELECT ra.id FROM rmm_agents ra
+                     WHERE ra.general_device_id = gd.id AND ra.status <> 'revoked'
+                     ORDER BY ra.id DESC LIMIT 1) a ON true
         ORDER BY lower(gd.name)
         LIMIT $1`,
       [limit]
