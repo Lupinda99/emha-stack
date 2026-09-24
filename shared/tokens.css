@@ -698,6 +698,16 @@ input[type="checkbox"], input[type="radio"] {
   cursor: pointer;
   transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
 }
+/* Maße mechanisch festnageln: App-Regeln wie `.dialog-card input { width: 100% }` oder
+   `.x input { flex: 1 }` haben dasselbe Gewicht wie die Regel oben, stehen aber später und machten
+   aus Kästchen einen Balken über die ganze Breite (doku, Dialog „Regel anlegen", 2026-09-24). */
+input[type="checkbox"], input[type="radio"] {
+  width: 16px !important;
+  height: 16px !important;
+  flex-grow: 0 !important;
+  flex-shrink: 0 !important;
+  flex-basis: auto !important;
+}
 input:where([type="checkbox"]) { border-radius: 4px; }
 input:where([type="radio"]) { border-radius: 50%; }
 input:where([type="checkbox"])::before {

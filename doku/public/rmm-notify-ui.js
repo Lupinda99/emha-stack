@@ -105,7 +105,6 @@ async function editNotifyRule(rule, customers) {
         <div class="field"><label for="nr-channel">Kanal</label><select id="nr-channel">${Object.entries(NOTIFY_CHANNELS).map(([k, l]) => `<option value="${k}" ${r.channel === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label for="nr-sev">Ab Schwere</label><select id="nr-sev">${Object.entries(NOTIFY_SEVERITY).map(([k, l]) => `<option value="${k}" ${r.min_severity === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       </div>
-      <p class="hint" data-hint style="margin:0;"></p>
       <div class="field" data-for="email"><label for="nr-recipients">Empfänger</label><input id="nr-recipients" maxlength="1000" value="${escapeHtml(r.recipients || "")}" placeholder="bereitschaft@firma.de, rmm-admin"></div>
       <div class="field" data-for="url"><label for="nr-url">Adresse${rule && r.channel !== "email" && r.target_host ? ` (gespeichert: ${escapeHtml(r.target_host)} — leer lassen zum Behalten)` : ""}</label>
         <div class="input-with-actions"><input id="nr-url" type="password" class="mono" autocomplete="off" maxlength="1000" placeholder="https://…">
@@ -115,6 +114,7 @@ async function editNotifyRule(rule, customers) {
         <div class="input-with-actions"><input id="nr-token" type="password" class="mono" autocomplete="off" maxlength="500">
           <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-token" title="Anzeigen">${EYE_ICON}</button>
           <button type="button" class="btn-icon pw-copy-btn" data-target="nr-token" title="Kopieren">${COPY_ICON}</button></div></div>
+      <p class="hint" data-hint style="margin:0;"></p>
       <div class="field"><label for="nr-customer">Gilt für</label><select id="nr-customer"><option value="">alle Kunden</option>
         ${customers.map((c) => `<option value="${c.id}" ${r.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
       <div class="field-row">
