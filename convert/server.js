@@ -4,6 +4,7 @@ const fs = require("fs");
 const fsp = fs.promises;
 const crypto = require("crypto");
 const { execFile } = require("child_process");
+const { videoArgs } = require("./videoopts");
 const multer = require("multer");
 const sharp = require("sharp");
 const archiver = require("archiver");
@@ -252,6 +253,8 @@ async function runConversion(job, target, body, outPath) {
     args.push("-i", job.path);
     const duration = parseFloat(body.duration);
     if (Number.isFinite(duration) && duration > 0) args.push("-t", String(duration));
+    // Verkleinern (Auflösung/Qualität/Bildrate/Ton), siehe videoopts.js.
+    args.push(...videoArgs(body, target));
     args.push(outPath);
     await runFfmpeg(args);
   } else {

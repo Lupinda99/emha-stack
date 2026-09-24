@@ -89,6 +89,36 @@
             <label for="opt-duration">Dauer <span class="muted">(optional, Sekunden — leer = bis Ende)</span></label>
             <input id="opt-duration" type="number" min="0.1" step="0.1" placeholder="ganzes Video">
           </div>
+          <div class="options-row">
+            <label for="opt-height">Auflösung</label>
+            <select id="opt-height">
+              <option value="">wie Original</option>
+              <option value="1080">höchstens 1080p (Full HD)</option>
+              <option value="720">höchstens 720p (HD)</option>
+              <option value="480">höchstens 480p</option>
+              <option value="360">höchstens 360p</option>
+            </select>
+          </div>
+          <div class="options-row">
+            <label for="opt-vquality">Qualität</label>
+            <select id="opt-vquality">
+              <option value="">automatisch</option>
+              <option value="hoch">hoch (größer)</option>
+              <option value="mittel">mittel</option>
+              <option value="klein">klein (für E-Mail)</option>
+            </select>
+          </div>
+          <div class="options-row">
+            <label for="opt-fps">Bildrate</label>
+            <select id="opt-fps">
+              <option value="">wie Original</option>
+              <option value="30">30 Bilder/s</option>
+              <option value="25">25 Bilder/s</option>
+              <option value="24">24 Bilder/s</option>
+            </select>
+          </div>
+          <label class="check"><input type="checkbox" id="opt-mute"> Ton entfernen</label>
+          <p class="muted small">Es wird nur verkleinert, nie vergrößert. „Klein“ und 480p ergeben meist eine Datei, die per E-Mail passt.</p>
         </div>
       `;
     }
@@ -227,6 +257,13 @@
             const duration = document.getElementById("opt-duration").value;
             if (start) options.start = start;
             if (duration) options.duration = duration;
+            const height = document.getElementById("opt-height").value;
+            const vquality = document.getElementById("opt-vquality").value;
+            const fps = document.getElementById("opt-fps").value;
+            if (height) options.height = height;
+            if (vquality) options.quality = vquality;
+            if (fps) options.fps = fps;
+            if (document.getElementById("opt-mute").checked) options.mute = "1";
           } else {
             const sampleRate = document.getElementById("opt-samplerate").value;
             const channels = document.getElementById("opt-channels").value;
@@ -319,6 +356,13 @@
             const duration = document.getElementById("opt-duration").value;
             if (start) options.start = start;
             if (duration) options.duration = duration;
+            const height = document.getElementById("opt-height").value;
+            const vquality = document.getElementById("opt-vquality").value;
+            const fps = document.getElementById("opt-fps").value;
+            if (height) options.height = height;
+            if (vquality) options.quality = vquality;
+            if (fps) options.fps = fps;
+            if (document.getElementById("opt-mute").checked) options.mute = "1";
           } else {
             const sampleRate = document.getElementById("opt-samplerate").value;
             const channels = document.getElementById("opt-channels").value;

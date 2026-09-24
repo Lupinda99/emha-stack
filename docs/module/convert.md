@@ -23,7 +23,7 @@ Mitglieder der Authentik-Gruppe `tool-convert` (Superuser immer). Keine feinere 
   Metadaten entfernen.
 - **Audio**: MP3, WAV, OGG, FLAC, AAC mit Abtastrate, Kanälen, Bittiefe; Voreinstellung
   „3CX-Ansage" (WAV, 8 kHz, mono).
-- **Video**: MP4, WebM, MOV, AVI, zuschneiden (Start/Dauer).
+- **Video**: MP4, WebM, MOV, AVI, zuschneiden (Start/Dauer), verkleinern (Auflösung bis 360p, Qualität, Bildrate, Ton entfernen).
 - **Dokumente ↔ PDF** (LibreOffice); **PDF-Werkzeuge**: zusammenfügen (sortierbar, auch per
   Touch), teilen, Seiten entfernen, drehen, komprimieren, in Bilder und aus Bildern, Metadaten
   ansehen/ändern/entfernen, Passwort setzen/entfernen.
@@ -57,5 +57,5 @@ Keine — ohne Datenbestand nicht nötig.
 ## Grenzen / nicht enthalten
 
 - Große Image (Debian mit LibreOffice, Poppler, Ghostscript, qpdf, Tesseract, ffmpeg, libheif).
-- Video nur zuschneiden und Format wechseln, keine Auflösungsänderung.
+- Video wird nur verkleinert, nie vergrößert; kein Schnitt mehrerer Stellen.
 - Keine Sprachausgabe (→ speak), keine Etiketten (→ labels), keine Dateifreigabe (→ share).
