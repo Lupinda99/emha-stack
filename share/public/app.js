@@ -209,8 +209,8 @@ function renderCreatePanel() {
           <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
         </div>
       </div>
-      <label for="opt-ticket-url" class="label">Ticket-URL <span class="muted">(optional, für den Link zurück)</span></label>
-      <input type="url" id="opt-ticket-url" maxlength="500" placeholder="https://tickets…" value="${escapeHtml(prefill.ticketUrl)}">
+      <!-- Die Ticket-URL setzt nur der Sprung aus tickets („Datei sicher teilen“); von Hand reicht die Nummer. -->
+      <input type="hidden" id="opt-ticket-url" value="${escapeHtml(prefill.ticketUrl)}">
       ${
         me.smtpConfigured
           ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
