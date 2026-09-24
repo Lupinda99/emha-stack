@@ -1553,7 +1553,9 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .menu-item:hover { background: var(--accent-wash); color: var(--accent); }
 .menu-item:focus-visible { background: var(--accent-wash); color: var(--accent); }
 
-/* „⋯ Mehr"-Menü im Ansichtskopf (shared/more-menu.js): alles, was nicht täglich gebraucht wird. */
+/* „⋯ Mehr"-Menü im Ansichtskopf (shared/more-menu.js): alles, was nicht täglich gebraucht wird.
+   Geöffnet setzt more-menu.js die Liste fest ans Fenster (position: fixed) und klappt sie nach oben
+   auf, wenn unten kein Platz ist — die Werte hier gelten nur als Rückfall ohne Skript. */
 .more-menu { position: relative; display: inline-block; }
 .more-menu-list {
   position: absolute;
