@@ -1,0 +1,81 @@
+// Signierter Kontext fürs Kundenportal (Review 2026-09-24, Befund 2). Ersetzt die früheren
+// Klartext-Header X-Portal-Customer/-Contact/-Scope, die tickets ungeprüft übernahm -- ein
+// kompromittiertes Portal hätte sie frei erfinden können. Stattdessen stellt customers beim
+// Live-Check (GET /api/internal/portal/contacts/:id, lib/portal-internal.js) eine kurzlebige,
+// HMAC-signierte Bestätigung aus. Das Portal reicht sie nur unverändert durch (lib/tickets-
+// client.js, Header X-Portal-Context); tickets verifiziert sie selbst mit demselben Geheimnis.
+//
+// Eigenes Geheimnis PORTAL_CONTEXT_SECRET -- NUR customers (signiert) und tickets (prüft) kennen
+// es, nicht das Portal selbst (sonst könnte ein kompromittiertes Portal sich seinen eigenen
+// Kontext ausstellen).
+//
+// KANONISCHE DATEI: dieselbe byteidentische Kopie liegt unter tickets/lib/portal-context.js
+// (customers/test/portal-context-copy.test.js wacht darüber). Nie eine Kopie allein ändern.
+//
+// Format: base64url(JSON-Nutzlast) + "." + HMAC-SHA256(Nutzlast, Geheimnis) in Hex. Keine
+// bestehende JWT-Bibliothek nötig (keine npm-Abhängigkeit) -- die Nutzlast ist winzig und fest.
+"use strict";
+const crypto = require("crypto");
+
+const MAX_TTL_MS = 60 * 1000;
+const DEFAULT_TTL_MS = 30 * 1000;
+const MAX_TOKEN_LEN = 2000;
+
+function b64urlEncode(str) {
+  return Buffer.from(str, "utf8").toString("base64url");
+}
+function b64urlDecode(str) {
+  return Buffer.from(str, "base64url").toString("utf8");
+}
+
+function hmac(secret, payloadB64) {
+  return crypto.createHmac("sha256", String(secret || "")).update(payloadB64, "utf8").digest("hex");
+}
+
+// Stellt einen neuen Kontext aus. `ttlMs` höchstens MAX_TTL_MS (Vorgabe entscheidungsgemäß 60 s,
+// siehe Review-Beschluss) -- der Token lebt nur den einen Augenblick zwischen dem Live-Check in
+// customers und dem unmittelbar folgenden Aufruf von portal an tickets.
+function sign({ contactCentralId, customerCentralId, scope, portalEnabledAt = null }, secret, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
+  if (!secret) return null;
+  const exp = now + Math.min(Math.max(1, ttlMs), MAX_TTL_MS);
+  const payload = { contactCentralId, customerCentralId, scope, portalEnabledAt, exp };
+  const payloadB64 = b64urlEncode(JSON.stringify(payload));
+  const sig = hmac(secret, payloadB64);
+  return `${payloadB64}.${sig}`;
+}
+
+// Prüft einen Kontext-Token: Format, Signatur (zeitkonstant), Ablauf, Pflichtfelder. Liefert bei
+// jeder Form von "ungültig" schlicht `null` -- der Aufrufer behandelt das wie "kein Kontext" (404),
+// nie mit einer unterschiedlichen Fehlermeldung (kein Seitenkanal für "fast richtig").
+function verify(token, secret, { now = Date.now() } = {}) {
+  if (!secret || typeof token !== "string" || !token || token.length > MAX_TOKEN_LEN) return null;
+  const dot = token.indexOf(".");
+  if (dot === -1) return null;
+  const payloadB64 = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const want = hmac(secret, payloadB64);
+  const gotBuf = Buffer.from(sig);
+  const wantBuf = Buffer.from(want);
+  if (gotBuf.length !== wantBuf.length || !crypto.timingSafeEqual(gotBuf, wantBuf)) return null;
+  let payload;
+  try {
+    payload = JSON.parse(b64urlDecode(payloadB64));
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== "object") return null;
+  const { contactCentralId, customerCentralId, scope, exp } = payload;
+  if (typeof contactCentralId !== "string" || !contactCentralId) return null;
+  if (typeof customerCentralId !== "string" || !customerCentralId) return null;
+  if (scope !== "own" && scope !== "all") return null;
+  if (!Number.isFinite(exp) || exp <= now) return null;
+  if (payload.portalEnabledAt != null && !Number.isFinite(payload.portalEnabledAt)) return null;
+  return {
+    contactCentralId,
+    customerCentralId,
+    scope,
+    portalEnabledAt: Number.isFinite(payload.portalEnabledAt) ? payload.portalEnabledAt : null,
+  };
+}
+
+module.exports = { sign, verify, MAX_TTL_MS };

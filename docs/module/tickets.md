@@ -710,17 +710,23 @@ braucht dafür einen `@public`-Matcher auf
 
 ### Kundenportal (`/api/internal/portal/*`)
 
-Seit 2026-09-24 (Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`, Schritt 1+2):
-eigene, **nur lesende** interne Endpunkte für die App `portal` (Ticketliste, Ticketdetail,
-Anhang-Download), Geheimnis `PORTAL_API_SECRET` — bewusst getrennt von `CUSTOMERS_INTERNAL_SECRET`
-oben und von der übrigen internen API (immer 404, nie 403, bei falschem/fehlendem Secret). Jede
-Abfrage filtert in SQL auf `customers.central_id` (→ lokale `customer_id`) und bei Zugang „eigene
-Tickets" zusätzlich auf `tickets.contact_central_id`. Ausgeliefert wird ausschließlich eine feste
-Feldliste (nie Zuständige, Zeiten, interne Notizen/Anhänge, Verträge, `public_token`); nach außen
-zählen opake Kennungen (`tickets.portal_ref`, `attachments.portal_ref`, UUIDv4), nie die
-fortlaufende Ticketnummer. Implementierung: `lib/portal-internal.js`, Details siehe
-`docs/module/portal.md`. Schreibende Endpunkte (Ticket anlegen, antworten) sind Schritt 3 und noch
-nicht gebaut.
+Seit 2026-09-24 (Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`, Schritt 1+2,
+Sicherheitsreview Spec §10): eigene, **nur lesende** interne Endpunkte für die App `portal`
+(Ticketliste, Ticketdetail, Anhang-Download), Geheimnis `PORTAL_API_SECRET` — bewusst getrennt von
+`CUSTOMERS_INTERNAL_SECRET` oben und von der übrigen internen API (immer 404, nie 403, bei
+falschem/fehlendem Secret). Wer der anfragende Kontakt ist, kommt nicht als Klartext-Header,
+sondern als kurzlebige, signierte Bestätigung (`X-Portal-Context`, Geheimnis
+`PORTAL_CONTEXT_SECRET`, das nur customers und tickets kennen), die customers beim Live-Check
+ausstellt. Jede Abfrage filtert in SQL auf `customers.central_id` (→ lokale `customer_id`), bei
+Zugang „eigene Tickets" zusätzlich auf `tickets.contact_central_id`, und auf den **Stichtag**: nur
+Tickets ab dem Einschalten des Portals für diesen Kunden (`customers.portal_enabled_at`, kommt über
+denselben signierten Kontext) oder einzeln freigegebene (`tickets.portal_visible`, Schalter „Im
+Kundenportal sichtbar" in der Ticketakte, nur sichtbar, wenn der Kunde ein Portal hat). Ausgeliefert
+wird ausschließlich eine feste Feldliste (nie Zuständige, Zeiten, interne Notizen/Anhänge, Verträge,
+`public_token`); nach außen zählen opake Kennungen (`tickets.portal_ref`, `attachments.portal_ref`,
+UUIDv4), nie die fortlaufende Ticketnummer. Implementierung: `lib/portal-internal.js`,
+`lib/portal-context.js`, `lib/customer-portal-status.js`; Details siehe `docs/module/portal.md`.
+Schreibende Endpunkte (Ticket anlegen, antworten) sind Schritt 3 und noch nicht gebaut.
 
 ## Umgebungsvariablen
 
@@ -731,6 +737,7 @@ nicht gebaut.
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte), `know` (Wissenseinträge) und `runbooks` (Runbook-Vorschlag/-Start); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte-/Wissens-/Runbook-Baustein ausgeblendet |
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
 | `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, nur lesend); leer = diese Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
+| `PORTAL_CONTEXT_SECRET` | optional | Prüft den signierten Portal-Kontext (wer fragt, für welchen Kunden, seit wann); leer = kein gültiger Kontext möglich, das Portal zeigt dann keine Tickets. Nur customers und tickets kennen dieses Geheimnis |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |
 | `RUNBOOKS_URL` | optional (Standard `http://runbooks:3000`) | Basis-URL von runbooks für Vorschlag, Start und Fortschritt (`lib/runbooks-client.js`) |

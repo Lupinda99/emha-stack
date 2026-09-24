@@ -14,14 +14,16 @@ const express = require("express");
 const crypto = require("crypto");
 const { normalizeEmail } = require("./normalize");
 const logos = require("./customer-logos");
+const portalContext = require("./portal-context");
 
 const EMAIL_MAX = 254;
+const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
 
 function sha256Hex(s) {
   return crypto.createHash("sha256").update(String(s), "utf8").digest("hex");
 }
 
-function createPortalInternalRouter({ db }) {
+function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET }) {
   const router = express.Router();
   router.use(express.json({ limit: "8kb" }));
 
@@ -43,7 +45,7 @@ function createPortalInternalRouter({ db }) {
     `SELECT c.id, c.customer_id, c.name, c.email, c.deleted_at, c.portal_access,
             cu.name AS customer_name, cu.number AS customer_number, cu.status AS customer_status,
             cu.deleted_at AS customer_deleted_at, cu.merged_into AS customer_merged_into,
-            cu.portal_enabled AS customer_portal_enabled
+            cu.portal_enabled AS customer_portal_enabled, cu.portal_enabled_at AS customer_portal_enabled_at
        FROM contacts c JOIN customers cu ON cu.id = c.customer_id
       WHERE c.id = ?`
   );
@@ -74,17 +76,34 @@ function createPortalInternalRouter({ db }) {
       !row.customer_merged_into &&
       row.customer_status === "aktiv";
     if (!eligible) return res.status(404).json({ error: "Nicht gefunden" });
+    // Review 2026-09-24, Befund 2: EINE kurzlebige, HMAC-signierte Bestätigung statt der früheren
+    // Klartext-Header — trägt central_id-Kennungen (nicht die lokalen customers/contacts-IDs, die
+    // kennt nur diese Datenbank), den Zugriffsumfang und den Stichtag (Befund 1). Ohne
+    // PORTAL_CONTEXT_SECRET (fehlkonfiguriert) gibt es keinen Kontext -- portal kann dann nichts
+    // mehr bei tickets abrufen, statt mit einem Klartext-Ersatz weiterzumachen.
+    const scope = row.portal_access === "all" ? "all" : "own";
+    const context = portalContext.sign(
+      {
+        contactCentralId: row.id,
+        customerCentralId: row.customer_id,
+        scope,
+        portalEnabledAt: row.customer_portal_enabled_at || null,
+      },
+      contextSecret
+    );
     res.json({
       contactId: row.id,
       customerId: row.customer_id,
       name: row.name,
       emailHash: row.email ? sha256Hex(normalizeEmail(row.email)) : null,
       access: row.portal_access,
+      context,
       customer: {
         id: row.customer_id,
         name: row.customer_name,
         number: row.customer_number,
         portalEnabled: !!row.customer_portal_enabled,
+        portalEnabledAt: row.customer_portal_enabled_at || null,
         status: row.customer_status,
         deleted: !!row.customer_deleted_at,
         mergedInto: row.customer_merged_into || null,

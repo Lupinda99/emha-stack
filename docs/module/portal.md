@@ -1,9 +1,9 @@
 # portal — Kundenportal
 
 Status: **Schritt 1+2 (Datenbasis, Anmeldung, Ticketliste/-detail nur lesend)**, live seit
-2026-09-24. Schritt 3 (neues Ticket anlegen, antworten, Anhänge hochladen) ist noch nicht gebaut —
-das Portal kann bislang nur zeigen, nicht schreiben. Konzept:
-`docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
+2026-09-24, danach ein Sicherheitsreview mit Nachbesserungen (Spec §10). Schritt 3 (neues Ticket
+anlegen, antworten, Anhänge hochladen) ist noch nicht gebaut — das Portal kann bislang nur zeigen,
+nicht schreiben. Konzept: `docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
 
 ## Zweck
 
@@ -23,11 +23,23 @@ Zugang".
 
 ## Erste Schritte (aus Sicht des Technikers)
 
-1. Kundenakte öffnen, Schalter „Kundenportal" einschalten. Der Hauptansprechpartner bekommt
-   automatisch „alle Tickets".
-2. Bei Bedarf weiteren Kontakten „eigene Tickets" oder „alle Tickets" geben (Auswahl am Kontakt).
+1. Kundenakte öffnen, in der Karte „Kundenportal" den Schalter „Portal für diesen Kunden"
+   einschalten (nur Administratoren). Die Bestätigung weist auf den Stichtag hin (siehe unten). Der
+   Hauptansprechpartner bekommt automatisch „alle Tickets".
+2. Bei Bedarf weiteren Kontakten in derselben Karte „eigene Tickets" oder „alle Tickets" geben.
 3. Der Kontakt meldet sich selbst unter `https://portal.<Domain>` mit seiner hinterlegten Adresse
    an — kein Einladungsschritt in dieser Version nötig (folgt in Schritt 4).
+
+## Welche Tickets sind sichtbar? (Stichtag)
+
+Schaltet ein Techniker das Portal für einen Kunden ein, gilt das **ab diesem Zeitpunkt** — Tickets,
+die davor entstanden sind, tauchen im Portal nicht automatisch auf, nur solche, die danach neu
+entstehen. Das schützt davor, dass mit einem Klick plötzlich der komplette alte Verlauf sichtbar
+wird. Ein einzelnes älteres Ticket lässt sich trotzdem freigeben: in der Ticketakte (tickets) steht
+dafür der Schalter „Im Kundenportal sichtbar" (nur sichtbar, wenn der Kunde überhaupt ein Portal
+hat). An nicht-internen Kommentaren eines so freigegebenen Tickets steht ein Hinweis „für den
+Kunden im Portal sichtbar". Wird das Portal ausgeschaltet und später wieder eingeschaltet, bleibt
+der ursprüngliche Stichtag bestehen — er rückt nicht nach vorn.
 
 ## Anmeldung
 
@@ -37,12 +49,17 @@ Magic-Link, kein Passwort:
    Adresse bekannt ist, gesperrt, gedrosselt oder der Mailversand gerade kaputt ist — so lässt sich
    von außen nicht erkennen, welche Adressen im Kundenstamm stehen.
 2. Ist die Adresse bei einem oder mehreren Kunden mit Portalzugang hinterlegt, kommt eine Mail mit
-   einem Anmeldelink je Firma (mehrere Firmen mit derselben Adresse → mehrere Links in einer Mail).
+   einem Anmeldelink je Firma (mehrere Firmen mit derselben Adresse → mehrere separate Mails,
+   eine je Link).
 3. Der Link ist **15 Minuten** gültig und funktioniert **genau einmal**. Ein Klick öffnet eine
    Bestätigungsseite („Anmelden als … für …"); erst der Knopf meldet an — ein bloßes Öffnen des
    Links (z. B. durch einen Mail-Sicherheitsscanner) verbraucht ihn nicht.
-4. Die Sitzung gilt **3 Tage ohne Aktivität**, spätestens aber **14 Tage** nach der Anmeldung.
-5. „Abmelden" beendet die aktuelle Sitzung, „Auf allen Geräten abmelden" alle Sitzungen dieses
+4. Fordert derselbe Kontakt einen neuen Link an, bevor der vorherige benutzt wurde, gilt **nur der
+   jüngste** — ein älterer, noch nicht verbrauchter Link wird damit ungültig. Das ist gewollt (wer
+   zuletzt fragt, meint es ernst), kann aber überraschen, wenn jemand die Anmeldemail zweimal
+   anfordert und dann den ersten (falschen) Link anklickt.
+5. Die Sitzung gilt **3 Tage ohne Aktivität**, spätestens aber **14 Tage** nach der Anmeldung.
+6. „Abmelden" beendet die aktuelle Sitzung, „Auf allen Geräten abmelden" alle Sitzungen dieses
    Kontakts sofort.
 
 Bei jeder Anfrage prüft das Portal den Kontakt **live** beim Kundenstamm — kein Zwischenspeicher.
@@ -90,7 +107,13 @@ Adresse, Live-Check eines Kontakts, Kundenlogo.
 
 tickets (`/api/internal/portal/*`, dasselbe Geheimnis, **nur lesend** in dieser Version):
 Ticketliste, Ticketdetail, Anhang-Download — jeweils mit fester Feldliste, gefiltert auf den
-Kunden (und bei Zugang „eigene Tickets" zusätzlich auf den Kontakt) in SQL.
+Kunden (und bei Zugang „eigene Tickets" zusätzlich auf den Kontakt) in SQL, sowie auf den Stichtag
+(nur Tickets ab dem Einschalten des Portals, oder einzeln freigegebene, siehe oben).
+
+Wer der anfragende Kontakt ist, sagt tickets nicht ein vom Portal selbst gesetzter Header, sondern
+eine kurzlebige, signierte Bestätigung, die customers beim Live-Check ausstellt (Geheimnis
+`PORTAL_CONTEXT_SECRET`, kennt das Portal nicht) — so kann ein kompromittiertes Portal sich nicht
+als ein anderer Kontakt oder Kunde ausgeben.
 
 `PORTAL_API_SECRET` ist bewusst **nicht** `CUSTOMERS_INTERNAL_SECRET`/`TICKETS_INTERNAL_SECRET`:
 ein kompromittiertes Portal soll über dieses Geheimnis nie mehr können als diese schmalen,
@@ -99,10 +122,22 @@ nur lesenden Pfade hergeben.
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`PORTAL_INTERNAL_SECRET`, App-Gate hinter Caddy), `PORTAL_API_SECRET` (eigenes
-Geheimnis für die internen Portal-Endpunkte in customers/tickets), `CUSTOMERS_URL`, `TICKETS_URL`,
-`SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (zentraler Mail-Konnektor, Versand der Anmeldemails),
+Geheimnis für die internen Portal-Endpunkte in customers/tickets UND für den einen engen
+Mailversand-Pfad in settings, siehe unten), `CUSTOMERS_URL`, `TICKETS_URL`, `SETTINGS_URL`,
 `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`. Portal bekommt **nie** `CUSTOMERS_INTERNAL_SECRET`,
-`TICKETS_INTERNAL_SECRET` oder `ANTHROPIC_API_KEY`.
+`TICKETS_INTERNAL_SECRET`, `SETTINGS_INTERNAL_SECRET`, `PORTAL_CONTEXT_SECRET` oder
+`ANTHROPIC_API_KEY` (Sicherheitsreview 2026-09-24, Spec §10, Befund 2 und 3).
+
+Anmeldemails verschickt portal nicht mehr selbst über den allgemeinen Mail-Konnektor, sondern über
+einen einzigen engen Pfad in settings (`POST /api/internal/portal/login-mail`, Auth
+`PORTAL_API_SECRET`): settings baut Betreff und Text selbst aus einem festen Text, das Portal
+liefert nur die Adresse und den fertigen Link. Ein kompromittiertes Portal kann darüber also nie
+eine Mail mit eigenem Betreff/Text an eine beliebige Adresse verschicken.
+
+`customers` und `tickets` (nicht portal) bekommen zusätzlich `PORTAL_CONTEXT_SECRET`: customers
+stellt damit beim Live-Check eine kurzlebige, signierte Bestätigung von Kontakt/Kunde/
+Zugriffsumfang/Stichtag aus, die tickets prüft — das Portal reicht sie nur unverändert durch und
+kann sie nicht selbst fälschen, weil es das Geheimnis nicht kennt.
 
 ## Datenhaltung und Backup
 

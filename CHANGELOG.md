@@ -23,6 +23,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   nur lesenden Portal-Endpunkte (Ticketliste, -detail, Anhang-Download), gefiltert auf den Kunden
   bzw. Kontakt in SQL. Neue Umgebungsvariablen `PORTAL_INTERNAL_SECRET`, `PORTAL_API_SECRET`.
   Schreiben (neues Ticket, Antworten, Anhänge) ist Schritt 3 und noch nicht gebaut.
+  **Sicherheitsreview 2026-09-24** (Spec §10): signierter Kontext statt Klartext-Header zwischen
+  portal/customers/tickets (neues Geheimnis `PORTAL_CONTEXT_SECRET`, nur customers+tickets),
+  Sichtbarkeits-Stichtag (`customers.portal_enabled_at`, `tickets.portal_visible` mit Schalter „Im
+  Kundenportal sichtbar" in der Ticketakte), Portal verliert `SETTINGS_INTERNAL_SECRET` (Mailversand
+  jetzt über einen engen Pfad in settings), `/anmelden`-404 aus der Anmeldemail behoben, engere
+  Mengenbremsen, IPv6-Kürzung korrigiert, sowie eine neue Karte „Kundenportal" in der Kundenakte
+  (Schalter + Zugriffsumfang je Ansprechpartner, nur für Administratoren).
 - **tickets: Monatsbericht und Wartungskalender** (Ausbau-Runde 2026-09-24, Paket Q): SLA-/
   Leistungsbericht je Kunde und Monat (Deckblatt, Kennzahlen — Tickets neu/gelöst/offen,
   Reaktions- und Lösungszeit Median/90.-Perzentil, SLA-Einhaltung in %, Kontingentverbrauch je

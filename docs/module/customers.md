@@ -308,17 +308,30 @@ hinter Authentik, die interne API hinter demselben Geheimnis, `/api/console/*` z
 Geheimnis `PORTAL_API_SECRET`, geprüft **vor** der allgemeinen `X-Internal-Auth`-Sperre und von ihr
 getrennt (`CUSTOMERS_INTERNAL_SECRET` öffnet diese Pfade nicht, `PORTAL_API_SECRET` öffnet keinen
 anderen internen Pfad). Liefert nur Login-Kandidaten zu einer Adresse, den Live-Check eines
-Kontakts und das Kundenlogo — nie eine Liste von Kunden/Kontakten. Details:
-`docs/module/portal.md`, Implementierung `lib/portal-internal.js`.
+Kontakts und das Kundenlogo — nie eine Liste von Kunden/Kontakten. Der Live-Check stellt seit dem
+Sicherheitsreview 2026-09-24 (Spec §10, Befund 2) zusätzlich eine kurzlebige, signierte Bestätigung
+aus (`context`, Geheimnis `PORTAL_CONTEXT_SECRET`), die das Portal unverändert an tickets
+weiterreicht — tickets verifiziert sie selbst, statt Klartext-Angaben des Portals zu vertrauen.
+Details: `docs/module/portal.md`, Implementierung `lib/portal-internal.js`, `lib/portal-context.js`.
 
 ## Kundenportal-Felder
 
-Zwei additive Spalten (Migration 8): `customers.portal_enabled` (Vorgabe aus) und
-`contacts.portal_access` (`none`/`own`/`all`, Vorgabe `none`). Werden wie jedes andere Feld über
-die normale Kunden-/Kontakt-API gepflegt (`portalEnabled`, `portalAccess`); jede Änderung landet
-wie gewohnt im Änderungsprotokoll der Kundenakte. Schaltet ein Techniker `portalEnabled` von aus
-auf ein, bekommt der Hauptansprechpartner (`is_primary`) automatisch `portalAccess = "all"` — alle
-anderen Kontakte bleiben bei der Vorgabe „kein Zugang".
+Drei additive Spalten: `customers.portal_enabled` (Migration 8, Vorgabe aus),
+`customers.portal_enabled_at` (Migration 9, Zeitpunkt des ERSTEN Einschaltens — bleibt beim
+erneuten Aus-/Einschalten stehen, „Stichtag" für die Sichtbarkeit im Portal, siehe
+`docs/module/portal.md`) und `contacts.portal_access` (Migration 8, `none`/`own`/`all`, Vorgabe
+`none`). Gepflegt über die normale Kunden-/Kontakt-API (`portalEnabled`, `portalAccess`); jede
+Änderung landet wie gewohnt im Änderungsprotokoll der Kundenakte. Schaltet ein Techniker
+`portalEnabled` von aus auf ein, bekommt der Hauptansprechpartner (`is_primary`) automatisch
+`portalAccess = "all"` — alle anderen Kontakte bleiben bei der Vorgabe „kein Zugang".
+
+In der Kundenakte steht dafür seit dem Sicherheitsreview 2026-09-24 eine eigene Karte
+„Kundenportal": Schalter „Portal für diesen Kunden" (mit Rückfrage, Hinweis auf den Stichtag),
+je Ansprechpartner die Auswahl kein/eigene/alle Tickets, Anzeige „freigeschaltet seit …". Beides ist
+**Administratorensache** — nicht nur in der Oberfläche versteckt, sondern serverseitig durchgesetzt
+(`PUT /api/customers/:id` mit `portalEnabled` bzw. `PUT /api/contacts/:id` mit `portalAccess`
+antworten für andere Nutzer mit 403), derselbe Aufbau wie die bestehende Sperre für neue
+Katalog-Tags.
 
 ## Umgebungsvariablen
 
@@ -327,6 +340,7 @@ anderen Kontakte bleiben bei der Vorgabe „kein Zugang".
 | `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. |
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
+| `PORTAL_CONTEXT_SECRET` | für das Kundenportal | Fünftes Geheimnis: customers signiert damit den kurzlebigen Kontext beim Live-Check, tickets prüft ihn. Nur customers und tickets kennen es — das Portal selbst nicht. Ohne es liefert der Live-Check keinen verwertbaren Kontext, das Portal zeigt dann keine Tickets. |
 | `CUSTOMERS_DATA_DIR` | nein | Verzeichnis der SQLite-Datei, Vorgabe `/data`. |
 | `PUBLIC_BASE_URL` | nein | Absolute Basis-URL des Dienstes, Vorgabe `https://customers.<DOMAIN>`. |
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |

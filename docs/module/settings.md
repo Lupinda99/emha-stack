@@ -61,10 +61,20 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 Keine. `/api/internal/*` nur mit `SETTINGS_INTERNAL_SECRET` (Mailversand, Benachrichtigung,
 Firmendaten, Konnektor-Status, DMARC-Berichte) — erreichbar nur im internen Netz.
 
+Zwei Pfade darin sind seit dem Sicherheitsreview des Kundenportals (2026-09-24, Spec
+`docs/superpowers/specs/2026-09-24-kundenportal-design.md` §10, Befund 3) zusätzlich mit dem
+engeren `PORTAL_API_SECRET` erreichbar — das Portal bekommt `SETTINGS_INTERNAL_SECRET` bewusst
+NICHT (das öffnete den ganzen Mailversand und die ganze Benachrichtigung): `GET /api/internal/
+company/logo` (nur lesend, fürs Firmenlogo in Portal-PDFs/-Druckansichten) und `POST /api/internal/
+portal/login-mail` (Rumpf nur `{to, link}` — settings baut Betreff/Text selbst aus festem Text,
+`link` wird streng geprüft, eigene Mengenbremse 300/h gesamt und 5/h je Empfänger). Implementierung:
+`lib/portal-login-mail.js`.
+
 ## Umgebungsvariablen
 
 `SETTINGS_ENCRYPTION_KEY` (Verschlüsselung der Geheimnisse), `SETTINGS_INTERNAL_SECRET` (für
-andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
+andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (Kundenportal, nur die
+beiden engen Pfade oben, siehe `docs/module/portal.md`), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
 `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 

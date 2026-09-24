@@ -220,6 +220,20 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Review 2026-09-24, Befund 1 ("Stichtag"): wann das Portal für einen Kunden zum ERSTEN Mal
+  // eingeschaltet wurde -- tickets zeigt im Portal nur Tickets ab diesem Zeitpunkt (oder einzeln
+  // freigegebene, tickets.portal_visible). Wird beim erneuten Aus-/Einschalten NICHT
+  // zurückgesetzt (server.js updateCustomer()), der erste Zeitpunkt bleibt maßgeblich. Kunden, die
+  // das Portal schon VOR dieser Migration eingeschaltet hatten, bekommen konservativ den
+  // Migrationszeitpunkt als Stichtag -- so werden nie rückwirkend ältere Tickets sichtbar, nur ab
+  // jetzt neu entstehende (plus die einzeln freigegebenen).
+  {
+    version: 9,
+    up: (db) => {
+      db.exec("ALTER TABLE customers ADD COLUMN portal_enabled_at INTEGER");
+      db.prepare("UPDATE customers SET portal_enabled_at = ? WHERE portal_enabled = 1 AND portal_enabled_at IS NULL").run(Date.now());
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

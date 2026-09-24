@@ -17,7 +17,6 @@ const RL = require("./lib/ratelimit");
 const audit = require("./lib/audit");
 const customersClient = require("./lib/customers-client");
 const ticketsClient = require("./lib/tickets-client");
-const stackMail = require("./lib/stack-mail");
 const { createBranding } = require("./lib/stack-branding");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -70,7 +69,10 @@ function readCookie(req) {
 function createApp(options = {}) {
   const app = express();
   const db = options.db || getDb();
-  const branding = createBranding({ app: "portal" });
+  // Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das öffnet
+  // in settings den ganzen Mailversand). Fürs Firmenlogo genügt PORTAL_API_SECRET -- settings nimmt
+  // dieses Geheimnis für GENAU diesen einen lesenden Pfad zusätzlich an (settings/server.js).
+  const branding = createBranding({ app: "portal", settingsSecret: process.env.PORTAL_API_SECRET || "" });
 
   ["get", "post", "put", "patch", "delete"].forEach((method) => {
     const original = app[method].bind(app);
@@ -134,14 +136,13 @@ function createApp(options = {}) {
     next();
   };
 
-  async function notifyMailLimit() {
-    await stackMail.notify({
-      app: "portal",
-      event: "portal.mail_limit",
-      recipients: { groups: ["admins"] },
-      subject: "Kundenportal: Mail-Schutzschalter ausgelöst",
-      text: `Das Kundenportal hat in der letzten Stunde die Grenze für Anmeldemails erreicht (200). Weitere Anmeldungen bekommen vorerst keine Mail, bis das Fenster wieder frei ist. Wenn das ungewöhnlich ist, könnte jemand Adressen durchprobieren.`,
-    });
+  // Review 2026-09-24, Befund 3: kein Versand mehr über settings' allgemeinen Benachrichtigungsweg
+  // (der bräuchte wieder ein breiteres Geheimnis als PORTAL_API_SECRET). Ein Protokolleintrag ohne
+  // Personenbezug reicht für diesen seltenen Fall -- wer den Stack betreibt, sieht ihn im Log oder
+  // richtet sich bei Bedarf eine eigene Log-Warnung dafür ein.
+  function notifyMailLimit() {
+    console.warn("portal: Mail-Schutzschalter ausgelöst -- die letzte Stunde hat die Grenze für Anmeldemails (200) erreicht.");
+    return Promise.resolve();
   }
 
   app.post("/api/login", (req, res) => {
@@ -153,7 +154,7 @@ function createApp(options = {}) {
     const ip = req.ip;
     setImmediate(() => {
       loginFlow
-        .requestLogin(db, { email, ip, brandName: BRAND_NAME, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit })
+        .requestLogin(db, { email, ip, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit })
         .catch((err) => console.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message));
     });
   });
@@ -252,8 +253,13 @@ function createApp(options = {}) {
   // Tickets -- NUR LESEN (Schritt 2). Anlegen/Antworten ist Schritt 3.
   // ================================================================================================
 
+  // Review 2026-09-24, Befund 2: kein Klartext-Kontext mehr, der 1:1 an tickets weitergereicht wird
+  // (den hätte ein kompromittiertes Portal frei erfinden können). requireSession() hat den
+  // Live-Check bei customers gerade erst gemacht -- dabei stellt customers eine kurzlebige,
+  // HMAC-signierte Bestätigung aus (`req.portalContact.context`, PORTAL_CONTEXT_SECRET, das nur
+  // customers und tickets kennen). Das Portal reicht sie nur unverändert durch.
   function ctxOf(req) {
-    return { customerId: req.portalSession.customer_id, contactId: req.portalSession.contact_id, scope: req.portalContact.access === "all" ? "all" : "own" };
+    return { context: req.portalContact.context };
   }
 
   app.get("/api/tickets", requireSession, async (req, res) => {
@@ -310,6 +316,10 @@ function createApp(options = {}) {
   // Statische Oberfläche
   // ================================================================================================
   app.use(express.static(path.join(__dirname, "public"), {
+    // Review 2026-09-24, Befund B0: die Anmeldemail (lib/mail-content.js) verlinkt auf
+    // "/anmelden" ohne ".html" -- ohne `extensions` lieferte express.static dafür ein 404, der
+    // Link in jeder Anmeldemail führte ins Leere.
+    extensions: ["html"],
     maxAge: "5m",
     setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); },
   }));

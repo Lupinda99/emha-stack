@@ -12,9 +12,11 @@ const path = require("path");
 // Alle sind angebunden: eine fehlende Kopie ist ein Fehler. runbooks seit Paket J (Ausbau-Runde
 // 2026-09-24, Benachrichtigung bei automatisch gestarteten Durchläufen). sites seit Paket P
 // (Ausbau-Runde 2026-09-24, Kontaktformular je Kunden-Website über den zentralen Konnektor).
-// portal seit dem Kundenportal (2026-09-24, Schritt 2): Versand der Anmeldemails über den
-// zentralen Konnektor, wie jede andere App.
-const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites", "portal"];
+// portal NICHT (mehr) dabei: seit dem Sicherheitsreview 2026-09-24 (Befund 3) bekommt das Portal
+// SETTINGS_INTERNAL_SECRET nicht mehr -- es darf nur noch den einen engen Pfad
+// POST /api/internal/portal/login-mail mit seinem eigenen PORTAL_API_SECRET ansprechen
+// (lib/login-mail-client.js, kein stack-mail.js mehr).
+const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites"];
 const CANONICAL = path.join(__dirname, "..", "client", "stack-mail.js");
 const REPO = path.join(__dirname, "..", "..");
 

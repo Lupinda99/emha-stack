@@ -1,7 +1,9 @@
-// Client für die internen, nur lesenden Portal-Endpunkte in tickets (Spec §1.2). Identität geht
-// als Kontext-Header mit (X-Portal-Customer = zentrale Kundenkennung, X-Portal-Contact, X-Portal-
-// Scope) -- tickets filtert selbst in SQL auf den Kunden, das Portal reicht hier nur weiter, was
-// die eigene Sitzung schon geprüft hat.
+// Client für die internen, nur lesenden Portal-Endpunkte in tickets (Spec §1.2). Identität geht als
+// EIN HMAC-signierter Kontext-Header (X-Portal-Context, Review 2026-09-24 Befund 2) -- nicht mehr
+// als Klartext-Header, die das Portal selbst hätte setzen können. Der Token kommt von customers'
+// Live-Check (lib/customers-client.js liveContact(), Feld `context`) und wird hier UNVERÄNDERT
+// durchgereicht; tickets verifiziert ihn selbst (PORTAL_CONTEXT_SECRET, das Portal nicht kennt) und
+// filtert selbst in SQL auf den darin enthaltenen Kunden/Kontakt.
 "use strict";
 
 function config() {
@@ -12,11 +14,7 @@ function config() {
 }
 
 function ctxHeaders(ctx) {
-  return {
-    "X-Portal-Customer": ctx.customerId,
-    "X-Portal-Contact": ctx.contactId,
-    "X-Portal-Scope": ctx.scope,
-  };
+  return { "X-Portal-Context": ctx.context };
 }
 
 async function call(ctx, method, path, { timeoutMs = 5000 } = {}) {

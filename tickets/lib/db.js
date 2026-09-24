@@ -615,6 +615,17 @@ const MIGRATIONS = [
       for (const row of aRows) aUpdate.run(crypto.randomUUID(), row.id);
     },
   },
+  // Review 2026-09-24, Befund 1 ("Stichtag"): das Portal zeigt normalerweise nur Tickets ab dem
+  // Zeitpunkt, an dem der Kunde das Portal bekommen hat (customers.portal_enabled_at, kommt über
+  // den signierten Kontext, siehe lib/portal-internal.js). Dieser Merker hier ist die gezielte
+  // AUSNAHME: ein Techniker kann ein einzelnes älteres Ticket trotzdem freigeben (Schalter in der
+  // Ticketakte). Rein additiv, Vorgabe 0 (nicht sichtbar).
+  {
+    version: 15,
+    up: (db) => {
+      db.exec("ALTER TABLE tickets ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;");
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

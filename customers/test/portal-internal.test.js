@@ -8,7 +8,9 @@ const { setup, caller, listen, AUTH } = require("./helper");
 
 setup("customers-portal-");
 process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 const { createApp } = require("../server");
+const portalContext = require("../lib/portal-context");
 
 let server;
 let base = "";
@@ -87,12 +89,50 @@ test("login-candidates: nur berechtigte Kontakte, Whitelist exakt", async () => 
 test("GET /contacts/:id: Whitelist exakt, emailHash korrekt, access/customer-Felder", async () => {
   const r = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL });
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.data).sort(), ["contactId", "customerId", "name", "emailHash", "access", "customer"].sort());
+  assert.deepEqual(Object.keys(r.data).sort(), ["contactId", "customerId", "name", "emailHash", "access", "context", "customer"].sort());
   assert.equal(r.data.emailHash, sha256("petra@ostermann.example"));
   assert.equal(r.data.access, "all");
-  assert.deepEqual(Object.keys(r.data.customer).sort(), ["id", "name", "number", "portalEnabled", "status", "deleted", "mergedInto"].sort());
+  assert.deepEqual(
+    Object.keys(r.data.customer).sort(),
+    ["id", "name", "number", "portalEnabled", "portalEnabledAt", "status", "deleted", "mergedInto"].sort()
+  );
   assert.equal(r.data.customer.portalEnabled, true);
   assert.equal(r.data.customer.deleted, false);
+  assert.ok(Number.isFinite(r.data.customer.portalEnabledAt), "Stichtag ist gesetzt, seit das Portal eingeschaltet wurde");
+});
+
+// Review 2026-09-24, Befund 2: der signierte Kontext trägt die richtigen zentralen Kennungen, den
+// Zugriffsumfang und den Stichtag -- und verifiziert nur mit dem RICHTIGEN Geheimnis.
+test("GET /contacts/:id: der signierte Kontext lässt sich mit PORTAL_CONTEXT_SECRET verifizieren", async () => {
+  const r = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL });
+  assert.equal(r.status, 200);
+  assert.equal(typeof r.data.context, "string");
+  assert.ok(r.data.context.length > 0);
+  const payload = portalContext.verify(r.data.context, process.env.PORTAL_CONTEXT_SECRET);
+  assert.ok(payload, "gültiger Kontext lässt sich mit dem richtigen Geheimnis verifizieren");
+  assert.equal(payload.contactCentralId, primary.id);
+  assert.equal(payload.customerCentralId, customer.id);
+  assert.equal(payload.scope, "all");
+  assert.equal(payload.portalEnabledAt, r.data.customer.portalEnabledAt);
+
+  // Falsches Geheimnis (z. B. ein anderer Dienst ohne PORTAL_CONTEXT_SECRET, oder ein Angreifer, der
+  // das Portal kompromittiert hat -- das Portal selbst kennt dieses Geheimnis nie): kein Kontext.
+  assert.equal(portalContext.verify(r.data.context, "falsches-geheimnis"), null);
+});
+
+// Review 2026-09-24, Befund 1 ("Stichtag"): erneutes Aus-/Einschalten darf den ursprünglichen
+// Zeitpunkt NICHT verschieben.
+test("Stichtag bleibt beim erneuten Aus-/Einschalten unverändert", async () => {
+  const before = await call("GET", `/api/internal/customers/${customer.id}`, { headers: AUTH });
+  const firstStichtag = before.data.customer.portalEnabledAt;
+  assert.ok(Number.isFinite(firstStichtag));
+
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  await new Promise((r) => setTimeout(r, 5));
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+
+  const after = await call("GET", `/api/internal/customers/${customer.id}`, { headers: AUTH });
+  assert.equal(after.data.customer.portalEnabledAt, firstStichtag, "der ERSTE Einschaltzeitpunkt bleibt maßgeblich");
 });
 
 test("GET /contacts/:id: 404 bei Zugang 'kein'", async () => {

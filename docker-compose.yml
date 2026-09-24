@@ -712,6 +712,11 @@ services:
       # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
       # (/api/internal/portal/*) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET, siehe Spec §1.1.
       PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 2: customers signiert damit den kurzlebigen
+      # Portal-Kontext (lib/portal-context.js) beim Live-Check; tickets prueft ihn mit demselben
+      # Geheimnis. Das Portal selbst kennt es NICHT (sonst koennte es sich seinen eigenen Kontext
+      # ausstellen).
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
     volumes:
       - customers_data:/data
@@ -740,6 +745,10 @@ services:
       # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
       # (/api/internal/portal/*, nur lesend) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET.
       PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 2: prueft den signierten Portal-Kontext
+      # (X-Portal-Context, lib/portal-context.js), den customers beim Live-Check ausstellt. Nur
+      # customers und tickets kennen dieses Geheimnis, das Portal selbst nicht.
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
@@ -852,6 +861,11 @@ services:
       # So kann kein Nachbarcontainer mit gefaelschten X-Authentik-Headern Admin spielen.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_PROXY_SECRET: ${SETTINGS_PROXY_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 3: oeffnet NUR zwei ganz schmale, nur lesende/eng
+      # geschnittene Pfade (Firmenlogo, Anmeldemail des Kundenportals) -- dasselbe Geheimnis, das
+      # das Portal schon fuer customers/tickets hat, das Portal bekommt SETTINGS_INTERNAL_SECRET
+      # dafuer NICHT mehr.
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
       # Weitergabe eingehender Mails an tickets (nur settings + tickets kennen es).
       TICKETS_INBOUND_SECRET: ${TICKETS_INBOUND_SECRET}
       # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
@@ -872,8 +886,13 @@ services:
 
   # portal: Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Kein
   # Authentik -- Anmeldung per Magic-Link je Kontakt aus dem zentralen Kundenstamm. Bewusst OHNE
-  # CUSTOMERS_INTERNAL_SECRET/TICKETS_INTERNAL_SECRET/ANTHROPIC_API_KEY (§1.1): ein kompromittiertes
-  # Portal darf nie mehr koennen als die engen /api/internal/portal/*-Endpunkte hergeben.
+  # CUSTOMERS_INTERNAL_SECRET/TICKETS_INTERNAL_SECRET/PORTAL_CONTEXT_SECRET/ANTHROPIC_API_KEY
+  # (§1.1): ein kompromittiertes Portal darf nie mehr koennen als die engen
+  # /api/internal/portal/*-Endpunkte hergeben. Sicherheitsreview 2026-09-24, Befund 3: SEIT diesem
+  # Review auch OHNE SETTINGS_INTERNAL_SECRET -- das oeffnete den ganzen Mailversand/die ganze
+  # Benachrichtigung; der Versand der Anmeldemail laeuft jetzt ueber denselben engen
+  # PORTAL_API_SECRET wie customers/tickets, an einen einzigen Pfad in settings
+  # (lib/login-mail-client.js -> settings' POST /api/internal/portal/login-mail).
   portal:
     <<: *service-hardening
     build: ./portal
@@ -888,13 +907,11 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
-      # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers und tickets.
+      # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers/tickets UND (seit
+      # Befund 3) fuer den einen engen Mailversand-Pfad in settings.
       PORTAL_API_SECRET: ${PORTAL_API_SECRET}
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
-      # Versand der Anmeldemails ueber den zentralen Konnektor, Client lib/stack-mail.js (wie
-      # tickets/status/share/doku/go/runbooks/sites).
-      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
     volumes:

@@ -1,5 +1,9 @@
 // Kundenportal — interne, NUR LESENDE Endpunkte in tickets (Spec §1.2, Schritt 1+2). Eigenes
 // Geheimnis, Felder-Whitelist, Mandantengrenze, opake Kennungen statt fortlaufender Nummern.
+//
+// Review 2026-09-24, Befund 2: die Identität kommt als EIN signierter Kontext (X-Portal-Context,
+// lib/portal-context.js), nicht mehr als Klartext-Header — dieser Test signiert ihn hier direkt
+// mit demselben Geheimnis wie der Server (PORTAL_CONTEXT_SECRET), so wie es sonst customers täte.
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,16 +13,30 @@ const path = require("path");
 process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-portal-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_CONTEXT_SECRET = "portal-context-test-secret";
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
 delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
 const { getDb } = require("../lib/db");
+const portalContext = require("../lib/portal-context");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
-const PORTAL_ALL = { "X-Internal-Auth": "portal-test-secret", "X-Portal-Customer": "cust-central-1", "X-Portal-Contact": "contact-petra", "X-Portal-Scope": "all" };
-const PORTAL_OWN = { "X-Internal-Auth": "portal-test-secret", "X-Portal-Customer": "cust-central-1", "X-Portal-Contact": "contact-petra", "X-Portal-Scope": "own" };
+
+// Weit in der Vergangenheit: die bestehenden Tests unten sollen von der Stichtag-Regel (Befund 1)
+// unberührt bleiben, ihre Tickets entstehen alle NACH diesem Zeitpunkt.
+const EARLY_STICHTAG = 1;
+
+function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "contact-petra", scope = "all", portalEnabledAt = EARLY_STICHTAG, secret = process.env.PORTAL_CONTEXT_SECRET, ...opts } = {}) {
+  return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt }, secret, opts);
+}
+function withContext(ctxOpts) {
+  return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader(ctxOpts) };
+}
+
+const PORTAL_ALL = withContext({ scope: "all" });
+const PORTAL_OWN = withContext({ scope: "own" });
 
 let server;
 let base;
@@ -78,10 +96,38 @@ test("403/404 ohne gültiges Geheimnis; TICKETS-/CUSTOMERS_INTERNAL_SECRET öffn
   assert.equal(attention.status, 404);
 });
 
-test("ohne gültigen Portal-Kontext (Header) → 404", async () => {
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...PORTAL_ALL, "X-Portal-Scope": "irgendwas" } })).status, 404);
-  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { ...PORTAL_ALL, "X-Portal-Customer": "unbekannt" } })).status, 404);
+// Review 2026-09-24, Befund 2: kein Klartext-Kontext mehr — ohne gültigen, unmanipulierten,
+// nicht abgelaufenen Kontext gibt es immer 404, nie ein anderes Fehlerbild.
+test("ohne gültigen Portal-Kontext → 404 (fehlend, falsches Geheimnis, abgelaufen, manipuliert, falscher Kunde)", async () => {
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404, "kein Kontext-Header");
+  assert.equal(
+    (await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ secret: "falsches-geheimnis" }) } })).status,
+    404,
+    "mit falschem Geheimnis signiert (z. B. ein kompromittiertes Portal, das das Geheimnis nie kennt)"
+  );
+  assert.equal(
+    (await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) } })).status,
+    404,
+    "abgelaufener Kontext"
+  );
+  // Manipuliert: Nutzlast nachträglich verändert, Signatur passt nicht mehr zur neuen Nutzlast.
+  const valid = ctxHeader();
+  const [payloadB64, sig] = valid.split(".");
+  const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+  payload.scope = "all";
+  payload.customerCentralId = "cust-central-2"; // versucht, sich einen anderen Kunden zuzuschreiben
+  const tampered = `${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.${sig}`;
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": tampered } })).status, 404, "manipulierte Nutzlast");
+  assert.equal(
+    (await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ scope: "irgendwas" }) } })).status,
+    404,
+    "ungültiger scope"
+  );
+  assert.equal(
+    (await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ customerCentralId: "unbekannt" }) } })).status,
+    404,
+    "signierter, aber unbekannter Kunde"
+  );
 });
 
 test("GET /tickets: Whitelist exakt, scope=all sieht beide Tickets, mine korrekt gesetzt", async () => {
@@ -142,6 +188,39 @@ test("GET /tickets/:ref: scope=own darf ein fremdes Ticket desselben Kunden nich
   assert.equal(r.status, 404);
 });
 
+// Review 2026-09-24, Befund 1 ("Stichtag"): Tickets vor dem Stichtag sind nur sichtbar, wenn sie
+// einzeln freigegeben wurden (tickets.portal_visible).
+test("Stichtag: ein Ticket vor dem Stichtag ist unsichtbar, außer es wurde einzeln freigegeben", async () => {
+  const oldTicket = (await call("POST", "/api/tickets", { body: { customerId, title: "Altes Ticket vor dem Stichtag" } })).data.id;
+  db.prepare("UPDATE tickets SET contact_central_id = 'contact-petra', created_at = 100 WHERE id = ?").run(oldTicket);
+  const oldRef = db.prepare("SELECT portal_ref FROM tickets WHERE id = ?").get(oldTicket).portal_ref;
+
+  // Stichtag deutlich nach der Ticket-Anlage (100).
+  const ctxAfterStichtag = withContext({ portalEnabledAt: 1_000_000 });
+
+  const list = await call("GET", "/api/internal/portal/tickets", { headers: ctxAfterStichtag });
+  assert.ok(!JSON.stringify(list.data).includes("Altes Ticket vor dem Stichtag"), "vor dem Stichtag entstanden, nicht freigegeben -> unsichtbar in der Liste");
+  const detail = await call("GET", `/api/internal/portal/tickets/${oldRef}`, { headers: ctxAfterStichtag });
+  assert.equal(detail.status, 404, "vor dem Stichtag entstanden, nicht freigegeben -> auch im Detail unsichtbar");
+
+  // Einzeln freigeben (Ticketakte, Schalter "Im Kundenportal sichtbar").
+  db.prepare("UPDATE tickets SET portal_visible = 1 WHERE id = ?").run(oldTicket);
+  const listAfter = await call("GET", "/api/internal/portal/tickets", { headers: ctxAfterStichtag });
+  assert.ok(JSON.stringify(listAfter.data).includes("Altes Ticket vor dem Stichtag"), "nach Freigabe sichtbar, obwohl vor dem Stichtag entstanden");
+  const detailAfter = await call("GET", `/api/internal/portal/tickets/${oldRef}`, { headers: ctxAfterStichtag });
+  assert.equal(detailAfter.status, 200);
+
+  db.prepare("UPDATE tickets SET portal_visible = 0 WHERE id = ?").run(oldTicket); // aufräumen
+});
+
+test("Stichtag: ein Ticket ohne Stichtag im Kontext (portalEnabledAt fehlt) bleibt unsichtbar, außer freigegeben (fail closed)", async () => {
+  const token = portalContext.sign({ contactCentralId: "contact-petra", customerCentralId: "cust-central-1", scope: "all", portalEnabledAt: null }, process.env.PORTAL_CONTEXT_SECRET);
+  const r = await call("GET", "/api/internal/portal/tickets", { headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": token } });
+  assert.equal(r.status, 200);
+  // Ticket A/B sind nicht einzeln freigegeben -> bei fehlendem Stichtag unsichtbar, nicht etwa alle.
+  assert.equal(r.data.tickets.length, 0);
+});
+
 test("Anhänge: nur public=1 wird ausgeliefert, Mandantengrenze gilt auch beim Download", async () => {
   const list = await call("GET", "/api/internal/portal/tickets", { headers: PORTAL_ALL });
   const refA = list.data.tickets.find((t) => t.label === "T-1001").ref;
@@ -165,8 +244,39 @@ test("Anhänge: nur public=1 wird ausgeliefert, Mandantengrenze gilt auch beim D
   assert.equal(await ok.text(), "Inhalt");
 
   const wrongCustomer = await call("GET", "/api/internal/portal/attachments/att-public", {
-    headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Customer": "cust-central-2", "X-Portal-Contact": "irgendwer", "X-Portal-Scope": "all" },
+    headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ customerCentralId: "cust-central-2", contactCentralId: "irgendwer" }) },
     raw: true,
   });
   assert.equal(wrongCustomer.status, 404);
+});
+
+// Review 2026-09-24, Befund 5: ein Anhang an einem INTERNEN Kommentar bleibt auch dann gesperrt,
+// wenn er selbst public=1 wäre — die Detailansicht filtert interne Kommentare zwar schon vorher
+// heraus, der Download-Pfad selbst prüfte das vor dem Fix NIE (nur a.public=1).
+test("Anhänge: ein Anhang an einem internen Kommentar bleibt gesperrt, selbst wenn er public=1 ist", async () => {
+  const commentRow = db.prepare("SELECT id FROM ticket_comments WHERE ticket_id = ? AND internal = 1").get(ticketA);
+  db.prepare(
+    "INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, public, portal_ref, created_at) VALUES (?, ?, 'interner-anhang.txt', 'text/plain', 6, 'pub/datei.txt', 1, 'att-internal-public', ?)"
+  ).run(ticketA, commentRow.id, Date.now());
+
+  const r = await call("GET", "/api/internal/portal/attachments/att-internal-public", { headers: PORTAL_ALL, raw: true });
+  assert.equal(r.status, 404, "public=1 an einem internen Kommentar darf den Download trotzdem nicht erlauben");
+});
+
+// Review 2026-09-24, Befund 9: der ASCII-Rückfall in Content-Disposition darf kein Byte außerhalb
+// von \x20-\x7e enthalten (ein Umlaut landete vorher unverändert im Header-Wert); filename*= trägt
+// weiterhin die vollständige UTF-8-Fassung.
+test("Anhänge: Content-Disposition-Rückfall ist reines ASCII, filename*= bleibt vollständiges UTF-8", async () => {
+  const dataDir = process.env.TICKETS_DATA_DIR;
+  fs.writeFileSync(path.join(dataDir, "attachments", "pub", "umlaut.txt"), "Inhalt");
+  db.prepare(
+    "INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, public, portal_ref, created_at) VALUES (?, NULL, 'Rechnung_Städteübersicht_Ä.pdf', 'text/plain', 6, 'pub/umlaut.txt', 1, 'att-umlaut', ?)"
+  ).run(ticketA, Date.now());
+
+  const r = await call("GET", "/api/internal/portal/attachments/att-umlaut", { headers: PORTAL_ALL, raw: true });
+  assert.equal(r.status, 200);
+  const cd = r.headers.get("content-disposition") || "";
+  const asciiPart = cd.match(/filename="([^"]*)"/)[1];
+  assert.ok(/^[\x20-\x7e]*$/.test(asciiPart), `ASCII-Rückfall enthält ein Byte außerhalb von \\x20-\\x7e: ${JSON.stringify(asciiPart)}`);
+  assert.match(cd, /filename\*=UTF-8''Rechnung_St%C3%A4dte%C3%BCbersicht_%C3%84\.pdf/);
 });

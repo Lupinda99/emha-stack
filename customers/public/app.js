@@ -57,6 +57,8 @@ const MORE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="current
 // Status nie nur über Farbe: jedes Etikett trägt Zeichen UND Wort.
 const STATUS_LABELS = { aktiv: "Aktiv", inaktiv: "Inaktiv", interessent: "Interessent" };
 const STATUS_BADGE = { aktiv: "badge-ok", inaktiv: "", interessent: "badge-info" };
+// Kundenportal (Ausbau, Review 2026-09-24): Zugriffsumfang je Ansprechpartner.
+const PORTAL_ACCESS_LABELS = { none: "kein Zugang", own: "eigene Tickets", all: "alle Tickets" };
 const STATUS_SIGN = { aktiv: "✓", inaktiv: "–", interessent: "•" };
 
 function statusBadge(status) {
@@ -389,6 +391,40 @@ async function loadCustomerList() {
 }
 
 // --- Kundenakte -------------------------------------------------------------------------------------
+// Kundenportal-Karte (Ausbau, Review 2026-09-24 "Zusätzlich"): Schalter fürs Portal insgesamt, je
+// Ansprechpartner der Zugriffsumfang, Anzeige des Stichtags. Schalter und Zugriffsumfang sind nur
+// für Administratoren änderbar (wie Zusammenführen/Deaktivieren oben) -- der Status ist nie nur an
+// der Farbe erkennbar, immer mit Zeichen UND Wort.
+function portalCardHtml(c, contacts) {
+  return `
+    <section class="card" data-fold="portal">
+      <div class="card-head"><h2>Kundenportal</h2></div>
+      <div class="field">
+        <span class="field-label">Zugang</span>
+        <div class="cluster">
+          <span class="badge ${c.portalEnabled ? "badge-ok" : ""}">${c.portalEnabled ? "✓ eingeschaltet" : "– ausgeschaltet"}</span>
+          ${c.portalEnabled && c.portalEnabledAt ? `<span class="muted small">freigeschaltet seit ${fmtDay(c.portalEnabledAt)}</span>` : ""}
+        </div>
+        ${me.isAdmin ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
+      </div>
+      ${c.portalEnabled
+        ? `<div class="field">
+            <span class="field-label">Zugang je Ansprechpartner</span>
+            ${contacts.length === 0
+              ? '<p class="muted">Noch keine Ansprechpartner — ohne einen kann sich niemand im Portal anmelden.</p>'
+              : `<ul class="list">${contacts.map((k) => `<li class="list-row">
+                  <span>${escapeHtml(k.name)}</span>
+                  <span class="spacer"></span>
+                  ${me.isAdmin
+                    ? `<select class="portal-access-select" data-id="${escapeHtml(k.id)}" aria-label="Portalzugang für ${escapeHtml(k.name)}">${Object.entries(PORTAL_ACCESS_LABELS).map(([v, label]) => `<option value="${v}" ${(k.portalAccess || "none") === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`
+                    : `<span class="muted">${escapeHtml(PORTAL_ACCESS_LABELS[k.portalAccess] || PORTAL_ACCESS_LABELS.none)}</span>`}
+                </li>`).join("")}</ul>`}
+          </div>`
+        : ""}
+    </section>
+  `;
+}
+
 async function renderCustomerDetail(id) {
   let data;
   try {
@@ -516,6 +552,8 @@ async function renderCustomerDetail(id) {
           <div class="card-head"><h2>Weitere Angaben</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="customfields-btn">Bearbeiten</button>`}</div>
           <dl class="facts">${customFieldDefs.map((f) => `<div><dt>${escapeHtml(f.label)}</dt><dd>${renderCustomFieldValue(f, c.customFields[f.key])}</dd></div>`).join("")}</dl>
         </section>` : ""}
+
+        ${c.purgedAt ? "" : portalCardHtml(c, data.contacts)}
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
         <section class="card card-sm" id="activities-card" data-fold="activities" hidden>
@@ -582,6 +620,34 @@ async function renderCustomerDetail(id) {
     if (!(await confirmDialog(`Ansprechpartner „${b.dataset.name}“ entfernen?`, "Entfernen"))) return;
     await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
     render();
+  }));
+
+  // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich").
+  document.getElementById("portal-toggle")?.addEventListener("change", async (ev) => {
+    const turningOn = ev.target.checked;
+    const hint = turningOn
+      ? "Ab jetzt gilt ein Stichtag: nur ab jetzt neu entstehende Tickets sind im Portal sichtbar (ältere lassen sich einzeln in der Ticketakte freigeben). Der Hauptansprechpartner bekommt automatisch Zugang zu allen Tickets."
+      : "Bestehende Zugänge der Ansprechpartner bleiben gespeichert, wirken aber erst wieder, wenn das Portal erneut eingeschaltet wird — der ursprüngliche Stichtag bleibt dabei erhalten.";
+    if (!(await stackDialog.confirm(`Kundenportal für „${c.name}“ ${turningOn ? "einschalten" : "ausschalten"}? ${hint}`, { title: "Kundenportal", confirmLabel: turningOn ? "Einschalten" : "Ausschalten" }))) {
+      ev.target.checked = !turningOn;
+      return;
+    }
+    try {
+      await api(`/api/customers/${encodeURIComponent(c.id)}`, { method: "PUT", body: { portalEnabled: turningOn ? 1 : 0 } });
+      render();
+    } catch (err) {
+      ev.target.checked = !turningOn;
+      stackDialog.error(err.message);
+    }
+  });
+  view.querySelectorAll(".portal-access-select").forEach((sel) => sel.addEventListener("change", async (ev) => {
+    try {
+      await api(`/api/contacts/${encodeURIComponent(ev.target.dataset.id)}`, { method: "PUT", body: { portalAccess: ev.target.value } });
+      render();
+    } catch (err) {
+      stackDialog.error(err.message);
+      render();
+    }
   }));
 
   if (!paused) {

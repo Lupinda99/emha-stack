@@ -236,6 +236,9 @@ function createApp(options = {}) {
       mergedInto: row.merged_into,
       purgedAt: row.purged_at,
       portalEnabled: !!row.portal_enabled,
+      // Review 2026-09-24, Befund 1 ("Stichtag"): wann das Portal für diesen Kunden zum ersten Mal
+      // eingeschaltet wurde -- die Kundenakte zeigt das als "freigeschaltet seit …" an.
+      portalEnabledAt: row.portal_enabled_at || null,
       version: row.version,
     };
   }
@@ -302,6 +305,20 @@ function createApp(options = {}) {
     const unknown = (tags || []).filter((t) => !known.has(String(t).toLowerCase()));
     if (!unknown.length) return null;
     return `Tag „${unknown.join("“, „")}“ gibt es noch nicht. Neue Tags legt die Administration unter Einstellungen → Werkzeuge an.`;
+  }
+
+  // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): Ein-/Ausschalten für den ganzen Kunden
+  // und der Zugriffsumfang je Ansprechpartner sind Administratorensache -- ein kompromittierter oder
+  // unbedachter normaler Nutzer soll externen Kontakten nicht heimlich Zugang zu Tickets geben
+  // können. Derselbe Aufbau wie rejectUnknownTags(): eigener, ablehnender Schritt VOR dem
+  // Speichern, nicht nur in der Oberfläche versteckt.
+  function rejectPortalChange(req, value) {
+    if (value.portalEnabled === undefined || authUser(req).isAdmin) return null;
+    return "Das Kundenportal ein-/auszuschalten ist Administratoren vorbehalten.";
+  }
+  function rejectPortalAccessChange(req, value) {
+    if (value.portalAccess === undefined || authUser(req).isAdmin) return null;
+    return "Den Portalzugang eines Ansprechpartners zu ändern ist Administratoren vorbehalten.";
   }
 
   // --- Schreibpfade -------------------------------------------------------------------------------
@@ -408,6 +425,14 @@ function createApp(options = {}) {
     // (Vorgabe "kein Zugang" gilt für sie ohnehin schon, ein Techniker kann gezielt weitere
     // freischalten). Nur beim tatsächlichen 0 → 1-Übergang, nicht bei jedem Speichern.
     const togglesPortalOn = value.portalEnabled !== undefined && value.portalEnabled === 1 && !row.portal_enabled;
+    // Review 2026-09-24, Befund 1 ("Stichtag"): den ERSTEN Einschaltzeitpunkt festhalten, nie einen
+    // späteren überschreiben -- ein Kunde, der das Portal aus- und wieder einschaltet, behält seinen
+    // ursprünglichen Stichtag (sonst würden bei jedem erneuten Einschalten plötzlich wieder ältere
+    // Tickets im Portal sichtbar, die vorher schon einmal "freigegeben" waren).
+    if (togglesPortalOn && !row.portal_enabled_at) {
+      sets.push("portal_enabled_at = ?");
+      params.push(now);
+    }
     const updated = db.transaction(() => {
       sets.push("updated_at = ?", "version = ?");
       params.push(now, nextVersion(db), row.id);
@@ -775,6 +800,8 @@ function createApp(options = {}) {
     if (v.error) return res.status(400).json({ error: v.error });
     const tagError = rejectUnknownTags(req, v.value.tags, row);
     if (tagError) return res.status(400).json({ error: tagError });
+    const portalError = rejectPortalChange(req, v.value);
+    if (portalError) return res.status(403).json({ error: portalError });
     const result = updateCustomer(row, v.value, { actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.json({ customer: customerOut(result.customer) });
@@ -849,6 +876,8 @@ function createApp(options = {}) {
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
+    const portalError = rejectPortalAccessChange(req, v.value);
+    if (portalError) return res.status(403).json({ error: portalError });
     res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: "customers" })) });
   });
 

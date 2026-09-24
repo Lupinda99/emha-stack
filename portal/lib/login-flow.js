@@ -6,8 +6,8 @@
 "use strict";
 const { emailHash, normalizeEmail, randomToken, sha256Hex } = require("./tokens");
 const customersClient = require("./customers-client");
-const stackMail = require("./stack-mail");
-const { loginMail } = require("./mail-content");
+const loginMailClient = require("./login-mail-client");
+const { bucketIp } = require("./net");
 const RL = require("./ratelimit");
 
 const TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -17,21 +17,31 @@ const LIMITS_EMAIL = [
   { windowMs: 15 * 60 * 1000, limit: 3 },
   { windowMs: 24 * 60 * 60 * 1000, limit: 10 },
 ];
-const LIMITS_GLOBAL = [{ windowMs: 60 * 60 * 1000, limit: 200 }];
+// Review 2026-09-24, Befund 4: das globale Fenster darf nur tatsächlich VERSENDETE Mails zählen --
+// vorher zählte jeder Anmeldeversuch, egal ob die Adresse überhaupt existierte, also konnte jeder
+// unbekannte Wert genauso den Schutzschalter auslösen wie ein echter Massenversand. `peek()` prüft
+// deshalb nur (verbraucht nichts), das eigentliche Verbrauchen (`RL.allow`) passiert erst, nachdem
+// eine Mail wirklich rausgegangen ist -- pro tatsächlich verschickter Mail, nicht pro Anfrage.
+const LIMIT_GLOBAL = { windowMs: 60 * 60 * 1000, limit: 200 };
 // Der Schutzschalter selbst darf nicht in jeder Minute erneut eine Mail an die Admins schicken.
 const LIMITS_GLOBAL_NOTIFY = [{ windowMs: 60 * 60 * 1000, limit: 1 }];
 
-async function requestLogin(db, { email, ip, brandName, publicBaseUrl, notifyFn, log = console }, now = Date.now()) {
+async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, log = console }, now = Date.now()) {
   try {
     const normalized = normalizeEmail(email);
     if (!normalized || !normalized.includes("@") || normalized.length > 254) return;
 
-    if (ip && !RL.allow(db, `login-ip:${ip}`, LIMITS_IP, now)) return;
+    // Review 2026-09-24, Befund 4: IPv6 auf /64 zusammenfassen (siehe lib/net.js) -- sonst
+    // umgeht ein Provider-Netz die Bremse einfach mit der nächsten Adresse desselben /64.
+    const ipKey = ip ? bucketIp(ip) : null;
+    if (ipKey && !RL.allow(db, `login-ip:${ipKey}`, LIMITS_IP, now)) return;
 
     const eHash = emailHash(normalized);
     if (!RL.allow(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
 
-    if (!RL.allow(db, "login-global", LIMITS_GLOBAL, now)) {
+    // Nur PRÜFEN (nicht verbrauchen) -- ob überhaupt noch Luft im globalen Fenster ist, bevor
+    // Kandidatensuche und Tokenerzeugung überhaupt anlaufen.
+    if (!RL.peek(db, "login-global", LIMIT_GLOBAL, now)) {
       if (notifyFn && RL.allow(db, "login-global-notify", LIMITS_GLOBAL_NOTIFY, now)) {
         await notifyFn().catch((err) => log.warn("portal: Hinweis an admins fehlgeschlagen:", err && err.message));
       }
@@ -56,9 +66,20 @@ async function requestLogin(db, { email, ip, brandName, publicBaseUrl, notifyFn,
     }
     if (!links.length) return;
 
-    const mail = loginMail({ brandName, publicBaseUrl, links });
-    const sent = await stackMail.sendMail({ app: "portal", to: [normalized], subject: mail.subject, text: mail.text });
-    if (!sent.ok) log.warn("portal: Anmeldemail nicht versendet:", sent.reason);
+    // Ein Kontakt mit Zugang zu mehreren Kunden bekommt mehrere separate Mails (Befund 3: settings
+    // baut Betreff/Text selbst und nimmt dafür nur {to, link} entgegen, kein Feld für mehrere
+    // Links). Jede tatsächlich erfolgreich verschickte Mail verbraucht EIN Stück vom globalen
+    // Fenster -- erst nach dem Versand, nie vorher.
+    for (const l of links) {
+      if (!RL.peek(db, "login-global", LIMIT_GLOBAL, now)) break;
+      const link = `${publicBaseUrl}/anmelden#t=${l.token}`;
+      const sent = await loginMailClient.sendLoginMail({ to: normalized, link });
+      if (sent.ok) {
+        RL.allow(db, "login-global", [LIMIT_GLOBAL], now);
+      } else {
+        log.warn("portal: Anmeldemail nicht versendet:", sent.reason);
+      }
+    }
   } catch (err) {
     log.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message);
   }

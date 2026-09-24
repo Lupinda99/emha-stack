@@ -1,7 +1,16 @@
 // Test-Doubles für customers/tickets/settings: winzige echte HTTP-Server auf einem freien Port,
 // steuerbar über ein gemeinsames State-Objekt. So laufen die Tests gegen denselben Client-Code
-// (lib/customers-client.js, lib/tickets-client.js, lib/stack-mail.js), der auch live läuft --
-// kein separater Mock-Pfad, der von der Wirklichkeit abweichen könnte.
+// (lib/customers-client.js, lib/tickets-client.js, lib/login-mail-client.js), der auch live läuft
+// -- kein separater Mock-Pfad, der von der Wirklichkeit abweichen könnte.
+//
+// Review 2026-09-24, Befund 2: der signierte X-Portal-Context-Header wird hier NICHT mit der
+// echten HMAC aus customers/lib/portal-context.js nachgebildet (das würde einen Querverweis auf
+// eine andere App brauchen, den es im Docker-Image von portal nicht gibt) -- die Fake-Dienste
+// benutzen stattdessen eine einfache, in sich geschlossene Kodierung (JSON, base64url). Getestet
+// wird hier NUR, dass das Portal den Kontext, den "customers" ausstellt, unverändert an "tickets"
+// weiterreicht und bei fehlendem/ungültigem Kontext (wie ein echtes tickets) 404 liefert. Die
+// eigentliche kryptographische Prüfung (Fälschung, Ablauf, Manipulation) testet
+// tickets/test/portal-internal.test.js mit dem echten lib/portal-context.js.
 "use strict";
 const http = require("http");
 
@@ -25,7 +34,20 @@ function listen(server) {
   });
 }
 
-// state.contacts: Map(contactId -> {contactId, customerId, name, emailHash, access, customer})
+function encodeContext({ customerId, contactId, scope, portalEnabledAt = 0 }) {
+  return Buffer.from(JSON.stringify({ customerId, contactId, scope, portalEnabledAt }), "utf8").toString("base64url");
+}
+function decodeContext(header) {
+  try {
+    const obj = JSON.parse(Buffer.from(String(header || ""), "base64url").toString("utf8"));
+    if (!obj || !obj.customerId || !obj.contactId || (obj.scope !== "own" && obj.scope !== "all")) return null;
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+// state.contacts: Map(contactId -> {contactId, customerId, name, emailHash, access, context, customer})
 // state.candidatesByEmail: Map(email -> [{contactId, customerId, customerName}])
 async function startCustomers(state) {
   const server = http.createServer(async (req, res) => {
@@ -62,28 +84,30 @@ async function startCustomers(state) {
 }
 
 // state.tickets: Map(portalRef -> {ticketOut..., customerId, contactCentralId, comments:[...]})
+// state.lastTicketsHeaders: vom letzten Aufruf, für Tests, die die Weiterreichung des Kontexts
+// selbst prüfen wollen.
 async function startTickets(state) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
-    const customer = req.headers["x-portal-customer"];
-    const contact = req.headers["x-portal-contact"];
-    const scope = req.headers["x-portal-scope"];
+    state.lastTicketsHeaders = req.headers;
+    const ctx = decodeContext(req.headers["x-portal-context"]);
     res.setHeader("Content-Type", "application/json");
-    if (!customer || !contact || (scope !== "own" && scope !== "all")) {
+    if (!ctx) {
       res.statusCode = 404;
       res.end();
       return;
     }
+    const { customerId, contactId, scope } = ctx;
     if (req.method === "GET" && url.pathname === "/api/internal/portal/tickets") {
-      const all = Array.from(state.tickets.values()).filter((t) => t.customerId === customer);
-      const scoped = scope === "own" ? all.filter((t) => t.contactCentralId === contact) : all;
+      const all = Array.from(state.tickets.values()).filter((t) => t.customerId === customerId);
+      const scoped = scope === "own" ? all.filter((t) => t.contactCentralId === contactId) : all;
       res.end(JSON.stringify({ tickets: scoped.map((t) => t.summary) }));
       return;
     }
     const detailMatch = url.pathname.match(/^\/api\/internal\/portal\/tickets\/(.+)$/);
     if (req.method === "GET" && detailMatch) {
       const t = state.tickets.get(decodeURIComponent(detailMatch[1]));
-      if (!t || t.customerId !== customer || (scope === "own" && t.contactCentralId !== contact)) {
+      if (!t || t.customerId !== customerId || (scope === "own" && t.contactCentralId !== contactId)) {
         res.statusCode = 404;
         res.end();
         return;
@@ -94,7 +118,7 @@ async function startTickets(state) {
     const attMatch = url.pathname.match(/^\/api\/internal\/portal\/attachments\/(.+)$/);
     if (req.method === "GET" && attMatch) {
       const a = state.attachments && state.attachments.get(decodeURIComponent(attMatch[1]));
-      if (!a || a.customerId !== customer) {
+      if (!a || a.customerId !== customerId) {
         res.statusCode = 404;
         res.end();
         return;
@@ -111,21 +135,23 @@ async function startTickets(state) {
   return { server, port, close: () => new Promise((r) => server.close(r)) };
 }
 
-// state.sentMail: Array, state.notified: Array -- Tests lesen daraus.
+// state.sentMail: Array von {to, link, text} -- `text` ist hier nur eine für Tests praktische
+// Nachbildung dessen, was die echte settings/lib/portal-login-mail.js baut (die läuft im Image von
+// portal nicht mit). state.mailShouldFail: wenn gesetzt, antwortet die Route mit 500 (für den Test
+// "die globale Mengenbremse zählt nur tatsächlich versendete Mails").
 async function startSettings(state) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     res.setHeader("Content-Type", "application/json");
-    if (req.method === "POST" && url.pathname === "/api/internal/mail/send") {
+    if (req.method === "POST" && url.pathname === "/api/internal/portal/login-mail") {
       const body = await readJson(req);
-      state.sentMail.push(body);
-      res.end(JSON.stringify({ messageId: "test-" + state.sentMail.length }));
-      return;
-    }
-    if (req.method === "POST" && url.pathname === "/api/internal/notify") {
-      const body = await readJson(req);
-      state.notified.push(body);
-      res.end(JSON.stringify({ sent: 1, skipped: [] }));
+      if (state.mailShouldFail) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: "Versand fehlgeschlagen." }));
+        return;
+      }
+      state.sentMail.push({ to: [body.to], link: body.link, text: `Anmeldelink:\n\n${body.link}\n` });
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/internal/company/logo") {
@@ -140,4 +166,4 @@ async function startSettings(state) {
   return { server, port, close: () => new Promise((r) => server.close(r)) };
 }
 
-module.exports = { startCustomers, startTickets, startSettings };
+module.exports = { startCustomers, startTickets, startSettings, encodeContext, decodeContext };

@@ -769,19 +769,52 @@ emergency.{$DOMAIN} {
 # security_headers_hsts_only (Rest importiert doppelte/schwaechere Header, Bauregel 10) und
 # explizit kein app_csp. /api/internal/* ist Server-zu-Server (customers/tickets direkt im
 # Docker-Netz) und hat an diesem Host nichts verloren -- 404, bevor es den Container erreicht.
+#
+# Review 2026-09-24, Befund 8: KEIN import shared_assets (der laesst den ganzen Namensraum durch,
+# inklusive /shared/design.html und /shared/Caddyfile) -- portal bindet nur sechs Dateien ein
+# (siehe Kopfzeilen von public/*.html) plus die Schriften, die tokens.css per @font-face nachlaedt.
+# Alles andere unter /shared/* -> 404. Die Antworten dieses Zweigs kommen vom Static-Container
+# `shared`, nicht von portal selbst -- ohne die Header hier truegen sie WEDER die CSP/XFO/etc. von
+# portals Express (das sieht diese Anfragen nie) NOCH von app_csp (das ist an diesem Host bewusst
+# nicht importiert) -- also dieselben Werte wie portal/server.js, nicht kopiert, sondern absichtlich
+# dieselbe Zeichenkette.
+#
+# Befund 13: `strip_client_identity` war eine nackte Direktive neben den handle-Bloecken (Bauregel
+# 8 verlangt route{}/handle{} fuer reihenfolgeabhaengiges bzw. geteilte Auth-Anforderungen) -- jetzt
+# in jedem handle-Zweig einzeln importiert.
 portal.{$DOMAIN} {
 	import accesslog
 	import security_headers_hsts_only
 	import hardening
-	import strip_client_identity
 	import perf
-	import shared_assets
+
+	@shared_allow path /shared/tokens.css /shared/branding/brand.css /shared/branding/favicon.svg /shared/brand.js /shared/theme.js /shared/dialog.js /shared/fonts/*
+	handle @shared_allow {
+		import strip_client_identity
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+			X-Frame-Options "DENY"
+			Referrer-Policy "no-referrer"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Resource-Policy "same-origin"
+			X-Content-Type-Options "nosniff"
+		}
+		uri strip_prefix /shared
+		reverse_proxy shared:80
+	}
+	@shared_rest path /shared/*
+	handle @shared_rest {
+		import strip_client_identity
+		respond 404
+	}
 
 	@internal path /api/internal/*
 	handle @internal {
+		import strip_client_identity
 		respond 404
 	}
 	handle {
+		import strip_client_identity
 		reverse_proxy portal:3000 {
 			header_up X-Internal-Auth {env.PORTAL_INTERNAL_SECRET}
 		}

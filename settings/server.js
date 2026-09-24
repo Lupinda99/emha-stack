@@ -35,6 +35,7 @@ const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteL
 const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
+const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -81,6 +82,10 @@ function createApp(options = {}) {
   const internalSecretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.SETTINGS_INTERNAL_SECRET || "");
   const proxySecretOf = () => (options.proxySecret !== undefined ? options.proxySecret : process.env.SETTINGS_PROXY_SECRET || "");
   const customersSecretOf = () => (options.customersSecret !== undefined ? options.customersSecret : process.env.CUSTOMERS_INTERNAL_SECRET || "");
+  // Review 2026-09-24, Befund 3: das Kundenportal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das
+  // öffnet den ganzen Mailversand und den Benachrichtigungsversand an jede Gruppe). Sein eigenes,
+  // engeres Geheimnis PORTAL_API_SECRET öffnet hier unten NUR zwei ganz schmale Pfade.
+  const portalSecretOf = () => (options.portalSecret !== undefined ? options.portalSecret : process.env.PORTAL_API_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -111,6 +116,12 @@ function createApp(options = {}) {
     if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
     // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
+    // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
+    // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
+    // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
+    // Mailversand-Pfad für die Anmeldemail (Betreff/Text baut settings selbst, siehe unten).
+    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return next();
+    if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return next();
     return res.status(403).type("text/plain").send("Forbidden");
   });
   app.set("trust proxy", true);
@@ -220,6 +231,36 @@ function createApp(options = {}) {
     }
     const d = await notify.deliver(db, n, planned.targets, { sendFn });
     res.json({ sent: d.sent, skipped: planned.skipped.concat(d.skipped) });
+  });
+
+  // Review 2026-09-24, Befund 3: der EINZIGE Pfad, über den das Kundenportal Mail verschicken darf
+  // (Auth: PORTAL_API_SECRET, siehe oben). Rumpf NUR {to, link} -- Betreff/Text kommen aus
+  // lib/portal-login-mail.js, nie aus der Anfrage. `link` wird streng geprüft: nur
+  // "https://portal.<domain>/anmelden#t=<Token>", sonst 400 -- ein kompromittiertes Portal könnte
+  // sonst über dieses Feld jede beliebige URL im Namen des Betriebs verschicken lassen. Eigene,
+  // engere Mengenbremse (Befund 4 gilt sinngemäß auch hier): 300/h insgesamt, 5/h je Empfänger,
+  // unabhängig von der allgemeinen App-Bremse oben (die kennt "portal" als App gar nicht, das
+  // Portal ruft /api/internal/mail/send nie auf).
+  const portalMailLimiter = options.portalMailLimiter || createLimiter({ perApp: 5, total: 300, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/login-mail", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const wait = portalMailLimiter.check("portal-login-mail", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Anmeldemails an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const { domain, brandName } = brandInfo();
+    if (!validLoginLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Anmeldelink." });
+    const mail = loginMail({ brandName, link: body.link });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
+    // Review 2026-09-24, Befund 11: nie den rohen Fehlertext der Gegenstelle (kann von einem
+    // SMTP-Server/einer Bounce-Nachricht stammen) protokollieren -- nur die grobe Klasse im
+    // Statuscode, den Text nur in der Antwort (die sieht ausschließlich das rufende System, kein
+    // Protokoll).
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
   });
 
   // DMARC-Sammelberichte für status (lib/dmarc.js): ausgewertete Berichte nach Kennung `after`.

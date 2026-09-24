@@ -297,8 +297,8 @@ function run({ dryRun = false } = {}) {
 
   const insertTicket = db.prepare(
     `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, reporter_name, reporter_email, source,
-       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       first_response_at, resolved_at, closed_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertComment = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)");
   // Tätigkeiten mit Zeitart; `billable` folgt der Zeitart (wie im Server), „Betrifft" als
@@ -328,7 +328,10 @@ function run({ dryRun = false } = {}) {
       const description = `${t.title}.\n\nDemo-Ticket: Beschreibung des gemeldeten Problems, Schritte zur Reproduktion und betroffene Geräte stünden hier.`;
       const info = insertTicket.run(
         nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, description, t.status, t.priority, t.category, t.assignee,
-        t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(), createdAt, updatedAt
+        t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
+        // Review 2026-09-24, Befund 12: ohne eigene portal_ref bliebe jedes Demo-Ticket über das
+        // Kundenportal unerreichbar (WHERE portal_ref = ? fände nie eine Zeile mit NULL).
+        crypto.randomUUID(), createdAt, updatedAt
       );
       const ticketId = info.lastInsertRowid;
       insertEvent.run(ticketId, actor, "created", JSON.stringify({ source: t.source, priority: t.priority }), createdAt);

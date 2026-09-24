@@ -2267,6 +2267,11 @@ async function renderTicketDetail(id) {
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
+    ${t.customerPortalEnabled ? `<p class="no-print">
+      <label class="switch-line"><input type="checkbox" id="td-portal-visible" role="switch"${t.portalVisible ? " checked" : ""}> Im Kundenportal sichtbar</label>
+      <span class="badge ${t.portalVisible ? "badge-ok" : ""}">${t.portalVisible ? "✓ sichtbar" : "– nicht sichtbar"}</span>
+      <span class="muted small">Neu entstandene Tickets sind ab dem Einschalten des Portals ohnehin sichtbar — hiermit auch ein älteres, einzelnes freigeben.</span>
+    </p>` : ""}
 
     <div class="ticket-layout">
       <div class="stack">
@@ -2294,7 +2299,7 @@ async function renderTicketDetail(id) {
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
-              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>`}</div>
+              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisible ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}
@@ -2478,6 +2483,9 @@ async function renderTicketDetail(id) {
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
+  // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): einzelne Freigabe unabhängig vom
+  // Stichtag des Kunden (lib/portal-internal.js, tickets/server.js).
+  document.getElementById("td-portal-visible")?.addEventListener("change", (e) => patch({ portalVisible: e.target.checked }));
 
   // --- Aktionsleiste unten ---
   wireDetailBar();

@@ -12,7 +12,8 @@ const crypto = require("crypto");
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PORTAL_API_SECRET = "portal-api-secret";
-process.env.SETTINGS_INTERNAL_SECRET = "settings-secret";
+// Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr -- der
+// Mailversand läuft über PORTAL_API_SECRET (oben) an den engen Pfad in settings.
 process.env.BRAND_NAME = "Beispiel IT";
 process.env.PUBLIC_BASE_URL = "https://portal.example.test";
 
@@ -37,9 +38,19 @@ let base;
 let server;
 let db;
 
-function setupContact({ contactId = "contact-1", customerId = "cust-1", email = "petra@ostermann.example", name = "Petra Ostermann", customerName = "Ostermann Bau GmbH", access = "all" } = {}) {
+function setupContact({ contactId = "contact-1", customerId = "cust-1", email = "petra@ostermann.example", name = "Petra Ostermann", customerName = "Ostermann Bau GmbH", access = "all", portalEnabledAt = 1 } = {}) {
   const eHash = emailHash(email);
-  const contact = { contactId, customerId, name, emailHash: eHash, access, customer: { id: customerId, name: customerName, number: "K-1001", portalEnabled: true, status: "aktiv", deleted: false, mergedInto: null } };
+  const scope = access === "all" ? "all" : "own";
+  const context = fakeServices.encodeContext({ customerId, contactId, scope, portalEnabledAt });
+  const contact = {
+    contactId,
+    customerId,
+    name,
+    emailHash: eHash,
+    access,
+    context,
+    customer: { id: customerId, name: customerName, number: "K-1001", portalEnabled: true, portalEnabledAt, status: "aktiv", deleted: false, mergedInto: null },
+  };
   state.contacts.set(contactId, contact);
   const list = state.candidatesByEmail.get(email.toLowerCase()) || [];
   list.push({ contactId, customerId, customerName });
@@ -201,6 +212,15 @@ test("GET auf /anmelden verbraucht nichts -- der Token steht nie in einer URL/ei
   assert.equal(before.used_at, after.used_at);
 });
 
+// Review 2026-09-24, Befund B0: die Anmeldemail verlinkt "/anmelden" ohne ".html" -- ohne
+// `extensions:["html"]` bei express.static lieferte das ein 404, der Link aus JEDER Anmeldemail
+// führte ins Leere. Vorher rot: dieser Test schlug mit status 404 fehl.
+test("GET /anmelden liefert 200 (die Anmeldemail verlinkt ohne .html)", async () => {
+  const r = await call("GET", "/anmelden", { raw: true });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-type") || "", /text\/html/);
+});
+
 // --- Sitzung -------------------------------------------------------------------------------------
 
 test("Sitzungs-Cookie: __Host-Präfix korrekt, Secure/HttpOnly/SameSite=Lax/Path=/, kein Domain-Attribut", async () => {
@@ -310,6 +330,38 @@ test("customers nicht erreichbar -> 503, niemals durchgewunken", async () => {
   assert.equal((await call("GET", "/api/me", { cookie })).status, 200);
 });
 
+// Review 2026-09-24, Befund 6: der Live-Check schlägt beim EINLÖSEN (nicht erst bei "/api/me")
+// fehl, weil customers gerade nicht erreichbar ist -- der Token darf dadurch NICHT verbrannt
+// werden, sonst verliert ein Kunde einen an sich gültigen Link nur wegen eines kurzen Ausfalls.
+test("Einlösen: ist customers beim Live-Check gerade nicht erreichbar, bleibt der Token gültig (kein Verbrauch)", async () => {
+  const email = "einloesung-ausfall@ostermann.example";
+  setupContact({ contactId: "c-einloesung-ausfall", email, name: "Einlösung Ausfall" });
+  const row = await loginFlow(email);
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+
+  const savedUrl = process.env.CUSTOMERS_URL;
+  process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // nichts hört hier
+  try {
+    const r = await call("POST", "/api/session", { body: { token } });
+    assert.equal(r.status, 503);
+  } finally {
+    process.env.CUSTOMERS_URL = savedUrl;
+  }
+  // Der Token darf in der DB NICHT als verbraucht markiert sein.
+  const afterFail = db.prepare("SELECT used_at FROM login_tokens WHERE id = ?").get(row.id);
+  assert.equal(afterFail.used_at, null, "ein 503 beim Live-Check darf den Token nicht verbrauchen");
+
+  // Und lässt sich danach ganz normal einlösen.
+  const ok = await call("POST", "/api/session", { body: { token } });
+  assert.equal(ok.status, 200);
+  const afterOk = db.prepare("SELECT used_at FROM login_tokens WHERE id = ?").get(row.id);
+  assert.ok(afterOk.used_at, "nach erfolgreichem Live-Check ist der Token verbraucht");
+
+  // Und ist danach wirklich nur einmal einlösbar (bleibt atomar).
+  const again = await call("POST", "/api/session", { body: { token } });
+  assert.equal(again.status, 401);
+});
+
 // --- Tickets: IDOR, Whitelist -------------------------------------------------------------------
 
 function authedCookie() {
@@ -319,6 +371,21 @@ function authedCookie() {
     return cookieFromResponse(res);
   });
 }
+
+// Review 2026-09-24, Befund 2: tickets bekommt keinen Klartext-Header mehr, sondern GENAU den
+// signierten Kontext, den customers beim Live-Check ausgestellt hat -- unverändert durchgereicht,
+// keine X-Portal-Customer/-Contact/-Scope-Header mehr im Spiel.
+test("Tickets-Aufruf: das Portal reicht X-Portal-Context unverändert durch, keine Klartext-Header mehr", async () => {
+  const cookie = await authedCookie();
+  await call("GET", "/api/tickets", { cookie });
+  const headers = state.lastTicketsHeaders;
+  assert.ok(headers["x-portal-context"], "X-Portal-Context muss gesetzt sein");
+  assert.equal(headers["x-portal-customer"], undefined, "kein Klartext-Header X-Portal-Customer mehr");
+  assert.equal(headers["x-portal-contact"], undefined, "kein Klartext-Header X-Portal-Contact mehr");
+  assert.equal(headers["x-portal-scope"], undefined, "kein Klartext-Header X-Portal-Scope mehr");
+  const expected = state.contacts.get("contact-1").context;
+  assert.equal(headers["x-portal-context"], expected, "der Kontext muss genau der von customers ausgestellte sein");
+});
 
 test("GET /api/tickets/:ref: fremde Kennung (anderer Kunde) -> 404 (IDOR)", async () => {
   const cookie = await authedCookie();
@@ -447,6 +514,34 @@ test("Rate-Limit: 3 Anmeldemails je Adresse in 15 Minuten, danach still (weiterh
   // wirklich warten, damit eine fälschlich verschickte vierte Mail Zeit hätte anzukommen.
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(state.sentMail.length, 3, "die vierte Mail innerhalb von 15 Minuten darf nicht rausgehen");
+});
+
+// Review 2026-09-24, Befund 4: die GLOBALE Mengenbremse (200/Stunde) darf nur tatsächlich
+// versendete Mails zählen. Vorher zählte jeder Versuch, egal ob die Mail wirklich rausging --
+// dieser Test lässt den Versand einmal fehlschlagen und prüft, dass danach trotzdem noch normal
+// weiterversendet werden kann (der fehlgeschlagene Versuch hat das globale Fenster nicht verbraucht).
+test("globale Mengenbremse zählt nur tatsächlich versendete Mails, nicht jeden Versuch", async () => {
+  const email = "globale-bremse@ostermann.example";
+  setupContact({ contactId: "c-globale-bremse", email, name: "Globale Bremse" });
+  const countGlobal = () => db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'login-global'").get().n;
+  const before = countGlobal();
+
+  state.mailShouldFail = true;
+  try {
+    await call("POST", "/api/login", { body: { email } });
+    // Kein waitFor auf eine neue Mail möglich (soll ja fehlschlagen) -- kurz wirklich warten, bis
+    // die Hintergrundverarbeitung durchgelaufen ist.
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(state.sentMail.length, 0, "der fehlgeschlagene Versand darf nichts in sentMail hinterlassen");
+  } finally {
+    state.mailShouldFail = false;
+  }
+  assert.equal(countGlobal(), before, "ein fehlgeschlagener Versandversuch darf das globale Fenster nicht verbrauchen");
+
+  // Und ein tatsächlich erfolgreicher Versand verbraucht genau EIN Stück davon -- nicht mehr, nicht
+  // weniger.
+  await loginFlow(email);
+  assert.equal(countGlobal(), before + 1, "ein tatsächlich versendeter Login-Versuch verbraucht genau EIN Stück vom globalen Fenster");
 });
 
 test("Rate-Limit Token-Einlösungen je IP: 20/15min, danach 429", async () => {

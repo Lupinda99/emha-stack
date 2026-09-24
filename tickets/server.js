@@ -57,6 +57,7 @@ const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
+const PORTAL_STATUS = require("./lib/customer-portal-status");
 const VIEWS = require("./lib/saved-views");
 const TXT = require("./lib/text-templates");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
@@ -2186,13 +2187,17 @@ function createApp() {
     if (resolvedNow) afterTicketChangeInBackground(result.ticket, { resolvedNow, notices: [statusNotice("geloest")], actor: u.username, now });
   });
 
-  app.get("/api/tickets/:id", (req, res) => {
+  app.get("/api/tickets/:id", async (req, res) => {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const now = Date.now();
     const names = userDisplayNames();
     const t = ticketRow(row, now, names);
+    // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): der Schalter "Im Kundenportal
+    // sichtbar" in der Akte zeigt sich nur, wenn der Kunde das Portal überhaupt hat -- reine
+    // Anzeigeentscheidung (Live-Abfrage, kein Zwischenspeicher, siehe lib/customer-portal-status.js).
+    t.portalVisible = !!row.portal_visible;
     const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
     const u = authUser(req);
     t.contract = contract ? contractRow(contract, todayIso()) : null;
@@ -2217,6 +2222,9 @@ function createApp() {
     t.statusUrl = statusUrl(row);
     // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
     t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    t.customerPortalEnabled = t.customerCentralId
+      ? await PORTAL_STATUS.customerHasPortal(t.customerCentralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
+      : false;
     // "Als Wissensartikel übernehmen" (Mehr-Menü): welcher know-Eintrag schon aus diesem Ticket
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
     t.knowEntryId = row.know_entry_id || null;
@@ -2361,6 +2369,13 @@ function createApp() {
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
         notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
+      }
+      // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): einzelne Freigabe eines Tickets vor
+      // dem Stichtag des Kunden (lib/portal-internal.js, VISIBLE_SQL) — kein eigenes SLA-Ereignis,
+      // das ist keine fachliche Änderung am Ticket selbst.
+      if (p.portalVisible !== undefined && p.portalVisible !== (row.portal_visible ? 1 : 0)) {
+        db.prepare("UPDATE tickets SET portal_visible = ?, updated_at = ? WHERE id = ?").run(p.portalVisible, now, row.id);
+        addEvent(row.id, u.username, "portal_visible", { to: !!p.portalVisible }, now);
       }
     })();
     const updated = q.ticket.get(row.id);

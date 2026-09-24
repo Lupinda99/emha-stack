@@ -437,3 +437,100 @@ echter Kunden — Portal ist nach share die zweite öffentliche App mit Schreibr
    Datei; ClamAV nachziehen, sobald RAM da ist oder der erste echte Kunde es verlangt.
 5. **Sitzungsdauer** 3 Tage Leerlauf / 14 Tage absolut — passt das zu euren Kunden? →
    **Empfehlung:** so lassen; bei Kunden mit sensiblen Daten später per Kundeneinstellung kürzen.
+
+---
+
+## 10. Review 2026-09-24 und Umsetzung
+
+Ein Opus-Sicherheitsreview des Baustands aus Schritt 1+2 (Commit `8e0f2fb`) fand 13 nummerierte
+Befunde plus einen Blocker (B0) und eine Funktionslücke aus dem Bau (keine Oberfläche in customers,
+um das Portal überhaupt einzuschalten). Alle wurden auf `feat/portal` behoben, jeweils mit einem
+Test, der den Befund vorher rot und nachher grün zeigt. Entscheidungen und Umsetzung im Einzelnen:
+
+- **B0 — Anmeldemail führte ins Leere:** `express.static` bekam `extensions:["html"]`
+  (`portal/server.js`) — `GET /anmelden` löste vorher nicht auf `.html` auf.
+- **1 — Sichtbarkeit rückwirkend, Entscheidung „Stichtag":** `customers.portal_enabled_at`
+  (additive Migration 9), gesetzt beim ERSTEN Einschalten, bleibt bei erneutem Aus-/Einschalten
+  stehen. `tickets.portal_visible` (additive Migration 15, Vorgabe 0) erlaubt die gezielte
+  Einzelfreigabe eines älteren Tickets. Der Stichtag reist im signierten Kontext (siehe Befund 2)
+  zu tickets, das im Portal nur Tickets mit `created_at >= portalEnabledAt OR portal_visible = 1`
+  zeigt (`tickets/lib/portal-internal.js`, `VISIBLE_SQL`) — fehlt der Stichtag im Kontext (sollte
+  bei einem berechtigten Kontakt nicht vorkommen), bleiben nur einzeln freigegebene Tickets
+  sichtbar, nie alle (fail closed). Ticketakte: Schalter „Im Kundenportal sichtbar" (nur wenn der
+  Kunde das Portal hat, Live-Abfrage `tickets/lib/customer-portal-status.js`, fail soft), Hinweis
+  „für den Kunden im Portal sichtbar" an nicht-internen Kommentaren, wenn das Ticket sichtbar ist.
+- **2 — Vertrauensmodell, signierter Kontext statt Klartext-Header:** neues Geheimnis
+  `PORTAL_CONTEXT_SECRET`, das NUR customers und tickets kennen (nicht portal). customers signiert
+  beim Live-Check (`GET /api/internal/portal/contacts/:id`) `{contactCentralId, customerCentralId,
+  scope, portalEnabledAt, exp}` (höchstens 60 s gültig, `customers/lib/portal-context.js`, Kopie
+  unter `tickets/lib/portal-context.js`, Konsistenz durch
+  `customers/test/portal-context-copy.test.js`). Portal reicht den Token nur unverändert als
+  `X-Portal-Context` durch (`portal/lib/tickets-client.js`); tickets verifiziert ihn zeitkonstant
+  (`tickets/lib/portal-internal.js`, `portalCtx()`) und nutzt ausschließlich die verifizierten
+  Werte — ohne/mit ungültigem Kontext immer 404. `PORTAL_API_SECRET` bleibt zusätzlich als
+  Transportgeheimnis (prüft, dass der Aufrufer wirklich das Portal ist).
+- **3 — Portal hielt SETTINGS_INTERNAL_SECRET:** entfernt. settings bekam einen neuen, engen
+  Endpunkt `POST /api/internal/portal/login-mail` (Auth: `PORTAL_API_SECRET`, NUR dieser eine Pfad
+  akzeptiert es, plus — read-only — `GET /api/internal/company/logo`, damit das Firmenlogo in
+  Portal-PDFs/-Druckansichten weiter funktioniert, ohne dass Portal SETTINGS_INTERNAL_SECRET
+  bekommt). Rumpf nur `{to, link}`; settings baut Betreff/Text selbst aus festem Text
+  (`settings/lib/portal-login-mail.js`, verschoben aus `portal/lib/mail-content.js`) und prüft
+  `link` streng (`^https://portal\.<DOMAIN>/anmelden#t=[A-Za-z0-9_-]{43}$` — der reale
+  Token ist base64url aus 32 Byte Zufall, 43 Zeichen, kein „hex64"; an die tatsächliche Kodierung
+  angepasst). Eigene Mengenbremse (300/h gesamt, 5/h je Empfänger,
+  `settings/lib/ratelimit.js`). **Entscheidung Admin-Benachrichtigung beim Schutzschalter:** fällt
+  weg zugunsten eines reinen Protokolleintrags ohne Personenbezug (`portal/server.js`,
+  `notifyMailLimit()`) — ein zusätzlicher enger Endpunkt nur für diesen seltenen Fall hätte die
+  Angriffsfläche vergrößert, ohne einen echten Zugewinn gegenüber einem Logeintrag zu bringen.
+  Ein Kontakt mit Zugang zu mehreren Kunden bekommt seither mehrere separate Anmeldemails (eine je
+  Link) statt einer Mail mit mehreren Links — Folge der engen `{to, link}`-Signatur.
+  docker-compose.yml: `portal` verliert `SETTINGS_INTERNAL_SECRET`/behält `SETTINGS_URL`,
+  `settings` bekommt `PORTAL_API_SECRET`.
+- **4 — Anmeldung lahmlegbar:** die globale Mengenbremse (200/h) zählt jetzt nur tatsächlich
+  versendete Mails (`RL.peek()` vor der Arbeit, `RL.allow()` erst nach erfolgreichem Versand,
+  `portal/lib/login-flow.js`) statt jeden Versuch. IPv6-Adressen werden für alle IP-gebundenen
+  Mengenbremsen auf /64 zusammengefasst (`portal/lib/net.js`, `bucketIp()`).
+- **5 — Anhang-Download schloss interne Kommentare nicht sicher aus:** `LEFT JOIN
+  ticket_comments … AND (a.comment_id IS NULL OR c.internal = 0)` in
+  `tickets/lib/portal-internal.js` — die Detailansicht filterte interne Kommentare zwar schon
+  vorher heraus, der Download-Pfad selbst prüfte das vor dem Fix nie.
+- **6 — Token wurde vor dem Live-Check verbraucht:** `portal/lib/redeem.js` `consume()` setzt
+  `used_at` weiterhin atomar in einer UPDATE-Zeile, macht das bei „unavailable" (Kundenstamm nicht
+  erreichbar) aber gezielt rückgängig (`UPDATE … WHERE hash = ? AND used_at = ?`, bleibt exklusiv
+  auf den eigenen Aufruf begrenzt) — ein Ausfall darf einen an sich gültigen Link nicht verbrennen.
+- **7 — „Nur der jüngste gilt":** bewusst beibehalten, hier dokumentiert (Spec §2.1).
+- **8 — `/shared/*` am Portal-Host zu offen:** Caddy lässt am `portal.<DOMAIN>`-Host nur noch die
+  sechs tatsächlich eingebundenen Dateien (`tokens.css`, `branding/brand.css`,
+  `branding/favicon.svg`, `brand.js`, `theme.js`, `dialog.js`) plus `fonts/*` (von `tokens.css`
+  per `@font-face` nachgeladen) durch; alles andere unter `/shared/*` (u. a. `design.html`,
+  `Caddyfile`) → 404. Dieser Zweig setzt dieselbe CSP/XFO/Referrer-Policy/COOP/CORP/nosniff wie
+  `portal/server.js` selbst, weil die Antworten vom Static-Container `shared` kommen, nicht von
+  portal (das sieht diese Anfragen nie). `caddy validate` gegen `caddy:2-alpine` grün.
+- **9 — Dateiname-Fallback in Content-Disposition:** der ASCII-Rückfall (`filename="…"`) ersetzt
+  jetzt zusätzlich `[^\x20-\x7e]` durch `_` (`tickets/lib/portal-internal.js`,
+  `contentDisposition()`); `filename*=` bleibt die vollständige UTF-8-Fassung.
+- **10 — IPv6-Kürzung im Audit:** `portal/lib/audit.js` schreibt die Adresse jetzt über
+  `portal/lib/net.js` (`expandIPv6`/`ipv6Prefix`) erst auf 8 Gruppen aus, bevor sie das /48-Präfix
+  bildet — vorher landete bei „::"-verkürzten Adressen die falsche Gruppe im Präfix.
+- **11 — SMTP-Fehlertexte in Logs:** der neue Login-Mail-Client (`portal/lib/login-mail-client.js`)
+  bildet jede Fehlerantwort auf eine grobe Klasse ab (`ungueltig`/`zu-viele-anfragen`/
+  `dienst-fehler`/`http-<code>`/`zeitueberschreitung`/`nicht-erreichbar`) und loggt nur diese, nie
+  den Antworttext der Gegenstelle; `settings/server.js` gibt bei einem Versandfehler nur
+  `"Versand fehlgeschlagen."` zurück, ohne den rohen Connector-Fehler in ein Protokoll zu schreiben.
+- **12 — `seed-demo.js` ohne `portal_ref`:** `tickets/seed-demo.js` setzt jetzt `crypto.randomUUID()`
+  für jedes neu angelegte Demo-Ticket (Anhänge legt `seed-demo.js` nicht an, daher dort kein
+  Nachtrag nötig).
+- **13 — nackte Direktive neben `handle`-Blöcken:** `strip_client_identity` steht am
+  `portal.<DOMAIN>`-Host jetzt in jedem `handle`-Zweig einzeln, nicht mehr als bare Direktive
+  daneben (Bauregel 8).
+- **Zusätzlich — Kundenportal in der Kundenakte:** neue Karte „Kundenportal" in
+  `customers/public/app.js`/`renderCustomerDetail()`: Schalter „Portal für diesen Kunden"
+  (`stackDialog.confirm` mit Hinweis auf den Stichtag), je Ansprechpartner eine Auswahl
+  „kein Zugang / eigene Tickets / alle Tickets", Anzeige „freigeschaltet seit …". Beides ist
+  Administratorensache — serverseitig durchgesetzt (`rejectPortalChange()`/
+  `rejectPortalAccessChange()` in `customers/server.js`, nicht nur in der Oberfläche versteckt),
+  derselbe Aufbau wie die bestehende Tag-Katalog-Sperre (`rejectUnknownTags()`).
+
+Neue Umgebungsvariable: `PORTAL_CONTEXT_SECRET` (nur customers + tickets, 64 Hex wie die übrigen
+Geheimnisse) — in `scripts/install/lib.sh` (`ENV_PFLICHT`, `ENV_SECRET_HEX`) und `.env.example`
+ergänzt.
