@@ -1199,6 +1199,10 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 :root[data-theme="dark"] .tab-btn.active,
 :root[data-theme="dark"] .tab-btn[aria-selected="true"] { border-bottom-color: var(--accent); }
 .tab-btn:focus-visible { outline-offset: -2px; border-radius: 3px; }
+/* Reiter als Links (Bereichswechsel per Adresse, z. B. go): gleiche Optik, aktiv über aria-current. */
+a.tab-btn { display: inline-flex; align-items: flex-end; text-decoration: none; }
+a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--accent-solid); }
+:root[data-theme="dark"] a.tab-btn[aria-current="page"] { border-bottom-color: var(--accent); }
 
 .tabs.is-pills { border-bottom: 0; gap: var(--space-2); }
 .tabs.is-pills .tab-btn {

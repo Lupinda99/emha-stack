@@ -25,6 +25,24 @@ function trashedIdsOf(rows) {
   return out;
 }
 
+// Stand je Kundenkennung für Listen (2026-09-24): der Endkunde nach Zusammenführungen mit seinem
+// AKTUELLEN Namen (Datensätze tragen den Namen zum Anlagezeitpunkt als Freitext) und die Kennungen,
+// deren Endkunde den Status „inaktiv“ hat — deren Datensätze blenden Listen standardmäßig aus.
+function directoryOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const names = new Map();
+  const inactive = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (!cur || cur.mergedInto) continue;
+    names.set(id, { id: String(cur.id), name: cur.name || "" });
+    if (cur.status === "inaktiv" && !cur.deletedAt) inactive.add(id);
+  }
+  return { names, inactive };
+}
+const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
+
 function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_CACHE_MS, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl, now = () => Date.now() } = {}) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -77,12 +95,13 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
   //   - nach Ablauf wird der alte Stand sofort geliefert und im Hintergrund erneuert,
   //   - ein Fehlschlag behält den letzten bekannten Stand; nie geladen = leere Menge = nichts
   //     ausblenden. Ein Ausfall darf nie alles verschwinden lassen.
-  let trash = { loaded: false, at: 0, ids: new Set(), pending: null };
+  let trash = { loaded: false, at: 0, ids: new Set(), dir: EMPTY_DIRECTORY, pending: null };
 
   function refreshTrash() {
     if (trash.pending) return trash.pending;
     trash.pending = (async () => {
       let ids = new Set();
+      let dir = EMPTY_DIRECTORY;
       try {
         const res = await doFetch(`${root}/api/internal/customers?since=0`, {
           headers: { "X-Internal-Auth": secret, "X-Origin-App": app, accept: "application/json" },
@@ -92,12 +111,14 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
         const data = await res.json();
         const rows = Array.isArray(data.customers) ? data.customers : [];
         ids = trashedIdsOf(rows);
+        dir = directoryOf(rows);
       } catch {
         // Fehlschlag: der letzte bekannte Stand bleibt (leer nur, wenn noch nie geladen); der
         // Zeitstempel verhindert, dass jeder Aufruf erneut bis zum Timeout wartet.
         ids = trash.ids;
+        dir = trash.dir;
       }
-      trash = { loaded: true, at: now(), ids, pending: null };
+      trash = { loaded: true, at: now(), ids, dir, pending: null };
       return ids;
     })();
     return trash.pending;
@@ -113,7 +134,14 @@ function createCustomersProxy({ baseUrl, secret, app = "go", cacheMs = DEFAULT_C
     return refreshTrash();
   }
 
-  return { list, exists, trashedIds };
+  // Kundenstand für Listen (directoryOf oben), gleicher Abruf und Cache wie trashedIds().
+  async function directory() {
+    if (!secret) return EMPTY_DIRECTORY;
+    if (!trash.loaded || now() - trash.at >= cacheMs) await trashedIds();
+    return trash.dir;
+  }
+
+  return { list, exists, trashedIds, directory };
 }
 
 // Eine gemeinsame Instanz für alle Routen, damit Liste, Detail und öffentliche Pfade denselben
@@ -130,4 +158,4 @@ function sharedCustomersProxy() {
   return shared;
 }
 
-module.exports = { createCustomersProxy, sharedCustomersProxy, trashedIdsOf };
+module.exports = { createCustomersProxy, sharedCustomersProxy, trashedIdsOf, directoryOf };

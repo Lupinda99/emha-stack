@@ -158,29 +158,6 @@
 }
 
 /* --- v2: Subnavigation, Filter, Tabellen, Badges, Heatmap ------------------ */
-.subnav {
-  display: flex;
-  gap: var(--space-1);
-  overflow-x: auto;
-  padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--border);
-  scrollbar-width: thin;
-}
-.subnav [role="tab"] {
-  padding: var(--space-3) var(--space-3);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-medium);
-  color: var(--muted);
-  text-decoration: none;
-  border-bottom: 2px solid transparent;
-  white-space: nowrap;
-}
-.subnav [role="tab"]:hover { color: var(--text); }
-.subnav [role="tab"][aria-selected="true"] {
-  color: var(--accent);
-  border-bottom-color: var(--accent-solid);
-}
-
 .filter-bar {
   display: flex;
   gap: var(--space-2);

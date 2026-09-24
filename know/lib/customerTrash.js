@@ -35,4 +35,21 @@ function withoutTrashed(rows, trashed) {
   return rows.filter((r) => !isTrashedRow(r, trashed));
 }
 
-module.exports = { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed };
+// Inaktive und zusammengeführte Kunden in Listen (2026-09-24). `dir` kommt aus
+// customersProxy.directory(): Zeilen eines Kunden mit Status „inaktiv“ fallen wie der Papierkorb aus der
+// Liste (hiddenIds() in die WHERE-Klausel oben statt der reinen Papierkorb-Menge), außer der
+// Nutzer blendet sie ein (?inactive=1). presentRow() zeigt den AKTUELLEN Namen des Endkunden
+// (nach Umbenennen oder Zusammenführen) und setzt `customer_inactive` für das Wort „inaktiv“.
+function hiddenIds(trashed, dir, includeInactive) {
+  if (includeInactive || !dir || !dir.inactive || dir.inactive.size === 0) return trashed;
+  return new Set([...(trashed || []), ...dir.inactive]);
+}
+
+function presentRow(row, dir, nameKey = "customer") {
+  const id = row && row.customer_central_id;
+  const hit = id && dir && dir.names && dir.names.get(String(id));
+  if (!hit) return row;
+  return { ...row, customer_central_id: hit.id, [nameKey]: hit.name || row[nameKey], customer_inactive: dir.inactive.has(String(id)) };
+}
+
+module.exports = { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow };

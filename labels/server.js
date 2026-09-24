@@ -13,7 +13,7 @@ const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
 const { createCustomersProxy } = require("./lib/customers-proxy");
-const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("./lib/customer-trash");
+const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
 const archiver = require("archiver");
@@ -378,9 +378,14 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
 
 // --- Gespeicherte Vorlagen (Typ + Format + Layout + Logo + Kundenname) -------
 // Vorlagen eines Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js); sie bleiben
-// gespeichert und kommen zurück, sobald der Kunde wiederhergestellt ist.
+// gespeichert und kommen zurück, sobald der Kunde wiederhergestellt ist. Vorlagen inaktiver Kunden
+// nur mit ?inactive=1; der Kundenname ist der aktuelle aus dem Kundenstamm.
 app.get("/api/labels/templates", async (req, res) => {
-  res.json(withoutTrashed(templateStore.list(), await customersProxy.trashedIds()));
+  res.json(
+    forList(templateStore.list(), await customersProxy.trashedIds(), await customersProxy.directory(), {
+      includeInactive: req.query.inactive === "1",
+    })
+  );
 });
 
 // Direktaufruf einer Vorlage (Laden, Duplizieren, Exportieren), deren Kunde im Papierkorb liegt:

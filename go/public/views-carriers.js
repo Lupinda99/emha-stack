@@ -38,14 +38,13 @@
   window.renderCarrierList = async function (type, customerCentralId) {
     const c = CFG[type];
     g.view.innerHTML = `
+      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neu</button>` })}
       <div class="card">
-        <div class="view-header"><h1>${c.plural}</h1>
-          <button type="button" class="btn btn-primary" id="new-btn">+ Neu</button>
-        </div>
         <div class="filter-bar">
           <input type="search" id="q" placeholder="Suchen …" class="filter-input">
           <select id="sort"><option value="recent">Neueste</option><option value="hits">Meiste Treffer</option><option value="name">Name</option></select>
-          <label class="bots-toggle"><input type="checkbox" id="show-archived"> Archiv</label>
+          <label class="check"><input type="checkbox" id="show-archived"> Archiv</label>
+          <label class="check"><input type="checkbox" id="show-inactive"${customerCentralId ? " checked disabled" : ""}> Inaktive Kunden</label>
         </div>
         <div id="create-slot"></div>
         <div id="list"><p class="muted">Lade …</p></div>
@@ -54,20 +53,29 @@
       const q = document.getElementById("q").value.trim();
       const sort = document.getElementById("sort").value;
       const archived = document.getElementById("show-archived").checked ? "&archived=1" : "";
+      const inactive = document.getElementById("show-inactive").checked ? "&inactive=1" : "";
       const cust = customerCentralId ? `&customer_central_id=${encodeURIComponent(customerCentralId)}` : "";
-      const { items } = await g.api("GET", `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}${cust}`);
+      const { items } = await g.api("GET", `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}${inactive}${cust}`);
       document.getElementById("list").innerHTML = items.length ? items.map((it) => rowHtml(type, it)).join("") : `<p class="muted">Nichts gefunden.</p>`;
     };
     document.getElementById("q").addEventListener("input", debounce(reload, 250));
     document.getElementById("sort").addEventListener("change", reload);
     document.getElementById("show-archived").addEventListener("change", reload);
+    document.getElementById("show-inactive").addEventListener("change", reload);
     document.getElementById("new-btn").addEventListener("click", () => showCreate(type, reload));
     await reload();
   };
 
+  // Kunde in der Listenzeile (aktueller Name aus dem Kundenstamm), inaktive mit Wort gekennzeichnet.
+  function customerSuffix(it) {
+    if (!it.customer_name) return "";
+    return ` · ${esc(it.customer_name)}${it.customer_inactive ? " (inaktiv)" : ""}`;
+  }
+
   function rowHtml(type, it) {
     const title = type === "link" ? esc(it.short_code) + (it.title ? " · " + esc(it.title) : "") : esc(it.name);
-    const sub = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
+    const base = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
+    const sub = base + customerSuffix(it);
     return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div></div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} unique</span></div></a>`;
   }
 
@@ -207,7 +215,7 @@
 
   window.renderCarrierDetail = async function (type, id) {
     const c = CFG[type];
-    g.view.innerHTML = `<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead(c.plural, { active: c.nav })}<div class="card"><a href="#/${c.nav}" class="btn btn-ghost back-link">← ${c.plural}</a><div id="detail"><p class="muted">Lade …</p></div></div>`;
     let item;
     try {
       item = (await g.api("GET", `/api/${c.api}/${id}`)).item;
@@ -218,7 +226,7 @@
     const head = type === "link" ? esc(item.title || item.short_code) : esc(item.name);
     const rangeId = "range-slot";
     document.getElementById("detail").innerHTML = `
-      <h1>${head}</h1>
+      <h2>${head}</h2>
       ${snippetBlock(type, item)}
       ${type === "link" ? `<p class="muted target-line">→ ${esc(item.target_url)} <span class="badge badge-mode">${esc(item.capture_mode)}</span></p>` : ""}
       ${type === "link" ? `<h3>QR-Code</h3><img src="/api/links/${item.id}/qr.png" alt="QR" class="qr-image"><a class="btn btn-ghost" href="/api/links/${item.id}/qr.png" download="${esc(item.short_code)}-qr.png">QR herunterladen</a>` : ""}

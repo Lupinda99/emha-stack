@@ -5922,14 +5922,23 @@ const ASSISTANT_PARAM_VALIDATORS = {
 // Node-Standard-Timeout und blockierte den Rückfall auf „Aktion kenne ich nicht". Gleiche Größe
 // wie tickets/lib/know-search.js.
 const KNOW_TIMEOUT_MS = 8000;
-async function searchKnow(question) {
+// Seit 2026-09-24 über know's internen Pfad mit CUSTOMERS_INTERNAL_SECRET — /api/assistant liegt
+// hinter know's eigener Sperre (Caddy-Geheimnis) und antwortete doku immer mit 403.
+async function searchKnow(question, askedBy) {
+  if (!CUSTOMERS_INTERNAL_SECRET) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), KNOW_TIMEOUT_MS);
   let res;
   try {
-    res = await fetch("http://know:3000/api/assistant", {
+    res = await fetch(`${process.env.KNOW_URL || "http://know:3000"}/api/internal/assistant`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET,
+        "X-Origin-App": "doku",
+        // Wie die Authentik-Header: UTF-8-Bytes als latin1, know liest sie mit headerUtf8().
+        "X-Asked-By": Buffer.from(String(askedBy || "unbekannt").slice(0, 200), "utf8").toString("latin1"),
+      },
       body: JSON.stringify({ question, history: [] }),
       signal: controller.signal,
     });
@@ -6193,7 +6202,7 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
     // it's a KB question). Safe to do without confirmation since it's pure retrieval, nothing is
     // ever written.
     try {
-      const knowResult = await searchKnow(message);
+      const knowResult = await searchKnow(message, currentUser(req));
       if (knowResult && knowResult.found) {
         return res.json({
           understood: true,

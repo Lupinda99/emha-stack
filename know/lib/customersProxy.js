@@ -32,6 +32,24 @@ function trashedIdsOf(rows) {
   return out;
 }
 
+// Stand je Kundenkennung für Listen (2026-09-24): der Endkunde nach Zusammenführungen mit seinem
+// AKTUELLEN Namen (Datensätze tragen den Namen zum Anlagezeitpunkt als Freitext) und die Kennungen,
+// deren Endkunde den Status „inaktiv“ hat — deren Datensätze blenden Listen standardmäßig aus.
+function directoryOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const names = new Map();
+  const inactive = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (!cur || cur.mergedInto) continue;
+    names.set(id, { id: String(cur.id), name: cur.name || "" });
+    if (cur.status === "inaktiv" && !cur.deletedAt) inactive.add(id);
+  }
+  return { names, inactive };
+}
+const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
+
 function createCustomersProxy({
   baseUrl = "http://customers:3000",
   secret,
@@ -56,7 +74,7 @@ function createCustomersProxy({
     if (!res.ok) throw new Error(`Kundenstamm antwortet mit ${res.status}`);
     const data = await res.json();
     const rows = Array.isArray(data.customers) ? data.customers : [];
-    return { customers: activeCustomers(rows), trashed: trashedIdsOf(rows) };
+    return { customers: activeCustomers(rows), trashed: trashedIdsOf(rows), directory: directoryOf(rows) };
   }
 
   function activeCustomers(rows) {
@@ -89,6 +107,22 @@ function createCustomersProxy({
 
   const isFresh = (now) => cache && now - cache.at < cacheMs;
 
+  async function cachedPart(key, empty, now) {
+    if (!secret) return empty();
+    if (isFresh(now)) return cache[key];
+    const recentFailure = failedAt !== null && now - failedAt < cacheMs;
+    if (cache) {
+      if (!recentFailure) refresh(now).catch(() => {});
+      return cache[key];
+    }
+    if (recentFailure) return empty();
+    try {
+      return (await refresh(now))[key];
+    } catch {
+      return empty();
+    }
+  }
+
   return {
     // `now` ist injizierbar für Tests (deterministische Cache-Prüfung ohne echten Timer).
     async list(now = Date.now()) {
@@ -110,19 +144,12 @@ function createCustomersProxy({
     //     geladen (dann wird nichts ausgeblendet, statt alles). Nach einem Fehlschlag wird cacheMs
     //     lang nicht erneut gefragt, damit ein toter Kundenstamm nicht jede Liste bremst.
     async trashedIds(now = Date.now()) {
-      if (!secret) return new Set();
-      if (isFresh(now)) return cache.trashed;
-      const recentFailure = failedAt !== null && now - failedAt < cacheMs;
-      if (cache) {
-        if (!recentFailure) refresh(now).catch(() => {});
-        return cache.trashed;
-      }
-      if (recentFailure) return new Set();
-      try {
-        return (await refresh(now)).trashed;
-      } catch {
-        return new Set();
-      }
+      return cachedPart("trashed", () => new Set(), now);
+    },
+
+    // Kundenstand für Listen (directoryOf oben), gleiche Cache-Regeln wie trashedIds().
+    async directory(now = Date.now()) {
+      return cachedPart("directory", () => EMPTY_DIRECTORY, now);
     },
 
     _clearCache() {
@@ -131,4 +158,4 @@ function createCustomersProxy({
   };
 }
 
-module.exports = { createCustomersProxy, trashedIdsOf };
+module.exports = { createCustomersProxy, trashedIdsOf, directoryOf };

@@ -812,6 +812,8 @@ function applyCustomerFilterParam(params) {
   const v = filterCustomer.value;
   if (v === "__intern__") return params.set("visibility", "intern");
   if (v === "__alle__") return params.set("visibility", "alle");
+  // Einträge inaktiver Kunden blendet der Server sonst aus.
+  if (v === "__inaktiv__") return params.set("inactive", "1");
   if (v) return params.set("customer", v);
   if (deepLinkCustomerCentralId) {
     params.set("customerCentralId", deepLinkCustomerCentralId);
@@ -982,7 +984,7 @@ function wireLinkAdd(entryId) {
 }
 
 function visibilityLabel(e) {
-  if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}`;
+  if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}${e.customer_inactive ? " (inaktiv)" : ""}`;
   if (e.visibility === "alle") return "Gilt für alle Kunden";
   return "Intern (kein Kundenbezug)";
 }
@@ -1010,7 +1012,8 @@ function renderResults(entries, hasMore) {
     item.className = "result-item";
     item.onclick = () => openDetail(e.id);
     const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
-    const customerBadge = e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}</span>` : "";
+    const customerBadge =
+      e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}${e.customer_inactive ? " · inaktiv" : ""}</span>` : "";
     // Verknüpfungen, soweit know sie kennt: nur Kunde (Badge oben) + "Siehe auch"-Verlinkungen zu
     // anderen Einträgen -- know hat kein Geräte-/Ticket-/Runbook-Datenmodell, anders als andere
     // Console-Module (UX-Konzept Abschnitt 5, "soweit Datenmodell es kennt").

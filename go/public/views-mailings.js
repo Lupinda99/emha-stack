@@ -5,17 +5,19 @@
   const esc = g.escapeHtml;
 
   window.renderMailingList = async function () {
-    g.view.innerHTML = `<div class="card">
-      <div class="view-header"><h1>Mailings</h1><button type="button" class="btn btn-primary" id="new-btn">+ Neues Mailing</button></div>
+    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings", actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neues Mailing</button>` })}<div class="card">
       <p class="muted">Personalisierte E-Mails mit Pixel + Links pro Empfänger. Versand: fertiges HTML kopieren oder als ZIP herunterladen (SMTP-Versand folgt).</p>
+      <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"> Inaktive Kunden</label></div>
       <div id="create-slot"></div>
       <div id="list"><p class="muted">Lade …</p></div></div>`;
     document.getElementById("new-btn").addEventListener("click", showCreate);
+    document.getElementById("show-inactive").addEventListener("change", reload);
     await reload();
   };
 
   async function reload() {
-    const { items } = await g.api("GET", "/api/mailings");
+    const toggle = document.getElementById("show-inactive");
+    const { items } = await g.api("GET", toggle && toggle.checked ? "/api/mailings?inactive=1" : "/api/mailings");
     document.getElementById("list").innerHTML = items.length
       ? items.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div><div class="muted link-row-target">${esc(m.subject || "")}</div></div><div class="link-row-stats"><span>${g.fmtNum(m.recipient_count)} Empfänger</span><span class="muted">${g.fmtNum(m.open_count)} Öffnungen</span></div></a>`).join("")
       : `<p class="muted">Noch keine Mailings.</p>`;
@@ -42,7 +44,7 @@
   }
 
   window.renderMailingDetail = async function (id) {
-    g.view.innerHTML = `<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings" })}<div class="card"><a href="#/mailings" class="btn btn-ghost back-link">← Mailings</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let m;
     try {
       m = (await g.api("GET", `/api/mailings/${id}`)).item;
@@ -51,7 +53,7 @@
       return;
     }
     document.getElementById("d").innerHTML = `
-      <h1>${esc(m.name)}</h1>
+      <h2>${esc(m.name)}</h2>
       <p class="muted">${esc(m.subject || "")}</p>
       <div class="two-col">
         <div>
@@ -132,7 +134,7 @@
   };
 
   window.renderRecipientDetail = async function (mid, rid) {
-    g.view.innerHTML = `<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings" })}<div class="card"><a href="#/mailing/${mid}" class="btn btn-ghost back-link">← Mailing</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/mailings/${mid}/recipient/${rid}`);
@@ -145,7 +147,7 @@
       ? data.hits.map((h) => `<div class="live-item"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")} · ${esc(h.email_client || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</div>`).join("")
       : `<p class="muted">Noch keine Aktivität.</p>`;
     document.getElementById("d").innerHTML = `
-      <h1>${esc(r.email)}</h1>
+      <h2>${esc(r.email)}</h2>
       <p class="muted">${esc(r.name || "")} ${data.forwarded_suspected ? g.badge("vermutlich weitergeleitet", "forwarded") : ""}</p>
       <h3>Zeitleiste</h3><div class="live-feed">${timeline}</div>`;
   };

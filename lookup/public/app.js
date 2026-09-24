@@ -373,6 +373,10 @@ function watchlistRowValue(e) {
   return { cls: daysClass(e.ssl.daysRemaining), text: `${e.ssl.daysRemaining} Tage (${new Date(e.ssl.validTo).toLocaleDateString("de-DE")})` };
 }
 
+// Einträge inaktiver Kunden (Kundenstamm) standardmäßig ausgeblendet — bewusst flüchtig wie in doku,
+// ein Neuladen zeigt wieder nur aktive.
+let watchlistShowInactive = false;
+
 async function renderWatchlistTab() {
   view.innerHTML = `
     <div class="card">
@@ -395,6 +399,7 @@ async function renderWatchlistTab() {
         <button type="submit" class="btn btn-primary">Hinzufügen</button>
       </form>
       <p id="wl-status" class="muted" role="status"></p>
+      <label class="check"><input type="checkbox" id="wl-show-inactive"${watchlistShowInactive ? " checked" : ""}> Inaktive Kunden zeigen</label>
       <div id="wl-table"></div>
       </div>
     </div>
@@ -463,7 +468,7 @@ async function renderWatchlistTab() {
   }
 
   async function loadList() {
-    const res = await fetch("/api/watchlist");
+    const res = await fetch(watchlistShowInactive ? "/api/watchlist?inactive=1" : "/api/watchlist");
     const data = await res.json();
     if (data.entries.length === 0) {
       tableEl.innerHTML = `
@@ -486,7 +491,7 @@ async function renderWatchlistTab() {
         return `
       <div class="wl-group">
         <div class="wl-group-header">
-          <h3>${escapeHtml(customer)}</h3>
+          <h3>${escapeHtml(customer)}${entries.some((e) => e.customerInactive) ? ` <span class="badge">inaktiv</span>` : ""}</h3>
           ${centralLink}
           <button type="button" class="btn btn-ghost wl-group-digest-btn" data-gi="${gi}">Bericht für Gruppe</button>
         </div>
@@ -591,6 +596,11 @@ async function renderWatchlistTab() {
     } catch (err) {
       statusEl.textContent = "Fehler: " + err.message;
     }
+  });
+
+  document.getElementById("wl-show-inactive").addEventListener("change", (ev) => {
+    watchlistShowInactive = ev.target.checked;
+    loadList();
   });
 
   await loadList();
@@ -1012,7 +1022,7 @@ function buildFullCheckReportText(data) {
     `  Läuft ab: ${data.whois.expiryDate || "unbekannt"}`,
     "",
     "Blacklists:",
-    `  ${(data.blacklist.results || []).map((r) => `${r.label}: ${r.listed ? "GELISTET" : "sauber"}`).join("\n  ")}`,
+    `  ${(data.blacklist.results || []).map((r) => `${r.label}: ${blacklistText(r).toUpperCase()}${r.reason ? " (" + r.reason + ")" : ""}`).join("\n  ")}`,
   ];
   return lines.join("\n");
 }
@@ -1693,6 +1703,19 @@ function renderWhoisResult(el, data) {
   `;
 }
 
+// Zustand einer Blacklist-Zeile (lib/blacklist.js im Server). Ältere Verlaufseinträge kennen nur
+// `listed`. „Nicht geprüft“/„Fehler“ bekommen die Warnfarbe UND ein eigenes Wort.
+function blacklistText(r) {
+  if (r.state === "listed" || (r.state === undefined && r.listed)) return "Gelistet";
+  if (r.state === "skipped") return "Nicht geprüft";
+  if (r.state === "error") return "Fehler";
+  return "Sauber";
+}
+function blacklistClass(r) {
+  if (r.listed) return "status-fail";
+  return r.state === "skipped" || r.state === "error" ? "status-warn" : "status-ok";
+}
+
 function renderBlacklistResult(el, data) {
   if (data.error) {
     el.innerHTML = errorHtml(data.error);
@@ -1706,12 +1729,17 @@ function renderBlacklistResult(el, data) {
         ? `<p class="status-fail">Auf mindestens einer Blacklist gelistet</p>`
         : `<p class="status-ok">Auf keiner geprüften Blacklist gelistet</p>`
     }
+    ${
+      data.results.some((r) => r.state === "skipped" || r.state === "error")
+        ? `<p class="muted">Einige Listen waren nicht abfragbar (z. B. lehnt Spamhaus Abfragen über öffentliche Resolver ab) — sie zählen weder als gelistet noch als sauber.</p>`
+        : ""
+    }
     ${data.results
       .map(
         (r) =>
-          `<div class="result-row"><span>${escapeHtml(r.label || r.list)}</span><span class="${
-            r.listed ? "status-fail" : "status-ok"
-          }">${r.listed ? "Gelistet" : "Sauber"}</span></div>`
+          `<div class="result-row"><span>${escapeHtml(r.label || r.list)}</span><span class="${blacklistClass(r)}">${escapeHtml(
+            blacklistText(r)
+          )}${r.reason ? ` <span class="muted">· ${escapeHtml(r.reason)}</span>` : ""}</span></div>`
       )
       .join("")}
     ${monitoringHintHtml("Diese Prüfung ist eine Momentaufnahme.")}

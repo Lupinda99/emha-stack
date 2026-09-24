@@ -7,7 +7,7 @@ const { pool, newToken } = require("../lib/db");
 const { CARRIER_TABLE } = require("../lib/hits");
 const { sniffImage, imageDimensions, saveUpload, deleteUpload, totalUploadBytes, MAX_IMAGE, MAX_FILE, QUOTA_BYTES } = require("../lib/uploads");
 const { sharedCustomersProxy } = require("../lib/customers");
-const { trashClause, guardRow } = require("../lib/customer-trash");
+const { trashClause, guardRow, hiddenIds, presentRow } = require("../lib/customer-trash");
 const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 
 function urlFor(type, row) {
@@ -59,8 +59,12 @@ async function listCarrier(type, req, res) {
     where.push(`c.created_by = $${i++}`);
     params.push(req.query.created_by);
   }
-  // Träger von Kunden im zentralen Papierkorb erscheinen in keiner Liste (lib/customer-trash.js).
-  const trash = trashClause(await sharedCustomersProxy().trashedIds(), i, "c.customer_central_id");
+  // Träger von Kunden im zentralen Papierkorb erscheinen in keiner Liste (lib/customer-trash.js),
+  // die inaktiver Kunden nur mit ?inactive=1 oder gewähltem Kunden.
+  const proxy = sharedCustomersProxy();
+  const dir = await proxy.directory();
+  const includeInactive = req.query.inactive === "1" || Boolean(req.query.customer_central_id);
+  const trash = trashClause(hiddenIds(await proxy.trashedIds(), dir, includeInactive), i, "c.customer_central_id");
   where.push(trash.sql);
   params.push(...trash.params);
   i = trash.next;
@@ -73,7 +77,7 @@ async function listCarrier(type, req, res) {
     GROUP BY c.id ORDER BY ${sort}`;
   params.push(type);
   const { rows } = await pool.query(sql, params);
-  res.json({ items: rows.map((r) => decorate(type, r)) });
+  res.json({ items: rows.map((r) => decorate(type, presentRow(r, dir))) });
 }
 
 async function archiveCarrier(type, req, res) {

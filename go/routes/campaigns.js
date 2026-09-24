@@ -2,7 +2,7 @@
 // combined reporting. Aggregates non-bot hits across all of them.
 const { pool } = require("../lib/db");
 const { sharedCustomersProxy } = require("../lib/customers");
-const { trashClause, guardRow } = require("../lib/customer-trash");
+const { trashClause, guardRow, hiddenIds, presentRow } = require("../lib/customer-trash");
 const { CARRIER_TABLE, CARRIER_LABEL } = require("../lib/hits");
 const { BASE_URL, currentUser, trimOrNull } = require("../lib/util");
 
@@ -25,8 +25,12 @@ async function carrierHitCount(campaignId) {
 function mount(app) {
   app.get("/api/campaigns", async (req, res) => {
     const centralId = req.query.customer_central_id ? String(req.query.customer_central_id) : null;
-    // Kampagnen von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js).
-    const trash = trashClause(await sharedCustomersProxy().trashedIds(), centralId ? 2 : 1);
+    // Kampagnen von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js), die
+    // inaktiver Kunden nur mit ?inactive=1 oder gewähltem Kunden.
+    const proxy = sharedCustomersProxy();
+    const dir = await proxy.directory();
+    const hidden = hiddenIds(await proxy.trashedIds(), dir, req.query.inactive === "1" || Boolean(centralId));
+    const trash = trashClause(hidden, centralId ? 2 : 1);
     const camps = (
       await pool.query(
         centralId
@@ -36,7 +40,7 @@ function mount(app) {
       )
     ).rows;
     const items = [];
-    for (const c of camps) items.push({ ...c, hit_count: await carrierHitCount(c.id) });
+    for (const c of camps) items.push({ ...presentRow(c, dir), hit_count: await carrierHitCount(c.id) });
     res.json({ items });
   });
 

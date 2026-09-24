@@ -4,7 +4,7 @@
   const esc = g.escapeHtml;
 
   window.renderSettings = async function () {
-    g.view.innerHTML = `<div class="card"><h1>Einstellungen</h1><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Einstellungen", { active: "settings" })}<div class="card"><div id="d"><p class="muted">Lade …</p></div></div>`;
     let s;
     try {
       s = await g.api("GET", "/api/settings");

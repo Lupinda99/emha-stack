@@ -18,12 +18,13 @@ const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
 const reportPdf = require("./lib/report-pdf");
+const blacklist = require("./lib/blacklist");
 const PDFDocument = require("pdfkit");
 const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
 const { createCustomersProxy } = require("./lib/customers-proxy");
-const { TRASH_MESSAGE, isTrashed, withoutTrashed } = require("./lib/customer-trash");
+const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -1158,16 +1159,8 @@ async function checkBlacklistsAsync(host) {
     ip = addrs[0];
   }
   const reversed = ip.split(".").reverse().join(".");
-  const results = await Promise.all(
-    BLACKLISTS.map(async (bl) => {
-      try {
-        await dns.resolve4(`${reversed}.${bl.zone}`);
-        return { list: bl.zone, label: bl.label, listed: true };
-      } catch {
-        return { list: bl.zone, label: bl.label, listed: false };
-      }
-    })
-  );
+  // Auswertung in lib/blacklist.js: Ablehnungscodes und Fehler zählen weder als Listung noch als sauber.
+  const results = await Promise.all(BLACKLISTS.map((bl) => blacklist.checkZone(reversed, bl, (name) => dns.resolve4(name))));
   return { ip, results };
 }
 
@@ -1349,9 +1342,13 @@ async function refreshWatchlistEntry(entry) {
 }
 
 // Einträge eines Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js); sie
-// bleiben in der Datei stehen und kommen zurück, sobald der Kunde wiederhergestellt ist.
+// bleiben in der Datei stehen und kommen zurück, sobald der Kunde wiederhergestellt ist. Einträge
+// inaktiver Kunden nur mit ?inactive=1; der Kundenname ist der aktuelle aus dem Kundenstamm.
 app.get("/api/watchlist", async (req, res) => {
-  res.json({ entries: withoutTrashed(readWatchlist(), await customersProxy.trashedIds()) });
+  const entries = forList(readWatchlist(), await customersProxy.trashedIds(), await customersProxy.directory(), {
+    includeInactive: req.query.inactive === "1",
+  });
+  res.json({ entries });
 });
 
 // Direktaufruf (Prüfen/Digest) eines Eintrags, dessen Kunde im Papierkorb liegt: 404 mit Hinweis.

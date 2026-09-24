@@ -22,4 +22,25 @@ function withoutTrashed(records, trashed) {
   return records.filter((r) => !isTrashed(r, trashed));
 }
 
-module.exports = { TRASH_MESSAGE, isTrashed, withoutTrashed };
+// Inaktive und zusammengeführte Kunden in Listen (2026-09-24). `dir` kommt aus
+// customersProxy.directory(): Datensätze eines Kunden mit Status „inaktiv“ fallen wie der
+// Papierkorb aus der Liste, außer der Nutzer blendet sie ein (?inactive=1); jeder Datensatz zeigt
+// den AKTUELLEN Namen seines Endkunden (nach Umbenennen oder Zusammenführen) und trägt
+// `customerInactive`, damit die Oberfläche das Wort „inaktiv“ daneben schreiben kann.
+function hiddenIds(trashed, dir, includeInactive) {
+  if (includeInactive || !dir || !dir.inactive || dir.inactive.size === 0) return trashed;
+  return new Set([...(trashed || []), ...dir.inactive]);
+}
+
+function presentCustomer(record, dir, nameKey) {
+  const id = record && record.customerCentralId;
+  const hit = id && dir && dir.names && dir.names.get(String(id));
+  if (!hit) return record;
+  return { ...record, customerCentralId: hit.id, [nameKey]: hit.name || record[nameKey], customerInactive: dir.inactive.has(String(id)) };
+}
+
+function forList(records, trashed, dir, { includeInactive = false, nameKey = "customer" } = {}) {
+  return withoutTrashed(records, hiddenIds(trashed, dir, includeInactive)).map((r) => presentCustomer(r, dir, nameKey));
+}
+
+module.exports = { TRASH_MESSAGE, isTrashed, withoutTrashed, hiddenIds, presentCustomer, forList };

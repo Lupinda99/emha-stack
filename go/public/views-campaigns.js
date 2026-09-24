@@ -5,10 +5,10 @@
   const NAV = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
 
   window.renderCampaignList = async function (customerCentralId) {
-    g.view.innerHTML = `<div class="card">
-      <div class="view-header"><h1>Kampagnen</h1><button type="button" class="btn btn-primary" id="new-btn">+ Neue Kampagne</button></div>
+    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns", actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neue Kampagne</button>` })}<div class="card">
       <p class="muted">Gruppiert Links, Pixel, Bilder, Dateien, Websites und Mailings einer Aktion für gemeinsame Auswertung.</p>
       ${customerCentralId ? `<p class="muted">Gefiltert nach Kunde · <a href="#/campaigns">Filter aufheben</a></p>` : ""}
+      <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"${customerCentralId ? " checked disabled" : ""}> Inaktive Kunden</label></div>
       <div id="create-slot"></div>
       <div id="list"><p class="muted">Lade …</p></div></div>`;
     document.getElementById("new-btn").addEventListener("click", () => {
@@ -25,11 +25,16 @@
         }
       });
     });
+    document.getElementById("show-inactive").addEventListener("change", () => reload(customerCentralId));
     await reload(customerCentralId);
   };
 
   async function reload(customerCentralId) {
-    const qs = customerCentralId ? `?customer_central_id=${encodeURIComponent(customerCentralId)}` : "";
+    const params = new URLSearchParams();
+    if (customerCentralId) params.set("customer_central_id", customerCentralId);
+    const toggle = document.getElementById("show-inactive");
+    if (toggle && toggle.checked) params.set("inactive", "1");
+    const qs = params.toString() ? `?${params}` : "";
     const { items } = await g.api("GET", `/api/campaigns${qs}`);
     document.getElementById("list").innerHTML = items.length
       ? items.map((c) => `<a class="link-row" href="#/campaign/${c.id}"><div class="link-row-main"><div class="link-row-code">${esc(c.name)}</div><div class="muted link-row-target">erstellt ${g.formatDate(c.created_at)}</div></div><div class="link-row-stats"><span>${g.fmtNum(c.hit_count)} Treffer</span></div></a>`).join("")
@@ -37,7 +42,7 @@
   }
 
   window.renderCampaignDetail = async function (id) {
-    g.view.innerHTML = `<div class="card"><a href="#/campaigns" class="btn btn-ghost back-link">← Kampagnen</a><div id="d"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns" })}<div class="card"><a href="#/campaigns" class="btn btn-ghost back-link">← Kampagnen</a><div id="d"><p class="muted">Lade …</p></div></div>`;
     let data;
     try {
       data = await g.api("GET", `/api/campaigns/${id}`);
@@ -53,7 +58,7 @@
         .join("");
     }
     if (data.mailings.length) sections += `<h3>Mailings (${data.mailings.length})</h3>` + data.mailings.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div></div></a>`).join("");
-    document.getElementById("d").innerHTML = `<h1>${esc(data.item.name)}</h1>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
+    document.getElementById("d").innerHTML = `<h2>${esc(data.item.name)}</h2>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
       <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Kampagne löschen</button></div>`;
     document.getElementById("delete-btn").addEventListener("click", async () => {
       if (!confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;

@@ -30,7 +30,7 @@ test("Watchlist-Läufe ersetzen die Liste nicht mehr, sondern mergen je ID", () 
 });
 
 test("Kunden im Papierkorb: Liste gefiltert, Direktaufruf 404, Läufe überspringen", () => {
-  assert.match(src, /entries: withoutTrashed\(readWatchlist\(\), await customersProxy\.trashedIds\(\)\)/);
+  assert.match(src, /forList\(readWatchlist\(\), await customersProxy\.trashedIds\(\), await customersProxy\.directory\(\)/);
   assert.match(src, /app\.post\("\/api\/watchlist\/:id\/recheck", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
   assert.match(src, /app\.post\("\/api\/watchlist\/:id\/digest", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
 });

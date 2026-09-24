@@ -24,7 +24,7 @@ const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomersProxy } = require("./lib/customersProxy");
-const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed } = require("./lib/customerTrash");
+const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
 const { normalizeHelpful } = require("./lib/feedback");
@@ -159,6 +159,20 @@ app.get("/api/internal/search", async (req, res) => {
     res.status(500).json({ error: "Suche fehlgeschlagen" });
   }
 });
+
+// Rückfall des doku-Assistenten (2026-09-24): ist eine Frage keine doku-Aktion, fragt doku hier die
+// Wissensdatenbank. Vorher rief doku /api/assistant hinter der allgemeinen Sperre unten auf — ohne
+// deren Geheimnis kam immer 403, der Rückfall lief also nie. Dieselbe Antwortlogik, geprüft wird
+// wie bei den anderen Pfaden hier nur CUSTOMERS_INTERNAL_SECRET. Die Grenze gilt je aufrufender App
+// und Person (X-Origin-App/X-Asked-By), damit ein Nutzer das Modellbudget nicht über doku umgeht.
+function internalAsker(req) {
+  const app = String(req.header("X-Origin-App") || "intern").replace(/[^a-z0-9-]/gi, "").slice(0, 20) || "intern";
+  const who = headerUtf8(req, "X-Asked-By").slice(0, 200) || "unbekannt";
+  return `${app}:${who}`;
+}
+app.post("/api/internal/assistant", express.json({ limit: "64kb" }), rateLimit.perUser(15, "assistant", internalAsker), (req, res) =>
+  answerAssistant(req, res, internalAsker(req))
+);
 
 // Console-Fan-out (2026-09-22, Ops-Console-Vertrag 1.1 + Sicherheitsbericht 3.2): eigene Route
 // statt eines scope=-Parameters auf /api/internal/search oben, damit ein vergessenes Query-Flag
@@ -529,7 +543,10 @@ const LINKED_CONTEXT_LIMIT = 10;
 // Längengrenzen oben deckeln eine einzelne Anfrage, nicht ihre Zahl: ohne Zähler kann ein
 // angemeldeter Nutzer (oder ein Skript in einer Schleife) das Modellbudget beliebig schnell
 // verbrauchen. 15/min liegt weit über jedem echten Chatverlauf.
-app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), async (req, res) => {
+app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), (req, res) => answerAssistant(req, res, currentUser(req)));
+
+// Gemeinsame Antwortlogik für die Oberfläche und den internen Pfad oben; `askedBy` landet im Protokoll.
+async function answerAssistant(req, res, askedBy) {
   if (!anthropicGuard.requireConfigured(req, res)) return;
   const { question, customer } = req.body;
   let { history } = req.body;
@@ -665,7 +682,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
         String(question).slice(0, 2000),
         !!parsed.found,
         sources.length,
-        currentUser(req),
+        askedBy,
       ])
       .catch((err) => console.error("assistant_log insert failed (non-fatal)", err));
 
@@ -674,7 +691,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), asyn
     console.error("assistant error", err);
     res.status(500).json({ error: "Assistent fehlgeschlagen" });
   }
-});
+}
 
 // Gap analysis: questions the assistant itself said it couldn't answer well, most recent first —
 // a direct signal of what's missing from the KB, not a guess. Read-only, no PII beyond who asked.
@@ -756,7 +773,11 @@ app.get("/api/entries", async (req, res) => {
     if (customerCentralId) whereClauses.push(`customer_central_id = ${push(String(customerCentralId))}`);
 
     // Kunden im zentralen Papierkorb: ihre Einträge erscheinen in keiner Liste (lib/customerTrash.js).
-    const trash = trashFilterClause(await trashedIds(), params.length + 1);
+    // Einträge inaktiver Kunden ebenfalls nicht, außer ?inactive=1 oder ein Kunde ist ausdrücklich
+    // gewählt (dann will man genau dessen Einträge sehen).
+    const dir = await customersProxy.directory();
+    const includeInactive = req.query.inactive === "1" || Boolean(customerCentralId || parsed.customer || customer);
+    const trash = trashFilterClause(hiddenIds(await trashedIds(), dir, includeInactive), params.length + 1);
     params.push(...trash.params);
     whereClauses.push(trash.sql);
 
@@ -805,7 +826,8 @@ app.get("/api/entries", async (req, res) => {
        ORDER BY ${orderSql} LIMIT ${limitParam} OFFSET ${offsetParam}`,
       params
     );
-    res.json({ entries: result.rows, hasMore: result.rows.length === ENTRIES_PAGE_SIZE });
+    // Aktueller Kundenname (nach Umbenennen/Zusammenführen) statt des Stands beim Anlegen.
+    res.json({ entries: result.rows.map((r) => presentRow(r, dir)), hasMore: result.rows.length === ENTRIES_PAGE_SIZE });
   } catch (err) {
     console.error("list error", err);
     res.status(500).json({ error: "Suche fehlgeschlagen" });
@@ -863,7 +885,8 @@ app.get("/api/entries/:id", async (req, res) => {
       entry.rows[0].category,
     ]);
     res.json({
-      ...entry.rows[0],
+      // Aktueller Kundenname/Endkunde; beim Speichern übernimmt der Eintrag damit eine Zusammenführung.
+      ...presentRow(entry.rows[0], await customersProxy.directory()),
       attachments: attachments.rows,
       feedback: feedback.rows[0],
       links: { outgoing: withoutTrashed(outgoingLinks.rows, trashed), incoming: withoutTrashed(incomingLinks.rows, trashed) },

@@ -3,7 +3,7 @@
 const archiver = require("archiver");
 const { pool, newToken } = require("../lib/db");
 const { sharedCustomersProxy } = require("../lib/customers");
-const { trashClause, guardRow } = require("../lib/customer-trash");
+const { trashClause, guardRow, hiddenIds, presentRow } = require("../lib/customer-trash");
 const { renderMailing, recipientUrls, parseRecipientsCsv } = require("../lib/render");
 const { BASE_URL, currentUser, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 
@@ -56,15 +56,18 @@ async function mailingVisible(id, res) {
 function mount(app) {
   app.get("/api/mailings", async (req, res) => {
     const archived = req.query.archived === "1";
-    // Mailings von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js).
-    const trash = trashClause(await sharedCustomersProxy().trashedIds(), 1, "m.customer_central_id");
+    // Mailings von Kunden im zentralen Papierkorb erscheinen nicht (lib/customer-trash.js), die
+    // inaktiver Kunden nur mit ?inactive=1.
+    const proxy = sharedCustomersProxy();
+    const dir = await proxy.directory();
+    const trash = trashClause(hiddenIds(await proxy.trashedIds(), dir, req.query.inactive === "1"), 1, "m.customer_central_id");
     const { rows } = await pool.query(
       `SELECT m.*, (SELECT COUNT(*)::int FROM mailing_recipients r WHERE r.mailing_id = m.id) AS recipient_count,
          (SELECT COUNT(*)::int FROM hits h JOIN mailing_recipients r ON r.id = h.recipient_id WHERE r.mailing_id = m.id AND h.event='open' AND h.is_bot=false) AS open_count
        FROM mailings m WHERE m.archived_at IS ${archived ? "NOT" : ""} NULL AND ${trash.sql} ORDER BY m.created_at DESC`,
       trash.params
     );
-    res.json({ items: rows });
+    res.json({ items: rows.map((r) => presentRow(r, dir)) });
   });
 
   app.post("/api/mailings", async (req, res) => {

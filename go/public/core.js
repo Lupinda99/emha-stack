@@ -51,13 +51,36 @@
     }
     return json;
   }
+  // Kopf jeder Ansicht (docs/ui-playbook.md, Abschnitt 1): H1, höchstens zwei Knöpfe, genau EIN
+  // Mehr-Menü, darunter höchstens fünf Reiter für Tägliches. Pixel, Bilder, Dateien, Websites und
+  // die Einstellungen stehen im Mehr-Menü (vorher zehn Reiter in einer Leiste über jeder Seite).
+  const TABS = [["", "Übersicht"], ["links", "Links"], ["campaigns", "Kampagnen"], ["mailings", "Mailings"], ["live", "Live"]];
+  const MORE_CARRIERS = [["pixels", "Pixel"], ["images", "Bilder"], ["files", "Dateien"], ["sites", "Websites"]];
+  const MORE_ICON =
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
+  function pageHead(title, { actions = "", active = "", crumb = "" } = {}) {
+    const current = (nav) => (nav === active ? ' aria-current="page"' : "");
+    const tabs = TABS.map(([nav, label]) => `<a class="tab-btn" href="#/${nav}"${current(nav)}>${label}</a>`).join("");
+    const more =
+      `<div class="more-menu"><button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="go-more">${MORE_ICON} Mehr</button>` +
+      `<div class="menu more-menu-list" id="go-more" role="menu" aria-label="Weitere Bereiche" hidden>` +
+      `<div class="menu-label">Weitere Träger</div>` +
+      MORE_CARRIERS.map(([nav, label]) => `<a class="menu-item" role="menuitem" href="#/${nav}"${current(nav)}>${label}</a>`).join("") +
+      `<div class="menu-sep" role="separator"></div><a class="menu-item" role="menuitem" href="#/settings"${current("settings")}>Einstellungen</a>` +
+      `</div></div>`;
+    return (
+      `<div class="view-header"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${escapeHtml(title)}</h1></div>` +
+      `<div class="cluster">${actions}${more}</div></div>` +
+      `<nav class="tabs" aria-label="Bereiche">${tabs}</nav>`
+    );
+  }
   function badge(text, kind) {
     return `<span class="badge badge-${kind}">${escapeHtml(text)}</span>`;
   }
 
   window.go = {
     view: document.getElementById("view"),
-    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge,
+    api, announce, escapeHtml, formatDate, copyToClipboard, fmtNum, badge, pageHead,
     _range: "30d", _from: null, _to: null, _bots: false,
     _timers: [],
     clearTimers() {

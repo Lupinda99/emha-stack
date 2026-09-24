@@ -5,7 +5,7 @@
   const W = window.goWidgets;
 
   window.renderOverview = async function () {
-    g.view.innerHTML = `<div class="card"><div class="view-header"><h1>Übersicht</h1></div><div id="range-slot"></div><div id="ov-body"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Übersicht")}<div class="card"><div id="range-slot"></div><div id="ov-body"><p class="muted">Lade …</p></div></div>`;
     const rangeSlot = document.getElementById("range-slot");
     rangeSlot.innerHTML = W.rangePicker();
     W.wireRangePicker(rangeSlot, window.renderOverview);
@@ -45,7 +45,7 @@
   }
 
   window.renderLive = async function () {
-    g.view.innerHTML = `<div class="card"><div class="view-header"><h1>Live</h1><label class="bots-toggle"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label></div><p class="muted">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
+    g.view.innerHTML = `${g.pageHead("Live", { active: "live", actions: `<label class="check"><input type="checkbox" id="live-bots" ${g._bots ? "checked" : ""}> Bots einblenden</label>` })}<div class="card"><p class="muted">Aktualisiert alle 5 Sekunden.</p><div id="live-body"><p class="muted">Lade …</p></div></div>`;
     document.getElementById("live-bots").addEventListener("change", (e) => {
       g._bots = e.target.checked;
       tick();
