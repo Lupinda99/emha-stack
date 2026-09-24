@@ -227,7 +227,7 @@ Get-BitLockerVolume | ForEach-Object {
             var add = new USER_INFO_1
             {
                 name = account, password = password, priv = USER_PRIV_USER, flags = UF_SCRIPT | UF_DONT_EXPIRE_PASSWD,
-                comment = "Von EMHA verwaltetes Administratorkonto (Kennwort im RMM)",
+                comment = $"Von {Brand.Name} verwaltetes Administratorkonto (Kennwort im RMM)",
             };
             rc = NetUserAdd(null, 1, ref add, out _);
             if (rc != 0 && rc != NERR_UserExists) return $"Konto anlegen: Fehler {rc}";

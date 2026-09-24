@@ -34,10 +34,10 @@
        geänderter Version), die UpgradeCode unten bleibt für immer dieselbe. -->
   <Product
       Id="$(var.ProductId)"
-      Name="EMHA Collector"
+      Name="$(var.Brand) Collector"
       Language="1031"
       Version="$(var.Version)"
-      Manufacturer="EMHA"
+      Manufacturer="$(var.Brand)"
       UpgradeCode="7C4F1B2E-5A93-4D18-9E6C-2B8F0A3D7E51">
 
     <!-- UpgradeCode ist die dauerhafte Identität des Produkts und darf sich NIE ändern. Ändert sie
@@ -48,7 +48,7 @@
         InstallerVersion="200"
         Compressed="yes"
         InstallScope="perMachine"
-        Description="EMHA Collector — Inventarisierung für emha.app"
+        Description="$(var.Brand) Collector — Inventarisierung"
         Comments="Sammelt Inventardaten und schreibt sie als JSON-Datei." />
 
     <Media Id="1" Cabinet="collector.cab" EmbedCab="yes" />
@@ -208,7 +208,7 @@
                   Impersonate="no"
                   Return="ignore" />
 
-    <Feature Id="Main" Title="EMHA Collector" Level="1">
+    <Feature Id="Main" Title="$(var.Brand) Collector" Level="1">
       <ComponentRef Id="CollectorExe" />
       <ComponentRef Id="CollectorConfig" />
     </Feature>

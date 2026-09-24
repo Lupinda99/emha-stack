@@ -111,12 +111,12 @@ for ($i = 0; $i -lt $coll.Count; $i++) {{
         switch (policy)
         {
             case "window":
-                StartShutdown(300, "Neustart nach Windows-Updates im Wartungsfenster (EMHA). Bitte Arbeit speichern.");
+                StartShutdown(300, $"Neustart nach Windows-Updates im Wartungsfenster ({Brand.Name}). Bitte Arbeit speichern.");
                 return " — Neustart in 5 Minuten";
             case "force_after_deadline":
                 if (DateTime.UtcNow - since >= TimeSpan.FromHours(deadlineHours))
                 {
-                    StartShutdown(600, "Die Frist für den Neustart nach Windows-Updates ist abgelaufen. Neustart in 10 Minuten (EMHA).");
+                    StartShutdown(600, $"Die Frist für den Neustart nach Windows-Updates ist abgelaufen. Neustart in 10 Minuten ({Brand.Name}).");
                     return " — Frist abgelaufen, Neustart in 10 Minuten";
                 }
                 // Seit 2.6 fragt der Server den Benutzer (Neustart jetzt/später bis zur Frist).

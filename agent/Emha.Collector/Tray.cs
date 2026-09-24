@@ -137,7 +137,7 @@ internal static class Tray
         // HWND_MESSAGE (-3): ein reines Nachrichtenfenster, das nie sichtbar wird und in keiner
         // Taskleiste auftaucht. Shell_NotifyIcon braucht trotzdem ein Fenster, an das es die
         // Mausereignisse schicken kann.
-        _hwnd = CreateWindowExW(0, "EmhaCollectorTray", "EMHA Collector", 0, 0, 0, 0, 0,
+        _hwnd = CreateWindowExW(0, "EmhaCollectorTray", $"{Brand.Name} Collector", 0, 0, 0, 0, 0,
             new IntPtr(-3), IntPtr.Zero, cls.hInstance, IntPtr.Zero);
         if (_hwnd == IntPtr.Zero)
         {
@@ -153,7 +153,7 @@ internal static class Tray
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage = WM_APP_TRAY,
             hIcon = IconFor(State.Unknown),
-            szTip = "EMHA Collector",
+            szTip = $"{Brand.Name} Collector",
         };
         Shell_NotifyIconW(NIM_ADD, ref _nid);
 

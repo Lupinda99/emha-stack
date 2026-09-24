@@ -6,7 +6,8 @@
 # dafür sorgen EnableWindowsTargeting in der csproj und WiX ab Version 4, das plattformübergreifend
 # arbeitet.
 #
-# Aufruf:  ./build.sh
+# Aufruf:  ./build.sh                  (Marke EMHA)
+#          AGENT_BRAND="IT Muster" ./build.sh   (Whitelabel: sichtbarer Name in EXE und MSI)
 # Ergebnis: agent/dist/EmhaCollector.exe
 #           agent/dist/EmhaCollector.msi
 set -euo pipefail
@@ -30,7 +31,11 @@ ns = uuid.UUID('7C4F1B2E-5A93-4D18-9E6C-2B8F0A3D7E51')
 print(str(uuid.uuid5(ns, 'EmhaCollector $VERSION')).upper())
 ")"
 
-echo "Version: $VERSION   Product-Id: $PRODUCT_ID"
+# Sichtbarer Markenname (Whitelabel) für EXE und MSI; technische Namen bleiben fest (siehe csproj).
+BRAND="${AGENT_BRAND:-EMHA}"
+[[ "$BRAND" =~ ^[A-Za-z0-9][A-Za-z0-9\ .\&-]{0,39}$ ]] || { echo "AGENT_BRAND ungültig: '$BRAND'" >&2; exit 1; }
+
+echo "Version: $VERSION   Product-Id: $PRODUCT_ID   Marke: $BRAND"
 echo
 
 # Programmsymbol nur erzeugen, wenn es fehlt. Es aendert sich praktisch nie, und der Lauf braucht
@@ -54,7 +59,7 @@ docker run --rm --memory=2500m --memory-swap=2500m --cpus=2 \
   -v emha_nuget:/root/.nuget/packages \
   -w /src/Emha.Collector \
   mcr.microsoft.com/dotnet/sdk:8.0 \
-  dotnet publish -c Release -r win-x64 -o /src/dist
+  dotnet publish -c Release -r win-x64 -o /src/dist "-p:BrandName=$BRAND"
 
 # Die Begleitdateien aus dem Publish-Ordner interessieren nicht — geliefert wird eine einzige EXE.
 find "$OUT" -type f ! -name 'EmhaCollector.exe' ! -name 'EmhaCollector.msi' -delete
@@ -74,7 +79,7 @@ find "$OUT" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 sign_if_possible() {
   [ -n "${EMHA_CERT:-}" ] || { echo "  (nicht signiert — kein EMHA_CERT gesetzt)"; return 0; }
   [ -f "$EMHA_CERT" ] || { echo "  (nicht signiert — $EMHA_CERT nicht gefunden)"; return 0; }
-  docker run --rm -v "$(pwd):/src" -v "$EMHA_CERT:/cert.pfx:ro" -w /src emha-wixl     osslsigncode sign -pkcs12 /cert.pfx -pass "${EMHA_CERT_PASS:-}"       -n "EMHA Collector" -i "https://emha.app"       -ts http://timestamp.digicert.com       -in "$1" -out "$1.signed" >/dev/null
+  docker run --rm -v "$(pwd):/src" -v "$EMHA_CERT:/cert.pfx:ro" -w /src emha-wixl     osslsigncode sign -pkcs12 /cert.pfx -pass "${EMHA_CERT_PASS:-}"       -n "$BRAND Collector" -i "https://emha.app"       -ts http://timestamp.digicert.com       -in "$1" -out "$1.signed" >/dev/null
   mv "$1.signed" "$1"
   echo "  signiert: $1"
 }
@@ -90,6 +95,7 @@ docker run --rm -v "$(pwd):/src" -w /src emha-wixl \
   --arch x64 \
   -D "Version=$VERSION" \
   -D "ProductId=$PRODUCT_ID" \
+  -D "Brand=$BRAND" \
   -o dist/EmhaCollector.msi Installer/Package.wxs
 
 # wixl schreibt KEINE Dateiversion in die File-Tabelle. Ohne sie haelt Windows Installer eine

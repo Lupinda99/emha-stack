@@ -26,6 +26,15 @@ Die Version steht ausschließlich in `Emha.Collector.csproj`. `build.sh` liest s
 reicht sie an das MSI-Paket weiter, zusammen mit einer daraus deterministisch abgeleiteten
 Product-Id — derselbe Stand ergibt also immer dasselbe Paket.
 
+**Eigene Marke (Whitelabel):** `AGENT_BRAND="IT Muster" ./build.sh` setzt den sichtbaren Namen —
+Produkt und Hersteller im MSI und in der Softwareliste, Taskleistensymbol, Anzeigename des Dienstes
+(„IT Muster Agent"), Neustart-Meldungen an den Anwender und den Kommentar des verwalteten
+Administratorkontos. Ohne Angabe bleibt es „EMHA". Technische Namen bleiben absichtlich gleich
+(`C:\Program Files\EMHA\Collector`, `HKLM\SOFTWARE\EMHA\Collector`, Dienst `EmhaAgent`,
+Aufgabenordner `\EMHA`, Token-Präfix `emha_`), damit Updates bestehende Installationen finden;
+auch die UpgradeCode des MSI ändert sich nie. Eine Marke je Installation — ein Update mit anderer
+Marke ändert nur die sichtbaren Namen.
+
 ## Verteilen (MSI)
 
 Den Enrollment-Token gibt es in doku: Kunde öffnen → **Agent installieren**.

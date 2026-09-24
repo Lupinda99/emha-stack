@@ -11,7 +11,7 @@ namespace Emha.Collector;
 internal static class ServiceInstaller
 {
     public const string Name = "EmhaAgent";
-    private const string DisplayName = "EMHA Agent";
+    private static readonly string DisplayName = $"{Brand.Name} Agent";
 
     public static bool Install(out string error)
     {

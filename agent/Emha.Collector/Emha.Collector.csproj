@@ -10,9 +10,14 @@
     <LangVersion>latest</LangVersion>
 
     <Version>2.6.0</Version>
-    <Product>EMHA Collector</Product>
-    <Company>EMHA</Company>
-    <AssemblyTitle>EMHA Collector</AssemblyTitle>
+    <!-- Sichtbarer Markenname (Whitelabel): build.sh setzt ihn aus AGENT_BRAND, Standard EMHA.
+         Er steht in Produkt/Firma der EXE, in Tray, Dienst-Anzeigename und Meldungen an den
+         Anwender. Technische Namen (Programmordner, Registry-Schlüssel, Dienstname „EmhaAgent",
+         Aufgabenordner) bleiben fest — sonst fände ein Update die bestehende Installation nicht. -->
+    <BrandName Condition="'$(BrandName)' == ''">EMHA</BrandName>
+    <Product>$(BrandName) Collector</Product>
+    <Company>$(BrandName)</Company>
+    <AssemblyTitle>$(BrandName) Collector</AssemblyTitle>
     <!-- Wortmarke als Programmsymbol, erzeugt aus derselben Schrift, die auch die Weboberflaeche
          benutzt (Installer/make-icon.py). Mehrere Groessen in einer Datei: ab 48 px der volle
          Schriftzug, darunter nur das "e" — der Schriftzug waere dort nur noch ein Fleck. -->
@@ -69,6 +74,11 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Zur Laufzeit gelesen von Brand.cs. -->
+    <AssemblyMetadata Include="BrandName" Value="$(BrandName)" />
+  </ItemGroup>
 
   <ItemGroup>
     <TrimmerRootAssembly Include="System.Management" />

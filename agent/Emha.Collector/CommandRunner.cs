@@ -271,7 +271,7 @@ internal static class CommandRunner
         psi.ArgumentList.Add("/t");
         psi.ArgumentList.Add("30");
         psi.ArgumentList.Add("/c");
-        psi.ArgumentList.Add($"{label} durch EMHA");
+        psi.ArgumentList.Add($"{label} durch {Brand.Name}");
         using var proc = Process.Start(psi);
         proc?.WaitForExit(10000);
         var ok = proc is { ExitCode: 0 };
@@ -313,7 +313,7 @@ internal static class CommandRunner
         string Restart(string reason)
         {
             var psi = new System.Diagnostics.ProcessStartInfo("shutdown.exe") { UseShellExecute = false, CreateNoWindow = true };
-            foreach (var a in new[] { "/r", "/t", "60", "/c", "Neustart durch Ihre IT (EMHA) in einer Minute. Bitte Arbeit speichern." }) psi.ArgumentList.Add(a);
+            foreach (var a in new[] { "/r", "/t", "60", "/c", $"Neustart durch Ihre IT ({Brand.Name}) in einer Minute. Bitte Arbeit speichern." }) psi.ArgumentList.Add(a);
             try { using var p = System.Diagnostics.Process.Start(psi); p?.WaitForExit(10000); } catch { }
             return reason;
         }

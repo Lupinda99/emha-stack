@@ -130,7 +130,7 @@ internal static class HelpPipe
         }
         catch
         {
-            return "Der EMHA-Dienst antwortet nicht. Bitte telefonisch melden.";
+            return $"Der {Brand.Name}-Dienst antwortet nicht. Bitte telefonisch melden.";
         }
     }
 }

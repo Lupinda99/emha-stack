@@ -163,7 +163,7 @@ internal static class Program
         export.Collector.CollectedAt = DateTime.UtcNow.ToString("o");
         export.Collector.RanAsAdmin = Config.IsElevated();
 
-        Log(options, $"EMHA Collector {Version}");
+        Log(options, $"{Brand.Name} Collector {Version}");
         Log(options, export.Collector.RanAsAdmin
             ? "Rechte: Administrator"
             : "Rechte: eingeschränkt — ohne Administratorrechte fehlen Rollen-, AD- und Druckerdaten.");
@@ -338,14 +338,14 @@ internal static class Program
     private static void PrintHelp()
     {
         Console.WriteLine($"""
-            EMHA Collector {Version}
+            {Brand.Name} Collector {Version}
 
             Sammelt die Inventardaten eines Windows-Systems für emha.app.
 
             Betriebsarten:
               (ohne Angabe)    Sammeln und als JSON-Datei ablegen. Braucht keine Registrierung
                                und keine Netzwerkverbindung.
-              --setup          Einmalige Einrichtung: registrieren, Dienst "EMHA Agent" anlegen
+              --setup          Einmalige Einrichtung: registrieren, Dienst "{Brand.Name} Agent" anlegen
                                und starten. Das ist der Normalfall nach der Installation.
               --service        Als Windows-Dienst laufen (wird vom Dienstmanager aufgerufen):
                                Heartbeat, Befehle, Messwerte, tägliches Inventar.

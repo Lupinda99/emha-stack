@@ -197,7 +197,7 @@ internal static class Modes
     public static async Task<int> SetupAsync(string serverUrl, int metricsMinutes)
     {
         Config.Log($"Einrichtung gestartet (Version {Program.Version}, Server {serverUrl}, erhoehte Rechte: {Config.IsElevated()})");
-        Console.WriteLine($"EMHA Collector {Program.Version} — Einrichtung");
+        Console.WriteLine($"{Brand.Name} Collector {Program.Version} — Einrichtung");
         Console.WriteLine($"Server: {serverUrl}");
         Console.WriteLine();
 
@@ -216,7 +216,7 @@ internal static class Modes
         // kann (z.B. ohne erhöhte Rechte) — dann arbeitet das Gerät wie unter Version 1.x weiter.
         if (ServiceInstaller.Install(out var serviceError))
         {
-            Console.WriteLine("Dienst \"EMHA Agent\" eingerichtet und gestartet.");
+            Console.WriteLine($"Dienst \"{Brand.Name} Agent\" eingerichtet und gestartet.");
             Config.Log("Dienst eingerichtet");
             ScheduledTasks.RemoveDataTasks();
             if (ScheduledTasks.InstallTrayOnly(out var trayError))
@@ -277,7 +277,7 @@ internal static class Modes
     {
         void Report(string line) { if (!quiet) Console.WriteLine("  " + line); }
 
-        if (!quiet) Console.WriteLine("EMHA Collector wird entfernt:");
+        if (!quiet) Console.WriteLine($"{Brand.Name} Collector wird entfernt:");
 
         // Der Dienst zuerst und sauber — er IST eine laufende Instanz dieser EXE; ihn per Kill zu
         // beenden ließe den Dienstmanager mit einem "unerwartet beendet" zurück.
@@ -382,10 +382,10 @@ internal static class Modes
 
     public static void PrintStatus(string serverUrl)
     {
-        Console.WriteLine($"EMHA Collector {Program.Version}");
+        Console.WriteLine($"{Brand.Name} Collector {Program.Version}");
         Console.WriteLine($"  Server            {(serverUrl.Length > 0 ? serverUrl : "nicht gesetzt")}");
         Console.WriteLine($"  Registriert       {(Config.HasCredential() ? "ja" : "nein")}");
-        Console.WriteLine($"  Dienst EMHA Agent {(ServiceInstaller.Exists() ? "eingerichtet" : "fehlt")}");
+        Console.WriteLine($"  Dienst {Brand.Name} Agent {(ServiceInstaller.Exists() ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Messwerte {(ScheduledTasks.Exists(ScheduledTasks.MetricsTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Inventar  {(ScheduledTasks.Exists(ScheduledTasks.InventoryTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Symbol    {(ScheduledTasks.Exists(ScheduledTasks.TrayTask) ? "eingerichtet" : "fehlt")}");
