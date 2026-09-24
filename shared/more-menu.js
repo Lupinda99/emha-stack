@@ -42,11 +42,46 @@
 
   let open = null; // { btn, list }
 
+  // Wohin mit der Liste? Fest am Fenster ausgerichtet (position: fixed) — so schneidet weder das
+  // Seitenende noch ein Behälter mit overflow (Tabellen mit .table-scroll) sie ab. Standard: unter
+  // dem Knopf, rechtsbündig. Reicht der Platz darunter nicht und oben ist mehr, geht sie nach oben
+  // auf; passt sie nirgends ganz hinein, wird sie auf den größeren Platz begrenzt und scrollt.
+  const GAP = 4, EDGE = 8;
+  function place() {
+    if (!open) return;
+    const { btn, list } = open;
+    const b = btn.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const s = list.style;
+    s.position = "fixed";
+    s.right = "auto";
+    s.bottom = "auto";
+    s.maxHeight = "";
+    s.top = "0px";
+    s.left = "0px";
+    const w = list.offsetWidth, h = list.scrollHeight;
+    const below = vh - b.bottom - GAP - EDGE, above = b.top - GAP - EDGE;
+    const up = h > below && above > below;
+    const room = up ? above : below;
+    if (h > room) s.maxHeight = `${Math.max(120, room)}px`;
+    const height = Math.min(h, Math.max(120, room));
+    s.top = `${up ? b.top - GAP - height : b.bottom + GAP}px`;
+    // Rechtsbündig am Knopf; ragt sie links hinaus, linksbündig; nie über den Fensterrand.
+    // Menüs mit class="is-left" (z. B. Ansichtenwahl in tickets) gehen bewusst linksbündig auf.
+    let left = list.classList.contains("is-left") ? b.left : b.right - w;
+    if (left < EDGE) left = b.left;
+    left = Math.max(EDGE, Math.min(left, vw - w - EDGE));
+    s.left = `${left}px`;
+    list.classList.toggle("is-up", up);
+  }
+
   function close(returnFocus) {
     if (!open) return;
     const { btn, list } = open;
     open = null;
     list.hidden = true;
+    for (const p of ["position", "top", "left", "right", "bottom", "maxHeight"]) list.style[p] = "";
+    list.classList.remove("is-up");
     btn.setAttribute("aria-expanded", "false");
     if (returnFocus && document.contains(btn)) btn.focus();
   }
@@ -57,11 +92,8 @@
     if (open && open.btn !== btn) close(false);
     list.hidden = false;
     btn.setAttribute("aria-expanded", "true");
-    // Rechtsbündig am Knopf; wenn rechts kein Platz ist, linksbündig.
-    list.classList.remove("is-left");
-    const r = list.getBoundingClientRect();
-    if (r.left < 8) list.classList.add("is-left");
     open = { btn, list };
+    place();
     if (focusFirst) {
       const first = items(list)[0];
       if (first) first.focus();
@@ -118,6 +150,15 @@
 
   // Nach einem Neu-Rendern (Knopf verschwunden) nicht an einer toten Liste hängen bleiben.
   window.addEventListener("hashchange", () => close(false));
+  // Fest positioniert: beim Scrollen (auch in einem inneren Behälter) und bei Größenänderung mitgehen.
+  // Scrollt die Liste selbst, bleibt sie, wo sie ist.
+  window.addEventListener("scroll", (ev) => {
+    if (!open) return;
+    if (ev.target instanceof Node && open.list.contains(ev.target)) return;
+    if (!document.contains(open.btn)) return close(false);
+    place();
+  }, true);
+  window.addEventListener("resize", () => place());
 
   window.stackMoreMenu = { close: () => close(false) };
 })();
