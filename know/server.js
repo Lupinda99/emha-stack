@@ -31,6 +31,9 @@ const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
 const { validateTicketPayload, buildRawInput, fallbackStructured } = require("./lib/ticketEntry");
+// "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): fragt tickets' internen
+// Endpunkt live an, siehe lib/ticketsInternal.js.
+const ticketsInternal = require("./lib/ticketsInternal");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -369,8 +372,8 @@ app.post(
     const createdBy = `${askedBy || "unbekannt"}${ticket.number ? ` (Ticket ${ticket.number})` : ""}`.slice(0, 200);
     try {
       const result = await pool.query(
-        `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, title`,
+        `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template, ticket_number, ticket_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, title`,
         [
           v.title,
           v.category || "Sonstiges",
@@ -383,6 +386,8 @@ app.post(
           vis.customer,
           centralId,
           getTemplate("stoerung_loesung").key,
+          ticket.number || null,
+          ticket.url || null,
         ]
       );
       const row = result.rows[0];
@@ -1059,6 +1064,20 @@ app.get("/api/entries/:id/similar", async (req, res) => {
     console.error("similar error", err);
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
+});
+
+// "Verwendet in Tickets" im Detail (Ausbau-Runde 2026-09-24 "Rückverweise"): tickets kennt selbst,
+// welche(s) Ticket(s) diesen Artikel per know_entry_id referenzieren (siehe
+// lib/ticketsInternal.js) -- eigene, nachgelagerte Route wie "Ähnliche Lösungen" oben, damit ein
+// langsames/ausgefallenes tickets nicht die Detailansicht selbst verzögert. 3 s Zeitlimit, jeder
+// Fehlschlag endet in { available: false, tickets: [] } -- der Abschnitt blendet sich dann aus,
+// statt die Seite zu blockieren.
+app.get("/api/entries/:id/tickets", async (req, res) => {
+  const result = await ticketsInternal.ticketsForEntry(req.params.id, {
+    baseUrl: process.env.TICKETS_URL || undefined,
+    secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+  });
+  res.json(result);
 });
 
 app.post("/api/entries/:id/links", async (req, res) => {

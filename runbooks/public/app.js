@@ -516,6 +516,7 @@ async function openNewRunDialog(preset = {}) {
     <form id="run-form" novalidate>
       ${field(`<label for="rf-template">Vorlage *</label>`, `<select id="rf-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: `${t.name} (${t.stepCount} Schritte, v${t.version})` })), preset.templateId)}</select>`)}
       ${field(`<label for="rf-customer">Kunde</label>`, `<select id="rf-customer">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), preset.customerId, { emptyLabel: "— kein Kunde —" })}</select>`)}
+      ${field(`<label for="rf-device">Gerät (optional)</label>`, `<select id="rf-device" disabled><option value="">— kein Gerät —</option></select><span class="hint" id="rf-device-hint"></span>`)}
       ${field(`<label for="rf-subject">Betreff</label>`, `<input id="rf-subject" maxlength="200" placeholder="z. B. Name des Mitarbeiters, Monat der Wartung"><span class="hint">Wird an den Vorlagennamen angehängt und bildet den Titel.</span>`)}
       <div class="field-row">
         ${field(`<label for="rf-assignee">Zuständig</label>`, `<select id="rf-assignee">${assigneeOptions(preset.assignee ?? me.username)}</select>`)}
@@ -529,10 +530,42 @@ async function openNewRunDialog(preset = {}) {
     </form>
   `);
   overlay.querySelector("#rf-cancel").addEventListener("click", () => overlay.close());
+  // Geräteauswahl (Ausbau-Runde 2026-09-24 "Rückverweise"): die Liste kommt live aus doku und
+  // braucht die zentrale Kundenkennung des gewählten Kunden — ohne Kunde oder ohne zentrale
+  // Kennung bleibt das Feld deaktiviert, statt eine leere Liste vorzugaukeln.
+  const deviceSelect = overlay.querySelector("#rf-device");
+  const deviceHint = overlay.querySelector("#rf-device-hint");
+  async function loadDeviceOptions(customerId) {
+    deviceSelect.innerHTML = `<option value="">— kein Gerät —</option>`;
+    deviceSelect.disabled = true;
+    deviceHint.textContent = "";
+    if (!customerId) return;
+    let data;
+    try {
+      data = await api(`/api/customers/${customerId}/devices`);
+    } catch {
+      deviceHint.textContent = "Geräteliste gerade nicht verfügbar.";
+      return;
+    }
+    if (!data || data.available === false) {
+      deviceHint.textContent = "Geräteliste gerade nicht verfügbar.";
+      return;
+    }
+    const devices = data.devices || [];
+    if (devices.length === 0) {
+      deviceHint.textContent = "Keine Geräte in doku hinterlegt.";
+      return;
+    }
+    deviceSelect.innerHTML += devices.map((d) => `<option value="${escapeHtml(d.key)}" data-name="${escapeHtml(d.name)}">${escapeHtml(d.name)}${d.location ? ` (${escapeHtml(d.location)})` : ""}</option>`).join("");
+    deviceSelect.disabled = false;
+  }
+  overlay.querySelector("#rf-customer").addEventListener("change", (ev) => loadDeviceOptions(ev.target.value || null));
+  if (preset.customerId) loadDeviceOptions(preset.customerId);
   overlay.querySelector("#run-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const errEl = overlay.querySelector("#rf-error");
     errEl.textContent = "";
+    const deviceOpt = deviceSelect.selectedOptions[0];
     try {
       const run = await api("/api/runs", {
         method: "POST",
@@ -542,6 +575,8 @@ async function openNewRunDialog(preset = {}) {
           subject: overlay.querySelector("#rf-subject").value,
           assignee: overlay.querySelector("#rf-assignee").value,
           dueAt: dayToDueAt(overlay.querySelector("#rf-due").value),
+          deviceKey: deviceSelect.value || null,
+          deviceName: deviceSelect.value ? deviceOpt?.dataset.name || deviceOpt?.textContent || "" : "",
         },
       });
       overlay.close();
@@ -774,6 +809,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee)}</select></dd></div>
           <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
           <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} style="max-width:260px;">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+          ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in doku öffnen</a>` : "—"}</dd></div>
           <div class="fact"><dt>Angelegt</dt><dd>${fmtDate(run.createdAt)} von ${escapeHtml(run.createdBy || "—")}</dd></div>
           ${run.startedAt ? `<div class="fact"><dt>Begonnen</dt><dd>${fmtDate(run.startedAt)}</dd></div>` : ""}

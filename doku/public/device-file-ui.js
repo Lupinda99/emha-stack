@@ -228,6 +228,10 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
 
       <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
 
+      <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
+
+      <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
+
       <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
 
       <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
@@ -240,6 +244,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
   wireMoreMenuActions(customerId, key, { host: ip, deviceName: d.name, centralId });
   wireAccessCard(d);
   loadTicketsCard(customerId, key);
+  loadRunbooksCard(customerId, key);
+  loadEmergencyCard(customerId, key);
   loadMonitorsCard(customerId, [ip, d.name].filter(Boolean));
   loadRackLinkCard(customerId, key, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.geraetetyp), d.os].filter(Boolean).join(" "));
@@ -492,6 +498,51 @@ async function loadTicketsCard(customerId, key) {
     ${open.length ? `<p><strong>Offen</strong></p><ul class="plain-list">${open.map(row).join("")}</ul>` : `<p class="muted">Keine offenen Tickets.</p>`}
     ${closed.length ? `<p><strong>Zuletzt erledigt</strong></p><ul class="plain-list">${closed.map(row).join("")}</ul>` : ""}
   `;
+}
+
+// Karte "Runbooks" (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2): dieselbe Form wie
+// loadTicketsCard oben, status nie nur über Farbe -- statusWord/Fortschritt stehen als Text da.
+async function loadRunbooksCard(customerId, key) {
+  const el = document.getElementById("device-file-runbooks");
+  if (!el) return;
+  let data;
+  try {
+    data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/runbooks`);
+  } catch {
+    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
+    return;
+  }
+  if (!data || data.available === false) {
+    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
+    return;
+  }
+  const runs = data.runs || [];
+  if (runs.length === 0) {
+    el.innerHTML = `<p class="muted">Keine Durchläufe zu diesem Gerät.</p>`;
+    return;
+  }
+  const row = (r) => `<li><a href="${r.url}">${escapeHtml(r.title)}</a> <span class="muted">— ${escapeHtml(r.status)}${r.overdue ? ", überfällig" : ""}${r.progress ? ` (${escapeHtml(r.progress.label || "")})` : ""}</span></li>`;
+  el.innerHTML = `<ul class="plain-list">${runs.map(row).join("")}</ul>`;
+}
+
+// Karte "Notfallplan" (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 4): bleibt komplett
+// versteckt, wenn das Gerät nicht als System im Notfallplan geführt wird oder emergency nicht
+// erreichbar ist -- anders als "Runbooks"/"Tickets" oben ist das kein Listen-, sondern ein reiner
+// Status-Hinweis, der bei "nichts da" keinen eigenen Kartenrahmen braucht.
+async function loadEmergencyCard(customerId, key) {
+  const card = document.getElementById("device-file-emergency-card");
+  const el = document.getElementById("device-file-emergency");
+  if (!card || !el) return;
+  let data;
+  try {
+    data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/emergency`);
+  } catch {
+    return;
+  }
+  if (!data || data.available === false || !data.system) return;
+  const s = data.system;
+  el.innerHTML = `<p>Im Notfallplan: Kritikalität ${escapeHtml(s.criticality)}${s.restartOrder ? ` (Wiederanlauf-Reihenfolge ${escapeHtml(String(s.restartOrder))})` : ""} — <a href="${escapeHtml(s.url)}">im Notfallhandbuch öffnen</a></p>`;
+  card.hidden = false;
 }
 
 async function loadMonitorsCard(customerId, targets) {

@@ -23,7 +23,13 @@ const LIMITS = {
   proofUrl: 500,
   scheduleCustomers: 50,
   ruleCategory: 60,
+  deviceName: 200,
 };
+
+// Geräteakte-Schlüssel aus doku (`g<id>`/`r<id>`, siehe doku/central-customers.js buildDevices()
+// und tickets/lib/doku-devices.js normalizeKey()) -- dieselbe Form, die runbooks/lib/doku-devices.js
+// von dort bekommt.
+const DEVICE_KEY_RE = /^[gr][1-9][0-9]*$/;
 
 function str(v) {
   return v == null ? "" : String(v);
@@ -116,7 +122,13 @@ function validateRunCreate(body) {
   if (due.error) return due;
   const notes = str(body.notes).trim();
   if (notes.length > LIMITS.notes) return { error: tooLong("Notizen", LIMITS.notes) };
-  return { value: { templateId, customerId, subject, title, assignee, dueAt: due.value, notes } };
+  // Optionales Gerät (Ausbau-Runde 2026-09-24 "Rückverweise"): nur zusammen mit einem Kunden
+  // sinnvoll (die Geräteliste kommt aus doku über dessen zentrale Kundenkennung), aber hier nicht
+  // erzwungen -- ein Durchlauf ohne Kunde mit gesetztem deviceKey ist unüblich, nicht ungültig.
+  const deviceKeyRaw = str(body.deviceKey).trim().toLowerCase();
+  if (deviceKeyRaw && !DEVICE_KEY_RE.test(deviceKeyRaw)) return { error: "Gerät ungültig" };
+  const deviceName = deviceKeyRaw ? str(body.deviceName).trim().slice(0, LIMITS.deviceName) : "";
+  return { value: { templateId, customerId, subject, title, assignee, dueAt: due.value, notes, deviceKey: deviceKeyRaw, deviceName } };
 }
 
 const RUN_PATCH_STATUSES = ["offen", "in_arbeit", "abgebrochen"];

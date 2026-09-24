@@ -39,4 +39,47 @@ function getEntry(registry, slug) {
   return entry && typeof entry === 'object' ? entry : null;
 }
 
-module.exports = { isValidSlug, slugFromHost, loadRegistry, getEntry, SLUG_RE };
+function normalizeHost(host) {
+  return typeof host === 'string' ? host.toLowerCase().replace(/\.$/, '') : '';
+}
+
+// Ob `host` ueberhaupt in unserem eigenen Namensraum liegt (Slug-Registry), egal ob der Slug-Teil
+// selbst gueltig ist. Damit bleibt ein erfundener Slug unter dem eigenen Suffix (z. B.
+// "__proto__.sites.<domain>") ein 400/404 ueber die Slug-Pruefung und faellt NICHT in die
+// Kundendomain-Pruefung darunter (die ist ausschliesslich fuer fremde Hostnamen gedacht).
+function endsWithSuffix(host, suffix) {
+  return typeof host === 'string' && typeof suffix === 'string' && suffix !== '' && host.endsWith(suffix);
+}
+
+// Ziel 1 (eigene Kundendomain): lineare Suche ueber alle Eintraege -- die Registry hat hoechstens
+// eine Handvoll Kunden, ein Index lohnt sich nicht und haette selbst wieder eine Fehlerquelle
+// (veraltet gegenueber der Registry). Liefert nur etwas fuer eine PER DNS-Pruefknopf bestaetigte
+// Domain zurueck (`hostVerified`/`redirectVerified`); eine nur eingetragene, aber unbestaetigte
+// Domain bleibt unsichtbar -- weder fuer /ask (Zertifikat) noch fuer das Routing.
+function findCustomDomain(registry, hostname) {
+  const h = normalizeHost(hostname);
+  if (!h || !registry || typeof registry !== 'object') return null;
+  for (const slug of Object.keys(registry)) {
+    const entry = getEntry(registry, slug);
+    const cd = entry && entry.customDomain;
+    if (!cd || typeof cd !== 'object') continue;
+    if (cd.host && cd.hostVerified === true && normalizeHost(cd.host) === h) {
+      return { slug, kind: 'primary' };
+    }
+    if (cd.redirectHost && cd.redirectVerified === true && normalizeHost(cd.redirectHost) === h) {
+      return { slug, kind: 'redirect', target: cd.host };
+    }
+  }
+  return null;
+}
+
+module.exports = {
+  isValidSlug,
+  slugFromHost,
+  loadRegistry,
+  getEntry,
+  SLUG_RE,
+  normalizeHost,
+  endsWithSuffix,
+  findCustomDomain,
+};

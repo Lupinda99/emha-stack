@@ -16,6 +16,32 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   verkabelt dokumentiert" je Standort. Export als SVG-Datei und als PDF (A4/A3 quer) mit Logos.
   Einstiege: Mehr-Menü der IT-Dokumentation, Geräteliste, und „Im Netzwerkplan zeigen" aus der
   Geräteakte.
+- **sites/sites-admin** (Ausbau-Runde 2026-09-24, Paket P): eigene Kundendomain je Website
+  (sites-admin trägt Domain ein, DNS-Prüfknopf per CNAME/A-Eintrag, erst danach "aktiv"; optionale
+  apex↔www-Weiterleitung; Caddy bekommt einen zusätzlichen, engstmöglichen `https:// {}`-Catch-all
+  mit `tls{on_demand}`, weiterhin fail-closed über denselben `/ask`-Endpunkt). Kontaktformular je
+  Website über den zentralen Mail-Konnektor (`POST /__form/contact`, an/aus + Empfänger-Adresse in
+  sites-admin; Honeypot, signierter Mindest-Ausfüllzeit-Token, Mengenbremse je IP+Website, CORS nur
+  für die eigene Site). Website-Version als ZIP direkt in sites-admin hochladen statt per
+  `scp`/Server-Skript (Zip-Slip-/Symlink-Schutz, Größen-/Dateityp-Grenzen, atomischer Wechsel über
+  einen `current`-Symlink, die letzten 3 Versionen bleiben mit „Zurückrollen" erhalten). Ältere,
+  per `scp` befüllte Websites laufen unverändert weiter.
+- **Rückverweise** (Ausbau-Runde 2026-09-24, Paket U): fehlende Rückrichtungen bestehender
+  Verknüpfungen, über die vorhandenen internen Endpunkte (Fehler → Abschnitt/Karte blendet sich
+  aus, nie die Seite blockierend). know zeigt an einem aus einem Ticket entstandenen Artikel
+  „Entstanden aus Ticket T-<Nr>" (neue Spalten `ticket_number`/`ticket_url`, additiv) und
+  „Verwendet in Tickets" (live von tickets' neuem `GET /api/internal/tickets/by-know-entry/:id`).
+  runbooks-Durchläufe können jetzt optional ein Gerät aus doku tragen (`device_key`/`device_name`,
+  additiv); doku's Geräteakte bekommt dafür eine Karte „Runbooks" (`GET
+  /api/customers/:id/device-file/:key/runbooks` → runbooks' neuer `GET
+  /api/internal/devices/runs`). doku's Geräteakte zeigt außerdem „Im Notfallplan: Kritikalität …
+  (Wiederanlauf-Reihenfolge N)", wenn das Gerät dort als System geführt wird (emergency's neuer
+  `GET /api/internal/customers/:centralId/systems/by-source`). share bekam erstmals eine
+  Kundenstamm-Anbindung: eine Freigabe lässt sich optional einem Kunden (Vorschlagsfeld,
+  Freitext bleibt möglich) und/oder einem Ticket (Nummer/URL) zuordnen; tickets zeigt „Freigaben
+  zu diesem Ticket" und „Datei sicher teilen" (Vorbelegung per Deep-Link), customers' Kundenakte
+  die Zahl aktiver Freigaben. Die öffentlichen `/d`/`/u`-Pfade von share zeigen die Zuordnung
+  nirgends (eigener Integrationstest).
 - **speak**: Musikbett unter eine Ansage mischen (eigene MP3/WAV-Bibliothek global oder je Kunde,
   Ducking in dB, Vor-/Nachlauf, Ein-/Ausblenden, per ffmpeg — Hinweis auf GEMA/Lizenzen im
   Formular); Pausen im Text (`[pause 1s]`, Schaltfläche „Pause einfügen“, bei allen drei Engines

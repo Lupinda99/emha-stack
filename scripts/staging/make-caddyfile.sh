@@ -8,7 +8,13 @@
 # Staging-Stack hat DOMAIN=staging.emha.app in seiner eigenen .env. Hier passiert nur noch:
 #   * auto_https off in den globalen Optionen,
 #   * http:// vor jeder Site-Adresse (sonst will dieser Caddy Zertifikate holen),
-#   * der *.sites.{$DOMAIN}-Block ohne tls{on_demand} (TLS terminiert an der Kante).
+#   * der *.sites.{$DOMAIN}-Block ohne tls{on_demand} (TLS terminiert an der Kante),
+#   * der Kundendomain-Catch-all "https:// { ... }" (Ziel 1, Paket P) wird ersatzlos entfernt --
+#     eigene Kundendomains werden bewusst nur in Produktion verwaltet (die Registry auf Staging
+#     hat nie eine verifizierte Kundendomain), und dieser Block hat kein gemeinsames {$DOMAIN}-
+#     Muster, an dem die generische http://-Umschreibung unten anknuepfen koennte -- er wuerde
+#     sonst unveraendert (samt eigenem tls{on_demand}) durchrutschen und versuchen, TLS selbst zu
+#     terminieren, obwohl auf Staging die Kante das macht.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SRC=caddy/Caddyfile
@@ -20,6 +26,8 @@ DST=caddy/Caddyfile.staging
     -e 's#^\{$#{\n\tauto_https off#' \
     -e 's#^\*\.sites\.\{\$DOMAIN\} \{$#\*\.sites\.\{\$DOMAIN\}-GELOESCHT {#' \
     -e '/^\*\.sites\.\{\$DOMAIN\}-GELOESCHT \{$/,/^}$/d' \
+    -e 's#^https:// \{$#https://-GELOESCHT {#' \
+    -e '/^https:\/\/-GELOESCHT \{$/,/^}$/d' \
     -e 's#^([a-z0-9.*-]*\{\$DOMAIN\}) \{$#http://\1 {#' \
     -e '/^import \/etc\/caddy\/extra\//d' \
     "$SRC"
@@ -39,8 +47,10 @@ http://*.sites.{$DOMAIN} {
 }
 SITES_EOF
 
-# Sicherheitsnetz: jede Site-Adresse muss http:// tragen, und kein fester emha-Host darf auftauchen.
-if grep -qE '^[a-z0-9.*-]*\{\$DOMAIN\} \{' "$DST" || grep -qE '^[a-z.*-]*emha\.app' "$DST"; then
+# Sicherheitsnetz: jede Site-Adresse muss http:// tragen, kein fester emha-Host darf auftauchen,
+# und der Kundendomain-Catch-all darf es (mit eigenem tls{on_demand}) nicht auf Staging geschafft
+# haben.
+if grep -qE '^[a-z0-9.*-]*\{\$DOMAIN\} \{' "$DST" || grep -qE '^[a-z.*-]*emha\.app' "$DST" || grep -qE '^https:// \{' "$DST"; then
   echo "FEHLER: unbehandelte Site-Adresse in $DST" >&2; exit 1
 fi
 echo "$DST erzeugt: $(grep -cE '^http://' "$DST") Hosts"
