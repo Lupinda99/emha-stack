@@ -445,6 +445,17 @@ test("Eine über den Assistenten bestätigte Statusänderung ist im Verlauf erke
   assert.ok(after.data.events.some((e) => e.kind === "assistant" && e.payload.was === "status"));
 });
 
+// --- share (Ausbau-Runde 2026-09-24 "Rückverweise"): GET /api/tickets/:id/shares ----------------
+
+test("tickets/:id/shares: unbekanntes Ticket ist 404, share nicht erreichbar ergibt available:false statt eines Fehlers", async () => {
+  const missing = await call("GET", "/api/tickets/999999/shares");
+  assert.equal(missing.status, 404);
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Freigaben-Karte" } })).data.id;
+  const r = await call("GET", `/api/tickets/${id}/shares`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { available: false, shares: [] });
+});
+
 // --- SLA-Wache ----------------------------------------------------------------------------------
 
 test("Die SLA-Wache meldet jedes Ticket genau einmal", async () => {

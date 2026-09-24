@@ -26,6 +26,11 @@ const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
+// Kundenstamm (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): eine Freigabe lässt sich
+// optional einem Kunden zuordnen, siehe lib/customersProxy.js (Kopie von know/lib/, dort
+// ausführlich begründet -- keine lokale Kundentabelle).
+const { createCustomersProxy } = require("./lib/customersProxy");
+const { sanitizeAssignment } = require("./lib/assignment");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -86,6 +91,58 @@ app.param("token", (req, res, next, value) => {
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+// --- Kundenstamm/tickets: Cockpit-Kachel + Ticketakte-Fan-out (Ausbau-Runde 2026-09-24
+// "Rückverweise") ----------------------------------------------------------------------------
+// Eigene, frühe Middleware/Routen NUR für /api/internal/*: geprüft wird ausschließlich
+// CUSTOMERS_INTERNAL_SECRET (nicht das app-eigene INTERNAL_SECRET weiter unten), läuft VOR der
+// normalen Internal-Auth-Sperre -- dasselbe Muster wie doku/tickets/runbooks/emergency
+// (docs/module/customers.md). Immer 404, nie 403, bei fehlendem/falschem Secret -- verrät einem
+// falschen Aufrufer nicht, dass es die Route überhaupt gibt.
+const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+const customersProxy = createCustomersProxy({ baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+function customersAuthOk(req) {
+  if (!CUSTOMERS_INTERNAL_SECRET) return false;
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+// Cockpit-Kachel für customers' Kundenakte ("Alle Werkzeuge", customers/lib/apps.js): Zahl
+// aktiver (nicht gelöschter, nicht abgelaufener/deaktivierter) Freigaben dieses Kunden, mit Link
+// auf die nach diesem Kunden gefilterte Liste. Trägt NUR die Zahl -- keine Titel, keine Tokens.
+app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  const now = Date.now();
+  const centralId = req.params.centralId;
+  const items = store.loadIndex().filter((s) => !s.deletedAt && s.customerCentralId === centralId);
+  const active = items.filter((s) => shareStatus(s, now) === "active");
+  const url = `${PUBLIC_BASE_URL}/?customer=${encodeURIComponent(centralId)}`;
+  res.json({ items: [{ kind: "count", label: "Aktive Freigaben", value: active.length, url }] });
+});
+
+// "Freigaben zu diesem Ticket" (tickets' Ticketakte): alle nicht gelöschten Freigaben mit
+// genau dieser Ticketnummer. Nur, was eine Liste braucht -- kein Token, kein Passwort-Hash;
+// `url` führt auf die nach diesem Ticket gefilterte Liste (share hat keine Einzelansicht je
+// Freigabe, siehe public/app.js).
+app.get("/api/internal/tickets/:number/shares", (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+  const number = String(req.params.number || "").trim();
+  if (!number) return res.json({ shares: [] });
+  const now = Date.now();
+  const items = store.loadIndex().filter((s) => !s.deletedAt && s.ticketNumber === number);
+  const listUrl = `${PUBLIC_BASE_URL}/?ticket=${encodeURIComponent(number)}`;
+  const shares = items.map((s) => ({
+    id: s.id,
+    title: s.title,
+    kind: s.kind,
+    status: shareStatus(s, now),
+    createdAt: s.createdAt,
+    url: listUrl,
+  }));
+  res.json({ shares });
+});
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
@@ -432,6 +489,13 @@ function toApiShare(req, entry) {
     maxFiles: entry.maxFiles,
     maxTotalSize: entry.maxTotalSize,
     deletedAt: entry.deletedAt,
+    // Zuordnung (Ausbau-Runde 2026-09-24 "Rückverweise"): NUR hier, in der Mitarbeiter-Ansicht
+    // hinter der Internal-Auth-Sperre -- /d/:token und /u/:token bauen ihre renderEntry-Objekte
+    // komplett getrennt und lesen diese Felder nie (siehe dort).
+    customerCentralId: entry.customerCentralId || null,
+    customerName: entry.customerName || null,
+    ticketNumber: entry.ticketNumber || null,
+    ticketUrl: entry.ticketUrl || null,
     size: entry.files.reduce((s, f) => s + f.size, 0),
     fileCount: entry.files.length,
     newCount: entry.files.filter((f) => !f.seenAt).length,
@@ -446,11 +510,17 @@ app.get("/api/shares", (req, res) => {
   const status = req.query.status || "";
   const kind = req.query.kind || "";
   const q = (req.query.q || "").toLowerCase();
+  // Zuordnungsfilter (Ausbau-Runde 2026-09-24 "Rückverweise"): aus Deep-Links des Kundenstamms
+  // ("N aktive Freigaben") bzw. der Ticketakte ("Freigaben zu diesem Ticket"), siehe public/app.js.
+  const customer = req.query.customer || "";
+  const ticket = req.query.ticket || "";
   let items = store.loadIndex();
   items = items.filter((s) => (status === "trash" ? !!s.deletedAt : !s.deletedAt));
   if (status && status !== "trash" && status !== "all") items = items.filter((s) => shareStatus(s, now) === status);
   if (kind) items = items.filter((s) => s.kind === kind);
   if (q) items = items.filter((s) => s.title.toLowerCase().includes(q) || s.files.some((f) => f.filename.toLowerCase().includes(q)));
+  if (customer) items = items.filter((s) => s.customerCentralId === customer);
+  if (ticket) items = items.filter((s) => s.ticketNumber === String(ticket));
   const sort = req.query.sort || "recent";
   items = items.slice().sort((a, b) => {
     if (sort === "expiring") return a.expiresAt - b.expiresAt;
@@ -458,6 +528,18 @@ app.get("/api/shares", (req, res) => {
     return b.createdAt - a.createdAt;
   });
   res.json({ items: items.map((s) => toApiShare(req, s)), storage: { usedBytes: activeStorageBytes(store.loadIndex(), now), maxBytes: MAX_TOTAL_SIZE } });
+});
+
+// Kundenstamm-Vorschlagsliste fürs Zuordnungsfeld (Ausbau-Runde 2026-09-24 "Rückverweise").
+// `available:false` (ohne Secret oder wenn der Dienst nicht erreichbar ist) lässt das Frontend auf
+// Freitext zurückfallen -- share bleibt ohne Kundenstamm voll benutzbar.
+app.get("/api/customers", async (req, res) => {
+  try {
+    res.json(await customersProxy.list());
+  } catch (err) {
+    console.error("customers proxy error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
 });
 
 app.get("/api/stats", (req, res) => {
@@ -505,6 +587,7 @@ app.post("/api/shares", async (req, res) => {
     maxTotalSize: kind === "request" ? limits.maxTotalSize : null,
     deletedAt: null,
     files: [],
+    ...sanitizeAssignment(req.body),
     ...(password ? hashPassword(String(password)) : {}),
   };
   await store.mutate((items) => {
@@ -576,6 +659,32 @@ app.patch("/api/shares/:id", async (req, res) => {
     if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
     if (typeof b.notifyOnDownload === "boolean") entry.notifyOnDownload = notifier.enabled && b.notifyOnDownload;
     if (typeof b.notifyOnUpload === "boolean") entry.notifyOnUpload = notifier.enabled && b.notifyOnUpload;
+    // Zuordnung ändern/entfernen (Ausbau-Runde 2026-09-24 "Rückverweise"): `null` löscht sie,
+    // ein Objekt ersetzt sie komplett (dieselbe Bereinigung wie beim Anlegen).
+    if (b.customer !== undefined) {
+      if (b.customer === null) {
+        entry.customerCentralId = null;
+        entry.customerName = null;
+      } else {
+        const a = sanitizeAssignment({ customer: b.customer });
+        if (a.customerName) {
+          entry.customerCentralId = a.customerCentralId;
+          entry.customerName = a.customerName;
+        }
+      }
+    }
+    if (b.ticket !== undefined) {
+      if (b.ticket === null) {
+        entry.ticketNumber = null;
+        entry.ticketUrl = null;
+      } else {
+        const a = sanitizeAssignment({ ticket: b.ticket });
+        if (a.ticketNumber) {
+          entry.ticketNumber = a.ticketNumber;
+          entry.ticketUrl = a.ticketUrl;
+        }
+      }
+    }
     if (b.password === "") {
       delete entry.passwordHash;
       delete entry.passwordSalt;

@@ -2202,6 +2202,15 @@ async function renderTicketDetail(id) {
   const mailSetupUrl = moduleUrl("settings", "/#/email");
   const knowUrl = moduleUrl("know", "/", { customer: t.customerCentralId, title: t.title, fromTicket: t.number });
   const runbooksUrl = moduleUrl("runbooks", "/#/runs", { customer: t.customerCentralId });
+  // "Datei sicher teilen" (Ausbau-Runde 2026-09-24 "Rückverweise"): öffnet share mit Vorbelegung
+  // statt Kunde/Ticketnummer erneut eintippen zu lassen -- prefill*-Parameter füllen nur das
+  // Anlegen-Formular, sie filtern keine Liste (siehe share/public/app.js).
+  const shareNewUrl = moduleUrl("share", "/", {
+    prefillCustomer: t.customerCentralId,
+    prefillCustomerName: t.customerName,
+    prefillTicketNumber: t.number,
+    prefillTicketUrl: location.href,
+  });
   // Timer gerade für dieses Ticket gestoppt: Dauer/Zeitart/Von–Bis gehören schon ins erste HTML
   // des Schnellformulars (siehe timerPrefillFor in app.js, Abschnitt Zeitmessung).
   const timerPrefill = timerPrefillFor(t.id);
@@ -2387,6 +2396,11 @@ async function renderTicketDetail(id) {
             <div id="rb-suggest"></div>
             <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Alle Durchläufe öffnen</a>
           </div>` : ""}
+          <div class="side-sub">
+            <h3 class="side-subtitle">Freigaben</h3>
+            <ul class="kb-list" id="share-list"><li class="muted">Wird geladen …</li></ul>
+            ${shareNewUrl ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(shareNewUrl)}">Datei sicher teilen</a>` : ""}
+          </div>
           <div class="side-sub">
             <h3 class="side-subtitle">Statuslink für den Melder</h3>
             <p class="muted side-hint">Zeigt Nummer, Titel, Status und die öffentlichen Kommentare — sonst nichts.</p>
@@ -2760,11 +2774,39 @@ async function renderTicketDetail(id) {
   });
   loadKnowledge(t.id);
   loadRunbooks(t);
+  loadTicketShares(t);
   // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
   applyPendingTimerPrefill(t.id);
 }
 
 const RUN_STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };
+// Dieselben Wörter wie share/public/app.js statusLabel().
+const SHARE_STATUS_LABELS = { active: "Aktiv", expired: "Abgelaufen", disabled: "Deaktiviert", trash: "Papierkorb" };
+
+// Freigaben zu diesem Ticket (Ausbau-Runde 2026-09-24 "Rückverweise"): still, wenn share nicht
+// erreichbar ist -- wie loadKnowledge()/loadRunbooks() daneben.
+async function loadTicketShares(t) {
+  const list = document.getElementById("share-list");
+  if (!list) return;
+  let result;
+  try {
+    result = await api(`/api/tickets/${t.id}/shares`);
+  } catch {
+    result = { available: false, shares: [] };
+  }
+  if (!result.available) {
+    list.innerHTML = `<li class="muted">– share nicht erreichbar.</li>`;
+  } else if (result.shares.length === 0) {
+    list.innerHTML = `<li class="muted">Noch keine Freigabe zu diesem Ticket.</li>`;
+  } else {
+    list.innerHTML = result.shares
+      .map(
+        (s) => `<li><a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.title)}</a>
+      <span class="badge ${s.status === "active" ? "badge-ok" : ""}">${escapeHtml(SHARE_STATUS_LABELS[s.status] || s.status)}</span></li>`
+      )
+      .join("");
+  }
+}
 
 // Verknüpfte Durchläufe (mit Fortschritt) plus Vorschlag "Runbook R starten", wenn die Kategorie zu
 // einer Regel in runbooks passt. Beides still, wenn runbooks nicht erreichbar ist oder der Kunde

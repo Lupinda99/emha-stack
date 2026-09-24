@@ -539,6 +539,13 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   `know_entry_id` auf diesen Wissensartikel zeigt — know ruft das für den Abschnitt „Verwendet in
   Tickets" der Artikelansicht ab. Heute 1:1 (nur das Ticket, aus dem der Artikel entstand), die
   Route liefert trotzdem eine Liste.
+- **Freigaben (share, dieselbe Runde)**: dieselbe Karte „Hilfen" zeigt „Freigaben zu diesem
+  Ticket" (`GET /api/tickets/:id/shares`, tickets fragt share's `GET
+  /api/internal/tickets/<Nummer>/shares` mit `CUSTOMERS_INTERNAL_SECRET` ab, `lib/shares-client.js`)
+  sowie „Datei sicher teilen" — ein Link, der share mit vorbelegtem Kunden/Ticket öffnet
+  (`?prefillCustomer=…&prefillCustomerName=…&prefillTicketNumber=…&prefillTicketUrl=…`, share
+  übernimmt daraus nur das Anlegen-Formular, keine automatische Zuordnung ohne Klick auf
+  „Freigabe erstellen").
 
 ### Automatisierungsregeln
 - Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.

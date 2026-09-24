@@ -43,6 +43,7 @@ const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
+const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const assistant = require("./lib/assistant");
@@ -2769,6 +2770,16 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     res.json(await runbooksClient.fetchLinkedRuns(row.id));
+  });
+
+  // Mit diesem Ticket verknüpfte Freigaben (Ticketakte, Karte "Hilfen", Ausbau-Runde 2026-09-24
+  // "Rückverweise"): share liefert sie über seinen eigenen Index (ticketNumber), tickets fragt
+  // nur mit der eigenen Ticketnummer ab.
+  app.get("/api/tickets/:id/shares", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    res.json(await sharesClient.sharesForTicket(row.number));
   });
 
   // "Als Wissensartikel übernehmen" (Mehr-Menü, nur bei gelöst/geschlossen -- Ausbau-Playbook Paket

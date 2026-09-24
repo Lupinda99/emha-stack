@@ -19,7 +19,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   /api/customers/:id/device-file/:key/runbooks` → runbooks' neuer `GET
   /api/internal/devices/runs`). doku's Geräteakte zeigt außerdem „Im Notfallplan: Kritikalität …
   (Wiederanlauf-Reihenfolge N)", wenn das Gerät dort als System geführt wird (emergency's neuer
-  `GET /api/internal/customers/:centralId/systems/by-source`).
+  `GET /api/internal/customers/:centralId/systems/by-source`). share bekam erstmals eine
+  Kundenstamm-Anbindung: eine Freigabe lässt sich optional einem Kunden (Vorschlagsfeld,
+  Freitext bleibt möglich) und/oder einem Ticket (Nummer/URL) zuordnen; tickets zeigt „Freigaben
+  zu diesem Ticket" und „Datei sicher teilen" (Vorbelegung per Deep-Link), customers' Kundenakte
+  die Zahl aktiver Freigaben. Die öffentlichen `/d`/`/u`-Pfade von share zeigen die Zuordnung
+  nirgends (eigener Integrationstest).
 - **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
   die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
   Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die

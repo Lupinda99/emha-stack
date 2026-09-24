@@ -75,11 +75,43 @@ let shares = [];
 let storageInfo = { usedBytes: 0, maxBytes: 0 };
 let createKind = "send";
 let queue = []; // { file, pct, status }
-let filters = { status: "", kind: "", q: "" };
+let filters = { status: "", kind: "", q: "", customer: "", customerName: "", ticket: "" };
 let expanded = new Set();
+
+// Zuordnung zu Kunde/Ticket (Ausbau-Runde 2026-09-24 "Rückverweise"): Vorbelegung beim Anlegen
+// (aus tickets' "Datei sicher teilen") ODER Filter der bestehenden Liste (aus dem Kundenstamm/der
+// Ticketakte, "N aktive Freigaben" bzw. "Freigaben zu diesem Ticket"). Zwei getrennte
+// Parametergruppen, damit "neue Freigabe für diesen Kunden vorbereiten" nie mit "Liste nach diesem
+// Kunden filtern" verwechselt wird.
+const urlParams = new URLSearchParams(location.search);
+let prefill = {
+  customerCentralId: urlParams.get("prefillCustomer") || "",
+  customerName: urlParams.get("prefillCustomerName") || "",
+  ticketNumber: urlParams.get("prefillTicketNumber") || "",
+  ticketUrl: urlParams.get("prefillTicketUrl") || "",
+};
+filters.customer = urlParams.get("customer") || "";
+filters.customerName = urlParams.get("customerName") || "";
+filters.ticket = urlParams.get("ticket") || "";
 
 async function loadMe() {
   me = await apiFetch("/api/me");
+}
+
+// Kundenstamm-Vorschlagsliste fürs Zuordnungsfeld (Server-Proxy /api/customers, dasselbe Muster
+// wie know's lib/customersProxy.js). Ohne erreichbaren Kundenstamm bleibt das Feld reines
+// Freitext — die Freigabe entsteht trotzdem, nur ohne central_id.
+let knownCustomers = [];
+async function loadCustomers() {
+  try {
+    const data = await apiFetch("/api/customers");
+    knownCustomers = data.customers || [];
+  } catch {
+    knownCustomers = [];
+  }
+  const list = document.getElementById("opt-customer-datalist");
+  if (!list) return;
+  list.innerHTML = knownCustomers.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
 }
 
 async function loadShares() {
@@ -87,6 +119,8 @@ async function loadShares() {
   if (filters.status) params.set("status", filters.status);
   if (filters.kind) params.set("kind", filters.kind);
   if (filters.q) params.set("q", filters.q);
+  if (filters.customer) params.set("customer", filters.customer);
+  if (filters.ticket) params.set("ticket", filters.ticket);
   const data = await apiFetch(`/api/shares?${params.toString()}`);
   shares = data.items;
   storageInfo = data.storage;
@@ -163,6 +197,20 @@ function renderCreatePanel() {
       </div>
       <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
       ${passwordFieldHtml("opt-password", "Ohne Passwort leer lassen")}
+      <p class="label" style="margin-top:var(--space-4);">Zuordnung <span class="muted">(optional)</span></p>
+      <div class="opt-row">
+        <div>
+          <label for="opt-customer" class="label">Kunde</label>
+          <input type="text" id="opt-customer" list="opt-customer-datalist" placeholder="Kunde suchen…" value="${escapeHtml(prefill.customerName)}">
+          <datalist id="opt-customer-datalist"></datalist>
+        </div>
+        <div>
+          <label for="opt-ticket-number" class="label">Ticketnummer</label>
+          <input type="text" id="opt-ticket-number" maxlength="20" placeholder="z. B. 1023" value="${escapeHtml(prefill.ticketNumber)}">
+        </div>
+      </div>
+      <label for="opt-ticket-url" class="label">Ticket-URL <span class="muted">(optional, für den Link zurück)</span></label>
+      <input type="url" id="opt-ticket-url" maxlength="500" placeholder="https://tickets…" value="${escapeHtml(prefill.ticketUrl)}">
       ${
         me.smtpConfigured
           ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
@@ -215,6 +263,11 @@ function renderShareCard(s) {
         <div class="share-item-info">
           <div class="share-item-name">${escapeHtml(s.title)} <span class="kind-tag">${kindLabel}</span></div>
           <div class="muted">${s.fileCount} Datei(en) · ${formatSize(s.size)} · ${s.status === "active" ? formatRelativeExpiry(s.expiresAt) : statusLabel(s.status)} · ${s.downloadCount}× heruntergeladen</div>
+          ${
+            s.customerName || s.ticketNumber
+              ? `<div class="muted">${[s.customerName ? `Kunde: ${escapeHtml(s.customerName)}` : "", s.ticketNumber ? `Ticket ${escapeHtml(s.ticketNumber)}` : ""].filter(Boolean).join(" · ")}</div>`
+              : ""
+          }
         </div>
         <div class="share-item-badges">${badges}</div>
       </button>
@@ -242,6 +295,13 @@ function renderShareDetail(s) {
   return `
     <div class="share-detail" id="share-detail-${s.id}">
       ${s.message ? `<p class="muted"><em>${escapeHtml(s.message)}</em></p>` : ""}
+      ${
+        s.ticketNumber && s.ticketUrl
+          ? `<p class="muted">Ticket: <a href="${escapeHtml(s.ticketUrl)}" target="_blank" rel="noopener">${escapeHtml(s.ticketNumber)}</a></p>`
+          : s.ticketNumber
+          ? `<p class="muted">Ticket: ${escapeHtml(s.ticketNumber)}</p>`
+          : ""
+      }
       <div class="share-link-row">
         <input type="text" readonly value="${escapeHtml(s.url)}" id="link-${s.id}">
         <button type="button" class="btn btn-ghost" data-copy-link="${s.id}">Kopieren</button>
@@ -273,16 +333,31 @@ function renderShareDetail(s) {
     </div>`;
 }
 
+// Getippter Kundenname -> central_id, exakt wie know's Composer (public/app.js dort): nur bei
+// exaktem Treffer in der Vorschlagsliste wird die central_id mitgeschickt, sonst bleibt der Name
+// reiner Freitext (kein central_id) -- ein halb getippter Name soll nie den falschen Kunden treffen.
+function currentAssignmentOptions() {
+  const customerName = document.getElementById("opt-customer")?.value.trim() || "";
+  const matched = knownCustomers.find((c) => c.name === customerName);
+  const ticketNumber = document.getElementById("opt-ticket-number")?.value.trim() || "";
+  const ticketUrl = document.getElementById("opt-ticket-url")?.value.trim() || "";
+  return {
+    customer: customerName ? { centralId: matched ? matched.id : null, name: customerName } : null,
+    ticket: ticketNumber ? { number: ticketNumber, url: ticketUrl } : null,
+  };
+}
+
 function currentQueueOptions() {
   const title = document.getElementById("opt-title")?.value.trim() || "";
   const message = document.getElementById("opt-message")?.value.trim() || "";
   const ttl = document.getElementById("opt-ttl")?.value || "24h";
   const password = document.getElementById("opt-password")?.value || "";
   const notifyOnDownload = document.getElementById("opt-notify-download")?.checked || false;
+  const assignment = currentAssignmentOptions();
   if (createKind === "send") {
-    return { kind: "send", title, message, ttl, password, maxDownloads: document.getElementById("opt-max-downloads")?.value || null, notifyOnDownload };
+    return { kind: "send", title, message, ttl, password, maxDownloads: document.getElementById("opt-max-downloads")?.value || null, notifyOnDownload, ...assignment };
   }
-  return { kind: "request", title, message, ttl, password, maxFiles: document.getElementById("opt-max-files")?.value || null, notifyOnUpload: notifyOnDownload };
+  return { kind: "request", title, message, ttl, password, maxFiles: document.getElementById("opt-max-files")?.value || null, notifyOnUpload: notifyOnDownload, ...assignment };
 }
 
 function render() {
@@ -297,6 +372,11 @@ function render() {
         <h2 class="list-heading-flat">Freigaben</h2>
         <p class="muted" id="storage-line"></p>
       </div>
+      ${
+        filters.customer || filters.ticket
+          ? `<p class="muted">Gefiltert: ${filters.customer ? `Kunde ${escapeHtml(filters.customerName || filters.customer)}` : `Ticket ${escapeHtml(filters.ticket)}`} <button type="button" class="btn btn-ghost btn-xs" id="clear-filter-btn">Filter aufheben</button></p>`
+          : ""
+      }
       <div class="list-toolbar">
         ${tabsHtml()}
         <input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}">
@@ -311,6 +391,8 @@ function render() {
   wireCreateTabs();
   wireFilterTabs();
   wireCreateForm();
+  wireFilterBanner();
+  loadCustomers();
   document.getElementById("search-input").addEventListener("input", (ev) => {
     filters.q = ev.target.value;
     clearTimeout(window.__shareSearchDebounce);
@@ -318,6 +400,21 @@ function render() {
   });
   loadShares().catch((e) => {
     document.getElementById("share-list").innerHTML = `<p class="field-error">${escapeHtml(e.message)}</p>`;
+  });
+}
+
+// Filterbanner (Ausbau-Runde 2026-09-24 "Rückverweise"): sichtbar nur, wenn die Seite mit
+// ?customer= oder ?ticket= aufgerufen wurde (Kundenstamm-Kachel bzw. Ticketakte). "Filter
+// aufheben" entfernt die Query-Parameter aus der Adresse, kein Neuladen der Seite nötig.
+function wireFilterBanner() {
+  const btn = document.getElementById("clear-filter-btn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    filters.customer = "";
+    filters.customerName = "";
+    filters.ticket = "";
+    history.replaceState(null, "", location.pathname);
+    render();
   });
 }
 
@@ -336,6 +433,7 @@ function wireCreateTabs() {
     wirePasswordFields(view);
     wireCreateForm();
     wireCreateTabs();
+    loadCustomers();
     document.getElementById(tab.id)?.focus();
   });
 }

@@ -48,7 +48,9 @@ Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner; Filter nach
 - **Tags** aus einer gepflegten Vorschlagsliste (mit Farbe) oder frei eingetragen.
 - **Cockpit**: je Werkzeug eine Kachel mit Zahlen und Link (z. B. „Offene Tickets 3“). Antwortet
   ein Werkzeug nicht innerhalb von 3 Sekunden, steht in der Kachel „nicht erreichbar“ — die
-  Kundenakte bleibt benutzbar.
+  Kundenakte bleibt benutzbar. Seit Ausbau-Runde 2026-09-24 "Rückverweise" auch **share** dabei
+  („Aktive Freigaben N“, `lib/apps.js` COCKPIT_APPS + `lib/console/modules.js` MODULES) — share
+  bekam dafür erstmals eine Kundenstamm-Anbindung.
 - **Änderungsprotokoll**: wer wann was geändert hat, einschließlich der Änderungen, die über die
   interne API aus anderen Apps kamen.
 
