@@ -2266,9 +2266,14 @@ function createApp() {
     t.statusUrl = statusUrl(row);
     // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
     t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
-    t.customerPortalEnabled = t.customerCentralId
-      ? await PORTAL_STATUS.customerHasPortal(t.customerCentralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
-      : false;
+    // Bugfix 2026-09-24, Befund 5: EINE Live-Abfrage liefert sowohl "hat der Kunde das Portal"
+    // als auch den Stichtag -- daraus berechnet portalVisibilityState() (lib/portal-link.js) den
+    // vollstaendigen Anzeigezustand des Schalters, nicht nur den rohen Merker portal_visible.
+    const portalInfo = t.customerCentralId
+      ? await PORTAL_STATUS.customerPortalInfo(t.customerCentralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
+      : { enabled: false, enabledAt: null };
+    t.customerPortalEnabled = portalInfo.enabled;
+    t.portalVisibility = PORTAL_LINK.portalVisibilityState(row, { portalEnabled: portalInfo.enabled, portalEnabledAt: portalInfo.enabledAt });
     // Kundenportal Schritt 3: "Ansprechpartner" -- welcher Kontakt dieses Ticket im Portal als
     // "eigenes" sieht (Spec §3), plus die Auswahlliste (aktive Kontakte desselben Kunden) für die
     // Ticketakte. Aus dem Sync-Cache, kein zusätzlicher Netzaufruf je Ticketaufruf.
@@ -2428,11 +2433,15 @@ function createApp() {
     if (badTeam) return res.status(400).json({ error: badTeam });
     // "Ansprechpartner" muss, wenn gesetzt, ein Kontakt DIESES Kunden sein -- sonst könnte ein
     // Ticket versehentlich als "eigenes" bei einem fremden Portal-Kontakt landen.
+    // Bugfix 2026-09-24: der Name reist im Verlauf-Ereignis mit (sonst zeigt die Akte nur eine
+    // Kennung) -- dieselbe Kontaktliste wie die Pruefung selbst, kein zweiter Netzaufruf.
+    let contactEventName;
     if (p.contactCentralId !== undefined && p.contactCentralId !== null) {
       const customer = q.customer.get(row.customer_id);
-      const ok = customer && customer.central_id
-        && sync.listContacts(customer.central_id).some((c) => c && !c.deletedAt && String(c.id) === String(p.contactCentralId));
-      if (!ok) return res.status(400).json({ error: "Dieser Ansprechpartner gehört nicht zu diesem Kunden" });
+      const match = customer && customer.central_id
+        && sync.listContacts(customer.central_id).find((c) => c && !c.deletedAt && String(c.id) === String(p.contactCentralId));
+      if (!match) return res.status(400).json({ error: "Dieser Ansprechpartner gehört nicht zu diesem Kunden" });
+      contactEventName = match.name;
     }
     const u = authUser(req);
     const now = Date.now();
@@ -2476,7 +2485,7 @@ function createApp() {
       }
       if (p.contactCentralId !== undefined && p.contactCentralId !== row.contact_central_id) {
         db.prepare("UPDATE tickets SET contact_central_id = ?, updated_at = ? WHERE id = ?").run(p.contactCentralId, now, row.id);
-        addEvent(row.id, u.username, "contact", { to: p.contactCentralId }, now);
+        addEvent(row.id, u.username, "contact", { to: p.contactCentralId, name: contactEventName || null }, now);
       }
     })();
     const updated = q.ticket.get(row.id);

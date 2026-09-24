@@ -32,3 +32,14 @@
 .field-narrow { max-width: 220px; }
 .pre-wrap { white-space: pre-wrap; }
 
+/* Datenschutz-Link im Fuss (Bugfix 2026-09-24): footer.js blendet ihn nur ein, wenn die
+   Unternehmensdaten eine URL hinterlegt haben -- sonst bleibt kein leerer Fuss stehen. */
+.app-footer {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+.app-footer a { color: var(--muted); font-size: var(--fs-sm); }
+.app-footer a:hover { color: var(--accent); }
+

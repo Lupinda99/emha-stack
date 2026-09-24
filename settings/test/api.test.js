@@ -68,11 +68,17 @@ test("Unternehmen speichern: Validierung lehnt ab, gültige Daten landen in /api
   const bad = await call("PUT", "/api/company", { body: { name: "" } });
   assert.equal(bad.status, 400);
   assert.ok(bad.data.fields.name);
-  const ok = await call("PUT", "/api/company", { body: { name: "Muster IT GmbH", city: "Ulm", senderName: "Muster IT Service", signature: "Muster IT GmbH\nUlm" } });
+  // Bugfix 2026-09-24: Datenschutzerklaerung-URL wird wie Website geprueft.
+  const badUrl = await call("PUT", "/api/company", { body: { name: "X", privacyUrl: "nix" } });
+  assert.equal(badUrl.status, 400);
+  assert.ok(badUrl.data.fields.privacyUrl);
+  const ok = await call("PUT", "/api/company", { body: { name: "Muster IT GmbH", city: "Ulm", senderName: "Muster IT Service", signature: "Muster IT GmbH\nUlm", privacyUrl: "www.muster.de/datenschutz" } });
   assert.equal(ok.status, 200);
+  assert.equal(ok.data.company.privacyUrl, "https://www.muster.de/datenschutz");
   const internal = await call("GET", "/api/internal/company", { headers: H.INTERNAL });
   assert.equal(internal.data.name, "Muster IT GmbH");
   assert.equal(internal.data.brandName, "Beispiel-Stack");
+  assert.equal(internal.data.privacyUrl, "https://www.muster.de/datenschutz");
 });
 
 test("Konnektor: Geheimnisse nie an den Browser, nur {set:true}; verschlüsselt in der DB", async () => {

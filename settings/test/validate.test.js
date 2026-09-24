@@ -19,6 +19,16 @@ test("Unternehmen: Name Pflicht, Adresse/USt-ID/Website geprüft", () => {
   assert.equal(ok.value.hours.sat.closed, true);
 });
 
+// Bugfix 2026-09-24: Datenschutzerklaerung-URL (Fuss des Kundenportals) wird wie Website
+// geprueft -- optional, aber wenn gesetzt muss sie eine gueltige Adresse sein.
+test("Unternehmen: Datenschutzerklaerung-URL optional, aber wie Website geprueft", () => {
+  assert.equal(V.validateCompany({ name: "X" }).value.privacyUrl, "", "leer bleibt gueltig -- kein Link im Fuss");
+  const bad = V.validateCompany({ name: "X", privacyUrl: "nix" });
+  assert.ok(bad.errors.privacyUrl);
+  const ok = V.validateCompany({ name: "X", privacyUrl: "www.muster.de/datenschutz" });
+  assert.equal(ok.value.privacyUrl, "https://www.muster.de/datenschutz");
+});
+
 test("Unternehmen: Geschäftszeiten von < bis, Format HH:MM", () => {
   const hours = V.defaultHours();
   hours.mon = { closed: false, from: "18:00", to: "08:00" };

@@ -20,6 +20,9 @@ let fakeCustomers;
 let server;
 let base;
 let customerPortalEnabled = true;
+// Bugfix 2026-09-24, Befund 5: fuer die vier portalVisibility-Zustaende braucht es zusaetzlich
+// zum reinen Ja/Nein den Stichtag -- steuerbar je Test, Vorgabe null (kein Stichtag gesetzt).
+let customerPortalEnabledAt = null;
 
 async function call(method, url, { body, headers = AUTH } = {}) {
   const res = await fetch(base + url, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -55,7 +58,7 @@ before(async () => {
       return;
     }
     if (req.method === "GET" && /^\/api\/internal\/customers\//.test(url.pathname)) {
-      res.end(JSON.stringify({ customer: { portalEnabled: customerPortalEnabled } }));
+      res.end(JSON.stringify({ customer: { portalEnabled: customerPortalEnabled, portalEnabledAt: customerPortalEnabledAt } }));
       return;
     }
     res.statusCode = 404;
@@ -116,4 +119,38 @@ test("PATCH portalVisible: setzt und liest den Merker, unabhängig vom Stichtag"
   assert.equal(off.status, 200);
   const detail2 = await call("GET", `/api/tickets/${t.data.id}`);
   assert.equal(detail2.data.portalVisible, false);
+});
+
+// Bugfix 2026-09-24, Befund 5: der Fehler aus dem Live-Test -- ein Ticket, das NACH dem
+// Stichtag entsteht, ist automatisch sichtbar (VISIBLE_SQL), die Akte zeigte den Schalter aber
+// anhand des rohen (dann noch 0) Merkers faelschlich als "nicht sichtbar".
+test("portalVisibility: kein_portal, wenn der Kunde das Portal nicht hat", async () => {
+  customerPortalEnabled = false;
+  customerPortalEnabledAt = null;
+  const c = await call("POST", "/api/customers", { body: { name: "Ohne Portal GmbH" } });
+  const t = await call("POST", "/api/tickets", { body: { customerId: c.data.id, title: "x" } });
+  const detail = await call("GET", `/api/tickets/${t.data.id}`);
+  assert.equal(detail.data.portalVisibility, "kein_portal");
+});
+
+test("portalVisibility: stichtag, wenn das Ticket NACH dem Stichtag entstand -- unabhängig vom Merker", async () => {
+  customerPortalEnabled = true;
+  customerPortalEnabledAt = 1; // weit in der Vergangenheit -- jedes neue Ticket liegt danach
+  const c = await call("POST", "/api/customers", { body: { name: "Neu seit Freischaltung GmbH" } });
+  const t = await call("POST", "/api/tickets", { body: { customerId: c.data.id, title: "Neues Ticket" } });
+  const detail = await call("GET", `/api/tickets/${t.data.id}`);
+  assert.equal(detail.data.portalVisible, false, "der rohe Merker bleibt unangetastet");
+  assert.equal(detail.data.portalVisibility, "stichtag", "trotzdem automatisch sichtbar, weil nach dem Stichtag entstanden");
+});
+
+test("portalVisibility: nicht_sichtbar VOR dem Stichtag, freigegeben nach dem Umschalten", async () => {
+  customerPortalEnabled = true;
+  customerPortalEnabledAt = Date.now() + 10_000_000; // weit in der Zukunft -- Ticket entsteht davor
+  const c = await call("POST", "/api/customers", { body: { name: "Vor Freischaltung GmbH" } });
+  const t = await call("POST", "/api/tickets", { body: { customerId: c.data.id, title: "Altes Ticket" } });
+  const before = await call("GET", `/api/tickets/${t.data.id}`);
+  assert.equal(before.data.portalVisibility, "nicht_sichtbar");
+  await call("PATCH", `/api/tickets/${t.data.id}`, { body: { portalVisible: true } });
+  const after = await call("GET", `/api/tickets/${t.data.id}`);
+  assert.equal(after.data.portalVisibility, "freigegeben");
 });

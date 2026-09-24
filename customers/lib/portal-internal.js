@@ -91,6 +91,9 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
         // Kundenportal Schritt 3: tickets braucht den Kontaktnamen als Autor einer Portal-Antwort
         // ("Autor = Kontaktname") -- reist NUR in dieser kurzlebigen, signierten Nutzlast mit.
         name: row.name || null,
+        // Bugfix 2026-09-24, Befund 4: dieselbe Regel fuer die E-Mail -- ein im Portal angelegtes
+        // Ticket braucht Melder/Melder-E-Mail, nie aus dem Rumpf, nur von hier.
+        email: row.email || null,
       },
       contextSecret
     );

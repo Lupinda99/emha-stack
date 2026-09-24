@@ -160,7 +160,10 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal" };
+// Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
+// sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
+const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar" };
 const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzelabrechnung: "Einzelabrechnung" };
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
@@ -1973,12 +1976,15 @@ function eventTextFor(e) {
   if (e.kind === "automation") return `Automatisierungsregel „${p.name}“ hat gegriffen`;
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
-  if (e.kind === "public_reply") return "Antwort des Melders über den Statuslink";
+  if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
   if (e.kind === "customer") return "Kunde geändert";
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
   if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
   if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
+  if (e.kind === "portal_created") return `Über das Kundenportal angelegt${p.contactName ? ` von ${p.contactName}` : ""}`;
+  if (e.kind === "portal_visible") return p.to ? "Im Kundenportal sichtbar gemacht" : "Im Kundenportal wieder unsichtbar gemacht";
+  if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
@@ -2294,9 +2300,9 @@ async function renderTicketDetail(id) {
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
     ${t.customerPortalEnabled ? `<p class="no-print">
-      <label class="switch-line"><input type="checkbox" id="td-portal-visible" role="switch"${t.portalVisible ? " checked" : ""}> Im Kundenportal sichtbar</label>
-      <span class="badge ${t.portalVisible ? "badge-ok" : ""}">${t.portalVisible ? "✓ sichtbar" : "– nicht sichtbar"}</span>
-      <span class="muted small">Neu entstandene Tickets sind ab dem Einschalten des Portals ohnehin sichtbar — hiermit auch ein älteres, einzelnes freigeben.</span>
+      <label class="switch-line"><input type="checkbox" id="td-portal-visible" role="switch"${(t.portalVisibility === "stichtag" || t.portalVisible) ? " checked" : ""}${t.portalVisibility === "stichtag" ? " disabled" : ""}> Im Kundenportal sichtbar</label>
+      <span class="badge ${t.portalVisibility === "nicht_sichtbar" ? "" : "badge-ok"}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
+      <span class="muted small">${t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar — der Schalter wirkt nur bei älteren Tickets." : "Neu entstandene Tickets sind ab dem Einschalten des Portals ohnehin sichtbar — hiermit auch ein älteres, einzelnes freigeben."}</span>
     </p>` : ""}
 
     <div class="ticket-layout">
@@ -2519,9 +2525,11 @@ async function renderTicketDetail(id) {
   document.getElementById("td-portal-visible")?.addEventListener("change", async (e) => {
     const checked = e.target.checked;
     const previous = t.portalVisible;
+    const previousState = t.portalVisibility;
     t.portalVisible = checked;
+    t.portalVisibility = checked ? "freigegeben" : "nicht_sichtbar";
     const ok = await patch({ portalVisible: checked });
-    if (!ok) { t.portalVisible = previous; render(); }
+    if (!ok) { t.portalVisible = previous; t.portalVisibility = previousState; render(); }
   });
 
   // --- Aktionsleiste unten ---

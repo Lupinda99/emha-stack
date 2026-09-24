@@ -33,6 +33,7 @@ function hmac(secret, payloadB64) {
 }
 
 const MAX_NAME_LEN = 200;
+const MAX_EMAIL_LEN = 254;
 
 // Stellt einen neuen Kontext aus. `ttlMs` höchstens MAX_TTL_MS (Vorgabe entscheidungsgemäß 60 s,
 // siehe Review-Beschluss) -- der Token lebt nur den einen Augenblick zwischen dem Live-Check in
@@ -42,10 +43,18 @@ const MAX_NAME_LEN = 200;
 // braucht ihn als Autor einer Portal-Antwort ("Autor = Kontaktname", Spec Schritt 3). Das Portal
 // selbst sieht den Namen nie zusätzlich, er steckt nur in der signierten, kurzlebigen Nutzlast, die
 // es ohnehin nur durchreicht.
-function sign({ contactCentralId, customerCentralId, scope, portalEnabledAt = null, name = null }, secret, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
+function sign({ contactCentralId, customerCentralId, scope, portalEnabledAt = null, name = null, email = null }, secret, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
   if (!secret) return null;
   const exp = now + Math.min(Math.max(1, ttlMs), MAX_TTL_MS);
-  const payload = { contactCentralId, customerCentralId, scope, portalEnabledAt, name: name ? String(name).slice(0, MAX_NAME_LEN) : null, exp };
+  const payload = {
+    contactCentralId, customerCentralId, scope, portalEnabledAt,
+    name: name ? String(name).slice(0, MAX_NAME_LEN) : null,
+    // Bugfix 2026-09-24, Befund 4: reist wie `name` NUR in dieser kurzlebigen, signierten
+    // Nutzlast mit -- tickets braucht sie fuer Melder/E-Mail eines im Portal angelegten Tickets
+    // ("Kunde/Kontakt aus dem Rumpf wird nie uebernommen").
+    email: email ? String(email).slice(0, MAX_EMAIL_LEN) : null,
+    exp,
+  };
   const payloadB64 = b64urlEncode(JSON.stringify(payload));
   const sig = hmac(secret, payloadB64);
   return `${payloadB64}.${sig}`;
@@ -78,12 +87,14 @@ function verify(token, secret, { now = Date.now() } = {}) {
   if (!Number.isFinite(exp) || exp <= now) return null;
   if (payload.portalEnabledAt != null && !Number.isFinite(payload.portalEnabledAt)) return null;
   if (payload.name != null && typeof payload.name !== "string") return null;
+  if (payload.email != null && typeof payload.email !== "string") return null;
   return {
     contactCentralId,
     customerCentralId,
     scope,
     portalEnabledAt: Number.isFinite(payload.portalEnabledAt) ? payload.portalEnabledAt : null,
     name: typeof payload.name === "string" ? payload.name.slice(0, MAX_NAME_LEN) : null,
+    email: typeof payload.email === "string" ? payload.email.slice(0, MAX_EMAIL_LEN) : null,
   };
 }
 

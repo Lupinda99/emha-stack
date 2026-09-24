@@ -28,8 +28,8 @@ const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "
 // unberührt bleiben, ihre Tickets entstehen alle NACH diesem Zeitpunkt.
 const EARLY_STICHTAG = 1;
 
-function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "contact-petra", scope = "all", portalEnabledAt = EARLY_STICHTAG, name = null, secret = process.env.PORTAL_CONTEXT_SECRET, ...opts } = {}) {
-  return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name }, secret, opts);
+function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "contact-petra", scope = "all", portalEnabledAt = EARLY_STICHTAG, name = null, email = null, secret = process.env.PORTAL_CONTEXT_SECRET, ...opts } = {}) {
+  return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name, email }, secret, opts);
 }
 function withContext(ctxOpts) {
   return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader(ctxOpts) };
@@ -362,6 +362,38 @@ test("POST /tickets: legt ein Ticket an, Kunde kommt aus dem Kontext, source=por
   assert.equal(row.status, "neu");
 });
 
+// Bugfix 2026-09-24, Befund 4: Melder = Kontaktname, Melder-E-Mail = Kontaktadresse -- beide
+// kommen NUR aus dem signierten Kontext, ein Rumpf-Feld wird nie uebernommen. Dasselbe Ereignis
+// bekommt einen lesbaren Verlauf-Eintrag statt des rohen Namens "portal_created".
+test("POST /tickets: Melder/E-Mail aus dem signierten Kontext, nie aus dem Rumpf; Verlauf-Ereignis portal_created", async () => {
+  const ctx = withContext({ name: "Petra Ostermann", email: "petra@ostermann.example" });
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: {
+      title: "Mit Kontaktdaten", description: "y", category: "Störung", priority: "normal",
+      reporterName: "Eingeschleust", reporterEmail: "boese@example.com",
+    },
+    headers: ctx,
+  });
+  assert.equal(r.status, 201);
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(r.data.ref);
+  assert.equal(row.reporter_name, "Petra Ostermann", "Melder kommt aus dem signierten Kontext, nicht aus dem Rumpf");
+  assert.equal(row.reporter_email, "petra@ostermann.example", "Melder-E-Mail kommt aus dem signierten Kontext, nicht aus dem Rumpf");
+  const event = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'portal_created'").get(row.id);
+  assert.ok(event, "Verlauf bekommt ein portal_created-Ereignis");
+  assert.equal(JSON.parse(event.payload).contactName, "Petra Ostermann");
+});
+
+test("POST /tickets: ohne Kontaktname/-adresse im Kontext bleiben Melder/E-Mail leer, kein Absturz", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Ohne Kontaktdaten", description: "y", category: "Störung", priority: "normal" },
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 201);
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(r.data.ref);
+  assert.equal(row.reporter_name, null);
+  assert.equal(row.reporter_email, null);
+});
+
 test("POST /tickets: ohne/mit falschem/abgelaufenem Kontext -> 404", async () => {
   const fields = { title: "x", description: "y", category: "Störung", priority: "normal" };
   assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404);
@@ -490,6 +522,12 @@ test("POST /tickets/:ref/replies: legt einen oeffentlichen, nicht-internen Komme
   assert.equal(comment.internal, 0, "internal aus dem Rumpf ist nie setzbar -- eine Portal-Antwort ist immer oeffentlich");
   assert.equal(comment.origin, "portal");
   assert.equal(comment.author, "Petra Ostermann", "Autor = Kontaktname");
+  // Bugfix 2026-09-24, Befund 2: das Verlauf-Ereignis traegt Quelle UND Kontaktname, damit die
+  // Ticketakte "Antwort über das Kundenportal (<Kontakt>)" statt des Statuslink-Texts zeigt.
+  const event = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'public_reply' ORDER BY id DESC LIMIT 1").get(replyableTicket);
+  const payload = JSON.parse(event.payload);
+  assert.equal(payload.quelle, "portal");
+  assert.equal(payload.author, "Petra Ostermann");
 });
 
 test("POST /tickets/:ref/replies: fremdes Ticket -> 404 (own-Kontext eines anderen Kontakts)", async () => {
