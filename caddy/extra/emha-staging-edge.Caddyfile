@@ -7,7 +7,7 @@
 # alles per HTTP über das externe Netz "staging-link" an den Staging-Caddy weiter, der dort mit
 # auto_https off dieselbe Routing-Logik wie hier fährt (caddy/Caddyfile.staging, erzeugt).
 # Host-Header bleibt erhalten, X-Forwarded-Proto ist https — authentik dort vertraut diesem Proxy.
-staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha.app, doku.staging.emha.app, convert.staging.emha.app, lookup.staging.emha.app, pass.staging.emha.app, speak.staging.emha.app, share.staging.emha.app, go.staging.emha.app, profile.staging.emha.app, status.staging.emha.app, labels.staging.emha.app, sites.staging.emha.app, tickets.staging.emha.app, runbooks.staging.emha.app, emergency.staging.emha.app, customers.staging.emha.app, settings.staging.emha.app {
+staging.emha.app, www.staging.emha.app, auth.staging.emha.app, know.staging.emha.app, doku.staging.emha.app, convert.staging.emha.app, lookup.staging.emha.app, pass.staging.emha.app, speak.staging.emha.app, share.staging.emha.app, go.staging.emha.app, profile.staging.emha.app, status.staging.emha.app, labels.staging.emha.app, sites.staging.emha.app, tickets.staging.emha.app, runbooks.staging.emha.app, emergency.staging.emha.app, customers.staging.emha.app, settings.staging.emha.app, remote.staging.emha.app, portal.staging.emha.app {
 	# Der Staging-Caddy strippt zwar selbst noch einmal — aber dessen Caddyfile wird von
 	# scripts/staging/make-caddyfile.sh erzeugt. Der Schutz gehört an die Kante, nicht an einen
 	# Generatorlauf (Audit 2026-09-16, M4).
