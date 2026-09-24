@@ -23,6 +23,7 @@ const PDFDocument = require("pdfkit");
 const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
+const { createStatusLink } = require("./lib/status-link");
 const { createCustomersProxy } = require("./lib/customers-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 
@@ -111,6 +112,12 @@ const customersProxy = createCustomersProxy({
 
 app.get("/api/customers", async (req, res) => {
   res.json(await customersProxy.list());
+});
+
+// Watchlist → dauerhafter Monitor in status (Paket F), siehe lib/status-link.js.
+const statusLink = createStatusLink({
+  baseUrl: process.env.STATUS_URL || "http://status:3000",
+  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
 });
 
 // Accepts a bare host, or forgives a pasted URL by stripping scheme/path — never touches a shell,
@@ -1433,6 +1440,27 @@ app.post("/api/watchlist/:id/recheck", async (req, res) => {
   const entry = await watchlistMerge.refreshOne({ ...sslRefresh, id: req.params.id });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   res.json(entry);
+});
+
+// „Dauerhaft überwachen": legt in status einen Zertifikats- bzw. Domain-Monitor an. Nur für
+// Admins, weil status Monitore ebenfalls nur von Admins anlegen lässt. Die Monitor-Kennung wird
+// am Eintrag vermerkt, damit die Liste danach „In status überwacht" zeigt.
+app.post("/api/watchlist/:id/to-status", async (req, res) => {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  if (!groups.includes("admins")) return res.status(403).json({ error: "Nur für Administratoren" });
+  if (!(await guardTrashedEntry(req.params.id, res))) return;
+  const entry = readWatchlist().find((e) => e.id === req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  const result = await statusLink.createMonitor({ host: entry.host, type: entry.type || "ssl", customerCentralId: entry.customerCentralId });
+  if (!result.ok) return res.status(502).json({ error: result.error });
+  // Frisch lesen und nur das eine Feld setzen — ein Hintergrundlauf während des Aufrufs bleibt erhalten.
+  const list = readWatchlist();
+  const cur = list.find((e) => e.id === req.params.id);
+  if (cur) {
+    cur.statusMonitorId = result.monitor.id;
+    saveWatchlist(list);
+  }
+  res.json({ monitor: result.monitor, existing: result.existing });
 });
 
 // Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is

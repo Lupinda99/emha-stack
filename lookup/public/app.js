@@ -375,7 +375,18 @@ function watchlistRowValue(e) {
 
 // Einträge inaktiver Kunden (Kundenstamm) standardmäßig ausgeblendet — bewusst flüchtig wie in doku,
 // ein Neuladen zeigt wieder nur aktive.
+// Übernahme in status (Paket F): verknüpft → Link auf den Monitor, sonst Knopf (nur Admins).
+function statusAction(e) {
+  if (e.statusMonitorId) {
+    const href = `${window.stack.url("status")}#/monitors?monitor=${encodeURIComponent(e.statusMonitorId)}`;
+    return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In status überwacht</a>`;
+  }
+  if (!watchlistMe || !watchlistMe.isAdmin) return "";
+  return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor in status anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
+}
+
 let watchlistShowInactive = false;
+let watchlistMe = null;
 
 async function renderWatchlistTab() {
   view.innerHTML = `
@@ -468,6 +479,7 @@ async function renderWatchlistTab() {
   }
 
   async function loadList() {
+    if (!watchlistMe) watchlistMe = await fetch("/api/me").then((r) => r.json()).catch(() => ({}));
     const res = await fetch(watchlistShowInactive ? "/api/watchlist?inactive=1" : "/api/watchlist");
     const data = await res.json();
     if (data.entries.length === 0) {
@@ -510,6 +522,7 @@ async function renderWatchlistTab() {
             <button type="button" class="btn btn-ghost wl-digest-btn" data-id="${e.id}">
               Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
             </button>
+            ${statusAction(e)}
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
@@ -526,6 +539,25 @@ async function renderWatchlistTab() {
         const [customerLabel, entries] = groups[gi];
         btn.disabled = true;
         runGroupDigest(customerLabel, entries, document.getElementById(`wl-group-digest-${gi}`)).finally(() => (btn.disabled = false));
+      });
+    });
+    tableEl.querySelectorAll(".wl-to-status").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const res = await fetch(`/api/watchlist/${btn.dataset.id}/to-status`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          btn.disabled = false;
+          await window.stackDialog.error(data.error || "Übernahme fehlgeschlagen", { title: "Nicht übernommen" });
+          return;
+        }
+        await window.stackDialog.notice(
+          data.existing
+            ? `In status gibt es für diesen Host schon den Monitor „${data.monitor.name}“ — der Eintrag ist jetzt damit verknüpft.`
+            : `In status wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von status.`,
+          { title: "Dauerhaft überwacht" }
+        );
+        await loadList();
       });
     });
     tableEl.querySelectorAll(".wl-recheck").forEach((btn) => {

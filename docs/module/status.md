@@ -186,6 +186,10 @@ Störungsmeldungen, öffentliche Seiten, Quittieren/Zuweisen/Eskalieren/Ticketbe
 eingerichtete Monitore (Stack-Dienste, Zertifikate der eigenen Hosts, Backup-Heartbeat) lassen
 sich nicht bearbeiten oder löschen.
 
+Zertifikats- und Domain-Ablauf-Monitore lassen sich auch direkt aus der lookup-Watchlist anlegen
+(„Dauerhaft überwachen", intern `POST /api/internal/monitors/from-lookup` mit
+`CUSTOMERS_INTERNAL_SECRET`). Gleiche Art und gleiches Ziel werden nie doppelt angelegt.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 | Pfad | Ohne Anmeldung | Inhalt |
