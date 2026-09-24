@@ -507,6 +507,10 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
+      # Woechentlicher Link-Bericht (Ausbau 2026-09-24 Paket H): dasselbe Sekret wie
+      # tickets/status/share/doku, kein neues Geheimnis (settings prueft nur dieses eine).
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       BASE_URL: https://go.${DOMAIN}
       UPLOAD_ROOT: /data/uploads
       PGHOST: postgresql

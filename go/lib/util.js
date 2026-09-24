@@ -31,6 +31,16 @@ function isValidTargetUrl(u) {
     return false;
   }
 }
+// Vorschaubild-URLs (OG-Tags, Ausbau 2026-09-24 Paket H) duerfen nur https sein — das Bild landet
+// unverändert in og:image, ein http-Link würde dort als gemischter Inhalt scheitern oder abgelehnt.
+function isValidHttpsUrl(u) {
+  try {
+    const p = new URL(u);
+    return p.protocol === "https:" && u.length <= 2048;
+  } catch {
+    return false;
+  }
+}
 function appendParam(targetUrl, key, value) {
   const u = new URL(targetUrl);
   u.searchParams.set(key, value);
@@ -46,4 +56,4 @@ function trimOrNull(v, max = 500) {
   return s ? s.slice(0, max) : null;
 }
 
-module.exports = { DOMAIN, BRAND_NAME, BASE_URL, RESERVED_CODES, CODE_RE, headerUtf8, currentUser, escapeHtml, randomCode, isValidTargetUrl, appendParam, parseIntOrNull, trimOrNull };
+module.exports = { DOMAIN, BRAND_NAME, BASE_URL, RESERVED_CODES, CODE_RE, headerUtf8, currentUser, escapeHtml, randomCode, isValidTargetUrl, isValidHttpsUrl, appendParam, parseIntOrNull, trimOrNull };

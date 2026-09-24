@@ -4,14 +4,18 @@
 // and the public POSTs are rate-limited. No handler ever 500s a tracking beacon — logging failures
 // must never surface as a broken image or a failed redirect.
 const express = require("express");
+const geoip = require("geoip-lite");
 const { pool, getSetting } = require("../lib/db");
 const { recordHit, resolveRecipient } = require("../lib/hits");
 const { touchVisitor, touchVisitorById } = require("../lib/visitors");
 const { sanitizeClient, sanitizeEngagement, parseJsonBody, isUuid } = require("../lib/client-data");
 const { rateLimit, softRateLimit, createDebounce } = require("../lib/ratelimit");
-const { notFoundPage, interstitialPage, privacyPage, trashedPage } = require("../lib/pages");
+const { notFoundPage, interstitialPage, privacyPage, trashedPage, expiredPage, passwordPage, ogPreviewPage } = require("../lib/pages");
 const { sharedCustomersProxy } = require("../lib/customers");
 const { isTrashed, TRASH_MESSAGE } = require("../lib/customer-trash");
+const { parseUa, detectBot } = require("../lib/ua");
+const { normalizeIp } = require("../lib/enrich");
+const { verifyPassword, isUnlocked, unlockToken, readUnlockCookie, setUnlockCookie, createAttemptLimiter, clickLimitReached, matchRule } = require("../lib/link-security");
 
 // Träger eines Kunden im zentralen Papierkorb: öffentlich 404, und es wird kein Treffer erfasst.
 // trashedIds() liefert nach dem ersten Abruf immer sofort (Cache + Erneuerung im Hintergrund).
@@ -29,6 +33,8 @@ const MAX_CONVERSIONS_PER_HIT = 20;
 
 // Ein Modul-Zustand, kein Request-Zustand: die Entprellung muss ueber Anfragen hinweg greifen.
 const pixelSeen = createDebounce(60000);
+// Drossel gegen Passwort-Raten je (IP, Link) — 5 Fehlversuche / 10 Minuten (lib/link-security.js).
+const unlockAttempts = createAttemptLimiter(5, 10 * 60 * 1000);
 
 const DOWNLOAD_MIME_WHITELIST = new Set([
   "application/pdf", "text/plain", "text/csv", "image/png", "image/jpeg", "image/gif", "image/webp",
@@ -103,6 +109,7 @@ function mount(app) {
   // address stays far below it, while a flood is cut off after five seconds.
   const carrierLimiter = rateLimit(300);
   const jsonPub = express.json({ limit: "16kb" });
+  const formPub = express.urlencoded({ extended: false, limit: "2kb" });
 
   // --- static browser scripts (CORS-open, cacheable) ---
   const serveJs = (body) => (req, res) => {
@@ -335,6 +342,27 @@ function mount(app) {
       res.type("html").send(privacyPage(""));
     }
   });
+
+  // --- password unlock (Ausbau 2026-09-24 Paket H) ---
+  // Eigene, harte Drossel je (IP, Link) statt des weichen Klick-Limiters unten: hier geht es nicht
+  // um einen echten Klick, sondern um einen Loesungsversuch, der bei Ueberschreitung wirklich
+  // abgelehnt werden soll (429), nicht nur ungezaehlt durchgereicht.
+  app.post("/:code/unlock", formPub, async (req, res) => {
+    try {
+      const { rows } = await pool.query("SELECT id, short_code, password_hash, archived_at FROM links WHERE short_code = $1", [req.params.code]);
+      const link = rows[0];
+      noindex(res);
+      if (!link || link.archived_at || !link.password_hash) return res.status(404).send(notFoundPage());
+      if (!unlockAttempts.allow(`${req.ip || "?"}|${link.id}`)) return res.status(429).send(passwordPage(req.params.code, { error: "limited" }));
+      const password = typeof (req.body || {}).password === "string" ? req.body.password : "";
+      if (!verifyPassword(password, link.password_hash)) return res.status(401).send(passwordPage(req.params.code, { error: "wrong" }));
+      setUnlockCookie(res, link.id, unlockToken(process.env.INTERNAL_SECRET, link.id, link.password_hash), link.short_code);
+      res.redirect(303, `/${encodeURIComponent(link.short_code)}`);
+    } catch {
+      noindex(res);
+      res.status(404).send(notFoundPage());
+    }
+  });
 }
 
 // The short-code redirect is registered LAST (after the SPA static + every /api admin router) so
@@ -349,14 +377,62 @@ function mountCatchAll(app) {
     try {
       const { rows } = await pool.query("SELECT * FROM links WHERE short_code = $1", [req.params.code]);
       const link = rows[0];
-      if (!link || link.archived_at || (link.expires_at && new Date(link.expires_at) <= new Date())) {
+      if (!link || link.archived_at) {
         noindex(res);
         return res.status(404).send(notFoundPage());
+      }
+      // Ablaufdatum: eigene freundliche Seite statt "nicht gefunden" — der Link gab es, er ist nur
+      // nicht mehr gültig.
+      if (link.expires_at && new Date(link.expires_at) <= new Date()) {
+        noindex(res);
+        return res.status(410).send(expiredPage());
       }
       if (await trashedCarrier(link)) {
         noindex(res);
         return res.status(404).send(trashedPage());
       }
+      // Klick-Limit: nur EIN zusaetzliches COUNT, und nur wenn das Feld ueberhaupt gesetzt ist —
+      // Links ohne Limit (die meisten) bleiben beim bisherigen einzigen SELECT. Gezaehlt werden nur
+      // echte (nicht-Bot) Klicks, damit ein Mail-Scanner das Kontingent eines Kunden nicht vorzeitig
+      // aufbraucht.
+      if (Number.isInteger(link.click_limit) && link.click_limit > 0) {
+        const { rows: cnt } = await pool.query(
+          "SELECT COUNT(*)::int AS n FROM hits WHERE carrier_type = 'link' AND carrier_id = $1 AND event = 'click' AND is_bot = false",
+          [link.id]
+        );
+        if (clickLimitReached(link.click_limit, cnt[0].n)) {
+          noindex(res);
+          return res.status(410).send(expiredPage());
+        }
+      }
+      // Passwortschutz: gesperrt, bis das richtige Passwort das (an diesen Code gebundene)
+      // Entsperr-Cookie gesetzt hat. Kein Treffer wird erfasst, solange der Link gesperrt bleibt.
+      if (link.password_hash && !isUnlocked(process.env.INTERNAL_SECRET, link.id, link.password_hash, readUnlockCookie(req, link.id))) {
+        noindex(res);
+        return res.status(401).send(passwordPage(req.params.code));
+      }
+
+      // OG-Vorschau fuer Crawler/Linkvorschauen: nur ausgewertet, wenn der Link ueberhaupt
+      // Vorschaufelder hat (sonst kein zusaetzlicher UA-Check). detectBot() ohne ASN-Nachschlag —
+      // die volle Anreicherung passiert gleich in recordHit() fuer den tatsaechlich gespeicherten
+      // Treffer; hier geht es nur um die schnelle Weichenstellung Mensch/Bot.
+      const hasOg = Boolean(link.og_title || link.og_description || link.og_image_url);
+      let showOg = false;
+      if (hasOg) {
+        const ua = req.header("user-agent") || "";
+        showOg = detectBot({ ua, method: req.method, asn: null, acceptLanguage: req.header("accept-language") || "" }).is_bot;
+      }
+
+      // Geraet/Land-Weiterleitung: erste passende Regel gewinnt, sonst bleibt es bei target_url.
+      // Wie die OG-Vorschau nur ausgewertet, wenn ueberhaupt Regeln hinterlegt sind.
+      let targetUrl = link.target_url;
+      if (Array.isArray(link.rules) && link.rules.length) {
+        const parsed = parseUa(req.header("user-agent") || "");
+        const ip = normalizeIp(req.ip || "");
+        const geo = (ip && geoip.lookup(ip)) || {};
+        targetUrl = matchRule(link.rules, { parsed, country: geo.country || null }) || link.target_url;
+      }
+
       const hit = req.overLimit ? null : await recordHit(pool, {
         req, res, carrierType: "link", carrierId: link.id, event: "click",
         extra: {
@@ -370,8 +446,9 @@ function mountCatchAll(app) {
       // Ohne Treffer (Bremse aktiv) gibt es keinen Treffer-Token: dann faellt auch die
       // Zwischenseite weg und es wird direkt weitergeleitet — lieber ein Klick ohne Messung als
       // ein toter Link.
-      const targetWithToken = hit ? appendParam(link.target_url, "_gk", hit.token) : link.target_url;
+      const targetWithToken = hit ? appendParam(targetUrl, "_gk", hit.token) : targetUrl;
       noindex(res);
+      if (hasOg && showOg) return res.send(ogPreviewPage({ target: targetWithToken, title: link.og_title, description: link.og_description, image: link.og_image_url }));
       if (hit && link.capture_mode === "gps") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "gps" }));
       if (hit && link.capture_mode === "beacon") return res.send(interstitialPage({ target: targetWithToken, token: hit.token, mode: "beacon" }));
       res.redirect(302, targetWithToken);

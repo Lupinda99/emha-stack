@@ -8,7 +8,8 @@ const { CARRIER_TABLE } = require("../lib/hits");
 const { sniffImage, imageDimensions, saveUpload, deleteUpload, totalUploadBytes, MAX_IMAGE, MAX_FILE, QUOTA_BYTES } = require("../lib/uploads");
 const { sharedCustomersProxy } = require("../lib/customers");
 const { trashClause, guardRow, hiddenIds, presentRow } = require("../lib/customer-trash");
-const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
+const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, isValidHttpsUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
+const { hashPassword, sanitizeRules } = require("../lib/link-security");
 
 function urlFor(type, row) {
   if (type === "link") return { short_url: `${BASE_URL}/${row.short_code}` };
@@ -18,8 +19,13 @@ function urlFor(type, row) {
   if (type === "site") return { snippet: `<script src="${BASE_URL}/t.js" data-site="${row.site_key}" defer></script>` };
   return {};
 }
+// Nie den Passwort-Hash nach aussen geben (Bauregel: nichts Sensibles in oeffentlichen/normalen
+// Antworten) — der Editor bekommt stattdessen nur password_set, wie das Muster fuer Secret-Felder
+// in settings/public/app.js ("gespeichert — leer lassen = unveraendert").
 function decorate(type, row) {
-  return { ...row, ...urlFor(type, row) };
+  if (type !== "link") return { ...row, ...urlFor(type, row) };
+  const { password_hash, ...rest } = row;
+  return { ...rest, ...urlFor(type, row), password_set: Boolean(password_hash) };
 }
 
 async function campaignExists(id) {
@@ -103,6 +109,53 @@ async function deleteCarrier(type, req, res) {
   res.status(204).end();
 }
 
+// Validierung der neuen Link-Felder (Ausbau 2026-09-24 Paket H) als eigener, ablehnender Schritt
+// vor dem Persistieren (Bauregel 16) — für POST und PATCH gleichermaßen. `old` liefert die
+// bisherigen Werte für PATCH (undefined-Felder bleiben unverändert); bei POST ist `old` {}.
+function parseLinkExtras(b, old = {}) {
+  const out = {};
+  if (b.password !== undefined) {
+    const pw = typeof b.password === "string" ? b.password : "";
+    if (!pw) {
+      out.password_hash = null; // leer = kein Passwort (mehr)
+    } else {
+      if (pw.length < 4 || pw.length > 200) return { error: "Passwort muss 4–200 Zeichen lang sein." };
+      out.password_hash = hashPassword(pw);
+    }
+  } else {
+    out.password_hash = old.password_hash ?? null;
+  }
+  if (b.click_limit !== undefined) {
+    if (b.click_limit === null || b.click_limit === "") {
+      out.click_limit = null;
+    } else {
+      const n = parseIntOrNull(b.click_limit);
+      if (n === null || n < 1) return { error: "Klick-Limit muss eine positive Zahl sein." };
+      out.click_limit = n;
+    }
+  } else {
+    out.click_limit = old.click_limit ?? null;
+  }
+  out.og_title = b.og_title !== undefined ? trimOrNull(b.og_title, 200) : (old.og_title ?? null);
+  out.og_description = b.og_description !== undefined ? trimOrNull(b.og_description, 500) : (old.og_description ?? null);
+  if (b.og_image_url !== undefined) {
+    const url = trimOrNull(b.og_image_url, 2048);
+    if (url && !isValidHttpsUrl(url)) return { error: "Vorschaubild-URL muss mit https:// beginnen und gültig sein." };
+    out.og_image_url = url;
+  } else {
+    out.og_image_url = old.og_image_url ?? null;
+  }
+  if (b.rules !== undefined) {
+    const { rules, error } = sanitizeRules(b.rules);
+    if (error) return { error };
+    out.rules = rules;
+  } else {
+    out.rules = old.rules ?? [];
+  }
+  out.weekly_report = b.weekly_report !== undefined ? Boolean(b.weekly_report) : Boolean(old.weekly_report);
+  return { value: out };
+}
+
 function mount(app) {
   // ---------- LINKS ----------
   app.get("/api/links", (req, res) => listCarrier("link", req, res));
@@ -130,11 +183,16 @@ function mount(app) {
     const campaignId = parseIntOrNull(b.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
     const expiresAt = b.expires_at ? new Date(b.expires_at) : null;
+    const extras = parseLinkExtras(b, {});
+    if (extras.error) return res.status(400).json({ error: extras.error });
+    const x = extras.value;
     const { rows } = await pool.query(
-      `INSERT INTO links (short_code, target_url, title, capture_mode, utm_source, utm_medium, utm_campaign, utm_term, utm_content, created_by, expires_at, campaign_id, customer_central_id, customer_name)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      `INSERT INTO links (short_code, target_url, title, capture_mode, utm_source, utm_medium, utm_campaign, utm_term, utm_content, created_by, expires_at, campaign_id, customer_central_id, customer_name,
+         password_hash, click_limit, og_title, og_description, og_image_url, rules, weekly_report)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING *`,
       [code, targetUrl, trimOrNull(b.title), capture, trimOrNull(b.utm_source), trimOrNull(b.utm_medium), trimOrNull(b.utm_campaign), trimOrNull(b.utm_term), trimOrNull(b.utm_content),
-        currentUser(req), expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt.toISOString() : null, campaignId, trimOrNull(b.customer_central_id), trimOrNull(b.customer_name)]
+        currentUser(req), expiresAt && !Number.isNaN(expiresAt.getTime()) ? expiresAt.toISOString() : null, campaignId, trimOrNull(b.customer_central_id), trimOrNull(b.customer_name),
+        x.password_hash, x.click_limit, x.og_title, x.og_description, x.og_image_url, JSON.stringify(x.rules), x.weekly_report]
     );
     res.status(201).json({ item: decorate("link", rows[0]) });
   });
@@ -165,6 +223,9 @@ function mount(app) {
     if (b.capture_mode !== undefined && ["redirect", "beacon", "gps"].includes(String(b.capture_mode))) capture = String(b.capture_mode);
     const campaignId = b.campaign_id !== undefined ? parseIntOrNull(b.campaign_id) : old.campaign_id;
     if (b.campaign_id !== undefined && !(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const extras = parseLinkExtras(b, old);
+    if (extras.error) return res.status(400).json({ error: extras.error });
+    const x = extras.value;
     const set = {
       short_code: code,
       target_url: b.target_url !== undefined ? String(b.target_url).trim() : old.target_url,
@@ -179,6 +240,13 @@ function mount(app) {
       campaign_id: campaignId,
       customer_central_id: b.customer_central_id !== undefined ? trimOrNull(b.customer_central_id) : old.customer_central_id,
       customer_name: b.customer_name !== undefined ? trimOrNull(b.customer_name) : old.customer_name,
+      password_hash: x.password_hash,
+      click_limit: x.click_limit,
+      og_title: x.og_title,
+      og_description: x.og_description,
+      og_image_url: x.og_image_url,
+      rules: JSON.stringify(x.rules),
+      weekly_report: x.weekly_report,
     };
     const keys = Object.keys(set);
     const { rows } = await pool.query(
@@ -285,7 +353,7 @@ function mount(app) {
     if (!buf || buf.length === 0) return res.status(400).json({ error: "Keine Dateidaten" });
     if (buf.length > MAX_FILE) return res.status(413).json({ error: "Datei zu groß (max. 100 MB)" });
     if ((await totalUploadBytes(pool)) + buf.length > QUOTA_BYTES) return res.status(413).json({ error: "Speicherkontingent erschöpft." });
-    const filename = path.basename(String(req.query.filename || "datei")).replace(/[ -]/g, "").slice(0, 255) || "datei";
+    const filename = path.basename(String(req.query.filename || "datei")).replace(/[ -]/g, "").slice(0, 255) || "datei";
     const name = String(req.query.name || "").trim() || filename;
     const mime = String(req.headers["x-file-type"] || req.query.mime || "application/octet-stream").slice(0, 120);
     const campaignId = parseIntOrNull(req.query.campaign_id);
@@ -311,4 +379,4 @@ function mount(app) {
   app.delete("/api/files/:id", (req, res) => deleteCarrier("file", req, res));
 }
 
-module.exports = { mount, decorate, campaignExists };
+module.exports = { mount, decorate, campaignExists, parseLinkExtras };

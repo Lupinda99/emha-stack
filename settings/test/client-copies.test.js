@@ -10,7 +10,7 @@ const fs = require("fs");
 const path = require("path");
 
 // Alle vier sind angebunden (Teil C): eine fehlende Kopie ist ein Fehler.
-const APPS = ["tickets", "status", "share", "doku"];
+const APPS = ["tickets", "status", "share", "doku", "go"];
 const CANONICAL = path.join(__dirname, "..", "client", "stack-mail.js");
 const REPO = path.join(__dirname, "..", "..");
 
@@ -23,7 +23,7 @@ test("client/stack-mail.js exportiert die vereinbarten Namen", () => {
   for (const name of ["mailStatus", "sendMail", "notify"]) assert.equal(typeof mod[name], "function", name);
 });
 
-test("Kopien in tickets/status/share/doku sind byteweise identisch", (t) => {
+test("Kopien in tickets/status/share/doku/go sind byteweise identisch", (t) => {
   if (!repoAvailable()) {
     t.skip("Repo liegt nicht daneben (Image-Kontext)");
     return;
