@@ -199,11 +199,22 @@ function createApp() {
     if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    const sourceKey = String(req.query.key || "").trim();
-    if (!sourceKey) return res.json({ system: null });
+    // doku fragt mit dem Geräteakte-Schlüssel (g12 / r44), die Übernahme speichert aber den
+    // Quellschlüssel der Fakten (gd:12 / rack:44). Beide Schreibweisen akzeptieren; mehrere
+    // Schlüssel kommagetrennt (verknüpftes Paar Schrankgerät ↔ Gerät).
+    const keys = [];
+    for (const raw of String(req.query.key || "").split(",").map((k) => k.trim()).filter(Boolean).slice(0, 4)) {
+      keys.push(raw);
+      const m = /^([gr])(\d+)$/.exec(raw);
+      if (m) keys.push(`${m[1] === "g" ? "gd" : "rack"}:${m[2]}`);
+    }
+    if (keys.length === 0) return res.json({ system: null });
     const sys = db
-      .prepare("SELECT id, name, criticality, restart_order FROM systems WHERE customer_id = ? AND source_key = ?")
-      .get(row.id, sourceKey);
+      .prepare(
+        `SELECT id, name, criticality, restart_order FROM systems WHERE customer_id = ? AND source_key IN (${keys.map(() => "?").join(",")})
+         ORDER BY restart_order LIMIT 1`
+      )
+      .get(row.id, ...keys);
     if (!sys) return res.json({ system: null });
     const url = `https://emergency.${DOMAIN}/#/kunden?customer=${req.params.centralId}`;
     res.json({ system: { id: sys.id, name: sys.name, criticality: sys.criticality, restartOrder: sys.restart_order, url } });

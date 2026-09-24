@@ -88,3 +88,16 @@ test("systems/by-source: ein System eines anderen Kunden mit demselben source_ke
   const r2 = await call("GET", `/api/internal/customers/${CENTRAL}/systems/by-source?key=g5`);
   assert.equal(r2.data.system.name, "Fileserver", "darf nicht das System des anderen Kunden liefern");
 });
+
+test("systems/by-source: Geräteakte-Schlüssel g/r findet die Quellschlüssel gd:/rack: aus der doku-Übernahme", async () => {
+  db.prepare(
+    `INSERT INTO systems (customer_id, name, kind, criticality, restart_order, source_key, source_url)
+     VALUES (?, 'Firewall', 'Netz', 'hoch', 1, 'gd:515', ''), (?, 'Switch', 'Netz', 'mittel', 3, 'rack:44', '')`
+  ).run(customerId, customerId);
+  let r = await call("GET", `/api/internal/customers/${CENTRAL}/systems/by-source?key=g515`);
+  assert.equal(r.data.system.name, "Firewall");
+  r = await call("GET", `/api/internal/customers/${CENTRAL}/systems/by-source?key=r44`);
+  assert.equal(r.data.system.name, "Switch");
+  r = await call("GET", `/api/internal/customers/${CENTRAL}/systems/by-source?key=g999,r44`);
+  assert.equal(r.data.system.name, "Switch");
+});
