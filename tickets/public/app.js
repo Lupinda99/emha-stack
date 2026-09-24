@@ -3531,7 +3531,7 @@ async function renderKalender(customerParam) {
   if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", year: today.getFullYear(), month: today.getMonth() };
   else if (customerParam) kalenderState.customerId = customerParam;
   view.innerHTML = `
-    <form class="card filter-bar" id="cal-filter">
+    <form class="card" id="cal-filter">
       <div class="field-row">
         ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
         ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
