@@ -65,7 +65,7 @@ const SETTINGS = {
   // Seit Agent 2.6 (Kap. 90/91): Treiber/Firmware und Funktionsupdates über Windows Update steuern.
   driverUpdates:    { group: "Updates", label: "Treiber und Firmware über Windows Update", type: "enum", values: ["block", "approve", "auto"], default: "approve", agent: true,
                       valueLabels: { block: "nicht anbieten", approve: "anzeigen, nach Freigabe installieren", auto: "wie andere Updates automatisch freigeben" } },
-  featureUpdates:   { group: "Updates", label: "Funktionsupdates (neue Windows-Version)", type: "enum", values: ["pin", "target", "allow"], default: "pin", agent: true,
+  featureUpdates:   { group: "Updates", label: "Funktionsupdates (neue Windows-Version)", type: "enum", values: ["pin", "target", "allow"], default: "allow", agent: true,
                       valueLabels: { pin: "auf der installierten Version bleiben", target: "auf Zielversion (unten)", allow: "keine Vorgabe" },
                       help: "Funktionsupdates werden nie automatisch freigegeben — sie erscheinen unter Windows Update und brauchen eine Freigabe." },
   featureTarget:    { group: "Updates", label: "Zielversion für Funktionsupdates", type: "enum", values: ["24H2", "25H2", "26H2"], default: "25H2", agent: true },
