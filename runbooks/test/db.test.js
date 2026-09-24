@@ -63,6 +63,44 @@ test("sqliteAdapter.insert() mit defaults schreibt central_id/number UND created
   assert.throws(() => bare.insert({ name: "Ohne Defaults GmbH", central_id: "xyz-1", active: 1 }));
 });
 
+test("Migration v4: schedules/schedule_customers/schedule_runs entstehen, runs bekommt source/schedule_id/ticket_id, Fremdschlüssel bleiben intakt", () => {
+  const db = openDb(":memory:");
+  migrate(db);
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
+  for (const t of ["schedules", "schedule_customers", "schedule_runs", "automation_rules"]) assert.ok(tables.includes(t), t);
+
+  const runCols = db.prepare("PRAGMA table_info(runs)").all().map((c) => c.name);
+  for (const c of ["source", "schedule_id", "ticket_id"]) assert.ok(runCols.includes(c), c);
+
+  const now = Date.now();
+  const tplId = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const custId = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const schedId = db
+    .prepare("INSERT INTO schedules (template_id, interval, weekday, day_of_month, assignee, assignee_kind, active, next_run_at, created_by, created_at) VALUES (?, 'monatlich', NULL, 1, '', 'user', 1, ?, 'x', ?)")
+    .run(tplId, now, now).lastInsertRowid;
+  db.prepare("INSERT INTO schedule_customers (schedule_id, customer_id) VALUES (?, ?)").run(schedId, custId);
+  const runId = db
+    .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, created_at, source, schedule_id) VALUES (?, 1, ?, 'r', ?, 'schedule', ?)")
+    .run(tplId, custId, now, schedId).lastInsertRowid;
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(schedId, custId, now, runId, now);
+  // Zweite Zeile für dieselbe Fälligkeit verletzt den UNIQUE-Index (Protokoll "schon gestartet").
+  assert.throws(() => db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, created_at) VALUES (?, ?, ?, ?)").run(schedId, custId, now, now));
+
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+
+  // Zeitplan löschen: schedule_customers/schedule_runs fallen per CASCADE weg, der Durchlauf selbst
+  // bleibt (ON DELETE SET NULL) — ein automatisch gestarteter Durchlauf verschwindet nicht, nur
+  // seine Zuordnung zum (jetzt gelöschten) Zeitplan.
+  db.prepare("DELETE FROM schedules WHERE id = ?").run(schedId);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM schedule_customers WHERE schedule_id = ?").get(schedId).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM schedule_runs WHERE schedule_id = ?").get(schedId).n, 0);
+  const run = db.prepare("SELECT schedule_id FROM runs WHERE id = ?").get(runId);
+  assert.equal(run.schedule_id, null, "Durchlauf bleibt erhalten, nur die Zeitplan-Zuordnung fällt weg");
+
+  // Idempotent: ein zweiter migrate()-Lauf verändert nichts mehr.
+  assert.equal(migrate(db), LATEST_VERSION);
+});
+
 test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein", () => {
   const db = getDb();
   assert.ok(fs.existsSync(path.join(process.env.RUNBOOKS_DATA_DIR, "runbooks.sqlite")));

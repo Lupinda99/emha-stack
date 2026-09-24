@@ -181,7 +181,7 @@ function confirmDialog(message, { confirmLabel = "Löschen", danger = true } = {
 // #/templates/new|:id | #/customers
 // #/runs?customerId=<id>[&overdue=true] ist der ältere Deep-Link aus dem Kunden-Cockpit;
 // #/runs?customer=<centralId> ist die verbindliche Console-Konvention (Z5) — beide werden geparst.
-const TABS = ["overview", "runs", "templates", "customers"];
+const TABS = ["overview", "runs", "templates", "customers", "automation"];
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
@@ -319,6 +319,9 @@ async function render() {
       }
       case "customers":
         await renderCustomers();
+        break;
+      case "automation":
+        await renderAutomation();
         break;
       case "overview":
       default:
@@ -1153,8 +1156,10 @@ async function renderTemplateEditor(id) {
         <button type="submit" class="btn btn-primary">${tpl ? "Speichern" : "Vorlage anlegen"}</button>
       </div>`}
     </form>
+    ${tpl ? `<div id="sched-section"></div>` : ""}
   `;
   renderStepsTable(readOnly);
+  if (tpl) loadScheduleSection(tpl);
 
   document.getElementById("step-add")?.addEventListener("click", () => {
     editorSteps.push(emptyStep());
@@ -1428,6 +1433,299 @@ function openRenameCustomerDialog(c) {
       renderCustomers();
     } catch (err) {
       overlay.querySelector("#rn-error").textContent = err.message;
+    }
+  });
+}
+
+// --- Automatisierung: Zeitpläne (Durchläufe automatisch starten) und Regeln Kategorie → Vorlage ---
+const INTERVAL_UI = { woechentlich: "Wöchentlich", monatlich: "Monatlich", quartal: "Quartalsweise", jaehrlich: "Jährlich" };
+const WEEKDAY_UI = { 1: "Montag", 2: "Dienstag", 3: "Mittwoch", 4: "Donnerstag", 5: "Freitag", 6: "Samstag", 7: "Sonntag" };
+const MONTH_UI = { 1: "Januar", 2: "Februar", 3: "März", 4: "April", 5: "Mai", 6: "Juni", 7: "Juli", 8: "August", 9: "September", 10: "Oktober", 11: "November", 12: "Dezember" };
+
+function scheduleTableHtml(schedules, { showTemplate } = {}) {
+  if (schedules.length === 0) return `<p class="muted">${showTemplate ? "Kein Zeitplan angelegt." : "Kein Zeitplan — dieser Durchlauf wird nur von Hand gestartet."}</p>`;
+  return `<div class="table-wrap"><table class="data-table">
+    <caption class="sr-only">Zeitpläne</caption>
+    <thead><tr>${showTemplate ? `<th scope="col">Vorlage</th>` : ""}<th scope="col">Takt</th><th scope="col">Kunden</th><th scope="col">Zuständig</th><th scope="col">Nächster Termin</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${schedules
+      .map(
+        (s) => `<tr data-id="${s.id}">
+      ${showTemplate ? `<td>${escapeHtml(s.templateName || "—")}${s.templateArchived ? ` <span class="badge">– archiviert</span>` : ""}</td>` : ""}
+      <td>${escapeHtml(s.rhythm)}</td>
+      <td>${escapeHtml(s.customers.map((c) => c.name).join(", ") || "—")}</td>
+      <td>${s.assignee ? `${s.assigneeKind === "group" ? "Gruppe " : ""}${escapeHtml(s.assignee)}` : "—"}</td>
+      <td>${fmtDay(s.nextRunAt)}</td>
+      <td>${s.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
+      <td class="actions">
+        <button type="button" class="btn btn-ghost btn-sm sched-edit" data-id="${s.id}">Bearbeiten</button>
+        <button type="button" class="btn btn-ghost btn-sm sched-toggle" data-id="${s.id}" data-active="${s.active ? 1 : 0}">${s.active ? "Pausieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm sched-delete" data-id="${s.id}">Löschen</button>
+      </td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+}
+
+// Wired in zwei Kontexten: im Vorlagen-Editor (eine Vorlage, templateId fest) und im Reiter
+// "Automatisierung" (Liste "Geplant" über alle Vorlagen, templateId kommt aus jedem Zeitplan
+// selbst). `schedules` hält die zuletzt geladenen Zeilen für die Bearbeiten-Dialoge.
+function wireScheduleActions(container, schedules, onChanged) {
+  container.querySelectorAll(".sched-edit").forEach((b) =>
+    b.addEventListener("click", () => {
+      const s = schedules.find((x) => x.id === Number(b.dataset.id));
+      if (s) openScheduleDialog({ templateId: s.templateId, templateName: s.templateName, existing: s, onSaved: onChanged });
+    })
+  );
+  container.querySelectorAll(".sched-toggle").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/schedules/${b.dataset.id}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+  container.querySelectorAll(".sched-delete").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await confirmDialog("Zeitplan löschen? Bereits gestartete Durchläufe bleiben erhalten."))) return;
+      try {
+        await api(`/api/schedules/${b.dataset.id}`, { method: "DELETE" });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+}
+
+// Zeitplan-Abschnitt im Vorlagen-Editor (renderTemplateEditor ruft dies nur für eine gespeicherte
+// Vorlage auf — bei "Neue Vorlage" gibt es noch keine templateId, an die sich ein Zeitplan binden
+// könnte).
+async function loadScheduleSection(tpl) {
+  const section = document.getElementById("sched-section");
+  if (!section) return;
+  let schedules = [];
+  try {
+    schedules = (await api(`/api/templates/${tpl.id}/schedules`)).schedules;
+  } catch {
+    section.innerHTML = `<section class="card"><h2>Zeitplan</h2><p class="field-error">Zeitplan konnte nicht geladen werden.</p></section>`;
+    return;
+  }
+  const draw = () => {
+    section.innerHTML = `<section class="card">
+      <div class="card-head"><h2>Zeitplan</h2><button type="button" class="btn btn-primary btn-sm" id="sched-add">+ Zeitplan</button></div>
+      <p class="hint" style="margin-top:0;">Legt automatisch einen Durchlauf an — monatlich, wöchentlich, quartalsweise oder jährlich, für eine Auswahl von Kunden.</p>
+      ${scheduleTableHtml(schedules)}
+    </section>`;
+    document.getElementById("sched-add").addEventListener("click", () =>
+      openScheduleDialog({ templateId: tpl.id, templateName: tpl.name, onSaved: reload })
+    );
+    wireScheduleActions(section, schedules, reload);
+  };
+  const reload = async () => {
+    schedules = (await api(`/api/templates/${tpl.id}/schedules`)).schedules;
+    draw();
+  };
+  draw();
+}
+
+function ruleTableHtml(rules) {
+  if (rules.length === 0) return `<p class="muted">Noch keine Regel. Eine Regel schlägt in tickets bei passender Kategorie an, einen Durchlauf zu starten.</p>`;
+  return `<div class="table-wrap"><table class="data-table">
+    <caption class="sr-only">Regeln Ticket-Kategorie → Vorlage</caption>
+    <thead><tr><th scope="col">Ticket-Kategorie</th><th scope="col">Vorlage</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${rules
+      .map(
+        (r) => `<tr data-id="${r.id}">
+      <td>${escapeHtml(r.category)}</td>
+      <td>${escapeHtml(r.templateName || "—")}${r.templateArchived ? ` <span class="badge">– archiviert</span>` : ""}</td>
+      <td>${r.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
+      <td class="actions">
+        <button type="button" class="btn btn-ghost btn-sm rule-toggle" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm rule-delete" data-id="${r.id}">Löschen</button>
+      </td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+}
+
+async function renderAutomation() {
+  const gen = renderGen;
+  const [schedData, ruleData] = await Promise.all([api("/api/schedules"), api("/api/rules"), loadTemplates(false)]);
+  if (isStale(gen)) return;
+  view.innerHTML = `
+    <section class="card">
+      <div class="card-head"><h2>Geplant</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-schedule" ${templatesCache.length === 0 ? "disabled" : ""}>+ Zeitplan</button></div>
+      <p class="hint" style="margin-top:0;">Automatisch gestartete Durchläufe je Vorlage, mit dem nächsten Termin. Zum Ändern der Schrittliste selbst zur Vorlage wechseln.</p>
+      <div id="auto-schedules-body">${scheduleTableHtml(schedData.schedules, { showTemplate: true })}</div>
+    </section>
+    <section class="card" style="margin-top:var(--space-5);">
+      <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-rule" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
+      <p class="hint" style="margin-top:0;">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
+      <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
+    </section>
+  `;
+  const reloadSchedules = async () => {
+    const data = await api("/api/schedules");
+    const body = document.getElementById("auto-schedules-body");
+    body.innerHTML = scheduleTableHtml(data.schedules, { showTemplate: true });
+    wireScheduleActions(body, data.schedules, reloadSchedules);
+  };
+  const reloadRules = async () => {
+    const data = await api("/api/rules");
+    const body = document.getElementById("auto-rules-body");
+    body.innerHTML = ruleTableHtml(data.rules);
+    wireRuleActions(body, data.rules, reloadRules);
+  };
+  wireScheduleActions(document.getElementById("auto-schedules-body"), schedData.schedules, reloadSchedules);
+  wireRuleActions(document.getElementById("auto-rules-body"), ruleData.rules, reloadRules);
+  document.getElementById("auto-add-schedule").addEventListener("click", () => openScheduleDialog({ onSaved: reloadSchedules }));
+  document.getElementById("auto-add-rule").addEventListener("click", () => openRuleDialog({ onSaved: reloadRules }));
+}
+
+function wireRuleActions(container, rules, onChanged) {
+  container.querySelectorAll(".rule-toggle").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/rules/${b.dataset.id}`, { method: "PATCH", body: { active: b.dataset.active !== "1" } });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+  container.querySelectorAll(".rule-delete").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!(await confirmDialog("Regel löschen?"))) return;
+      try {
+        await api(`/api/rules/${b.dataset.id}`, { method: "DELETE" });
+        onChanged();
+      } catch (err) {
+        await stackDialog.error(err.message);
+      }
+    })
+  );
+}
+
+async function openRuleDialog({ existing, onSaved } = {}) {
+  await loadTemplates(false);
+  const overlay = openDialog(`
+    <h2>${existing ? "Regel bearbeiten" : "Regel anlegen"}</h2>
+    <form id="rule-form" novalidate>
+      ${field(`<label for="rule-category">Ticket-Kategorie *</label>`, `<input id="rule-category" required maxlength="60" value="${escapeHtml(existing ? existing.category : "")}" placeholder="z. B. Neuer Mitarbeiter">`)}
+      ${field(`<label for="rule-template">Vorlage *</label>`, `<select id="rule-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), existing ? existing.templateId : "")}</select>`)}
+      <p id="rule-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rule-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#rule-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#rule-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = overlay.querySelector("#rule-error");
+    errEl.textContent = "";
+    const body = { category: overlay.querySelector("#rule-category").value, templateId: Number(overlay.querySelector("#rule-template").value) };
+    try {
+      if (existing) await api(`/api/rules/${existing.id}`, { method: "PATCH", body });
+      else await api("/api/rules", { method: "POST", body });
+      overlay.close();
+      onSaved?.();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+}
+
+// templateId gesetzt (Aufruf aus dem Vorlagen-Editor) = Vorlage fest, sonst wählt der Dialog selbst
+// eine aktive Vorlage aus (Aufruf aus dem Reiter "Automatisierung").
+async function openScheduleDialog({ templateId, templateName, existing, onSaved } = {}) {
+  await Promise.all([loadCustomers(), loadUsers()]);
+  if (!templateId) await loadTemplates(false);
+  const interval = existing ? existing.interval : "monatlich";
+  const kind = existing ? existing.assigneeKind : "user";
+  const overlay = openDialog(
+    `
+    <h2>${existing ? "Zeitplan bearbeiten" : "Zeitplan anlegen"}</h2>
+    ${templateName ? `<p class="muted">Vorlage „${escapeHtml(templateName)}“</p>` : ""}
+    <form id="sched-form" novalidate>
+      ${templateId ? `<input type="hidden" id="sd-template" value="${templateId}">` : field(`<label for="sd-template">Vorlage *</label>`, `<select id="sd-template" required>${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), existing ? existing.templateId : "")}</select>`)}
+      ${field(`<label for="sd-interval">Takt *</label>`, `<select id="sd-interval" required>${selectOptions(Object.entries(INTERVAL_UI).map(([value, label]) => ({ value, label })), interval)}</select>`)}
+      <div class="field-row" id="sd-weekday-row" ${interval === "woechentlich" ? "" : "hidden"}>
+        ${field(`<label for="sd-weekday">Wochentag *</label>`, `<select id="sd-weekday">${selectOptions(Object.entries(WEEKDAY_UI).map(([value, label]) => ({ value, label })), existing ? existing.weekday : 1)}</select>`)}
+      </div>
+      <div class="field-row" id="sd-day-row" ${interval === "woechentlich" ? "hidden" : ""}>
+        ${field(`<label for="sd-day">Tag im Monat *</label>`, `<input id="sd-day" type="number" min="1" max="31" value="${existing && existing.dayOfMonth ? existing.dayOfMonth : 1}">`)}
+        <div class="field" id="sd-month-wrap" ${interval === "jaehrlich" ? "" : "hidden"}>
+          <label for="sd-month">Monat *</label>
+          <select id="sd-month">${selectOptions(Object.entries(MONTH_UI).map(([value, label]) => ({ value, label })), existing ? existing.month : 1)}</select>
+        </div>
+      </div>
+      <div class="field-row">
+        ${field(`<label for="sd-kind">Zuständig</label>`, `<select id="sd-kind">${selectOptions([{ value: "user", label: "Person" }, { value: "group", label: "Gruppe" }], kind)}</select>`)}
+        <div class="field" id="sd-assignee-user-wrap" ${kind === "group" ? "hidden" : ""}>
+          <label for="sd-assignee-user">Person</label>
+          <select id="sd-assignee-user">${assigneeOptions(existing && existing.assigneeKind !== "group" ? existing.assignee : "")}</select>
+        </div>
+        <div class="field" id="sd-assignee-group-wrap" ${kind === "group" ? "" : "hidden"}>
+          <label for="sd-assignee-group">Gruppe</label>
+          <input id="sd-assignee-group" maxlength="120" placeholder="z. B. tool-runbooks" value="${existing && existing.assigneeKind === "group" ? escapeHtml(existing.assignee) : ""}">
+        </div>
+      </div>
+      <fieldset class="field-group">
+        <legend>Kunden *</legend>
+        <div class="pick-checks">
+          ${activeCustomers().map((c) => `<label class="check"><input type="checkbox" name="sd-customer" value="${c.id}" ${existing && existing.customerIds.includes(c.id) ? "checked" : ""}> ${escapeHtml(c.name)}</label>`).join("") || `<p class="muted">Keine aktiven Kunden.</p>`}
+        </div>
+      </fieldset>
+      <p id="sd-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="sd-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `,
+    { wide: true }
+  );
+  overlay.querySelector("#sd-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#sd-interval").addEventListener("change", (e) => {
+    const weekly = e.target.value === "woechentlich";
+    overlay.querySelector("#sd-weekday-row").hidden = !weekly;
+    overlay.querySelector("#sd-day-row").hidden = weekly;
+    overlay.querySelector("#sd-month-wrap").hidden = e.target.value !== "jaehrlich";
+  });
+  overlay.querySelector("#sd-kind").addEventListener("change", (e) => {
+    const isGroup = e.target.value === "group";
+    overlay.querySelector("#sd-assignee-user-wrap").hidden = isGroup;
+    overlay.querySelector("#sd-assignee-group-wrap").hidden = !isGroup;
+  });
+  overlay.querySelector("#sched-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = overlay.querySelector("#sd-error");
+    errEl.textContent = "";
+    const intervalValue = overlay.querySelector("#sd-interval").value;
+    const kindValue = overlay.querySelector("#sd-kind").value;
+    const body = {
+      interval: intervalValue,
+      weekday: intervalValue === "woechentlich" ? Number(overlay.querySelector("#sd-weekday").value) : undefined,
+      dayOfMonth: intervalValue === "woechentlich" ? undefined : Number(overlay.querySelector("#sd-day").value),
+      month: intervalValue === "jaehrlich" ? Number(overlay.querySelector("#sd-month").value) : undefined,
+      assigneeKind: kindValue,
+      assignee: kindValue === "group" ? overlay.querySelector("#sd-assignee-group").value : overlay.querySelector("#sd-assignee-user").value,
+      customerIds: [...overlay.querySelectorAll('input[name="sd-customer"]:checked')].map((el) => Number(el.value)),
+    };
+    const tplId = templateId || Number(overlay.querySelector("#sd-template").value);
+    try {
+      if (existing) await api(`/api/schedules/${existing.id}`, { method: "PATCH", body });
+      else await api(`/api/templates/${tplId}/schedules`, { method: "POST", body });
+      overlay.close();
+      onSaved?.();
+    } catch (err) {
+      errEl.textContent = err.message;
     }
   });
 }

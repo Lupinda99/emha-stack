@@ -118,6 +118,72 @@ const MIGRATIONS = [
         ALTER TABLE run_steps ADD COLUMN proof_url TEXT NOT NULL DEFAULT '';
       `),
   },
+  {
+    // Automatisch gestartete Durchläufe (Ausbau-Runde 2026-09-24, Paket J): Zeitplan je Vorlage
+    // (monatlich/wöchentlich/quartalsweise/jährlich, siehe lib/schedule.js — dieselbe geprüfte
+    // Logik wie tickets/lib/recurring.js), für eine Kundenauswahl statt nur einen Kunden. Regel
+    // Ticket-Kategorie → Vorlage separat in `automation_rules`. `runs` bekommt zusätzlich `source`
+    // (manual/schedule/ticket) und Rückverweise, damit Oberfläche und Berichte einen automatisch
+    // gestarteten Durchlauf von einem von Hand angelegten unterscheiden können.
+    version: 4,
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS schedules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+          interval TEXT NOT NULL,
+          weekday INTEGER,
+          day_of_month INTEGER,
+          month INTEGER,
+          assignee TEXT NOT NULL DEFAULT '',
+          assignee_kind TEXT NOT NULL DEFAULT 'user',
+          active INTEGER NOT NULL DEFAULT 1,
+          next_run_at INTEGER NOT NULL,
+          created_by TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(active, next_run_at);
+        CREATE INDEX IF NOT EXISTS idx_schedules_template ON schedules(template_id);
+
+        -- Ein Zeitplan gilt für einen Kunden oder eine Auswahl mehrerer Kunden.
+        CREATE TABLE IF NOT EXISTS schedule_customers (
+          schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          PRIMARY KEY (schedule_id, customer_id)
+        );
+
+        -- Protokoll "für Zeitplan X, Kunde Y, Fälligkeit Z schon gestartet": UNIQUE sperrt einen
+        -- zweiten Durchlauf für dieselbe Fälligkeit, auch wenn der tägliche Job zweimal anläuft
+        -- (Neustart, zwei Repliken). run_id bleibt NULL, solange die Zeile nur als "beansprucht"
+        -- markiert ist (siehe server.js startScheduledRun) — Anlegen und Markieren laufen in
+        -- derselben Transaktion, ein Absturz dazwischen kann also nicht zu einer halben Zeile führen.
+        CREATE TABLE IF NOT EXISTS schedule_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL,
+          UNIQUE (schedule_id, customer_id, due_at)
+        );
+
+        -- Kategorie → Vorlage-Regeln (tickets fragt sie über /api/internal/rules ab).
+        CREATE TABLE IF NOT EXISTS automation_rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          category TEXT NOT NULL,
+          template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_by TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_automation_rules_category ON automation_rules(category);
+
+        ALTER TABLE runs ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
+        ALTER TABLE runs ADD COLUMN schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL;
+        ALTER TABLE runs ADD COLUMN ticket_id INTEGER;
+        CREATE INDEX IF NOT EXISTS idx_runs_ticket_id ON runs(ticket_id);
+      `),
+  },
 ];
 
 function migrate(db) {
