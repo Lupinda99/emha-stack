@@ -50,6 +50,24 @@ test("Gruppe → Nutzer: inaktive und adresslose werden übersprungen, Auslöser
   assert.match(nm.sent[0].text, /settings\.example\.test\/#\/konto/);
 });
 
+test("Anhang (z. B. doku's RMM-Monatsbericht-PDF) kommt beim Empfänger an", async () => {
+  nm.sent.length = 0;
+  const pdf = Buffer.from("%PDF-1.4 fake report").toString("base64");
+  const r = await call("POST", "/api/internal/notify", {
+    headers: H.INTERNAL,
+    body: payload({
+      actor: "anna", recipients: { users: ["ben"] },
+      attachments: [{ filename: "RMM-Monatsbericht.pdf", contentType: "application/pdf", contentBase64: pdf }],
+    }),
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.sent, 1);
+  assert.equal(nm.sent.length, 1);
+  assert.equal(nm.sent[0].attachments.length, 1);
+  assert.equal(nm.sent[0].attachments[0].filename, "RMM-Monatsbericht.pdf");
+  assert.equal(nm.sent[0].attachments[0].contentType, "application/pdf");
+});
+
 test("Unbekannter Nutzer wird gemeldet, nicht verschickt", async () => {
   const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ recipients: { users: ["niemand"] } }) });
   assert.deepEqual(r.data.skipped, [{ username: "niemand", reason: "unbekannt" }]);

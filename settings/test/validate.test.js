@@ -160,3 +160,38 @@ test("notify: Ereignis aus dem Katalog, Empfänger Pflicht, url nur http(s)", ()
   assert.ok(V.validateNotify({ app: "tickets", event: "tickets.assigned", recipients: {}, subject: "s", text: "t" }, getEvent).errors.recipients);
   assert.ok(V.validateNotify({ app: "tickets", event: "tickets.assigned", recipients: { users: ["a"] }, subject: "s", text: "t", url: "javascript:alert(1)" }, getEvent).errors.url);
 });
+
+// doku's RMM-Monatsbericht hängt sein PDF an notify() (Vertrag 5.3) statt an sendMail — dieselbe
+// Prüfung wie beim direkten Versand (parseAttachments), hier optional.
+test("notify: optionaler Anhang, dieselbe Prüfung wie beim direkten Versand", () => {
+  const withoutAttachment = V.validateNotify(
+    { app: "doku", event: "doku.rmm_report_monthly", recipients: { groups: ["tool-doku"] }, subject: "s", text: "t" }, getEvent
+  );
+  assert.equal(withoutAttachment.errors, undefined);
+  assert.deepEqual(withoutAttachment.value.attachments, []);
+
+  const pdf = Buffer.from("%PDF-1.4 fake").toString("base64");
+  const withAttachment = V.validateNotify({
+    app: "doku", event: "doku.rmm_report_monthly", recipients: { groups: ["tool-doku"] }, subject: "s", text: "t",
+    attachments: [{ filename: "Bericht.pdf", contentType: "application/pdf", contentBase64: pdf }],
+  }, getEvent);
+  assert.equal(withAttachment.errors, undefined);
+  assert.equal(withAttachment.value.attachments.length, 1);
+  assert.equal(withAttachment.value.attachments[0].filename, "Bericht.pdf");
+  assert.equal(withAttachment.value.attachments[0].contentType, "application/pdf");
+  assert.ok(Buffer.isBuffer(withAttachment.value.attachments[0].content));
+
+  const big = Buffer.alloc(10 * 1024 * 1024 + 1).toString("base64");
+  const tooBig = V.validateNotify({
+    app: "doku", event: "doku.rmm_report_monthly", recipients: { groups: ["tool-doku"] }, subject: "s", text: "t",
+    attachments: [{ filename: "a.bin", contentBase64: big }],
+  }, getEvent);
+  assert.ok(tooBig.errors.attachments);
+});
+
+test("Ereigniskatalog: doku.rmm_report_monthly ist registriert, Vorgabe aus", () => {
+  const e = getEvent("doku.rmm_report_monthly");
+  assert.ok(e);
+  assert.equal(e.app, "doku");
+  assert.equal(e.mail, false);
+});

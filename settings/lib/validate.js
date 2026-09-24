@@ -302,6 +302,37 @@ function messageIdList(v) {
   return list.map((x) => line(x, 500)).filter((x) => /^<[^<>\s]+>$/.test(x)).slice(0, 50);
 }
 
+// Anhänge aus base64 (Vertrag 5.2/5.3) — geteilt zwischen validateSend (Aufrufer schickt fertige
+// Anhänge) und validateNotify (Aufrufer wie doku/lib/rmm-monthly-report-routes.js hängt ein PDF an
+// eine Benachrichtigung). Schreibt `out.attachments`/`errors.attachments`, liefert die Gesamtgröße.
+function parseAttachments(src, out, errors) {
+  out.attachments = [];
+  if (src.attachments !== undefined && !Array.isArray(src.attachments)) {
+    errors.attachments = "attachments muss eine Liste sein.";
+    return 0;
+  }
+  let total = 0;
+  for (const a of Array.isArray(src.attachments) ? src.attachments.slice(0, 20) : []) {
+    const filename = line(a && a.filename, 200).replace(/[\\/]/g, "_");
+    const contentType = line(a && a.contentType, 100) || "application/octet-stream";
+    const b64 = typeof (a && a.contentBase64) === "string" ? a.contentBase64.replace(/\s+/g, "") : "";
+    if (!filename || !b64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) {
+      errors.attachments = "Anhang ohne Dateinamen oder mit ungültigem Inhalt.";
+      break;
+    }
+    if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
+      errors.attachments = `Ungültiger Inhaltstyp bei ${filename}.`;
+      break;
+    }
+    const content = Buffer.from(b64, "base64");
+    total += content.length;
+    out.attachments.push({ filename, contentType, content });
+  }
+  if (Array.isArray(src.attachments) && src.attachments.length > 20) errors.attachments = "Höchstens 20 Anhänge.";
+  if (total > MAX_ATTACHMENT_TOTAL) errors.attachments = "Anhänge zusammen höchstens 10 MB.";
+  return total;
+}
+
 function validateSend(input) {
   const src = input && typeof input === "object" ? input : {};
   const errors = {};
@@ -332,26 +363,7 @@ function validateSend(input) {
     if (ids.length) value.inReplyTo = ids[0];
     else errors.inReplyTo = "In-Reply-To muss eine Message-ID in <…> sein.";
   }
-  if (src.attachments !== undefined && !Array.isArray(src.attachments)) errors.attachments = "attachments muss eine Liste sein.";
-  let total = 0;
-  for (const a of Array.isArray(src.attachments) ? src.attachments.slice(0, 20) : []) {
-    const filename = line(a && a.filename, 200).replace(/[\\/]/g, "_");
-    const contentType = line(a && a.contentType, 100) || "application/octet-stream";
-    const b64 = typeof (a && a.contentBase64) === "string" ? a.contentBase64.replace(/\s+/g, "") : "";
-    if (!filename || !b64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) {
-      errors.attachments = "Anhang ohne Dateinamen oder mit ungültigem Inhalt.";
-      break;
-    }
-    if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
-      errors.attachments = `Ungültiger Inhaltstyp bei ${filename}.`;
-      break;
-    }
-    const content = Buffer.from(b64, "base64");
-    total += content.length;
-    value.attachments.push({ filename, contentType, content });
-  }
-  if (Array.isArray(src.attachments) && src.attachments.length > 20) errors.attachments = "Höchstens 20 Anhänge.";
-  if (total > MAX_ATTACHMENT_TOTAL) errors.attachments = "Anhänge zusammen höchstens 10 MB.";
+  parseAttachments(src, value, errors);
   return result(value, errors);
 }
 
@@ -387,6 +399,9 @@ function validateNotify(input, getEvent) {
       errors.url = "url muss mit http(s):// beginnen.";
     }
   }
+  // Optionaler Anhang (Vertrag 5.3, z. B. doku's RMM-Monatsbericht): dieselbe Prüfung wie beim
+  // direkten Versand, hier optional — die meisten notify()-Aufrufer schicken keinen.
+  parseAttachments(src, value, errors);
   return result(value, errors);
 }
 

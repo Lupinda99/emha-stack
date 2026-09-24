@@ -649,6 +649,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
+  // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
+  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(renderRmmMonthlyReports());
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
   if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
   // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
@@ -906,6 +908,7 @@ function dokuStartMoreMenuHtml() {
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
     { label: "Geräte-Vorlagen", href: "#/vorlagen" },
     { label: "Änderungsverlauf", href: "#/verlauf" },
+    { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
     { group: "Verwaltung" },
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },

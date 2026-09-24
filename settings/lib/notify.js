@@ -129,7 +129,10 @@ function mailFor(n, u) {
   const lines = [n.text];
   if (n.url) lines.push("", `Öffnen: ${n.url}`);
   lines.push("", "-- ", `Diese Benachrichtigung kommt aus „${appLabel}“.`, `Abschalten oder ändern: ${settingsUrl()}/#/konto`);
-  return { app: n.app, to: [u.email], cc: [], subject: n.subject, text: lines.join("\n"), references: [], attachments: [] };
+  // n.attachments kommt aus validateNotify (parseAttachments) — bereits geprüft (Dateiname,
+  // Inhaltstyp, Gesamtgröße), hier nur durchgereicht. Jeder Empfänger bekommt denselben Anhang;
+  // notify() ist nicht dafür gedacht, je Empfänger unterschiedliche Dateien zu verschicken.
+  return { app: n.app, to: [u.email], cc: [], subject: n.subject, text: lines.join("\n"), references: [], attachments: n.attachments || [] };
 }
 
 // sendFn(msg) → { ok, error? } (connector.send mit gebundener DB).
