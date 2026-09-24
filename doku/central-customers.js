@@ -217,18 +217,55 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
 // nichts geschrieben.
 //
 // Gruppiert nach dem, was doku tatsächlich strukturiert hat (kein Erfinden von Kontaktfeldern, die
-// es nicht gibt): `domaenen_admin` ist der einzige Personenbezug, den network_overview kennt (nur
-// ein Name, kein Telefon/E-Mail — emergency zeigt den Kontakt entsprechend unvollständig an und der
-// Nutzer ergänzt ihn). `devices` fasst Rack- und General-Geräte zusammen (Kritische Systeme/Server,
+// es nicht gibt): `devices` fasst Rack- und General-Geräte zusammen (Kritische Systeme/Server,
 // darunter auch Firewalls — am Gerätetyp erkennbar, kein eigener Datensatztyp in doku). `network`,
 // `backup`, `m365` kommen je Standort aus network_overview. `providers` ist die Zugänge-Kategorie
 // "provider" (Anbieter/Kundennummer/Portal, nie Benutzer/Passwort).
-async function buildEmergencyFacts(pool, centralId, { domain = "localhost" } = {}) {
+//
+// `contacts` (Live-Test-Befund K2, 2026-09-24): NICHT mehr `domaenen_admin` je Standort — das ist
+// ein Login (z. B. "MUSTERBAU\admin.it"), keine Person für den Notfall. Stattdessen die
+// Ansprechpartner aus dem zentralen Kundenstamm (customers, GET /api/internal/customers/:id/
+// contacts), die bereits Name/Rolle/Telefon/Mobil/E-Mail/Hauptkontakt kennen. `fetchCentralContacts`
+// kommt als optionale Abhängigkeit herein (server.js reicht die echte HTTP-Anbindung durch,
+// central-customers.test.js einen Mock) — fehlt sie oder schlägt der Aufruf fehl, bleibt `contacts`
+// leer; der Rest der Fakten (Geräte/Netz/Backup/M365/Dienstleister) wird davon nie abgebrochen.
+async function fetchCentralContactsSafe(fetchCentralContacts, centralId) {
+  if (typeof fetchCentralContacts !== "function") return [];
+  try {
+    const rows = await fetchCentralContacts(centralId);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+// Kundenstamm-Kontakt (contactOut aus customers/server.js: id, name, role, email, phone, mobile,
+// isPrimary, deletedAt, …) -> emergency-Fakt. Gelöschte Kontakte fehlen bereits in der Antwort des
+// Kundenstamms (contactsOf dort filtert deleted_at IS NULL) — der Filter hier ist die zweite
+// Bremse, falls sich das je ändert. Hauptansprechpartner zuerst: die Kundenstamm-Antwort ist zwar
+// bereits so sortiert, hier zusätzlich, damit sich niemand auf die Aufrufreihenfolge verlassen muss.
+function mapCentralContacts(rows, centralId, domain) {
+  return rows
+    .filter((c) => c && !c.deletedAt)
+    .map((c) => ({
+      key: `kst:${c.id}`,
+      name: c.name || "",
+      role: c.role || "Ansprechpartner",
+      phone: c.phone || c.mobile || "",
+      phoneAlt: c.phone ? c.mobile || "" : "",
+      email: c.email || "",
+      primary: !!c.isPrimary,
+      url: `https://customers.${domain}/#/kunden/${encodeURIComponent(centralId)}`,
+    }))
+    .sort((a, b) => Number(b.primary) - Number(a.primary));
+}
+
+async function buildEmergencyFacts(pool, centralId, { domain = "localhost", fetchCentralContacts } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
   const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}${hash}`;
 
-  const [locRes, rackRes, generalRes, providerRes] = await Promise.all([
+  const [locRes, rackRes, generalRes, providerRes, contactRows] = await Promise.all([
     pool.query(
       `SELECT l.id, l.name,
               coalesce(n.oeffentliche_ip, '')  AS oeffentliche_ip,
@@ -237,7 +274,6 @@ async function buildEmergencyFacts(pool, centralId, { domain = "localhost" } = {
               coalesce(n.gateway, '')          AS gateway,
               coalesce(n.dns, '')              AS dns,
               coalesce(n.domaene, '')          AS domaene,
-              coalesce(n.domaenen_admin, '')   AS domaenen_admin,
               coalesce(n.backup, '')           AS backup,
               coalesce(n.mailsystem, '')       AS mailsystem,
               coalesce(n.azure_connect, '')    AS azure_connect,
@@ -267,17 +303,15 @@ async function buildEmergencyFacts(pool, centralId, { domain = "localhost" } = {
         ORDER BY anwendung, id`,
       [customerId]
     ),
+    fetchCentralContactsSafe(fetchCentralContacts, centralId),
   ]);
 
-  const contacts = [];
+  const contacts = mapCentralContacts(contactRows, centralId, domain);
   const network = [];
   const backup = [];
   const m365 = [];
   for (const l of locRes.rows) {
     const hasNetwork = l.oeffentliche_ip || l.ip_adressbereich || l.dhcp_bereich || l.gateway || l.dns || l.domaene;
-    if (l.domaenen_admin) {
-      contacts.push({ key: `loc:${l.id}:admin`, name: l.domaenen_admin, role: `Domänen-Admin (${l.name})`, url: deep("#/kunde") });
-    }
     if (hasNetwork) {
       network.push({
         key: `loc:${l.id}:internet`,
@@ -1003,7 +1037,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die drei bekannten Pfade (summary, devices, users) werden von dieser Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts }) {
   return function internalCustomersMiddleware(req, res, next) {
     const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts)$/.exec(req.path);
     if (!m) return next();
@@ -1022,7 +1056,7 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
         : m[2] === "users"
           ? buildUsers(pool, centralId)
           : m[2] === "emergency-facts"
-            ? buildEmergencyFacts(pool, centralId, { domain })
+            ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
             : buildDevices(pool, centralId, { domain });
     // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
     // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle

@@ -75,22 +75,33 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   (Übersichtstabelle plus Detailblock je System), Szenarien (Sofortmaßnahmen, „Auf keinen
   Fall“, Eskalation), Anhang Änderungsprotokoll.
 - **Demo-Daten**: `node seed-demo.js` (siehe unten).
-- **doku-Übernahme** (Paket K, 2026-09-24): im Reiter „Handbuch" der Knopf „Aus doku übernehmen"
-  (nur mit angebundenem Kundenstamm und einem in doku bekannten Kunden). Holt über einen internen
-  doku-Endpunkt (`GET /api/internal/customers/:centralId/emergency-facts`, Geheimnis
-  `CUSTOMERS_INTERNAL_SECRET` — dasselbe wie beim Kundenstamm-Abgleich, kein neues) Ansprechpartner
-  (Domänen-Admin je Standort), kritische Systeme/Server (inkl. erkennbarer Firewalls), Internet-
-  anschluss, Backup, Microsoft-365/Cloud-Angaben und Dienstleister — **nie** Passwörter oder ein
-  verschlüsseltes Feld (doku wählt die Spalten dafür bewusst eng aus, kein `SELECT *`). Vor der
-  Übernahme steht eine Vorschau: neue Einträge, geänderte Einträge (mit „bisher hier"-Vergleich)
-  und unveränderte werden gruppiert angezeigt; übernommen wird nur, was angehakt und bestätigt
-  wurde — nichts wird ohne Klick geschrieben oder überschrieben. Jeder übernommene Kontakt/System
-  behält einen Rückverweis (`source_url`) auf die passende Stelle in doku (Standort, Geräteakte
-  oder Zugänge), sichtbar als kleiner Link in der jeweiligen Tabellenzeile. Ein Doppel-Import
-  überschreibt denselben Eintrag (erkannt am doku-Schlüssel `source_key`) statt ihn zu duplizieren;
-  von Hand gepflegte Zusatzfelder (Telefonnummer eines Kontakts, Wiederanlaufschritte/RTO/RPO/
-  Kritikalität eines Systems) bleiben dabei unangetastet — nur die aus doku stammenden Felder
-  werden aktualisiert.
+- **doku-Übernahme** (Paket K, 2026-09-24; Kontakte korrigiert K2, 2026-09-24 Live-Test-Befund): im
+  Reiter „Handbuch" der Knopf „Aus doku übernehmen" (nur mit angebundenem Kundenstamm und einem in
+  doku bekannten Kunden). Holt über einen internen doku-Endpunkt (`GET /api/internal/customers/
+  :centralId/emergency-facts`, Geheimnis `CUSTOMERS_INTERNAL_SECRET` — dasselbe wie beim
+  Kundenstamm-Abgleich, kein neues) Ansprechpartner, kritische Systeme/Server (inkl. erkennbarer
+  Firewalls), Internetanschluss, Backup, Microsoft-365/Cloud-Angaben und Dienstleister — **nie**
+  Passwörter oder ein verschlüsseltes Feld (doku wählt die Spalten dafür bewusst eng aus, kein
+  `SELECT *`). **Ansprechpartner kommen seit K2 aus dem zentralen Kundenstamm** (Name, Rolle,
+  Telefon, Telefon (alt), E-Mail, Hauptansprechpartner zuerst — doku holt sie server-seitig über
+  `GET /api/internal/customers/:id/contacts`, 3 s Zeitlimit, ist der Kundenstamm nicht erreichbar
+  bleibt nur diese eine Gruppe leer, der Rest der Übernahme geht unbeeinträchtigt weiter). Vorher
+  lieferte diese Gruppe das Domänen-Admin-**Konto** je Standort (z. B. „MUSTERBAU\admin.it") — ein
+  Login, keine Person für den Notfall; das entfällt jetzt vollständig. Vor der Übernahme steht eine
+  Vorschau: neue Einträge, geänderte Einträge (mit „bisher hier"-Vergleich) und unveränderte werden
+  gruppiert angezeigt; übernommen wird nur, was angehakt und bestätigt wurde — nichts wird ohne
+  Klick geschrieben oder überschrieben. Jeder übernommene Kontakt/System behält einen Rückverweis
+  (`source_url`) auf die passende Stelle — bei Kontakten die Kundenakte im Kundenstamm, bei
+  Systemen/Geräten die Geräteakte, den Standort oder die Zugänge in doku —, sichtbar als kleiner
+  Link in der jeweiligen Tabellenzeile. Ein Doppel-Import überschreibt denselben Eintrag (erkannt am
+  Schlüssel `source_key`, bei Kontakten `kst:<Kundenstamm-Kontakt-ID>`) statt ihn zu duplizieren; bei
+  Kontakten werden Rolle/Name/Telefon/Telefon (alt)/E-Mail aktualisiert, bei Systemen die
+  entsprechenden doku-Felder — von Hand gepflegte Zusatzfelder (Verfügbarkeitszeiten und ob ein
+  Kontakt Hauptkontakt ist, Wiederanlaufschritte/RTO/RPO/Kritikalität eines Systems) bleiben dabei
+  unangetastet. **Alte, vor K2 übernommene Domänen-Admin-Kontakte** (Schlüssel `loc:<id>:admin`)
+  liefert doku nicht mehr als Fakt — sie werden nie automatisch gelöscht, sondern in der Vorschau
+  als „nicht mehr in der Quelle" markiert, damit sie jemand bei Bedarf selbst über die reguläre
+  Kontaktverwaltung entfernt.
 - **Aktualitäts-Hinweis**: beim Öffnen des Handbuch-Reiters fragt die Oberfläche mit kurzem
   Zeitlimit (3 s) ab, ob sich die Fakten in doku seit der letzten Übernahme geändert haben
   (Vergleich über eine Prüfsumme der übernommenen Fakten, `lib/doku-import.js`). Ist doku nicht

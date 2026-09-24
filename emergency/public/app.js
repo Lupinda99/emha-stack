@@ -854,6 +854,21 @@ function dokuImportItemHtml(it) {
   </li>`;
 }
 
+// Alte "loc:*:admin"-Kontakte, die vor K2 (2026-09-24) übernommen wurden: doku liefert sie nicht
+// mehr als Fakt (Domänen-Admin-KONTO, keine Person). Nur eine informative Liste, keine
+// Auswahl-Checkbox — nichts wird hier automatisch geschrieben oder gelöscht (Auftrag), der Nutzer
+// entfernt so einen Kontakt bei Bedarf selbst über die reguläre Kontaktverwaltung (Reiter Kontakte).
+function orphanedContactsHtml(orphaned) {
+  if (!orphaned || orphaned.length === 0) return "";
+  return `<section class="card" style="margin-bottom:var(--space-3)">
+    <div class="card-head"><h2>Nicht mehr in der Quelle</h2></div>
+    <p class="muted" style="margin:var(--space-2) 0 var(--space-2)">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — doku liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
+    <ul style="list-style:none; margin:0; padding:0">${orphaned
+      .map((c) => `<li style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">${escapeHtml(c.name || "—")} — ${escapeHtml(c.role || "—")}</li>`)
+      .join("")}</ul>
+  </section>`;
+}
+
 async function openDokuImportDialog(customerId) {
   let preview;
   try {
@@ -863,7 +878,8 @@ async function openDokuImportDialog(customerId) {
     return;
   }
   const groups = groupDokuPreview(preview);
-  if (groups.length === 0) {
+  const orphaned = preview.orphanedContacts || [];
+  if (groups.length === 0 && orphaned.length === 0) {
     stackDialog.notice("Keine neuen oder geänderten Fakten in doku gefunden.");
     return;
   }
@@ -871,10 +887,10 @@ async function openDokuImportDialog(customerId) {
     `<h2>Aus doku übernehmen</h2>
      <form id="doku-import-form">
        <p class="muted">Vorschau der Fakten aus doku — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
-       <div class="cluster" style="margin:var(--space-2) 0">
+       ${groups.length > 0 ? `<div class="cluster" style="margin:var(--space-2) 0">
          <button type="button" class="btn btn-ghost" id="doku-select-all">Alle auswählen</button>
          <button type="button" class="btn btn-ghost" id="doku-select-none">Keine auswählen</button>
-       </div>
+       </div>` : ""}
        ${groups
          .map(
            (g) => `<section class="card" style="margin-bottom:var(--space-3)">
@@ -883,23 +899,27 @@ async function openDokuImportDialog(customerId) {
             </section>`
          )
          .join("")}
+       ${orphanedContactsHtml(orphaned)}
        <p id="doku-import-error" class="field-error" role="alert"></p>
        <div class="actions">
-         <button type="button" class="btn btn-ghost" id="doku-import-cancel">Abbrechen</button>
-         <button type="submit" class="btn btn-primary">Ausgewählte übernehmen</button>
+         <button type="button" class="btn btn-ghost" id="doku-import-cancel">${groups.length > 0 ? "Abbrechen" : "Schließen"}</button>
+         ${groups.length > 0 ? `<button type="submit" class="btn btn-primary">Ausgewählte übernehmen</button>` : ""}
        </div>
      </form>`,
     { wide: true }
   );
   overlay.querySelector("#doku-import-cancel").addEventListener("click", () => overlay.close());
-  overlay.querySelector("#doku-select-all").addEventListener("click", () => {
+  // Ohne neue/geänderte Fakten (nur die "Nicht mehr in der Quelle"-Liste) gibt es weder die
+  // Auswahl-Knöpfe noch den Absenden-Knopf — nur "Schließen" oben.
+  overlay.querySelector("#doku-select-all")?.addEventListener("click", () => {
     overlay.querySelectorAll('input[name="doku-import-key"]').forEach((cb) => (cb.checked = true));
   });
-  overlay.querySelector("#doku-select-none").addEventListener("click", () => {
+  overlay.querySelector("#doku-select-none")?.addEventListener("click", () => {
     overlay.querySelectorAll('input[name="doku-import-key"]').forEach((cb) => (cb.checked = false));
   });
   overlay.querySelector("#doku-import-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (groups.length === 0) return;
     const errEl = overlay.querySelector("#doku-import-error");
     errEl.textContent = "";
     const keys = [...overlay.querySelectorAll('input[name="doku-import-key"]:checked')].map((cb) => cb.value);

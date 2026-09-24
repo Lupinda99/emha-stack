@@ -128,6 +128,28 @@ app.get("/readyz", async (req, res) => {
 // Hoisting, auf das sich /metrics weiter unten schon verlässt).
 const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
 const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+
+// Ansprechpartner aus dem Kundenstamm für buildEmergencyFacts (Notfallplan-Übernahme, K2,
+// 2026-09-24 Live-Test-Befund): dieselbe interne Route, mit der auch der Kundenstamm-Abgleich und
+// die Kundenakte selbst ihre Kontakte holen (customers/server.js, GET /api/internal/customers/:id/
+// contacts). Reines Lesen, 3 s Zeitlimit — schlägt der Aufruf fehl (Kundenstamm down, Zeitlimit,
+// kein Secret), liefert diese Funktion eine leere Liste statt zu werfen: central-customers.js'
+// buildEmergencyFacts darf davon nie die übrigen Fakten (Geräte/Netz/Backup/M365) mit abbrechen.
+async function fetchCentralContacts(centralId) {
+  if (!CUSTOMERS_INTERNAL_SECRET || !centralId) return [];
+  try {
+    const res = await fetch(`${CUSTOMERS_URL.replace(/\/+$/, "")}/api/internal/customers/${encodeURIComponent(centralId)}/contacts`, {
+      headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "doku", accept: "application/json" },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.contacts) ? data.contacts : [];
+  } catch {
+    return [];
+  }
+}
+
 app.use(
   "/api/internal/customers",
   centralCustomers.internalCustomersRouter({
@@ -140,6 +162,7 @@ app.use(
     // Kachel Doku-Reifegrad (Uebersicht-Runde 2026-09-22). toolsApi entsteht erst weiter unten
     // (toolsRoutes.register) - die Pfeilfunktion wird aber erst beim Request ausgewertet.
     completenessScore: (customerId) => toolsApi.completenessScore(customerId),
+    fetchCentralContacts,
   })
 );
 

@@ -645,10 +645,15 @@ function createApp() {
   // ist — hier steht nur Auth, Laden der lokalen Zeilen und das Schreiben nach Bestätigung. Nichts
   // wird ohne einen vom Nutzer ausgewählten Schlüssel geschrieben (Vorschau zuerst, Auftrag Punkt 1).
   const dokuImportQ = {
+    // Telefon/Telefon (alt)/E-Mail/Hauptkontakt kommen seit K2 (2026-09-24) aus dem Kandidaten
+    // (lib/doku-import.js' buildCandidates, Quelle: Kundenstamm-Kontakte via doku) statt fest '' /
+    // 0 zu sein. `availability` bleibt lokal gepflegt (kein doku-Feld) und wird nie überschrieben.
     insertContact: db.prepare(
-      "INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary, source_key, source_url) VALUES (?, ?, ?, '', '', '', '', ?, 0, ?, ?)"
+      "INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary, source_key, source_url) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)"
     ),
-    updateContact: db.prepare("UPDATE contacts SET role = ?, name = ?, source_url = ? WHERE id = ?"),
+    // `is_primary` bleibt beim Aktualisieren unangetastet (siehe CONTACT_COMPARE_FIELDS in
+    // lib/doku-import.js) — wer hier als Hauptkontakt markiert ist, entscheidet weiter der Nutzer.
+    updateContact: db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, source_url = ? WHERE id = ?"),
     insertSystem: db.prepare(
       `INSERT INTO systems (customer_id, name, kind, criticality, location, depends_on, restart_order, recovery_steps, rto_hours, rpo_hours, backup_location, notes, source_key, source_url)
        VALUES (?, ?, ?, 'mittel', ?, '', ?, '', NULL, NULL, ?, ?, ?, ?)`
@@ -731,11 +736,11 @@ function createApp() {
       for (const c of preview.contacts) {
         if (!wanted.has(`contacts:${c.source_key}`) || c.status === "unveraendert") continue;
         if (c.existing) {
-          dokuImportQ.updateContact.run(c.fields.role, c.fields.name, c.source_url, c.existing.id);
+          dokuImportQ.updateContact.run(c.fields.role, c.fields.name, c.fields.phone || "", c.fields.phone_alt || "", c.fields.email || "", c.source_url, c.existing.id);
           updated++;
         } else {
           const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM contacts WHERE customer_id = ?").get(req.customer.id).n;
-          dokuImportQ.insertContact.run(req.customer.id, c.fields.role, c.fields.name, next, c.source_key, c.source_url);
+          dokuImportQ.insertContact.run(req.customer.id, c.fields.role, c.fields.name, c.fields.phone || "", c.fields.phone_alt || "", c.fields.email || "", next, c.fields.is_primary ? 1 : 0, c.source_key, c.source_url);
           added++;
         }
       }

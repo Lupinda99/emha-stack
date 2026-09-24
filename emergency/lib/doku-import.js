@@ -4,6 +4,10 @@
 // Kandidaten für die Tabellen `contacts`/`systems` um und vergleicht sie mit dem, was hier schon
 // steht (erkannt am doku-Schlüssel `source_key`, siehe lib/db.js Migration 3).
 //
+// K2 (2026-09-24, Live-Test-Befund): `facts.contacts` kommt seither aus dem zentralen Kundenstamm
+// (nicht mehr aus dem Domänen-Admin-Konto je Standort) und trägt Telefon/Telefon (alt)/E-Mail/
+// Hauptkontakt mit — siehe buildCandidates unten.
+//
 // Reine Logik, keine Datenbankzugriffe außer den beiden übergebenen Zeilenlisten (existingContacts/
 // existingSystems) — dieselbe Trennung wie doku/central-customers.js: server.js lädt, diese Datei
 // entscheidet, api.test.js prüft die Entscheidung ohne echte SQLite-Datei.
@@ -119,11 +123,24 @@ function lines(pairs) {
 
 // Jeder Kandidat trägt `fields` (was in die Tabelle geschrieben wird), `source_key`/`source_url`
 // und — nur bei Systemen — `category`/`categoryLabel` für die Gruppierung in der Vorschau.
+//
+// Kontakte (K2, 2026-09-24): doku liefert die Fakten seit der Umstellung auf den Kundenstamm
+// zusätzlich mit `phone`/`phoneAlt`/`email`/`primary` (vorher nur `role`/`name`, aus dem
+// Domänen-Admin-Feld je Standort). `is_primary` wird nur beim NEU-Anlegen gesetzt (server.js) —
+// beim Aktualisieren bleibt, wer hier als Hauptkontakt markiert ist, unangetastet (siehe
+// CONTACT_COMPARE_FIELDS unten, die is_primary bewusst nicht enthalten).
 function buildCandidates(facts) {
   const contacts = (facts.contacts || []).map((c) => ({
     source_key: c.key,
     source_url: c.url || "",
-    fields: { role: String(c.role || "").slice(0, 80), name: String(c.name || "").slice(0, 120) },
+    fields: {
+      role: String(c.role || "").slice(0, 80),
+      name: String(c.name || "").slice(0, 120),
+      phone: String(c.phone || "").slice(0, 60),
+      phone_alt: String(c.phoneAlt || "").slice(0, 60),
+      email: String(c.email || "").slice(0, 200),
+      is_primary: !!c.primary,
+    },
   }));
 
   const systems = [];
@@ -223,9 +240,12 @@ function buildCandidates(facts) {
 
 // Vergleichsfelder je Tabelle: weicht eines davon vom vorhandenen Eintrag ab, gilt er als
 // "geändert" — nur diese Felder werden bei einer Übernahme überschrieben (server.js), alles
-// andere (Telefon, RTO/RPO, Kritikalität, Wiederanlaufschritte …) bleibt, was jemand hier von Hand
-// gepflegt hat.
-const CONTACT_COMPARE_FIELDS = ["role", "name"];
+// andere (Verfügbarkeit, Reihenfolge, ob Hauptkontakt, RTO/RPO, Kritikalität, Wiederanlaufschritte
+// …) bleibt, was jemand hier von Hand gepflegt hat. Bei Kontakten jetzt zusätzlich Telefon/
+// Telefon (alt)/E-Mail (K2, 2026-09-24) — `is_primary` bleibt bewusst außen vor, weil server.js
+// es beim Aktualisieren nie überschreibt (nur beim Neuanlegen gesetzt); es in den Vergleich
+// aufzunehmen würde "geändert" melden, obwohl eine Übernahme daran gar nichts ändern würde.
+const CONTACT_COMPARE_FIELDS = ["role", "name", "phone", "phone_alt", "email"];
 const SYSTEM_COMPARE_FIELDS = ["name", "kind", "location", "notes", "backup_location"];
 
 function diffRows(candidates, existingBySourceKey, compareFields) {
@@ -237,6 +257,20 @@ function diffRows(candidates, existingBySourceKey, compareFields) {
   });
 }
 
+// Alte, vor der Umstellung auf Kundenstamm-Kontakte übernommene "loc:<id>:admin"-Kontakte
+// (Domänen-Admin je Standort): doku liefert sie seit K2 nicht mehr als Kontakt-Fakt, sie bleiben
+// also für immer "nicht in den aktuellen Kandidaten". Nichts wird deswegen automatisch gelöscht
+// (Auftrag: nur eine bewusste Nutzerhandlung schreibt/löscht) — buildPreview markiert sie nur, die
+// Oberfläche zeigt sie als "nicht mehr in der Quelle", der Nutzer löscht sie selbst über die
+// reguläre Kontaktverwaltung.
+const LEGACY_ADMIN_CONTACT_KEY = /^loc:[^:]+:admin$/;
+function orphanedAdminContacts(existingContacts, candidates) {
+  const currentKeys = new Set(candidates.map((c) => c.source_key));
+  return (existingContacts || [])
+    .filter((c) => c.source_key && LEGACY_ADMIN_CONTACT_KEY.test(c.source_key) && !currentKeys.has(c.source_key))
+    .map((c) => ({ id: c.id, source_key: c.source_key, role: c.role, name: c.name }));
+}
+
 // `existingContacts`/`existingSystems`: Zeilen aus der lokalen Datenbank (SELECT * — dürfen also
 // mehr Felder tragen, als hier verglichen wird).
 function buildPreview(facts, existingContacts, existingSystems) {
@@ -246,6 +280,7 @@ function buildPreview(facts, existingContacts, existingSystems) {
   return {
     contacts: diffRows(contacts, contactsByKey, CONTACT_COMPARE_FIELDS),
     systems: diffRows(systems, systemsByKey, SYSTEM_COMPARE_FIELDS),
+    orphanedContacts: orphanedAdminContacts(existingContacts, contacts),
     checksum: checksumOf(facts),
   };
 }
@@ -258,4 +293,5 @@ module.exports = {
   buildPreview,
   mapDeviceKind,
   isFirewall,
+  orphanedAdminContacts,
 };
