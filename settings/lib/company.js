@@ -7,6 +7,9 @@ const { defaultHours } = require("./validate");
 function emptyCompany() {
   return {
     name: "", street: "", zip: "", city: "", country: "Deutschland", phone: "", email: "", website: "", vatId: "",
+    // Datenschutzerklaerung-URL (Bugfix 2026-09-24): fuer den Fuss des Kundenportals -- ohne
+    // gesetzte URL bleibt dort einfach kein Link.
+    privacyUrl: "",
     timezone: "Europe/Berlin", hours: defaultHours(), senderName: "", signature: "",
   };
 }

@@ -251,6 +251,33 @@ function createApp(options = {}) {
     return Promise.resolve();
   }
 
+  // Bugfix 2026-09-24: Datenschutz-Link im Fuss -- derselbe enge, lesende Weg wie das
+  // Firmenlogo (PORTAL_API_SECRET, settings/server.js), kein neues Geheimnis. Oeffentlich
+  // (kein requireSession), damit der Link auch vor der Anmeldung erscheint. Kein Zwischen-
+  // speicher -- die Antwort ist ein einzelnes, winziges JSON-Feld, settings bleibt die einzige
+  // Quelle der Wahrheit; bei jeder Stoerung bleibt der Link einfach weg, nie ein Absturz.
+  const SETTINGS_URL = String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, "");
+  async function fetchPrivacyUrl() {
+    const secret = process.env.PORTAL_API_SECRET || "";
+    if (!secret) return null;
+    try {
+      const res = await fetch(`${SETTINGS_URL}/api/internal/company/privacy-url`, {
+        headers: { "X-Internal-Auth": secret },
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      const url = data && typeof data.url === "string" ? data.url.trim() : "";
+      return /^https?:\/\//i.test(url) ? url : null;
+    } catch {
+      return null; // settings nicht erreichbar -- der Link bleibt einfach weg.
+    }
+  }
+  app.get("/api/public-config", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ privacyUrl: await fetchPrivacyUrl() });
+  });
+
   app.post("/api/login", (req, res) => {
     const email = normalizeEmail((req.body || {}).email);
     // Immer dieselbe Antwort, sofort -- die eigentliche Arbeit läuft NACH dem Response, damit

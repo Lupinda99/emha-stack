@@ -54,6 +54,7 @@ function validateCompany(input) {
     phone: line(src.phone, 60),
     email: line(src.email, 254).toLowerCase(),
     website: line(src.website, 300),
+    privacyUrl: line(src.privacyUrl, 300),
     vatId: line(src.vatId, 40).toUpperCase().replace(/\s+/g, ""),
     timezone: "Europe/Berlin",
     senderName: line(src.senderName, 120),
@@ -70,6 +71,16 @@ function validateCompany(input) {
       value.website = w;
     } catch {
       errors.website = "Keine gültige Adresse (z. B. https://www.beispiel.de).";
+    }
+  }
+  if (value.privacyUrl) {
+    const pw = /^https?:\/\//i.test(value.privacyUrl) ? value.privacyUrl : `https://${value.privacyUrl}`;
+    try {
+      const pu = new URL(pw);
+      if (!pu.hostname.includes(".")) throw new Error("x");
+      value.privacyUrl = pw;
+    } catch {
+      errors.privacyUrl = "Keine gültige Adresse (z. B. https://www.beispiel.de/datenschutz).";
     }
   }
   if (value.vatId && !/^[A-Z]{2}[0-9A-Z]{2,13}$/.test(value.vatId)) errors.vatId = "USt-ID beginnt mit dem Länderkürzel, z. B. DE123456789.";

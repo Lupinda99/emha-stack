@@ -114,6 +114,10 @@ test("GET /contacts/:id: der signierte Kontext lässt sich mit PORTAL_CONTEXT_SE
   assert.equal(payload.customerCentralId, customer.id);
   assert.equal(payload.scope, "all");
   assert.equal(payload.portalEnabledAt, r.data.customer.portalEnabledAt);
+  // Bugfix 2026-09-24, Befund 4: tickets braucht die Kontaktadresse fuer Melder-E-Mail eines im
+  // Portal angelegten Tickets, nie aus dem Rumpf -- sie reist NUR hier, in der signierten
+  // Nutzlast, mit.
+  assert.equal(payload.email, "petra@ostermann.example");
 
   // Falsches Geheimnis (z. B. ein anderer Dienst ohne PORTAL_CONTEXT_SECRET, oder ein Angreifer, der
   // das Portal kompromittiert hat -- das Portal selbst kennt dieses Geheimnis nie): kein Kontext.

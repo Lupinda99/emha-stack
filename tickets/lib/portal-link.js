@@ -43,4 +43,19 @@ function portalContactForTicket(ticket, { contacts, portalEnabled, portalEnabled
   return findPortalContact(ticket, contacts);
 }
 
-module.exports = { ticketVisibleInPortal, findPortalContact, portalContactForTicket };
+// Ticketakte (Bugfix 2026-09-24, Befund 5): der Zustand fuer die Anzeige des Schalters "Im
+// Kundenportal sichtbar" -- vier Zustaende statt nur des rohen Merkers `portal_visible`, weil
+// ein Ticket NACH dem Stichtag automatisch sichtbar ist (VISIBLE_SQL in lib/portal-internal.js)
+// und der Schalter dafuer gar nichts mehr bewirkt. Reihenfolge wichtig: der Stichtag geht vor
+// dem Merker -- ein neues Ticket zeigt "stichtag" (Schalter deaktiviert), auch wenn
+// portal_visible zufaellig 0 ist; erst VOR dem Stichtag entscheidet der Merker zwischen
+// "freigegeben" und "nicht_sichtbar".
+function portalVisibilityState(ticket, { portalEnabled, portalEnabledAt } = {}) {
+  if (!portalEnabled) return "kein_portal";
+  const createdAt = Number(ticket && ticket.created_at);
+  if (portalEnabledAt != null && Number.isFinite(createdAt) && createdAt >= Number(portalEnabledAt)) return "stichtag";
+  if (ticket && ticket.portal_visible) return "freigegeben";
+  return "nicht_sichtbar";
+}
+
+module.exports = { ticketVisibleInPortal, findPortalContact, portalContactForTicket, portalVisibilityState };

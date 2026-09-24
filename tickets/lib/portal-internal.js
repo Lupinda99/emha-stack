@@ -109,7 +109,7 @@ function registerPortalRoutes(
     if (!customer || !VIS.isActiveCustomerId(db, customer.id)) return null;
     return {
       localCustomerId: customer.id, contactId: payload.contactCentralId, scope: payload.scope,
-      portalEnabledAt: payload.portalEnabledAt, name: payload.name || null,
+      portalEnabledAt: payload.portalEnabledAt, name: payload.name || null, email: payload.email || null,
     };
   }
 
@@ -340,10 +340,12 @@ function registerPortalRoutes(
     const v = V.validatePortalTicket(req.body, portalCategories());
     if (v.error) return res.status(400).json({ error: v.error });
     const now = Date.now();
+    // Bugfix 2026-09-24, Befund 4: Melder = Kontaktname, Melder-E-Mail = Kontaktadresse -- beide
+    // kommen NUR aus dem signierten Kontext (ctx.name/ctx.email), nie aus dem Rumpf.
     const result = createTicket({
       value: {
         customerId: ctx.localCustomerId, contractId: null, title: v.value.title, description: v.value.description,
-        priority: v.value.priority, category: v.value.category, assignee: null, reporterName: null, reporterEmail: null,
+        priority: v.value.priority, category: v.value.category, assignee: null, reporterName: ctx.name || null, reporterEmail: ctx.email || null,
         dueAt: null, tagIds: [], templateId: null, contactCentralId: ctx.contactId,
       },
       source: "portal",
@@ -352,7 +354,7 @@ function registerPortalRoutes(
     });
     if (result.error) return res.status(result.status === 404 ? 404 : 400).json({ error: result.error });
     const ticket = result.ticket;
-    addEvent(ticket.id, null, "portal_created", {}, now);
+    addEvent(ticket.id, null, "portal_created", { contactName: ctx.name || null }, now);
 
     const files = req.files || [];
     for (const f of files) {
@@ -405,7 +407,7 @@ function registerPortalRoutes(
       } else {
         db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
       }
-      addEvent(ticket.id, null, "public_reply", { quelle: "portal" }, now);
+      addEvent(ticket.id, null, "public_reply", { quelle: "portal", author }, now);
       return info.lastInsertRowid;
     })();
 

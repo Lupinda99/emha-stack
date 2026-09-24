@@ -16,7 +16,9 @@ test("gültiger Kontext lässt sich verifizieren und liefert die Nutzlast zurüc
   const out = verify(token, SECRET, { now: now + 1000 });
   // Kundenportal Schritt 3: verify() liefert seither immer auch `name` zurück (null, wenn beim
   // Signieren keiner mitgegeben wurde) -- tickets braucht ihn als Autor einer Portal-Antwort.
-  assert.deepEqual(out, { ...BASE, name: null });
+  // Bugfix 2026-09-24, Befund 4: dieselbe Regel fuer `email` (Melder/Melder-E-Mail eines im
+  // Portal angelegten Tickets).
+  assert.deepEqual(out, { ...BASE, name: null, email: null });
 });
 
 test("der Kontaktname reist mit, wenn er beim Signieren mitgegeben wird, und wird auf 200 Zeichen gekappt", () => {
@@ -29,6 +31,18 @@ test("der Kontaktname reist mit, wenn er beim Signieren mitgegeben wird, und wir
   const tokenLong = sign({ ...BASE, name: long }, SECRET, { now });
   const outLong = verify(tokenLong, SECRET, { now });
   assert.equal(outLong.name.length, 200);
+});
+
+test("die Kontakt-E-Mail reist mit, wenn sie beim Signieren mitgegeben wird, und wird auf 254 Zeichen gekappt", () => {
+  const now = 1_000_000;
+  const token = sign({ ...BASE, email: "petra@ostermann.example" }, SECRET, { now });
+  const out = verify(token, SECRET, { now });
+  assert.equal(out.email, "petra@ostermann.example");
+
+  const long = "a".repeat(300) + "@example.com";
+  const tokenLong = sign({ ...BASE, email: long }, SECRET, { now });
+  const outLong = verify(tokenLong, SECRET, { now });
+  assert.equal(outLong.email.length, 254);
 });
 
 test("ein Kontext mit falschem Geheimnis wird abgelehnt", () => {

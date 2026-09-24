@@ -51,7 +51,7 @@ const MAX_UNIT_PRICE_CENTS = 100000000;
 const LINK_KINDS = ["bezug", "duplikat", "blockiert", "reklamation"];
 
 // Quellen eines Tickets — Bedingung einer Automatisierungsregel.
-const SOURCES = ["intern", "formular", "email", "wartungsplan"];
+const SOURCES = ["intern", "formular", "email", "wartungsplan", "portal"];
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/;
 

@@ -131,6 +131,9 @@ function createApp(options = {}) {
     // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
     // Mailversand-Pfad für die Anmeldemail (Betreff/Text baut settings selbst, siehe unten).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return next();
+    // Bugfix 2026-09-24: derselbe enge, lesende Weg wie das Firmenlogo -- der Datenschutz-Link
+    // im Fuss des Kundenportals braucht nur diese eine URL, kein neues Geheimnis.
+    if (req.method === "GET" && p === "/api/internal/company/privacy-url" && matches(portalSecretOf())) return next();
     if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return next();
     // Kundenportal Schritt 3: tickets benachrichtigt einen Portal-Kontakt über eine neue
     // Techniker-Antwort. Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_NOTIFY_SECRET --
@@ -334,6 +337,13 @@ function createApp(options = {}) {
   app.get("/api/internal/company", (req, res) => {
     const { configured, ...company } = getCompany(db);
     res.json({ ...company, configured, ...brandInfo() });
+  });
+
+  // Bugfix 2026-09-24: einziges Feld statt der ganzen Firma -- das Kundenportal bekommt nie
+  // mehr als diese URL (Adresse, Telefon, USt-ID, Signatur bleiben ihm verschlossen).
+  app.get("/api/internal/company/privacy-url", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({ url: getCompany(db).privacyUrl || null });
   });
 
   // --- Oberfläche: alle Mitarbeiter ---------------------------------------------------------------

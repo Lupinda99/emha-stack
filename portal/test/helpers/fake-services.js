@@ -218,6 +218,12 @@ async function startSettings(state) {
       res.end();
       return;
     }
+    // Bugfix 2026-09-24: Datenschutz-Link im Fuss (/api/public-config im Portal fragt das hier
+    // ab). state.privacyUrl steuert je Test, was "settings" gerade hinterlegt hat.
+    if (req.method === "GET" && url.pathname === "/api/internal/company/privacy-url") {
+      res.end(JSON.stringify({ url: state.privacyUrl || null }));
+      return;
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: "unbekannt" }));
   });

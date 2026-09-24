@@ -885,3 +885,56 @@ test("kein innerHTML in portal/public (Ticketinhalte nur als Text)", () => {
   }
   assert.deepEqual(bad, []);
 });
+
+// --- Bugfix 2026-09-24: Datenschutz-Link im Fuss ------------------------------------------------
+
+test("GET /api/public-config: ohne hinterlegte URL {privacyUrl:null}, ohne Anmeldung erreichbar", async () => {
+  state.privacyUrl = "";
+  const r = await call("GET", "/api/public-config");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { privacyUrl: null });
+});
+
+test("GET /api/public-config: liefert die von settings hinterlegte URL", async () => {
+  state.privacyUrl = "https://www.muster.de/datenschutz";
+  try {
+    const r = await call("GET", "/api/public-config");
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data, { privacyUrl: "https://www.muster.de/datenschutz" });
+  } finally {
+    state.privacyUrl = "";
+  }
+});
+
+// --- Bugfix 2026-09-24, Punkt 6: Seitenkopf "Neues Ticket" -------------------------------------
+// Nur eine Markup-Pruefung (kein Browser-Rendering noetig): `.view-header` ist eine
+// Flex-ZEILE (shared/tokens.css) -- Krume, H1 und Einleitung muessen darum EIN gemeinsames
+// Kind sein, sonst stehen Krume und H1 als eigene Flex-Elemente nebeneinander statt
+// untereinander.
+test("neues-ticket.html: Krume, H1 und Einleitung stehen als EIN Block in .view-header (nicht als eigene Flex-Elemente nebeneinander)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "public", "neues-ticket.html"), "utf8");
+  const headerMatch = html.match(/<div class="view-header">([\s\S]*?)<\/div>\s*\n\s*<form/);
+  assert.ok(headerMatch, "view-header vor dem Formular gefunden");
+  const inner = headerMatch[1];
+  // Krume und H1 muessen SELBST wieder innerhalb eines <div> liegen -- der Aussen-Container hat
+  // sonst mehrere direkte Kind-Elemente (Krume, H1, Einleitung), die als eigene Flex-Elemente
+  // nebeneinander landen wuerden.
+  assert.match(inner.trim(), /^<div>/, "Krume/H1/Einleitung liegen in einer gemeinsamen Huelle");
+  const crumbIdx = inner.indexOf("Meine Vorgänge");
+  const h1Idx = inner.indexOf("<h1>Neues Ticket</h1>");
+  const introIdx = inner.indexOf("worum es geht");
+  assert.ok(crumbIdx > -1 && h1Idx > -1 && introIdx > -1, "alle drei Teile vorhanden");
+  assert.ok(crumbIdx < h1Idx && h1Idx < introIdx, "Reihenfolge: Link oben, H1 darunter, Einleitung darunter");
+});
+
+// --- Zusatz: Datenschutz-Link im Fuss (Markup) --------------------------------------------------
+
+test("alle fuenf Seiten laden footer.js und tragen das Fuss-Geruest (#app-footer, hidden)", () => {
+  const dir = path.join(__dirname, "..", "public");
+  for (const f of ["anmelden.html", "index.html", "neues-ticket.html", "ticket.html", "tickets.html"]) {
+    const html = fs.readFileSync(path.join(dir, f), "utf8");
+    assert.ok(html.includes('<script src="/footer.js"></script>'), `${f} laedt footer.js`);
+    assert.ok(html.includes('id="app-footer"') && html.includes("hidden"), `${f} hat das ausgeblendete Fuss-Geruest`);
+    assert.ok(html.includes('id="app-footer-privacy"'), `${f} hat den Datenschutz-Link`);
+  }
+});
