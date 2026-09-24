@@ -111,8 +111,8 @@ function renderSoftwareTool(panel, agent) {
     panel.querySelector("[data-check-upgrades]")?.addEventListener("click", checkUpgrades);
     panel.querySelector("[data-catalog]")?.addEventListener("click", installFromCatalog);
     panel.querySelectorAll("[data-upgrade]").forEach((b) => b.addEventListener("click", () => runPackage("WINGET_UPGRADE", b.dataset.upgrade, b.dataset.upgrade === "--all" ? "alle Programme" : b.dataset.upgrade)));
-    panel.querySelectorAll("[data-uninstall]").forEach((b) => b.addEventListener("click", () => {
-      if (!confirm(`„${b.dataset.name}" von diesem Gerät entfernen?`)) return;
+    panel.querySelectorAll("[data-uninstall]").forEach((b) => b.addEventListener("click", async () => {
+      if (!await stackDialog.confirm(`„${b.dataset.name}" von diesem Gerät entfernen?`)) return;
       runPackage("WINGET_UNINSTALL", b.dataset.uninstall, b.dataset.name);
     }));
   }
@@ -150,7 +150,7 @@ function renderSoftwareTool(panel, agent) {
     try {
       items = (await api(`/api/rmm/software-catalog?customer=${agent.customer_id}`)).items;
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
       return;
     }
     const choice = await rmmDialog(`
@@ -377,8 +377,8 @@ async function renderRmmSoftwareCatalog() {
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => edit(data.items.find((k) => k.id === Number(b.dataset.edit)))));
   view.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));
-    if (!confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`)) return;
-    try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+    if (!await stackDialog.confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`)) return;
+    try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmSoftware();
   }));
 }
@@ -481,9 +481,9 @@ function wireDeviceWake(btn, device, agent) {
     try {
       const out = await api(base, { method: "POST" });
       const c = await rmmFollow(out.id, 2);
-      alert(c.status === "success" ? `Weckruf über ${out.relay.hostname} gesendet. Das Gerät sollte in ein bis zwei Minuten erreichbar sein.` : rmmFailureText(c));
+      stackDialog.notice(c.status === "success" ? `Weckruf über ${out.relay.hostname} gesendet. Das Gerät sollte in ein bis zwei Minuten erreichbar sein.` : rmmFailureText(c));
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
     btn.disabled = false;
     btn.textContent = "Aufwecken";

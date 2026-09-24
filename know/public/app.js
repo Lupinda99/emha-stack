@@ -55,7 +55,7 @@ function announce(message) {
 
 function showError(message) {
   announce(message);
-  alert(message);
+  stackDialog.error(message);
 }
 
 // Sensible Daten (Passwörter/IPs/Tokens) vor jedem Aufruf der Anthropic-API abfangen -- geteilt von
@@ -64,13 +64,15 @@ function showError(message) {
 // Eingabefeld (anders als im Composer): eine Suchanfrage/Chat-Frage ist flüchtig, nicht etwas, das
 // gespeichert wird, also soll das Antippen selbst nicht überschrieben werden -- nur der an die
 // KI geschickte Text wird bei Bestätigung maskiert.
-function guardSensitiveText(text) {
+async function guardSensitiveText(text) {
   const hits = scanText(text);
   if (hits.length === 0) return text;
   const types = [...new Set(hits.map((h) => h.type))].join(", ");
-  const mask = confirm(
-    `Möglicherweise sensible Daten erkannt (${types}) — vor dem Senden an die KI maskieren?\n„OK" maskiert automatisch, „Abbrechen" sendet unverändert.`
-  );
+  const mask = await stackDialog.confirm(`Möglicherweise sensible Daten erkannt (${types}). Vor dem Senden an die KI maskieren?`, {
+    title: "Sensible Daten",
+    confirmLabel: "Maskieren",
+    cancelLabel: "Unverändert senden",
+  });
   return mask ? maskText(text) : text;
 }
 
@@ -138,8 +140,8 @@ composerToggleBtn.addEventListener("click", () => {
   openComposer();
   composerWrap.scrollIntoView({ block: "nearest" });
 });
-composerCollapseBtn.addEventListener("click", () => {
-  if (composerHasUnsavedInput() && !confirm("Eingaben verwerfen und einklappen?")) return;
+composerCollapseBtn.addEventListener("click", async () => {
+  if (composerHasUnsavedInput() && !await stackDialog.confirm("Eingaben verwerfen und einklappen?")) return;
   preview.classList.add("hidden");
   rawInput.value = "";
   updateCharCount();
@@ -594,7 +596,7 @@ savedSearchSelect.addEventListener("change", () => {
   updateAssistantScopeNote();
 });
 saveSearchBtn.addEventListener("click", async () => {
-  const name = prompt("Name für diese gespeicherte Suche:");
+  const name = await stackDialog.prompt("Name für diese gespeicherte Suche:", { title: "Suche speichern", confirmLabel: "Speichern" });
   if (!name || !name.trim()) return;
   const entry = {
     name: name.trim(),
@@ -636,16 +638,18 @@ structureBtn.addEventListener("click", async () => {
   }
   // Sensible Daten (Passwörter/IPs/Tokens) vor dem Senden an die Anthropic-API erkennen und die
   // Maskierung anbieten (Auftrag 2026-09-22, KI-Assistent-Aufgabe). Bewusst eine Warnung, kein
-  // Blocker -- confirm() ist hier dieselbe pragmatische UI wie sonst im Modul (z.B. Löschen-Dialoge).
+  // Blocker -- eine Rückfrage (stackDialog.confirm), wie sonst im Modul bei Löschen-Dialogen.
   let sendText = text;
   const sensitiveHits = scanText(text);
   if (sensitiveHits.length > 0) {
     const types = [...new Set(sensitiveHits.map((h) => h.type))].join(", ");
     composerSensitiveNote.textContent = `Möglicherweise sensible Daten erkannt: ${types}.`;
     composerSensitiveNote.classList.remove("hidden");
-    const mask = confirm(
-      `Möglicherweise sensible Daten erkannt (${types}) — vor dem Senden an die KI maskieren?\n„OK" maskiert automatisch, „Abbrechen" sendet den Text unverändert.`
-    );
+    const mask = await stackDialog.confirm(`Möglicherweise sensible Daten erkannt (${types}). Vor dem Senden an die KI maskieren?`, {
+      title: "Sensible Daten",
+      confirmLabel: "Maskieren",
+      cancelLabel: "Unverändert senden",
+    });
     if (mask) {
       sendText = maskText(text);
       rawInput.value = sendText;
@@ -777,7 +781,7 @@ saveBtn.addEventListener("click", async () => {
     showError("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
     return;
   }
-  if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
+  if (!payload.context && !await stackDialog.confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
     return;
   }
   const res = await fetch("/api/entries", {
@@ -1200,7 +1204,7 @@ async function openDetail(id) {
   }
   detailContent.querySelectorAll(".attachment-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Anhang wirklich entfernen?")) return;
+      if (!await stackDialog.confirm("Anhang wirklich entfernen?")) return;
       await fetch(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });
       openDetail(e.id);
     });
@@ -1303,7 +1307,7 @@ async function openHistory(entry) {
   document.getElementById("history-back-btn").addEventListener("click", () => openDetail(entry.id));
   detailContent.querySelectorAll(".history-restore").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Diese Version wiederherstellen? Der aktuelle Stand wird dabei selbst als neue Verlaufsversion gesichert.")) return;
+      if (!await stackDialog.confirm("Diese Version wiederherstellen? Der aktuelle Stand wird dabei selbst als neue Verlaufsversion gesichert.")) return;
       const restoreRes = await fetch(`/api/entries/${entry.id}/versions/${btn.dataset.versionId}/restore`, { method: "POST" });
       if (restoreRes.ok) {
         openDetail(entry.id);
@@ -1381,7 +1385,7 @@ async function openSharePanel(entry) {
   });
   detailContent.querySelectorAll(".share-revoke").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Diesen Freigabelink wirklich widerrufen? Er funktioniert danach nicht mehr.")) return;
+      if (!await stackDialog.confirm("Diesen Freigabelink wirklich widerrufen? Er funktioniert danach nicht mehr.")) return;
       await fetch(`/api/entries/${entry.id}/share/${btn.dataset.id}`, { method: "DELETE" });
       openSharePanel(entry);
     });
@@ -1502,7 +1506,7 @@ function editEntry(e) {
       showError("Bei Sichtbarkeit 'Kundenspezifisch' ist ein Kundenname erforderlich.");
       return;
     }
-    if (!payload.context && !confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
+    if (!payload.context && !await stackDialog.confirm('Kein "Problem"-Text angegeben — Einträge sollten einheitlich erst das Problem, dann die Lösung zeigen. Trotzdem ohne speichern?')) {
       return;
     }
     const res = await fetch(`/api/entries/${e.id}`, {
@@ -1552,7 +1556,7 @@ window.togglePin = async (id, pinned) => {
 };
 
 window.deleteEntry = async (id) => {
-  if (!confirm("Diesen Eintrag wirklich löschen?")) return;
+  if (!await stackDialog.confirm("Diesen Eintrag wirklich löschen?")) return;
   const res = await fetch(`/api/entries/${id}`, { method: "DELETE" });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -1783,7 +1787,7 @@ importFile.addEventListener("change", async () => {
     openImportPreview(data.candidates, data.truncated, data.cached);
     return;
   }
-  alert(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+  stackDialog.notice(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
   runSearch();
 });
 
@@ -1831,7 +1835,7 @@ function openImportPreview(candidates, truncated, cached) {
     });
     const data = await res.json();
     if (res.ok) {
-      alert(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+      stackDialog.notice(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
       closeDetailOverlay();
       runSearch();
     } else {
@@ -1876,7 +1880,7 @@ aiSearchBtn.addEventListener("click", async () => {
     searchInput.focus();
     return;
   }
-  question = guardSensitiveText(question);
+  question = await guardSensitiveText(question);
   aiAnswerBox.classList.remove("hidden");
   aiAnswerBox.innerHTML = '<span class="ai-label">KI-Antwort</span>Durchsuche Einträge...';
   aiSearchBtn.disabled = true;
@@ -2025,7 +2029,7 @@ assistantForm.addEventListener("submit", async (ev) => {
   let question = assistantInput.value.trim();
   if (!question) return;
   assistantInput.value = "";
-  question = guardSensitiveText(question);
+  question = await guardSensitiveText(question);
   addAssistantMessage(question, "user");
   chatHistory.push({ role: "user", content: question });
 

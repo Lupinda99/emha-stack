@@ -125,7 +125,7 @@
       preview();
     });
     document.getElementById("delete-btn").addEventListener("click", async () => {
-      if (!confirm("Mailing löschen?")) return;
+      if (!await stackDialog.confirm("Mailing löschen?")) return;
       await g.api("DELETE", `/api/mailings/${id}`);
       window.location.hash = "#/mailings";
     });

@@ -135,7 +135,7 @@ function renderScriptsTool(panel, agent) {
       if (!selected) return;
       const err = panel.querySelector("#run-error");
       err.hidden = true;
-      if (!confirm(`„${selected.name}" v${selected.version} auf diesem Gerät ausführen?`)) return;
+      if (!await stackDialog.confirm(`„${selected.name}" v${selected.version} auf diesem Gerät ausführen?`)) return;
       go.disabled = true;
       go.textContent = "Läuft …";
       try {
@@ -305,7 +305,7 @@ async function renderScriptDetail(view, id) {
     try {
       await api(`/api/rmm/scripts/${s.id}`, { method: "PATCH", body: JSON.stringify({ archived: !s.archived_at }) });
       renderRmmScripts(String(s.id));
-    } catch (err) { alert(err.message); }
+    } catch (err) { stackDialog.error(err.message); }
   });
 }
 
@@ -703,16 +703,16 @@ async function renderJobEditor(view, id) {
     }
   });
   view.querySelector("[data-run]")?.addEventListener("click", async () => {
-    if (!confirm(`„${job.name}" jetzt auf allen Zielgeräten ausführen?`)) return;
+    if (!await stackDialog.confirm(`„${job.name}" jetzt auf allen Zielgeräten ausführen?`)) return;
     try {
       const r = await api(`/api/rmm/jobs/${job.id}/run`, { method: "POST" });
       location.hash = `#/rmm/jobs/lauf/${r.runId}`;
-    } catch (ex) { alert(ex.message); }
+    } catch (ex) { stackDialog.error(ex.message); }
   });
   view.querySelector("[data-delete]")?.addEventListener("click", async () => {
-    if (!confirm(`Job „${job.name}" löschen? Bisherige Läufe bleiben sichtbar.`)) return;
+    if (!await stackDialog.confirm(`Job „${job.name}" löschen? Bisherige Läufe bleiben sichtbar.`)) return;
     try { await api(`/api/rmm/jobs/${job.id}`, { method: "DELETE" }); location.hash = "#/rmm/jobs"; }
-    catch (ex) { alert(ex.message); }
+    catch (ex) { stackDialog.error(ex.message); }
   });
 }
 
@@ -776,7 +776,7 @@ async function openMassAction(catalog) {
     try {
       return await send(false);
     } catch (ex) {
-      if (/bestätigen/.test(ex.message) && confirm(`${ex.message}\n\nWirklich ausführen?`)) {
+      if (/bestätigen/.test(ex.message) && await stackDialog.confirm(`${ex.message}\n\nWirklich ausführen?`)) {
         try { return await send(true); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
       }
       err.textContent = ex.message;

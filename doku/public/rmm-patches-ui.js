@@ -57,11 +57,11 @@ function renderUpdatesTool(panel, agent) {
     panel.querySelector("[data-scan]")?.addEventListener("click", async (e) => {
       e.target.disabled = true;
       try { await api(`/api/agents/${agent.id}/patches/scan`, { method: "POST" }); e.target.textContent = "Suche läuft — dauert einige Minuten"; }
-      catch (err) { alert(err.message); e.target.disabled = false; }
+      catch (err) { stackDialog.error(err.message); e.target.disabled = false; }
     });
     panel.querySelector("[data-install]")?.addEventListener("click", async () => {
       const ids = [...panel.querySelectorAll("[data-upd]:checked")].map((c) => c.dataset.upd);
-      if (ids.length === 0) { alert("Keine Updates ausgewählt."); return; }
+      if (ids.length === 0) { stackDialog.warn("Keine Updates ausgewählt."); return; }
       const answer = await rmmDialog(`
         <h2>${ids.length} ${ids.length === 1 ? "Update" : "Updates"} installieren</h2>
         <form id="pi-form" class="stack">
@@ -73,7 +73,7 @@ function renderUpdatesTool(panel, agent) {
       try {
         await api(`/api/agents/${agent.id}/patches/install`, { method: "POST", body: JSON.stringify({ updateIds: ids, reboot: answer.reboot ? "now" : "" }) });
         load();
-      } catch (err) { alert(err.message); }
+      } catch (err) { stackDialog.error(err.message); }
     });
   }
   load();
@@ -128,12 +128,12 @@ async function mountAgentReleases(container) {
     </section>`;
   container.querySelectorAll("[data-ring]").forEach((sel) => sel.addEventListener("change", async () => {
     try { await api(`/api/rmm/agent-releases/${sel.dataset.ring}`, { method: "PATCH", body: JSON.stringify({ rolloutRing: Number(sel.value) }) }); }
-    catch (err) { alert(err.message); }
+    catch (err) { stackDialog.error(err.message); }
     mountAgentReleases(container);
   }));
   container.querySelectorAll("[data-withdraw]").forEach((b) => b.addEventListener("click", async () => {
     try { await api(`/api/rmm/agent-releases/${b.dataset.withdraw}`, { method: "PATCH", body: JSON.stringify({ withdrawn: b.dataset.on === "1" }) }); }
-    catch (err) { alert(err.message); }
+    catch (err) { stackDialog.error(err.message); }
     mountAgentReleases(container);
   }));
   container.querySelector("#rel-form")?.addEventListener("submit", async (e) => {
@@ -207,6 +207,6 @@ async function renderRmmUpdates() {
     try {
       await api(`/api/rmm/patches/${u.update_id}/approval`, { method: "PUT", body: JSON.stringify(answer) });
       renderRmmUpdates();
-    } catch (err) { alert(err.message); }
+    } catch (err) { stackDialog.error(err.message); }
   }));
 }

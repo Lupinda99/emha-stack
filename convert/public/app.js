@@ -29,9 +29,8 @@ function renderHome() {
     const groups = [...new Set(TOOLS.map((t) => t.group))];
     const visible = TOOLS.filter(matches);
     view.innerHTML = `
+      <div class="view-header"><div><h1>Was willst du umwandeln?</h1><p>Alle Werkzeuge laufen lokal im Container — nichts verlässt den Server, Dateien werden nach der Umwandlung automatisch gelöscht.</p></div></div>
       <div class="card">
-        <h1>Was willst du umwandeln?</h1>
-        <p class="muted">Alle Werkzeuge laufen lokal im Container — nichts verlässt den Server, Dateien werden nach der Umwandlung automatisch gelöscht.</p>
         <div class="field" style="margin-top:var(--space-4);">
           <label for="tool-search" class="sr-only">Werkzeug suchen</label>
           <input id="tool-search" type="search" placeholder="Werkzeug suchen — z. B. „pdf“, „vcard“, „ocr“" value="${escapeHtml(query)}">

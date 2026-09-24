@@ -222,7 +222,7 @@
         const password = input.value;
         if (!password) return;
         if (passwordTooShort(password)) {
-          alert(`Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`);
+          stackDialog.warn(`Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`);
           return;
         }
         btn.disabled = true;
@@ -233,7 +233,7 @@
           });
           await loadList();
         } catch (err) {
-          alert(err.message);
+          stackDialog.error(err.message);
           btn.disabled = false;
         }
       });
@@ -248,7 +248,7 @@
           });
           await loadList();
         } catch (err) {
-          alert(err.message);
+          stackDialog.error(err.message);
           btn.disabled = false;
         }
       });
@@ -261,7 +261,7 @@
           await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, { method: "DELETE" });
           await loadList();
         } catch (err) {
-          alert(err.message);
+          stackDialog.error(err.message);
         }
       });
     });

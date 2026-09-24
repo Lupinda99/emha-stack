@@ -27,7 +27,7 @@ function renderSecret() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
     <div class="card">
-      <h1>Einmal-Geheimnis-Link</h1>
+      <h2>Einmal-Geheimnis-Link</h2>
       <p class="muted">Verschlüsselt hier im Browser, bevor irgendetwas den Server erreicht. Der Schlüssel steht nur im Link selbst (nach dem #) — nicht auf dem Server, nicht in dieser Liste.</p>
       <div id="secret-create"></div>
       <div id="secret-result"></div>

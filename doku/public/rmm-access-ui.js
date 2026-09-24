@@ -88,18 +88,18 @@ function renderFilesTool(panel, agent) {
     panel.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => open(b.dataset.go)));
     panel.querySelector("[data-reload]").addEventListener("click", () => open(current));
     panel.querySelector("[data-mkdir]")?.addEventListener("click", async () => {
-      const name = prompt("Name des neuen Ordners:");
+      const name = await stackDialog.prompt("Name des neuen Ordners:", { title: "Neuer Ordner", confirmLabel: "Anlegen" });
       if (!name) return;
       await simple("FILE_MKDIR", { path: `${current.replace(/\\$/, "")}\\${name}` });
     });
     panel.querySelectorAll("[data-rename]").forEach((b) => b.addEventListener("click", async () => {
-      const newName = prompt("Neuer Name:", b.dataset.name);
+      const newName = await stackDialog.prompt("Neuer Name:", { title: "Umbenennen", value: b.dataset.name, confirmLabel: "Umbenennen" });
       if (!newName || newName === b.dataset.name) return;
       await simple("FILE_RENAME", { path: b.dataset.rename, newName });
     }));
     panel.querySelectorAll("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
       const dir = b.dataset.dir === "1";
-      if (!confirm(`${dir ? "Ordner samt Inhalt" : "Datei"} löschen?\n\n${b.dataset.delete}\n\nDas lässt sich nicht rückgängig machen.`)) return;
+      if (!await stackDialog.confirm(`${dir ? "Ordner samt Inhalt" : "Datei"} löschen?\n\n${b.dataset.delete}\n\nDas lässt sich nicht rückgängig machen.`)) return;
       await simple("FILE_DELETE", { path: b.dataset.delete, recursive: dir });
     }));
     panel.querySelectorAll("[data-hash]").forEach((b) => b.addEventListener("click", async () => {
@@ -114,8 +114,8 @@ function renderFilesTool(panel, agent) {
   async function simple(type, params) {
     try {
       const c = await rmmRun(agent.id, type, params);
-      if (c.status !== "success") alert(rmmFailureText(c));
-    } catch (err) { alert(err.message); }
+      if (c.status !== "success") stackDialog.error(rmmFailureText(c));
+    } catch (err) { stackDialog.error(err.message); }
     open(current);
   }
 
@@ -146,9 +146,9 @@ function renderFilesTool(panel, agent) {
 
   async function upload(file, status) {
     if (!file) return;
-    if (file.size > 512 * 1024 * 1024) { alert("Höchstens 512 MB."); return; }
+    if (file.size > 512 * 1024 * 1024) { stackDialog.warn("Höchstens 512 MB."); return; }
     const target = `${current.replace(/\\$/, "")}\\${file.name}`;
-    const overwrite = confirm(`„${file.name}" nach ${current} hochladen?\n\nOK = hochladen und eine vorhandene Datei gleichen Namens ersetzen.\nAbbrechen = nicht hochladen.`);
+    const overwrite = await stackDialog.confirm(`„${file.name}" nach ${current} hochladen?\n\nEine vorhandene Datei gleichen Namens wird ersetzt.`, { title: "Datei hochladen", confirmLabel: "Hochladen und ersetzen" });
     if (!overwrite) return;
     status.textContent = `Lädt ${file.name} auf den Server …`;
     try {
@@ -226,14 +226,14 @@ function renderRegistryTool(panel, agent) {
     panel.querySelector("[data-goto]").addEventListener("click", () => open(panel.querySelector("#reg-hive").value, panel.querySelector("#reg-path").value.replace(/^\\+|\\+$/g, "")));
     panel.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => open(hive, b.dataset.key)));
     const write = async (type, params, question) => {
-      if (question && !confirm(question)) return;
+      if (question && !await stackDialog.confirm(question)) return;
       try {
         const c = await rmmRun(agent.id, type, { hive, ...params });
-        if (c.status !== "success") alert(rmmFailureText(c));
-      } catch (err) { alert(err.message); }
+        if (c.status !== "success") stackDialog.error(rmmFailureText(c));
+      } catch (err) { stackDialog.error(err.message); }
     };
     panel.querySelector("[data-newkey]")?.addEventListener("click", async () => {
-      const name = prompt("Name des neuen Unterschlüssels:");
+      const name = await stackDialog.prompt("Name des neuen Unterschlüssels:", { title: "Neuer Schlüssel", confirmLabel: "Anlegen" });
       if (!name) return;
       await write("REG_CREATE_KEY", { path: r.path ? `${r.path}\\${name}` : name });
       open(hive, r.path);
@@ -424,16 +424,16 @@ function renderRemoteTool(panel, agent) {
         if (win) { win.opener = null; win.location.href = s.url; } else location.href = s.url;
       } catch (err) {
         if (win) win.close();
-        alert(err.message);
+        stackDialog.error(err.message);
       }
     }));
     panel.querySelector("[data-install]")?.addEventListener("click", async () => {
-      try { await api(`/api/agents/${agent.id}/remote/install`, { method: "POST" }); } catch (err) { alert(err.message); }
+      try { await api(`/api/agents/${agent.id}/remote/install`, { method: "POST" }); } catch (err) { stackDialog.error(err.message); }
       setTimeout(load, 1500);
     });
     panel.querySelector("[data-uninstall]")?.addEventListener("click", async () => {
-      if (!confirm("Fernsteuerung von diesem Gerät entfernen?")) return;
-      try { await api(`/api/agents/${agent.id}/remote/uninstall`, { method: "POST" }); } catch (err) { alert(err.message); }
+      if (!await stackDialog.confirm("Fernsteuerung von diesem Gerät entfernen?")) return;
+      try { await api(`/api/agents/${agent.id}/remote/uninstall`, { method: "POST" }); } catch (err) { stackDialog.error(err.message); }
       setTimeout(load, 1500);
     });
   }

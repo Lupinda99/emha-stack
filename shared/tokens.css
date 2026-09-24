@@ -1886,6 +1886,12 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 }
 .toast-warn { border-left-color: var(--status-warn); }
 .toast-danger { border-left-color: var(--status-danger); }
+.toast-info { border-left-color: var(--accent); }
+/* Mehrzeilige Meldungen (\n) aus stackDialog.notice/error bleiben mehrzeilig. */
+.toast, .stack-modal-text { white-space: pre-line; }
+/* Gefahr-Knopf als Hauptaktion eines Bestätigungsdialogs (stackDialog.confirm). */
+.btn-danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger-solid:hover { filter: brightness(1.08); }
 @media (prefers-reduced-motion: no-preference) {
   .toast { animation: fade-in var(--dur-2) var(--ease-out); }
 }

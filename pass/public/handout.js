@@ -25,7 +25,7 @@ function renderHandout() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
     <div class="card no-print">
-      <h1>Übergabe-Zettel</h1>
+      <h2>Übergabe-Zettel</h2>
       <p class="muted">Druckbare Zugangsdaten für die Übergabe — bleibt im Browser, nichts wird gesendet. Mehrere Zettel für eine Onboarding-Runde möglich.</p>
       <div id="handout-form"></div>
       <div class="pass-actions">

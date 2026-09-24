@@ -521,7 +521,7 @@ function drawAssetPage(data) {
     openAssetDialog(asset.customer_id, [forDialog], forDialog, asset, () => reloadAssetPage(asset.customer_id, asset.id));
   });
   document.getElementById("asset-delete-btn")?.addEventListener("click", async () => {
-    if (!confirm(`Asset „${asset.name}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
+    if (!await stackDialog.confirm(`Asset „${asset.name}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
     await api(`/api/assets/${asset.id}`, { method: "DELETE" });
     window.location.hash = `/kunden/${asset.customer_id}/assets`;
   });
@@ -1144,8 +1144,8 @@ function openAssetTypeDialog(type, meta) {
         [fields[i + 1], fields[i]] = [fields[i], fields[i + 1]];
         drawRows();
       });
-      row.querySelector(".at-f-del").addEventListener("click", () => {
-        if (f.key && isEdit && !confirm(`Feld „${f.label}" entfernen? Bereits erfasste Werte bleiben in der Datenbank, werden aber nicht mehr angezeigt.`)) return;
+      row.querySelector(".at-f-del").addEventListener("click", async () => {
+        if (f.key && isEdit && !await stackDialog.confirm(`Feld „${f.label}" entfernen? Bereits erfasste Werte bleiben in der Datenbank, werden aber nicht mehr angezeigt.`)) return;
         fields.splice(i, 1);
         drawRows();
       });
@@ -1161,7 +1161,7 @@ function openAssetTypeDialog(type, meta) {
 
   document.getElementById("at-cancel").addEventListener("click", closeDialog);
   document.getElementById("at-delete")?.addEventListener("click", async () => {
-    if (!confirm(`Asset-Typ „${type.name}" löschen? Das geht nur, wenn kein Asset mehr daran hängt.`)) return;
+    if (!await stackDialog.confirm(`Asset-Typ „${type.name}" löschen? Das geht nur, wenn kein Asset mehr daran hängt.`)) return;
     try {
       await api(`/api/asset-types/${type.id}`, { method: "DELETE" });
       closeDialog();

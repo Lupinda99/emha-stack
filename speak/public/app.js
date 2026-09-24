@@ -59,9 +59,8 @@ let bibSearchDebounce = null;
 
 function renderLoadingSkeleton() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Ansagen-Studio</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets in wenigen Minuten.</p></div></div>
     <div class="card">
-      <h1>Ansagen-Studio</h1>
-      <p class="muted">Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets in wenigen Minuten.</p>
       <div class="loading-state" role="status" aria-busy="true">
         <span class="sr-only">Lädt...</span>
         <div class="skeleton-line" style="width:35%"></div>
@@ -73,8 +72,8 @@ function renderLoadingSkeleton() {
 function renderLoadError(err) {
   console.error("speak: initial load failed", err);
   view.innerHTML = `
+    <div class="view-header"><div><h1>Ansagen-Studio</h1></div></div>
     <div class="card">
-      <h1>Ansagen-Studio</h1>
       <p class="field-error" role="alert">Laden fehlgeschlagen. ${escapeHtml(err && err.message ? err.message : "Unbekannter Fehler.")}</p>
       <button type="button" class="btn btn-primary" id="retry-load-btn">Erneut versuchen</button>
     </div>`;
@@ -274,10 +273,8 @@ function updateCostEstimate() {
 
 function render() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Ansagen-Studio</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets für jede Firma in wenigen Minuten. Das Zielformat richtet sich nach der gewählten Telefonanlage, wird per ffmpeg erzwungen und per ffprobe verifiziert.</p></div></div>
     <div class="card">
-      <h1>Ansagen-Studio</h1>
-      <p class="muted">Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets für jede Firma in wenigen Minuten. Das Zielformat richtet sich nach der gewählten Telefonanlage, wird per ffmpeg erzwungen und per ffprobe verifiziert.</p>
-
       <div class="tabs" role="tablist" aria-label="Bereich" id="page-tabs">
         <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen">Erzeugen</button>
         <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen">Vorlagen</button>
@@ -597,7 +594,7 @@ function renderVorlagenSection(panel) {
 
   panel.querySelectorAll(".tpl-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Diese Vorlage wirklich löschen?")) return;
+      if (!await stackDialog.confirm("Diese Vorlage wirklich löschen?")) return;
       await fetch(`/api/templates/${btn.dataset.id}`, { method: "DELETE" });
       await reloadTemplates();
       renderVorlagenSection(panel);
@@ -961,7 +958,7 @@ function renderLibraryList() {
 
   el.querySelectorAll(".lib-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Diese gespeicherte Ansage wirklich löschen?")) return;
+      if (!await stackDialog.confirm("Diese gespeicherte Ansage wirklich löschen?")) return;
       await fetch(`/api/library/${btn.dataset.id}`, { method: "DELETE" });
       await reloadLibrary();
       await reloadTags();

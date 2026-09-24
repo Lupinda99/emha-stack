@@ -495,7 +495,7 @@ function renderGenerator() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
     <div class="card">
-      <h1>Passwort-Generator</h1>
+      <h2>Passwort-Generator</h2>
       <p class="muted">Erzeugt Passwörter, Passphrasen und Benutzernamen-Vorschläge direkt im Browser — nichts wird an den Server gesendet.</p>
       ${presetsPanelHtml()}
       ${historyPanelHtml()}
@@ -646,7 +646,7 @@ document.addEventListener("keydown", (ev) => {
 
 // --- Router ---
 function renderTool() {
-  view.innerHTML = `${toolTabsHtml()}<div role="tabpanel" id="tool-panel" aria-labelledby="tool-tab-${tool}"></div>`;
+  view.innerHTML = `<div class="view-header"><div><h1>Passwörter</h1><p>Erzeugen, prüfen und sicher übergeben — erzeugt wird im Browser, nichts davon wird gespeichert.</p></div></div>${toolTabsHtml()}<div role="tabpanel" id="tool-panel" aria-labelledby="tool-tab-${tool}"></div>`;
   wireTablist(view.querySelector('[role="tablist"]'), (tab) => {
     tool = tab.dataset.tool;
     const targetId = tab.id;

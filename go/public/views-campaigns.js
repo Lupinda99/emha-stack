@@ -61,7 +61,7 @@
     document.getElementById("d").innerHTML = `<h2>${esc(data.item.name)}</h2>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
       <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Kampagne löschen</button></div>`;
     document.getElementById("delete-btn").addEventListener("click", async () => {
-      if (!confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;
+      if (!await stackDialog.confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;
       await g.api("DELETE", `/api/campaigns/${id}`);
       window.location.hash = "#/campaigns";
     });

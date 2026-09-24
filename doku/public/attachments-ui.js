@@ -141,7 +141,7 @@ function mountAttachments(el, options) {
         const name = btn.dataset.name || "";
         // Dieselbe Rückfrage wie bei jedem anderen Löschen in doku (Schrank, Gerät, WLAN, Vorlage):
         // ein Anhang landet in KEINEM Papierkorb — die Datei ist danach wirklich weg.
-        if (!confirm(`Anhang „${name}" wirklich löschen? Die Datei lässt sich nicht wiederherstellen.`)) return;
+        if (!await stackDialog.confirm(`Anhang „${name}" wirklich löschen? Die Datei lässt sich nicht wiederherstellen.`)) return;
         setBusy(true);
         try {
           await api(`/api/attachments/${btn.dataset.id}`, { method: "DELETE" });

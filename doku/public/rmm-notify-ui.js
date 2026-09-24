@@ -77,8 +77,8 @@ async function renderRmmNotifications() {
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers)));
   view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));
-    if (!confirm(`Regel „${r.name}" löschen?`)) return;
-    try { await api(`/api/rmm/notification-rules/${r.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+    if (!await stackDialog.confirm(`Regel „${r.name}" löschen?`)) return;
+    try { await api(`/api/rmm/notification-rules/${r.id}`, { method: "DELETE" }); } catch (err) { stackDialog.error(err.message); }
     renderRmmNotifications();
   }));
   view.querySelectorAll("[data-test]").forEach((b) => b.addEventListener("click", async () => {
@@ -86,9 +86,9 @@ async function renderRmmNotifications() {
     b.textContent = "Sendet …";
     try {
       const r = await api(`/api/rmm/notification-rules/${b.dataset.test}/test`, { method: "POST" });
-      alert(`Testnachricht gesendet (${r.detail}).`);
+      stackDialog.notice(`Testnachricht gesendet (${r.detail}).`);
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
     renderRmmNotifications();
   }));

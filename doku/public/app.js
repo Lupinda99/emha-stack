@@ -1279,7 +1279,7 @@ async function renderTrashView() {
         await api(`/api/customers/${b.dataset.id}/restore`, { method: "POST" });
         renderTrashView();
       } catch (err) {
-        alert(err.message || "Wiederherstellen fehlgeschlagen.");
+        stackDialog.error(err.message || "Wiederherstellen fehlgeschlagen.");
       }
     })
   );
@@ -1412,7 +1412,7 @@ async function openTakeoverDialog(sourceId, targetId) {
         body: JSON.stringify({ targetId, confirm: document.getElementById("to-confirm").value }),
       });
       closeDialog();
-      alert(`${result.moved} Datensätze übernommen, ${result.rekeyed} verschlüsselte Felder umgeschlüsselt.`);
+      stackDialog.notice(`${result.moved} Datensätze übernommen, ${result.rekeyed} verschlüsselte Felder umgeschlüsselt.`);
       renderReconcileView();
     } catch (err) {
       errEl.textContent = err.message;
@@ -1560,7 +1560,7 @@ function wireExportAllButton(btnId, customerId, customerName) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     } finally {
       running = false;
     }
@@ -1870,7 +1870,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   document.getElementById("dash-edit-customer-btn")?.addEventListener("click", () => openCustomerDialog(customer, redrawDashboard));
   document.getElementById("dash-delete-customer-btn")?.addEventListener("click", async () => {
     if (
-      !confirm(
+      !await stackDialog.confirm(
         `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
       )
     )
@@ -1879,7 +1879,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       await api(`/api/customers/${customerId}`, { method: "DELETE" });
       window.location.hash = "#/kunden";
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
   });
 }
@@ -2446,12 +2446,12 @@ function renderRackView(rack, devices, connections, templates) {
           label: "Gerät löschen",
           danger: true,
           onClick: async () => {
-            if (!confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
+            if (!await stackDialog.confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
             try {
               await api(`/api/devices/${device.id}`, { method: "DELETE" });
               renderRackEditor(rack.id);
             } catch (err) {
-              alert(err.message);
+              stackDialog.error(err.message);
             }
           },
         });
@@ -2473,12 +2473,12 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
-    if (!confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
+    if (!await stackDialog.confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
     try {
       await api(`/api/racks/${rack.id}`, { method: "DELETE" });
       window.location.hash = `#/kunden/${rack.customer_id}/it-doku?tab=racks`;
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
   });
   document.getElementById("free-port-btn").addEventListener("click", () => openFreePortDialog(devices, connections));
@@ -2673,7 +2673,7 @@ function setupDragAndDrop(rack, devices) {
       });
       renderRackEditor(rack.id);
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
   });
 }
@@ -3200,7 +3200,7 @@ async function renderTemplates() {
   `;
   view.querySelectorAll("[data-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Vorlage wirklich löschen?")) return;
+      if (!await stackDialog.confirm("Vorlage wirklich löschen?")) return;
       await api(`/api/device-templates/${btn.dataset.id}`, { method: "DELETE" });
       renderTemplates();
     });
@@ -3810,7 +3810,7 @@ const CHECKLIST_FOLDER = "Onboarding und Offboarding";
 
 async function confirmDeleteCustomer(customerId, customer) {
   if (
-    !confirm(
+    !await stackDialog.confirm(
       `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
     )
   )
@@ -3819,7 +3819,7 @@ async function confirmDeleteCustomer(customerId, customer) {
     await api(`/api/customers/${customerId}`, { method: "DELETE" });
     window.location.hash = "#/kunden";
   } catch (err) {
-    alert(err.message);
+    stackDialog.error(err.message);
   }
 }
 
@@ -4208,7 +4208,7 @@ async function renderRacksSection(container, customerId) {
     btn.addEventListener("click", async () => {
       const loc = locations.find((l) => l.id === Number(btn.dataset.id));
       if (
-        !confirm(
+        !await stackDialog.confirm(
           `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
         )
       )
@@ -4403,7 +4403,7 @@ async function renderWlanSection(container, locationId) {
   container.querySelectorAll(".wlan-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const w = items.find((x) => String(x.id) === btn.dataset.id);
-      if (!confirm(`WLAN "${w.ssid}" wirklich löschen?`)) return;
+      if (!await stackDialog.confirm(`WLAN "${w.ssid}" wirklich löschen?`)) return;
       await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
       renderWlanSection(container, locationId);
     });
@@ -4985,7 +4985,7 @@ async function createItUserChecklist(item, kind) {
     const cid = doc.customer_id || item.customer_id;
     window.location.hash = `/kunden/${cid}/dokumente/${res.document_id}`;
   } catch (err) {
-    alert(`Checkliste konnte nicht angelegt werden: ${err.message}`);
+    stackDialog.error(`Checkliste konnte nicht angelegt werden: ${err.message}`);
   } finally {
     checklistInFlight = false;
   }
@@ -5345,14 +5345,14 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   if (autoLinkBtn) {
     // Re-entrancy flag, not a disabled/loading-text state — this now lives inside the Werkzeuge
     // dropdown, which closes the instant it's clicked (see wireToolsMenu), so there's no visible
-    // button left to update; the closing alert() is the actual feedback.
+    // button left to update; the closing notice (stackDialog.notice) is the actual feedback.
     let autoLinkRunning = false;
     autoLinkBtn.addEventListener("click", async () => {
       if (autoLinkRunning) return;
       autoLinkRunning = true;
       try {
         const { linked, checked } = await api(`/api/customers/${customerId}/users/auto-link-devices`, { method: "POST" });
-        alert(linked > 0 ? `${linked} von ${checked} unverknüpften Benutzern automatisch verknüpft.` : "Keine passenden Geräte gefunden.");
+        stackDialog.notice(linked > 0 ? `${linked} von ${checked} unverknüpften Benutzern automatisch verknüpft.` : "Keine passenden Geräte gefunden.");
         if (linked > 0) renderRecordListSection(container, customerId, rt);
       } finally {
         autoLinkRunning = false;
@@ -5571,7 +5571,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       fillRunning = true;
       try {
         const { filled, checked } = await api(`/api/customers/${customerId}/general-devices/fill-types-from-mac`, { method: "POST" });
-        alert(
+        stackDialog.notice(
           filled > 0
             ? `${filled} von ${checked} Geräten ohne Typ wurden anhand ihrer MAC-Adresse eingeordnet.`
             : checked === 0
@@ -5624,7 +5624,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       if (ids.length === 0) return;
       // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
       // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2). Die Rückfrage sagt das jetzt auch.
-      if (!confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
+      if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
       bulkDeleteBtn.disabled = true;
       try {
         await Promise.all(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
@@ -5670,7 +5670,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         const id = btn.closest("tr").dataset.id;
         const item = items.find((i) => String(i.id) === id);
         const label = item[rt.nameField] || rt.entityLabel;
-        if (!confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`)) return;
+        if (!await stackDialog.confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`)) return;
         await api(`/api/${rt.key}/${id}`, { method: "DELETE" });
         showTrashToast();
         renderRecordListSection(container, customerId, rt);
@@ -6869,7 +6869,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
       const keepId = Number(document.querySelector(`input[name="dup-keep-${gi}"]:checked`).value);
       const dropIds = group.rows.map((r) => r.id).filter((id) => id !== keepId);
       const keeper = group.rows.find((r) => r.id === keepId);
-      if (!confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen werden gelöscht.`))
+      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen werden gelöscht.`))
         return;
       btn.disabled = true;
       try {
@@ -7337,7 +7337,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
         });
       } catch (err) {
         row.querySelectorAll("button").forEach((b) => (b.disabled = false));
-        alert(err.message || "Konnte nicht gespeichert werden.");
+        stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
         return;
       }
       // Liste links und Gerät rechts neu — der Zähler am Listeneintrag und die Doku-Felder
@@ -7776,7 +7776,7 @@ function wireAgentCard(customerId, locations, reload) {
   // ersten Download je Standort von selbst, und die Datei traegt ihn bereits in sich.
   view.querySelectorAll(".token-revoke-btn").forEach((b) => {
     b.addEventListener("click", async () => {
-      if (!confirm(`Zugang „${b.dataset.name}" widerrufen?
+      if (!await stackDialog.confirm(`Zugang „${b.dataset.name}" widerrufen?
 
 Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Zugang werden abgelehnt. Beim nächsten Download entsteht ein neuer.`)) return;
       await api(`/api/enrollment-profiles/${b.dataset.id}/revoke`, { method: "POST" });
@@ -7793,7 +7793,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       try {
         preview = await api(`/api/enrollment-profiles/${b.dataset.id}/revoke-agents`, { method: "POST", body: JSON.stringify({}) });
       } catch (err) {
-        alert(err.message || "Vorschau fehlgeschlagen.");
+        stackDialog.error(err.message || "Vorschau fehlgeschlagen.");
         return;
       }
       openDialog(`
@@ -7825,7 +7825,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
             body: JSON.stringify({ confirm: true, reason: document.getElementById("ra-reason").value }),
           });
           closeDialog();
-          alert(`${result.revoked} Agent(en) gesperrt, ${result.cancelledCommands} Befehl(e) abgebrochen.`);
+          stackDialog.notice(`${result.revoked} Agent(en) gesperrt, ${result.cancelledCommands} Befehl(e) abgebrochen.`);
           if (reload) await reload();
         } catch (err) {
           document.getElementById("ra-error").textContent = err.message;
@@ -8023,7 +8023,7 @@ async function renderFeatureFlags() {
           `Befehlsauslieferung für ALLE Agenten anhalten?\n\n` +
           (n === null ? "" : `${n} ${n === 1 ? "Gerät ist" : "Geräte sind"} betroffen.\n\n`) +
           `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist.`;
-        if (!confirm(frage)) {
+        if (!await stackDialog.confirm(frage)) {
           cb.checked = true;
           return;
         }
@@ -8031,13 +8031,13 @@ async function renderFeatureFlags() {
       try {
         await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: cb.dataset.flag, scope: "global", enabled: cb.checked }) });
         await renderFeatureFlags();
-      } catch (err) { cb.checked = !cb.checked; alert(err.message || "Konnte nicht gespeichert werden."); }
+      } catch (err) { cb.checked = !cb.checked; stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
     })
   );
   view.querySelectorAll(".flag-del-btn").forEach((btn) =>
     btn.addEventListener("click", async () => {
       try { await api(`/api/rmm/flags/${btn.dataset.id}`, { method: "DELETE" }); await renderFeatureFlags(); }
-      catch (err) { alert(err.message || "Entfernen fehlgeschlagen."); }
+      catch (err) { stackDialog.error(err.message || "Entfernen fehlgeschlagen."); }
     })
   );
   view.querySelectorAll(".flag-add-form").forEach((form) => {
@@ -8056,7 +8056,7 @@ async function renderFeatureFlags() {
       try {
         await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag: form.dataset.flag, scope, scope_id, enabled: form.querySelector('[name="enabled"]').value === "true" }) });
         await renderFeatureFlags();
-      } catch (err) { alert(err.message || "Konnte nicht gespeichert werden."); }
+      } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
     });
   });
 }
@@ -8103,7 +8103,7 @@ function wireAlertActions(root, onDone) {
         await onDone();
       } catch (err) {
         btn.disabled = false;
-        alert(err.message || "Konnte nicht gespeichert werden.");
+        stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
       }
     })
   );
@@ -8239,24 +8239,24 @@ async function renderRmmChecks() {
       e.preventDefault();
       const f = new FormData(e.target);
       let params, remediation = null;
-      try { params = JSON.parse(f.get("params") || "{}"); } catch { alert("Parameter sind kein gültiges JSON."); return; }
+      try { params = JSON.parse(f.get("params") || "{}"); } catch { stackDialog.warn("Parameter sind kein gültiges JSON."); return; }
       if (f.get("remediation")) {
-        try { remediation = JSON.parse(f.get("remediation")); } catch { alert("Die Behebung ist kein gültiges JSON."); return; }
+        try { remediation = JSON.parse(f.get("remediation")); } catch { stackDialog.warn("Die Behebung ist kein gültiges JSON."); return; }
       }
       try {
         await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null, remediation }) });
         await renderRmmChecks();
-      } catch (err) { alert(err.message || "Konnte nicht angelegt werden."); }
+      } catch (err) { stackDialog.error(err.message || "Konnte nicht angelegt werden."); }
     });
   }
   view.querySelectorAll(".check-toggle").forEach((b) => b.addEventListener("click", async () => {
     try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) }); await renderRmmChecks(); }
-    catch (err) { alert(err.message); }
+    catch (err) { stackDialog.error(err.message); }
   }));
   view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm(`Check „${b.dataset.name}" löschen? Offene Alerts bleiben bestehen.`)) return;
+    if (!await stackDialog.confirm(`Check „${b.dataset.name}" löschen? Offene Alerts bleiben bestehen.`)) return;
     try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "DELETE" }); await renderRmmChecks(); }
-    catch (err) { alert(err.message); }
+    catch (err) { stackDialog.error(err.message); }
   }));
 }
 
@@ -8339,13 +8339,13 @@ async function renderRmmGroups(groupId) {
           : await api("/api/rmm/groups", { method: "POST", body: JSON.stringify(body) });
         window.location.hash = `/rmm/gruppen/${saved.id}`;
         if (selected) await renderRmmGroups(saved.id);
-      } catch (err) { alert(err.message || "Konnte nicht gespeichert werden."); }
+      } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
     });
   }
   view.querySelectorAll(".group-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!confirm(`Gruppe „${b.dataset.name}" löschen?`)) return;
+    if (!await stackDialog.confirm(`Gruppe „${b.dataset.name}" löschen?`)) return;
     try { await api(`/api/rmm/groups/${b.dataset.id}`, { method: "DELETE" }); window.location.hash = "/rmm/gruppen"; await renderRmmGroups(null); }
-    catch (err) { alert(err.message); }
+    catch (err) { stackDialog.error(err.message); }
   }));
 }
 
@@ -8386,7 +8386,7 @@ async function renderAgentVersions() {
       await api("/api/rmm/agent-versions", { method: "PUT", body: JSON.stringify(Object.fromEntries(f)) });
       await renderAgentVersions();
     } catch (err) {
-      alert(err.message || "Konnte nicht gespeichert werden.");
+      stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
     }
   });
 }
@@ -8628,7 +8628,7 @@ function wireAgentsView(customerId) {
 
   const decideReenroll = (btn, decision, question) => {
     btn.addEventListener("click", async () => {
-      if (!confirm(question(btn.dataset.name))) return;
+      if (!await stackDialog.confirm(question(btn.dataset.name))) return;
       btn.disabled = true;
       try {
         await api(`/api/agent-reenrollments/${btn.dataset.id}/decide`, {
@@ -8638,7 +8638,7 @@ function wireAgentsView(customerId) {
         await reload();
       } catch (err) {
         btn.disabled = false;
-        alert(err.message || "Entscheidung fehlgeschlagen");
+        stackDialog.error(err.message || "Entscheidung fehlgeschlagen");
       }
     });
   };
@@ -8669,14 +8669,14 @@ function wireAgentsView(customerId) {
         await reload();
       } catch (err) {
         btn.disabled = false;
-        alert(err.message || "Zuordnen fehlgeschlagen");
+        stackDialog.error(err.message || "Zuordnen fehlgeschlagen");
       }
     });
   });
 
   view.querySelectorAll(".agent-create-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
+      if (!await stackDialog.confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
       btn.disabled = true;
       try {
         const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
@@ -8685,14 +8685,14 @@ function wireAgentsView(customerId) {
         btn.disabled = false;
         // Der haeufigste Fehlerfall ist "gibt es doch schon" — der Text nennt dann den Namen,
         // also einfach durchreichen statt zu verallgemeinern.
-        alert(err.message || "Anlegen fehlgeschlagen");
+        stackDialog.error(err.message || "Anlegen fehlgeschlagen");
       }
     });
   });
 
   view.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig. Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
+      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig. Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
       await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" });
       await reload();
     });
@@ -8705,18 +8705,18 @@ function wireAgentsView(customerId) {
       const type = btn.dataset.type;
       const params = {};
       if (type === "RESTART_SERVICE") {
-        const name = prompt(`Welcher Dienst auf „${btn.dataset.name}" soll neu gestartet werden?\n(Dienstname, z. B. Spooler)`);
+        const name = await stackDialog.prompt(`Welcher Dienst auf „${btn.dataset.name}" soll neu gestartet werden? (Dienstname, z. B. Spooler)`, { title: "Dienst neu starten", confirmLabel: "Neu starten" });
         if (!name) return;
         params.service = name.trim();
       }
-      if (type === "REBOOT" && !confirm(`„${btn.dataset.name}" jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`)) return;
+      if (type === "REBOOT" && !await stackDialog.confirm(`„${btn.dataset.name}" jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`)) return;
       btn.disabled = true;
       try {
         await api(`/api/agents/${btn.dataset.agentId}/commands`, { method: "POST", body: JSON.stringify({ type, params }) });
         await reload();
       } catch (err) {
         btn.disabled = false;
-        alert(err.message || "Befehl konnte nicht eingereiht werden.");
+        stackDialog.error(err.message || "Befehl konnte nicht eingereiht werden.");
       }
     });
   });
@@ -8724,12 +8724,12 @@ function wireAgentsView(customerId) {
   view.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const on = btn.dataset.on === "1";
-      if (on && !confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
+      if (on && !await stackDialog.confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
       try {
         await api(`/api/agents/${btn.dataset.agentId}/quarantine`, { method: "POST", body: JSON.stringify({ quarantined: on }) });
         await reload();
       } catch (err) {
-        alert(err.message || "Konnte nicht gespeichert werden.");
+        stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
       }
     });
   });
@@ -8749,7 +8749,7 @@ function wireAgentsView(customerId) {
       row.querySelectorAll(".cmd-cancel-btn").forEach((c) =>
         c.addEventListener("click", async () => {
           try { await api(`/api/commands/${c.dataset.id}/cancel`, { method: "POST" }); await reload(); }
-          catch (err) { alert(err.message || "Abbrechen fehlgeschlagen."); }
+          catch (err) { stackDialog.error(err.message || "Abbrechen fehlgeschlagen."); }
         })
       );
     });
@@ -8757,7 +8757,7 @@ function wireAgentsView(customerId) {
 
   view.querySelectorAll(".upload-discard-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
+      if (!await stackDialog.confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
       await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
         method: "POST",
         body: JSON.stringify({ status: "discarded" }),
@@ -8778,7 +8778,7 @@ async function openUploadReview(customerId, uploadId, onDone) {
   try {
     preview = await api(`/api/customers/${customerId}/inventory-uploads/${uploadId}/preview`, { method: "POST" });
   } catch (err) {
-    alert(err.message || "Das eingegangene Inventar ist nicht lesbar.");
+    stackDialog.error(err.message || "Das eingegangene Inventar ist nicht lesbar.");
     return;
   }
 
@@ -8792,10 +8792,11 @@ async function openUploadReview(customerId, uploadId, onDone) {
   // Bewusst als Zusammenfassung mit Weiterleitung in den vorhandenen Import und nicht als zweiter,
   // eigener Übernahmedialog: der Import kann das alles schon, inklusive Konfliktauswahl. Ein
   // paralleler Weg dafür würde beim ersten Unterschied auseinanderlaufen.
-  const ok = confirm(
-    `Eingegangenes Inventar\n\n${lines.join("\n")}\n\n` +
+  const ok = await stackDialog.confirm(
+    `${lines.join("\n")}\n\n` +
       `Zum Übernehmen den Import öffnen. Danach kann dieser Eingang als geprüft abgehakt werden.\n\n` +
-      `Jetzt als geprüft markieren?`
+      `Jetzt als geprüft markieren?`,
+    { title: "Eingegangenes Inventar", confirmLabel: "Als geprüft markieren" }
   );
   if (!ok) return;
 
@@ -8878,7 +8879,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
       });
       showEnrollToken(result.token, result.id, onCreated);
     } catch (err) {
-      alert(err.message || "Token konnte nicht erzeugt werden.");
+      stackDialog.error(err.message || "Token konnte nicht erzeugt werden.");
     }
   });
 }

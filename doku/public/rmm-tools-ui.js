@@ -231,15 +231,15 @@ function renderServicesTool(panel, agent) {
     } else {
       type = { start: "SERVICE_START", stop: "SERVICE_STOP", restart: "RESTART_SERVICE" }[action];
       question = { stop: `Dienst „${name}" anhalten?`, restart: `Dienst „${name}" neu starten?` }[action];
-      if (question && !confirm(question)) return;
+      if (question && !await stackDialog.confirm(question)) return;
     }
     btn.disabled = true;
     btn.textContent = "Läuft …";
     try {
       const c = await rmmRun(agent.id, type, params);
-      if (c.status !== "success") alert(rmmFailureText(c));
+      if (c.status !== "success") stackDialog.error(rmmFailureText(c));
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
     load();
   }
@@ -389,9 +389,9 @@ function renderProcessesTool(panel, agent) {
       btn.disabled = true;
       try {
         const c = await rmmRun(agent.id, "PROCESS_KILL", { pid, tree: answer.tree });
-        if (c.status !== "success") alert(rmmFailureText(c));
+        if (c.status !== "success") stackDialog.error(rmmFailureText(c));
       } catch (err) {
-        alert(err.message);
+        stackDialog.error(err.message);
       }
       load();
     }));
@@ -585,7 +585,7 @@ async function mountDevicePolicy(el, data) {
       await api(`/api/agents/${eff.agentId}/role`, { method: "PUT", body: JSON.stringify({ role }) });
       mountDevicePolicy(el, data);
     } catch (err) {
-      alert(err.message);
+      stackDialog.error(err.message);
     }
   });
 }

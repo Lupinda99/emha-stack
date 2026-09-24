@@ -114,5 +114,181 @@
     return active !== null;
   }
 
-  window.stackDialog = Object.freeze({ trap, release, getFocusable, isOpen });
+  // --- Rückfrage, Eingabe, Meldung (Ersatz für confirm/prompt/alert) -------------------------
+  // Native Browser-Dialoge passen nicht zum Design, blockieren die ganze Seite (auch
+  // Browser-Automatisierung) und lassen sich nicht gestalten. Diese drei liefern dasselbe im
+  // Stil des Stacks, mit Fokusfalle und Escape:
+  //   if (!(await stackDialog.confirm("Gerät löschen?"))) return;
+  //   const name = await stackDialog.prompt("Name des Ordners:", { value: "neu" });  // null = Abbruch
+  //   stackDialog.error(err.message);  stackDialog.warn("…");  stackDialog.notice("Gespeichert.");
+  // confirm() erkennt zerstörerische Aktionen am Text (löschen, entfernen, sperren …) und macht den
+  // Bestätigen-Knopf dann zum Gefahr-Knopf; über options lässt sich alles ausdrücklich setzen.
+  const DANGER_RE = /lösch|entfern|sperr|widerruf|verwerf|papierkorb|quarantäne|neu starten|neu setzen|zusammenführen|ersetzen/i;
+  // Beschriftung des Bestätigen-Knopfs aus dem Fragetext — „Löschen" statt eines nichtssagenden
+  // „OK". Erste passende Zeile gewinnt; ohne Treffer „Bestätigen".
+  const LABELS = [
+    [/papierkorb/i, "In den Papierkorb"],
+    [/lösch/i, "Löschen"],
+    [/widerruf/i, "Widerrufen"],
+    [/sperr/i, "Sperren"],
+    [/quarantäne/i, "In Quarantäne"],
+    [/verwerf/i, "Verwerfen"],
+    [/entfern|aus dem katalog nehmen/i, "Entfernen"],
+    [/neu starten/i, "Neu starten"],
+    [/neu setzen/i, "Neu setzen"],
+    [/zusammenführen/i, "Zusammenführen"],
+    [/wiederherstell/i, "Wiederherstellen"],
+    [/ausführen/i, "Ausführen"],
+    [/anlegen/i, "Anlegen"],
+    [/anhalten/i, "Anhalten"],
+    [/hochladen/i, "Hochladen"],
+  ];
+  function labelFor(message) {
+    const hit = LABELS.find(([re]) => re.test(String(message)));
+    return hit ? hit[1] : "Bestätigen";
+  }
+
+  function esc(text) {
+    const d = document.createElement("div");
+    d.textContent = text == null ? "" : String(text);
+    return d.innerHTML;
+  }
+
+  function openModal(html, onCancel) {
+    const overlay = document.createElement("div");
+    overlay.className = "overlay stack-modal";
+    overlay.innerHTML = `<div class="dialog-card" role="dialog" aria-modal="true">${html}</div>`;
+    document.body.appendChild(overlay);
+    const card = overlay.firstElementChild;
+    const title = card.querySelector("h2");
+    if (title) {
+      title.id = "stack-modal-title-" + Date.now();
+      card.setAttribute("aria-labelledby", title.id);
+    }
+    trap(card, { onClose: onCancel });
+    overlay.addEventListener("mousedown", (ev) => {
+      if (ev.target === overlay) onCancel();
+    });
+    return overlay;
+  }
+
+  function confirmDialog(message, options) {
+    const o = options || {};
+    const danger = o.danger !== undefined ? !!o.danger : DANGER_RE.test(String(message));
+    return new Promise((resolve) => {
+      let overlay = null;
+      // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
+      // zurück (trap() kennt nur eine Ebene).
+      const outer = active;
+      const finish = (value) => {
+        if (!overlay) return;
+        overlay.remove();
+        overlay = null;
+        release();
+        if (outer && document.contains(outer.container)) {
+          trap(outer.container, { onClose: outer.onClose, returnFocusTo: outer.previouslyFocused });
+        }
+        resolve(value);
+      };
+      overlay = openModal(
+        `<h2>${esc(o.title || "Bitte bestätigen")}</h2>
+         <p class="stack-modal-text">${esc(message)}</p>
+         <div class="actions">
+           <button type="button" class="btn btn-ghost" data-act="no">${esc(o.cancelLabel || "Abbrechen")}</button>
+           <button type="button" class="btn ${danger ? "btn-danger-solid" : "btn-primary"}" data-act="yes">${esc(o.confirmLabel || labelFor(message))}</button>
+         </div>`,
+        () => finish(false)
+      );
+      overlay.querySelector('[data-act="no"]').addEventListener("click", () => finish(false));
+      overlay.querySelector('[data-act="yes"]').addEventListener("click", () => finish(true));
+      // Bei zerstörerischen Aktionen liegt der Fokus auf „Abbrechen", damit ein versehentliches
+      // Enter nichts löscht.
+      overlay.querySelector(danger ? '[data-act="no"]' : '[data-act="yes"]').focus();
+    });
+  }
+
+  function promptDialog(message, options) {
+    const o = options || {};
+    return new Promise((resolve) => {
+      let overlay = null;
+      // Liegt schon ein Dialog der App offen, bekommt er nach der Rückfrage seine Fokusfalle
+      // zurück (trap() kennt nur eine Ebene).
+      const outer = active;
+      const finish = (value) => {
+        if (!overlay) return;
+        overlay.remove();
+        overlay = null;
+        release();
+        if (outer && document.contains(outer.container)) {
+          trap(outer.container, { onClose: outer.onClose, returnFocusTo: outer.previouslyFocused });
+        }
+        resolve(value);
+      };
+      overlay = openModal(
+        `<h2>${esc(o.title || "Eingabe")}</h2>
+         <form class="stack" novalidate>
+           <div class="field">
+             <label for="stack-modal-input" class="stack-modal-text">${esc(message)}</label>
+             <input id="stack-modal-input" type="text" autocomplete="off" maxlength="${Number(o.maxLength) || 500}" value="${esc(o.value || "")}">
+           </div>
+           <p class="field-error" hidden></p>
+           <div class="actions">
+             <button type="button" class="btn btn-ghost" data-act="no">Abbrechen</button>
+             <button type="submit" class="btn btn-primary">${esc(o.confirmLabel || "Übernehmen")}</button>
+           </div>
+         </form>`,
+        () => finish(null)
+      );
+      const input = overlay.querySelector("input");
+      overlay.querySelector('[data-act="no"]').addEventListener("click", () => finish(null));
+      overlay.querySelector("form").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const value = input.value.trim();
+        if (!value && o.required !== false) {
+          const err = overlay.querySelector(".field-error");
+          err.textContent = "Bitte etwas eingeben.";
+          err.hidden = false;
+          input.focus();
+          return;
+        }
+        finish(value);
+      });
+      input.focus();
+      input.select();
+    });
+  }
+
+  // Meldungen als Toast (shared/app-shell.js stellt die Region; ohne Shell eine eigene). Status nie
+  // nur über die Farbe: Fehler tragen „✕", Warnungen „!". Fehler bleiben länger stehen.
+  let ownRegion = null;
+  function toastRegion() {
+    let region = document.getElementById("toast-region");
+    if (!region) {
+      region = ownRegion || document.createElement("div");
+      region.id = "toast-region";
+      region.className = "toast-region";
+      region.setAttribute("role", "status");
+      region.setAttribute("aria-live", "polite");
+      document.body.appendChild(region);
+      ownRegion = region;
+    }
+    return region;
+  }
+  function show(message, variant) {
+    const sign = variant === "danger" ? "✕ " : variant === "warn" ? "! " : "";
+    const t = document.createElement("div");
+    t.className = "toast toast-" + variant;
+    t.textContent = sign + String(message == null ? "" : message);
+    toastRegion().appendChild(t);
+    setTimeout(() => t.remove(), variant === "danger" ? 10000 : 6000);
+  }
+
+  window.stackDialog = Object.freeze({
+    trap, release, getFocusable, isOpen,
+    confirm: confirmDialog,
+    prompt: promptDialog,
+    notice: (m) => show(m, "info"),
+    warn: (m) => show(m, "warn"),
+    error: (m) => show(m, "danger"),
+  });
 })();

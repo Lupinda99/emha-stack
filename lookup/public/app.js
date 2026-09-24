@@ -161,8 +161,8 @@ function render() {
   }
   const recent = getRecentHosts();
   view.innerHTML = `
+    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
     <div class="card">
-      <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <form id="lookup-form">
@@ -379,8 +379,8 @@ let watchlistShowInactive = false;
 
 async function renderWatchlistTab() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
     <div class="card">
-      <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
@@ -690,8 +690,8 @@ function buildBatchCsv(results, checks) {
 
 async function renderBatchTab() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
     <div class="card">
-      <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <form id="batch-form">
@@ -814,8 +814,8 @@ function renderHistoryCompare(el, data) {
 
 async function renderHistoryTab() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
     <div class="card">
-      <h1>Netzwerk-Diagnose</h1>
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div class="history-toolbar">

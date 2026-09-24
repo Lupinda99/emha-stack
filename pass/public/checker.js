@@ -109,7 +109,7 @@ function renderChecker() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
     <div class="card">
-      <h1>Passwort-Prüfer</h1>
+      <h2>Passwort-Prüfer</h2>
       <p class="muted">Prüft ein eingegebenes Passwort offline im Browser — nichts wird gesendet oder gespeichert. Grobe Heuristik; ob ein Passwort bereits in einem Datenleck aufgetaucht ist, zeigt erst der optionale Abgleich unten.</p>
       <div class="field">
         <label for="checker-input">Zu prüfendes Passwort</label>

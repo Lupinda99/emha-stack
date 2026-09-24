@@ -272,7 +272,7 @@ async function openRackTargetPicker(customerId, opts) {
   try {
     racks = await api(`/api/customers/${customerId}/racks-ports`);
   } catch (err) {
-    alert(err.message);
+    stackDialog.error(err.message);
     return;
   }
   // Nur Schränke, in denen überhaupt ein freier Port steckt.
@@ -369,7 +369,7 @@ async function printRackPatchlist(deviceId) {
   try {
     data = await api(`/api/devices/${deviceId}/patchlist`);
   } catch (err) {
-    alert(err.message);
+    stackDialog.error(err.message);
     return;
   }
   let area = document.getElementById("patchlist-print");

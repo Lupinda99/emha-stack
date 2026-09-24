@@ -188,7 +188,7 @@ function renderKeysTool(panel, agent) {
       load();
     });
     panel.querySelector("[data-laps]")?.addEventListener("click", async () => {
-      if (!confirm("Das lokale Admin-Kennwort jetzt neu setzen? Das bisherige gilt danach nicht mehr.")) return;
+      if (!await stackDialog.confirm("Das lokale Admin-Kennwort jetzt neu setzen? Das bisherige gilt danach nicht mehr.")) return;
       try { const c = await rmmRun(agent.id, "LAPS_ROTATE", {}, { rounds: 4 }); state.message = c.status === "success" ? c.output : rmmFailureText(c); } catch (err) { state.message = err.message; }
       state.revealed = {};
       load();
@@ -264,8 +264,8 @@ async function mountDeviceSnmp(el, device) {
     }, (form) => {
       wirePasswordInputs(form);
       form.querySelector("[data-snmp-del]")?.addEventListener("click", async () => {
-        if (!confirm("SNMP-Überwachung für dieses Gerät entfernen?")) return;
-        try { await api(`/api/devices/${device.id}/snmp`, { method: "DELETE" }); closeDialog(); mountDeviceSnmp(el, device); } catch (err) { alert(err.message); }
+        if (!await stackDialog.confirm("SNMP-Überwachung für dieses Gerät entfernen?")) return;
+        try { await api(`/api/devices/${device.id}/snmp`, { method: "DELETE" }); closeDialog(); mountDeviceSnmp(el, device); } catch (err) { stackDialog.error(err.message); }
       });
     });
     if (saved) mountDeviceSnmp(el, device);
@@ -357,8 +357,8 @@ async function showSoftwareDetail(key) {
     const save = async (ignore) => {
       try {
         await api("/api/rmm/software-cpe", { method: "PUT", body: JSON.stringify({ key, ignore, vendor: form.querySelector("#swd-vendor").value.trim().toLowerCase(), product: form.querySelector("#swd-product").value.trim().toLowerCase() }) });
-        alert(ignore ? "Ausgeschlossen." : "Zugeordnet — die Versionen werden beim nächsten Abgleich (spätestens in 2 Stunden) geprüft.");
-      } catch (err) { alert(err.message); }
+        stackDialog.notice(ignore ? "Ausgeschlossen." : "Zugeordnet — die Versionen werden beim nächsten Abgleich (spätestens in 2 Stunden) geprüft.");
+      } catch (err) { stackDialog.error(err.message); }
     };
     form.querySelector("[data-map]")?.addEventListener("click", () => save(false));
     form.querySelector("[data-ignore]")?.addEventListener("click", () => save(true));

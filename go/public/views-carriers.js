@@ -267,7 +267,7 @@
       window.renderCarrierDetail(type, id);
     });
     document.getElementById("delete-btn").addEventListener("click", async () => {
-      if (!confirm(`${c.singular} endgültig löschen?`)) return;
+      if (!await stackDialog.confirm(`${c.singular} endgültig löschen?`)) return;
       await g.api("DELETE", `/api/${c.api}/${id}`);
       window.location.hash = `#/${c.nav}`;
     });

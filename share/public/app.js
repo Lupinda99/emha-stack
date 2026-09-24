@@ -287,9 +287,8 @@ function currentQueueOptions() {
 
 function render() {
   view.innerHTML = `
+    <div class="view-header"><div><h1>Datei-Freigabe</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
     <div class="card">
-      <h1>Datei-Freigabe</h1>
-      <p class="muted">Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p>
       ${createTabsHtml()}
       ${renderCreatePanel()}
     </div>
@@ -526,7 +525,7 @@ function wireListEvents(el) {
       try {
         await apiFetch(`/api/shares/${id}/branding`, { method: "POST", body: fd });
       } catch (e) {
-        alert(e.message);
+        stackDialog.error(e.message);
       }
     });
   });

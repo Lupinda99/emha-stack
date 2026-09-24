@@ -488,7 +488,7 @@ function openTemplateEditDialog(template) {
 
   document.getElementById("tpl-cancel").addEventListener("click", () => openDocumentTemplatesDialog());
   document.getElementById("tpl-delete")?.addEventListener("click", async () => {
-    if (!confirm(`Vorlage „${template.name}" wirklich löschen? Bestehende Dokumente bleiben unverändert.`)) return;
+    if (!await stackDialog.confirm(`Vorlage „${template.name}" wirklich löschen? Bestehende Dokumente bleiben unverändert.`)) return;
     await api(`/api/document-templates/${template.id}`, { method: "DELETE" });
     openDocumentTemplatesDialog();
   });
@@ -607,7 +607,7 @@ function drawDocumentActions(doc, versionCount) {
   });
   document.getElementById("doc-meta-btn")?.addEventListener("click", () => openDocumentMetaDialog(doc));
   document.getElementById("doc-delete-btn")?.addEventListener("click", async () => {
-    if (!confirm(`Dokument „${doc.title}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
+    if (!await stackDialog.confirm(`Dokument „${doc.title}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
     await api(`/api/documents/${doc.id}`, { method: "DELETE" });
     window.location.hash = `/kunden/${doc.customer_id}/dokumente`;
   });
@@ -785,7 +785,7 @@ function wireDocumentTasks(container, doc) {
         // Der Haken ist schon gesetzt — ein gescheitertes Speichern muss ihn zurücknehmen, sonst
         // behauptet der Bildschirm etwas, das nirgends steht.
         box.checked = !checked;
-        alert(err.message);
+        stackDialog.error(err.message);
       } finally {
         busy = false;
       }
@@ -931,8 +931,8 @@ function drawDocumentEditor(container, doc, links, versionCount) {
   }
 
   document.getElementById("doc-save-btn").addEventListener("click", save);
-  document.getElementById("doc-cancel-btn").addEventListener("click", () => {
-    if (textarea.value !== doc.body_md && !confirm("Änderungen verwerfen? Der Entwurf bleibt in dieser Sitzung erhalten.")) return;
+  document.getElementById("doc-cancel-btn").addEventListener("click", async () => {
+    if (textarea.value !== doc.body_md && !await stackDialog.confirm("Änderungen verwerfen? Der Entwurf bleibt in dieser Sitzung erhalten.")) return;
     docPageMode = "ansicht";
     reloadDocumentPage(doc.id, doc.customer_id);
   });
@@ -1110,7 +1110,7 @@ async function drawDocumentHistory(container, doc) {
 
   container.querySelectorAll(".doc-version-restore").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm(`Fassung ${btn.dataset.version} wiederherstellen? Sie wird als neue Fassung obenauf gesetzt, nichts geht verloren.`)) return;
+      if (!await stackDialog.confirm(`Fassung ${btn.dataset.version} wiederherstellen? Sie wird als neue Fassung obenauf gesetzt, nichts geht verloren.`)) return;
       await api(`/api/documents/${doc.id}/restore-version`, { method: "POST", body: JSON.stringify({ version: Number(btn.dataset.version) }) });
       docPageMode = "verlauf";
       reloadDocumentPage(doc.id, doc.customer_id);
