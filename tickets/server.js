@@ -39,6 +39,7 @@ const R = require("./lib/reports");
 const recurring = require("./lib/recurring");
 const AU = require("./lib/automations");
 const dokuDevices = require("./lib/doku-devices");
+const runbooksClient = require("./lib/runbooks-client");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
@@ -2695,6 +2696,53 @@ function createApp() {
       secret: CUSTOMERS_INTERNAL_SECRET,
     });
     res.json(result);
+  });
+
+  // --- Runbook (Paket J, Ausbau-Runde 2026-09-24): "Runbook R starten" bei passender Kategorie ----
+  // tickets kennt selbst keine Runbook-Vorlagen; runbooks entscheidet über die Regel
+  // Kategorie -> Vorlage (Auth CUSTOMERS_INTERNAL_SECRET, wie doku/know oben). Ohne zentrale
+  // Kundenkennung gibt es keinen Vorschlag -- runbooks könnte den Durchlauf sonst keinem Kunden
+  // zuordnen (die Route dort verlangt central_id zwingend).
+  app.get("/api/tickets/:id/runbook-suggestion", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const customer = q.customer.get(row.customer_id);
+    if (!row.category || !customer || !customer.central_id) return res.json({ available: true, templates: [] });
+    res.json(await runbooksClient.fetchSuggestion(row.category));
+  });
+
+  // Legt den Durchlauf an -- ausschließlich auf diesen Klick, nie von selbst (Auftrag: "Kein
+  // automatisches Starten ohne Klick"). Verknüpft ihn mit dem Ticket (runbooks speichert die
+  // Verknüpfung; siehe /api/tickets/:id/runbook-runs unten -- keine eigene Spalte in tickets nötig).
+  app.post("/api/tickets/:id/runbook-start", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const customer = q.customer.get(row.customer_id);
+    if (!customer || !customer.central_id) return res.status(400).json({ error: "Kunde ist nicht mit dem Kundenstamm verbunden" });
+    const templateId = Number((req.body || {}).templateId);
+    if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
+    const u = authUser(req);
+    const result = await runbooksClient.startRun({
+      templateId,
+      customerCentralId: customer.central_id,
+      ticket: { id: row.id, number: row.number, title: row.title, url: ticketUrl(row) },
+      requestedBy: u.username || u.name || "tickets",
+    });
+    if (!result.available) return res.status(503).json({ error: "runbooks ist nicht erreichbar" });
+    addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url }, Date.now());
+    db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(Date.now(), row.id);
+    res.status(201).json({ runId: result.runId, url: result.url });
+  });
+
+  // Verknüpfte Durchläufe mit Fortschritt (Ticketakte, Karte "Hilfen"): runbooks liefert sie über
+  // seinen eigenen Index (runs.ticket_id), tickets fragt nur ab.
+  app.get("/api/tickets/:id/runbook-runs", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    res.json(await runbooksClient.fetchLinkedRuns(row.id));
   });
 
   // "Als Wissensartikel übernehmen" (Mehr-Menü, nur bei gelöst/geschlossen -- Ausbau-Playbook Paket

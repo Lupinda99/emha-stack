@@ -239,6 +239,156 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   return { devices: [...rack, ...general] };
 }
 
+// --- Notfallplan-Übernahme (Paket K, 2026-09-24, emergency „Aus doku übernehmen") --------------
+//
+// Reine Lesefakten für emergency.emha.app — NIE Passwörter oder ein verschlüsseltes Feld (die
+// Auswahl der Spalten unten ist deshalb bewusst eng, nicht `SELECT *`): domaenen_admin_passwort,
+// wlan_passwort, access_credentials.passwort/benutzer fehlen hier komplett. emergency zeigt diese
+// Fakten nur als Vorschlag mit Vorschau — übernommen wird dort erst nach Bestätigung, hier wird
+// nichts geschrieben.
+//
+// Gruppiert nach dem, was doku tatsächlich strukturiert hat (kein Erfinden von Kontaktfeldern, die
+// es nicht gibt): `devices` fasst Rack- und General-Geräte zusammen (Kritische Systeme/Server,
+// darunter auch Firewalls — am Gerätetyp erkennbar, kein eigener Datensatztyp in doku). `network`,
+// `backup`, `m365` kommen je Standort aus network_overview. `providers` ist die Zugänge-Kategorie
+// "provider" (Anbieter/Kundennummer/Portal, nie Benutzer/Passwort).
+//
+// `contacts` (Live-Test-Befund K2, 2026-09-24): NICHT mehr `domaenen_admin` je Standort — das ist
+// ein Login (z. B. "MUSTERBAU\admin.it"), keine Person für den Notfall. Stattdessen die
+// Ansprechpartner aus dem zentralen Kundenstamm (customers, GET /api/internal/customers/:id/
+// contacts), die bereits Name/Rolle/Telefon/Mobil/E-Mail/Hauptkontakt kennen. `fetchCentralContacts`
+// kommt als optionale Abhängigkeit herein (server.js reicht die echte HTTP-Anbindung durch,
+// central-customers.test.js einen Mock) — fehlt sie oder schlägt der Aufruf fehl, bleibt `contacts`
+// leer; der Rest der Fakten (Geräte/Netz/Backup/M365/Dienstleister) wird davon nie abgebrochen.
+async function fetchCentralContactsSafe(fetchCentralContacts, centralId) {
+  if (typeof fetchCentralContacts !== "function") return [];
+  try {
+    const rows = await fetchCentralContacts(centralId);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+// Kundenstamm-Kontakt (contactOut aus customers/server.js: id, name, role, email, phone, mobile,
+// isPrimary, deletedAt, …) -> emergency-Fakt. Gelöschte Kontakte fehlen bereits in der Antwort des
+// Kundenstamms (contactsOf dort filtert deleted_at IS NULL) — der Filter hier ist die zweite
+// Bremse, falls sich das je ändert. Hauptansprechpartner zuerst: die Kundenstamm-Antwort ist zwar
+// bereits so sortiert, hier zusätzlich, damit sich niemand auf die Aufrufreihenfolge verlassen muss.
+function mapCentralContacts(rows, centralId, domain) {
+  return rows
+    .filter((c) => c && !c.deletedAt)
+    .map((c) => ({
+      key: `kst:${c.id}`,
+      name: c.name || "",
+      role: c.role || "Ansprechpartner",
+      phone: c.phone || c.mobile || "",
+      phoneAlt: c.phone ? c.mobile || "" : "",
+      email: c.email || "",
+      primary: !!c.isPrimary,
+      url: `https://customers.${domain}/#/kunden/${encodeURIComponent(centralId)}`,
+    }))
+    .sort((a, b) => Number(b.primary) - Number(a.primary));
+}
+
+async function buildEmergencyFacts(pool, centralId, { domain = "localhost", fetchCentralContacts } = {}) {
+  const customerId = await findLocalId(pool, centralId, { activeOnly: true });
+  if (!customerId) return null;
+  const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}${hash}`;
+
+  const [locRes, rackRes, generalRes, providerRes, contactRows] = await Promise.all([
+    pool.query(
+      `SELECT l.id, l.name,
+              coalesce(n.oeffentliche_ip, '')  AS oeffentliche_ip,
+              coalesce(n.ip_adressbereich, '') AS ip_adressbereich,
+              coalesce(n.dhcp_bereich, '')     AS dhcp_bereich,
+              coalesce(n.gateway, '')          AS gateway,
+              coalesce(n.dns, '')              AS dns,
+              coalesce(n.domaene, '')          AS domaene,
+              coalesce(n.backup, '')           AS backup,
+              coalesce(n.mailsystem, '')       AS mailsystem,
+              coalesce(n.azure_connect, '')    AS azure_connect,
+              coalesce(n.cloud_bundle, '')     AS cloud_bundle,
+              coalesce(n.managed_service, '')  AS managed_service
+         FROM locations l LEFT JOIN network_overview n ON n.location_id = l.id
+        WHERE l.customer_id = $1 ORDER BY l.name, l.id`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT d.id, d.name, d.type, coalesce(loc.name, r.name) AS location
+         FROM devices d JOIN racks r ON r.id = d.rack_id LEFT JOIN locations loc ON loc.id = r.location_id
+        WHERE r.customer_id = $1 ORDER BY d.name`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT gd.id, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind,
+              COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
+              NULLIF(btrim(gd.ip_adresse), '') AS ip
+         FROM general_devices gd LEFT JOIN locations l ON l.id = gd.location_id
+        WHERE gd.customer_id = $1 ORDER BY gd.name`,
+      [customerId]
+    ),
+    pool.query(
+      `SELECT id, NULLIF(btrim(anwendung), '') AS anwendung, NULLIF(btrim(kundennummer), '') AS kundennummer, NULLIF(btrim(portal), '') AS portal
+         FROM access_credentials WHERE customer_id = $1 AND kategorie = 'provider'
+        ORDER BY anwendung, id`,
+      [customerId]
+    ),
+    fetchCentralContactsSafe(fetchCentralContacts, centralId),
+  ]);
+
+  const contacts = mapCentralContacts(contactRows, centralId, domain);
+  const network = [];
+  const backup = [];
+  const m365 = [];
+  for (const l of locRes.rows) {
+    const hasNetwork = l.oeffentliche_ip || l.ip_adressbereich || l.dhcp_bereich || l.gateway || l.dns || l.domaene;
+    if (hasNetwork) {
+      network.push({
+        key: `loc:${l.id}:internet`,
+        location: l.name,
+        oeffentliche_ip: l.oeffentliche_ip,
+        ip_adressbereich: l.ip_adressbereich,
+        dhcp_bereich: l.dhcp_bereich,
+        gateway: l.gateway,
+        dns: l.dns,
+        domaene: l.domaene,
+        url: deep("#/kunde"),
+      });
+    }
+    if (l.backup) backup.push({ key: `loc:${l.id}:backup`, location: l.name, note: l.backup, url: deep("#/kunde") });
+    if (l.azure_connect || l.cloud_bundle || l.mailsystem || l.managed_service) {
+      m365.push({
+        key: `loc:${l.id}:m365`,
+        location: l.name,
+        azure_connect: l.azure_connect,
+        cloud_bundle: l.cloud_bundle,
+        mailsystem: l.mailsystem,
+        managed_service: l.managed_service,
+        url: deep("#/kunde"),
+      });
+    }
+  }
+
+  const devices = [
+    ...rackRes.rows.map((d) => ({ key: `rack:${d.id}`, name: d.name, kind: d.type || "", location: d.location || "", ip: "", url: deep(`&device=r${encodeURIComponent(d.id)}#/geraet`) })),
+    ...generalRes.rows.map((d) => ({
+      key: `gd:${d.id}`,
+      name: d.name,
+      kind: d.kind || "",
+      location: d.location || "",
+      ip: d.ip || "",
+      url: deep(`&device=g${encodeURIComponent(d.id)}#/geraet`),
+    })),
+  ];
+
+  const providers = providerRes.rows
+    .filter((p) => p.anwendung)
+    .map((p) => ({ key: `prov:${p.id}`, name: p.anwendung, customerNumber: p.kundennummer || "", portal: p.portal || "", url: deep("#/zugangsdaten") }));
+
+  return { contacts, devices, network, backup, m365, providers };
+}
+
 // Benutzer eines Kunden für das „Betrifft"-Feld einer Tätigkeit in tickets (Übersicht-Runde
 // 2026-09-22, Vertrag 2.6). Geliefert werden AUSSCHLIESSLICH die fünf Felder aus USER_FIELDS —
 // kein Passwort, keine Notiz („sonstiges" steht in der Praxis voller Zugangshinweise), kein
@@ -918,9 +1068,9 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
 // dazu, genau wie es ein echter Router liefern würde. Alles, was hier nicht passt (falsche Methode,
 // falscher Pfad), geht per `next()` an die nächste Middleware weiter, statt es abzulehnen — nur
 // die drei bekannten Pfade (summary, devices, users) werden von dieser Funktion überhaupt beantwortet.
-function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore }) {
+function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore, fetchCentralContacts }) {
   return function internalCustomersMiddleware(req, res, next) {
-    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users)$/.exec(req.path);
+    const m = req.method === "GET" && /^\/([^/]+)\/(summary|devices|users|emergency-facts)$/.exec(req.path);
     if (!m) return next();
     if (!secretMatches(req, secret)) return res.status(404).end();
     // Kaputte %-Folge (URIError) ist eine unbekannte ID, kein 500 (Audit 2026-09-23).
@@ -936,7 +1086,9 @@ function internalCustomersRouter({ getPool, secret, domain, expiringAssets, expi
         ? buildSummary(pool, centralId, { domain, expiringAssets, expiringLicenses, expiringCredentials, completenessScore })
         : m[2] === "users"
           ? buildUsers(pool, centralId)
-          : buildDevices(pool, centralId, { domain });
+          : m[2] === "emergency-facts"
+            ? buildEmergencyFacts(pool, centralId, { domain, fetchCentralContacts })
+            : buildDevices(pool, centralId, { domain });
     // .then/.catch statt async/await: Express 4 fängt eine abgelehnte Promise aus einer async-
     // Handlerfunktion nicht ab (dieselbe Falle, gegen die server.js seine app.get/post-Hülle
     // schreibt) — hier gibt es diese Hülle nicht, also wird die Ablehnung ausdrücklich an next()
@@ -1005,6 +1157,7 @@ module.exports = {
   findLocalId,
   buildSummary,
   buildDevices,
+  buildEmergencyFacts,
   buildUsers,
   USER_FIELDS,
   internalCustomersRouter,

@@ -116,6 +116,31 @@ const MIGRATIONS = [
       db.exec(`ALTER TABLE customers RENAME COLUMN created_at_tmp TO created_at;`);
     },
   },
+  // „Aus doku übernehmen" (Paket K, 2026-09-24, docs/module/emergency.md „doku-Übernahme"):
+  // Kontakte/Systeme, die aus einer doku-Faktenübernahme stammen, tragen ihren doku-Schlüssel
+  // (source_key, eindeutig je Kunde — Grundlage für die Vorschau: ein erneuter Abgleich erkennt an
+  // ihm, ob ein Eintrag schon da ist, statt Dubletten anzulegen) und einen Rückverweis auf doku
+  // (source_url). doku_import_state hält je Kunde die Prüfsumme und den Zeitpunkt der letzten
+  // Übernahme für den Aktualitäts-Hinweis (lib/doku-import.js).
+  {
+    version: 3,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contacts ADD COLUMN source_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE contacts ADD COLUMN source_url TEXT NOT NULL DEFAULT '';
+        ALTER TABLE systems ADD COLUMN source_key TEXT NOT NULL DEFAULT '';
+        ALTER TABLE systems ADD COLUMN source_url TEXT NOT NULL DEFAULT '';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_source ON contacts(customer_id, source_key) WHERE source_key <> '';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_systems_source ON systems(customer_id, source_key) WHERE source_key <> '';
+        CREATE TABLE IF NOT EXISTS doku_import_state (
+          customer_id INTEGER PRIMARY KEY REFERENCES customers(id) ON DELETE CASCADE,
+          checksum TEXT NOT NULL DEFAULT '',
+          imported_at INTEGER,
+          imported_by TEXT NOT NULL DEFAULT ''
+        );
+      `);
+    },
+  },
 ];
 
 function migrate(db) {

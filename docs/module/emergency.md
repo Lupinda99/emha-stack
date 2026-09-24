@@ -75,6 +75,44 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   (Übersichtstabelle plus Detailblock je System), Szenarien (Sofortmaßnahmen, „Auf keinen
   Fall“, Eskalation), Anhang Änderungsprotokoll.
 - **Demo-Daten**: `node seed-demo.js` (siehe unten).
+- **doku-Übernahme** (Paket K, 2026-09-24; Kontakte korrigiert K2, 2026-09-24 Live-Test-Befund): im
+  Reiter „Handbuch" der Knopf „Aus doku übernehmen" (nur mit angebundenem Kundenstamm und einem in
+  doku bekannten Kunden). Holt über einen internen doku-Endpunkt (`GET /api/internal/customers/
+  :centralId/emergency-facts`, Geheimnis `CUSTOMERS_INTERNAL_SECRET` — dasselbe wie beim
+  Kundenstamm-Abgleich, kein neues) Ansprechpartner, kritische Systeme/Server (inkl. erkennbarer
+  Firewalls), Internetanschluss, Backup, Microsoft-365/Cloud-Angaben und Dienstleister — **nie**
+  Passwörter oder ein verschlüsseltes Feld (doku wählt die Spalten dafür bewusst eng aus, kein
+  `SELECT *`). **Ansprechpartner kommen seit K2 aus dem zentralen Kundenstamm** (Name, Rolle,
+  Telefon, Telefon (alt), E-Mail, Hauptansprechpartner zuerst — doku holt sie server-seitig über
+  `GET /api/internal/customers/:id/contacts`, 3 s Zeitlimit, ist der Kundenstamm nicht erreichbar
+  bleibt nur diese eine Gruppe leer, der Rest der Übernahme geht unbeeinträchtigt weiter). Vorher
+  lieferte diese Gruppe das Domänen-Admin-**Konto** je Standort (z. B. „MUSTERBAU\admin.it") — ein
+  Login, keine Person für den Notfall; das entfällt jetzt vollständig. Vor der Übernahme steht eine
+  Vorschau: neue Einträge, geänderte Einträge (mit „bisher hier"-Vergleich) und unveränderte werden
+  gruppiert angezeigt; übernommen wird nur, was angehakt und bestätigt wurde — nichts wird ohne
+  Klick geschrieben oder überschrieben. Jeder übernommene Kontakt/System behält einen Rückverweis
+  (`source_url`) auf die passende Stelle — bei Kontakten die Kundenakte im Kundenstamm, bei
+  Systemen/Geräten die Geräteakte, den Standort oder die Zugänge in doku —, sichtbar als kleiner
+  Link in der jeweiligen Tabellenzeile. Ein Doppel-Import überschreibt denselben Eintrag (erkannt am
+  Schlüssel `source_key`, bei Kontakten `kst:<Kundenstamm-Kontakt-ID>`) statt ihn zu duplizieren; bei
+  Kontakten werden Rolle/Name/Telefon/Telefon (alt)/E-Mail aktualisiert, bei Systemen die
+  entsprechenden doku-Felder — von Hand gepflegte Zusatzfelder (Verfügbarkeitszeiten und ob ein
+  Kontakt Hauptkontakt ist, Wiederanlaufschritte/RTO/RPO/Kritikalität eines Systems) bleiben dabei
+  unangetastet. **Alte, vor K2 übernommene Domänen-Admin-Kontakte** (Schlüssel `loc:<id>:admin`)
+  liefert doku nicht mehr als Fakt — sie werden nie automatisch gelöscht, sondern in der Vorschau
+  als „nicht mehr in der Quelle" markiert, damit sie jemand bei Bedarf selbst über die reguläre
+  Kontaktverwaltung entfernt.
+- **Aktualitäts-Hinweis**: beim Öffnen des Handbuch-Reiters fragt die Oberfläche mit kurzem
+  Zeitlimit (3 s) ab, ob sich die Fakten in doku seit der letzten Übernahme geändert haben
+  (Vergleich über eine Prüfsumme der übernommenen Fakten, `lib/doku-import.js`). Ist doku nicht
+  erreichbar oder antwortet zu langsam, bleibt die Ansicht wie gewohnt — es gibt dann einfach
+  keinen Hinweis, nie eine Fehlermeldung oder Blockade.
+- **Offline-PDF**: „Offline-PDF (mit Logos)" im Reiter Handbuch erzeugt serverseitig (pdfkit,
+  DejaVu Sans) ein druckfertiges PDF für den Ordner im Serverraum — Deckblatt mit „Stand: <Datum>",
+  Version/Gültig bis/Freigegeben durch, Kopfband mit Logo des IT-Betriebs und Kundenlogo
+  (`lib/stack-branding.js`), Anrufliste mit großen, gut lesbaren Telefonnummern, Wiederanlaufplan,
+  Szenarien und Änderungsprotokoll als Anhang. Unabhängig vom Browser-Druck (`Strg+P`), der
+  weiterhin für die einseitige Notfallkarte und als schnelle Alternative bestehen bleibt.
 
 ### API (alle Pfade hinter der Internal-Auth-Sperre)
 
@@ -87,7 +125,11 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
 | `POST …/:id/scenarios/from-template` | fehlende Standard-Szenarien anlegen (idempotent) |
 | `GET/PUT …/:id/handbook-meta` | Version, Gültig bis, Freigabe, letzte Prüfung, Aufbewahrung, Einleitung |
 | `GET …/:id/handbook` | alles zusammen für den Druck |
+| `GET …/:id/handbook.pdf` | Offline-PDF mit Logos (siehe „Offline-PDF"); schreibt eine Protokollzeile |
 | `GET …/:id/revisions`, `GET …/:id/completeness` | Protokoll, Prüfliste |
+| `GET …/:id/doku-import/preview` | Vorschau der doku-Fakten mit Diff (neu/geändert/unverändert); 409 ohne doku-Verknüpfung, 503 wenn doku nicht erreichbar |
+| `GET …/:id/doku-import/status` | Aktualitäts-Hinweis, mit Zeitlimit; liefert bei jedem Fehler nur `{ checked: false }`, nie einen Fehlerstatus |
+| `POST …/:id/doku-import/apply` `{ keys: [...] }` | übernimmt die ausgewählten Fakten (`"contacts:<key>"`/`"systems:<key>"`), holt sie dafür erneut aus doku statt einem Client-Stand zu vertrauen |
 | `GET /api/kinds`, `GET /api/me` | Konstanten für die Oberfläche, aktueller Benutzer |
 
 Untereinträge (Kontakt, System, Szenario) werden immer zusammen mit dem Kunden aus der URL
@@ -110,21 +152,28 @@ Keine. Einzig `/healthz` (Docker-Healthcheck, nur im Container-Netz) antwortet o
 | `BRAND_NAME` | optional | Name des Systemhauses, erscheint als „Erstellt von …“ auf Karte und Deckblatt; Vorgabe `DOMAIN` |
 | `PORT` | optional | nur lokale Entwicklung, Vorgabe 3000 |
 | `CUSTOMERS_URL` | optional | Basis-URL des Kundenstamms, Vorgabe `http://customers:3000` |
-| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich; leer = Sync aus, emergency läuft rein lokal weiter (siehe „Zweck“) |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich UND für die doku-Übernahme (dasselbe Geheimnis, doku prüft seine `/api/internal/customers/*`-Routen ebenso dagegen); leer = beides aus, emergency läuft rein lokal weiter (siehe „Zweck“) |
+| `DOKU_URL` | optional | Basis-URL von doku für die Fakten-Übernahme, Vorgabe `http://doku:3000` (Docker-Dienstname, wie bei `CUSTOMERS_URL`) |
 
-Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm.
+Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm und doku (Fakten-
+Übernahme).
 
 ## Datenhaltung und Backup
 
 SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `EMERGENCY_DATA_DIR`, Datei
 `emergency.sqlite` (+ `-wal`/`-shm`). Docker-Volume `emergency_data` → `/data`. Tabellen:
-`customers`, `contacts`, `systems`, `scenarios`, `handbook_meta`, `revisions`, `schema_version`.
+`customers`, `contacts`, `systems`, `scenarios`, `handbook_meta`, `revisions`, `doku_import_state`,
+`schema_version`.
 `customers` ist zugleich der Cache des Kundenstamms: `central_id` (eindeutig, über einen eigenen
 Index statt einer Spalten-UNIQUE-Klausel — SQLite erlaubt UNIQUE nicht per `ADD COLUMN`),
 `number`, `active`, `central_version` (`lib/customers-sync.js`, byteidentische Kopie aus
 `customers/client/customers-sync.js`). Löschen mit angebundenem Kundenstamm ist ein Soft-Delete
 (`active = 0`, alles darunter bleibt); ohne Kundenstamm entfernt es per `ON DELETE CASCADE`
-weiterhin alles darunter. Für das Backup reicht das Volume; ein konsistenter Stand entsteht mit
+weiterhin alles darunter. `contacts`/`systems` tragen seit der doku-Übernahme zusätzlich
+`source_key` (doku-Schlüssel, je Kunde eindeutig sofern nicht leer — erkennt eine erneute
+Übernahme desselben Fakts wieder statt ihn zu duplizieren) und `source_url` (Rückverweis auf
+doku). `doku_import_state` hält je Kunde die Prüfsumme und den Zeitpunkt der letzten Übernahme für
+den Aktualitäts-Hinweis. Für das Backup reicht das Volume; ein konsistenter Stand entsteht mit
 `sqlite3 emergency.sqlite ".backup …"` oder bei gestopptem Container.
 
 Die Daten enthalten Namen, Telefonnummern und E-Mail-Adressen von Ansprechpartnern sowie
@@ -147,14 +196,17 @@ Alle Telefonnummern sind erfunden (0800-/0731-/0821-/0711-Muster), Domains `.exa
 
 ## Grenzen / nicht enthalten
 
-- Keine PDF-Erzeugung auf dem Server; der Druck läuft über den Browser (Strg+P, „Als PDF
-  speichern“). Seitenformat kommt aus `@page` (A4 bzw. 99 × 210 mm für DIN lang).
+- Die Notfallkarte (A4/DIN lang) läuft weiterhin ausschließlich über den Browser-Druck (Strg+P,
+  „Als PDF speichern“); Seitenformat kommt aus `@page` (A4 bzw. 99 × 210 mm für DIN lang). Nur das
+  mehrseitige Handbuch gibt es zusätzlich als serverseitig erzeugtes Offline-PDF (`lib/pdf.js`,
+  siehe „Offline-PDF“).
 - Die DIN-lang-Karte ist zweiseitig (Vorder-/Rückseite); bei sehr vielen Kontakten läuft die
   Rückseite weiter. Die A4-Karte bleibt bis acht Kontakte (jeweils mit Alternativnummer und
   Erreichbarkeit) eine Seite; ab dem neunten Kontakt läuft sie auf eine zweite Seite.
 - Kein Versand an den Kunden, keine Freigabe-Workflows, keine Erinnerung bei ablaufendem
   „Gültig bis“ (die Kundenliste zeigt es, mehr nicht).
-- Kein Import/Export außer über die JSON-API.
+- Kein Import/Export außer über die JSON-API und die doku-Übernahme (nur Kontakte/Systeme, kein
+  automatischer Abgleich — jede Übernahme ist eine bewusste, bestätigte Handlung).
 - Die Adresse für die Notfallkarte wird vom Kundenstamm nicht mitsynchronisiert (die Bibliothek
   gleicht nur Name/Nummer/Status ab) und bleibt ein app-eigenes Feld, das nach dem Anlegen über
   „Kunde bearbeiten“ gepflegt wird — siehe Befund in der Abgabe der Kundenstamm-Integration.

@@ -262,6 +262,17 @@ test("Abgelehnte Änderung hinterlässt keine Protokollzeile (Schreibvorgang + R
   assert.equal((await call("GET", `/api/customers/${a}`)).data.name, "Atomar A");
 });
 
+test("doku-import-Routen ohne Kundenstamm-Anbindung: preview/apply 409, status meldet nur checked:false", async () => {
+  const id = (await call("POST", "/api/customers", { name: "Ohne-Kundenstamm GmbH" })).data.id;
+  const preview = await call("GET", `/api/customers/${id}/doku-import/preview`);
+  assert.equal(preview.status, 409);
+  const apply = await call("POST", `/api/customers/${id}/doku-import/apply`, { keys: ["contacts:x"] });
+  assert.equal(apply.status, 409);
+  const status = await call("GET", `/api/customers/${id}/doku-import/status`);
+  assert.equal(status.status, 200);
+  assert.deepEqual(status.data, { checked: false });
+});
+
 test("Unbekannte API-Pfade und kaputtes JSON antworten als JSON, nie mit der index.html", async () => {
   const unknown = await call("GET", "/api/gibt-es-nicht");
   assert.equal(unknown.status, 404);

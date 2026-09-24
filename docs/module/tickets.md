@@ -522,6 +522,18 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   Spalte „Tickets offen“ von doku's Geräteliste, dieselbe Auth wie oben. Anders als
   `…/devices/tickets` (ein Gerät, offene UND erledigte Tickets) nur die offene Anzahl, ohne
   Titel/Nummern.
+- **Runbook** (Paket J, Ausbau-Runde 2026-09-24): dieselbe Karte „Hilfen“ zeigt die mit dem Ticket
+  verknüpften Durchläufe aus `runbooks` samt Fortschritt und Status (`GET
+  http://runbooks:3000/api/internal/tickets/<id>/runs`, gleicher Header). Passt die Kategorie des
+  Tickets zu einer Regel in runbooks (`GET .../api/internal/rules?category=<K>`), erscheint dort
+  zusätzlich der Knopf „Runbook ‚R‘ starten“ — **ausschließlich auf diesen Klick**, tickets startet
+  nie von selbst einen Durchlauf. Der Klick ruft `POST .../api/internal/runs` mit Ticketnummer,
+  -titel und der absoluten Ticket-URL auf; runbooks legt den Durchlauf für den Kunden des Tickets
+  an und verknüpft ihn (die Verknüpfung lebt in runbooks, `runs.ticket_id` — keine eigene Spalte in
+  tickets nötig). Ohne zentrale Kundenkennung am Kunden bleibt der Baustein aus (runbooks könnte
+  den Durchlauf sonst keinem Kunden zuordnen); ist runbooks nicht erreichbar, meldet der Start
+  einen Fehler statt eines halb angelegten Durchlaufs. Der Start trägt sich in den Verlauf ein
+  (`runbook`).
 
 ### Automatisierungsregeln
 - Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.
@@ -631,10 +643,11 @@ braucht dafür einen `@public`-Matcher auf
 |---|---|---|
 | `INTERNAL_SECRET` | ja | Geheimnis, das Caddy als `X-Internal-Auth` mitschickt; leer = alles 403 |
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
-| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte) und `know` (Wissenseinträge); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte- und Wissensbaustein ausgeblendet |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte), `know` (Wissenseinträge) und `runbooks` (Runbook-Vorschlag/-Start); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte-/Wissens-/Runbook-Baustein ausgeblendet |
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |
+| `RUNBOOKS_URL` | optional (Standard `http://runbooks:3000`) | Basis-URL von runbooks für Vorschlag, Start und Fortschritt (`lib/runbooks-client.js`) |
 | `ANTHROPIC_API_KEY` | optional | Schlüssel für den Assistenten; fehlt er, antwortet `/api/assistant/interpret` mit 503 und einer Meldung, sonst ändert sich nichts |
 | `PUBLIC_BASE_URL` | ja (Compose setzt `https://tickets.${DOMAIN}`) | Basis für Meldeformular-Links und die Deep-Links im Kundenstamm-Cockpit |
 | `DOMAIN` | optional | Fallback für `PUBLIC_BASE_URL` und `BRAND_NAME` |
@@ -744,6 +757,9 @@ Vorlagen-, Wartungsplan- und Regelname.
 - Statusseite: kein Dateianhang durch den Melder, keine Anmeldung, kein Ablaufdatum des Links —
   wer ihn hat, sieht dieses eine Ticket, bis es gelöscht wird oder der Kunde in den Papierkorb
   wandert.
+- Runbook-Vorschlag: kein automatisches Starten, kein automatisches Schließen des Tickets, wenn
+  der verknüpfte Durchlauf fertig ist — die Karte zeigt nur den Fortschritt, tickets fragt runbooks
+  nicht periodisch ab (nur beim Öffnen der Ticketakte).
 - Geräte und Wissenseinträge kommen ausschließlich lesend aus `doku` bzw. `know`; tickets legt
   dort nichts an und speichert nur einen Verweis.
 - Assistent: genau ein Vorschlag je Anfrage, kein Ausführen mehrerer Schritte, kein Gedächtnis

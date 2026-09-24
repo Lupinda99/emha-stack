@@ -10,10 +10,20 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer } = require("./lib/validate");
+const {
+  validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
+  validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
+} = require("./lib/validate");
 const { computeProgress, deriveStatus, isOverdue, applyStepPatch, STATUSES } = require("./lib/progress");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const schedule = require("./lib/schedule");
+const { notifyAutoStart } = require("./lib/notify");
+
+// Alle paar Minuten nachsehen, ob ein Zeitplan fällig ist — der "tägliche Job" aus dem Auftrag ist
+// technisch dieser Check (idempotent über schedule_runs, siehe startScheduledRun weiter unten), nur
+// öfter als einmal am Tag angestoßen, damit ein Neustart um Mitternacht keinen ganzen Tag verliert.
+const SCHEDULE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
@@ -291,6 +301,71 @@ function createApp() {
     res.json({ results: results.slice(0, limit) });
   });
 
+  // --- Automatisierung: interne Endpunkte für tickets (Auth: CUSTOMERS_INTERNAL_SECRET, wie oben) -
+  // Muster wie doku's /api/internal/customers/:centralId/devices: 404 statt 403 bei fehlendem/
+  // falschem Secret (verrät nicht, dass es die Route gibt), 404 bei unbekanntem Kunden/Ticket.
+
+  // Welche Vorlage(n) schlägt runbooks für eine Ticket-Kategorie vor (Regeln, Reiter
+  // "Automatisierung"). Nur aktive Regeln auf nicht archivierte Vorlagen, Groß-/Kleinschreibung
+  // ignoriert (wie tickets/lib/automations.js sameText()).
+  app.get("/api/internal/rules", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const category = String(req.query.category || "").trim();
+    if (!category) return res.json({ templates: [] });
+    const rows = q.rulesByCategory.all(category);
+    res.json({ templates: rows.map((r) => ({ ruleId: r.id, templateId: r.template_id, templateName: r.template_name })) });
+  });
+
+  // Durchlauf für den Kunden eines Tickets anlegen — nur auf ausdrücklichen Klick in tickets, nie
+  // von selbst (Auftrag Z2: "Kein automatisches Starten ohne Klick"). Verknüpft den Durchlauf mit
+  // dem Ticket (ticket_id, ticket_ref als absolute URL — rendert im Durchlauf automatisch als Link,
+  // siehe public/app.js /^https?:\/\//-Prüfung an ticketRef).
+  // express.json() hängt sonst erst nach dem INTERNAL_SECRET-Gate weiter unten — diese Route liegt
+  // bewusst davor (wie /api/internal/attention & Co., Auth über CUSTOMERS_INTERNAL_SECRET statt dem
+  // app-eigenen Secret), braucht aber als einzige hier einen Body. Deshalb ein eigener, lokaler
+  // Parser nur für diese Route statt die globale Reihenfolge anzufassen.
+  app.post("/api/internal/runs", express.json({ limit: "16kb" }), (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const body = req.body || {};
+    const templateId = Number(body.templateId);
+    if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
+    const ticket = body.ticket && typeof body.ticket === "object" ? body.ticket : null;
+    const ticketId = ticket ? Number(ticket.id) : NaN;
+    if (!ticket || !Number.isInteger(ticketId) || ticketId <= 0) return res.status(400).json({ error: "Ticket erforderlich" });
+    const centralId = String(body.customerCentralId || "").trim();
+    if (!centralId) return res.status(400).json({ error: "Kunde erforderlich" });
+    const customer = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer || !customer.active) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const template = q.templateById.get(templateId);
+    if (!template) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+    if (template.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht gestartet werden" });
+    const by = String(body.requestedBy || "tickets").slice(0, 120);
+    const ticketLabel = ticket.number ? `Ticket ${ticket.number}` : `Ticket ${ticketId}`;
+    const title = `${template.name} – ${ticketLabel}`;
+    const ticketRef = typeof ticket.url === "string" ? ticket.url.slice(0, 500) : "";
+    const runId = createRun(
+      { customerId: customer.id, title, subject: "", assignee: "", dueAt: null, notes: "" },
+      template, by, { source: "ticket", ticketId, ticketRef }
+    );
+    const detail = runDetail(runId);
+    res.status(201).json({ runId, url: runUrl(runId, centralId), title: detail.title, status: detail.status, progress: detail.progress });
+  });
+
+  // Welche Durchläufe sind mit diesem Ticket verknüpft (mit Fortschritt) — tickets zeigt sie in der
+  // Ticketakte. Nur sichtbare Durchläufe (Kunde nicht im Papierkorb), wie überall sonst.
+  app.get("/api/internal/tickets/:ticketId/runs", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const ticketId = Number(req.params.ticketId);
+    if (!Number.isInteger(ticketId) || ticketId <= 0) return res.json({ runs: [] });
+    const now = Date.now();
+    const rows = q.runsByTicketId.all(ticketId).map((r) => {
+      const steps = q.stepsForRun.all(r.id);
+      const row = runRow(r, steps, now);
+      return { id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId) };
+    });
+    res.json({ runs: rows });
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     if (!internalAuthOk(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
@@ -361,8 +436,8 @@ function createApp() {
                 COALESCE(r.due_at, 9223372036854775807) ASC, r.created_at DESC`
     ),
     insertRun: db.prepare(
-      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?)`
+      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?)`
     ),
     deleteRun: db.prepare("DELETE FROM runs WHERE id = ?"),
     insertRunStep: db.prepare(
@@ -373,6 +448,51 @@ function createApp() {
     stepById: db.prepare("SELECT * FROM run_steps WHERE id = ? AND run_id = ?"),
     stepProgressAll: db.prepare("SELECT run_id, done, skipped FROM run_steps"),
     updateRunStatus: db.prepare("UPDATE runs SET status = ?, started_at = ?, completed_at = ? WHERE id = ?"),
+    runsByTicketId: db.prepare(
+      `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
+       FROM runs r
+       LEFT JOIN customers c ON c.id = r.customer_id
+       LEFT JOIN templates t ON t.id = r.template_id
+       LEFT JOIN users_seen u ON u.username = r.assignee
+       WHERE r.ticket_id = ? AND ${VISIBLE_CUSTOMER_SQL}
+       ORDER BY r.created_at DESC`
+    ),
+
+    // --- Zeitpläne -------------------------------------------------------------------------------
+    insertSchedule: db.prepare(
+      `INSERT INTO schedules (template_id, interval, weekday, day_of_month, month, assignee, assignee_kind, active, next_run_at, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+    ),
+    scheduleById: db.prepare("SELECT * FROM schedules WHERE id = ?"),
+    schedulesForTemplate: db.prepare("SELECT * FROM schedules WHERE template_id = ? ORDER BY created_at ASC"),
+    allSchedules: db.prepare("SELECT * FROM schedules ORDER BY next_run_at ASC"),
+    deleteSchedule: db.prepare("DELETE FROM schedules WHERE id = ?"),
+    scheduleCustomerIds: db.prepare("SELECT customer_id FROM schedule_customers WHERE schedule_id = ?"),
+    scheduleCustomerNames: db.prepare(
+      `SELECT c.id, c.name, c.active FROM schedule_customers sc JOIN customers c ON c.id = sc.customer_id
+       WHERE sc.schedule_id = ? ORDER BY c.name COLLATE NOCASE`
+    ),
+    scheduleActiveCustomers: db.prepare(
+      `SELECT c.* FROM schedule_customers sc JOIN customers c ON c.id = sc.customer_id
+       WHERE sc.schedule_id = ? AND c.active = 1`
+    ),
+    deleteScheduleCustomers: db.prepare("DELETE FROM schedule_customers WHERE schedule_id = ?"),
+    insertScheduleCustomer: db.prepare("INSERT OR IGNORE INTO schedule_customers (schedule_id, customer_id) VALUES (?, ?)"),
+    claimScheduleRun: db.prepare(
+      `INSERT OR IGNORE INTO schedule_runs (schedule_id, customer_id, due_at, created_at) VALUES (?, ?, ?, ?)`
+    ),
+    linkScheduleRun: db.prepare("UPDATE schedule_runs SET run_id = ? WHERE schedule_id = ? AND customer_id = ? AND due_at = ?"),
+
+    // --- Kategorie → Vorlage-Regeln ---------------------------------------------------------------
+    insertRule: db.prepare("INSERT INTO automation_rules (category, template_id, active, created_by, created_at) VALUES (?, ?, 1, ?, ?)"),
+    ruleById: db.prepare("SELECT * FROM automation_rules WHERE id = ?"),
+    allRules: db.prepare("SELECT * FROM automation_rules ORDER BY category COLLATE NOCASE"),
+    rulesByCategory: db.prepare(
+      `SELECT r.*, t.name AS template_name FROM automation_rules r JOIN templates t ON t.id = r.template_id
+       WHERE r.active = 1 AND t.archived = 0 AND lower(r.category) = lower(?)`
+    ),
+    deleteRule: db.prepare("DELETE FROM automation_rules WHERE id = ?"),
+    setRuleActive: db.prepare("UPDATE automation_rules SET active = ? WHERE id = ?"),
   };
 
   function rememberUser(req) {
@@ -577,6 +697,150 @@ function createApp() {
     });
   });
 
+  // --- Zeitpläne (Paket J: Durchläufe automatisch starten) ----------------------------------------
+  function scheduleRow(s) {
+    const tpl = q.templateById.get(s.template_id);
+    const customers = q.scheduleCustomerNames.all(s.id);
+    return {
+      id: s.id,
+      templateId: s.template_id,
+      templateName: tpl ? tpl.name : null,
+      templateArchived: tpl ? !!tpl.archived : true,
+      interval: s.interval,
+      weekday: s.weekday,
+      dayOfMonth: s.day_of_month,
+      month: s.month,
+      rhythm: schedule.describe({ interval: s.interval, weekday: s.weekday, dayOfMonth: s.day_of_month, month: s.month }),
+      assignee: s.assignee,
+      assigneeKind: s.assignee_kind,
+      active: !!s.active,
+      nextRunAt: s.next_run_at,
+      customerIds: customers.map((c) => c.id),
+      customers: customers.map((c) => ({ id: c.id, name: c.name, active: !!c.active })),
+      createdBy: s.created_by,
+      createdAt: s.created_at,
+    };
+  }
+
+  const createSchedule = db.transaction((v, by, now) => {
+    const next = schedule.firstRunAt({ interval: v.interval, weekday: v.weekday, dayOfMonth: v.dayOfMonth, month: v.month }, now);
+    if (next == null) return { error: "Termin konnte nicht berechnet werden" };
+    const info = q.insertSchedule.run(v.templateId, v.interval, v.weekday, v.dayOfMonth, v.month, v.assignee, v.assigneeKind, next, by, now);
+    for (const cid of v.customerIds) q.insertScheduleCustomer.run(info.lastInsertRowid, cid);
+    return { id: info.lastInsertRowid };
+  });
+
+  app.get("/api/templates/:id/schedules", (req, res) => {
+    const tpl = q.templateById.get(req.params.id);
+    if (!tpl) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ schedules: q.schedulesForTemplate.all(tpl.id).map(scheduleRow) });
+  });
+
+  app.get("/api/schedules", (req, res) => {
+    res.json({ schedules: q.allSchedules.all().map(scheduleRow) });
+  });
+
+  app.post("/api/templates/:id/schedules", (req, res) => {
+    const tpl = q.templateById.get(req.params.id);
+    if (!tpl) return res.status(404).json({ error: "Nicht gefunden" });
+    if (tpl.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht geplant werden" });
+    const v = validateScheduleCreate({ ...req.body, templateId: tpl.id });
+    if (v.error) return res.status(400).json({ error: v.error });
+    for (const cid of v.value.customerIds) {
+      const c = q.customerById.get(cid);
+      if (!c) return res.status(400).json({ error: "Kunde nicht gefunden" });
+    }
+    const by = rememberUser(req).name;
+    const result = createSchedule(v.value, by, Date.now());
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.status(201).json(scheduleRow(q.scheduleById.get(result.id)));
+  });
+
+  app.patch("/api/schedules/:id", (req, res) => {
+    const row = q.scheduleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = validateSchedulePatch(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    for (const cid of p.customerIds) {
+      if (!q.customerById.get(cid)) return res.status(400).json({ error: "Kunde nicht gefunden" });
+    }
+    // Jedes Feld ist einzeln optional (Pausieren/Aktivieren schickt nur { active }) — fehlende
+    // Felder behalten den bisherigen Wert. Termin nur neu berechnen, wenn der Takt sich WIRKLICH
+    // ändert, sonst würde ein reines Ein-/Ausschalten den nächsten Termin unbeabsichtigt verschieben.
+    const interval = p.hasInterval ? p.interval : row.interval;
+    const weekday = p.hasInterval ? p.weekday : row.weekday;
+    const dayOfMonth = p.hasInterval ? p.dayOfMonth : row.day_of_month;
+    const month = p.hasInterval ? p.month : row.month;
+    const assignee = p.hasAssignee ? p.assignee : row.assignee;
+    const assigneeKind = p.hasAssignee ? p.assigneeKind : row.assignee_kind;
+    const rhythmChanged = p.hasInterval && (interval !== row.interval || weekday !== row.weekday || dayOfMonth !== row.day_of_month || month !== row.month);
+    const next = rhythmChanged ? schedule.firstRunAt({ interval, weekday, dayOfMonth, month }, Date.now()) : row.next_run_at;
+    if (next == null) return res.status(400).json({ error: "Termin konnte nicht berechnet werden" });
+    const active = p.active !== undefined ? p.active : row.active;
+    const tx = db.transaction(() => {
+      db.prepare("UPDATE schedules SET interval = ?, weekday = ?, day_of_month = ?, month = ?, assignee = ?, assignee_kind = ?, active = ?, next_run_at = ? WHERE id = ?")
+        .run(interval, weekday, dayOfMonth, month, assignee, assigneeKind, active, next, row.id);
+      if (p.hasCustomerIds) {
+        q.deleteScheduleCustomers.run(row.id);
+        for (const cid of p.customerIds) q.insertScheduleCustomer.run(row.id, cid);
+      }
+    });
+    tx();
+    res.json(scheduleRow(q.scheduleById.get(row.id)));
+  });
+
+  app.delete("/api/schedules/:id", (req, res) => {
+    const row = q.scheduleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    q.deleteSchedule.run(row.id);
+    res.json({ ok: true });
+  });
+
+  // --- Regeln Ticket-Kategorie → Vorlage (Reiter "Automatisierung") -------------------------------
+  function ruleRow(r) {
+    const tpl = q.templateById.get(r.template_id);
+    return {
+      id: r.id,
+      category: r.category,
+      templateId: r.template_id,
+      templateName: tpl ? tpl.name : null,
+      templateArchived: tpl ? !!tpl.archived : true,
+      active: !!r.active,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    };
+  }
+
+  app.get("/api/rules", (req, res) => {
+    res.json({ rules: q.allRules.all().map(ruleRow) });
+  });
+
+  app.post("/api/rules", (req, res) => {
+    const v = validateRuleCreate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const tpl = q.templateById.get(v.value.templateId);
+    if (!tpl) return res.status(400).json({ error: "Vorlage nicht gefunden" });
+    const by = rememberUser(req).name;
+    const info = q.insertRule.run(v.value.category, v.value.templateId, by, Date.now());
+    res.status(201).json(ruleRow(q.ruleById.get(info.lastInsertRowid)));
+  });
+
+  app.patch("/api/rules/:id", (req, res) => {
+    const row = q.ruleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const active = req.body && req.body.active === false ? 0 : 1;
+    q.setRuleActive.run(active, row.id);
+    res.json(ruleRow(q.ruleById.get(row.id)));
+  });
+
+  app.delete("/api/rules/:id", (req, res) => {
+    const row = q.ruleById.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    q.deleteRule.run(row.id);
+    res.json({ ok: true });
+  });
+
   // --- Durchläufe --------------------------------------------------------------------------------
   function stepRow(s) {
     return {
@@ -614,6 +878,9 @@ function createApp() {
       overdue: isOverdue(r, now),
       notes: r.notes,
       ticketRef: r.ticket_ref || "",
+      ticketId: r.ticket_id ?? null,
+      source: r.source || "manual",
+      scheduleId: r.schedule_id ?? null,
       customerCentralId: r.customer_central_id || null,
       createdBy: r.created_by,
       createdAt: r.created_at,
@@ -683,10 +950,16 @@ function createApp() {
     });
   });
 
-  const createRun = db.transaction((v, template, by) => {
+  // extra: { source, scheduleId, ticketId, ticketRef } — alle optional, Vorgabe = von Hand
+  // angelegt. Vom Zeitplan-Job (startScheduledRun) und vom internen Endpunkt für tickets genutzt,
+  // damit ein Durchlauf von Anfang an weiß, wodurch er entstanden ist (Oberfläche, Berichte).
+  const createRun = db.transaction((v, template, by, extra = {}) => {
     const now = Date.now();
     const title = v.title || (v.subject ? `${template.name} – ${v.subject}` : template.name);
-    const info = q.insertRun.run(template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.dueAt, v.notes, by, now);
+    const info = q.insertRun.run(
+      template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.dueAt, v.notes, by, now,
+      extra.source || "manual", extra.scheduleId ?? null, extra.ticketId ?? null, extra.ticketRef || ""
+    );
     const steps = parseSteps(template.steps_json);
     steps.forEach((s, i) => {
       q.insertRunStep.run(info.lastInsertRowid, i + 1, s.title, s.description || "", s.role || "", s.required ? 1 : 0, s.estimate_minutes == null ? null : s.estimate_minutes);
@@ -838,6 +1111,65 @@ function createApp() {
     });
   });
 
+  // --- Zeitplan-Job: fällige Zeitpläne automatisch starten (Auftrag Z1) ----------------------------
+  // Beansprucht die Fälligkeit (schedule_id, customer_id, due_at) UND legt den Durchlauf in EINER
+  // Transaktion an: INSERT OR IGNORE auf den UNIQUE-Index entscheidet, wer zuerst kommt — ein
+  // zweiter, gleichzeitiger oder späterer Lauf des Jobs (Neustart, zwei Repliken, der 15-Minuten-
+  // Takt kommt vor Ablauf der vorigen Fälligkeit erneut vorbei) sieht `changes === 0` und lässt die
+  // Finger davon, statt einen zweiten Durchlauf für dieselbe Fälligkeit anzulegen.
+  const startScheduledRun = db.transaction((sched, customer, template, dueAt, now) => {
+    const claim = q.claimScheduleRun.run(sched.id, customer.id, dueAt, now);
+    if (claim.changes === 0) return null; // schon gestartet (frühere Ausführung)
+    const title = `${template.name} – ${customer.name}`;
+    const runId = createRun(
+      { customerId: customer.id, title, subject: "", assignee: sched.assignee, dueAt: null, notes: "" },
+      template, "Zeitplan", { source: "schedule", scheduleId: sched.id }
+    );
+    q.linkScheduleRun.run(runId, sched.id, customer.id, dueAt);
+    return runId;
+  });
+
+  // Ein Durchlauf des Zeitplan-Jobs. Exportiert (app.runDueSchedules), damit Tests ihn mit einer
+  // festen Zeit aufrufen können, statt auf den Intervall-Timer zu warten (wie tickets.runMinuteJob).
+  async function runDueSchedules(now = Date.now()) {
+    const started = [];
+    for (const sched of schedule.due(db, now)) {
+      const dueAt = sched.next_run_at;
+      const template = q.templateById.get(sched.template_id);
+      if (!template || template.archived) {
+        console.warn(`runbooks: Zeitplan ${sched.id} übersprungen — Vorlage fehlt oder ist archiviert`);
+      } else {
+        for (const customer of q.scheduleActiveCustomers.all(sched.id)) {
+          const runId = startScheduledRun(sched, customer, template, dueAt, now);
+          if (runId == null) {
+            console.log(`runbooks: für Zeitplan „${template.name}“, Kunde „${customer.name}“, Fälligkeit ${new Date(dueAt).toISOString()} schon gestartet`);
+          } else {
+            started.push({
+              runId, templateName: template.name, customerName: customer.name, customerCentralId: customer.central_id || null,
+              assignee: sched.assignee, assigneeKind: sched.assignee_kind,
+            });
+          }
+        }
+      }
+      // Immer weiterschalten (auch wenn die Vorlage fehlt oder kein aktiver Kunde übrig ist) — sonst
+      // versucht der Job denselben toten Zeitplan alle 15 Minuten erneut. `sched` ist die rohe
+      // DB-Zeile (snake_case: day_of_month) — advance()/catchUp() erwarten dayOfMonth; ohne diese
+      // Umbenennung läse Number(undefined) daraus NaN und advance() rutschte auf den camelCase-Fallback
+      // (aktueller Tag statt geplanter Tag), was die Monatsende-Klemmung nach ein paar Läufen verliert.
+      const plan = { interval: sched.interval, weekday: sched.weekday, dayOfMonth: sched.day_of_month, month: sched.month };
+      const next = schedule.catchUp(sched.next_run_at, plan, now) || now + schedule.DAY_MS;
+      db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(next, sched.id);
+    }
+    for (const s of started) {
+      await notifyAutoStart({
+        templateName: s.templateName, customerName: s.customerName, runId: s.runId,
+        runUrl: runUrl(s.runId, s.customerCentralId), assignee: s.assignee, assigneeKind: s.assigneeKind,
+      }).catch((err) => console.error("runbooks: Benachrichtigung fehlgeschlagen:", err.message));
+    }
+    return started;
+  }
+  app.runDueSchedules = runDueSchedules;
+
   // Central error handler (4-arg signature, registered last as Express requires). It never returns
   // err.message: anything arriving here is by definition an error no route turned into its own clear
   // message, so it carries internal detail that must not reach a client.
@@ -865,6 +1197,11 @@ async function start() {
   // sync.start() nach dem Öffnen der DB (die in createApp() bereits offen ist): Übernahme
   // vorhandener Zeilen ohne central_id, erster Pull, Hintergrund-Timer (unref).
   if (app.locals.sync) await app.locals.sync.start();
+  // Zeitplan-Job: unref'd, er hält den Prozess nicht am Leben und blockiert kein sauberes Beenden.
+  // Ein Fehler wird geloggt, der nächste Durchlauf versucht es erneut (wie tickets.runMinuteJob).
+  setInterval(() => {
+    app.runDueSchedules().catch((err) => console.error("runbooks: Zeitplan-Job fehlgeschlagen:", err.message));
+  }, SCHEDULE_CHECK_INTERVAL_MS).unref();
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, () => console.log(`runbooks listening on ${PORT} (${PUBLIC_BASE_URL})`));

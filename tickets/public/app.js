@@ -1960,6 +1960,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
   if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
+  if (e.kind === "runbook") return `Runbook „${p.name || "Durchlauf"}“ gestartet`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
   return e.kind;
@@ -2382,8 +2383,9 @@ async function renderTicketDetail(id) {
           </div>
           ${runbooksUrl ? `<div class="side-sub">
             <h3 class="side-subtitle">Runbook</h3>
-            <p class="muted">Passenden Ablauf für diesen Kunden starten.</p>
-            <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>
+            <ul class="kb-list" id="rb-list"><li class="muted">Wird geladen …</li></ul>
+            <div id="rb-suggest"></div>
+            <a class="btn btn-ghost btn-sm" href="${escapeHtml(runbooksUrl)}">Alle Durchläufe öffnen</a>
           </div>` : ""}
           <div class="side-sub">
             <h3 class="side-subtitle">Statuslink für den Melder</h3>
@@ -2757,8 +2759,72 @@ async function renderTicketDetail(id) {
     }
   });
   loadKnowledge(t.id);
+  loadRunbooks(t);
   // Ein laufender Timer, der hier gestoppt wurde, hat seine Minuten ins Schnellformular gelegt.
   applyPendingTimerPrefill(t.id);
+}
+
+const RUN_STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };
+
+// Verknüpfte Durchläufe (mit Fortschritt) plus Vorschlag "Runbook R starten", wenn die Kategorie zu
+// einer Regel in runbooks passt. Beides still, wenn runbooks nicht erreichbar ist oder der Kunde
+// keine zentrale Kennung hat -- wie loadKnowledge() daneben.
+async function loadRunbooks(t) {
+  const list = document.getElementById("rb-list");
+  const suggestBox = document.getElementById("rb-suggest");
+  if (!list) return;
+  let linked;
+  try {
+    linked = await api(`/api/tickets/${t.id}/runbook-runs`);
+  } catch {
+    linked = { available: false, runs: [] };
+  }
+  if (!linked.available) {
+    list.innerHTML = `<li class="muted">– runbooks nicht erreichbar.</li>`;
+  } else if (linked.runs.length === 0) {
+    list.innerHTML = `<li class="muted">Noch kein Durchlauf verknüpft.</li>`;
+  } else {
+    list.innerHTML = linked.runs
+      .map(
+        (r) => `<li><a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title)}</a>
+      <span class="badge ${r.status === "erledigt" ? "badge-ok" : ""}">${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
+      <span class="muted">${r.progress.percent} %</span></li>`
+      )
+      .join("");
+  }
+  if (!suggestBox) return;
+  let sug;
+  try {
+    sug = await api(`/api/tickets/${t.id}/runbook-suggestion`);
+  } catch {
+    sug = { available: false, templates: [] };
+  }
+  if (!sug.available || sug.templates.length === 0) {
+    suggestBox.innerHTML = "";
+    return;
+  }
+  suggestBox.innerHTML = sug.templates
+    .map((tpl) => `<button type="button" class="btn btn-primary btn-sm rb-start" data-template="${tpl.templateId}">Runbook „${escapeHtml(tpl.templateName)}“ starten</button>`)
+    .join(" ");
+  suggestBox.querySelectorAll(".rb-start").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/tickets/${t.id}/runbook-start`, { method: "POST", body: { templateId: Number(btn.dataset.template) } });
+        flash("Runbook gestartet.");
+        render();
+      } catch (err) {
+        btn.disabled = false;
+        let errEl = suggestBox.querySelector(".field-error");
+        if (!errEl) {
+          errEl = document.createElement("p");
+          errEl.className = "field-error";
+          suggestBox.appendChild(errEl);
+        }
+        errEl.textContent = err.message;
+      }
+    })
+  );
 }
 
 

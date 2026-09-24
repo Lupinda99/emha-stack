@@ -332,6 +332,12 @@
 
 * { box-sizing: border-box; }
 
+/* `hidden` muss immer verstecken. Komponenten mit eigenem display (.field, .field-row, …) schlugen
+   das UA-Stylesheet sonst — Felder, die ein Skript per el.hidden = true ausblendet, blieben
+   sichtbar (runbooks-Zeitplan 2026-09-24). Druckregeln, die [hidden] bewusst zeigen, sind
+   spezifischer und ebenfalls !important, sie gewinnen weiter. */
+[hidden]:not([hidden="until-found"]) { display: none !important; }
+
 body {
   margin: 0;
   font-family: var(--font-sans);

@@ -40,6 +40,9 @@ Durchlauf seinen Nachweis mitnimmt.
    ist. Die Listenansicht bleibt über „Alle Schritte" erreichbar.
 6. „Drucken" öffnet den Browser-Druckdialog mit dem Nachweis (Kopf mit Kunde/Betreff/Vorlage und
    Version, Tabelle Schritt/Status/Wer/Wann/Notiz, Unterschriftszeilen).
+7. Damit ein wiederkehrender Ablauf nicht mehr von Hand gestartet werden muss: im Vorlagen-Editor
+   „Zeitplan“ anlegen (Takt, Kundenauswahl, Zuständige/r) — siehe „Automatisch gestartete
+   Durchläufe“ unten.
 
 Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit vorbelegter Vorlage.
 
@@ -60,6 +63,55 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
   Kundenstamm öffnen“ (Wiederherstellen passiert dort). Kunden im Papierkorb sind in
   Auswahlfeldern ausgeblendet (eigener Filter „Auch inaktive anzeigen“ blendet sie im Kunden-Reiter
   wieder ein) und tragen das Wort „im Papierkorb“.
+- **Automatisierung** (Reiter, siehe unten): Zeitplan je Vorlage (Durchläufe automatisch starten)
+  und Regeln „Ticket-Kategorie → Vorlage“ für den Vorschlag in tickets.
+
+## Automatisch gestartete Durchläufe (Zeitplan)
+
+Ein **Zeitplan** hängt an einer Vorlage und legt fest: Takt (wöchentlich am Wochentag, monatlich
+oder quartalsweise am Tag im Monat, jährlich am Datum — Tag **und** Monat, damit „jährlich am
+29. Februar“ nicht zum nächstgelegenen 29. irgendeines Monats wird), eine Kundenauswahl (ein oder
+mehrere Kunden), optional eine zuständige Person oder Gruppe. Anlegen/Bearbeiten im
+Vorlagen-Editor (Karte „Zeitplan“ unter den Schritten, erst nach dem ersten Speichern der Vorlage
+sichtbar); der Reiter **Automatisierung** zeigt „Geplant“ — alle Zeitpläne mit nächstem Termin,
+vorlagenübergreifend, mit Pausieren/Aktivieren/Löschen.
+
+Ein Hintergrund-Job prüft alle 15 Minuten, ob ein Zeitplan fällig ist (`lib/schedule.js`, dieselbe
+geprüfte Terminberechnung wie tickets’ Wartungspläne: UTC-Kalendertag statt Europe/Berlin-Ortszeit,
+absichtlich — ein täglicher Job braucht keine Wanduhrzeit auf die Minute; Monatsende und
+Schaltjahr klemmen den Tag auf die tatsächliche Monatslänge). Für jeden fälligen Zeitplan legt der
+Job je **aktivem** Kunden (Papierkorb-Kunden bleiben aus) genau einen Durchlauf an (`source:
+"schedule"`) und schaltet danach den nächsten Termin weiter. Idempotent: `schedule_runs`
+(`UNIQUE(schedule_id, customer_id, due_at)`) hält fest, wofür schon ein Durchlauf entstanden ist —
+ein zweiter Prozessstart oder ein Job-Lauf, der eine bereits bediente Fälligkeit noch einmal sieht,
+protokolliert „für Zeitplan …, Kunde …, Fälligkeit … schon gestartet“ und legt nichts doppelt an;
+Anlegen und Markieren laufen in einer Transaktion, ein Absturz dazwischen kann also keine
+Halbzeile hinterlassen. War der Dienst länger aus, holt der Job pro Kunde nur den EINEN nächsten
+Termin nach, nicht die verpassten.
+
+Bei jedem automatisch gestarteten Durchlauf verschickt runbooks das Ereignis
+`runbooks.run_auto_started` an den zentralen Mail-Konnektor (`lib/stack-mail.js`, Kopie von
+`settings/client/`; Katalog `settings/lib/events.js`): an die zuständige Person oder Gruppe des
+Zeitplans, sonst an alle Mitglieder von `tool-runbooks`. Ohne `SETTINGS_INTERNAL_SECRET` bleibt es
+still — ein Zeitplan darf daran nie scheitern.
+
+### Regeln „Ticket-Kategorie → Vorlage“ (für tickets)
+
+Im Reiter Automatisierung: eine Regel bildet eine Ticket-Kategorie (Freitext, wie in tickets) auf
+eine Vorlage ab. tickets fragt beim Öffnen eines Tickets `GET /api/internal/rules?category=<K>`
+ab (Auth `CUSTOMERS_INTERNAL_SECRET`, Groß-/Kleinschreibung ignoriert) und zeigt bei einem Treffer
+in der Ticketakte die Aktion „Runbook ‚R‘ starten“ — **nur auf diesen Klick**, nie von selbst.
+
+### Anbindung an tickets (interne Endpunkte)
+
+Drei Endpunkte hinter `CUSTOMERS_INTERNAL_SECRET` (wie `/api/internal/attention` & Co., nicht dem
+app-eigenen `INTERNAL_SECRET` — tickets kennt dieses Secret bereits, kein neues Geheimnis nötig):
+
+| Endpunkt | Zweck |
+|---|---|
+| `GET /api/internal/rules?category=<K>` | Welche Vorlage(n) zur Kategorie passen (Regeln oben). |
+| `POST /api/internal/runs` | Legt den Durchlauf für den Kunden des Tickets an (`{templateId, customerCentralId, ticket:{id,number,title,url}, requestedBy}`); setzt `runs.source = "ticket"`, `runs.ticket_id` (für die Rückfrage unten) und `runs.ticket_ref` auf die absolute Ticket-URL — die rendert im Durchlauf automatisch als Link (`ticket_ref` prüft schon `/^https?:\/\//`, keine eigene Oberflächen-Änderung nötig). 404 bei unbekanntem/inaktivem Kunden, 400 bei archivierter Vorlage. |
+| `GET /api/internal/tickets/:ticketId/runs` | Mit dem Ticket verknüpfte Durchläufe samt Fortschritt und Link — tickets zeigt sie in der Ticketakte, keine tickets-Migration nötig (die Verknüpfung steht in runbooks, `runs.ticket_id`). |
 
 ### Kunde im Papierkorb
 
@@ -121,9 +173,11 @@ Container-Netz erreichbar.
 | `PUBLIC_BASE_URL` | optional | Absolute Basis-URL, Vorgabe `https://runbooks.<DOMAIN>`. |
 | `PORT` | optional | Nur für die lokale Prüfung neben anderen Apps; im Container immer 3000. |
 | `CUSTOMERS_URL` | optional | Basis-URL des zentralen Kundenstamms, Vorgabe `http://customers:3000`. |
-| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm (`X-Internal-Auth` dort). Fehlt es, ist der Sync aus: Kunden anlegen/umbenennen/löschen antwortet `503`, die lokale Liste bleibt lesbar, Tests brauchen keinen Kundenstamm. |
+| `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm (`X-Internal-Auth` dort). Fehlt es, ist der Sync aus: Kunden anlegen/umbenennen/löschen antwortet `503`, die lokale Liste bleibt lesbar, Tests brauchen keinen Kundenstamm. Dasselbe Secret gilt für die drei internen Endpunkte, die tickets abfragt (siehe „Anbindung an tickets“). |
+| `SETTINGS_INTERNAL_SECRET` | optional | Geheimnis für den zentralen Mail-Konnektor (`settings`, `lib/stack-mail.js`). Fehlt es, bleibt die Benachrichtigung bei automatisch gestarteten Durchläufen still — der Zeitplan-Job legt den Durchlauf trotzdem an. |
+| `SETTINGS_URL` | optional | Basis-URL von `settings`, Vorgabe `http://settings:3000`. |
 
-Kein E-Mail-Versand, keine weiteren Dienste.
+Kein eigener E-Mail-Versand — Benachrichtigungen laufen über den zentralen Konnektor (`settings`).
 
 ### Zentraler Kundenstamm
 
@@ -155,8 +209,14 @@ zentrale ID: `#/runs?customer=<centralId>` und `#/runs/new?customer=<centralId>&
 
 SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `RUNBOOKS_DATA_DIR/runbooks.sqlite`.
 Volume `runbooks_data` → `/data`. Tabellen: `templates`, `template_versions`, `customers`, `runs`
-(inkl. `ticket_ref`, seit der Console-Runde), `run_steps` (inkl. `proof_url`), `users_seen`,
-`schema_version` (Migrationsstand). Zeitstempel als Unix-Millisekunden.
+(inkl. `ticket_ref` seit der Console-Runde, seit Paket J zusätzlich `source`
+manual/schedule/ticket, `schedule_id`, `ticket_id`), `run_steps` (inkl. `proof_url`), `users_seen`,
+`schedules` (Zeitplan je Vorlage), `schedule_customers` (Kundenauswahl je Zeitplan),
+`schedule_runs` (Protokoll „schon gestartet“, `UNIQUE(schedule_id, customer_id, due_at)`),
+`automation_rules` (Kategorie → Vorlage), `schema_version` (Migrationsstand). Zeitstempel als
+Unix-Millisekunden. Löscht man einen Zeitplan, bleiben die von ihm gestarteten Durchläufe erhalten
+(`runs.schedule_id` fällt per `ON DELETE SET NULL` weg, nur `schedule_customers`/`schedule_runs`
+fallen per `CASCADE`).
 
 Backup: das Volume sichern (WAL-Datei `runbooks.sqlite-wal` gehört dazu, oder vorher
 `PRAGMA wal_checkpoint`). Keine Geheimnisse in der Datenbank.
@@ -190,13 +250,21 @@ endgültiges Löschen über den Pull (`purgedAt`): entfernt Kunde, seine `runs` 
 in einer Transaktion (Zähler vorher/nachher je Tabelle), sowie `test/internal-attention.test.js`
 (Console-Runde: `/api/internal/attention` — Secret-Gate, überfällig/kritisch, fälliges
 Wartungs-Runbook, übersprungener Pflichtschritt ohne Nachweis-Link, verschwindet mit Nachweis-Link;
-`/api/internal/search`; `summary` mit `kind: "runbook"` und `?customer=<centralId>`-URL). Lokal
-unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit Node 20/22 ausführen
-(`node --test "test/*.test.js"`).
+`/api/internal/search`; `summary` mit `kind: "runbook"` und `?customer=<centralId>`-URL),
+`test/schedule.test.js` (Terminberechnung: Monatsende-Klemmung, Schaltjahr am 29. Februar
+[monatlich UND jährlich], Wochentag, `catchUp()` holt nur einen Termin nach, `due()`) sowie
+`test/automation.test.js` (Zeitpläne und Regeln über die Oberflächen-API, die drei internen
+Endpunkte für tickets samt Secret-Gate, der Zeitplan-Job selbst: legt je aktivem Kunden genau
+einen Durchlauf an, lässt Papierkorb-Kunden aus, ein zweiter Lauf für dieselbe Fälligkeit legt
+nichts doppelt an, eine archivierte Vorlage wird übersprungen und der Zeitplan trotzdem
+weitergeschaltet, Regressionstest „monatlich am 31.“ übersteht mehrere Läufe ohne den Zieltag zu
+verlieren). Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
+Node 20/22 ausführen (`node --test "test/*.test.js"`).
 
 ## Grenzen / nicht enthalten
 
-- Keine E-Mail-Erinnerungen bei Fälligkeit, keine Wiederholungsplanung („jeden Monat automatisch").
+- Zeitplan-Job prüft alle 15 Minuten, nicht minütlich — eine Fälligkeit kann sich also um bis zu
+  15 Minuten verzögern (unkritisch, da Zeitpläne ohnehin nur auf den Kalendertag genau sind).
 - Keine Abhängigkeiten zwischen Schritten (Schritt B erst nach A) und keine Unteraufgaben.
 - Keine echten Datei-Anhänge an Schritten (kein Upload) — nur ein Nachweis-Link (`proof_url`) plus
   Notiz; Seriennummern o. Ä. ohne eigenen Link gehören weiter in die Notiz.

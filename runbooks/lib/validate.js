@@ -1,6 +1,7 @@
-// Reine Validierung (kein I/O): Vorlagen samt Schrittliste, Durchläufe, Kunden. Jede Funktion
-// liefert entweder { error: "…" } (deutsche Meldung für ein 400) oder { value: … } mit den
-// bereinigten Daten, die so in die Datenbank dürfen.
+// Reine Validierung (kein I/O): Vorlagen samt Schrittliste, Durchläufe, Kunden, Zeitpläne und
+// Kategorie-Regeln. Jede Funktion liefert entweder { error: "…" } (deutsche Meldung für ein 400)
+// oder { value: … } mit den bereinigten Daten, die so in die Datenbank dürfen.
+const { INTERVALS } = require("./schedule");
 
 const LIMITS = {
   templateName: 120,
@@ -20,6 +21,8 @@ const LIMITS = {
   customerName: 120,
   ticketRef: 120,
   proofUrl: 500,
+  scheduleCustomers: 50,
+  ruleCategory: 60,
 };
 
 function str(v) {
@@ -162,4 +165,101 @@ function validateCustomer(body) {
   return { value: { name } };
 }
 
-module.exports = { LIMITS, validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt };
+const ASSIGNEE_KINDS = ["user", "group"];
+
+// Gemeinsame Prüfung für Zeitplan-Anlage und -Änderung. Bei der Anlage sind Takt und Kundenauswahl
+// Pflicht; bei einer Änderung (PATCH) ist jedes Feld für sich optional — eine reine "Pausieren"-
+// Anfrage ({ active: false }) bringt weder Takt noch Kunden mit und muss trotzdem durchkommen.
+// `has*`-Flags im Ergebnis sagen dem Aufrufer, welche Felder überhaupt mitgeschickt wurden.
+function validateScheduleFields(body, { requireInterval, requireCustomers }) {
+  if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
+  const out = { hasInterval: false, hasAssignee: false, hasCustomerIds: false, customerIds: [] };
+
+  if (requireInterval || body.interval !== undefined) {
+    const interval = str(body.interval).trim();
+    if (!INTERVALS.includes(interval)) return { error: "Takt erforderlich (wöchentlich, monatlich, quartalsweise oder jährlich)" };
+    let weekday = null;
+    let dayOfMonth = null;
+    let month = null;
+    if (interval === "woechentlich") {
+      weekday = Number(body.weekday);
+      if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) return { error: "Wochentag erforderlich (1 = Montag … 7 = Sonntag)" };
+    } else {
+      dayOfMonth = Number(body.dayOfMonth);
+      if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) return { error: "Tag im Monat erforderlich (1 bis 31)" };
+      // "jährlich" ist als einziger Takt ein volles Datum (Auftrag: "jährlich (Datum)" statt nur
+      // "Tag") — ohne Monat wäre der erste Termin der nächstgelegene Kalendertag mit dieser Zahl,
+      // egal in welchem Monat, und würde sich damit wie "monatlich" verhalten.
+      if (interval === "jaehrlich") {
+        month = Number(body.month);
+        if (!Number.isInteger(month) || month < 1 || month > 12) return { error: "Monat erforderlich (1 bis 12)" };
+      }
+    }
+    out.hasInterval = true;
+    out.interval = interval;
+    out.weekday = weekday;
+    out.dayOfMonth = dayOfMonth;
+    out.month = month;
+  }
+
+  if (requireInterval || body.assignee !== undefined || body.assigneeKind !== undefined) {
+    const assigneeKind = body.assigneeKind === "group" ? "group" : "user";
+    const assignee = str(body.assignee).trim();
+    if (assignee.length > LIMITS.assignee) return { error: tooLong("Zuständig", LIMITS.assignee) };
+    out.hasAssignee = true;
+    out.assignee = assignee;
+    out.assigneeKind = assigneeKind;
+  }
+
+  if (requireCustomers || body.customerIds !== undefined) {
+    if (!Array.isArray(body.customerIds) || body.customerIds.length === 0) return { error: "Mindestens ein Kunde erforderlich" };
+    if (body.customerIds.length > LIMITS.scheduleCustomers) return { error: `Höchstens ${LIMITS.scheduleCustomers} Kunden je Zeitplan` };
+    const seen = new Set();
+    for (const raw of body.customerIds) {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n <= 0) return { error: "Kunde ungültig" };
+      seen.add(n);
+    }
+    out.hasCustomerIds = true;
+    out.customerIds = [...seen];
+  }
+  return { value: out };
+}
+
+function validateScheduleCreate(body) {
+  const templateId = Number(body && body.templateId);
+  if (!Number.isInteger(templateId) || templateId <= 0) return { error: "Vorlage erforderlich" };
+  const rest = validateScheduleFields(body, { requireInterval: true, requireCustomers: true });
+  if (rest.error) return rest;
+  const v = rest.value;
+  return {
+    value: {
+      templateId, interval: v.interval, weekday: v.weekday, dayOfMonth: v.dayOfMonth, month: v.month,
+      assignee: v.assignee || "", assigneeKind: v.assigneeKind || "user", customerIds: v.customerIds,
+    },
+  };
+}
+
+function validateSchedulePatch(body) {
+  const rest = validateScheduleFields(body, { requireInterval: false, requireCustomers: false });
+  if (rest.error) return rest;
+  const out = { ...rest.value };
+  if (body && body.active !== undefined) out.active = body.active === false || body.active === 0 || body.active === "0" ? 0 : 1;
+  return { value: out };
+}
+
+function validateRuleCreate(body) {
+  if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
+  const category = str(body.category).trim();
+  if (!category) return { error: "Kategorie erforderlich" };
+  if (category.length > LIMITS.ruleCategory) return { error: tooLong("Kategorie", LIMITS.ruleCategory) };
+  const templateId = Number(body.templateId);
+  if (!Number.isInteger(templateId) || templateId <= 0) return { error: "Vorlage erforderlich" };
+  return { value: { category, templateId } };
+}
+
+module.exports = {
+  LIMITS, ASSIGNEE_KINDS,
+  validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt,
+  validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
+};

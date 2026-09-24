@@ -9,8 +9,9 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-// Alle vier sind angebunden (Teil C): eine fehlende Kopie ist ein Fehler.
-const APPS = ["tickets", "status", "share", "doku", "go"];
+// Alle sind angebunden: eine fehlende Kopie ist ein Fehler. runbooks seit Paket J (Ausbau-Runde
+// 2026-09-24, Benachrichtigung bei automatisch gestarteten Durchläufen).
+const APPS = ["tickets", "status", "share", "doku", "go", "runbooks"];
 const CANONICAL = path.join(__dirname, "..", "client", "stack-mail.js");
 const REPO = path.join(__dirname, "..", "..");
 
@@ -23,7 +24,7 @@ test("client/stack-mail.js exportiert die vereinbarten Namen", () => {
   for (const name of ["mailStatus", "sendMail", "notify"]) assert.equal(typeof mod[name], "function", name);
 });
 
-test("Kopien in tickets/status/share/doku/go sind byteweise identisch", (t) => {
+test("Kopien in tickets/status/share/doku/go/runbooks sind byteweise identisch", (t) => {
   if (!repoAvailable()) {
     t.skip("Repo liegt nicht daneben (Image-Kontext)");
     return;
