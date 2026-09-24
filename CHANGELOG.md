@@ -27,6 +27,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku**: RMM-Monatsbericht je Kunde als PDF mit Logos (Geräte, Patchstand, Speicher, Sicherheit,
   Alarme des Monats), alle Kunden als ZIP, optional monatlich per Mail an tool-doku (Ereignis
   „RMM-Monatsbericht“, Vorgabe aus). settings-Benachrichtigungen können jetzt Anhänge tragen.
+- **go**: Kurzlinks mit Passwortschutz, Klick-Limit und Ablaufdatum, Vorschau für Messenger
+  (OG-Tags), Weiterleitung nach Gerät oder Land, wöchentlicher Klickbericht per Mail.
+- **doku**: Fristen-Erinnerungen mit Vorlaufstufen (Standard 60/30/7 Tage je Fristart, je Frist
+  änderbar oder abschaltbar), täglich eine Sammelmail mit neu erreichten Stufen; der Wochen-Digest
+  bleibt.
 - **convert**: Videos verkleinern — höchstens 1080p/720p/480p/360p, Qualität hoch/mittel/klein,
   Bildrate, Ton entfernen.
 - **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
@@ -36,6 +41,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Detail mit Absender-IPs und SPF/DKIM-Ergebnis).
 
 ### Geändert
+- doku: PDF-Tabellen ohne versetzte Kopfzeilen, Überschriften wieder am linken Rand.
 - labels: „Aus doku übernehmen" stellt eine unpassende Etikettenart selbst auf „Gerätename" um.
 - Logo-Vorschau in Einstellungen und Kundenakte: leer im Theme, weißes „Papier" nur mit Logo.
 
