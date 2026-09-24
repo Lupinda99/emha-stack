@@ -67,6 +67,30 @@
               <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
             </label>
           </span>
+          <span id="doku-import-wrap">
+            <button type="button" class="btn btn-ghost" id="doku-import-toggle-btn">Aus doku übernehmen</button>
+          </span>
+        </div>
+
+        <div id="doku-import-panel" class="hidden">
+          <div class="label-row">
+            <label for="doku-customer-select" class="sr-only">Kunde</label>
+            <select id="doku-customer-select">
+              <option value="">— Kunde wählen —</option>
+            </select>
+          </div>
+          <p id="doku-import-status" class="muted" role="status"></p>
+          <div id="doku-device-list" class="hidden">
+            <label class="check">
+              <input type="checkbox" id="doku-device-all">
+              Alle
+            </label>
+            <div id="doku-device-rows"></div>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn btn-primary btn-sm" id="doku-import-apply-btn" disabled>Übernehmen</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="doku-import-cancel-btn">Abbrechen</button>
+          </div>
         </div>
 
         <div id="series-panel" class="hidden">

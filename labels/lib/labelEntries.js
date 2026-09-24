@@ -39,14 +39,18 @@ function buildEntries(type, rawEntries) {
       title = bezeichnung || inventarnummer;
       subtitle = bezeichnung ? `Inv.-Nr. ${inventarnummer}` : "";
       if (eigentuemer) subtitle = subtitle ? `${subtitle} · Eigentum: ${eigentuemer}` : `Eigentum: ${eigentuemer}`;
-      qrContent = inventarnummer;
+      // Optionale Überschreibung des QR-Inhalts (z. B. ein Deep-Link auf das Gerät in doku, siehe
+      // "Aus doku übernehmen" in public/app.js) — kein Formularfeld, nur beim programmatischen
+      // Befüllen einer Zeile gesetzt. Ohne sie bleibt es beim bisherigen Verhalten: die
+      // Inventarnummer selbst im Code.
+      qrContent = clean(e.qrContent) || inventarnummer;
     } else if (type === "serial") {
       const seriennummer = clean(e.seriennummer);
       if (!seriennummer) continue;
       const geraet = clean(e.geraet);
       title = geraet || "Seriennummer";
       subtitle = `S/N: ${seriennummer}`;
-      qrContent = seriennummer;
+      qrContent = clean(e.qrContent) || seriennummer; // siehe Kommentar bei "asset" oben
     } else {
       title = clean(e.title);
       if (!title) continue;

@@ -8,7 +8,13 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { planDeepLink, looksLikeUuid, readCustomerParam, CUSTOMER_CONTEXT_ROUTES } = require("./public/deep-link");
+const {
+  planDeepLink,
+  looksLikeUuid,
+  readCustomerParam,
+  readDeviceParam,
+  CUSTOMER_CONTEXT_ROUTES,
+} = require("./public/deep-link");
 
 const UUID = "0f9a1c2d-3e4b-4a5c-8d9e-0a1b2c3d4e5f";
 
@@ -67,6 +73,25 @@ test("planDeepLink: uuid auch aus der Query hinter dem Hash", () => {
   const plan = planDeepLink("/dokumente", "", `customer=${UUID}`);
   assert.equal(plan.kind, "resolve");
   assert.equal(plan.toHash(3), "/kunden/3/dokumente");
+});
+
+test("readDeviceParam: wie readCustomerParam, aber für `device`", () => {
+  assert.equal(readDeviceParam("?device=7", "device=9"), "7");
+  assert.equal(readDeviceParam("", "device=9"), "9");
+  assert.equal(readDeviceParam("", ""), "");
+});
+
+test("planDeepLink: /geraet öffnet ein einzelnes Gerät im Reiter general-devices (labels' 'Aus doku übernehmen')", () => {
+  const plan = planDeepLink("/geraet", `?customer=${UUID}&device=123`, "");
+  assert.equal(plan.kind, "resolve");
+  assert.equal(plan.deviceId, "123");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/it-doku?tab=general-devices&open=123");
+});
+
+test("planDeepLink: /geraet ohne device-Parameter öffnet nur den Reiter", () => {
+  const plan = planDeepLink("/geraet", `?customer=${UUID}`, "");
+  assert.equal(plan.deviceId, "");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/it-doku?tab=general-devices");
 });
 
 test("Jede Kontextroute liefert einen Hash, der mit / beginnt", () => {

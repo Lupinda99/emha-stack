@@ -31,6 +31,14 @@
     // Rechteprüfung bleibt serverseitig — dieser Link öffnet nur einen Reiter.
     "/zugangsdaten": (id) => `/kunden/${id}/it-doku?tab=access-credentials`,
     "/ablauf": (id) => `/ablauf?kunde=${id}`,
+    // Ein einzelnes Gerät (general_devices) — von labels' "Etiketten drucken" gebaut
+    // (central-customers.js buildDevices) und von doku selbst ("Etikett drucken" im Mehr-Menü
+    // eines Geräts, siehe deep-link-Aufruf zurück nach labels). `device` ist eine zweite, ZUSAETZLICHE
+    // ID neben `customer` (readDeviceParam unten) — ohne sie öffnet der Reiter nur die Liste, mit
+    // ihr zusätzlich den Datensatz-Dialog (dasselbe `?open=<id>`, das jeder Listenreiter schon
+    // versteht, siehe app.js takeItDokuOpenId).
+    "/geraet": (id, deviceId) =>
+      deviceId ? `/kunden/${id}/it-doku?tab=general-devices&open=${deviceId}` : `/kunden/${id}/it-doku?tab=general-devices`,
   };
 
   function looksLikeUuid(value) {
@@ -47,10 +55,18 @@
     return fromHash || "";
   }
 
+  // Wie readCustomerParam, nur für `device` — die optionale zweite ID der `/geraet`-Route oben.
+  function readDeviceParam(search, hashQuery) {
+    const fromSearch = new URLSearchParams(search || "").get("device");
+    if (fromSearch) return fromSearch;
+    const fromHash = new URLSearchParams(hashQuery || "").get("device");
+    return fromHash || "";
+  }
+
   // Was mit einem Deep-Link zu tun ist, als reines Ergebnisobjekt:
   //   { kind: "none" }      kein customer-Parameter — normal weiterrouten
   //   { kind: "context" }   uuid da, aber die Route trägt den Kunden schon im Pfad: nur merken
-  //   { kind: "resolve" }   uuid + Kontextroute: lokale ID holen, dann `toHash(localId)`
+  //   { kind: "resolve" }   uuid + Kontextroute: lokale ID holen, dann `toHash(localId, deviceId)`
   // `kunde=<lokale id>` bleibt unangetastet — es ist kein `customer` und läuft hier nie durch.
   function planDeepLink(hash, search, hashQuery) {
     const raw = readCustomerParam(search, hashQuery);
@@ -61,8 +77,8 @@
     if (!looksLikeUuid(raw)) return { kind: "none", ignored: raw };
     const route = CUSTOMER_CONTEXT_ROUTES[hash];
     if (!route) return { kind: "context", centralId: raw };
-    return { kind: "resolve", centralId: raw, toHash: route };
+    return { kind: "resolve", centralId: raw, toHash: route, deviceId: readDeviceParam(search, hashQuery) };
   }
 
-  return { CUSTOMER_CONTEXT_ROUTES, looksLikeUuid, readCustomerParam, planDeepLink };
+  return { CUSTOMER_CONTEXT_ROUTES, looksLikeUuid, readCustomerParam, readDeviceParam, planDeepLink };
 });

@@ -13,6 +13,7 @@ const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
 const { createCustomersProxy } = require("./lib/customers-proxy");
+const { createDokuProxy } = require("./lib/doku-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
@@ -105,6 +106,22 @@ const customersProxy = createCustomersProxy({
 
 app.get("/api/customers", async (req, res) => {
   res.json(await customersProxy.list());
+});
+
+// --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) --------------
+// Serverseitiger Proxy zu doku (lib/doku-proxy.js), dasselbe Geheimnis wie der Kundenstamm-Proxy
+// oben (CUSTOMERS_INTERNAL_SECRET) — doku sichert seinen Cockpit-Endpunkt damit, nicht mit einem
+// eigenen. labels bleibt zustandslos: nichts von dem, was hier ankommt, wird gespeichert, nur an
+// den Browser weitergereicht, der es in Etikettenzeilen umsetzt.
+const dokuProxy = createDokuProxy({
+  baseUrl: process.env.DOKU_URL || "http://doku:3000",
+  secret: process.env.CUSTOMERS_INTERNAL_SECRET,
+});
+
+app.get("/api/doku/devices", async (req, res) => {
+  const centralId = String(req.query.customerId || "").trim();
+  if (!centralId) return res.status(400).json({ error: "customerId fehlt" });
+  res.json(await dokuProxy.devices(centralId));
 });
 
 // Just the fields the format picker needs to render itself — the full geometry (margins, pitch)
