@@ -77,4 +77,15 @@ function setReportMonthlyAuto(db, enabled, actor) {
   writeRaw(db, KEYS.reportMonthlyAuto, enabled ? "1" : "0", actor);
 }
 
-module.exports = { KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw };
+// Portal-Kategorien (Kundenportal Schritt 3, Spec §8): welche der internen Kategorien im
+// Portal-Formular zur Wahl stehen, pflegt der Reiter „Kategorien“ jetzt je Zeile mit einem
+// zusätzlichen Schalter (categories.portal_visible, Migration 16) — die Liste selbst braucht daher
+// keinen eigenen Settings-Schlüssel, sie liest direkt aus der Tabelle.
+function portalCategories(db) {
+  return db.prepare("SELECT name FROM categories WHERE active = 1 AND portal_visible = 1 ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all().map((r) => r.name);
+}
+
+module.exports = {
+  KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
+  portalCategories,
+};

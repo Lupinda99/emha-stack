@@ -158,3 +158,13 @@ test("CSRF: ändernde Anfrage von fremder Seite wird abgelehnt, gleiche Origin g
   assert.equal((await call("GET", `/api/tickets/${ticketId}`, { headers: { ...AUTH, "Sec-Fetch-Site": "cross-site" } })).status, 200);
   assert.equal((await call("POST", `/api/tickets/${ticketId}/watch`, { body: { watch: false } })).status, 200);
 });
+
+// Kundenportal Schritt 4 ("Verzahnung"): der Hinweis aufs Portal ist rein kundenweit ("hat dieser
+// KUNDE ein Portal"), nie kontaktweit -- ohne Kundenstamm-Anbindung (kein CUSTOMERS_INTERNAL_SECRET
+// in diesem Testlauf) ist das Feld immer false: fail closed, kein Leak.
+test("/api/public/ticket/:token liefert portalAvailable (fail closed ohne Kundenstamm-Anbindung)", async () => {
+  const r = await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC });
+  assert.equal(r.status, 200);
+  assert.equal(typeof r.data.portalAvailable, "boolean");
+  assert.equal(r.data.portalAvailable, false);
+});

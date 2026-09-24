@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Neues Ticket -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <p class="crumb"><a href="/tickets.html">&larr; Meine Vorgänge</a></p>
+    <h1>Neues Ticket</h1>
+    <p>Beschreiben Sie kurz, worum es geht -- wir melden uns.</p>
+  </div>
+
+  <form id="new-ticket-form" class="card stack" novalidate>
+    <div class="field">
+      <label for="nt-title">Titel <span aria-hidden="true">*</span></label>
+      <input id="nt-title" name="title" required maxlength="200" placeholder="Kurz und knapp, z. B. „Drucker im 2. OG druckt nicht“">
+      <span class="field-error" id="nt-title-error" hidden></span>
+    </div>
+    <div class="field">
+      <label for="nt-description">Beschreibung <span aria-hidden="true">*</span></label>
+      <textarea id="nt-description" name="description" rows="6" required maxlength="20000" placeholder="Was ist passiert? Seit wann? Was haben Sie schon versucht?"></textarea>
+      <span class="field-error" id="nt-description-error" hidden></span>
+    </div>
+    <div class="field">
+      <label for="nt-category">Kategorie <span aria-hidden="true">*</span></label>
+      <select id="nt-category" name="category" required></select>
+      <span class="field-error" id="nt-category-error" hidden></span>
+    </div>
+    <div class="field">
+      <label for="nt-priority">Priorität</label>
+      <select id="nt-priority" name="priority">
+        <option value="normal" selected>Normal</option>
+        <option value="hoch">Hoch</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="nt-files">Anhänge (optional)</label>
+      <input id="nt-files" name="files" type="file" multiple>
+      <span class="hint" id="nt-files-hint"></span>
+      <span class="field-error" id="nt-files-error" hidden></span>
+    </div>
+    <p class="field-error" id="form-error" hidden></p>
+    <p class="muted"><span aria-hidden="true">*</span> Pflichtfeld</p>
+    <div class="actions">
+      <a class="btn btn-ghost" href="/tickets.html">Abbrechen</a>
+      <button type="submit" class="btn btn-primary" id="submit-btn">Ticket anlegen</button>
+    </div>
+  </form>
+</main>
+<script src="/common.js"></script>
+<script src="/neues-ticket.js"></script>
+</body>
+</html>

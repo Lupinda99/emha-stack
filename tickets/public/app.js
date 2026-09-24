@@ -758,11 +758,18 @@ async function renderNewTicketRoute(query) {
 
 // Ein Anhang in einer Liste: Name, Größe, Herkunft, Download; Löschen nur für den Ersteller
 // oder einen Administrator.
-function attachmentItemHtml(a) {
+// `withPortalToggle`: nur für die Anhänge direkt am Ticket (nicht an einem Kommentar) gesetzt --
+// dort ist "intern" die Vorgabe und ein Techniker kann einen Anhang gezielt für den Kunden im
+// Kundenportal freigeben (Kundenportal Schritt 3). Anhänge an einem Kommentar tragen ihren
+// Sichtbarkeitsstatus schon aus der Anlage (öffentlicher Kommentar ⇒ öffentlich) und zeigen den
+// Schalter deshalb nicht.
+function attachmentItemHtml(a, withPortalToggle) {
   const mayDelete = a.uploadedBy === me.username || me.isAdmin;
   return `<li class="file-item">
     <a href="${a.url}" download>${CLIP_ICON} ${escapeHtml(a.filename)}</a>
     <span class="muted">${fmtBytes(a.size)}${a.uploadedByName ? ` · ${escapeHtml(a.uploadedByName)}` : " · per E-Mail"} · ${fmtDate(a.createdAt)}</span>
+    ${withPortalToggle ? `<span class="badge ${a.public ? "badge-ok" : ""} no-print">${a.public ? "✓ für Kunden sichtbar" : "– intern"}</span>
+    <button type="button" class="btn btn-ghost btn-sm attach-portal-toggle no-print" data-id="${a.id}" data-public="${a.public ? 1 : 0}">${a.public ? "Intern machen" : "Für Kunden freigeben"}</button>` : ""}
     ${mayDelete ? `<button type="button" class="btn-icon attach-del no-print" data-id="${a.id}" title="Anhang löschen" aria-label="Anhang „${escapeHtml(a.filename)}“ löschen">${TRASH_ICON}</button>` : ""}
   </li>`;
 }
@@ -771,6 +778,16 @@ function wireAttachmentDeletes(scope, onDone, onError) {
     if (!(await confirmDialog("Anhang wirklich löschen? Die Datei wird entfernt."))) return;
     try {
       await api(`/api/attachments/${b.dataset.id}`, { method: "DELETE" });
+      onDone();
+    } catch (err) {
+      onError(err.message);
+    }
+  }));
+}
+function wireAttachmentPortalToggles(scope, onDone, onError) {
+  scope.querySelectorAll(".attach-portal-toggle").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await api(`/api/attachments/${b.dataset.id}`, { method: "PATCH", body: { public: b.dataset.public !== "1" } });
       onDone();
     } catch (err) {
       onError(err.message);
@@ -2259,6 +2276,12 @@ async function renderTicketDetail(id) {
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
       <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
       <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}</span></div>
+      ${t.contacts && t.contacts.length ? `<div class="fact-item"><span class="fact-label"><label for="td-contact">Ansprechpartner</label></span><span class="fact-value">
+        <select id="td-contact" class="fact-select">
+          <option value="">— kein —</option>
+          ${t.contacts.map((c) => `<option value="${escapeHtml(c.id)}" ${String(t.contactCentralId || "") === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}
+        </select>
+      </span></div>` : ""}
       <div class="fact-item fact-tags"><span class="fact-label" id="tag-bar-label">Tags</span>
         <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
         ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
@@ -2336,7 +2359,7 @@ async function renderTicketDetail(id) {
           <p class="field-error form-error" hidden></p>`, { open: t.checklist.length > 0 })}
 
         ${foldHtml("fold-files", "Anhänge", t.attachments.length, `
-          ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>`}
+          ${t.attachments.length === 0 ? `<p class="muted">Erlaubt sind ${escapeHtml((meta.limits.attachmentExtensions || []).map((e) => "." + e).join(", "))} bis ${fmtBytes(meta.limits.attachmentBytes)} je Datei.</p>` : `<ul class="file-list">${t.attachments.map((a) => attachmentItemHtml(a, t.customerPortalEnabled)).join("")}</ul>`}
           <form id="attach-form" class="toolbar no-print">
             <label class="sr-only" for="attach-files">Dateien auswählen</label>
             <input id="attach-files" type="file" multiple style="flex:1;">
@@ -2483,9 +2506,20 @@ async function renderTicketDetail(id) {
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
+  // Kundenportal Schritt 3: "Ansprechpartner" -- wer dieses Ticket im Portal als "eigenes" sieht.
+  document.getElementById("td-contact")?.addEventListener("change", (e) => patch({ contactCentralId: e.target.value || null }));
   // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich"): einzelne Freigabe unabhängig vom
-  // Stichtag des Kunden (lib/portal-internal.js, tickets/server.js).
-  document.getElementById("td-portal-visible")?.addEventListener("change", (e) => patch({ portalVisible: e.target.checked }));
+  // Stichtag des Kunden (lib/portal-internal.js, tickets/server.js). Bugfix (Schritt 3): `patch()`
+  // ruft render() mit dem VORHANDENEN `t`-Objekt auf, ohne die Ticketakte neu zu laden — ohne den
+  // Wert hier selbst vorab zu setzen, zeigte Statuswort/Badge den alten Zustand bis zum nächsten
+  // manuellen Neuladen der Seite.
+  document.getElementById("td-portal-visible")?.addEventListener("change", async (e) => {
+    const checked = e.target.checked;
+    const previous = t.portalVisible;
+    t.portalVisible = checked;
+    const ok = await patch({ portalVisible: checked });
+    if (!ok) { t.portalVisible = previous; render(); }
+  });
 
   // --- Aktionsleiste unten ---
   wireDetailBar();
@@ -2682,6 +2716,7 @@ async function renderTicketDetail(id) {
     }
   });
   wireAttachmentDeletes(view, () => render(), (msg) => showFormError(attachForm.parentElement, msg));
+  wireAttachmentPortalToggles(view, () => render(), (msg) => showFormError(attachForm.parentElement, msg));
 
   const commentForm = document.getElementById("comment-form");
   // Kommentarentwurf je Ticket im lokalen Speicher: ein versehentlich geschlossener Reiter oder
@@ -3986,14 +4021,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <div class="card-head"><h2>Kategorien</h2><span class="muted">${cats.categories.length}</span></div>
       <p class="muted">Kategorien ordnen Tickets grob ein (Störung, Anfrage …). Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kategorien</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col">Kundenportal</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${cats.categories.map((c) => `<tr>
           <td><strong>${escapeHtml(c.name)}</strong></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
           <td>${c.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
+          <td>${c.portalVisible ? '<span class="status-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
           <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}">Bearbeiten</button>
+            <button type="button" class="btn btn-ghost btn-sm cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">Bearbeiten</button>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4337,12 +4373,13 @@ function openCategoryDialog(data) {
       ${field(`<label for="ce-name">Name <span aria-hidden="true">*</span></label>`, `<input id="ce-name" required maxlength="60" value="${escapeHtml(data.name)}">`, `<span class="hint">Beim Umbenennen ziehen bestehende Tickets mit.</span>`)}
       ${field(`<label for="ce-sort">Reihenfolge</label>`, `<input id="ce-sort" type="number" min="0" step="10" value="${escapeHtml(data.sort)}">`)}
       <label class="check-line"><input type="checkbox" id="ce-active" ${data.active === "1" ? "checked" : ""}> Aktiv (steht zur Auswahl)</label>
+      <label class="check-line"><input type="checkbox" id="ce-portal" ${data.portal === "1" ? "checked" : ""}> Im Kundenportal wählbar</label>
       <p class="field-error form-error" hidden></p>
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
     </form>
   `);
   wireDialogForm(overlay, "#cat-edit-form", async () => {
-    await api(`/api/categories/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#ce-name").value, sortOrder: overlay.querySelector("#ce-sort").value, active: overlay.querySelector("#ce-active").checked } });
+    await api(`/api/categories/${data.id}`, { method: "PUT", body: { name: overlay.querySelector("#ce-name").value, sortOrder: overlay.querySelector("#ce-sort").value, active: overlay.querySelector("#ce-active").checked, portalVisible: overlay.querySelector("#ce-portal").checked } });
     overlay.remove();
     render();
   });

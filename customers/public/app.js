@@ -414,10 +414,18 @@ function portalCardHtml(c, contacts) {
               ? '<p class="muted">Noch keine Ansprechpartner — ohne einen kann sich niemand im Portal anmelden.</p>'
               : `<ul class="list">${contacts.map((k) => `<li class="list-row">
                   <span>${escapeHtml(k.name)}</span>
+                  <span class="muted small" id="portal-lastlogin-${escapeHtml(k.id)}"></span>
                   <span class="spacer"></span>
                   ${me.isAdmin
                     ? `<select class="portal-access-select" data-id="${escapeHtml(k.id)}" aria-label="Portalzugang für ${escapeHtml(k.name)}">${Object.entries(PORTAL_ACCESS_LABELS).map(([v, label]) => `<option value="${v}" ${(k.portalAccess || "none") === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`
                     : `<span class="muted">${escapeHtml(PORTAL_ACCESS_LABELS[k.portalAccess] || PORTAL_ACCESS_LABELS.none)}</span>`}
+                  ${me.isAdmin && k.portalAccess && k.portalAccess !== "none"
+                    ? `<div class="cluster no-print">
+                        <button type="button" class="btn btn-ghost btn-sm portal-invite-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Einladung senden</button>
+                        <button type="button" class="btn btn-ghost btn-sm portal-revoke-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Sitzungen beenden</button>
+                        <a class="btn btn-ghost btn-sm" href="/api/contacts/${escapeHtml(k.id)}/activity.csv" download>Portal-Aktivität (CSV)</a>
+                      </div>`
+                    : ""}
                 </li>`).join("")}</ul>`}
           </div>`
         : ""}
@@ -649,6 +657,32 @@ async function renderCustomerDetail(id) {
       render();
     }
   }));
+  view.querySelectorAll(".portal-invite-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Einladung zum Kundenportal an „${b.dataset.name}“ senden?`, { title: "Einladung senden", confirmLabel: "Senden" }))) return;
+    try {
+      await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}/invite`, { method: "POST" });
+      stackDialog.notice("Einladung wurde verschickt.");
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  }));
+  view.querySelectorAll(".portal-revoke-btn").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Alle Portal-Sitzungen von „${b.dataset.name}“ sofort beenden? Der Kontakt muss sich danach neu anmelden.`, { title: "Sitzungen beenden", confirmLabel: "Beenden" }))) return;
+    try {
+      await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}/revoke-sessions`, { method: "POST" });
+      stackDialog.notice("Sitzungen wurden beendet.");
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  }));
+  // "zuletzt angemeldet" je Kontakt: lazy, nach dem eigentlichen Rendern -- ein nicht erreichbares
+  // Portal soll die Kundenakte selbst nicht verzögern oder abbrechen lassen.
+  view.querySelectorAll("[id^='portal-lastlogin-']").forEach((el) => {
+    const contactId = el.id.replace("portal-lastlogin-", "");
+    api(`/api/contacts/${encodeURIComponent(contactId)}/activity`)
+      .then((a) => { if (a.lastLoginAt) el.textContent = `zuletzt angemeldet ${fmtDate(a.lastLoginAt)}`; })
+      .catch(() => {});
+  });
 
   if (!paused) {
     loadCockpit(c.id);

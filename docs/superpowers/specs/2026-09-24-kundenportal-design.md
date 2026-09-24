@@ -536,3 +536,45 @@ Test, der den Befund vorher rot und nachher grün zeigt. Entscheidungen und Umse
 Neue Umgebungsvariable: `PORTAL_CONTEXT_SECRET` (nur customers + tickets, 64 Hex wie die übrigen
 Geheimnisse) — in `scripts/install/lib.sh` (`ENV_PFLICHT`, `ENV_SECRET_HEX`) und `.env.example`
 ergänzt.
+
+## 11. Umsetzung Schritt 3+4 (2026-09-24)
+
+Schritt 3 (Schreiben) und Schritt 4 (Verwaltung/DSGVO/Verzahnung) sind gebaut, auf
+`feat/portal-schreiben`. Details siehe `docs/module/portal.md`, `docs/module/tickets.md`,
+`docs/module/customers.md`, `docs/module/settings.md` und `CHANGELOG.md`. Kurzfassung:
+
+- **Schreiben** (tickets, `lib/portal-internal.js`): `GET /meta`, `POST /tickets`,
+  `POST /tickets/:ref/replies` — Kunde/Kontakt ausschließlich aus dem signierten Kontext, nie aus
+  dem Rumpf. Kategorie nur aus `categories.portal_visible` (Migration 16). Kommentar-
+  Herkunftsmarker `ticket_comments.origin` (Migration 17), damit `senderLabel()` eine Portal-
+  Antwort nie als Mitarbeiterantwort ausgibt — der Kontaktname reist dafür im signierten Kontext
+  mit (`portal-context.js` bekam ein Feld `name`, byte-identische Kopie in customers/tickets
+  angepasst und wieder synchron gehalten).
+- **Mengenbremsen** (portal, `lib/ratelimit.js`): `rate_events` bekam eine `value`-Spalte
+  (Migration 2, gewichtete Zählung) für die Byte-Grenze der Uploads (50 MB/Tag je Kunde), zusätzlich
+  zu den bestehenden Ereignis-Zählern (10/Std. + 30/Tag neue Tickets, 30/Std. Antworten je
+  Kontakt).
+- **Benachrichtigung ohne Inhalt**: neuer, enger Pfad in settings
+  (`POST /api/internal/portal/reply-notify`, Auth `PORTAL_API_SECRET`, ausgelöst von tickets),
+  fester Text, `link` streng auf `https://portal.<domain>/ticket.html?ref=<uuid>` geprüft.
+- **Verwaltung** (portal, neuer interner Router `/api/internal/contacts/*`, vor dem allgemeinen
+  App-Gate registriert wie die bestehenden Portal-Router in customers/tickets):
+  `invite-link` (mintet einen Magic-Link-Token, denselben Mechanismus wie die Selbstanmeldung),
+  `revoke` (Sitzungen/Token sofort löschen), `activity` (Anzeige + CSV-Grundlage), `purge`
+  (DSGVO — pseudonymisiert statt zu löschen: Kontakt-Kennung im Prüfprotokoll → `geloescht`).
+  customers ruft diese vier auf (`lib/portal-admin-client.js`) und verschickt die Einladungsmail
+  selbst über einen neuen, engen Pfad in settings (`lib/settings-mail-client.js`,
+  Auth `CUSTOMERS_INTERNAL_SECRET`, dasselbe Geheimnis wie fürs Firmenlogo dort).
+- **Verzahnung**: `/t/<token>` zeigt einen Hinweis aufs Portal, wenn der KUNDE eines hat
+  (`portalAvailable`, nie kontaktbezogen); Vorlagenmails (angelegt/gelöst) verlinken für einen
+  Ticket-Ansprechpartner mit Portalzugang aufs Portal statt auf `/t/` (`contactLinkFor()`).
+- **Keine neuen Geheimnisse.** `docker-compose.yml`: `customers` bekommt `SETTINGS_URL` und
+  `PORTAL_URL` (Docker-interne Adressen), `settings`/`portal` bekommen je einen weiteren
+  akzeptierten Pfad unter ihrem jeweils schon vorhandenen Geheimnis.
+- **Neue npm-Abhängigkeit**: `multer` in `portal/package.json` (Uploads), `package-lock.json`
+  aktualisiert.
+- **Offen vor der Freischaltung echter Kunden**: externer Sicherheitsblick (Opus-Review + ZAP-
+  Baseline gegen Staging, wie in §8 Schritt 4 vorgesehen). `seed-demo.js` für Portal-Zugänge bei
+  Demo-Kontakten wurde in dieser Runde nicht nachgezogen. Die Fehlermeldung bei überschrittener
+  Upload-Tagesgrenze (`413`) hat noch keinen eigenen, nutzerfreundlichen Text im Portal-Frontend
+  über den generischen Fehlerkanal hinaus.

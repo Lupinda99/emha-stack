@@ -88,6 +88,9 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
         customerCentralId: row.customer_id,
         scope,
         portalEnabledAt: row.customer_portal_enabled_at || null,
+        // Kundenportal Schritt 3: tickets braucht den Kontaktnamen als Autor einer Portal-Antwort
+        // ("Autor = Kontaktname") -- reist NUR in dieser kurzlebigen, signierten Nutzlast mit.
+        name: row.name || null,
       },
       contextSecret
     );

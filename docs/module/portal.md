@@ -1,16 +1,17 @@
 # portal — Kundenportal
 
-Status: **Schritt 1+2 (Datenbasis, Anmeldung, Ticketliste/-detail nur lesend)**, live seit
-2026-09-24, danach ein Sicherheitsreview mit Nachbesserungen (Spec §10). Schritt 3 (neues Ticket
-anlegen, antworten, Anhänge hochladen) ist noch nicht gebaut — das Portal kann bislang nur zeigen,
-nicht schreiben. Konzept: `docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
+Status: **Schritt 1–4 von 4 fertig** (Datenbasis, Anmeldung, Ticketliste/-detail, Schreiben,
+Verwaltung/DSGVO/Verzahnung), gebaut seit 2026-09-24. Vor der Freischaltung echter Kunden steht
+noch ein externer Sicherheitsblick (Opus-Review + ZAP-Baseline gegen Staging) aus — Portal ist nach
+share die zweite öffentliche App mit Schreibrechten. Konzept:
+`docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
 
 ## Zweck
 
-Ansprechpartner der betreuten Firmen sehen im Portal **ihre** Tickets — angemeldet per Magic-Link
-je Kontakt aus dem zentralen Kundenstamm (customers), ohne eigenes Passwort und ohne Authentik.
-Kein Konto beim Kunden anzulegen: wer einen freigeschalteten Kontakt in der Kundenakte hat, kann
-sich anmelden.
+Ansprechpartner der betreuten Firmen sehen im Portal **ihre** Tickets, eröffnen neue und antworten —
+angemeldet per Magic-Link je Kontakt aus dem zentralen Kundenstamm (customers), ohne eigenes
+Passwort und ohne Authentik. Kein Konto beim Kunden anzulegen: wer einen freigeschalteten Kontakt
+in der Kundenakte hat, kann sich anmelden.
 
 ## Für wen
 
@@ -27,19 +28,24 @@ Zugang".
    einschalten (nur Administratoren). Die Bestätigung weist auf den Stichtag hin (siehe unten). Der
    Hauptansprechpartner bekommt automatisch „alle Tickets".
 2. Bei Bedarf weiteren Kontakten in derselben Karte „eigene Tickets" oder „alle Tickets" geben.
-3. Der Kontakt meldet sich selbst unter `https://portal.<Domain>` mit seiner hinterlegten Adresse
-   an — kein Einladungsschritt in dieser Version nötig (folgt in Schritt 4).
+3. Je Kontakt „Einladung senden" — verschickt eine Mail mit einem Magic-Link (derselbe Mechanismus
+   wie die Selbstanmeldung, nur mit Einladungstext). Ein Kontakt kann sich auch **ohne** Einladung
+   jederzeit selbst unter `https://portal.<Domain>` mit seiner hinterlegten Adresse anmelden.
+4. Bei Bedarf „Sitzungen beenden" — löscht alle laufenden Portal-Sitzungen und offene
+   Anmelde-Links dieses Kontakts sofort.
 
 ## Welche Tickets sind sichtbar? (Stichtag)
 
 Schaltet ein Techniker das Portal für einen Kunden ein, gilt das **ab diesem Zeitpunkt** — Tickets,
 die davor entstanden sind, tauchen im Portal nicht automatisch auf, nur solche, die danach neu
-entstehen. Das schützt davor, dass mit einem Klick plötzlich der komplette alte Verlauf sichtbar
-wird. Ein einzelnes älteres Ticket lässt sich trotzdem freigeben: in der Ticketakte (tickets) steht
-dafür der Schalter „Im Kundenportal sichtbar" (nur sichtbar, wenn der Kunde überhaupt ein Portal
-hat). An nicht-internen Kommentaren eines so freigegebenen Tickets steht ein Hinweis „für den
-Kunden im Portal sichtbar". Wird das Portal ausgeschaltet und später wieder eingeschaltet, bleibt
-der ursprüngliche Stichtag bestehen — er rückt nicht nach vorn.
+entstehen (auch neu **im Portal** angelegte Tickets, da sie ja erst jetzt entstehen). Das schützt
+davor, dass mit einem Klick plötzlich der komplette alte Verlauf sichtbar wird. Ein einzelnes
+älteres Ticket lässt sich trotzdem freigeben: in der Ticketakte (tickets) steht dafür der Schalter
+„Im Kundenportal sichtbar" (nur sichtbar, wenn der Kunde überhaupt ein Portal hat; sein Statuswort
+aktualisiert sich sofort, kein Neuladen nötig). An nicht-internen Kommentaren eines so
+freigegebenen Tickets steht ein Hinweis „für den Kunden im Portal sichtbar". Wird das Portal
+ausgeschaltet und später wieder eingeschaltet, bleibt der ursprüngliche Stichtag bestehen — er
+rückt nicht nach vorn.
 
 ## Anmeldung
 
@@ -55,12 +61,12 @@ Magic-Link, kein Passwort:
    Bestätigungsseite („Anmelden als … für …"); erst der Knopf meldet an — ein bloßes Öffnen des
    Links (z. B. durch einen Mail-Sicherheitsscanner) verbraucht ihn nicht.
 4. Fordert derselbe Kontakt einen neuen Link an, bevor der vorherige benutzt wurde, gilt **nur der
-   jüngste** — ein älterer, noch nicht verbrauchter Link wird damit ungültig. Das ist gewollt (wer
-   zuletzt fragt, meint es ernst), kann aber überraschen, wenn jemand die Anmeldemail zweimal
-   anfordert und dann den ersten (falschen) Link anklickt.
+   jüngste** — ein älterer, noch nicht verbrauchter Link wird damit ungültig (gilt auch für eine
+   Einladung, die auf eine schon laufende Selbstanmeldung trifft, und umgekehrt: derselbe
+   Token-Mechanismus).
 5. Die Sitzung gilt **3 Tage ohne Aktivität**, spätestens aber **14 Tage** nach der Anmeldung.
 6. „Abmelden" beendet die aktuelle Sitzung, „Auf allen Geräten abmelden" alle Sitzungen dieses
-   Kontakts sofort.
+   Kontakts sofort — ebenso ein Techniker über „Sitzungen beenden" in der Kundenakte.
 
 Bei jeder Anfrage prüft das Portal den Kontakt **live** beim Kundenstamm — kein Zwischenspeicher.
 Wird der Zugang entzogen, der Kontakt gelöscht, seine Adresse geändert, der Kunde deaktiviert, in
@@ -71,16 +77,43 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
 
 ## Funktionen
 
-- Anmeldung per Magic-Link (siehe oben).
+- Anmeldung per Magic-Link (siehe oben), auf Einladung oder selbst angefordert.
 - Ticketliste mit den Reitern „Offen"/„Erledigt", Suche nach Ticketnummer.
 - Ticketdetail: Titel, Beschreibung, der öffentliche Nachrichtenverlauf (keine internen Notizen,
   keine Zeiten, keine Zuständigen), Anhänge, die ein Techniker für den Kunden freigegeben hat.
+- **Neues Ticket anlegen**: Titel, Beschreibung, Kategorie (nur aus der vom Betreiber
+  freigegebenen, kurzen Liste — Schalter „Im Kundenportal wählbar" je Kategorie in tickets,
+  Verwaltung → Kategorien), Priorität „normal" oder „hoch" (dieselben Werte gelten intern 1:1 —
+  kein Mapping nötig), optional Anhänge. Quelle `portal`, Ansprechpartner = anmeldender Kontakt,
+  Kunde kommt ausschließlich aus der Sitzung. Neue Portal-Tickets sind automatisch im Portal
+  sichtbar (der Stichtag deckt das ab).
+- **Antworten** auf ein sichtbares Ticket, mit Anhängen — außer bei „geschlossen"; bei „gelöst"
+  öffnet eine Antwort das Ticket wieder (wie eine Mail- oder Statuslink-Antwort). Autor ist der
+  Kontaktname, nie sichtbar als Mitarbeiterantwort.
+- Anhänge: dieselbe Typliste/Größe/Anzahl wie intern (kein SVG/HTML, 10 MB je Datei, höchstens 5
+  je Anfrage), zusätzlich eine Tagesgrenze von 50 MB je Kunde. Ein Kunden-Upload ist sofort für den
+  Kunden sichtbar (`public=1`); Download weiterhin nur `attachment` + `octet-stream` + `nosniff`.
 - Je Kontakt entweder „eigene Tickets" (nur was er selbst gemeldet hat) oder „alle Tickets" des
   Kunden.
+- Eine Techniker-Antwort löst eine kurze Benachrichtigung ohne Inhalt an den Kontakt aus
+  („Es gibt eine neue Antwort — im Portal ansehen"), ausgelöst von tickets, nur wenn der Kontakt
+  Portalzugang hat.
 - Eigenes, IT-Betrieb- und Kunden-Logo, hell/dunkel wie überall im Stack.
 
-**Noch nicht enthalten (Schritt 3/4):** neues Ticket anlegen, auf ein Ticket antworten, Anhänge
-hochladen, Einladungsmail, „Portal-Aktivität" in der Kundenakte, Auskunfts-Export.
+**Noch nicht enthalten:** zweiter Faktor (Passkey/TOTP), Virenscan der Uploads (strenge Typliste
+wie in tickets genügt vorerst, siehe Spec §9/Entscheidungen), Bindung des Anmelde-Links an den
+anfordernden Browser.
+
+## Mengenbremsen (Spec §2.3, alle DB-gestützt — ein Neustart setzt sie nicht zurück)
+
+| Was | Grenze | bei Überschreitung |
+|---|---|---|
+| Login-Anfragen je IP | 10 / 15 min | weiterhin `202`, aber nichts passiert |
+| Login-Mails je Adresse | 3 / 15 min, 10 / Tag | weiterhin `202`, keine Mail |
+| Token-Einlösungen je IP | 20 / 15 min | `429` |
+| Neue Tickets je Kontakt | 10 / Stunde, 30 / Tag | `429` mit Klartext |
+| Antworten je Kontakt | 30 / Stunde | `429` |
+| Uploads je Kunde | 50 MB / Tag | `413` |
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -92,67 +125,127 @@ läuft über eine feste, von Hand gepflegte Feldliste, nie über eine ganze Date
 - `POST /api/session/preview`, `POST /api/session`: nehmen einen Anmelde-Token entgegen (nur im
   Rumpf, nie im Pfad oder in einer Adresszeile). `preview` zeigt Name und Firma, ohne den Token zu
   verbrauchen; `session` verbraucht ihn und setzt die Sitzung.
-- Alles andere (`/api/tickets*`, `/api/attachments/*`, `/api/me`, `/api/logout*`, `/logo/*`) braucht
-  eine gültige Sitzung (Cookie `__Host-portal_sid`).
+- Alles andere (`/api/tickets*`, `/api/attachments/*`, `/api/me`, `/api/logout*`, `/api/meta`,
+  `/logo/*`) braucht eine gültige Sitzung (Cookie `__Host-portal_sid`) und, für schreibende
+  Anfragen, das CSRF-Token `X-Portal-CSRF` aus `/api/me` sowie eine passende Origin.
 - `/api/internal/*` gibt es an diesem Host nicht — Caddy antwortet dort immer mit 404, bevor die
-  Anfrage den Container erreicht.
+  Anfrage den Container erreicht (die gleichnamigen Pfade unter `/api/internal/contacts/*`, siehe
+  unten, sind ausschließlich container-intern über `PORTAL_API_SECRET` erreichbar, nicht über
+  Caddy/den öffentlichen Host).
 
 Tickets/Anhänge werden über opake Kennungen angesprochen (`portal_ref`, UUIDv4), nie über die
 fortlaufende Ticketnummer oder eine interne Datenbank-Id.
 
-## Interne Endpunkte (Gegenstück in customers/tickets)
+## Interne Endpunkte
 
-customers (`/api/internal/portal/*`, Geheimnis `PORTAL_API_SECRET`): Login-Kandidaten zu einer
-Adresse, Live-Check eines Kontakts, Kundenlogo.
+**customers → tickets/portal** (`/api/internal/portal/*` in customers, Geheimnis
+`PORTAL_API_SECRET`): Login-Kandidaten zu einer Adresse, Live-Check eines Kontakts (stellt dabei
+den signierten Kontext aus, siehe unten), Kundenlogo.
 
-tickets (`/api/internal/portal/*`, dasselbe Geheimnis, **nur lesend** in dieser Version):
-Ticketliste, Ticketdetail, Anhang-Download — jeweils mit fester Feldliste, gefiltert auf den
-Kunden (und bei Zugang „eigene Tickets" zusätzlich auf den Kontakt) in SQL, sowie auf den Stichtag
-(nur Tickets ab dem Einschalten des Portals, oder einzeln freigegebene, siehe oben).
+**portal → tickets** (`/api/internal/portal/*` in tickets, dasselbe Geheimnis, gefiltert auf den
+Kunden — und bei Zugang „eigene Tickets" zusätzlich auf den Kontakt — in SQL, sowie auf den
+Stichtag):
+
+| Endpunkt | Zweck |
+|---|---|
+| `GET /meta` | Kategorien (nur die freigegebenen), Prioritäten, Anhang-Grenzen |
+| `GET /tickets`, `GET /tickets/:ref`, `GET /attachments/:ref` | Lesen (Schritt 1+2) |
+| `POST /tickets` | neues Ticket, `source='portal'`, Kunde/Kontakt aus dem Kontext |
+| `POST /tickets/:ref/replies` | Antwort (multipart, mit Anhängen), nie `internal`, öffnet „gelöst" |
+
+**customers → portal** (`/api/internal/contacts/*` in portal, dasselbe Geheimnis
+`PORTAL_API_SECRET`, registriert vor dem allgemeinen App-Gate wie die übrigen
+`/api/internal/portal/*`-Router — customers kennt `PORTAL_INTERNAL_SECRET` nicht):
+
+| Endpunkt | Zweck |
+|---|---|
+| `POST /contacts/:id/invite-link` | mintet einen frischen Anmelde-Token, liefert nur den Link (kein Mailversand hier) |
+| `POST /contacts/:id/revoke` | „Sitzungen beenden": alle Sitzungen + offenen Token sofort löschen |
+| `GET /contacts/:id/activity` | `lastLoginAt` + Ereignisliste, für Anzeige und CSV-Export |
+| `POST /contacts/:id/purge` | DSGVO: Sitzungen/Token löschen, Prüfprotokoll pseudonymisieren |
 
 Wer der anfragende Kontakt ist, sagt tickets nicht ein vom Portal selbst gesetzter Header, sondern
 eine kurzlebige, signierte Bestätigung, die customers beim Live-Check ausstellt (Geheimnis
 `PORTAL_CONTEXT_SECRET`, kennt das Portal nicht) — so kann ein kompromittiertes Portal sich nicht
-als ein anderer Kontakt oder Kunde ausgeben.
+als ein anderer Kontakt oder Kunde ausgeben. Der Kontext trägt seit Schritt 3 zusätzlich den
+Kontaktnamen (`name`), den tickets als Autor einer Portal-Antwort braucht.
 
 `PORTAL_API_SECRET` ist bewusst **nicht** `CUSTOMERS_INTERNAL_SECRET`/`TICKETS_INTERNAL_SECRET`:
-ein kompromittiertes Portal soll über dieses Geheimnis nie mehr können als diese schmalen,
-nur lesenden Pfade hergeben.
+ein kompromittiertes Portal soll über dieses Geheimnis nie mehr können als diese schmalen Pfade
+hergeben.
 
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`PORTAL_INTERNAL_SECRET`, App-Gate hinter Caddy), `PORTAL_API_SECRET` (eigenes
-Geheimnis für die internen Portal-Endpunkte in customers/tickets UND für den einen engen
-Mailversand-Pfad in settings, siehe unten), `CUSTOMERS_URL`, `TICKETS_URL`, `SETTINGS_URL`,
-`PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`. Portal bekommt **nie** `CUSTOMERS_INTERNAL_SECRET`,
+Geheimnis für die internen Portal-Endpunkte in customers/tickets, für die eigenen
+`/api/internal/contacts/*`-Verwaltungspfade UND für den einen engen Mailversand-Pfad in settings,
+siehe unten), `CUSTOMERS_URL`, `TICKETS_URL`, `SETTINGS_URL`, `PUBLIC_BASE_URL`,
+`DOMAIN`/`BRAND_NAME`. Portal bekommt **nie** `CUSTOMERS_INTERNAL_SECRET`,
 `TICKETS_INTERNAL_SECRET`, `SETTINGS_INTERNAL_SECRET`, `PORTAL_CONTEXT_SECRET` oder
 `ANTHROPIC_API_KEY` (Sicherheitsreview 2026-09-24, Spec §10, Befund 2 und 3).
 
-Anmeldemails verschickt portal nicht mehr selbst über den allgemeinen Mail-Konnektor, sondern über
-einen einzigen engen Pfad in settings (`POST /api/internal/portal/login-mail`, Auth
-`PORTAL_API_SECRET`): settings baut Betreff und Text selbst aus einem festen Text, das Portal
-liefert nur die Adresse und den fertigen Link. Ein kompromittiertes Portal kann darüber also nie
-eine Mail mit eigenem Betreff/Text an eine beliebige Adresse verschicken.
+Mails (Anmeldung, Einladung, Antwort-Benachrichtigung) verschickt portal selbst nur über den einen
+engen Pfad in settings (`POST /api/internal/portal/login-mail`, Auth `PORTAL_API_SECRET`): settings
+baut Betreff und Text selbst aus einem festen Text, das Portal liefert nur die Adresse und den
+fertigen Link. Die Einladungsmail (`POST /api/internal/portal/invite-mail`) verschickt NICHT das
+Portal, sondern `customers` selbst (Auth `CUSTOMERS_INTERNAL_SECRET`) — das Portal kennt dafür nur
+den Link-mintenden Pfad oben, nie die Klartext-Adresse des Kontakts. Die
+Antwort-Benachrichtigung (`POST /api/internal/portal/reply-notify`) verschickt `tickets` (Auth
+`PORTAL_API_SECRET`, dasselbe Geheimnis, das tickets ohnehin hält). Ein kompromittierter Aufrufer
+kann über keinen dieser drei Pfade einen eigenen Betreff/Text oder eine beliebige Adresse
+einschleusen — settings baut den Inhalt in jedem Fall selbst.
 
 `customers` und `tickets` (nicht portal) bekommen zusätzlich `PORTAL_CONTEXT_SECRET`: customers
 stellt damit beim Live-Check eine kurzlebige, signierte Bestätigung von Kontakt/Kunde/
-Zugriffsumfang/Stichtag aus, die tickets prüft — das Portal reicht sie nur unverändert durch und
-kann sie nicht selbst fälschen, weil es das Geheimnis nicht kennt.
+Zugriffsumfang/Stichtag/Kontaktname aus, die tickets prüft — das Portal reicht sie nur unverändert
+durch und kann sie nicht selbst fälschen, weil es das Geheimnis nicht kennt.
+
+`customers` bekommt zusätzlich `SETTINGS_URL` (für die Einladungsmail) und `PORTAL_URL` (für die
+vier `/api/internal/contacts/*`-Verwaltungspfade oben) — beides Docker-interne Adressen, keine
+neuen Geheimnisse.
 
 ## Datenhaltung und Backup
 
 Volume `portal_data` (SQLite): Anmelde-Token (nur ihr Hash, Klartext nur in der Mail), Sitzungen
-(nur ihr Hash), Mengenbremsen (Zähler überstehen einen Neustart) und ein Prüfprotokoll
-(Anmeldung/Abmeldung/Ticketzugriff mit Kontakt-Kennung, Kunde, Zeit, IP gekürzt auf /24 bzw. /48 —
-nie Adresse, Name oder Inhalt). Im stackweiten Backup (`scripts/backup-scope.sh`).
+(nur ihr Hash), Mengenbremsen (Zähler überstehen einen Neustart, seit Schritt 3 auch gewichtet für
+die Byte-Grenze der Uploads) und ein Prüfprotokoll (Anmeldung/Abmeldung/Ticketzugriff/neues
+Ticket/Antwort mit Kontakt-Kennung, Kunde, Zeit, IP gekürzt auf /24 bzw. /48 — nie Adresse, Name
+oder Inhalt). Im stackweiten Backup (`scripts/backup-scope.sh`).
 
 Aufbewahrung: Anmelde-Token einen Tag nach Ablauf, Sitzungen bei Ablauf, Prüfprotokoll 180 Tage,
 Mengenbremsen-Zähler 2 Tage — ein stündlicher Aufräumlauf im Portal-Prozess selbst räumt das auf.
+Beim endgültigen Löschen eines Kontakts räumt `customers` zusätzlich sofort auf (siehe DSGVO
+unten), unabhängig vom stündlichen Takt.
+
+## DSGVO
+
+- **Löschung eines Kontakts:** `customers` löst beim endgültigen Löschen eines Ansprechpartners
+  automatisch `POST /api/internal/contacts/:id/purge` im Portal aus (best effort, im Hintergrund —
+  ein gerade nicht erreichbares Portal verhindert das Löschen des Kontakts selbst nicht). Das
+  entwertet sofort alle Sitzungen und offenen Anmelde-Token dieses Kontakts und pseudonymisiert
+  sein Prüfprotokoll (Kontakt-Kennung → fester Marker `geloescht`) statt es zu löschen — das
+  Protokoll zeigt weiterhin, DASS etwas geschah, nicht mehr WER es war.
+- **Auskunft:** Kundenakte bietet je Ansprechpartner „Portal-Aktivität (CSV)" — was dieser Kontakt
+  im Portal getan hat (Zeitpunkt + Ereignisart, keine IP im Klartext).
+- Datenschutzhinweis-Link im Portal-Fuß (Text liefert der Betreiber, konfigurierbar in settings →
+  Unternehmen — noch offen, siehe Spec §6.4).
+
+## Verzahnung mit `/f/` und `/t/`
+
+Kein Ersatz für das offene Meldeformular (`/f/<token>`, tickets) oder den Statuslink
+(`/t/<token>`, tickets) — beide bleiben unverändert bestehen (siehe `docs/module/tickets.md`), sie
+sind der Weg für alle, die (noch) keinen Portal-Zugang haben. `/t/<token>` zeigt zusätzlich einen
+Hinweis „Sie haben Zugang zum Kundenportal", wenn der **Kunde** ein Portal hat — unabhängig davon,
+ob ausgerechnet dieser Melder selbst Zugang hat (kein Leak über einen einzelnen Kontakt). Eine
+Vorlagenmail (neues Ticket angelegt/gelöst) verlinkt für einen Ticket-Ansprechpartner mit
+Portalzugang aufs Portal statt auf den Statuslink; ohne Ansprechpartner oder ohne Portal bleibt der
+Statuslink wie bisher.
 
 ## Grenzen / nicht enthalten
 
 - Keine eigenen Stammdaten: das Portal-„Konto" ist der Kontakt im Kundenstamm.
 - Kein zweiter Faktor (Passkey/TOTP) in dieser Version — vorgesehen als nächste Ausbaustufe.
-- Kein Schreiben (Ticket anlegen/antworten/Anhänge hochladen) — Schritt 3.
+- Kein Virenscan der Uploads (v1 bewusst ohne ClamAV, strenge Typliste stattdessen, siehe Spec
+  „Entscheidungen des Betreibers").
 - Kein Ersatz für das offene Meldeformular (`/f/<token>`, tickets) oder den Statuslink
-  (`/t/<token>`, tickets) — beide bleiben unverändert bestehen (siehe `docs/module/tickets.md`).
+  (`/t/<token>`, tickets) — siehe „Verzahnung" oben.

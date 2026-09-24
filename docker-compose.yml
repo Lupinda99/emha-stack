@@ -719,6 +719,13 @@ services:
       # ausstellen).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
+      # Kundenportal Schritt 4 ("Einladung senden"): kein neues Geheimnis -- customers ruft settings'
+      # engen POST /api/internal/portal/invite-mail mit demselben CUSTOMERS_INTERNAL_SECRET auf, das
+      # settings schon fuers Firmenlogo von customers akzeptiert (settings/server.js).
+      SETTINGS_URL: http://settings:3000
+      # Kundenportal Schritt 4 ("Sitzungen beenden", Portal-Aktivitaet/CSV, DSGVO-Purge): customers
+      # ruft die engen Verwaltungs-Endpunkte im Portal selbst auf (Auth: PORTAL_API_SECRET, s. o.).
+      PORTAL_URL: http://portal:3000
     volumes:
       - customers_data:/data
     networks:

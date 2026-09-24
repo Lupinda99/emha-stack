@@ -1,6 +1,6 @@
 // Interne Endpunkte für das Kundenportal (App `portal`), Spec
-// docs/superpowers/specs/2026-09-24-kundenportal-design.md §1.2, Schritt 1+2. NUR LESEND in
-// diesem Ausbauschritt (Liste, Detail, Anhang-Download) — Anlegen/Antworten ist Schritt 3.
+// docs/superpowers/specs/2026-09-24-kundenportal-design.md §1.2, Schritt 1+2 (nur lesend) und
+// Schritt 3 (Schreiben: neues Ticket, Antworten, Anhänge).
 //
 // Eigenes Geheimnis PORTAL_API_SECRET, geprüft in dieser Datei — nicht INTERNAL_SECRET (das
 // App-Gate hinter Caddy) und nicht CUSTOMERS_INTERNAL_SECRET (die übrige interne API). Immer 404
@@ -18,17 +18,33 @@
 // kennen — das Portal selbst nie). Befund 1 ("Stichtag"): der Kontext trägt außerdem
 // `portalEnabledAt` — Tickets vor diesem Zeitpunkt sind im Portal nur sichtbar, wenn ein Techniker
 // sie einzeln freigegeben hat (tickets.portal_visible).
+//
+// Schritt 3 (Schreiben): der Kunde aus dem Rumpf wird NIE übernommen — jede Schreibaktion nutzt
+// ausschließlich ctx.localCustomerId/ctx.contactId aus dem signierten Kontext. Ein neues Ticket
+// trägt `source='portal'` und `contact_central_id = ctx.contactId`; eine Antwort ist nie `internal`
+// und öffnet ein gelöstes Ticket wieder (wie /t/, siehe VISIBLE_SQL-Kommentar unten). Ein Kommentar
+// aus dem Portal bekommt `origin='portal'`, damit senderLabel() ihn nie mit einer
+// Mitarbeiterantwort verwechselt (Autor ist der lesbare Kontaktname, kein "@", kein "melder" —
+// ohne diese Markierung griffe die alte Heuristik "kein @, nicht 'melder' ⇒ Mitarbeiter").
 "use strict";
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");
+const multer = require("multer");
 const VIS = require("./visibility");
 const A = require("./attachments");
+const V = require("./validate");
+const N = require("./notify");
 const portalContext = require("./portal-context");
 const { STATUS_WORDS, PRIORITY_WORDS } = require("./console");
 
 const PAGE_SIZE = 50;
 const NUMBER_FILTER_MAX = 10;
+const DOMAIN = process.env.DOMAIN || "localhost";
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://tickets.${DOMAIN}`;
+function ticketUrl(ticket) {
+  return `${PUBLIC_BASE_URL}/#/tickets/${ticket.id}`;
+}
 
 function ticketLabel(number) {
   return `T-${number}`;
@@ -46,7 +62,30 @@ function contentDisposition(filename) {
   return `attachment; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }
 
-function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brandName, contextSecret = process.env.PORTAL_CONTEXT_SECRET || "" }) {
+// Wie server.js decodeFilename(): busboy liefert den Namen als Latin-1-Bytefolge, moderne Browser
+// schicken UTF-8 darin — nur umdeuten, wenn Bytes > 0x7F drin sind und etwas Gültiges herauskommt.
+function decodeFilename(name) {
+  const s = String(name || "");
+  if (!/[-ÿ]/.test(s)) return s;
+  const decoded = Buffer.from(s, "latin1").toString("utf8");
+  return decoded.includes("�") ? s : decoded;
+}
+
+function registerPortalRoutes(
+  app,
+  {
+    db,
+    attachmentsDir,
+    userDisplayNames,
+    brandName,
+    contextSecret = process.env.PORTAL_CONTEXT_SECRET || "",
+    createTicket,
+    addEvent,
+    announceNewTicket,
+    storeBuffer,
+    portalCategories,
+  }
+) {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
   const router = express.Router();
 
@@ -68,7 +107,10 @@ function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brand
     if (!payload) return null;
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(payload.customerCentralId);
     if (!customer || !VIS.isActiveCustomerId(db, customer.id)) return null;
-    return { localCustomerId: customer.id, contactId: payload.contactCentralId, scope: payload.scope, portalEnabledAt: payload.portalEnabledAt };
+    return {
+      localCustomerId: customer.id, contactId: payload.contactCentralId, scope: payload.scope,
+      portalEnabledAt: payload.portalEnabledAt, name: payload.name || null,
+    };
   }
 
   router.use((req, res, next) => {
@@ -96,9 +138,11 @@ function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brand
   // Absender einer öffentlichen Nachricht aus Sicht des Kontakts, der gerade liest — dieselbe
   // dreiwertige Logik wie /t/ (Statuslink für den Melder), nur um "Kollege derselben Firma"
   // erweitert. Nie eine E-Mail-Adresse und nie einen Mitarbeiter-Benutzernamen ausliefern.
-  function senderLabel(author, ticket, ctx, staffNames) {
+  // `origin === "portal"` (Migration 17) überspringt die alte "kein @, nicht 'melder'"-Heuristik:
+  // ein Kontaktname wie "Max Mustermann" hätte sie sonst als Mitarbeiterantwort eingestuft.
+  function senderLabel(author, origin, ticket, ctx, staffNames) {
     const a = String(author || "").trim().toLowerCase();
-    const isStaff = staffNames.has(author) || (!a.includes("@") && a !== "melder");
+    const isStaff = origin !== "portal" && (staffNames.has(author) || (!a.includes("@") && a !== "melder"));
     if (isStaff) return brandName;
     if (ticket.contact_central_id && ticket.contact_central_id === ctx.contactId) return "Sie";
     if (ticket.reporter_name) return ticket.reporter_name;
@@ -154,14 +198,15 @@ function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brand
     if (!ticket) return res.status(404).end();
     const staffNames = userDisplayNames();
     const comments = db
-      .prepare("SELECT id, author, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
+      .prepare("SELECT id, author, origin, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
     const attStmt = db.prepare("SELECT portal_ref AS ref, filename, size FROM attachments WHERE comment_id = ? AND public = 1");
     res.json({
       ...ticketOut(ticket, ctx),
       description: ticket.description,
+      closed: ticket.status === "geschlossen",
       messages: comments.map((c) => ({
-        von: senderLabel(c.author, ticket, ctx, staffNames),
+        von: senderLabel(c.author, c.origin, ticket, ctx, staffNames),
         body: c.body,
         createdAt: c.createdAt,
         attachments: attStmt.all(c.id),
@@ -202,6 +247,143 @@ function registerPortalRoutes(app, { db, attachmentsDir, userDisplayNames, brand
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Disposition", contentDisposition(row.filename));
     fs.createReadStream(full).pipe(res);
+  });
+
+  // ================================================================================================
+  // Schritt 3 — Schreiben: Meta (Kategorien/Grenzen), neues Ticket, Antwort mit Anhängen.
+  // ================================================================================================
+
+  router.get("/meta", (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    res.json({
+      categories: portalCategories(),
+      priorities: ["normal", "hoch"],
+      maxFiles: A.MAX_FILES_PER_REQUEST,
+      maxBytes: A.MAX_FILE_BYTES,
+      types: A.ALLOWED_EXTENSIONS,
+    });
+  });
+
+  // Speichert im Arbeitsspeicher (nicht auf Platte): bei einem neuen Ticket steht die Ticket-Id
+  // erst NACH der Anlage fest, eine Antwort braucht sie zwar schon, aber derselbe Aufbau für beide
+  // Routen hält den Code hier an einer Stelle. Auf die Platte kommt eine Datei erst über
+  // storeBuffer() (lib/attachments.js schreibt sie, hier wird nur geprüft).
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: A.MAX_FILE_BYTES, files: A.MAX_FILES_PER_REQUEST },
+    fileFilter: (req, file, cb) => {
+      const verdict = A.checkFile({ filename: decodeFilename(file.originalname), mime: file.mimetype });
+      if (verdict.error) return cb(Object.assign(new Error(verdict.error), { status: 400 }));
+      cb(null, true);
+    },
+  });
+
+  // Anders als der interne Upload für Mitarbeiter (server.js, lässt einzelne schlechte Dateien
+  // stillschweigend weg) lehnt das Portal die GANZE Anfrage ab, sobald eine Datei nicht passt —
+  // Spec-Test "SVG/EXE/falscher Inhaltstyp → 400": ein Kontakt soll eine klare Fehlermeldung sehen,
+  // kein "3 von 4 Dateien wurden übernommen".
+  function uploadFiles(req, res, next) {
+    upload.array("files", A.MAX_FILES_PER_REQUEST)(req, res, (err) => {
+      if (!err) return next();
+      if (err instanceof multer.MulterError) {
+        const text =
+          err.code === "LIMIT_FILE_SIZE" ? `Jede Datei darf höchstens ${Math.round(A.MAX_FILE_BYTES / (1024 * 1024))} MB groß sein.`
+          : err.code === "LIMIT_FILE_COUNT" ? `Höchstens ${A.MAX_FILES_PER_REQUEST} Dateien je Anfrage.`
+          : "Anhang konnte nicht hochgeladen werden.";
+        return res.status(400).json({ error: text });
+      }
+      return res.status(err.status === 400 ? 400 : 500).json({ error: err.status === 400 ? err.message : "Anhang konnte nicht hochgeladen werden." });
+    });
+  }
+
+  router.post("/tickets", uploadFiles, (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    // Der Kunde kommt ausschließlich aus dem signierten Kontext — ein Feld `customerId` im Rumpf
+    // (gäbe es eines) wird nie gelesen, egal was darinsteht (Spec §3, Test "Kunde aus Rumpf wird
+    // ignoriert").
+    const v = V.validatePortalTicket(req.body, portalCategories());
+    if (v.error) return res.status(400).json({ error: v.error });
+    const now = Date.now();
+    const result = createTicket({
+      value: {
+        customerId: ctx.localCustomerId, contractId: null, title: v.value.title, description: v.value.description,
+        priority: v.value.priority, category: v.value.category, assignee: null, reporterName: null, reporterEmail: null,
+        dueAt: null, tagIds: [], templateId: null, contactCentralId: ctx.contactId,
+      },
+      source: "portal",
+      actor: null,
+      now,
+    });
+    if (result.error) return res.status(result.status === 404 ? 404 : 400).json({ error: result.error });
+    const ticket = result.ticket;
+    addEvent(ticket.id, null, "portal_created", {}, now);
+
+    const files = req.files || [];
+    for (const f of files) {
+      const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
+      if (verdict.error) continue; // schon von fileFilter geprüft; Gürtel und Hosenträger
+      const stored = storeBuffer({ ticketId: ticket.id, commentId: null, filename: verdict.filename, mime: verdict.mime, size: f.size, content: f.buffer, uploadedBy: null, now });
+      // "public=1 für Kunden-Uploads" (Spec §3) -- storeBuffer() selbst kennt nur die bestehende,
+      // interne Vorgabe (0); hier ausdrücklich nachziehen, wie bei der Antwort unten.
+      if (stored && stored.id) db.prepare("UPDATE attachments SET public = 1 WHERE id = ?").run(stored.id);
+    }
+    if (files.length) db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(Date.now(), ticket.id);
+    // Neue Portal-Tickets sind automatisch im Portal sichtbar: der Stichtag deckt das ab (das
+    // Ticket entsteht ja JETZT, also nach jedem denkbaren Stichtag) — kein eigenes portal_visible
+    // nötig. Dieselbe Benachrichtigung wie beim Meldeformular (announceNewTicket: an den
+    // Zuständigen, sonst an die Gruppe tool-tickets) — keine zweite, abweichende Mail daneben.
+    announceNewTicket(ticket.id, null);
+    res.status(201).json({ ref: ticket.portal_ref, label: ticketLabel(ticket.number) });
+  });
+
+  router.post("/tickets/:ref/replies", uploadFiles, (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    const ticket = ticketByRef(req.params.ref, ctx);
+    if (!ticket) return res.status(404).end();
+    // "nicht bei geschlossen; bei gelöst öffnet eine Antwort wieder" (Spec Schritt 3) — dieselbe
+    // Regel wie eine Mail- oder Statuslink-Antwort des Melders.
+    if (ticket.status === "geschlossen") return res.status(404).end();
+    const v = V.validatePortalReply(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const now = Date.now();
+    // "Autor = Kontaktname" (Spec Schritt 3): der Name reist im signierten Kontext mit (siehe
+    // portal-context.js) -- ohne ihn (sollte praktisch nie vorkommen) ein neutraler Rückfallwert,
+    // der garantiert weder wie eine E-Mail-Adresse noch wie "melder" aussieht.
+    const author = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
+    const commentId = db.transaction(() => {
+      // Nie `internal`: eine Antwort aus dem Portal ist immer ein öffentlicher Kommentar.
+      const info = db
+        .prepare("INSERT INTO ticket_comments (ticket_id, author, origin, body, internal, created_at) VALUES (?, ?, 'portal', ?, 0, ?)")
+        .run(ticket.id, author, v.value.body, now);
+      if (ticket.status === "geloest") {
+        db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticket.id);
+        addEvent(ticket.id, null, "status", { from: "geloest", to: "offen", auto: true, grund: "Antwort über das Kundenportal" }, now);
+      } else {
+        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
+      }
+      addEvent(ticket.id, null, "public_reply", { quelle: "portal" }, now);
+      return info.lastInsertRowid;
+    })();
+
+    const files = req.files || [];
+    for (const f of files) {
+      const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
+      if (verdict.error) continue;
+      const stored = storeBuffer({ ticketId: ticket.id, commentId, filename: verdict.filename, mime: verdict.mime, size: f.size, content: f.buffer, uploadedBy: null, now });
+      // Ein vom Kunden hochgeladener Anhang ist von Anfang an für den Kunden sichtbar (Spec §3:
+      // "public=1 für Kunden-Uploads") — anders als ein Anhang eines Mitarbeiters (Vorgabe 0).
+      if (stored && stored.id) db.prepare("UPDATE attachments SET public = 1 WHERE id = ?").run(stored.id);
+    }
+
+    const updated = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticket.id);
+    // kind "mail" + event customerReply -- dieselbe Zuordnung wie bei einer Antwort per E-Mail oder
+    // über den öffentlichen Statuslink (server.js mailHooks.addComment / POST /api/public/ticket/:token).
+    N.notifyTicket(db, { ticket: updated, kind: "mail", event: N.EVENTS.customerReply, text: "Antwort über das Kundenportal", actor: null, url: ticketUrl(updated), now })
+      .catch((err) => console.error("tickets: Benachrichtigung zur Portal-Antwort fehlgeschlagen:", err && err.message));
+    res.status(201).json({ ok: true });
   });
 
   // Unbekannter Unterpfad innerhalb des Portal-Namensraums: 404, nicht an spätere App-Middleware

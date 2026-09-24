@@ -14,7 +14,21 @@ test("gültiger Kontext lässt sich verifizieren und liefert die Nutzlast zurüc
   const now = 1_000_000;
   const token = sign(BASE, SECRET, { now });
   const out = verify(token, SECRET, { now: now + 1000 });
-  assert.deepEqual(out, BASE);
+  // Kundenportal Schritt 3: verify() liefert seither immer auch `name` zurück (null, wenn beim
+  // Signieren keiner mitgegeben wurde) -- tickets braucht ihn als Autor einer Portal-Antwort.
+  assert.deepEqual(out, { ...BASE, name: null });
+});
+
+test("der Kontaktname reist mit, wenn er beim Signieren mitgegeben wird, und wird auf 200 Zeichen gekappt", () => {
+  const now = 1_000_000;
+  const token = sign({ ...BASE, name: "Petra Ostermann" }, SECRET, { now });
+  const out = verify(token, SECRET, { now });
+  assert.equal(out.name, "Petra Ostermann");
+
+  const long = "Ä".repeat(300);
+  const tokenLong = sign({ ...BASE, name: long }, SECRET, { now });
+  const outLong = verify(tokenLong, SECRET, { now });
+  assert.equal(outLong.name.length, 200);
 });
 
 test("ein Kontext mit falschem Geheimnis wird abgelehnt", () => {

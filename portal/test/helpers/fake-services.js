@@ -28,6 +28,16 @@ function readJson(req) {
   });
 }
 
+// Wie readJson(), aber ohne JSON-Erwartung -- für multipart/form-data-Anfragen (Schritt 3), deren
+// Inhalt diese Fake-Dienste nicht wirklich parsen müssen (das prüft tickets' eigene Testreihe).
+function readRaw(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
 function listen(server) {
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve(server.address().port));
@@ -126,6 +136,36 @@ async function startTickets(state) {
       res.setHeader("Content-Type", "application/octet-stream");
       res.setHeader("Content-Disposition", `attachment; filename="${a.filename}"`);
       res.end(a.content);
+      return;
+    }
+    // Kundenportal Schritt 3: /meta (Kategorien/Grenzen fürs Formular) -- feste Testliste, die
+    // eigentliche Freigabe-Logik (categories.portal_visible) testet tickets/test/settings.test.js.
+    if (req.method === "GET" && url.pathname === "/api/internal/portal/meta") {
+      res.end(JSON.stringify({ categories: ["Störung"], priorities: ["normal", "hoch"], maxFiles: 5, maxBytes: 10 * 1024 * 1024, types: ["png", "pdf"] }));
+      return;
+    }
+    // Neues Ticket / Antwort: die eigentliche Validierung/Speicherung testet
+    // tickets/test/portal-internal.test.js ausführlich gegen den echten Server -- hier zählt nur,
+    // dass das Portal überhaupt bis hierher durchreicht (CSRF/Mengenbremsen werden VORHER im
+    // Portal selbst geprüft, siehe portal.test.js) und multipart wirklich ankommt.
+    if (req.method === "POST" && url.pathname === "/api/internal/portal/tickets") {
+      state.lastTicketBody = await readRaw(req);
+      (state.createdTickets || (state.createdTickets = [])).push({ customerId, contactId });
+      res.statusCode = 201;
+      res.end(JSON.stringify({ ref: "fake-new-ticket-ref", label: "T-9001" }));
+      return;
+    }
+    const replyMatch = url.pathname.match(/^\/api\/internal\/portal\/tickets\/(.+)\/replies$/);
+    if (req.method === "POST" && replyMatch) {
+      state.lastReplyBody = await readRaw(req);
+      const t = state.tickets.get(decodeURIComponent(replyMatch[1]));
+      if (!t || t.customerId !== customerId || (scope === "own" && t.contactCentralId !== contactId)) {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      res.statusCode = 201;
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     res.statusCode = 404;

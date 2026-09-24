@@ -33,6 +33,8 @@ function render(data) {
       ${data.description ? `<h2>Ihre Meldung</h2><p class="status-description">${escapeHtml(data.description)}</p>` : ""}
     </div>
 
+    ${data.portalAvailable ? `<p class="callout callout-info" style="margin-top:var(--space-4);">Sie haben Zugang zum Kundenportal — dort sehen Sie alle Ihre Vorgänge. <a data-link="app:portal">Zum Kundenportal</a></p>` : ""}
+
     <section class="card" style="margin-top:var(--space-4);">
       <h2>Nachrichten</h2>
       ${data.comments.length === 0
@@ -63,6 +65,7 @@ function render(data) {
     </section>
   `;
   document.getElementById("reply-form").addEventListener("submit", onSubmit);
+  if (window.stack && typeof window.stack.apply === "function") window.stack.apply(main);
 }
 
 function setError(id, message) {

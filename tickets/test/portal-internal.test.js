@@ -28,8 +28,8 @@ const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "
 // unberührt bleiben, ihre Tickets entstehen alle NACH diesem Zeitpunkt.
 const EARLY_STICHTAG = 1;
 
-function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "contact-petra", scope = "all", portalEnabledAt = EARLY_STICHTAG, secret = process.env.PORTAL_CONTEXT_SECRET, ...opts } = {}) {
-  return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt }, secret, opts);
+function ctxHeader({ customerCentralId = "cust-central-1", contactCentralId = "contact-petra", scope = "all", portalEnabledAt = EARLY_STICHTAG, name = null, secret = process.env.PORTAL_CONTEXT_SECRET, ...opts } = {}) {
+  return portalContext.sign({ contactCentralId, customerCentralId, scope, portalEnabledAt, name }, secret, opts);
 }
 function withContext(ctxOpts) {
   return { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader(ctxOpts) };
@@ -162,7 +162,7 @@ test("GET /tickets/:ref: Detail mit Whitelist, öffentliche Nachricht, keine int
   const ref = list.data.tickets.find((t) => t.label === "T-1001").ref;
   const r = await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: PORTAL_ALL });
   assert.equal(r.status, 200);
-  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages"];
+  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages", "closed"];
   assert.deepEqual(Object.keys(r.data).sort(), expectedKeys.sort());
   assert.equal(r.data.messages.length, 1);
   assert.equal(r.data.messages[0].body, "Wir schauen uns das an.");
@@ -303,4 +303,166 @@ test("Anhänge: Content-Disposition-Rückfall ist reines ASCII, filename*= bleib
   const asciiPart = cd.match(/filename="([^"]*)"/)[1];
   assert.ok(/^[\x20-\x7e]*$/.test(asciiPart), `ASCII-Rückfall enthält ein Byte außerhalb von \\x20-\\x7e: ${JSON.stringify(asciiPart)}`);
   assert.match(cd, /filename\*=UTF-8''Rechnung_St%C3%A4dte%C3%BCbersicht_%C3%84\.pdf/);
+});
+
+// ====================================================================================================
+// Kundenportal Schritt 3 -- Schreiben: neues Ticket, Antworten, Anhaenge (Spec Schritt 3).
+// ====================================================================================================
+
+function multipartBody(fields, files) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields || {})) if (v != null) form.append(k, String(v));
+  for (const f of files || []) form.append("files", new Blob([f.content], { type: f.mime }), f.name);
+  return form;
+}
+async function callMultipart(method, url, { fields, files, headers = {} } = {}) {
+  const res = await fetch(base + url, { method, headers, body: multipartBody(fields, files) });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data, headers: res.headers };
+}
+
+test("Vorbereitung Schritt 3: eine Kategorie ist im Portal freigegeben (categories.portal_visible)", async () => {
+  db.prepare("UPDATE categories SET portal_visible = 1 WHERE name = 'Stoerung' OR name = 'Störung'").run();
+  const meta = await call("GET", "/api/internal/portal/meta", { headers: PORTAL_ALL });
+  assert.equal(meta.status, 200);
+  assert.deepEqual(meta.data.priorities, ["normal", "hoch"]);
+  assert.ok(meta.data.categories.length >= 1);
+});
+
+test("GET /meta: ohne gueltigen Kontext -> 404, mit falschem Geheimnis -> 404", async () => {
+  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: { ...PORTAL_ALL, "X-Internal-Auth": "falsch" } })).status, 404);
+});
+
+test("POST /tickets: legt ein Ticket an, Kunde kommt aus dem Kontext, source=portal, contact_central_id gesetzt", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Neues Ticket aus dem Portal", description: "Beschreibung des Anliegens", category: "Störung", priority: "hoch", customerId: "999999" },
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 201);
+  assert.match(r.data.ref, /^[0-9a-f-]{36}$/);
+  assert.match(r.data.label, /^T-\d+$/);
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(r.data.ref);
+  assert.equal(row.customer_id, customerId, "der Kunde kommt aus dem signierten Kontext, ein customerId im Rumpf wird ignoriert");
+  assert.equal(row.source, "portal");
+  assert.equal(row.contact_central_id, "contact-petra");
+  assert.equal(row.priority, "hoch");
+  assert.equal(row.status, "neu");
+});
+
+test("POST /tickets: ohne/mit falschem/abgelaufenem Kontext -> 404", async () => {
+  const fields = { title: "x", description: "y", category: "Störung", priority: "normal" };
+  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { "X-Internal-Auth": "portal-test-secret" } })).status, 404);
+  assert.equal((await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ secret: "falsch" }) } })).status, 404);
+  assert.equal(
+    (await callMultipart("POST", "/api/internal/portal/tickets", { fields, headers: { "X-Internal-Auth": "portal-test-secret", "X-Portal-Context": ctxHeader({ now: Date.now() - 1000, ttlMs: 500 }) } })).status,
+    404
+  );
+});
+
+test("POST /tickets: unbekannte Kategorie oder Prioritaet 'kritisch' -> 400", async () => {
+  const badCategory = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "x", description: "y", category: "Sabotage", priority: "normal" }, headers: PORTAL_ALL,
+  });
+  assert.equal(badCategory.status, 400);
+  const badPriority = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "x", description: "y", category: "Störung", priority: "kritisch" }, headers: PORTAL_ALL,
+  });
+  assert.equal(badPriority.status, 400);
+  const missingTitle = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "", description: "y", category: "Störung", priority: "normal" }, headers: PORTAL_ALL,
+  });
+  assert.equal(missingTitle.status, 400);
+});
+
+test("POST /tickets: falscher Dateityp (SVG) -> 400, kein Ticket entsteht", async () => {
+  const before = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Mit boesem Anhang", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "bild.svg", mime: "image/svg+xml", content: "<svg onload=alert(1)></svg>" }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 400);
+  const after = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+  assert.equal(after, before, "eine abgelehnte Datei darf kein Ticket anlegen");
+});
+
+test("POST /tickets: erlaubter Anhang wird gespeichert und public=1 (Kunden-Upload)", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Mit Anhang", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "screenshot.png", mime: "image/png", content: "x".repeat(50) }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 201);
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(r.data.ref);
+  const att = db.prepare("SELECT * FROM attachments WHERE ticket_id = ?").get(row.id);
+  assert.equal(att.filename, "screenshot.png");
+  assert.equal(att.public, 1, "ein vom Kunden hochgeladener Anhang ist sofort oeffentlich");
+});
+
+let replyableTicket, replyableRef;
+test("Vorbereitung: ein Ticket, das die Kontaktperson selbst sieht (own/all)", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Fuer Antworttests", description: "y", category: "Störung", priority: "normal" }, headers: PORTAL_ALL,
+  });
+  replyableRef = r.data.ref;
+  replyableTicket = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(replyableRef).id;
+});
+
+test("POST /tickets/:ref/replies: legt einen oeffentlichen, nicht-internen Kommentar an, Autor = Kontaktname", async () => {
+  const r = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, {
+    fields: { body: "Es ist immer noch kaputt.", internal: "true" }, headers: withContext({ name: "Petra Ostermann" }),
+  });
+  assert.equal(r.status, 201);
+  const comment = db.prepare("SELECT * FROM ticket_comments WHERE ticket_id = ? ORDER BY id DESC LIMIT 1").get(replyableTicket);
+  assert.equal(comment.internal, 0, "internal aus dem Rumpf ist nie setzbar -- eine Portal-Antwort ist immer oeffentlich");
+  assert.equal(comment.origin, "portal");
+  assert.equal(comment.author, "Petra Ostermann", "Autor = Kontaktname");
+});
+
+test("POST /tickets/:ref/replies: fremdes Ticket -> 404 (own-Kontext eines anderen Kontakts)", async () => {
+  const foreignCtx = withContext({ contactCentralId: "contact-irgendwer", scope: "own" });
+  const r = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Hallo" }, headers: foreignCtx });
+  assert.equal(r.status, 404);
+});
+
+test("POST /tickets/:ref/replies: leerer Text -> 400", async () => {
+  const r = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "" }, headers: PORTAL_ALL });
+  assert.equal(r.status, 400);
+});
+
+test("POST /tickets/:ref/replies: oeffnet ein geloestes Ticket wieder, aber nicht ein geschlossenes", async () => {
+  db.prepare("UPDATE tickets SET status = 'geloest' WHERE id = ?").run(replyableTicket);
+  const reopen = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Doch nicht geloest." }, headers: PORTAL_ALL });
+  assert.equal(reopen.status, 201);
+  assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(replyableTicket).status, "offen");
+
+  db.prepare("UPDATE tickets SET status = 'geschlossen' WHERE id = ?").run(replyableTicket);
+  const closed = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Nochmal?" }, headers: PORTAL_ALL });
+  assert.equal(closed.status, 404, "ein geschlossenes Ticket nimmt keine Portal-Antwort mehr an");
+  db.prepare("UPDATE tickets SET status = 'offen' WHERE id = ?").run(replyableTicket); // aufraeumen
+});
+
+test("Ansprechpartner: PATCH contactCentralId lehnt einen Kontakt ab, der nicht zum Kunden gehoert", async () => {
+  // Ohne Kundenstamm-Anbindung (kein CUSTOMERS_INTERNAL_SECRET in diesem Testlauf) ist die
+  // Kontaktliste des Sync-Caches leer -- jede Kennung gilt also als fremd, auch eine erfundene.
+  const r = await call("PATCH", `/api/tickets/${ticketA}`, { body: { contactCentralId: "contact-erfunden" } });
+  assert.equal(r.status, 400);
+});
+
+test("PATCH /api/attachments/:id: Schalter 'fuer Kunden sichtbar' laesst sich umschalten", async () => {
+  const upload = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Fuer Anhang-Toggle", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "anhang.txt", mime: "text/plain", content: "hallo" }],
+    headers: PORTAL_ALL,
+  });
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(upload.data.ref);
+  const att = db.prepare("SELECT * FROM attachments WHERE ticket_id = ?").get(row.id);
+  assert.equal(att.public, 1);
+  const off = await call("PATCH", `/api/attachments/${att.id}`, { body: { public: false } });
+  assert.equal(off.status, 200);
+  assert.equal(off.data.public, false);
+  assert.equal(db.prepare("SELECT public FROM attachments WHERE id = ?").get(att.id).public, 0);
 });

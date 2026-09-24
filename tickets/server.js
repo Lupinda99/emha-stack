@@ -58,6 +58,7 @@ const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
+const portalNotifyMail = require("./lib/portal-notify-mail");
 const VIEWS = require("./lib/saved-views");
 const TXT = require("./lib/text-templates");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
@@ -76,6 +77,10 @@ const { createBranding, drawLogos } = require("./lib/stack-branding");
 const branding = createBranding({ app: "tickets" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://tickets.${DOMAIN}`;
+// Kundenportal Schritt 3: Adresse fürs Verlinken auf einen Vorgang im Portal statt auf den
+// öffentlichen Statuslink (siehe contactLinkFor() weiter unten) — kein eigenes Geheimnis, nur die
+// Domain, die tickets ohnehin schon kennt.
+const PORTAL_PUBLIC_URL = process.env.PORTAL_PUBLIC_URL || `https://portal.${DOMAIN}`;
 // Öffentliche Adresse des Kundenstamms — nur für den Link „im Kundenstamm ansehen" bei einem
 // Kunden im Papierkorb. Wiederhergestellt wird dort, nicht hier.
 const CUSTOMERS_PUBLIC_URL = process.env.CUSTOMERS_PUBLIC_URL || `https://customers.${DOMAIN}`;
@@ -227,7 +232,18 @@ function createApp() {
   // der allgemeinen INTERNAL_SECRET-Sperre weiter unten registriert werden, sonst würde die den
   // Aufruf des Portal-Containers (der TICKETS_INTERNAL_SECRET gar nicht kennt) schon abweisen,
   // bevor der eigene Router überhaupt prüfen kann — dasselbe Muster wie die Endpunkte oben.
-  PORTAL_INTERNAL.registerPortalRoutes(app, { db, attachmentsDir: ATTACHMENTS_DIR, userDisplayNames, brandName: BRAND_NAME });
+  // Schritt 3 (Schreiben): createTicket/addEvent/announceNewTicket/storeBuffer sind unten als
+  // gewöhnliche Funktionsdeklarationen definiert -- Function-Hoisting macht sie an dieser Stelle
+  // schon verfügbar, obwohl sie textlich weiter unten stehen (dieselbe Reihenfolge wie bei den
+  // Console-Endpunkten direkt darüber).
+  PORTAL_INTERNAL.registerPortalRoutes(app, {
+    db, attachmentsDir: ATTACHMENTS_DIR, userDisplayNames, brandName: BRAND_NAME,
+    createTicket: (...args) => createTicket(...args),
+    addEvent: (...args) => addEvent(...args),
+    announceNewTicket: (...args) => announceNewTicket(...args),
+    storeBuffer: (...args) => storeBuffer(...args),
+    portalCategories: () => settings.portalCategories(db),
+  });
 
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
@@ -881,6 +897,20 @@ function createApp() {
     return settings.slaDefaults(db);
   }
 
+  // Kundenportal Schritt 3: genau EIN Kontakt des Kunden mit dieser E-Mail-Adresse -- mehrere
+  // Treffer (sollte praktisch nie vorkommen) oder keiner ergeben ausdrücklich `null`, nie einen
+  // geratenen Treffer ("sonst leer", Spec Schritt 3).
+  function matchingContactCentralId(localCustomerId, email) {
+    const addr = String(email || "").trim().toLowerCase();
+    if (!addr) return null;
+    const customer = q.customer.get(localCustomerId);
+    if (!customer || !customer.central_id) return null;
+    const matches = sync.listContacts(customer.central_id).filter(
+      (c) => c && !c.deletedAt && c.email && String(c.email).trim().toLowerCase() === addr
+    );
+    return matches.length === 1 ? String(matches[0].id) : null;
+  }
+
   function createTicket({ value, source, actor, now }) {
     const customer = q.customer.get(value.customerId);
     if (!customer) return { error: "Kunde nicht gefunden", status: 404 };
@@ -899,18 +929,19 @@ function createApp() {
     const insert = db.prepare(
       `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, team_id,
          reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref,
-         created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         contact_central_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const id = db.transaction(() => {
       const number = nextTicketNumber(db);
-      // contact_central_id bleibt hier NULL: das Setzen ist Schritt 3/4 (Portal-Anlage, Mail-
-      // Abgleich, manuelles Feld "Ansprechpartner") — nie automatisch aus diesem offenen Formular
-      // (Spec §3: eine unbestätigte Adresse darf niemandem Tickets "unterschieben").
+      // contact_central_id: aus dem Portal (der anmeldende Kontakt) oder aus dem Mail-Eingang
+      // (genau ein Kontaktabgleich, siehe lib/mail-inbound.js-Anbindung unten) -- NIE automatisch
+      // aus dem offenen Formular /f/ (Spec §3: eine unbestätigte Adresse darf niemandem Tickets
+      // "unterschieben").
       const info = insert.run(
         number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee, teamId,
         value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
-        crypto.randomUUID(), now, now
+        crypto.randomUUID(), value.contactCentralId || null, now, now
       );
       const ticketId = info.lastInsertRowid;
       addEvent(ticketId, actor, "created", { source, priority: value.priority }, now);
@@ -1052,6 +1083,10 @@ function createApp() {
       uploadedByName: row.uploaded_by ? (names && names.get(row.uploaded_by)) || row.uploaded_by : null,
       createdAt: row.created_at,
       url: `/api/attachments/${row.id}/download`,
+      // Kundenportal Schritt 3: ob dieser Anhang für den Kunden im Portal sichtbar ist. Uploads des
+      // Kunden selbst (Portal/Mail-Eingang, Anhänge an öffentlichen Kommentaren) tragen das schon
+      // bei der Anlage; ein Anhang eines Mitarbeiters bleibt intern, bis dieser Schalter es ändert.
+      public: !!row.public,
     };
   }
 
@@ -1530,17 +1565,17 @@ function createApp() {
 
   // --- Verwaltung: Kategorien ---------------------------------------------------------------------
   app.get("/api/categories", (req, res) => {
-    const rows = db.prepare("SELECT id, name, sort_order AS sortOrder, active FROM categories ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
+    const rows = db.prepare("SELECT id, name, sort_order AS sortOrder, active, portal_visible AS portalVisible FROM categories ORDER BY sort_order ASC, name COLLATE NOCASE ASC").all();
     const used = db.prepare("SELECT category, COUNT(*) AS n FROM tickets WHERE category IS NOT NULL GROUP BY category").all();
     const counts = new Map(used.map((r) => [r.category, r.n]));
-    res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, ticketCount: counts.get(r.name) || 0 })) });
+    res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, portalVisible: !!r.portalVisible, ticketCount: counts.get(r.name) || 0 })) });
   });
 
   app.post("/api/categories", requireAdmin, (req, res) => {
     const v = V.validateCategory(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     try {
-      const info = db.prepare("INSERT INTO categories (name, sort_order, active, created_at) VALUES (?, ?, ?, ?)").run(v.value.name, v.value.sortOrder, v.value.active, Date.now());
+      const info = db.prepare("INSERT INTO categories (name, sort_order, active, portal_visible, created_at) VALUES (?, ?, ?, ?, ?)").run(v.value.name, v.value.sortOrder, v.value.active, v.value.portalVisible, Date.now());
       res.status(201).json({ id: info.lastInsertRowid });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Diese Kategorie gibt es bereits" });
@@ -1555,7 +1590,7 @@ function createApp() {
     if (v.error) return res.status(400).json({ error: v.error });
     try {
       db.transaction(() => {
-        db.prepare("UPDATE categories SET name = ?, sort_order = ?, active = ? WHERE id = ?").run(v.value.name, v.value.sortOrder, v.value.active, row.id);
+        db.prepare("UPDATE categories SET name = ?, sort_order = ?, active = ?, portal_visible = ? WHERE id = ?").run(v.value.name, v.value.sortOrder, v.value.active, v.value.portalVisible, row.id);
         // Die Kategorie steht in den Tickets als Text — beim Umbenennen wandern sie mit, sonst
         // zeigten sie auf einen Namen, den es nicht mehr gibt.
         if (v.value.name !== row.name) db.prepare("UPDATE tickets SET category = ? WHERE category = ?").run(v.value.name, row.name);
@@ -2225,6 +2260,13 @@ function createApp() {
     t.customerPortalEnabled = t.customerCentralId
       ? await PORTAL_STATUS.customerHasPortal(t.customerCentralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
       : false;
+    // Kundenportal Schritt 3: "Ansprechpartner" -- welcher Kontakt dieses Ticket im Portal als
+    // "eigenes" sieht (Spec §3), plus die Auswahlliste (aktive Kontakte desselben Kunden) für die
+    // Ticketakte. Aus dem Sync-Cache, kein zusätzlicher Netzaufruf je Ticketaufruf.
+    t.contactCentralId = row.contact_central_id || null;
+    const customerContacts = t.customerCentralId ? sync.listContacts(t.customerCentralId).filter((c) => c && !c.deletedAt) : [];
+    t.contactName = t.contactCentralId ? (customerContacts.find((c) => String(c.id) === String(t.contactCentralId)) || {}).name || null : null;
+    t.contacts = customerContacts.map((c) => ({ id: String(c.id), name: c.name }));
     // "Als Wissensartikel übernehmen" (Mehr-Menü): welcher know-Eintrag schon aus diesem Ticket
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
     t.knowEntryId = row.know_entry_id || null;
@@ -2310,8 +2352,42 @@ function createApp() {
   function statusNotice(status) {
     return { kind: "status", text: `Status geändert auf „${STATUS_WORDS[status] || status}“` };
   }
+  // Kundenportal Schritt 3 ("Verzahnung"): eine Vorlagenmail (angelegt/gelöst) verlinkt für einen
+  // Ticket-Ansprechpartner mit Portalzugang aufs Portal statt auf den öffentlichen Statuslink /t/
+  // -- der Kontakt hat ohnehin schon Zugang, der Statuslink bräuchte er dann nicht mehr. Ohne
+  // Ansprechpartner oder ohne Portal beim Kunden bleibt der Statuslink wie bisher unverändert.
+  async function contactLinkFor(ticket) {
+    if (ticket.contact_central_id) {
+      const customer = q.customer.get(ticket.customer_id);
+      const centralId = customer && customer.central_id;
+      if (centralId) {
+        const hasPortal = await PORTAL_STATUS.customerHasPortal(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+        if (hasPortal) return `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
+      }
+    }
+    return statusUrl(ticket);
+  }
+  // Kundenportal Schritt 3: "Mail-Benachrichtigungen an den Kontakt bei Techniker-Antwort ohne
+  // Inhalt" -- fester Text, kein Zitat der Antwort (Spec). Läuft im Hintergrund, wirft nie: ein
+  // langsamer/erreichbar-loser Mailversand darf die Antwort des Technikers nicht verzögern oder
+  // scheitern lassen.
+  function notifyPortalContactOfReply(ticket) {
+    if (!ticket.contact_central_id) return;
+    (async () => {
+      const customer = q.customer.get(ticket.customer_id);
+      if (!customer || !customer.central_id) return;
+      const hasPortal = await PORTAL_STATUS.customerHasPortal(customer.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+      if (!hasPortal) return;
+      const contact = sync.listContacts(customer.central_id)
+        .find((c) => c && !c.deletedAt && String(c.id) === String(ticket.contact_central_id) && c.portalAccess && c.portalAccess !== "none");
+      if (!contact || !contact.email) return;
+      const link = `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
+      const sent = await portalNotifyMail.sendReplyNotify({ to: contact.email, link });
+      if (!sent.ok && sent.reason !== "kein-secret") console.warn("tickets: Portal-Benachrichtigung nicht versendet:", sent.reason);
+    })().catch((err) => console.error("tickets: Portal-Benachrichtigung fehlgeschlagen:", err && err.message));
+  }
   async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
-    if (resolvedNow) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+    if (resolvedNow) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
     for (const n of notices) {
       await N.notifyTicket(db, { ticket, kind: n.kind, text: n.text, actor, url: ticketUrl(ticket), now });
     }
@@ -2337,6 +2413,14 @@ function createApp() {
     const p = v.value;
     const badTeam = p.teamId !== undefined ? teamError(p.teamId, row.team_id) : null;
     if (badTeam) return res.status(400).json({ error: badTeam });
+    // "Ansprechpartner" muss, wenn gesetzt, ein Kontakt DIESES Kunden sein -- sonst könnte ein
+    // Ticket versehentlich als "eigenes" bei einem fremden Portal-Kontakt landen.
+    if (p.contactCentralId !== undefined && p.contactCentralId !== null) {
+      const customer = q.customer.get(row.customer_id);
+      const ok = customer && customer.central_id
+        && sync.listContacts(customer.central_id).some((c) => c && !c.deletedAt && String(c.id) === String(p.contactCentralId));
+      if (!ok) return res.status(400).json({ error: "Dieser Ansprechpartner gehört nicht zu diesem Kunden" });
+    }
     const u = authUser(req);
     const now = Date.now();
     let resolvedNow = false;
@@ -2377,6 +2461,10 @@ function createApp() {
         db.prepare("UPDATE tickets SET portal_visible = ?, updated_at = ? WHERE id = ?").run(p.portalVisible, now, row.id);
         addEvent(row.id, u.username, "portal_visible", { to: !!p.portalVisible }, now);
       }
+      if (p.contactCentralId !== undefined && p.contactCentralId !== row.contact_central_id) {
+        db.prepare("UPDATE tickets SET contact_central_id = ?, updated_at = ? WHERE id = ?").run(p.contactCentralId, now, row.id);
+        addEvent(row.id, u.username, "contact", { to: p.contactCentralId }, now);
+      }
     })();
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
@@ -2408,8 +2496,11 @@ function createApp() {
       const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, ?, ?)").run(row.id, u.username || "unbekannt", v.value.body, v.value.internal, now);
       const commentId = info.lastInsertRowid;
       if (pending.length) {
-        const link = db.prepare("UPDATE attachments SET comment_id = ? WHERE id = ? AND ticket_id = ?");
-        for (const a of pending) link.run(commentId, a.id, row.id);
+        // Kundenportal Schritt 3 (Spec §3): ein Anhang an einem ÖFFENTLICHEN Kommentar ("An Melder
+        // senden") ist für den Kunden im Portal sichtbar -- am Ticket selbst hochgeladene Anhänge
+        // eines Mitarbeiters bleiben dagegen intern, bis der eigene Schalter es ändert.
+        const link = db.prepare("UPDATE attachments SET comment_id = ?, public = public OR ? WHERE id = ? AND ticket_id = ?");
+        for (const a of pending) link.run(commentId, v.value.internal ? 0 : 1, a.id, row.id);
       }
       // Erste öffentliche Antwort eines Mitarbeiters = Reaktion im SLA-Sinn. Interne Notizen zählen
       // nicht, der Melder sieht sie nie.
@@ -2424,6 +2515,10 @@ function createApp() {
 
     let mail = null;
     if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now });
+    // Ein Kunde mit eigenem Portalzugang bekommt zusätzlich (oder statt der klassischen
+    // Melder-Mail) einen kurzen Hinweis "es gibt eine neue Antwort" -- ausgelöst von tickets, nicht
+    // vom Portal (Spec Schritt 3).
+    if (!v.value.internal) notifyPortalContactOfReply(row);
 
     const label = v.value.internal ? "Neue interne Notiz" : v.value.sendMail ? "Antwort an den Melder gesendet" : "Neuer öffentlicher Kommentar";
     await N.notifyTicket(db, { ticket: row, kind: "comment", text: `${label} von ${u.name || u.username || "unbekannt"}`, actor: u.username, url: ticketUrl(row), now });
@@ -2592,7 +2687,7 @@ function createApp() {
     }
     for (const id of resolvedTickets) {
       const ticket = q.ticket.get(id);
-      if (ticket) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+      if (ticket) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
     }
     res.json({ ok: true, requested: ticketIds.length, changed: result.changed });
   });
@@ -3066,6 +3161,20 @@ function createApp() {
         else res.destroy();
       })
       .pipe(res);
+  });
+
+  // Kundenportal Schritt 3: Schalter "für Kunden sichtbar" an einem Anhang eines internen
+  // Mitarbeiters (Vorgabe aus). Anhänge, die der Kunde selbst hochgeladen hat oder die an einem
+  // öffentlichen Kommentar hängen, sind schon bei der Anlage öffentlich -- dieser Schalter dient
+  // dem umgekehrten Fall: ein Mitarbeiter gibt einen Anhang nachträglich frei.
+  app.patch("/api/attachments/:id", (req, res) => {
+    const row = db.prepare("SELECT * FROM attachments WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const b = req.body || {};
+    if (b.public === undefined) return res.status(400).json({ error: "Nichts zu ändern (public angeben)" });
+    const isPublic = b.public === true || b.public === 1 || b.public === "1" ? 1 : 0;
+    db.prepare("UPDATE attachments SET public = ? WHERE id = ?").run(isPublic, row.id);
+    res.json(attachmentRow(db.prepare("SELECT * FROM attachments WHERE id = ?").get(row.id), userDisplayNames()));
   });
 
   app.delete("/api/attachments/:id", (req, res) => {
@@ -3730,7 +3839,7 @@ function createApp() {
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
     announceNewTicket(result.ticket.id, null);
-    await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: statusUrl(result.ticket) });
+    await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(result.ticket) });
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
 
@@ -3757,9 +3866,16 @@ function createApp() {
     res.sendFile(path.join(__dirname, "public", "status.html"));
   });
 
-  app.get("/api/public/ticket/:token", statusPageLimiter, (req, res) => {
+  app.get("/api/public/ticket/:token", statusPageLimiter, async (req, res) => {
     const ticket = ticketByPublicToken(req.params.token);
     if (!ticket) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+    // Kundenportal Schritt 4 ("Verzahnung"): ein Hinweis aufs Portal, aber NUR "hat dieser KUNDE
+    // ein Portal" -- ob dieser konkrete Kontakt selbst Zugang hat, verrät die Statusseite nie (wer
+    // den Statuslink hat, muss noch lange kein Portal-Kontakt sein).
+    const statusCustomer = q.customer.get(ticket.customer_id);
+    const portalAvailable = statusCustomer && statusCustomer.central_id
+      ? await PORTAL_STATUS.customerHasPortal(statusCustomer.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
+      : false;
     const comments = db
       .prepare("SELECT author, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
@@ -3791,6 +3907,7 @@ function createApp() {
       createdAt: ticket.created_at,
       updatedAt: ticket.updated_at,
       brandName: BRAND_NAME,
+      portalAvailable,
       comments: comments.map((c) => ({
         von: senderLabel(c.author),
         body: c.body,
@@ -3917,9 +4034,14 @@ function createApp() {
     unassignedCustomerId: () => unassignedCustomerId(db),
     createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource }) => {
       const now = Date.now();
+      // Kundenportal Schritt 3: "contact_central_id auch beim Mail-Eingang setzen, wenn die
+      // Absenderadresse genau einem Kontakt des Ticket-Kunden entspricht (sonst leer)". Die
+      // Kontaktliste kommt aus dem Sync-Cache (lib/customers-sync.js, byte-identisch das, was der
+      // Kundenstamm zuletzt geliefert hat) — kein zusätzlicher Netzaufruf je Mail.
+      const contactCentralId = matchingContactCentralId(customerId, reporterEmail);
       const value = {
         customerId, contractId: null, title, description, priority: "normal", category: "Störung",
-        assignee: null, reporterName, reporterEmail, dueAt: null, tagIds: [], templateId: null,
+        assignee: null, reporterName, reporterEmail, dueAt: null, tagIds: [], templateId: null, contactCentralId,
       };
       const result = createTicket({ value, source: "email", actor: null, now });
       if (result.error) {
@@ -3963,7 +4085,7 @@ function createApp() {
     confirm: (ticket) => {
       if (!emailAvailable()) return;
       const p = (async () => {
-        const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: statusUrl(ticket) });
+        const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
         if (sent && sent.messageId) {
           try {
             db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")

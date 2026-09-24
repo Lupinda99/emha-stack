@@ -626,6 +626,27 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE tickets ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;");
     },
   },
+  // 2026-09-24 (Kundenportal Schritt 3, Spec §8): die vom Betreiber freigegebene, kurze
+  // Kategorienliste fürs Portal-Formular — ein Kontakt soll nicht aus allen internen Kategorien
+  // wählen (die können sehr techniklastig sein), sondern nur aus den hier markierten. Additiv,
+  // Vorgabe 0 (keine Kategorie ist automatisch im Portal wählbar — ein Techniker markiert bewusst).
+  {
+    version: 16,
+    up: (db) => {
+      db.exec("ALTER TABLE categories ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;");
+    },
+  },
+  // 2026-09-24 (Kundenportal Schritt 3): ein Kommentar braucht eine eigene Herkunftsmarkierung,
+  // damit lib/portal-internal.js einen Kontakt-Verfasser (Autor = lesbarer Kontaktname, siehe
+  // POST /tickets/:ref/replies) nie mit einem Mitarbeiter verwechselt — die bisherige Heuristik in
+  // senderLabel() ("kein @, nicht 'melder' ⇒ Mitarbeiter") hätte sonst jede Portal-Antwort als
+  // Mitarbeiterantwort ausgegeben. Additiv, NULL für allen Bestand (unverändertes Verhalten).
+  {
+    version: 17,
+    up: (db) => {
+      db.exec("ALTER TABLE ticket_comments ADD COLUMN origin TEXT;");
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

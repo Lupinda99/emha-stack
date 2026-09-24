@@ -48,6 +48,49 @@ function ticketDetail(ctx, ref) {
   return call(ctx, "GET", `/api/internal/portal/tickets/${encodeURIComponent(ref)}`);
 }
 
+// Kategorien/Grenzen fürs Formular (Schritt 3) -- braucht keinen Kontext (dieselbe Liste für jeden
+// berechtigten Kontakt), trotzdem hinter demselben Kontext-Header wie alles andere, damit ein
+// falscher/abgelaufener Kontext auch hier 404 statt Daten liefert.
+function ticketMeta(ctx) {
+  return call(ctx, "GET", "/api/internal/portal/meta");
+}
+
+// Multipart-Weiterleitung an tickets: `files` sind die Objekte, die multer (memoryStorage) im
+// Portal selbst schon gegen Typ/Größe/Anzahl geprüft hat (server.js) -- hier werden sie nur
+// unverändert durchgereicht. `fields` sind die Formularfelder (title/description/category/priority
+// bzw. body), tickets validiert sie selbst noch einmal (nie dem Absender vertrauen, auch nicht dem
+// eigenen Portal-Prozess).
+async function postMultipart(ctx, path, fields, files, { timeoutMs = 15000 } = {}) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false, reason: "kein-secret" };
+  try {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields || {})) if (value != null) form.append(key, String(value));
+    for (const f of files || []) form.append("files", new Blob([f.buffer], { type: f.mimetype || "application/octet-stream" }), f.originalname || "datei");
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { "X-Internal-Auth": secret, Accept: "application/json", ...ctxHeaders(ctx) },
+      body: form,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };
+    if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, data };
+    return { ok: true, data: data || {} };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };
+  }
+}
+
+function createTicket(ctx, { title, description, category, priority }, files) {
+  return postMultipart(ctx, "/api/internal/portal/tickets", { title, description, category, priority }, files);
+}
+
+function postReply(ctx, ref, { body }, files) {
+  return postMultipart(ctx, `/api/internal/portal/tickets/${encodeURIComponent(ref)}/replies`, { body }, files);
+}
+
 // Streamt den Anhang direkt weiter (kein res.json()) -- der Aufrufer bekommt die rohe Response,
 // um sie 1:1 an den Browser durchzureichen (Content-Disposition/Content-Type kommen aus tickets).
 async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
@@ -65,4 +108,4 @@ async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
   }
 }
 
-module.exports = { ticketsList, ticketDetail, attachmentStream };
+module.exports = { ticketsList, ticketDetail, attachmentStream, ticketMeta, createTicket, postReply };

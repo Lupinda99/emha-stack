@@ -1,0 +1,49 @@
+// Client für den engen Endpunkt in `settings`, der Kundenportal-Kontakte über eine neue
+// Techniker-Antwort informiert (Kundenportal Schritt 3, Spec: "Mail-Benachrichtigungen an den
+// Kontakt bei Techniker-Antwort ohne Inhalt"). Nach dem Muster von settings' bestehendem
+// POST /api/internal/portal/login-mail: der Rumpf trägt NUR {to, link}, settings baut Betreff und
+// Text selbst aus festem Text (settings/lib/portal-reply-mail.js) -- tickets kann darüber also nie
+// einen eigenen Betreff/Text an eine beliebige Adresse schicken lassen.
+//
+// Auth: PORTAL_API_SECRET -- dasselbe Geheimnis, das tickets ohnehin hält, um eingehende
+// Portal-Anfragen zu prüfen (lib/portal-internal.js). Kein neues Geheimnis nötig; settings' Gate
+// lässt diesen einen zusätzlichen Pfad mit demselben Secret zu (server.js).
+//
+// Grundsatz wie die übrigen internen Clients (customers-client.js im Portal, stack-mail.js hier):
+// NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
+// Gegenstelle (der könnte von einem SMTP-Server/einer Bounce-Nachricht stammen).
+"use strict";
+
+function config() {
+  return {
+    secret: process.env.PORTAL_API_SECRET || "",
+    baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
+  };
+}
+
+function reasonFor(status) {
+  if (status === 400) return "ungueltig";
+  if (status === 429) return "zu-viele-anfragen";
+  if (status >= 500 || status === undefined) return "dienst-fehler";
+  return `http-${status}`;
+}
+
+async function sendReplyNotify({ to, link }, { timeoutMs = 8000 } = {}) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false, reason: "kein-secret" };
+  try {
+    const res = await fetch(`${baseUrl}/api/internal/portal/reply-notify`, {
+      method: "POST",
+      headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ to, link }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status >= 200 && res.status < 300) return { ok: true };
+    return { ok: false, status: res.status, reason: reasonFor(res.status) };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };
+  }
+}
+
+module.exports = { sendReplyNotify };

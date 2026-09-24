@@ -80,7 +80,19 @@ CREATE INDEX IF NOT EXISTS idx_audit_contact ON audit(contact_id, ts);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 `;
 
-const MIGRATIONS = [{ version: 1, up: () => {} }];
+const MIGRATIONS = [
+  { version: 1, up: () => {} },
+  // Kundenportal Schritt 3: "Uploads je Kunde: 50 MB / Tag" braucht eine SUMME (Bytes), nicht nur
+  // eine ANZAHL Ereignisse -- lib/ratelimit.js zählt mit dieser Spalte wahlweise Ereignisse
+  // (value=1, unverändertes Verhalten) oder eine Menge (value=Bytes). Additiv, Vorgabe 1 (Bestand
+  // bleibt wie gezählte Ereignisse).
+  {
+    version: 2,
+    up: (db) => {
+      db.exec("ALTER TABLE rate_events ADD COLUMN value INTEGER NOT NULL DEFAULT 1;");
+    },
+  },
+];
 
 function migrate(db) {
   db.exec(SCHEMA);

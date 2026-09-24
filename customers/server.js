@@ -19,12 +19,14 @@ const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require(".
 const { COCKPIT_APPS } = require("./lib/apps");
 const { cockpit } = require("./lib/cockpit");
 const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
-const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
+const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
 const { createPortalInternalRouter } = require("./lib/portal-internal");
+const portalAdmin = require("./lib/portal-admin-client");
+const settingsMail = require("./lib/settings-mail-client");
 const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
 
@@ -546,10 +548,18 @@ function createApp(options = {}) {
 
   function deleteContact(row, { actor = null, app = null } = {}) {
     const now = Date.now();
-    return db.transaction(() => {
+    const result = db.transaction(() => {
       db.prepare("UPDATE contacts SET deleted_at = ?, is_primary = 0, updated_at = ?, version = ? WHERE id = ?").run(now, now, nextVersion(db), row.id);
       logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner entfernt: ${row.name}` });
     })();
+    // DSGVO (Kundenportal Schritt 4, Spec §6.4): "Löschen eines Kontakts pseudonymisiert
+    // Portal-Audit und beendet Sitzungen" -- im Hintergrund, wirft nie. Ein gerade nicht
+    // erreichbares Portal darf das Löschen des Kontakts hier nicht verhindern; ohne eigenen
+    // Aufräumlauf dafür bliebe der Kontakt sonst löschbar-aber-nie-gelöscht hängen.
+    portalAdmin.purge(row.id)
+      .then((r) => { if (!r.ok && r.reason !== "kein-secret") console.warn("customers: Portal-Spuren des Kontakts konnten nicht entfernt werden:", r.reason); })
+      .catch(() => {});
+    return result;
   }
 
   function liveCustomer(id) {
@@ -887,6 +897,61 @@ function createApp(options = {}) {
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
     deleteContact(row, { actor: ctx.actor, app: "customers" });
     res.json({ ok: true });
+  });
+
+  // --- Kundenportal Schritt 4: Verwaltung je Ansprechpartner ---------------------------------------
+  // "Einladung senden": nur, wenn das Portal beim Kunden an ist UND der Kontakt Zugang hat -- die
+  // Oberfläche blendet den Knopf sonst aus, hier steht dieselbe Regel serverseitig durchgesetzt
+  // (Bauregel: nie nur in der Oberfläche geprüft).
+  app.post("/api/contacts/:id/invite", requireAdmin, async (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const customer = q.customer.get(row.customer_id);
+    if (!customer || !customer.portal_enabled) return res.status(400).json({ error: "Das Kundenportal ist für diesen Kunden nicht eingeschaltet." });
+    if (!row.portal_access || row.portal_access === "none") return res.status(400).json({ error: "Dieser Ansprechpartner hat keinen Portalzugang." });
+    if (!row.email) return res.status(400).json({ error: "Dieser Ansprechpartner hat keine E-Mail-Adresse hinterlegt." });
+    const link = await portalAdmin.inviteLink(row.id);
+    if (!link.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
+    const sent = await settingsMail.sendInviteMail({ to: row.email, link: link.data.link });
+    if (!sent.ok) return res.status(502).json({ error: "Die Einladung konnte nicht verschickt werden." });
+    logChange(db, row.customer_id, { actor: ctx.actor, app: ctx.app || "customers", ts: Date.now(), summary: `Einladung zum Kundenportal an ${row.name} gesendet` });
+    res.json({ ok: true });
+  });
+
+  // "Sitzungen beenden": alle Portal-Sitzungen und offenen Anmelde-Token dieses Kontakts sofort
+  // löschen -- wirkt beim nächsten Aufruf des Portals (Live-Check findet keine Sitzung mehr).
+  app.post("/api/contacts/:id/revoke-sessions", requireAdmin, async (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
+    const r = await portalAdmin.revoke(row.id);
+    if (!r.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
+    logChange(db, row.customer_id, { actor: ctx.actor, app: ctx.app || "customers", ts: Date.now(), summary: `Portal-Sitzungen von ${row.name} beendet` });
+    res.json({ ok: true });
+  });
+
+  // Anzeige "zuletzt angemeldet" + Liste für die Kundenakte.
+  app.get("/api/contacts/:id/activity", requireAdmin, async (req, res) => {
+    const row = q.contact.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const r = await portalAdmin.activity(row.id);
+    if (!r.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
+    res.json(r.data);
+  });
+
+  // DSGVO-Auskunft (Spec §6.4): CSV je Kontakt, "was hat der Kontakt im Portal getan".
+  app.get("/api/contacts/:id/activity.csv", requireAdmin, async (req, res) => {
+    const row = q.contact.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const r = await portalAdmin.activity(row.id);
+    if (!r.ok) return res.status(503).json({ error: "Das Kundenportal ist gerade nicht erreichbar." });
+    const lines = [["Zeitpunkt", "Ereignis"].map(csvCell).join(";")];
+    for (const e of r.data.events || []) lines.push([new Date(e.ts).toISOString(), e.label || e.kind].map(csvCell).join(";"));
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="portal-aktivitaet-${row.id}.csv"`);
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send("﻿" + lines.join("\r\n") + "\r\n");
   });
 
   // --- Tags und Einstellungen ---------------------------------------------------------------------

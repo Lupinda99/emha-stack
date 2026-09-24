@@ -6,22 +6,26 @@
 // Ereignisstrom, ohne zwei Tabellen zu brauchen.
 "use strict";
 
-function allow(db, bucket, limits, now = Date.now()) {
+// `weight` zählt Schritt 3 dazu: normalerweise 1 Ereignis (Login-Versuch, neues Ticket, Antwort),
+// bei "Uploads je Kunde: 50 MB / Tag" (Spec §2.3) dagegen die tatsächliche Bytezahl der Anfrage --
+// dieselbe Tabelle/Spalte (rate_events.value, Migration 2) trägt beides, nur die Summe statt der
+// Zeilenzahl entscheidet.
+function allow(db, bucket, limits, now = Date.now(), weight = 1) {
   for (const { windowMs, limit } of limits) {
     const cutoff = now - windowMs;
-    const row = db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = ? AND ts >= ?").get(bucket, cutoff);
-    if (row.n >= limit) return false;
+    const row = db.prepare("SELECT COALESCE(SUM(value), 0) AS n FROM rate_events WHERE bucket = ? AND ts >= ?").get(bucket, cutoff);
+    if (row.n + weight > limit) return false;
   }
-  db.prepare("INSERT INTO rate_events (bucket, ts) VALUES (?, ?)").run(bucket, now);
+  db.prepare("INSERT INTO rate_events (bucket, ts, value) VALUES (?, ?, ?)").run(bucket, now, weight);
   return true;
 }
 
 // Nur lesen, nichts verbrauchen -- für Anzeigen ("noch X Versuche") oder Vorprüfungen, bei denen
 // das eigentliche Verbrauchen an anderer Stelle passiert.
-function peek(db, bucket, { windowMs, limit }, now = Date.now()) {
+function peek(db, bucket, { windowMs, limit }, now = Date.now(), weight = 1) {
   const cutoff = now - windowMs;
-  const row = db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = ? AND ts >= ?").get(bucket, cutoff);
-  return row.n < limit;
+  const row = db.prepare("SELECT COALESCE(SUM(value), 0) AS n FROM rate_events WHERE bucket = ? AND ts >= ?").get(bucket, cutoff);
+  return row.n + weight <= limit;
 }
 
 // Aufräumen (stündlicher Job, Spec §6.4): Ereignisse älter als 2 Tage sind für jedes Fenster in

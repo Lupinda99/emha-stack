@@ -32,13 +32,20 @@ function hmac(secret, payloadB64) {
   return crypto.createHmac("sha256", String(secret || "")).update(payloadB64, "utf8").digest("hex");
 }
 
+const MAX_NAME_LEN = 200;
+
 // Stellt einen neuen Kontext aus. `ttlMs` höchstens MAX_TTL_MS (Vorgabe entscheidungsgemäß 60 s,
 // siehe Review-Beschluss) -- der Token lebt nur den einen Augenblick zwischen dem Live-Check in
 // customers und dem unmittelbar folgenden Aufruf von portal an tickets.
-function sign({ contactCentralId, customerCentralId, scope, portalEnabledAt = null }, secret, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
+//
+// Kundenportal Schritt 3 ("Antworten"): `name` (der Kontaktname) reist seit hier mit -- tickets
+// braucht ihn als Autor einer Portal-Antwort ("Autor = Kontaktname", Spec Schritt 3). Das Portal
+// selbst sieht den Namen nie zusätzlich, er steckt nur in der signierten, kurzlebigen Nutzlast, die
+// es ohnehin nur durchreicht.
+function sign({ contactCentralId, customerCentralId, scope, portalEnabledAt = null, name = null }, secret, { ttlMs = DEFAULT_TTL_MS, now = Date.now() } = {}) {
   if (!secret) return null;
   const exp = now + Math.min(Math.max(1, ttlMs), MAX_TTL_MS);
-  const payload = { contactCentralId, customerCentralId, scope, portalEnabledAt, exp };
+  const payload = { contactCentralId, customerCentralId, scope, portalEnabledAt, name: name ? String(name).slice(0, MAX_NAME_LEN) : null, exp };
   const payloadB64 = b64urlEncode(JSON.stringify(payload));
   const sig = hmac(secret, payloadB64);
   return `${payloadB64}.${sig}`;
@@ -70,11 +77,13 @@ function verify(token, secret, { now = Date.now() } = {}) {
   if (scope !== "own" && scope !== "all") return null;
   if (!Number.isFinite(exp) || exp <= now) return null;
   if (payload.portalEnabledAt != null && !Number.isFinite(payload.portalEnabledAt)) return null;
+  if (payload.name != null && typeof payload.name !== "string") return null;
   return {
     contactCentralId,
     customerCentralId,
     scope,
     portalEnabledAt: Number.isFinite(payload.portalEnabledAt) ? payload.portalEnabledAt : null,
+    name: typeof payload.name === "string" ? payload.name.slice(0, MAX_NAME_LEN) : null,
   };
 }
 

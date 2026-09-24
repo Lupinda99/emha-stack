@@ -19,6 +19,24 @@ window.portalCommon = (function () {
     return { status: res.status, ok: res.ok, data };
   }
 
+  // Wie api(), aber als multipart/form-data (Schritt 3: neues Ticket/Antwort mit Anhängen) -- kein
+  // JSON-Header, kein JSON.stringify, sonst dieselbe CSRF-Handhabung.
+  async function apiUpload(method, url, fields, files) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields || {})) if (value != null) form.append(key, value);
+    for (const f of files || []) form.append("files", f, f.name);
+    const headers = { Accept: "application/json" };
+    if (me && me.csrfToken) headers["X-Portal-CSRF"] = me.csrfToken;
+    const res = await fetch(url, { method, headers, credentials: "same-origin", body: form });
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    return { status: res.status, ok: res.ok, data };
+  }
+
   // Lädt die eigene Sitzung; bei 401 zurück zur Anmeldung (nicht angemeldet oder Zugang entzogen).
   async function requireMe() {
     const r = await api("GET", "/api/me");
@@ -61,5 +79,5 @@ window.portalCommon = (function () {
     location.href = "/";
   }
 
-  return { api, requireMe, logout };
+  return { api, apiUpload, requireMe, logout };
 })();

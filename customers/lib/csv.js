@@ -184,5 +184,5 @@ function csvTemplate(fieldDefs) {
 
 module.exports = {
   parseCustomerCsv, customersToCsv, csvTemplate, detectDelimiter, parseRows, stripBom, headerKey,
-  HEADER_MAP, EXPORT_COLUMNS, buildHeaderMap, exportColumns, formatCustomValue,
+  HEADER_MAP, EXPORT_COLUMNS, buildHeaderMap, exportColumns, formatCustomValue, csvCell,
 };

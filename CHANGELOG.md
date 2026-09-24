@@ -30,6 +30,45 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   jetzt über einen engen Pfad in settings), `/anmelden`-404 aus der Anmeldemail behoben, engere
   Mengenbremsen, IPv6-Kürzung korrigiert, sowie eine neue Karte „Kundenportal" in der Kundenakte
   (Schalter + Zugriffsumfang je Ansprechpartner, nur für Administratoren).
+- **portal** (Kundenportal, Schritt 3+4 von 4 — Schreiben, Verwaltung, DSGVO, Verzahnung):
+  ein Kontakt kann jetzt im Portal ein neues Ticket anlegen (`Neues Ticket`, Kategorie aus einer
+  vom Betreiber freigegebenen kurzen Liste — neuer Schalter „Im Kundenportal wählbar" je Kategorie
+  in tickets, `categories.portal_visible`) und auf sichtbare Tickets antworten (öffnet ein
+  gelöstes Ticket wieder, nicht bei geschlossen), jeweils mit Anhängen (Typliste/Größe/Anzahl wie
+  intern, sofort `public=1`). Neue, nur eng geschnittene Schreib-Endpunkte in tickets
+  (`GET /api/internal/portal/meta`, `POST /api/internal/portal/tickets`,
+  `POST /api/internal/portal/tickets/:ref/replies`, weiterhin hinter `PORTAL_API_SECRET` +
+  signiertem Kontext, Kunde/Kontakt kommen ausschließlich aus dem Kontext, nie aus dem Rumpf).
+  DB-gestützte Mengenbremsen im Portal (neue, gewichtete `rate_events.value`-Spalte, additive
+  Migration): 10/Std. + 30/Tag neue Tickets, 30/Std. Antworten je Kontakt, 50 MB/Tag Uploads je
+  Kunde. Ansprechpartner-Abgleich beim Mail-Eingang (`tickets.contact_central_id`, nur bei genau
+  einem Treffer), Feld „Ansprechpartner" in der Ticketakte (Anzeige + Auswahl), Schalter „für
+  Kunden sichtbar" an Anhängen eines Mitarbeiters, Bugfix: der Schalter „Im Kundenportal sichtbar"
+  aktualisiert sein Statuswort jetzt sofort statt erst nach Neuladen. Eine Techniker-Antwort löst
+  eine kurze Benachrichtigung ohne Inhalt an einen Portal-Kontakt aus (neuer, enger settings-Pfad
+  `POST /api/internal/portal/reply-notify`, Auth `PORTAL_API_SECRET`, fester Text). Verwaltung in
+  der Kundenakte je Ansprechpartner: „Einladung senden" (neuer, enger settings-Pfad
+  `POST /api/internal/portal/invite-mail`, Auth `CUSTOMERS_INTERNAL_SECRET`, fester Text, Link vom
+  Portal gemintet über den neuen internen Pfad `POST /api/internal/contacts/:id/invite-link`),
+  „Sitzungen beenden" (`POST /api/internal/contacts/:id/revoke`), Anzeige „zuletzt angemeldet" und
+  „Portal-Aktivität (CSV)" (`GET /api/internal/contacts/:id/activity`) — alle drei neu im Portal,
+  ebenfalls hinter `PORTAL_API_SECRET`, registriert vor dem allgemeinen App-Gate wie die
+  bestehenden `/api/internal/portal/*`-Pfade in customers/tickets. DSGVO: endgültiges Löschen
+  eines Kontakts beendet seine Portal-Sitzungen/-Token sofort und pseudonymisiert sein
+  Prüfprotokoll (`POST /api/internal/contacts/:id/purge`, Kontakt-Kennung → `geloescht`), die
+  bestehende stündliche Aufräumroutine im Portal deckt die Aufbewahrungsfristen (Audit 180 Tage,
+  Mengenbremsen-Zähler 2 Tage) weiterhin ab. `/t/<token>` zeigt jetzt einen Hinweis aufs
+  Kundenportal, wenn der KUNDE ein Portal hat (nie kontaktbezogen); Vorlagenmails (angelegt/gelöst)
+  verlinken für einen Ticket-Ansprechpartner mit Portalzugang aufs Portal statt auf `/t/`. Der
+  signierte Portal-Kontext (`lib/portal-context.js`, byte-identische Kopie in customers und
+  tickets) trägt seither zusätzlich den Kontaktnamen (`name`, nötig als Autor einer
+  Portal-Antwort). Neuer Kommentar-Herkunftsmarker `ticket_comments.origin` (additive Migration),
+  damit eine Portal-Antwort nie mit einer Mitarbeiterantwort verwechselt wird. Additive
+  Migrationen: tickets 16 (`categories.portal_visible`) und 17 (`ticket_comments.origin`), portal 2
+  (`rate_events.value`). Keine neuen Geheimnisse — alle neuen Pfade nutzen vorhandene
+  (`PORTAL_API_SECRET`, `CUSTOMERS_INTERNAL_SECRET`); neu verdrahtet: `settings`/`portal` je ein
+  weiterer akzeptierter Pfad unter dem jeweils bestehenden Geheimnis, `customers` bekommt
+  `SETTINGS_URL`/`PORTAL_URL` (Docker-interne Adressen, keine Geheimnisse).
 - **tickets: Monatsbericht und Wartungskalender** (Ausbau-Runde 2026-09-24, Paket Q): SLA-/
   Leistungsbericht je Kunde und Monat (Deckblatt, Kennzahlen — Tickets neu/gelöst/offen,
   Reaktions- und Lösungszeit Median/90.-Perzentil, SLA-Einhaltung in %, Kontingentverbrauch je

@@ -425,6 +425,95 @@ test("Anhänge: Download hat Content-Disposition attachment und X-Content-Type-O
   assert.equal(r.headers.get("x-content-type-options"), "nosniff");
 });
 
+// --- Schreiben (Schritt 3): neues Ticket, Antworten, Mengenbremsen, Uploads -----------------------
+
+async function multipartCall(url, { fields, files, cookie, csrfToken, raw = false } = {}) {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields || {})) if (v != null) form.append(k, String(v));
+  for (const f of files || []) form.append("files", new Blob([f.content], { type: f.mime }), f.name);
+  const headers = { "X-Internal-Auth": "test" };
+  if (cookie) headers.Cookie = `__Host-portal_sid=${cookie}`;
+  if (csrfToken) headers["X-Portal-CSRF"] = csrfToken;
+  const res = await fetch(base + url, { method: "POST", headers, body: form, redirect: "manual" });
+  if (raw) return res;
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data, headers: res.headers };
+}
+async function authedSession() {
+  const cookie = await authedCookie();
+  const me = await call("GET", "/api/me", { cookie });
+  return { cookie, csrfToken: me.data.csrfToken };
+}
+
+test("POST /api/tickets: ohne X-Portal-CSRF -> 403, kein Aufruf bei tickets", async () => {
+  const { cookie } = await authedSession();
+  const before = (state.createdTickets || []).length;
+  const r = await multipartCall("/api/tickets", { fields: { title: "x", description: "y", category: "Störung", priority: "normal" }, cookie });
+  assert.equal(r.status, 403);
+  assert.equal((state.createdTickets || []).length, before, "ohne gültiges CSRF darf tickets nie erreicht werden");
+});
+
+test("POST /api/tickets: fremder Origin -> 403", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const res = await fetch(base + "/api/tickets", {
+    method: "POST",
+    headers: { "X-Internal-Auth": "test", Cookie: `__Host-portal_sid=${cookie}`, "X-Portal-CSRF": csrfToken, Origin: "https://boese-seite.example", "Sec-Fetch-Site": "cross-site" },
+    body: new FormData(),
+  });
+  assert.equal(res.status, 403);
+});
+
+test("POST /api/tickets: legt ein Ticket an (leitet an tickets weiter) und protokolliert die Anlage", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const r = await multipartCall("/api/tickets", { fields: { title: "Neues Anliegen", description: "Beschreibung", category: "Störung", priority: "hoch" }, cookie, csrfToken });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.ref, "fake-new-ticket-ref");
+  const audit = db.prepare("SELECT * FROM audit WHERE kind = 'ticket_created' ORDER BY id DESC LIMIT 1").get();
+  assert.ok(audit, "die Anlage steht im Prüfprotokoll");
+});
+
+test("POST /api/tickets: Mengenbremse 10 neue Vorgänge je Stunde und Kontakt", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  let last;
+  for (let i = 0; i < 11; i++) {
+    last = await multipartCall("/api/tickets", { fields: { title: `Ticket ${i}`, description: "y", category: "Störung", priority: "normal" }, cookie, csrfToken });
+  }
+  assert.equal(last.status, 429);
+});
+
+test("Uploads: Tagesgrenze 50 MB je Kunde -> 413, wenn schon fast ausgeschöpft", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  db.prepare("INSERT INTO rate_events (bucket, ts, value) VALUES (?, ?, ?)").run("portal-upload:cust-1", Date.now(), 50 * 1024 * 1024 - 10);
+  const r = await multipartCall("/api/tickets", {
+    fields: { title: "Mit großem Anhang", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "datei.png", mime: "image/png", content: "x".repeat(1000) }],
+    cookie, csrfToken,
+  });
+  assert.equal(r.status, 413);
+});
+
+test("POST /api/tickets/:ref/replies: ohne CSRF -> 403; fremdes Ticket -> 404; Mengenbremse 30/Stunde", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  state.tickets.set("reply-ref", {
+    customerId: "cust-1", contactCentralId: "contact-1",
+    summary: { ref: "reply-ref", label: "T-2001", title: "x", status: "offen", statusWord: "Offen", priorityWord: "Normal", category: "Störung", createdAt: 1, updatedAt: 1, reporterName: "Petra", mine: true },
+    description: "y", messages: [],
+  });
+  const noCsrf = await multipartCall("/api/tickets/reply-ref/replies", { fields: { body: "Antwort" }, cookie });
+  assert.equal(noCsrf.status, 403);
+
+  const foreign = await multipartCall("/api/tickets/foreign-ref/replies", { fields: { body: "Antwort" }, cookie, csrfToken });
+  assert.equal(foreign.status, 404);
+
+  let last;
+  for (let i = 0; i < 31; i++) {
+    last = await multipartCall("/api/tickets/reply-ref/replies", { fields: { body: `Antwort ${i}` }, cookie, csrfToken });
+  }
+  assert.equal(last.status, 429);
+});
+
 // --- CSRF, Header, Header-Vortäuschung ------------------------------------------------------------
 
 test("CSRF: fremder Origin -> 403", async () => {
@@ -470,6 +559,77 @@ test("Internal-Auth-Gate: /healthz ohne Secret erreichbar, alles andere braucht 
   assert.equal(missing.status, 403);
   const wrong = await fetch(base + "/api/me", { headers: { Accept: "application/json", "X-Internal-Auth": "falsch" } });
   assert.equal(wrong.status, 403);
+});
+
+// --- Kundenportal Schritt 4: enge Verwaltungs-Endpunkte für customers -----------------------------
+
+async function internalAdminCall(method, url, { body, secret = "portal-api-secret" } = {}) {
+  const headers = { Accept: "application/json", "X-Internal-Auth": secret };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(base + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { text }; }
+  return { status: res.status, data };
+}
+
+test("Verwaltungs-Endpunkte: ohne/mit falschem Geheimnis -> 404 (nicht 403 -- wie jeder andere Portal-interne Pfad)", async () => {
+  assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "" })).status, 404);
+  assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "falsch" })).status, 404);
+  assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "test" })).status, 404, "das App-Gate-Secret öffnet diesen Pfad nicht");
+});
+
+test("POST /api/internal/contacts/:id/invite-link: mintet einen frischen Anmelde-Token, entwertet vorherige", async () => {
+  setupContact({ contactId: "c-invite", email: "invite@ostermann.example", name: "Invite Test" });
+  const first = await internalAdminCall("POST", "/api/internal/contacts/c-invite/invite-link");
+  assert.equal(first.status, 200);
+  assert.match(first.data.link, /^https:\/\/portal\.example\.test\/anmelden#t=[A-Za-z0-9_-]{43}$/);
+  const firstToken = first.data.link.split("#t=")[1];
+
+  const second = await internalAdminCall("POST", "/api/internal/contacts/c-invite/invite-link");
+  const secondToken = second.data.link.split("#t=")[1];
+  assert.notEqual(firstToken, secondToken);
+
+  // Der erste Token ist entwertet -- Einlösen scheitert.
+  const redeemed = await call("POST", "/api/session", { body: { token: firstToken } });
+  assert.equal(redeemed.status, 401);
+});
+
+test("POST /api/internal/contacts/:id/revoke: löscht Sitzungen und offene Token sofort", async () => {
+  setupContact({ contactId: "c-revoke", email: "revoke@ostermann.example", name: "Revoke Test" });
+  const cookie = await loginFlow("revoke@ostermann.example").then(async () => {
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const res = await call("POST", "/api/session", { body: { token }, raw: true });
+    return cookieFromResponse(res);
+  });
+  assert.equal((await call("GET", "/api/me", { cookie })).status, 200, "Sitzung ist zunächst gültig");
+  const r = await internalAdminCall("POST", "/api/internal/contacts/c-revoke/revoke");
+  assert.equal(r.status, 200);
+  assert.equal((await call("GET", "/api/me", { cookie })).status, 401, "die Sitzung wirkt sofort nicht mehr");
+});
+
+test("GET /api/internal/contacts/:id/activity: liefert lastLoginAt und Ereignisliste", async () => {
+  const cookie = await authedCookie();
+  await call("GET", "/api/me", { cookie }); // erzeugt keinen eigenen Audit-Eintrag, nur zur Sicherheit
+  const r = await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity");
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.data.events));
+  assert.ok(r.data.events.some((e) => e.kind === "login"));
+});
+
+test("POST /api/internal/contacts/:id/purge: löscht Sitzungen/Token und pseudonymisiert das Prüfprotokoll (DSGVO)", async () => {
+  setupContact({ contactId: "c-purge", email: "purge@ostermann.example", name: "Purge Test" });
+  await loginFlow("purge@ostermann.example");
+  const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  await call("POST", "/api/session", { body: { token } }); // erzeugt den Audit-Eintrag "login"
+  const before = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = ?").get("c-purge").n;
+  assert.ok(before > 0, "vor dem Purge steht mindestens ein Audit-Eintrag unter der echten Kennung");
+  const r = await internalAdminCall("POST", "/api/internal/contacts/c-purge/purge");
+  assert.equal(r.status, 200);
+  const stillOwn = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = ?").get("c-purge").n;
+  assert.equal(stillOwn, 0, "kein Audit-Eintrag trägt danach noch die echte Kontakt-Kennung");
+  const pseudonymized = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = 'geloescht'").get().n;
+  assert.ok(pseudonymized >= before, "die Einträge bleiben erhalten, nur pseudonymisiert -- nicht gelöscht");
 });
 
 // --- Logs enthalten weder Adresse noch Token ------------------------------------------------------

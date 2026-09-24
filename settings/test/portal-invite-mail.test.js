@@ -1,0 +1,69 @@
+// Kundenportal Schritt 4: der enge Pfad, über den CUSTOMERS einen Kontakt zum Kundenportal
+// einlädt. Auth: CUSTOMERS_INTERNAL_SECRET (dasselbe, das customers schon fürs Firmenlogo bei
+// settings verwendet) -- NICHT PORTAL_API_SECRET (das Portal selbst darf diesen Pfad nie
+// erreichen: es kennt weder die Klartext-Adresse noch soll es eigenmächtig Einladungen verschicken).
+"use strict";
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const H = require("./helper");
+
+H.setup("settings-portal-invite-");
+process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
+const { createApp } = require("../server");
+
+const directory = H.fakeDirectory({
+  users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
+});
+const nm = H.fakeNodemailer();
+const CUSTOMERS = { "X-Internal-Auth": "customers-test-secret" };
+const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const VALID_TOKEN = "a".repeat(43);
+const VALID_LINK = `https://portal.example.test/anmelden#t=${VALID_TOKEN}`;
+
+let server;
+let base;
+const call = H.caller(() => base);
+
+before(async () => {
+  const app = createApp({ directory, deps: { nodemailer: nm } });
+  server = await H.listen(app);
+  base = `http://127.0.0.1:${server.address().port}`;
+  const r = await call("PUT", "/api/mail", {
+    body: { kind: "smtp", smtp: { host: "smtp.firma.de", port: 587, security: "starttls", user: "it@firma.de", password: "Sehr-Geheim-123", from: "it@firma.de" } },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+});
+after(() => server && server.close());
+
+test("CUSTOMERS_INTERNAL_SECRET öffnet invite-mail, PORTAL_API_SECRET NICHT; ohne/falsches Geheimnis -> 403", async () => {
+  const noAuth = await call("POST", "/api/internal/portal/invite-mail", { headers: {}, body: { to: "kunde@example.com", link: VALID_LINK } });
+  assert.equal(noAuth.status, 403);
+  const withPortal = await call("POST", "/api/internal/portal/invite-mail", { headers: PORTAL, body: { to: "kunde@example.com", link: VALID_LINK } });
+  assert.equal(withPortal.status, 403, "das Portal selbst darf Einladungen nie auslösen können");
+  const ok = await call("POST", "/api/internal/portal/invite-mail", { headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+});
+
+test("fester Einladungstext, Link unverändert im Text, kein anderes Feld einschleusbar", async () => {
+  const before = nm.sent.length;
+  const r = await call("POST", "/api/internal/portal/invite-mail", {
+    headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK, subject: "Eingeschleuster Betreff" },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(nm.sent.length, before + 1);
+  const m = nm.sent.at(-1);
+  assert.ok(!m.subject.includes("Eingeschleuster"));
+  assert.ok(m.text.includes(VALID_LINK));
+  assert.match(m.subject, /Kundenportal/);
+});
+
+test("link wird streng geprüft wie bei der Anmeldemail -> 400 bei falschem Host/Pfad/Token", async () => {
+  const bad = ["https://boese-seite.example/anmelden#t=" + VALID_TOKEN, "https://portal.example.test/anmelden#t=zu-kurz", ""];
+  let n = 0;
+  for (const link of bad) {
+    n += 1;
+    const r = await call("POST", "/api/internal/portal/invite-mail", { headers: CUSTOMERS, body: { to: `bad-${n}@example.com`, link } });
+    assert.equal(r.status, 400);
+  }
+});

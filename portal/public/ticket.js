@@ -14,6 +14,12 @@
   const messagesEl = document.getElementById("messages");
   const errorEl = document.getElementById("ticket-error");
   const errorTextEl = document.getElementById("ticket-error-text");
+  const replyCard = document.getElementById("reply-card");
+  const replyForm = document.getElementById("reply-form");
+  const replyBody = document.getElementById("rp-body");
+  const replyFiles = document.getElementById("rp-files");
+  const replySubmit = document.getElementById("reply-submit");
+  const replyClosedHint = document.getElementById("reply-closed-hint");
 
   function formatDate(ms) {
     if (!ms) return "";
@@ -76,7 +82,49 @@
     messagesEl.textContent = "";
     for (const m of t.messages || []) messagesEl.appendChild(renderMessage(m));
     bodyEl.hidden = false;
+    // "nicht bei geschlossen; bei gelöst öffnet eine Antwort wieder" (Spec Schritt 3).
+    if (t.closed) {
+      replyCard.hidden = true;
+      replyClosedHint.hidden = false;
+    } else {
+      replyCard.hidden = false;
+      replyClosedHint.hidden = true;
+    }
   }
+
+  function setError(id, message) {
+    const el = document.getElementById(id);
+    el.textContent = message || "";
+    el.hidden = !message;
+  }
+
+  async function onReplySubmit(ev) {
+    ev.preventDefault();
+    setError("reply-error", "");
+    setError("rp-body-error", "");
+    const body = replyBody.value.trim();
+    if (!body) {
+      setError("rp-body-error", "Bitte schreiben Sie eine Nachricht.");
+      replyBody.focus();
+      return;
+    }
+    replySubmit.disabled = true;
+    replySubmit.classList.add("is-busy");
+    try {
+      const files = Array.from(replyFiles.files || []);
+      const r = await C.apiUpload("POST", `/api/tickets/${encodeURIComponent(ref)}/replies`, { body }, files);
+      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      replyBody.value = "";
+      replyFiles.value = "";
+      await load();
+    } catch (err) {
+      setError("reply-error", err.message);
+    } finally {
+      replySubmit.disabled = false;
+      replySubmit.classList.remove("is-busy");
+    }
+  }
+  replyForm.addEventListener("submit", onReplySubmit);
 
   C.requireMe().then((me) => {
     if (me) load();

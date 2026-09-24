@@ -7,9 +7,10 @@
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
+const multer = require("multer");
 
 const { getDb } = require("./lib/db");
-const { normalizeEmail } = require("./lib/tokens");
+const { normalizeEmail, randomToken, sha256Hex } = require("./lib/tokens");
 const sessions = require("./lib/sessions");
 const redeem = require("./lib/redeem");
 const loginFlow = require("./lib/login-flow");
@@ -85,6 +86,102 @@ function createApp(options = {}) {
   // Unauthenticated liveness probe, container-local only (siehe lookup/server.js) -- vor dem
   // Internal-Auth-Gate, braucht deshalb keinen Header.
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  // ================================================================================================
+  // Kundenportal Schritt 4 -- Verwaltung: eng geschnittene Endpunkte, die NUR customers aufruft
+  // (Auth: PORTAL_API_SECRET, dasselbe Geheimnis, das customers/tickets schon für die eigenen
+  // /api/internal/portal/*-Pfade zeigen). Registriert VOR dem allgemeinen INTERNAL_SECRET-Gate
+  // weiter unten -- sonst käme customers (kennt PORTAL_INTERNAL_SECRET nicht) nie durch, dasselbe
+  // Muster wie tickets/lib/portal-internal.js und customers/lib/portal-internal.js. Immer 404 bei
+  // jeder Form von "nicht berechtigt", nie 403 -- ein falscher Aufrufer soll sich wie vor einem
+  // unbekannten Pfad fühlen.
+  // ================================================================================================
+  {
+    const router = express.Router();
+    router.use(express.json({ limit: "8kb" }));
+    function adminAuthOk(req) {
+      const secret = process.env.PORTAL_API_SECRET || "";
+      if (!secret) return false;
+      const got = Buffer.from(req.header("X-Internal-Auth") || "");
+      const want = Buffer.from(secret);
+      return got.length === want.length && crypto.timingSafeEqual(got, want);
+    }
+    router.use((req, res, next) => {
+      if (!adminAuthOk(req)) return res.status(404).end();
+      res.set("Cache-Control", "no-store");
+      next();
+    });
+
+    // "Einladung senden" (Kundenakte, nur wenn Portal an und Zugang ≠ kein -- das prüft customers
+    // VOR diesem Aufruf, hier nochmal per Live-Check als zweite Schranke): mintet denselben
+    // Magic-Link-Token wie die Selbstanmeldung (lib/login-flow.js), liefert nur den fertigen Link
+    // zurück -- customers verschickt ihn über settings' engen POST /api/internal/portal/invite-mail
+    // (das Portal kennt weder Klartext-Adresse noch Mailversand für diesen Weg).
+    router.post("/:id/invite-link", async (req, res) => {
+      const contactId = String(req.params.id || "");
+      if (!contactId) return res.status(404).end();
+      const live = await customersClient.liveContact(contactId);
+      if (!live.ok) return res.status(404).end();
+      const now = Date.now();
+      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, contactId);
+      const token = randomToken();
+      db.prepare(
+        `INSERT INTO login_tokens (hash, contact_id, customer_id, email_hash, created_at, expires_at, used_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)`
+      ).run(sha256Hex(token), contactId, live.contact.customerId, live.contact.emailHash, now, now + loginFlow.TOKEN_TTL_MS);
+      res.json({ link: `${PUBLIC_BASE_URL}/anmelden#t=${token}` });
+    });
+
+    // "Sitzungen beenden" (Kundenakte): alle Sitzungen UND offenen Anmelde-Token dieses Kontakts
+    // sofort löschen -- wirkt beim nächsten Aufruf (requireSession() findet die Sitzung nicht mehr,
+    // ein noch nicht eingelöster Link läuft ins Leere).
+    router.post("/:id/revoke", (req, res) => {
+      const contactId = String(req.params.id || "");
+      if (!contactId) return res.status(404).end();
+      const now = Date.now();
+      sessions.destroyAllForContact(db, contactId);
+      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, contactId);
+      audit.record(db, { contactId, kind: "admin_revoke" });
+      res.json({ ok: true });
+    });
+
+    // Portal-Aktivität eines Kontakts (Kundenakte: Anzeige "zuletzt angemeldet" + CSV-Auskunft nach
+    // DSGVO). Nur die Art und der Zeitpunkt -- nie IP im Klartext (das Prüfprotokoll selbst hält
+    // ohnehin nur das gekürzte Präfix, siehe lib/audit.js).
+    const KIND_LABELS = {
+      login: "Anmeldung", logout: "Abmeldung", logout_all: "Auf allen Geräten abgemeldet",
+      ticket_view: "Vorgang angesehen", attachment_download: "Anhang heruntergeladen",
+      ticket_created: "Neuen Vorgang angelegt", ticket_reply: "Auf Vorgang geantwortet",
+      admin_revoke: "Sitzungen durch Administrator beendet",
+    };
+    router.get("/:id/activity", (req, res) => {
+      const contactId = String(req.params.id || "");
+      if (!contactId) return res.status(404).end();
+      const rows = db.prepare("SELECT ts, kind FROM audit WHERE contact_id = ? ORDER BY ts DESC LIMIT 2000").all(contactId);
+      const lastLogin = db.prepare("SELECT ts FROM audit WHERE contact_id = ? AND kind = 'login' ORDER BY ts DESC LIMIT 1").get(contactId);
+      res.json({
+        lastLoginAt: lastLogin ? lastLogin.ts : null,
+        events: rows.map((r) => ({ ts: r.ts, kind: r.kind, label: KIND_LABELS[r.kind] || r.kind })),
+      });
+    });
+
+    // DSGVO (Spec §6.4): ein endgültig gelöschter Kontakt räumt seine Portal-Spuren -- Sitzungen und
+    // offene Token sofort weg, das Prüfprotokoll wird PSEUDONYMISIERT (Kontakt-Kennung → fester
+    // Marker), nicht gelöscht: das Protokoll soll weiterhin zeigen, DASS etwas geschah, nur nicht
+    // mehr WER es war.
+    router.post("/:id/purge", (req, res) => {
+      const contactId = String(req.params.id || "");
+      if (!contactId) return res.status(404).end();
+      const now = Date.now();
+      sessions.destroyAllForContact(db, contactId);
+      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, contactId);
+      db.prepare("UPDATE audit SET contact_id = 'geloescht' WHERE contact_id = ?").run(contactId);
+      res.json({ ok: true });
+    });
+
+    router.use((req, res) => res.status(404).end());
+    app.use("/api/internal/contacts", router);
+  }
 
   // --- Bauregel 13: Internal-Auth-Middleware als ERSTE Middleware jeder App -----------------------
   // Ohne eigene Anmeldung (kein Authentik) prüft nur dieses gemeinsame Geheimnis, dass die Anfrage
@@ -287,6 +384,77 @@ function createApp(options = {}) {
     res.set("X-Content-Type-Options", "nosniff");
     const buf = Buffer.from(await r.response.arrayBuffer());
     res.send(buf);
+  });
+
+  // ================================================================================================
+  // Tickets -- SCHREIBEN (Schritt 3): neues Ticket, Antwort, Anhänge. Dieselben Grenzen wie in
+  // tickets/lib/attachments.js -- KEIN gemeinsames Modul zwischen den Containern, bei einer
+  // Änderung dort müssen diese Zahlen hier mitgezogen werden (tickets prüft ohnehin noch einmal
+  // selbst, das hier ist nur eine frühe, freundliche Fehlermeldung plus der Mengenbremsen-Schutz).
+  // ================================================================================================
+  const MAX_FILE_BYTES = 10 * 1024 * 1024;
+  const MAX_FILES_PER_REQUEST = 5;
+  const UPLOAD_BYTES_PER_DAY = 50 * 1024 * 1024;
+
+  const ticketUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: MAX_FILES_PER_REQUEST } });
+  function uploadFiles(req, res, next) {
+    ticketUpload.array("files", MAX_FILES_PER_REQUEST)(req, res, (err) => {
+      if (!err) return next();
+      if (err instanceof multer.MulterError) {
+        const text =
+          err.code === "LIMIT_FILE_SIZE" ? `Jede Datei darf höchstens ${Math.round(MAX_FILE_BYTES / (1024 * 1024))} MB groß sein.`
+          : err.code === "LIMIT_FILE_COUNT" ? `Höchstens ${MAX_FILES_PER_REQUEST} Dateien je Anfrage.`
+          : "Anhang konnte nicht hochgeladen werden.";
+        return res.status(400).json({ error: text });
+      }
+      return res.status(500).json({ error: "Anhang konnte nicht hochgeladen werden." });
+    });
+  }
+  // Mengenbremsen §2.3 gegen den Upload-Anteil: je KUNDE (nicht je Kontakt), damit sich mehrere
+  // Kontakte desselben Kunden das Tagesbudget teilen statt es zu vervielfachen.
+  function uploadBudgetOk(req, files) {
+    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+    if (totalBytes === 0) return true;
+    return RL.allow(db, `portal-upload:${req.portalSession.customer_id}`, [{ windowMs: 24 * 60 * 60 * 1000, limit: UPLOAD_BYTES_PER_DAY }], Date.now(), totalBytes);
+  }
+
+  app.get("/api/meta", requireSession, async (req, res) => {
+    const r = await ticketsClient.ticketMeta(ctxOf(req));
+    if (!r.ok) return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    res.json(r.data);
+  });
+
+  app.post("/api/tickets", requireSession, requireCsrf, uploadFiles, async (req, res) => {
+    const files = req.files || [];
+    // Mengenbremsen §2.3: neue Tickets 10/Stunde, 30/Tag je KONTAKT.
+    if (!RL.allow(db, `portal-ticket:${req.portalSession.contact_id}`, [{ windowMs: 60 * 60 * 1000, limit: 10 }, { windowMs: 24 * 60 * 60 * 1000, limit: 30 }])) {
+      return res.status(429).json({ error: "Zu viele neue Vorgänge in kurzer Zeit. Bitte später erneut versuchen." });
+    }
+    if (!uploadBudgetOk(req, files)) return res.status(413).json({ error: "Tagesgrenze für Uploads ist erreicht. Bitte morgen erneut versuchen." });
+    const r = await ticketsClient.createTicket(ctxOf(req), { title: req.body.title, description: req.body.description, category: req.body.category, priority: req.body.priority }, files);
+    if (!r.ok) {
+      if (r.status === 400) return res.status(400).json((r.data && r.data.error) ? r.data : { error: "Bitte die Angaben prüfen." });
+      return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    }
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_created", ip: req.ip });
+    res.status(201).json(r.data);
+  });
+
+  app.post("/api/tickets/:ref/replies", requireSession, requireCsrf, uploadFiles, async (req, res) => {
+    const files = req.files || [];
+    // Mengenbremsen §2.3: Antworten 30/Stunde je KONTAKT.
+    if (!RL.allow(db, `portal-reply:${req.portalSession.contact_id}`, [{ windowMs: 60 * 60 * 1000, limit: 30 }])) {
+      return res.status(429).json({ error: "Zu viele Antworten in kurzer Zeit. Bitte später erneut versuchen." });
+    }
+    if (!uploadBudgetOk(req, files)) return res.status(413).json({ error: "Tagesgrenze für Uploads ist erreicht. Bitte morgen erneut versuchen." });
+    const r = await ticketsClient.postReply(ctxOf(req), req.params.ref, { body: req.body.body }, files);
+    if (!r.ok) {
+      if (r.status === 400) return res.status(400).json((r.data && r.data.error) ? r.data : { error: "Bitte die Angaben prüfen." });
+      if (r.status === 404) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+      return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    }
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_reply", ip: req.ip });
+    res.status(201).json(r.data);
   });
 
   // ================================================================================================

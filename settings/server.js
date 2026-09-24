@@ -36,6 +36,8 @@ const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
+const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
+const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -122,6 +124,14 @@ function createApp(options = {}) {
     // Mailversand-Pfad für die Anmeldemail (Betreff/Text baut settings selbst, siehe unten).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return next();
     if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return next();
+    // Kundenportal Schritt 3: tickets benachrichtigt einen Portal-Kontakt über eine neue
+    // Techniker-Antwort -- dasselbe enge Muster wie die Anmeldemail, dasselbe Geheimnis (tickets
+    // hält PORTAL_API_SECRET ohnehin schon für die eingehenden Portal-Anfragen).
+    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(portalSecretOf())) return next();
+    // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt --
+    // dasselbe Geheimnis, das customers schon fürs Firmenlogo hier verwendet (Zeile darüber), NIE
+    // das breite SETTINGS_INTERNAL_SECRET.
+    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(customersSecretOf())) return next();
     return res.status(403).type("text/plain").send("Forbidden");
   });
   app.set("trust proxy", true);
@@ -260,6 +270,50 @@ function createApp(options = {}) {
     // SMTP-Server/einer Bounce-Nachricht stammen) protokollieren -- nur die grobe Klasse im
     // Statuscode, den Text nur in der Antwort (die sieht ausschließlich das rufende System, kein
     // Protokoll).
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
+  });
+
+  // Kundenportal Schritt 3: derselbe enge Aufbau wie login-mail oben, nur mit eigenem Text
+  // (lib/portal-reply-mail.js) und eigener Link-Prüfung (portal.<domain>/ticket.html?ref=<uuid>).
+  // Ausgelöst von tickets (Auth: PORTAL_API_SECRET), NIE vom Portal selbst -- das Portal kennt
+  // diesen Pfad nicht und hat auch keinen Grund, ihn aufzurufen.
+  const portalReplyMailLimiter = options.portalReplyMailLimiter || createLimiter({ perApp: 10, total: 300, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/reply-notify", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const wait = portalReplyMailLimiter.check("portal-reply-notify", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Benachrichtigungen an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const { domain, brandName } = brandInfo();
+    if (!validReplyLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Link." });
+    const mail = replyMail({ brandName, link: body.link });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
+  });
+
+  // Kundenportal Schritt 4: "Einladung senden" je Kontakt in der Kundenakte. Ausgelöst von
+  // customers (Auth: CUSTOMERS_INTERNAL_SECRET, dasselbe wie beim Firmenlogo oben), `link` kommt
+  // von einem engen Endpunkt im Portal selbst (portal/server.js, POST
+  // /api/internal/contacts/:id/invite-link) und wird hier ebenso streng geprüft wie eine Anmeldemail.
+  const portalInviteMailLimiter = options.portalInviteMailLimiter || createLimiter({ perApp: 10, total: 300, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/invite-mail", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const wait = portalInviteMailLimiter.check("portal-invite-mail", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Einladungen an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const { domain, brandName } = brandInfo();
+    if (!validInviteLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Anmeldelink." });
+    const mail = inviteMail({ brandName, link: body.link });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
     return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
   });
 

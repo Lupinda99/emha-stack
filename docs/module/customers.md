@@ -313,6 +313,29 @@ Sicherheitsreview 2026-09-24 (Spec §10, Befund 2) zusätzlich eine kurzlebige, 
 aus (`context`, Geheimnis `PORTAL_CONTEXT_SECRET`), die das Portal unverändert an tickets
 weiterreicht — tickets verifiziert sie selbst, statt Klartext-Angaben des Portals zu vertrauen.
 Details: `docs/module/portal.md`, Implementierung `lib/portal-internal.js`, `lib/portal-context.js`.
+Der signierte Kontext trägt seit Kundenportal Schritt 3 zusätzlich den Kontaktnamen (`name`), den
+tickets als Autor einer Portal-Antwort braucht.
+
+## Kundenportal Schritt 4 — Verwaltung, DSGVO
+
+Vier neue, eng geschnittene Aufrufe von customers **ins** Portal (`lib/portal-admin-client.js`,
+`POST /api/internal/contacts/:id/invite-link|revoke|purge`, `GET …/activity`, Auth
+`PORTAL_API_SECRET`, dieselbe Richtung wie oben nur umgekehrt) plus einer nach settings
+(`lib/settings-mail-client.js`, `POST /api/internal/portal/invite-mail`, Auth
+`CUSTOMERS_INTERNAL_SECRET`):
+
+- `POST /api/contacts/:id/invite` (nur Administratoren): „Einladung senden" in der Kundenakte —
+  nur wenn `portal_enabled` beim Kunden an und `portal_access` des Kontakts ≠ `none` (sonst 400,
+  serverseitig durchgesetzt). Holt einen frischen Anmelde-Link vom Portal und verschickt ihn über
+  settings; das Portal selbst sieht dabei nie die Klartext-Adresse.
+- `POST /api/contacts/:id/revoke-sessions` (nur Administratoren): „Sitzungen beenden" — löscht
+  alle Portal-Sitzungen und offenen Anmelde-Token dieses Kontakts sofort.
+- `GET /api/contacts/:id/activity` und `.../activity.csv`: Anzeige „zuletzt angemeldet" und die
+  DSGVO-Auskunft „Portal-Aktivität" je Kontakt (Zeitpunkt + Ereignisart, keine IP im Klartext).
+- `deleteContact()` (endgültiges Löschen eines Ansprechpartners) löst im Hintergrund
+  `POST .../purge` im Portal aus: Sitzungen/Token weg, Prüfprotokoll pseudonymisiert (Kontakt-
+  Kennung → fester Marker) statt gelöscht. Best effort — ein gerade nicht erreichbares Portal
+  verhindert das Löschen des Kontakts selbst nicht.
 
 ## Kundenportal-Felder
 
@@ -341,6 +364,8 @@ Katalog-Tags.
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
 | `PORTAL_CONTEXT_SECRET` | für das Kundenportal | Fünftes Geheimnis: customers signiert damit den kurzlebigen Kontext beim Live-Check, tickets prüft ihn. Nur customers und tickets kennen es — das Portal selbst nicht. Ohne es liefert der Live-Check keinen verwertbaren Kontext, das Portal zeigt dann keine Tickets. |
+| `SETTINGS_URL` | für „Einladung senden" | Docker-interne Adresse von settings (Standard `http://settings:3000`), kein Geheimnis. Ohne Erreichbarkeit schlägt der Versand mit 503 fehl. |
+| `PORTAL_URL` | für Schritt-4-Verwaltung | Docker-interne Adresse des Portals (Standard `http://portal:3000`), kein Geheimnis. Ohne Erreichbarkeit antworten „Einladung senden"/„Sitzungen beenden"/Aktivität mit 503, ein Kontakt-Löschen bleibt aber möglich (Purge best effort). |
 | `CUSTOMERS_DATA_DIR` | nein | Verzeichnis der SQLite-Datei, Vorgabe `/data`. |
 | `PUBLIC_BASE_URL` | nein | Absolute Basis-URL des Dienstes, Vorgabe `https://customers.<DOMAIN>`. |
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |

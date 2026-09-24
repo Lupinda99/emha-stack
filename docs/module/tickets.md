@@ -726,7 +726,29 @@ wird ausschließlich eine feste Feldliste (nie Zuständige, Zeiten, interne Noti
 `public_token`); nach außen zählen opake Kennungen (`tickets.portal_ref`, `attachments.portal_ref`,
 UUIDv4), nie die fortlaufende Ticketnummer. Implementierung: `lib/portal-internal.js`,
 `lib/portal-context.js`, `lib/customer-portal-status.js`; Details siehe `docs/module/portal.md`.
-Schreibende Endpunkte (Ticket anlegen, antworten) sind Schritt 3 und noch nicht gebaut.
+
+Seit Schritt 3 auch **schreibend**: `GET /meta` (freigegebene Kategorien, Prioritäten,
+Anhang-Grenzen), `POST /tickets` (neues Ticket, `source='portal'`, Kunde/Kontakt ausschließlich aus
+dem signierten Kontext), `POST /tickets/:ref/replies` (Antwort, multipart mit Anhängen, nie
+`internal`, öffnet ein gelöstes Ticket wieder, nicht bei geschlossen). Kategorie nur aus der vom
+Betreiber freigegebenen Liste (`categories.portal_visible`, Schalter „Im Kundenportal wählbar" in
+der Verwaltung → Kategorien). Ein Kommentar aus dem Portal trägt `ticket_comments.origin='portal'`
+und als Autor den Kontaktnamen (aus dem signierten Kontext, Feld `name`) — die Herkunftsmarkierung
+verhindert, dass `senderLabel()` ihn mit einer Mitarbeiterantwort verwechselt (die alte Heuristik
+„kein @, nicht 'melder' ⇒ Mitarbeiter" hätte sonst jeden Kontaktnamen als Mitarbeiter eingestuft).
+Ein vom Kunden hochgeladener Anhang ist sofort `public=1`; ein Anhang an einem öffentlichen
+Kommentar wird es beim Speichern automatisch (auch bei „An Melder senden" durch einen
+Mitarbeiter); ein Anhang eines Mitarbeiters am Ticket selbst bleibt intern, bis der neue Schalter
+„Für Kunden freigeben" (`PATCH /api/attachments/:id`) ihn freigibt. `contact_central_id` wird auch
+beim Mail-Eingang gesetzt, wenn die Absenderadresse genau einem Kontakt des Ticket-Kunden
+entspricht (sonst leer, nie geraten). Feld „Ansprechpartner" in der Ticketakte (Anzeige +
+Auswahlliste der Kontakte des Kunden). Eine Techniker-Antwort an einen Ticket-Ansprechpartner mit
+Portalzugang löst eine Benachrichtigung ohne Inhalt aus (`lib/portal-notify-mail.js` →
+`POST /api/internal/portal/reply-notify` in settings, Auth `PORTAL_API_SECRET`). Eine
+Vorlagenmail (angelegt/gelöst) verlinkt für einen solchen Ansprechpartner aufs Portal statt auf den
+Statuslink `/t/` (`contactLinkFor()`); `/t/<token>` selbst zeigt einen Hinweis aufs Portal, wenn der
+Kunde eines hat (`portalAvailable`, nie kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im
+Portal selbst (Spec §2.3, `docs/module/portal.md`).
 
 ## Umgebungsvariablen
 
@@ -736,7 +758,7 @@ Schreibende Endpunkte (Ticket anlegen, antworten) sind Schritt 3 und noch nicht 
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte), `know` (Wissenseinträge) und `runbooks` (Runbook-Vorschlag/-Start); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte-/Wissens-/Runbook-Baustein ausgeblendet |
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
-| `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, nur lesend); leer = diese Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
+| `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, lesend UND schreibend seit Schritt 3) **und** für den ausgehenden Aufruf von `lib/portal-notify-mail.js` an settings; leer = die Portal-Pfade antworten immer 404, das Portal zeigt dann keine Tickets, und eine Techniker-Antwort löst keine Portal-Benachrichtigung aus |
 | `PORTAL_CONTEXT_SECRET` | optional | Prüft den signierten Portal-Kontext (wer fragt, für welchen Kunden, seit wann); leer = kein gültiger Kontext möglich, das Portal zeigt dann keine Tickets. Nur customers und tickets kennen dieses Geheimnis |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |

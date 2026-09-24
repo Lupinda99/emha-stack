@@ -41,6 +41,26 @@
 
     <h2>Verlauf</h2>
     <div id="messages" class="stack"></div>
+
+    <div id="reply-card" class="card" hidden>
+      <h2>Antwort schreiben</h2>
+      <form id="reply-form" class="stack" novalidate>
+        <div class="field">
+          <label for="rp-body">Ihre Nachricht <span aria-hidden="true">*</span></label>
+          <textarea id="rp-body" name="body" rows="5" required maxlength="5000" placeholder="Was hat sich geändert, was fehlt noch?"></textarea>
+          <span class="field-error" id="rp-body-error" hidden></span>
+        </div>
+        <div class="field">
+          <label for="rp-files">Anhänge (optional)</label>
+          <input id="rp-files" name="files" type="file" multiple>
+          <span class="field-error" id="rp-files-error" hidden></span>
+        </div>
+        <p class="field-error" id="reply-error" hidden></p>
+        <p class="muted"><span aria-hidden="true">*</span> Pflichtfeld</p>
+        <div class="actions"><button type="submit" class="btn btn-primary" id="reply-submit">Antwort senden</button></div>
+      </form>
+    </div>
+    <p id="reply-closed-hint" class="muted" hidden>Dieser Vorgang ist geschlossen -- eine Antwort ist hier nicht mehr möglich.</p>
   </div>
 
   <div id="ticket-error" class="callout callout-danger" hidden>
