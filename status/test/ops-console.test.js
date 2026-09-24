@@ -231,10 +231,10 @@ test("GET /api/internal/monitors/by-target: findet Monitore über mehrere Ziele,
   }
 });
 
-test("GET /api/internal/monitors/by-target: mehr als 10 Ziele werden gekappt, kein Absturz", async () => {
+test("GET /api/internal/monitors/by-target: mehr als 200 Ziele werden gekappt, kein Absturz (Paket T2: Geräteliste)", async () => {
   const { app, server, base } = await listenApp();
   try {
-    const targets = Array.from({ length: 15 }, (_, i) => `ziel-${i}.test`).join(",");
+    const targets = Array.from({ length: 250 }, (_, i) => `ziel-${i}.test`).join(",");
     const r = await callConsole(base, `/api/internal/monitors/by-target?targets=${targets}`);
     assert.equal(r.status, 200);
     assert.deepEqual(r.data.items, []);

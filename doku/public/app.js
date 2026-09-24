@@ -711,6 +711,10 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete-alle")
     return dispatchRoute(renderDeviceFileList(parts[1]));
+  // "Alle Geräte" (Paket T2, Mehr-Menü der Startseite): dieselbe Liste kundenübergreifend, mit
+  // Kundenspalte — kein Kundenpfad davor, deshalb ein eigener Top-Level-Ast statt einer weiteren
+  // /kunden/…-Zeile oben.
+  if (parts[0] === "geraete-alle" && parts.length === 1) return dispatchRoute(renderAllDevicesList());
   // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
   // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
   // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt
@@ -918,6 +922,8 @@ function dokuStartMoreMenuHtml() {
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
+    // Geräteakte (Paket T2, 2026-09-24): kundenübergreifende Geräteliste, device-file-ui.js.
+    { label: "Alle Geräte", href: "#/geraete-alle" },
     { label: "Geräte-Vorlagen", href: "#/vorlagen" },
     { label: "Änderungsverlauf", href: "#/verlauf" },
     { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
@@ -3488,6 +3494,10 @@ const RECORD_TYPES = [
       { name: "username", label: "Benutzername", group: "access" },
       { name: "passwort", label: "Passwort", sensitive: true, group: "access" },
       { name: "os", label: "Betriebssystem", clamp: true, group: "system", compact: true },
+      // Geräteakte (Paket T2, 2026-09-24): Migration 032. Kein "expires"/Ablauf-Digest — die
+      // Geräteakte und ihre Liste werten die Spalte selbst aus (device-file-ui.js), ein
+      // zusätzlicher Fristen-Eintrag dafür wäre ein zweites System für dieselbe Frage.
+      { name: "warranty_until", label: "Garantie bis", type: "date", group: "system", compact: true },
       { name: "bemerkungen", label: "Bemerkungen", clamp: true, group: "system", compact: true },
       { name: "linked_device_id", label: "Verknüpftes Rack-Gerät", type: "device-select", group: "system", compact: true },
     ],

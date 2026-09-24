@@ -511,6 +511,17 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   Treffer über `GET http://know:3000/api/internal/search?q=<Titel>` (gleicher Header). Solange
   know diesen Endpunkt nicht hat (404) oder nichts passt, **bleibt der Kasten ganz aus** — ein
   Kasten, der immer „nicht verfügbar“ sagt, hilft niemandem.
+- **Aus doku heraus anlegen (Geräteakte, seit 24.09.2026)**: „Ticket anlegen“ in doku's Geräteakte
+  öffnet `#/new?customer=<uuid>&device=<key>&…` — `device` ist der Geräteakte-Schlüssel
+  (`g<id>`/`r<id>`, `lib/doku-devices.js`). Der Anlegen-Dialog lädt die Geräteliste des
+  vorbelegten Kunden wie sonst auch (`GET /api/customers/:id/devices`) und wählt darin den
+  passenden Eintrag automatisch vor (Feld „Gerät“ im aufgeklappten „Erweitert“-Bereich) — genau
+  dieselbe Zuordnung, die auch über „Gerät zuordnen“ von Hand entstünde.
+- **Geräteliste (Sammelaufruf)**: `GET /api/internal/devices/tickets-by-device?customer=&devices=`
+  liefert die Zahl offener Tickets zu bis zu 200 Geräteschlüsseln in einem Aufruf — für die
+  Spalte „Tickets offen“ von doku's Geräteliste, dieselbe Auth wie oben. Anders als
+  `…/devices/tickets` (ein Gerät, offene UND erledigte Tickets) nur die offene Anzahl, ohne
+  Titel/Nummern.
 - **Runbook** (Paket J, Ausbau-Runde 2026-09-24): dieselbe Karte „Hilfen“ zeigt die mit dem Ticket
   verknüpften Durchläufe aus `runbooks` samt Fortschritt und Status (`GET
   http://runbooks:3000/api/internal/tickets/<id>/runs`, gleicher Header). Passt die Kategorie des

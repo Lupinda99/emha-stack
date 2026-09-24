@@ -1780,6 +1780,10 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .alert-row { border-color: var(--border); border-radius: var(--radius-sm); }
 @media (max-width: 640px) {
   .header-search { max-width: none; }
+  /* Geräteliste (Paket T2, 2026-09-24): Standort/Garantie sind in der Kartenansicht verzichtbar —
+     dieselbe Idee wie tickets' TICKET_COLUMNS/.col-desk (tickets/public/styles.css), hier auf die
+     Geräteliste angewandt statt kopiert (eigene Datei, gleiche Klasse). */
+  .data-table.is-cards .col-desk { display: none; }
 }
 
 /* --- Fernwartung am Gerät (rmm-tools-ui.js) ------------------------------------------------- */

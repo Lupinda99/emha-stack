@@ -54,7 +54,9 @@ function createCustomersStub() {
 // (geänderte Fakten seit der letzten Übernahme) simulieren kann.
 function createDokuStub() {
   let facts = {
-    contacts: [{ key: "loc:1:admin", name: "M. Muster", role: "Domänen-Admin (Hauptstandort)", url: "https://doku.example.test/?customer=CID#/kunde" }],
+    // Seit K2 (2026-09-24) liefert doku hier Kundenstamm-Kontakte (Schlüssel `kst:<id>`, mit
+    // Telefon/Telefon (alt)/E-Mail/Hauptkontakt) statt des Domänen-Admin-Kontos je Standort.
+    contacts: [{ key: "kst:1", name: "M. Muster", role: "IT-Leitung", phone: "0731 1234560", phoneAlt: "0170 1234560", email: "m.muster@example.test", primary: true, url: "https://customers.example.test/#/kunden/CID" }],
     devices: [{ key: "gd:1", name: "FW-01", kind: "Firewall", location: "Serverraum", ip: "10.0.0.1", url: "https://doku.example.test/?customer=CID&device=1#/geraet" }],
     network: [],
     backup: [{ key: "loc:1:backup", location: "Hauptstandort", note: "Veeam täglich", url: "https://doku.example.test/?customer=CID#/kunde" }],
@@ -166,7 +168,13 @@ test("doku-import/apply: übernimmt nur ausgewählte Schlüssel, legt Kontakt+Sy
   const contacts = (await call("GET", `/api/customers/${id}/contacts`)).data.contacts;
   assert.equal(contacts.length, 1);
   assert.equal(contacts[0].name, "M. Muster");
-  assert.match(contacts[0].source_url, /^https:\/\/doku\./); // Rückverweis (Auftrag Punkt 1)
+  assert.equal(contacts[0].role, "IT-Leitung");
+  // Telefon/Telefon (alt)/E-Mail kommen seit K2 (2026-09-24) mit der Übernahme mit, nicht mehr '' fest.
+  assert.equal(contacts[0].phone, "0731 1234560");
+  assert.equal(contacts[0].phone_alt, "0170 1234560");
+  assert.equal(contacts[0].email, "m.muster@example.test");
+  assert.equal(contacts[0].is_primary, true);
+  assert.match(contacts[0].source_url, /^https:\/\/customers\./); // Rückverweis auf die Kundenakte (nicht mehr doku)
 
   const systems = (await call("GET", `/api/customers/${id}/systems`)).data.systems;
   assert.equal(systems.length, 1, "Backup wurde nicht ausgewählt, also nicht angelegt");
@@ -181,6 +189,33 @@ test("doku-import/apply: übernimmt nur ausgewählte Schlüssel, legt Kontakt+Sy
   assert.equal(preview2.data.contacts[0].status, "unveraendert");
   assert.equal(preview2.data.systems.find((s) => s.source_key === firewallEntry.source_key).status, "unveraendert");
   assert.equal(preview2.data.systems.find((s) => s.category === "backup").status, "neu");
+});
+
+test("doku-import/preview: alter loc:*:admin-Kontakt (vor K2 übernommen) taucht als orphanedContacts auf, wird nie automatisch angefasst", async () => {
+  const created = await call("POST", "/api/customers", { name: "Altlast-Kunde GmbH" });
+  const id = created.data.id;
+  // Simuliert einen VOR K2 übernommenen Domänen-Admin-Kontakt, direkt in der lokalen DB angelegt
+  // (kein Weg mehr, ihn über die doku-Übernahme selbst anzulegen — doku liefert dieses Muster nicht
+  // mehr).
+  const { getDb } = require("../lib/db");
+  const db = getDb();
+  db.prepare(
+    "INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary, source_key, source_url) VALUES (?, 'Domänen-Admin (Hauptstandort)', 'M. Muster (alt)', '', '', '', '', 0, 0, 'loc:1:admin', '')"
+  ).run(id);
+
+  const preview = await call("GET", `/api/customers/${id}/doku-import/preview`);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.data.orphanedContacts.length, 1);
+  assert.equal(preview.data.orphanedContacts[0].source_key, "loc:1:admin");
+  assert.equal(preview.data.orphanedContacts[0].name, "M. Muster (alt)");
+  // Der neue Kundenstamm-Kontakt ("kst:1") ist ein eigener, neuer Kandidat — der alte bleibt in der
+  // lokalen Tabelle unverändert stehen (nichts wird automatisch gelöscht oder überschrieben).
+  assert.equal(preview.data.contacts.length, 1);
+  assert.equal(preview.data.contacts[0].source_key, "kst:1");
+  assert.equal(preview.data.contacts[0].status, "neu");
+  const stillThere = (await call("GET", `/api/customers/${id}/contacts`)).data.contacts;
+  assert.equal(stillThere.length, 1);
+  assert.equal(stillThere[0].source_key, "loc:1:admin");
 });
 
 test("doku-import/apply: keine keys -> 400, unbekannter Kunde -> 404 (loadCustomer)", async () => {

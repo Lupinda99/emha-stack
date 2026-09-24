@@ -219,15 +219,20 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
   });
 
   // --- Kritische Systeme mit Wiederanlaufplan ---
+  // Kopfzeilen bewusst kurz (Live-Test-Befund, Zusatz zu K2): "Reihenfolge" und "Kritikalität" sind
+  // je einzelnes Wort breiter als ihre Spalte (fontSize 8, GROSSBUCHSTABEN aus pdfTable) und pdfkit
+  // bricht ein zu breites Wort mitten im Wort statt es zu kürzen ("REIHENF/OLGE", "KRITIKALITÄ/T").
+  // Kürzere Beschriftung statt noch mehr Gewicht: die volle Bezeichnung steht ohnehin in der
+  // Vorschau/Tabellenüberschrift "Kritische Systeme — Wiederanlaufplan" direkt darüber.
   pdfSectionHeading(doc, "Kritische Systeme — Wiederanlaufplan");
   pdfTable(doc, {
     columns: [
-      { label: "Reihenfolge", weight: 1 },
+      { label: "Nr.", weight: 0.7 },
       { label: "System", weight: 3 },
       { label: "Art", weight: 1.4 },
-      { label: "Kritikalität", weight: 1.3 },
+      { label: "Krit.", weight: 1 },
       { label: "Standort", weight: 2 },
-      { label: "RTO / RPO", weight: 1.6 },
+      { label: "RTO / RPO", weight: 1.9 },
     ],
     rows: systems.map((s, i) => [i + 1, s.name, s.kind, s.criticality, s.location, `${s.rto_hours != null ? s.rto_hours + " h" : "—"} / ${s.rpo_hours != null ? s.rpo_hours + " h" : "—"}`]),
     emptyText: "Keine Systeme erfasst.",

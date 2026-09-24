@@ -106,6 +106,39 @@ test("buildSummary: fünf Kacheln mit Werten und Links, Abläufe aus expiringAss
   assert.ok(summary.items.every((i) => i.url.includes("?customer=central-x")));
 });
 
+// Geräteakte (Paket T2, 2026-09-24, offener Punkt 8): "Geräte" trägt jetzt "N, davon M mit
+// Problemen" statt der nackten Zahl, sobald problems > 0, und zeigt severity: "warning".
+test("buildSummary: Geräte-Kachel zeigt \"davon M mit Problemen\", wenn die Abfrage problems > 0 liefert", async () => {
+  const pool = fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 12, problems: 3 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 1 }]],
+    [/FROM documents/, [{ n: 5 }]],
+  ]);
+  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
+  const geraete = summary.items.find((i) => i.label === "Geräte");
+  assert.equal(geraete.value, "12, davon 3 mit Problemen");
+  assert.equal(geraete.severity, "warning");
+  assert.equal(geraete.url, "https://doku.example.test/?customer=central-x#/geraet");
+});
+
+test("buildSummary: Geräte-Kachel bleibt die nackte Zahl ohne severity, wenn problems 0 ist", async () => {
+  const pool = fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 4, problems: 0 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 0 }]],
+    [/FROM documents/, [{ n: 0 }]],
+  ]);
+  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
+  const geraete = summary.items.find((i) => i.label === "Geräte");
+  assert.equal(geraete.value, 4);
+  assert.equal(geraete.severity, undefined);
+});
+
 test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kachel 0, statt zu werfen", async () => {
   const pool = fakePool([
     [/FROM rmm_agents/, []],
@@ -267,7 +300,6 @@ function emergencyFactsPool() {
           gateway: "10.0.0.1",
           dns: "10.0.0.1",
           domaene: "muster.local",
-          domaenen_admin: "M. Muster",
           backup: "Veeam, taeglich 22 Uhr, NAS im Serverraum",
           mailsystem: "Exchange Online",
           azure_connect: "Tenant muster.onmicrosoft.com",
@@ -288,14 +320,47 @@ function emergencyFactsPool() {
   ]);
 }
 
-test("buildEmergencyFacts: baut Kontakte/Geräte/Netz/Backup/M365/Dienstleister mit Deep-Links, nie Passwörter", async () => {
-  const facts = await buildEmergencyFacts(emergencyFactsPool(), "central-x", { domain: "example.test" });
-  assert.equal(facts.contacts.length, 1);
+// Kundenstamm-Kontakte, wie sie GET /api/internal/customers/:id/contacts liefert (contactOut aus
+// customers/server.js) — die Form, die fetchCentralContacts an buildEmergencyFacts zurückgibt.
+function sampleCentralContacts() {
+  return [
+    { id: 101, name: "Erika Kontakt", role: "IT-Leitung", email: "erika@muster.test", phone: "0731 1234560", mobile: "0170 1234560", isPrimary: false, deletedAt: null },
+    { id: 102, name: "M. Muster", role: "Geschäftsführung", email: "", phone: "", mobile: "0170 9999999", isPrimary: true, deletedAt: null },
+    { id: 103, name: "Alt-Kontakt", role: "ehemalig", email: "", phone: "", mobile: "", isPrimary: false, deletedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+}
+
+test("buildEmergencyFacts: Kontakte kommen aus fetchCentralContacts (Kundenstamm) — nie mehr aus domaenen_admin", async () => {
+  const facts = await buildEmergencyFacts(emergencyFactsPool(), "central-x", {
+    domain: "example.test",
+    fetchCentralContacts: async (centralId) => {
+      assert.equal(centralId, "central-x");
+      return sampleCentralContacts();
+    },
+  });
+  // Gelöschter Kontakt (deletedAt gesetzt) fehlt; Hauptansprechpartner steht zuerst.
+  assert.equal(facts.contacts.length, 2);
   assert.equal(facts.contacts[0].name, "M. Muster");
-  assert.match(facts.contacts[0].role, /Domänen-Admin/);
+  assert.equal(facts.contacts[0].primary, true);
+  assert.equal(facts.contacts[0].role, "Geschäftsführung");
+  // Kein eigenes Telefon, nur Mobil -> phone fällt auf mobile zurück, phoneAlt bleibt leer.
+  assert.equal(facts.contacts[0].phone, "0170 9999999");
+  assert.equal(facts.contacts[0].phoneAlt, "");
+  assert.equal(facts.contacts[0].key, "kst:102");
+  assert.equal(facts.contacts[0].url, "https://customers.example.test/#/kunden/central-x");
+
+  const second = facts.contacts[1];
+  assert.equal(second.name, "Erika Kontakt");
+  assert.equal(second.primary, false);
+  // Telefon UND Mobil vorhanden -> phone bleibt das Festnetz, phoneAlt bekommt das Mobil.
+  assert.equal(second.phone, "0731 1234560");
+  assert.equal(second.phoneAlt, "0170 1234560");
+  assert.equal(second.email, "erika@muster.test");
+  assert.equal(second.key, "kst:101");
+
   assert.equal(facts.devices.length, 2);
-  assert.equal(facts.devices[0].url, "https://doku.example.test/?customer=central-x#/geraete");
-  assert.equal(facts.devices[1].url, "https://doku.example.test/?customer=central-x&device=21#/geraet");
+  assert.match(facts.devices[0].url, /^https:\/\/doku\.example\.test\/\?customer=central-x&device=r\d+#\/geraet$/);
+  assert.equal(facts.devices[1].url, "https://doku.example.test/?customer=central-x&device=g21#/geraet");
   assert.equal(facts.network.length, 1);
   assert.equal(facts.network[0].oeffentliche_ip, "203.0.113.9");
   assert.equal(facts.backup.length, 1);
@@ -311,6 +376,27 @@ test("buildEmergencyFacts: baut Kontakte/Geräte/Netz/Backup/M365/Dienstleister 
   for (const needle of ["passwort", "password", "domaenen_admin_passwort", "wlan_passwort", "benutzer", "secret", "geheim"]) {
     assert.ok(!json.includes(needle), `verbotenes Feld/Wert in buildEmergencyFacts-Antwort: ${needle}`);
   }
+});
+
+test("buildEmergencyFacts: Kundenstamm nicht erreichbar (fetchCentralContacts wirft) -> Kontakte leer, Rest der Fakten bleibt", async () => {
+  const facts = await buildEmergencyFacts(emergencyFactsPool(), "central-x", {
+    domain: "example.test",
+    fetchCentralContacts: async () => {
+      throw new Error("Kundenstamm nicht erreichbar");
+    },
+  });
+  assert.deepEqual(facts.contacts, []);
+  assert.equal(facts.devices.length, 2);
+  assert.equal(facts.network.length, 1);
+  assert.equal(facts.backup.length, 1);
+  assert.equal(facts.m365.length, 1);
+  assert.equal(facts.providers.length, 1);
+});
+
+test("buildEmergencyFacts: ohne fetchCentralContacts (Abhängigkeit fehlt) bleiben Kontakte leer, kein Wurf", async () => {
+  const facts = await buildEmergencyFacts(emergencyFactsPool(), "central-x", { domain: "example.test" });
+  assert.deepEqual(facts.contacts, []);
+  assert.equal(facts.devices.length, 2);
 });
 
 test("buildEmergencyFacts: keine der SELECT-Abfragen liest eine Passwortspalte", async () => {
@@ -478,6 +564,8 @@ if (!enabled) {
       [/FROM locations/, [{ n: 1 }]],
       [/FROM rmm_alerts/, [{ n: 0 }]],
       [/FROM documents/, [{ n: 0 }]],
+      // Offline-Agenten (seit der Console-Runde Teil der Zusammenfassung) — fehlte, der Test lief 500.
+      [/FROM rmm_agents/, []],
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
@@ -528,7 +616,31 @@ if (!enabled) {
   test("internalCustomersRouter: /emergency-facts mit bekannter central_id -> 200, nie Passwörter", async () => {
     const pool = fakePool([
       [/FROM customers/, [{ id: 7 }]],
-      [/FROM locations l LEFT JOIN network_overview/, [{ id: 3, name: "Hauptstandort", domaenen_admin: "M. Muster" }]],
+      [/FROM locations l LEFT JOIN network_overview/, [{ id: 3, name: "Hauptstandort" }]],
+      [/FROM devices d JOIN racks r/, []],
+      [/FROM general_devices gd/, [{ id: 21, name: "FW-01", kind: "Firewall", ip: "10.0.0.1" }]],
+      [/FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'/, []],
+    ]);
+    const middleware = internalCustomersRouter({
+      getPool: () => pool,
+      secret: "richtig",
+      domain: "example.test",
+      fetchCentralContacts: async () => [{ id: 5, name: "M. Muster", role: "IT-Leitung", phone: "0731 123", mobile: "", email: "", isPrimary: true, deletedAt: null }],
+    });
+    await withRouter(middleware, async (base) => {
+      const res = await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "richtig" });
+      assert.equal(res.status, 200);
+      assert.equal(res.json.devices.length, 1);
+      assert.equal(res.json.contacts[0].name, "M. Muster");
+      assert.equal(res.json.contacts[0].key, "kst:5");
+      assert.ok(!JSON.stringify(res.json).toLowerCase().includes("passwort"));
+    });
+  });
+
+  test("internalCustomersRouter: /emergency-facts ohne fetchCentralContacts (Kundenstamm-Abgleich aus) -> 200, Kontakte leer statt 500", async () => {
+    const pool = fakePool([
+      [/FROM customers/, [{ id: 7 }]],
+      [/FROM locations l LEFT JOIN network_overview/, [{ id: 3, name: "Hauptstandort" }]],
       [/FROM devices d JOIN racks r/, []],
       [/FROM general_devices gd/, [{ id: 21, name: "FW-01", kind: "Firewall", ip: "10.0.0.1" }]],
       [/FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'/, []],
@@ -537,9 +649,8 @@ if (!enabled) {
     await withRouter(middleware, async (base) => {
       const res = await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "richtig" });
       assert.equal(res.status, 200);
+      assert.deepEqual(res.json.contacts, []);
       assert.equal(res.json.devices.length, 1);
-      assert.equal(res.json.contacts[0].name, "M. Muster");
-      assert.ok(!JSON.stringify(res.json).toLowerCase().includes("passwort"));
     });
   });
 

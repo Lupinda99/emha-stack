@@ -7,7 +7,16 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { register, fetchDeviceTickets, fetchMonitorsByTarget, createDeviceMonitor, centralIdFor } = require("./device-file-routes");
+const {
+  register,
+  fetchDeviceTickets,
+  fetchMonitorsByTarget,
+  fetchTicketCountsByDevice,
+  fetchKnowledge,
+  createDeviceMonitor,
+  centralIdFor,
+  queryDeviceFileItemsAllCustomers,
+} = require("./device-file-routes");
 
 function fakePool(rowsByPattern) {
   const calls = [];
@@ -238,4 +247,149 @@ test("device-file/:key/monitor (POST): Fehler vom status-Fan-out wird als 502 ge
   await app.routes.post["/api/customers/:id/device-file/:key/monitor"]({ params: { id: "7", key: "r1" }, body: { host: "" } }, res);
   assert.equal(res.statusCode, 502);
   assert.ok(res.body.error);
+});
+
+// --- device-file-monitors: Deckel für die Geräteliste (Paket T2) ------------------------------
+
+test("device-file-monitors: bis zu 200 Ziele werden weitergereicht (Geräteliste), nicht nur 10", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  const targets = Array.from({ length: 50 }, (_, i) => `10.0.0.${i}`).join(",");
+  await app.routes.get["/api/customers/:id/device-file-monitors"]({ params: { id: "7" }, query: { targets } }, res);
+  const url = new URL(impl.calls[0].url);
+  assert.equal(url.searchParams.get("targets").split(",").length, 50);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+// --- fetchTicketCountsByDevice ------------------------------------------------------------------
+
+test("fetchTicketCountsByDevice: ohne Secret/centralId/Schlüssel wird gar nicht erst gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  assert.equal((await fetchTicketCountsByDevice({ secret: "", centralId: "c-1", deviceKeys: ["g1"], fetchImpl: impl })).available, false);
+  assert.equal((await fetchTicketCountsByDevice({ secret: "s", centralId: "", deviceKeys: ["g1"], fetchImpl: impl })).available, false);
+  assert.equal((await fetchTicketCountsByDevice({ secret: "s", centralId: "c-1", deviceKeys: [], fetchImpl: impl })).available, true);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchTicketCountsByDevice: höchstens 200 Schlüssel, kommagetrennt gesendet, Ergebnis durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { items: [{ device: "g1", open: 2 }] }));
+  const keys = Array.from({ length: 250 }, (_, i) => `g${i + 1}`);
+  const r = await fetchTicketCountsByDevice({ ticketsUrl: "http://tickets:3000", secret: "s", centralId: "c-7", deviceKeys: keys, fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.deepEqual(r.items, [{ device: "g1", open: 2 }]);
+  const url = new URL(impl.calls[0].url);
+  assert.equal(url.searchParams.get("devices").split(",").length, 200);
+  assert.equal(url.searchParams.get("customer"), "c-7");
+});
+
+test("fetchTicketCountsByDevice: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {
+  assert.equal((await fetchTicketCountsByDevice({ secret: "s", centralId: "c", deviceKeys: ["g1"], fetchImpl: fakeFetch(() => json(404, {})) })).available, false);
+  const boom = await fetchTicketCountsByDevice({ secret: "s", centralId: "c", deviceKeys: ["g1"], fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
+  assert.deepEqual(boom, { available: false, items: [] });
+});
+
+// --- fetchKnowledge -------------------------------------------------------------------------
+
+test("fetchKnowledge: ohne Secret oder ohne Suchtext wird nicht gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  assert.equal((await fetchKnowledge({ secret: "", query: "FW-01", fetchImpl: impl })).available, false);
+  assert.equal((await fetchKnowledge({ secret: "s", query: "", fetchImpl: impl })).available, true);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchKnowledge: richtiger Pfad, höchstens 5 Treffer, 404 wird zu available=false", async () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ id: String(i), title: `Treffer ${i}`, url: `https://know.test/${i}` }));
+  const impl = fakeFetch(() => json(200, { items }));
+  const r = await fetchKnowledge({ knowUrl: "http://know:3000", secret: "s3cret", query: "FW-01", fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.equal(r.items.length, 5);
+  assert.equal(impl.calls[0].url, "http://know:3000/api/internal/search?q=FW-01");
+  const notFound = await fetchKnowledge({ secret: "s", query: "x", fetchImpl: fakeFetch(() => json(404, {})) });
+  assert.equal(notFound.available, false);
+});
+
+// --- register(): /api/customers/:id/device-file/:key/rack-link (Paket T2) ---------------------
+
+test("device-file/:key/rack-link: nur general_devices-Schlüssel (g<id>), sonst { linked: null } ohne Abfrage", async () => {
+  const pool = fakePool([]);
+  const app = fakeApp();
+  register(app, { pool });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/rack-link"]({ params: { id: "7", key: "r1" } }, res);
+  assert.deepEqual(res.body, { linked: null });
+  assert.equal(pool.calls.length, 0);
+});
+
+test("device-file/:key/rack-link: general_devices ohne Verknüpfung liefert { linked: null }", async () => {
+  const pool = fakePool([[/FROM general_devices/, [{ linked_device_id: "" }]]]);
+  const app = fakeApp();
+  register(app, { pool });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/rack-link"]({ params: { id: "7", key: "g2" } }, res);
+  assert.deepEqual(res.body, { linked: null });
+});
+
+test("device-file/:key/rack-link: verknüpftes Schrankgerät liefert Schrank/HE/know_url", async () => {
+  const pool = fakePool([
+    [/FROM general_devices/, [{ linked_device_id: "9" }]],
+    [/FROM devices d JOIN racks/, [{ id: 9, name: "FW-01", position_u: 3, height_u: 1, know_url: "https://know.test/fw", rack_id: 1, rack_name: "Serverschrank" }]],
+  ]);
+  const app = fakeApp();
+  register(app, { pool });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/rack-link"]({ params: { id: "7", key: "g2" } }, res);
+  assert.equal(res.body.linked.key, "r9");
+  assert.equal(res.body.linked.rackName, "Serverschrank");
+  assert.equal(res.body.linked.knowUrl, "https://know.test/fw");
+});
+
+// --- register(): /api/customers/:id/device-file-tickets-batch ---------------------------------
+
+test("device-file-tickets-batch: leitet Schlüssel aus der Query weiter", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { items: [{ device: "g1", open: 1 }] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file-tickets-batch"]({ params: { id: "7" }, query: { keys: "g1,r2" } }, res);
+  assert.deepEqual(res.body.items, [{ device: "g1", open: 1 }]);
+  const url = new URL(impl.calls[0].url);
+  assert.deepEqual(url.searchParams.get("devices").split(","), ["g1", "r2"]);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+// --- queryDeviceFileItemsAllCustomers (Paket T2, "Alle Geräte") -------------------------------
+
+test("device-file-monitors-all: leitet Ziele weiter, ohne Kundenbezug in der Route selbst", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { items: [{ id: 1, target: "10.0.0.5", state: "up" }] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/device-file-monitors-all"]({ query: { targets: "10.0.0.5,10.0.0.6" } }, res);
+  assert.equal(res.body.items.length, 1);
+  const url = new URL(impl.calls[0].url);
+  assert.deepEqual(url.searchParams.get("targets").split(","), ["10.0.0.5", "10.0.0.6"]);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+test("queryDeviceFileItemsAllCustomers: general/rack-Geräte tragen customerId/customerName, Papierkorb per WHERE ausgeschlossen", async () => {
+  const pool = fakePool([
+    [
+      /SELECT gd\.id, 'g' \|\|/,
+      [{ id: 2, key: "g2", name: "PC-Buero1", kind: "Client", location: "Büro", ip: "10.0.0.5", customer_id: 3, customer_name: "Bäckerei Muster" }],
+    ],
+    [/SELECT d\.id, 'r' \|\|/, [{ id: 1, key: "r1", name: "SW-01", kind: "Switch", location: "Serverraum", customer_id: 3, customer_name: "Bäckerei Muster" }]],
+  ]);
+  const items = await queryDeviceFileItemsAllCustomers(pool, { activeOnly: true });
+  assert.equal(items.length, 2);
+  assert.ok(items.every((i) => i.customerId === 3 && i.customerName === "Bäckerei Muster"));
+  assert.match(pool.calls[0].sql, /deleted_at IS NULL AND c\.active/);
+  assert.match(pool.calls[1].sql, /deleted_at IS NULL AND c\.active/);
 });

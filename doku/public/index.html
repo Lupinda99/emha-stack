@@ -87,7 +87,7 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js"></script>
-  <script src="/app.js?v=20260924-2"></script>
+  <script src="/app.js?v=20260924-3"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js"></script>
@@ -138,6 +138,6 @@
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): #/kunden/:id/geraet/:key und
        #/kunden/:id/geraete-alle. Eigene Datei statt eines Blocks in app.js (Merge-Trennung zu
        Paket „Fristen-Erinnerungen", das zeitgleich an app.js/server.js arbeitet). -->
-  <script src="/device-file-ui.js?v=20260924-1"></script>
+  <script src="/device-file-ui.js?v=20260924-2"></script>
 </body>
 </html>

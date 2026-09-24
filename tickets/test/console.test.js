@@ -401,6 +401,43 @@ test("devices/tickets: eine Gerätereferenz ohne `key` (Altbestand vor Paket T) 
   assert.equal(r.data.open[0].id, id);
 });
 
+// --- Geräteliste (doku, Paket T2 2026-09-24): GET /api/internal/devices/tickets-by-device --------
+
+test("devices/tickets-by-device: falsches/fehlendes Secret ist 404, ohne Parameter leere Liste", async () => {
+  const url = `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g1,r2`;
+  assert.equal((await call("GET", url, { headers: {} })).status, 404);
+  assert.equal((await call("GET", url, { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
+  const noCustomer = await call("GET", "/api/internal/devices/tickets-by-device?devices=g1", { headers: CONSOLE_AUTH });
+  assert.deepEqual(noCustomer.data, { items: [] });
+  const noDevices = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}`, { headers: CONSOLE_AUTH });
+  assert.deepEqual(noDevices.data, { items: [] });
+});
+
+test("devices/tickets-by-device: unbekannter Kunde liefert jeden angefragten Schlüssel mit 0", async () => {
+  const r = await call("GET", "/api/internal/devices/tickets-by-device?customer=unbekannt&devices=g1,r2", { headers: CONSOLE_AUTH });
+  assert.deepEqual(r.data.items, [{ device: "g1", open: 0 }, { device: "r2", open: 0 }]);
+});
+
+test("devices/tickets-by-device: zählt nur offene Tickets je Schlüssel, andere Geräte/Status bleiben draußen", async () => {
+  // Eigene, in keinem anderen Test dieser Datei verwendete Schlüssel (r55/g88) — die vorigen
+  // Tests hier legen bereits Tickets auf r5/g9 an, ein geteilter Schlüssel würde die Zählung der
+  // vorigen Tests mitzählen.
+  await call("POST", "/api/tickets", { body: { customerId, title: "FW-01 A", deviceRef: { deviceId: "55", customerCentralId: CENTRAL, name: "FW-01", key: "r55" } } });
+  await call("POST", "/api/tickets", { body: { customerId, title: "FW-01 B", deviceRef: { deviceId: "55", customerCentralId: CENTRAL, name: "FW-01", key: "r55" } } });
+  const solved = (await call("POST", "/api/tickets", { body: { customerId, title: "FW-01 C (gelöst)", deviceRef: { deviceId: "55", customerCentralId: CENTRAL, name: "FW-01", key: "r55" } } })).data.id;
+  await call("PATCH", `/api/tickets/${solved}`, { body: { status: "geloest" } });
+  await call("POST", "/api/tickets", { body: { customerId, title: "Noch ein Gerät", deviceRef: { deviceId: "88", customerCentralId: CENTRAL, name: "PC-88", key: "g88" } } });
+
+  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=r55,g88,g123`, { headers: CONSOLE_AUTH });
+  const byDevice = Object.fromEntries(r.data.items.map((i) => [i.device, i.open]));
+  assert.deepEqual(byDevice, { r55: 2, g88: 1, g123: 0 });
+});
+
+test("devices/tickets-by-device: ungültige Schlüssel (kein g<zahl>/r<zahl>) werden verworfen, kein Absturz", async () => {
+  const r = await call("GET", `/api/internal/devices/tickets-by-device?customer=${CENTRAL}&devices=g1,unfug,r`, { headers: CONSOLE_AUTH });
+  assert.deepEqual(r.data.items, [{ device: "g1", open: 0 }]);
+});
+
 test("Eine über den Assistenten bestätigte Statusänderung ist im Verlauf erkennbar", async () => {
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Per Assistent" } })).data.id;
   await call("PATCH", `/api/tickets/${id}`, { body: { status: "offen" }, headers: { ...AUTH, "X-Via-Assistant": "1" } });
