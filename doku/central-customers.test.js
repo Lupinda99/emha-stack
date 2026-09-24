@@ -531,6 +531,8 @@ if (!enabled) {
       [/FROM locations/, [{ n: 1 }]],
       [/FROM rmm_alerts/, [{ n: 0 }]],
       [/FROM documents/, [{ n: 0 }]],
+      // Offline-Agenten (seit der Console-Runde Teil der Zusammenfassung) — fehlte, der Test lief 500.
+      [/FROM rmm_agents/, []],
     ]);
     const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
     await withRouter(middleware, async (base) => {
