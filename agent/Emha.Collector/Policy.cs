@@ -42,7 +42,7 @@ internal static class Policy
         ["rebootDeadlineHours"] = 72,
         ["inventoryHour"] = 3,
         ["driverUpdates"] = "approve",
-        ["featureUpdates"] = "pin",
+        ["featureUpdates"] = "allow",
         ["featureTarget"] = "25H2",
         ["lapsEnabled"] = false,
         ["lapsAccount"] = "emha-admin",
