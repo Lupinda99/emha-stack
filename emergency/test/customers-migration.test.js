@@ -36,7 +36,41 @@ test("migrate() ist idempotent und ergänzt central_id/number/active/central_ver
   assert.equal(row.central_id, null);
 
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.deepEqual(versions, [1, 2]);
+  assert.deepEqual(versions, [1, 2, 3]);
+});
+
+// Migration 3 (Paket K, 2026-09-24): source_key/source_url an contacts/systems, plus
+// doku_import_state — additiv, dieselbe Idempotenz-Anforderung wie oben.
+test("migrate() ergänzt source_key/source_url (contacts, systems) und doku_import_state additiv", () => {
+  const db = new Database(":memory:");
+  db.pragma("foreign_keys = ON");
+  migrate(db);
+  const contactCols = columns(db, "contacts");
+  const systemCols = columns(db, "systems");
+  assert.ok(contactCols.includes("source_key") && contactCols.includes("source_url"));
+  assert.ok(systemCols.includes("source_key") && systemCols.includes("source_url"));
+  assert.ok(columns(db, "doku_import_state").length > 0);
+
+  // Bestehende Zeilen bekommen den leeren Vorgabewert, kein NULL (Spalte ist NOT NULL DEFAULT '').
+  const now = Date.now();
+  const cid = db.prepare("INSERT INTO customers (name, address, notes, created_at, active) VALUES (?, '', '', ?, 1)").run("Quelle GmbH", now).lastInsertRowid;
+  db.prepare("INSERT INTO contacts (customer_id, role, name, phone, order_index) VALUES (?, 'R', 'N', '0731 1', 0)").run(cid);
+  const contact = db.prepare("SELECT * FROM contacts WHERE customer_id = ?").get(cid);
+  assert.equal(contact.source_key, "");
+  assert.equal(contact.source_url, "");
+
+  // source_key ist je Kunde eindeutig (nur wenn nicht leer) — zwei Zeilen desselben Kunden mit
+  // demselben doku-Schlüssel wären eine Dublette einer Übernahme, kein gültiger Zustand.
+  db.prepare("UPDATE contacts SET source_key = 'loc:1:admin' WHERE id = ?").run(contact.id);
+  assert.throws(() => {
+    db.prepare("INSERT INTO contacts (customer_id, role, name, phone, order_index, source_key) VALUES (?, 'R', 'N2', '0731 2', 1, 'loc:1:admin')").run(cid);
+  }, /UNIQUE constraint failed/);
+  // Zwei leere source_key (normale, nicht importierte Kontakte) sind dagegen erlaubt.
+  assert.doesNotThrow(() => {
+    db.prepare("INSERT INTO contacts (customer_id, role, name, phone, order_index) VALUES (?, 'R', 'N3', '0731 3', 2)").run(cid);
+  });
+
+  assert.doesNotThrow(() => migrate(db));
 });
 
 test("central_id ist eindeutig, erlaubt aber mehrere NULL (noch nicht übernommene Zeilen)", () => {

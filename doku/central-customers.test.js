@@ -15,7 +15,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("http");
 const { enabled } = require("./test-db");
-const { secretMatches, findLocalId, buildSummary, buildDevices, buildUsers, USER_FIELDS, internalCustomersRouter } = require("./central-customers");
+const { secretMatches, findLocalId, buildSummary, buildDevices, buildEmergencyFacts, buildUsers, USER_FIELDS, internalCustomersRouter } = require("./central-customers");
 
 // Ein Pool-Double, das nur die Query-Texte mitschreibt und feste Zeilen zurückgibt — kein
 // echtes SQL, central-customers.js entscheidet nur "welche Abfrage mit welchen Parametern",
@@ -245,6 +245,94 @@ test("buildDevices: ohne domain fällt der Deep-Link auf localhost zurück statt
   assert.equal(devices[0].serial, "");
 });
 
+// --- Notfallplan-Übernahme (Paket K, 2026-09-24) — Fakten für emergency ------------------------
+
+test("buildEmergencyFacts: unbekannte central_id liefert null (404-Fall)", async () => {
+  const pool = fakePool([[/FROM customers/, []]]);
+  assert.equal(await buildEmergencyFacts(pool, "central-x"), null);
+});
+
+function emergencyFactsPool() {
+  return fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [
+      /FROM locations l LEFT JOIN network_overview/,
+      [
+        {
+          id: 3,
+          name: "Hauptstandort",
+          oeffentliche_ip: "203.0.113.9",
+          ip_adressbereich: "10.0.0.0/24",
+          dhcp_bereich: "10.0.0.100-200",
+          gateway: "10.0.0.1",
+          dns: "10.0.0.1",
+          domaene: "muster.local",
+          domaenen_admin: "M. Muster",
+          backup: "Veeam, taeglich 22 Uhr, NAS im Serverraum",
+          mailsystem: "Exchange Online",
+          azure_connect: "Tenant muster.onmicrosoft.com",
+          cloud_bundle: "Microsoft 365 Business Premium",
+          managed_service: "",
+        },
+      ],
+    ],
+    [/FROM devices d JOIN racks r/, [{ id: 11, name: "SRV-FILE", type: "Server", location: "Hauptstandort" }]],
+    [
+      /FROM general_devices gd/,
+      [{ id: 21, name: "FW-01", kind: "Firewall", location: "Serverraum", ip: "10.0.0.1" }],
+    ],
+    [
+      /FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'/,
+      [{ id: 31, anwendung: "Telekom Business", kundennummer: "KD-1234", portal: "https://geschaeftskunden.telekom.de" }],
+    ],
+  ]);
+}
+
+test("buildEmergencyFacts: baut Kontakte/Geräte/Netz/Backup/M365/Dienstleister mit Deep-Links, nie Passwörter", async () => {
+  const facts = await buildEmergencyFacts(emergencyFactsPool(), "central-x", { domain: "example.test" });
+  assert.equal(facts.contacts.length, 1);
+  assert.equal(facts.contacts[0].name, "M. Muster");
+  assert.match(facts.contacts[0].role, /Domänen-Admin/);
+  assert.equal(facts.devices.length, 2);
+  assert.equal(facts.devices[0].url, "https://doku.example.test/?customer=central-x#/geraete");
+  assert.equal(facts.devices[1].url, "https://doku.example.test/?customer=central-x&device=21#/geraet");
+  assert.equal(facts.network.length, 1);
+  assert.equal(facts.network[0].oeffentliche_ip, "203.0.113.9");
+  assert.equal(facts.backup.length, 1);
+  assert.match(facts.backup[0].note, /Veeam/);
+  assert.equal(facts.m365.length, 1);
+  assert.match(facts.m365[0].azure_connect, /muster\.onmicrosoft\.com/);
+  assert.equal(facts.providers.length, 1);
+  assert.equal(facts.providers[0].name, "Telekom Business");
+
+  // Ausdrücklicher Geheimnis-Test (Auftrag): kein Passwort/Zugangsdaten-Feld, weder als Schlüssel
+  // noch als Wert, taucht irgendwo in der Antwort auf.
+  const json = JSON.stringify(facts).toLowerCase();
+  for (const needle of ["passwort", "password", "domaenen_admin_passwort", "wlan_passwort", "benutzer", "secret", "geheim"]) {
+    assert.ok(!json.includes(needle), `verbotenes Feld/Wert in buildEmergencyFacts-Antwort: ${needle}`);
+  }
+});
+
+test("buildEmergencyFacts: keine der SELECT-Abfragen liest eine Passwortspalte", async () => {
+  const pool = emergencyFactsPool();
+  await buildEmergencyFacts(pool, "central-x", { domain: "example.test" });
+  for (const call of pool.calls) {
+    assert.ok(!/passwort/i.test(call.sql), `Abfrage liest eine Passwortspalte: ${call.sql}`);
+  }
+});
+
+test("buildEmergencyFacts: Standort ohne Netzwerkfelder/Backup/M365 erzeugt dort keine leeren Einträge", async () => {
+  const pool = fakePool([
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM locations l LEFT JOIN network_overview/, [{ id: 3, name: "Zweigstelle" }]],
+    [/FROM devices d JOIN racks r/, []],
+    [/FROM general_devices gd/, []],
+    [/FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'/, []],
+  ]);
+  const facts = await buildEmergencyFacts(pool, "central-x", { domain: "example.test" });
+  assert.deepEqual(facts, { contacts: [], devices: [], network: [], backup: [], m365: [], providers: [] });
+});
+
 // --- Benutzer für das „Betrifft"-Feld in tickets (Übersicht-Runde, Vertrag 2.6) ---------------
 
 test("buildUsers: unbekannte central_id liefert null (404-Fall)", async () => {
@@ -434,6 +522,33 @@ if (!enabled) {
     await withRouter(middleware, async (base) => {
       assert.equal((await getJson(`${base}/unbekannt/users`, { "X-Internal-Auth": "richtig" })).status, 404);
       assert.equal((await getJson(`${base}/central-x/users`, { "X-Internal-Auth": "falsch" })).status, 404);
+    });
+  });
+
+  test("internalCustomersRouter: /emergency-facts mit bekannter central_id -> 200, nie Passwörter", async () => {
+    const pool = fakePool([
+      [/FROM customers/, [{ id: 7 }]],
+      [/FROM locations l LEFT JOIN network_overview/, [{ id: 3, name: "Hauptstandort", domaenen_admin: "M. Muster" }]],
+      [/FROM devices d JOIN racks r/, []],
+      [/FROM general_devices gd/, [{ id: 21, name: "FW-01", kind: "Firewall", ip: "10.0.0.1" }]],
+      [/FROM access_credentials WHERE customer_id = \$1 AND kategorie = 'provider'/, []],
+    ]);
+    const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
+    await withRouter(middleware, async (base) => {
+      const res = await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "richtig" });
+      assert.equal(res.status, 200);
+      assert.equal(res.json.devices.length, 1);
+      assert.equal(res.json.contacts[0].name, "M. Muster");
+      assert.ok(!JSON.stringify(res.json).toLowerCase().includes("passwort"));
+    });
+  });
+
+  test("internalCustomersRouter: /emergency-facts mit unbekannter central_id -> 404, falsches Secret -> 404", async () => {
+    const pool = fakePool([[/FROM customers/, []]]);
+    const middleware = internalCustomersRouter({ getPool: () => pool, secret: "richtig", domain: "example.test" });
+    await withRouter(middleware, async (base) => {
+      assert.equal((await getJson(`${base}/unbekannt/emergency-facts`, { "X-Internal-Auth": "richtig" })).status, 404);
+      assert.equal((await getJson(`${base}/central-x/emergency-facts`, { "X-Internal-Auth": "falsch" })).status, 404);
     });
   });
 

@@ -10,6 +10,8 @@ const { getDb } = require("./lib/db");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
+const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview } = require("./lib/doku-import");
+const { buildHandbookPdf } = require("./lib/pdf");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const {
   validateCustomer,
@@ -73,6 +75,18 @@ function createApp() {
   // Tests brauchen keinen Kundenstamm. refs sind alle Tabellen mit Fremdschlüssel auf customers.id.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+  // „Aus doku übernehmen" (Paket K): dasselbe Geheimnis wie beim Kundenstamm-Abgleich, kein neues
+  // — doku prüft seine /api/internal/customers/*-Routen ebenfalls gegen CUSTOMERS_INTERNAL_SECRET
+  // (siehe doku/central-customers.js). DOKU_URL folgt derselben Konvention wie CUSTOMERS_URL: fester
+  // Vorgabewert auf den Docker-Dienstnamen, nur bei Bedarf überschrieben.
+  const DOKU_URL = process.env.DOKU_URL || "http://doku:3000";
+  // Verfügbar nur, wenn der Kundenstamm-Abgleich läuft (dasselbe Geheimnis) UND der Kunde dort
+  // bekannt ist — ohne central_id gibt es nichts, worüber doku informiert sein könnte. Früh
+  // definiert, weil sowohl customerRow() (Knopf ein-/ausblenden) als auch die doku-Import-Routen
+  // weiter unten sie brauchen.
+  function dokuAvailableFor(customer) {
+    return !!(customerSync && CUSTOMERS_INTERNAL_SECRET && customer.central_id);
+  }
   let customerSync = null;
   if (CUSTOMERS_INTERNAL_SECRET) {
     customerSync = createCustomerSync({
@@ -314,7 +328,7 @@ function createApp() {
   // customers-sync.js); sie sind auch ohne aktiven Sync vorhanden (Vorgaben: number/central_id
   // NULL, active 1).
   function customerRow(c) {
-    return { id: c.id, name: c.name, address: c.address, created_at: c.created_at, centralId: c.central_id, number: c.number, active: !!c.active };
+    return { id: c.id, name: c.name, address: c.address, created_at: c.created_at, centralId: c.central_id, number: c.number, active: !!c.active, dokuAvailable: dokuAvailableFor(c) };
   }
 
   app.get("/api/customers", async (req, res) => {
@@ -625,6 +639,123 @@ function createApp() {
     res.json({ ok: true });
   });
 
+  // --- „Aus doku übernehmen" (Paket K, docs/module/emergency.md „doku-Übernahme") --------------
+  // Fakten kommen über denselben internen Kundenstamm-Abgleich (CUSTOMERS_INTERNAL_SECRET, kein
+  // neues Geheimnis) direkt von doku. lib/doku-import.js entscheidet, was neu/geändert/unverändert
+  // ist — hier steht nur Auth, Laden der lokalen Zeilen und das Schreiben nach Bestätigung. Nichts
+  // wird ohne einen vom Nutzer ausgewählten Schlüssel geschrieben (Vorschau zuerst, Auftrag Punkt 1).
+  const dokuImportQ = {
+    insertContact: db.prepare(
+      "INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary, source_key, source_url) VALUES (?, ?, ?, '', '', '', '', ?, 0, ?, ?)"
+    ),
+    updateContact: db.prepare("UPDATE contacts SET role = ?, name = ?, source_url = ? WHERE id = ?"),
+    insertSystem: db.prepare(
+      `INSERT INTO systems (customer_id, name, kind, criticality, location, depends_on, restart_order, recovery_steps, rto_hours, rpo_hours, backup_location, notes, source_key, source_url)
+       VALUES (?, ?, ?, 'mittel', ?, '', ?, '', NULL, NULL, ?, ?, ?, ?)`
+    ),
+    updateSystem: db.prepare("UPDATE systems SET name = ?, kind = ?, location = ?, notes = ?, backup_location = ?, source_url = ? WHERE id = ?"),
+    importState: db.prepare("SELECT * FROM doku_import_state WHERE customer_id = ?"),
+    upsertImportState: db.prepare(
+      `INSERT INTO doku_import_state (customer_id, checksum, imported_at, imported_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(customer_id) DO UPDATE SET checksum = excluded.checksum, imported_at = excluded.imported_at, imported_by = excluded.imported_by`
+    ),
+  };
+
+  // Vorschau: eine ausdrückliche Nutzerhandlung ("Aus doku übernehmen" geklickt) — Fehler dürfen
+  // hier laut sein (503/409), die Oberfläche zeigt sie mit stackDialog.error.
+  app.get("/api/customers/:id/doku-import/preview", loadCustomer, async (req, res) => {
+    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
+    let facts;
+    try {
+      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: req.customer.central_id });
+    } catch (err) {
+      if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
+      throw err;
+    }
+    if (!facts) return res.status(404).json({ error: "Kunde in doku nicht gefunden" });
+    const existingContacts = q.contacts.all(req.customer.id);
+    const existingSystems = q.systems.all(req.customer.id);
+    res.json(buildPreview(facts, existingContacts, existingSystems));
+  });
+
+  // Aktualitäts-Hinweis: beim Öffnen des Plans abgefragt, deshalb mit kurzem Zeitlimit und ohne
+  // Fehler nach außen — ein nicht erreichbares doku darf den Plan nie blockieren (Auftrag Punkt 2).
+  app.get("/api/customers/:id/doku-import/status", loadCustomer, async (req, res) => {
+    if (!dokuAvailableFor(req.customer)) return res.json({ checked: false });
+    try {
+      const facts = await fetchDokuFacts({
+        baseUrl: DOKU_URL,
+        secret: CUSTOMERS_INTERNAL_SECRET,
+        centralId: req.customer.central_id,
+        timeoutMs: 3000,
+      });
+      if (!facts) return res.json({ checked: false });
+      const checksum = checksumOf(facts);
+      const state = dokuImportQ.importState.get(req.customer.id);
+      res.json({
+        checked: true,
+        everImported: !!state,
+        changed: !state || state.checksum !== checksum,
+        importedAt: state ? state.imported_at : null,
+      });
+    } catch {
+      res.json({ checked: false });
+    }
+  });
+
+  // Übernahme: `keys` sind die vom Nutzer ausgewählten Einträge der Vorschau, als
+  // "contacts:<source_key>" / "systems:<source_key>". Fakten werden HIER erneut geholt (nicht der
+  // Client-Stand der Vorschau übernommen) — sonst könnte eine veraltete oder manipulierte Vorschau
+  // etwas anderes schreiben, als gerade in doku steht.
+  app.post("/api/customers/:id/doku-import/apply", loadCustomer, async (req, res) => {
+    if (!dokuAvailableFor(req.customer)) return res.status(409).json({ error: "Kein doku mit diesem Kunden verknüpft" });
+    const keys = req.body && Array.isArray(req.body.keys) ? req.body.keys.map(String).filter(Boolean) : null;
+    if (!keys || keys.length === 0) return res.status(400).json({ error: "keys: mindestens ein Eintrag erforderlich" });
+
+    let facts;
+    try {
+      facts = await fetchDokuFacts({ baseUrl: DOKU_URL, secret: CUSTOMERS_INTERNAL_SECRET, centralId: req.customer.central_id });
+    } catch (err) {
+      if (err instanceof DokuUnavailableError) return res.status(503).json({ error: err.message });
+      throw err;
+    }
+    if (!facts) return res.status(404).json({ error: "Kunde in doku nicht gefunden" });
+
+    const existingContacts = q.contacts.all(req.customer.id);
+    const existingSystems = q.systems.all(req.customer.id);
+    const preview = buildPreview(facts, existingContacts, existingSystems);
+    const wanted = new Set(keys);
+    let added = 0;
+    let updated = 0;
+    write(() => {
+      for (const c of preview.contacts) {
+        if (!wanted.has(`contacts:${c.source_key}`) || c.status === "unveraendert") continue;
+        if (c.existing) {
+          dokuImportQ.updateContact.run(c.fields.role, c.fields.name, c.source_url, c.existing.id);
+          updated++;
+        } else {
+          const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM contacts WHERE customer_id = ?").get(req.customer.id).n;
+          dokuImportQ.insertContact.run(req.customer.id, c.fields.role, c.fields.name, next, c.source_key, c.source_url);
+          added++;
+        }
+      }
+      for (const s of preview.systems) {
+        if (!wanted.has(`systems:${s.source_key}`) || s.status === "unveraendert") continue;
+        if (s.existing) {
+          dokuImportQ.updateSystem.run(s.fields.name, s.fields.kind, s.fields.location, s.fields.notes || "", s.fields.backup_location || "", s.source_url, s.existing.id);
+          updated++;
+        } else {
+          const next = db.prepare("SELECT COALESCE(MAX(restart_order), -1) + 1 AS n FROM systems WHERE customer_id = ?").get(req.customer.id).n;
+          dokuImportQ.insertSystem.run(req.customer.id, s.fields.name, s.fields.kind, s.fields.location, next, s.fields.backup_location || "", s.fields.notes || "", s.source_key, s.source_url);
+          added++;
+        }
+      }
+      if (added + updated > 0) logRevision(req.customer.id, req, `Fakten aus doku übernommen (${added} neu, ${updated} aktualisiert)`);
+      dokuImportQ.upsertImportState.run(req.customer.id, preview.checksum, Date.now(), actorOf(req));
+    });
+    res.json({ added, updated });
+  });
+
   // --- Gesamtansicht für den Druck ---------------------------------------------------------------
   app.get("/api/customers/:id/handbook", loadCustomer, (req, res) => {
     const data = loadAll(req.customer.id);
@@ -636,6 +767,29 @@ function createApp() {
       brandName: BRAND_NAME,
       generatedAt: Date.now(),
     });
+  });
+
+  // Offline-PDF (Paket K, docs/module/emergency.md „Offline-PDF"): druckfertig für den Ordner im
+  // Serverraum, mit Logo IT-Betrieb + Kundenlogo (lib/stack-branding.js, wie in doku). Der
+  // Firmenname kommt aus BRAND_NAME (emergency hat keine eigene Kopie von lib/stack-mail.js'
+  // companyName()) statt aus dem Hostnamen.
+  app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
+    const data = loadAll(req.customer.id);
+    const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
+    const pdf = await buildHandbookPdf({
+      customer: req.customer,
+      contacts: data.contacts,
+      systems: q.systems.all(req.customer.id),
+      scenarios: q.scenarios.all(req.customer.id),
+      meta: data.meta,
+      revisions: q.revisions.all(req.customer.id),
+      scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
+      branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
+    });
+    write(() => logRevision(req.customer.id, req, "Notfallhandbuch als PDF exportiert"));
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-${req.customer.name.replace(/[^\w.-]+/g, "_")}.pdf"`);
+    res.send(pdf);
   });
 
   app.get("/api/customers/:id/revisions", loadCustomer, (req, res) => {
