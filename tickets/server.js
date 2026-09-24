@@ -2634,9 +2634,6 @@ function createApp() {
     if (row.status !== "geloest" && row.status !== "geschlossen") {
       return res.status(400).json({ error: "Nur gelöste oder geschlossene Tickets lassen sich als Wissensartikel übernehmen." });
     }
-    if (row.know_entry_id) {
-      return res.json({ entry: { id: row.know_entry_id, url: row.know_entry_url || "" } });
-    }
     const customer = q.customer.get(row.customer_id);
     const names = userDisplayNames();
     const comments = db
@@ -2651,6 +2648,9 @@ function createApp() {
         comments,
         customer: customer && customer.central_id ? { centralId: customer.central_id, name: customer.name } : null,
         ticket: { number: row.number, url: `${PUBLIC_BASE_URL}/#/tickets/${row.id}` },
+        // Schon verknüpft: know gibt den vorhandenen Eintrag zurück oder legt neu an, falls er dort
+        // gelöscht wurde (siehe know/server.js). So entsteht nie ein zweiter Artikel zum Ticket.
+        existingEntryId: row.know_entry_id || null,
       },
       {
         baseUrl: process.env.KNOW_URL || "http://know:3000",
@@ -2666,6 +2666,9 @@ function createApp() {
           ? "know hat nicht rechtzeitig geantwortet — bitte gleich noch einmal versuchen."
           : result.error || "Wissensartikel anlegen fehlgeschlagen — bitte gleich noch einmal versuchen.";
       return res.status(502).json({ error: message });
+    }
+    if (result.entry.id === row.know_entry_id) {
+      return res.json({ entry: { id: result.entry.id, url: result.entry.url || row.know_entry_url || "" } });
     }
     const now = Date.now();
     db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(result.entry.id, result.entry.url, row.id);

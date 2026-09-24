@@ -147,17 +147,37 @@ test("Ohne central_id am Kunden schickt tickets kein customer-Feld", async () =>
   assert.equal(knowCalls[0].body.customer, null);
 });
 
-test("Zweiter Aufruf ist ein No-Op: know wird nicht erneut gefragt, derselbe Eintrag kommt zurück", async () => {
+test("Zweiter Aufruf: tickets schickt die gemerkte Eintragsnummer, know gibt denselben zurück — kein neuer Verlaufseintrag", async () => {
   const customerId = insertCustomer("Wiederholung GmbH", null);
   const id = await newTicket(customerId);
   await call("PATCH", `/api/tickets/${id}`, { body: { status: "geloest" } });
   const first = await call("POST", `/api/tickets/${id}/know-entry`);
   assert.equal(first.status, 200);
-  assert.equal(knowCalls.length, 1);
+  const callsBefore = knowCalls.length;
+  assert.equal(knowCalls[callsBefore - 1].body.existingEntryId, null);
   const second = await call("POST", `/api/tickets/${id}/know-entry`);
   assert.equal(second.status, 200);
   assert.deepEqual(second.data.entry, first.data.entry);
-  assert.equal(knowCalls.length, 1, "know darf beim zweiten Klick nicht noch einmal gefragt werden");
+  assert.equal(knowCalls[knowCalls.length - 1].body.existingEntryId, 900);
+  const events = db.prepare("SELECT kind FROM ticket_events WHERE ticket_id = ? AND kind = 'know_entry'").all(id);
+  assert.equal(events.length, 1, "kein zweiter Verlaufseintrag");
+});
+
+test("In know gelöschter Artikel: neuer Eintrag wird verknüpft statt eines toten Links", async () => {
+  const customerId = insertCustomer("Neu verknüpft GmbH", null);
+  const id = await newTicket(customerId);
+  await call("PATCH", `/api/tickets/${id}`, { body: { status: "geloest" } });
+  await call("POST", `/api/tickets/${id}/know-entry`);
+  const prev = knowReply;
+  knowReply = () => ({ status: 200, body: { entry: { id: 901, title: "Neu", url: "https://know.example.test/?entry=901" } } });
+  try {
+    const r = await call("POST", `/api/tickets/${id}/know-entry`);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.entry.id, 901);
+    assert.equal(db.prepare("SELECT know_entry_id FROM tickets WHERE id = ?").get(id).know_entry_id, 901);
+  } finally {
+    knowReply = prev;
+  }
 });
 
 test("Scheitert know, bekommt der Nutzer eine verständliche Fehlermeldung statt eines stillen Fehlschlags", async () => {

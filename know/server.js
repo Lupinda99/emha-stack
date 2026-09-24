@@ -282,6 +282,22 @@ app.post(
   express.json({ limit: "256kb" }),
   rateLimit.perUser(TICKET_ENTRY_LIMIT, "ticket-entry", internalAsker),
   async (req, res) => {
+    // Schon verknüpft? tickets schickt die gemerkte Eintragsnummer mit. Gibt es den Eintrag noch,
+    // kommt er zurück (kein zweiter Artikel, kein KI-Aufruf); wurde er in know gelöscht, entsteht
+    // ein neuer — sonst zeigte das Ticket für immer auf einen toten Link.
+    const existingId = Number(req.body && req.body.existingEntryId);
+    if (Number.isInteger(existingId) && existingId > 0) {
+      try {
+        const found = await pool.query(`SELECT id, title FROM entries WHERE id = $1`, [existingId]);
+        if (found.rows.length) {
+          const row = found.rows[0];
+          return res.json({ entry: { id: row.id, title: row.title, url: searchEntryUrl(PUBLIC_BASE_URL, row.id) }, existing: true });
+        }
+      } catch (err) {
+        console.error("entries/from-ticket lookup error", err);
+        return res.status(500).json({ error: "Laden fehlgeschlagen" });
+      }
+    }
     const parsed = validateTicketPayload(req.body);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const { title, description, comments, customer, ticket } = parsed.value;
@@ -308,7 +324,8 @@ app.post(
             '- "solution_steps": die Lösung als nummerierte Einzelschritte, abgeleitet aus dem Lösungsverlauf/den Kommentaren. ' +
             "Menüpunkte/UI-Begriffe in Markdown fett hervorheben (**so**). Literale Befehle, Dateipfade, Konfigurationswerte, " +
             "IP-Adressen und Fehlercodes IMMER in Backticks setzen (`so`), niemals fett. Erfinde KEINE Schritte, die nicht im " +
-            "Text stehen oder sich zwingend daraus ergeben.\n" +
+            "Text stehen oder sich zwingend daraus ergeben. Enthält der Text keinen Lösungsverlauf (nur die Problembeschreibung), " +
+            'gib genau einen Schritt zurück: "Lösungsweg aus dem Ticket ergänzen" — keine allgemeinen Ratschläge.\n' +
             '- "tags": maximal 5 Stichworte. Das ERSTE Tag ist immer die Marke/das Produkt, falls erkennbar, sonst das Hauptsystem.\n' +
             '- "possible_duplicate_of": falls einer der folgenden bestehenden Einträge inhaltlich (nicht nur wortgleich) das gleiche ' +
             "Problem behandelt, gib dessen exakten Titel als String zurück, sonst null.\n\n" +
