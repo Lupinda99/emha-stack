@@ -150,6 +150,18 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
 /* Dialoge mit Auswahl-Liste dürfen etwas breiter sein als das Standard-Formular. */
 .dialog-card.is-wide { max-width: 640px; }
 
+/* --- Zeitplan-Dialog: Kundenauswahl als scrollbare Ankreuzliste (viele Kunden, wenig Platz) --- */
+.pick-checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
 /* --- Arbeitsmodus: ein Schritt pro Bildschirm (UX-Konzept 8) --------------------------------- */
 .work-mode { max-width: 640px; margin: 0 auto; }
 .work-head { margin: var(--space-4) 0; }

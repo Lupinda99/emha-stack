@@ -740,6 +740,10 @@ services:
       TICKETS_IMAP_FOLDER: ${TICKETS_IMAP_FOLDER:-}
       # Optional: KI-Assistent im Ticket (ohne Schluessel 503 mit Meldung, wie know/doku).
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Paket J (Ausbau-Runde 2026-09-24): "Runbook starten" aus der Ticketakte und der verlinkte
+      # Durchlauf mit Fortschritt. Auth ueber CUSTOMERS_INTERNAL_SECRET (oben, kein neues Geheimnis),
+      # nur die Basis-URL ist neu (tickets/lib/runbooks-client.js).
+      RUNBOOKS_URL: http://runbooks:3000
     volumes:
       - tickets_data:/data
     networks:
@@ -764,6 +768,12 @@ services:
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       PUBLIC_BASE_URL: https://runbooks.${DOMAIN}
+      # Paket J: Benachrichtigung bei automatisch (per Zeitplan) gestarteten Durchlaeufen, Client
+      # lib/stack-mail.js (Kopie von settings/client/, wie tickets/status/share/doku/go). Vorher
+      # hatte runbooks weder SETTINGS_INTERNAL_SECRET noch SETTINGS_URL — beide Werte existieren
+      # bereits als Secret/URL fuer die anderen Apps, hier nur neu verdrahtet, kein neues Geheimnis.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
     volumes:
       - runbooks_data:/data
     networks:
