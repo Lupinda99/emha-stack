@@ -125,7 +125,7 @@ function getJson(url, headers = {}, timeoutMs = 30000) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function tokens(s) {
-  return new Set(String(s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").split(" ").filter((t) => t.length > 1 && !["the", "for", "and", "inc", "ltd", "gmbh", "corporation", "corp", "software", "llc"].includes(t)));
+  return new Set(String(s || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").split(" ").filter((t) => t.length > 1 && !["the", "for", "and", "inc", "ltd", "gmbh", "corporation", "corp", "software", "llc", "release", "version", "setup"].includes(t)));
 }
 
 // Welcher CPE passt zu diesem Programm? keywordSearch liefert Kandidaten; genommen wird der, dessen
@@ -135,6 +135,7 @@ function pickCpe(nameKeyValue, publisher, products) {
   const want = tokens(nameKeyValue);
   if (!want.size) return null;
   const pub = String(publisher || "").toLowerCase();
+  const pubFlat = pub.replace(/[^a-z0-9]/g, "");   // "Node.js Foundation" → "nodejsfoundation" (Hersteller "nodejs")
   let best = null;
   for (const p of products || []) {
     const cpe = p?.cpe;
@@ -145,7 +146,7 @@ function pickCpe(nameKeyValue, publisher, products) {
     const title = (cpe.titles || []).find((t) => t.lang === "en")?.title || "";
     const have = tokens(`${title} ${product.replace(/_/g, " ")}`);
     const covered = [...want].filter((t) => have.has(t)).length / want.size;
-    const vendorOk = vendor.split("_").some((v) => v.length > 2 && pub.includes(v)) || want.has(vendor);
+    const vendorOk = vendor.split("_").some((v) => v.length > 2 && (pub.includes(v) || pubFlat.includes(v.replace(/[^a-z0-9]/g, "")))) || want.has(vendor);
     const score = covered + (vendorOk ? 0.5 : 0);
     if (covered >= 0.75 && vendorOk && (!best || score > best.score)) best = { vendor, product, title, score };
   }
