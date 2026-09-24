@@ -242,7 +242,7 @@ eingegebenes Skript.
 
 ### Herkunft und Versionsvergleich
 
-Migration `032_script_library_adoption.sql` fügt `rmm_scripts.library_id` und
+Migration `033_script_library_adoption.sql` fügt `rmm_scripts.library_id` und
 `.library_version` hinzu (beide `NULL` bei einem selbst angelegten Skript). Beim Übernehmen wird
 die Bibliotheks-`id`/`version` gespeichert; `library.isOutdated(adoptedVersion, currentVersion)`
 vergleicht das gegen die aktuelle `index.json`-Version desselben Eintrags.
