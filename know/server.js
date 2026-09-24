@@ -30,6 +30,7 @@ const { buildAttentionItems } = require("./lib/attention");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
+const { validateTicketPayload, buildRawInput, fallbackStructured } = require("./lib/ticketEntry");
 
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
@@ -258,6 +259,120 @@ app.get("/api/internal/attention", async (req, res) => {
     res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
+
+// "Als Wissensartikel übernehmen" (tickets, Mehr-Menü eines gelösten/geschlossenen Tickets --
+// Ausbau-Playbook Paket B "know-aus-ticket"): tickets schickt Titel/Beschreibung/Kommentare EINES
+// EIGENEN Tickets -- nie Zeitbuchungen, nie Anhänge, die kennt dieser Pfad gar nicht --, know lässt
+// daraus wie beim manuellen "Strukturieren lassen" im Composer (/api/structure oben) einen Entwurf
+// bauen und legt ihn an. Sichtbarkeit "kunde" mit dem Kunden des Tickets, wenn tickets einen
+// mitschickt (zentrale ID UND Name, siehe lib/ticketEntry.validateTicketPayload), sonst "intern" --
+// know entscheidet selbst über visibility/customer_central_id wie überall sonst in diesem Modul,
+// tickets liefert nur die Kundendaten.
+//
+// Ohne ANTHROPIC_API_KEY (frische Installation, Bauregel/CLAUDE.md "Ohne ANTHROPIC_API_KEY: Eintrag
+// ohne KI aus Titel/Text anlegen") und wenn die KI-Antwort einmal nicht verwertbar ist, entsteht
+// trotzdem ein Eintrag -- lib/ticketEntry.fallbackStructured() baut ihn direkt aus Titel/Text. Ein
+// Fehlschlag hier bedeutet für den Nutzer in tickets sonst "Knopf gedrückt, nichts passiert".
+const TICKET_ENTRY_LIMIT = 10;
+app.post(
+  "/api/internal/entries/from-ticket",
+  express.json({ limit: "256kb" }),
+  rateLimit.perUser(TICKET_ENTRY_LIMIT, "ticket-entry", internalAsker),
+  async (req, res) => {
+    const parsed = validateTicketPayload(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const { title, description, comments, customer, ticket } = parsed.value;
+    const rawInput = buildRawInput({ title, description, comments });
+
+    let structured = null;
+    if (anthropicGuard.isConfigured()) {
+      try {
+        const recent = await pool.query(`SELECT title, tags FROM entries ORDER BY created_at DESC LIMIT 30`);
+        const recentContext = recent.rows.map((r) => `- ${r.title} [${(r.tags || []).join(", ")}]`).join("\n");
+        const msg = await anthropic.messages.create({
+          model: "claude-haiku-4-5-20251001",
+          max_tokens: 1500,
+          system:
+            "Du strukturierst ein gelöstes/geschlossenes IT-Support-Ticket eines IT-Dienstleisters/Systemhauses " +
+            "(Telefonanlagen/VoIP, Windows-Systeme, Netzwerk, Hardware, Drucker, Microsoft 365, Sicherheit etc.) " +
+            "in ein festes JSON-Format für die Wissensdatenbank. Der Text besteht aus Ticket-Titel, " +
+            "Problembeschreibung und den Kommentaren/dem Lösungsverlauf. " +
+            "Antworte AUSSCHLIESSLICH mit validem JSON, keine Erklärungen, kein Markdown-Codeblock drumherum.\n\n" +
+            "Regeln:\n" +
+            '- "title": max. 70 Zeichen, Format "System – Problem", z.B. "3CX – SIP-Trunk registriert sich nicht"\n' +
+            `- "category": eine aus: ${CATEGORIES.join(", ")}\n` +
+            '- "context": PFLICHTFELD, niemals leer. 1-2 Sätze, die das Problem/Symptom beschreiben -- WIE es sich zeigt bzw. WANN es auftritt.\n' +
+            '- "solution_steps": die Lösung als nummerierte Einzelschritte, abgeleitet aus dem Lösungsverlauf/den Kommentaren. ' +
+            "Menüpunkte/UI-Begriffe in Markdown fett hervorheben (**so**). Literale Befehle, Dateipfade, Konfigurationswerte, " +
+            "IP-Adressen und Fehlercodes IMMER in Backticks setzen (`so`), niemals fett. Erfinde KEINE Schritte, die nicht im " +
+            "Text stehen oder sich zwingend daraus ergeben.\n" +
+            '- "tags": maximal 5 Stichworte. Das ERSTE Tag ist immer die Marke/das Produkt, falls erkennbar, sonst das Hauptsystem.\n' +
+            '- "possible_duplicate_of": falls einer der folgenden bestehenden Einträge inhaltlich (nicht nur wortgleich) das gleiche ' +
+            "Problem behandelt, gib dessen exakten Titel als String zurück, sonst null.\n\n" +
+            "Bestehende Einträge (nur Titel + Tags, zum Abgleich):\n" +
+            (recentContext || "(noch keine vorhanden)") +
+            '\n\nFormat: {"title": string, "category": string, "context": string, "solution_steps": string[], "tags": string[], "possible_duplicate_of": string|null}',
+          messages: [{ role: "user", content: rawInput }],
+        });
+        const raw = msg.content[0].text.trim();
+        structured = normalizeStructured(parseModelJson(raw));
+        if (!structured) console.error("entries/from-ticket JSON parse failed, raw model output was:", raw);
+      } catch (err) {
+        console.error("entries/from-ticket AI error", err);
+        structured = null;
+      }
+    }
+    // Degradiert statt zu scheitern (kein Key ODER Modellantwort nicht verwertbar): ein einfacher
+    // Entwurf direkt aus Titel/Text ist besser als ein Fehlschlag ohne jedes Ergebnis.
+    if (!structured) structured = fallbackStructured({ title, description, comments }, rawInput);
+
+    const vis = customer ? { visibility: "kunde", customer: customer.name } : { visibility: "intern", customer: "" };
+    const centralId = normalizeCustomerCentralId(vis.visibility, customer ? customer.centralId : null);
+
+    // Ablehnender Schritt VOR dem Persistieren (Bauregel 16) -- derselbe wie /api/entries oben,
+    // damit eine KI-Antwort, die trotz normalizeStructured() irgendwie unbrauchbar durchrutscht,
+    // nicht als kaputter Datensatz landet.
+    const input = validateEntryInput({
+      title: structured.title,
+      category: structured.category,
+      tags: structured.tags,
+      context: structured.context,
+      solution_steps: structured.solution_steps,
+      raw_input: rawInput,
+    });
+    if (input.error) {
+      console.error("entries/from-ticket validation failed after structuring:", input.error);
+      return res.status(502).json({ error: "Die Strukturierung ergab keinen verwertbaren Entwurf, bitte erneut versuchen." });
+    }
+    const v = input.value;
+    const askedBy = headerUtf8(req, "X-Asked-By").slice(0, 200);
+    const createdBy = `${askedBy || "unbekannt"}${ticket.number ? ` (Ticket ${ticket.number})` : ""}`.slice(0, 200);
+    try {
+      const result = await pool.query(
+        `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, title`,
+        [
+          v.title,
+          v.category || "Sonstiges",
+          v.tags,
+          v.context,
+          JSON.stringify(v.solution_steps),
+          v.raw_input,
+          createdBy,
+          vis.visibility,
+          vis.customer,
+          centralId,
+          getTemplate("stoerung_loesung").key,
+        ]
+      );
+      const row = result.rows[0];
+      res.json({ entry: { id: row.id, title: row.title, url: searchEntryUrl(PUBLIC_BASE_URL, row.id) } });
+    } catch (err) {
+      console.error("entries/from-ticket insert error", err);
+      res.status(500).json({ error: "Anlegen fehlgeschlagen" });
+    }
+  }
+);
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy

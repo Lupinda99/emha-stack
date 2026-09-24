@@ -1928,6 +1928,7 @@ function eventTextFor(e) {
   if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
+  if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
   return e.kind;
@@ -2120,6 +2121,16 @@ function foldHtml(id, title, count, bodyHtml, { open = false } = {}) {
 
 function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
   const pdfUrl = `/api/reports/leistungsnachweis?${new URLSearchParams({ customerId: t.customerId, ticketId: t.id, from: "2000-01-01", to: todayIso(), format: "pdf" })}`;
+  // "Als Wissensartikel übernehmen" (Ausbau-Playbook Paket B): nur an gelösten/geschlossenen
+  // Tickets sinnvoll -- vorher gibt es meist noch keinen fertigen Lösungsweg zum Übernehmen. Schon
+  // ein Eintrag draus entstanden (t.knowEntryId): statt der Aktion ein fertiger Link, kein zweiter
+  // Versuch aus Versehen.
+  const isClosed = t.status === "geloest" || t.status === "geschlossen";
+  const knowEntryItem = !isClosed
+    ? ""
+    : t.knowEntryId
+    ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}" target="_blank" rel="noopener">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
+    : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in know</span></button>`;
   return `
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
     <button type="button" class="menu-item" role="menuitem" id="m-edit">Bearbeiten</button>
@@ -2133,8 +2144,9 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-status-link"${t.statusUrl ? "" : " disabled"}>Statuslink kopieren</button>
     <a class="menu-item" role="menuitem" href="${escapeHtml(pdfUrl)}" download>Leistungsnachweis dieses Tickets<span class="menu-hint">PDF, alle Tätigkeiten</span></a>
-    ${knowUrl || runbooksUrl ? '<div class="menu-sep" role="separator"></div>' : ""}
-    ${knowUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(knowUrl)}">Aus Ticket dokumentieren<span class="menu-hint">neuer Wissenseintrag</span></a>` : ""}
+    ${knowEntryItem || knowUrl || runbooksUrl ? '<div class="menu-sep" role="separator"></div>' : ""}
+    ${knowEntryItem}
+    ${knowUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(knowUrl)}">Aus Ticket dokumentieren<span class="menu-hint">neuer Wissenseintrag, von Hand</span></a>` : ""}
     ${runbooksUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(runbooksUrl)}">Runbook empfehlen</a>` : ""}`;
 }
 
@@ -2479,6 +2491,28 @@ async function renderTicketDetail(id) {
       setAutosave("saved", "Statuslink kopiert.");
     } catch {
       showStatusError("Kopieren nicht möglich — der Link steht in der Seitenspalte.");
+    }
+  });
+  // "Als Wissensartikel übernehmen" (nur sichtbar an gelösten/geschlossenen Tickets ohne
+  // vorhandenen Eintrag, siehe ticketMenuItemsHtml): know braucht ein paar Sekunden für die
+  // KI-Strukturierung, deshalb erst eine Rückfrage (kostenpflichtiger Modellaufruf, dieselbe
+  // Art Rückfrage wie vorm Lösen/Schließen), dann ein Hinweis, dass es dauert.
+  document.getElementById("m-know-entry")?.addEventListener("click", async () => {
+    if (
+      !(await window.stackDialog.confirm(
+        `„${t.title}“ als Wissensartikel übernehmen? know erstellt daraus per KI einen Entwurf (Sichtbarkeit „kunde“/„intern“ je nachdem, ob das Ticket einen Kunden hat).`,
+        { title: "Wissensartikel anlegen", confirmLabel: "Übernehmen" }
+      ))
+    )
+      return;
+    window.stackDialog.notice("Wissensartikel wird erstellt — das kann einen Moment dauern …");
+    try {
+      const result = await api(`/api/tickets/${t.id}/know-entry`, { method: "POST" });
+      flash("Wissensartikel angelegt — im Mehr-Menü verlinkt.");
+      render();
+      if (result.entry && result.entry.url) window.open(result.entry.url, "_blank", "noopener");
+    } catch (err) {
+      window.stackDialog.error(err.message);
     }
   });
 

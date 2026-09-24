@@ -573,6 +573,21 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-24 (Ausbau-Playbook Paket B "know-aus-ticket"): "Als Wissensartikel übernehmen" im
+  // Mehr-Menü eines gelösten/geschlossenen Tickets. Nur ADD COLUMN -- ein Ticket verweist auf
+  // höchstens EINEN daraus entstandenen know-Eintrag (kein eigenes Verknüpfungstable nötig, siehe
+  // ticket_links, das ist für Verknüpfungen zwischen Tickets untereinander). NULL heißt "noch kein
+  // Artikel daraus angelegt", die Aktion im Mehr-Menü zeigt dann "Als Wissensartikel übernehmen",
+  // sonst "Wissensartikel öffnen" (Link aus know_entry_url).
+  {
+    version: 13,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE tickets ADD COLUMN know_entry_id INTEGER;
+        ALTER TABLE tickets ADD COLUMN know_entry_url TEXT;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
