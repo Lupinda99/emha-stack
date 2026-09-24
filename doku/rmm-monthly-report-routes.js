@@ -1,0 +1,424 @@
+// rmm-monthly-report-routes.js — RMM-Monatsbericht je Kunde (Ausbau-Playbook 2026-09-24, Paket E).
+//
+// PDF mit Logos (pdfHeaderBand), abrufbar in der RMM-Ansicht eines Kunden ("Monatsbericht" im
+// Mehr-Menü) und als ZIP für alle Kunden in der RMM-Übersicht. Automatischer Versand am 1. jedes
+// Monats an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus, Muster wie
+// lib/deadline-digest.js) — createMonthlyReportJob().
+//
+// Datengrundlage ausschließlich vorhandene RMM-Tabellen (Migrationen 003–030), keine neue Tabelle,
+// keine Migration: Geräte/Kontakt aus rmm_agents + der jeweils letzte rmm_device_metrics-Wert,
+// Patchstand aus rmm_device_patches, Alarme aus rmm_alerts. Kunden im Papierkorb (deleted_at) und
+// widerrufene Agenten (status = 'revoked') bleiben draußen — wie im Compliance-Bericht
+// (rmm-report.js), dessen Konventionen (LAST_CONTACT, Rechte) dieser Bericht übernimmt.
+"use strict";
+// archiver wird erst in register() geladen (nicht hier oben): rmm-monthly-report-routes.test.js
+// braucht nur createMonthlyReportJob/inSendWindow und läuft ohne node_modules (Playbook-Testlauf
+// im nackten node:24-alpine) — ein Require auf Modulebene würde das brechen, obwohl der Test die
+// ZIP-Route nie aufruft. Gleiches Muster wie rmm-report.js, das ganz ohne npm-Abhängigkeit auskommt.
+const R = require("./lib/rmm-monthly-report");
+const { attachmentHeader } = require("./lib/content-disposition");
+const rateLimit = require("./rate-limit");
+
+const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
+const ALERT_STATUS_LABEL = { open: "Offen", acknowledged: "Bestätigt", resolved: "Behoben", suppressed: "Unterdrückt" };
+const EVENT = "doku.rmm_report_monthly";
+const TICK_MS = 10 * 60 * 1000;
+
+async function customerFor(db, id) {
+  const { rows } = await db.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [id]);
+  return rows[0] || null;
+}
+
+// Alle Kunden mit mindestens einem nicht widerrufenen Agenten — dieselbe Abfrage wie
+// buildOverview() in rmm-report.js, hier eigenständig, damit rmm-monthly-report-routes.js keine
+// Abhängigkeit zu rmm-report.js braucht.
+async function customersWithAgents(db) {
+  // GROUP BY statt DISTINCT: bei SELECT DISTINCT muss jeder ORDER-BY-Ausdruck in der Auswahlliste
+  // stehen, lower(c.name) tut das nicht (Postgres-Fehler 42P10) — GROUP BY hat diese Einschränkung
+  // nicht, solange c.name (wie hier) selbst gruppiert ist.
+  const { rows } = await db.query(
+    `SELECT c.id, c.name FROM customers c
+       JOIN rmm_agents a ON a.customer_id = c.id AND a.status <> 'revoked'
+      WHERE c.deleted_at IS NULL
+      GROUP BY c.id, c.name
+      ORDER BY lower(c.name)`
+  );
+  return rows;
+}
+
+async function agentsWithData(db, customerId, bounds) {
+  const { rows } = await db.query(
+    `SELECT a.id AS agent_id, a.hostname, a.os, l.name AS location_name, ${LAST_CONTACT("a")} AS last_contact,
+            m.defender_ok, m.bitlocker, m.disks, m.collected_at AS metrics_at,
+            pend.open AS patches_open, pend.critical AS patches_critical, pend.failed AS patches_failed,
+            inst.installed AS patches_installed_month
+       FROM rmm_agents a
+       LEFT JOIN locations l ON l.id = a.location_id
+       LEFT JOIN LATERAL (
+         SELECT * FROM rmm_device_metrics dm
+          WHERE a.general_device_id IS NOT NULL AND dm.general_device_id = a.general_device_id
+          ORDER BY dm.collected_at DESC LIMIT 1) m ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*) FILTER (WHERE dp.status IN ('detected', 'installing'))::int AS open,
+                count(*) FILTER (WHERE dp.status IN ('detected', 'installing') AND dp.severity = 'Critical')::int AS critical,
+                count(*) FILTER (WHERE dp.status = 'failed')::int AS failed
+           FROM rmm_device_patches dp WHERE dp.agent_id = a.id) pend ON true
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS installed FROM rmm_device_patches dp
+          WHERE dp.agent_id = a.id AND dp.status IN ('installed', 'reboot_required')
+            AND dp.installed_at >= $2 AND dp.installed_at < $3) inst ON true
+      WHERE a.customer_id = $1 AND a.status <> 'revoked'
+      ORDER BY lower(a.hostname)`,
+    [customerId, bounds.start, bounds.end]
+  );
+  return rows;
+}
+
+async function alertStats(db, customerId, bounds) {
+  const [monthRes, openRes, listRes] = await Promise.all([
+    db.query(
+      `SELECT severity, count(*)::int AS n FROM rmm_alerts
+        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3 GROUP BY severity`,
+      [customerId, bounds.start, bounds.end]
+    ),
+    db.query(
+      `SELECT severity, count(*)::int AS n FROM rmm_alerts
+        WHERE customer_id = $1 AND status IN ('open', 'acknowledged') GROUP BY severity`,
+      [customerId]
+    ),
+    // Für die Alarmtabelle im PDF — auf 200 begrenzt, damit ein sehr unruhiger Monat den Bericht
+    // nicht sprengt; die Summen oben zählen trotzdem alle.
+    db.query(
+      `SELECT device_name, title, severity, status, opened_at FROM rmm_alerts
+        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3
+        ORDER BY opened_at DESC LIMIT 200`,
+      [customerId, bounds.start, bounds.end]
+    ),
+  ]);
+  const byMonthSeverity = {};
+  let monthTotal = 0;
+  for (const r of monthRes.rows) { byMonthSeverity[r.severity] = r.n; monthTotal += r.n; }
+  const byOpenSeverity = {};
+  let openNow = 0;
+  for (const r of openRes.rows) { byOpenSeverity[r.severity] = r.n; openNow += r.n; }
+  return { byMonthSeverity, monthTotal, byOpenSeverity, openNow, list: listRes.rows };
+}
+
+async function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {}) {
+  const customer = await customerFor(db, customerId);
+  if (!customer) return null;
+  const bounds = R.monthBounds(monthKey);
+  const [agentRows, alerts] = await Promise.all([
+    agentsWithData(db, customerId, bounds),
+    alertStats(db, customerId, bounds),
+  ]);
+
+  const devices = agentRows.map((row) => ({
+    agentId: row.agent_id,
+    hostname: row.hostname,
+    os: row.os,
+    location: row.location_name || "",
+    lastContact: row.last_contact,
+    online: R.classifyOnline(row.last_contact, now),
+    patches: {
+      open: row.patches_open || 0,
+      critical: row.patches_critical || 0,
+      failed: row.patches_failed || 0,
+      installedMonth: row.patches_installed_month || 0,
+    },
+    disk: R.diskWarnings(row.disks),
+    defender: R.boolStatus(row.defender_ok, "aktiv", "nicht aktiv"),
+    bitlocker: R.bitlockerStatus(row.bitlocker),
+    metricsAt: row.metrics_at,
+  }));
+
+  const diskRows = [];
+  for (const d of devices) for (const w of d.disk) diskRows.push({ hostname: d.hostname, ...w });
+
+  return {
+    customer,
+    month: monthKey,
+    monthLabel: R.monthLabel(monthKey),
+    generatedAt: new Date(now).toISOString(),
+    devices: {
+      total: devices.length,
+      online: devices.filter((d) => d.online.state === "online").length,
+      offline: devices.filter((d) => d.online.state === "offline").length,
+      unknown: devices.filter((d) => d.online.state === "unknown").length,
+      list: devices,
+    },
+    patching: {
+      installedTotal: devices.reduce((s, d) => s + d.patches.installedMonth, 0),
+      openTotal: devices.reduce((s, d) => s + d.patches.open, 0),
+      criticalTotal: devices.reduce((s, d) => s + d.patches.critical, 0),
+      failedTotal: devices.reduce((s, d) => s + d.patches.failed, 0),
+    },
+    alerts,
+    disk: { count: diskRows.length, rows: diskRows },
+  };
+}
+
+// --- PDF ----------------------------------------------------------------------------------------
+// Hochformat, Übersicht oben, dann Abschnitte — wie vom Auftrag verlangt. Nutzt ausschließlich die
+// PDF-Hilfen aus server.js (per DI, siehe register()), keine eigene Zeichenlogik.
+async function buildReportPdf(pdf, report) {
+  const { newDoc, headerBand, footer, toBuffer, table, sectionHeading, margin, colors, brandingFor } = pdf;
+  const doc = newDoc("portrait");
+  if (brandingFor) doc.stackBranding = await brandingFor(report.customer.id);
+  // Die Sammelzusage MUSS vor dem ersten Schreiben stehen (siehe documentPdfBuffer in
+  // documents-routes.js für dieselbe Reihenfolge und Begründung).
+  const bufferPromise = toBuffer(doc);
+  const width = doc.page.width - margin * 2;
+  headerBand(doc, "RMM-Monatsbericht", `${report.customer.name} · ${report.monthLabel}`);
+
+  sectionHeading(doc, "Übersicht");
+  const bySeverity = R.SEVERITY_ORDER.filter((s) => report.alerts.byMonthSeverity[s])
+    .map((s) => `${report.alerts.byMonthSeverity[s]} ${R.SEVERITY_LABEL[s]}`)
+    .join(", ");
+  const kpis = [
+    `Geräte: ${report.devices.total} (${report.devices.online} online, ${report.devices.offline} offline${
+      report.devices.unknown ? `, ${report.devices.unknown} ohne Meldung` : ""
+    })`,
+    `Updates installiert im Monat: ${report.patching.installedTotal}`,
+    `Updates ausstehend: ${report.patching.openTotal}${report.patching.criticalTotal ? ` (davon ${report.patching.criticalTotal} kritisch)` : ""}, fehlgeschlagen: ${report.patching.failedTotal}`,
+    `Alarme im Monat: ${report.alerts.monthTotal}${bySeverity ? ` (${bySeverity})` : ""}, aktuell offen: ${report.alerts.openNow}`,
+    `Speicherplatz knapp: ${report.disk.count} Laufwerk${report.disk.count === 1 ? "" : "e"}`,
+  ];
+  doc.font("Body").fontSize(9.5).fillColor(colors.text);
+  for (const line of kpis) {
+    doc.text(line, margin, doc.y, { width });
+    doc.moveDown(0.25);
+  }
+
+  sectionHeading(doc, "Geräte");
+  table(doc, {
+    x: margin, width,
+    columns: [
+      { label: "Gerät", weight: 3 }, { label: "Standort", weight: 2 }, { label: "Betriebssystem", weight: 3 },
+      { label: "Status", weight: 2 }, { label: "Zuletzt gesehen", weight: 2 },
+    ],
+    rows: report.devices.list.map((d) => ({
+      cells: [
+        d.hostname, d.location, d.os,
+        d.online.state === "online" ? "Online" : d.online.state === "offline" ? "Offline" : "Unbekannt",
+        d.online.label,
+      ],
+    })),
+  });
+
+  sectionHeading(doc, "Patchstand");
+  table(doc, {
+    x: margin, width,
+    columns: [
+      { label: "Gerät", weight: 3 }, { label: "Ausstehend", weight: 2 }, { label: "Kritisch", weight: 2 },
+      { label: "Fehlgeschlagen", weight: 2 }, { label: "Installiert im Monat", weight: 2 },
+    ],
+    rows: report.devices.list.map((d) => ({
+      cells: [d.hostname, d.patches.open, d.patches.critical, d.patches.failed, d.patches.installedMonth],
+    })),
+  });
+
+  sectionHeading(doc, "Speicherplatz knapp");
+  table(doc, {
+    x: margin, width,
+    columns: [{ label: "Gerät", weight: 3 }, { label: "Laufwerk", weight: 2 }, { label: "Frei", weight: 3 }, { label: "Status", weight: 2 }],
+    rows: report.disk.rows.map((r) => ({
+      cells: [r.hostname, r.drive, `${Math.round(r.pct)} % (${r.freeGb.toFixed(1)} / ${r.totalGb.toFixed(1)} GB)`, r.status === "fail" ? "Kritisch" : "Warnung"],
+    })),
+  });
+
+  sectionHeading(doc, "Sicherheit");
+  table(doc, {
+    x: margin, width,
+    columns: [{ label: "Gerät", weight: 3 }, { label: "Virenschutz", weight: 2 }, { label: "Verschlüsselung", weight: 2 }],
+    rows: report.devices.list.map((d) => ({ cells: [d.hostname, d.defender.label, d.bitlocker.label] })),
+  });
+
+  sectionHeading(doc, "Alarme im Monat");
+  table(doc, {
+    x: margin, width,
+    columns: [
+      { label: "Gerät", weight: 2 }, { label: "Titel", weight: 4 }, { label: "Schwere", weight: 2 },
+      { label: "Status", weight: 2 }, { label: "Geöffnet", weight: 2 },
+    ],
+    rows: report.alerts.list.map((a) => ({
+      cells: [
+        a.device_name || "–", a.title, R.SEVERITY_LABEL[a.severity] || a.severity,
+        ALERT_STATUS_LABEL[a.status] || a.status, new Date(a.opened_at).toLocaleString("de-DE"),
+      ],
+    })),
+  });
+  if (report.alerts.monthTotal > report.alerts.list.length) {
+    doc.font("Body").fontSize(7.5).fillColor(colors.muted)
+      .text(`Zeigt die neuesten ${report.alerts.list.length} von ${report.alerts.monthTotal} Alarmen.`, margin, doc.y, { width });
+  }
+
+  footer(doc);
+  doc.end();
+  return bufferPromise;
+}
+
+// --- HTTP-Routen ----------------------------------------------------------------------------------
+function register(app, { pool, requirePermission, logAudit, currentUser, pdf }) {
+  const archiver = require("archiver");
+  function resolveMonth(req, res) {
+    const raw = req.query.month;
+    const key = raw ? String(raw) : R.previousMonthKey();
+    if (!R.parseMonthKey(key)) {
+      res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein." });
+      return null;
+    }
+    if (R.isFutureMonth(key)) {
+      res.status(400).json({ error: "Monat liegt in der Zukunft." });
+      return null;
+    }
+    return key;
+  }
+
+  app.get(
+    "/api/customers/:id/rmm-monthly-report",
+    rateLimit.perUser(10, "rmm-monthly-report", currentUser),
+    async (req, res) => {
+      if (!requirePermission(req, res, "rmm.view")) return;
+      const month = resolveMonth(req, res);
+      if (!month) return;
+      try {
+        const report = await buildMonthlyReport(pool, Number(req.params.id), month);
+        if (!report) return res.status(404).json({ error: "Kunde nicht gefunden." });
+        const buffer = await buildReportPdf(pdf, report);
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Disposition", attachmentHeader(R.reportFileName(report.customer.name, month)));
+        await logAudit(pool, {
+          customerId: report.customer.id, customerName: report.customer.name, entityType: "rmm_report",
+          entityName: report.customer.name, action: "export",
+          detail: `RMM-Monatsbericht PDF (${report.monthLabel}, ${report.devices.total} Geräte)`, actor: currentUser(req),
+        });
+        res.send(buffer);
+      } catch (err) {
+        console.error("rmm-monthly-report error", err);
+        if (!res.headersSent) res.status(500).json({ error: "Bericht konnte nicht erstellt werden." });
+      }
+    }
+  );
+
+  app.get(
+    "/api/rmm/monthly-reports.zip",
+    rateLimit.perUser(3, "rmm-monthly-report-zip", currentUser),
+    async (req, res) => {
+      if (!requirePermission(req, res, "rmm.view")) return;
+      const month = resolveMonth(req, res);
+      if (!month) return;
+      try {
+        const customers = await customersWithAgents(pool);
+        const files = [];
+        for (const c of customers) {
+          const report = await buildMonthlyReport(pool, c.id, month);
+          if (!report || !report.devices.total) continue;
+          const buffer = await buildReportPdf(pdf, report);
+          files.push({ name: R.reportFileName(report.customer.name, month), buffer });
+        }
+        res.setHeader("Content-Type", "application/zip");
+        res.setHeader("Content-Disposition", attachmentHeader(`RMM-Monatsberichte_${month}.zip`));
+        const archive = archiver("zip", { zlib: { level: 6 } });
+        archive.on("error", (err) => {
+          console.error("rmm-monthly-report zip error", err);
+          if (!res.headersSent) res.status(500).end();
+        });
+        archive.pipe(res);
+        for (const f of files) archive.append(f.buffer, { name: f.name });
+        await archive.finalize();
+        await logAudit(pool, {
+          entityType: "rmm_report", entityName: `Monatsberichte ${month}`, action: "export",
+          detail: `RMM-Monatsberichte als ZIP (${R.monthLabel(month)}, ${files.length} Kunden)`, actor: currentUser(req),
+        });
+      } catch (err) {
+        console.error("rmm-monthly-report zip error", err);
+        if (!res.headersSent) res.status(500).json({ error: "Export fehlgeschlagen." });
+      }
+    }
+  );
+}
+
+// --- Automatischer Versand ------------------------------------------------------------------------
+// Am 1. jedes Monats früh an Abonnenten von `doku.rmm_report_monthly` (Vorgabe: aus). Muster wie
+// createDigestJob in lib/deadline-digest.js: Zeitfenster + Monatsmerker im Speicher (ein
+// doku-Prozess), zusätzlich schützt settings selbst per dedupeKey eine Stunde lang gegen
+// Doppelversand desselben Kunden. Kein Versand an Kundenadressen (nur `recipients.groups`).
+function inSendWindow(now) {
+  const p = R.berlinParts(now);
+  return p.day === 1 && p.hour >= 6 && p.hour < 8;
+}
+
+// Nimmt Datenbank/PDF ausschließlich über injizierte Funktionen entgegen (statt `pool`/`pdf`
+// direkt zu benutzen) — dieselbe Trennung wie `collectDeps` in lib/deadline-digest.js, damit sich
+// Zeitfenster, Monatsmerker und die Versandschleife selbst ohne Datenbank testen lassen
+// (rmm-monthly-report-routes.test.js). register() unten verdrahtet die echten Funktionen.
+function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, baseUrl, log = console }) {
+  let lastMonth = null;
+  let running = false;
+
+  async function runOnce({ now = Date.now(), force = false } = {}) {
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return { skipped: "kein-secret" };
+    if (!force && !inSendWindow(now)) return { skipped: "ausserhalb-fenster" };
+    const month = R.previousMonthKey(now);
+    if (!force && lastMonth === month) return { skipped: "schon-gesendet" };
+    if (running) return { skipped: "laeuft" };
+    running = true;
+    try {
+      const customers = await listCustomers();
+      let sentCustomers = 0;
+      let sentMails = 0;
+      let allOk = true;
+      for (const c of customers) {
+        const report = await buildReport(c.id, month, { now });
+        if (!report || !report.devices.total) continue;
+        const buffer = await buildPdf(report);
+        const payload = {
+          app: "doku",
+          event: EVENT,
+          recipients: { groups: ["tool-doku"] },
+          subject: `RMM-Monatsbericht ${report.customer.name} — ${report.monthLabel}`,
+          text: R.buildMailText(report, { baseUrl }),
+          dedupeKey: `${EVENT}:${month}:${c.id}`,
+          attachments: [{
+            filename: R.reportFileName(report.customer.name, month),
+            contentType: "application/pdf",
+            contentBase64: buffer.toString("base64"),
+          }],
+        };
+        if (baseUrl) payload.url = `${baseUrl}/#/kunden/${c.id}/bericht`;
+        const r = await notify(payload);
+        if (r && r.ok) {
+          sentCustomers += 1;
+          sentMails += r.sent || 0;
+        } else {
+          allOk = false;
+          log.error(`doku: RMM-Monatsbericht (${report.customer.name}) nicht zugestellt: ${(r && r.reason) || "unbekannt"}`);
+        }
+      }
+      // Nur bei vollem Erfolg als erledigt merken — bei einem Fehlschlag versucht es der nächste
+      // Takt im selben Fenster erneut; settings' dedupeKey verhindert dabei doppelte Mails an
+      // bereits erfolgreich beschickte Kunden (wie beim Fristen-Digest).
+      if (allOk) lastMonth = month;
+      return { sent: allOk, month, customers: sentCustomers, mails: sentMails };
+    } catch (err) {
+      log.error("doku: RMM-Monatsbericht fehlgeschlagen:", err.message);
+      return { error: true };
+    } finally {
+      running = false;
+    }
+  }
+
+  function start(intervalMs = TICK_MS) {
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return null;
+    const timer = setInterval(() => { runOnce().catch(() => {}); }, intervalMs);
+    if (typeof timer.unref === "function") timer.unref();
+    return timer;
+  }
+
+  return { runOnce, start };
+}
+
+module.exports = {
+  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob,
+};

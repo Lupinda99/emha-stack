@@ -2,7 +2,9 @@
 //
 // Geladen nach rmm-tools-ui.js (rmmRun, rmmDialog, rmmStatusBadge, rmmErrorHtml, rmmFailureText,
 // RMM_TOOLS, RMM_ICON_REFRESH) und app.js (api, escapeHtml, can, loadingHtml, EYE_ICON, COPY_ICON,
-// wirePasswordInputs).
+// wirePasswordInputs, toolsMenuHtml). Der Monatsbericht-Knopf im Compliance-Bericht ruft
+// openMonthlyReportDialog() aus rmm-monthly-report-ui.js auf — erst zur Laufzeit (Klick), die
+// Ladereihenfolge der beiden Dateien untereinander ist also nur Ordnung, keine Bedingung.
 "use strict";
 
 // Auf einen Job-Befehl warten (Installation dauert Minuten): ein paar Runden, dann aufgeben und
@@ -405,6 +407,7 @@ async function renderRmmReport(customerId) {
       <div class="cluster no-print">
         <a class="btn btn-ghost" href="/api/customers/${r.customer.id}/rmm-report?format=csv" download>CSV</a>
         <button type="button" class="btn btn-ghost" data-print>Drucken</button>
+        ${toolsMenuHtml([{ label: "Monatsbericht", id: "rmm-monthly-report-btn" }], { id: "rmm-report-more" })}
       </div>
     </div>
     ${r.total === 0 ? `<div class="empty-state"><h2>Keine Agenten</h2><p>Für diesen Kunden meldet noch kein Gerät.</p></div>` : `
@@ -429,6 +432,8 @@ async function renderRmmReport(customerId) {
     </section>
     <p class="hint">Konform heißt: kein Kriterium verletzt. „Keine Daten" zählt nicht als Verstoß — der Agent hat den Wert noch nicht gemeldet (Messwerte kommen nur von Geräten, die mit der Doku verknüpft sind).</p>`}`;
   view.querySelector("[data-print]")?.addEventListener("click", () => window.print());
+  // Monatsbericht (rmm-monthly-report-ui.js): Monat wählen, PDF herunterladen.
+  view.querySelector("#rmm-monthly-report-btn")?.addEventListener("click", () => openMonthlyReportDialog(r.customer.id, r.customer.name));
 }
 
 // --- Netzwerksuche: gefundenes Gerät in die Doku übernehmen ----------------------------------------

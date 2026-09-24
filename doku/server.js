@@ -6836,6 +6836,33 @@ documentsRoutes.register(app, {
   },
 });
 
+// --- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E) -----------------------------------
+// Ebenfalls erst hier registriert, aus demselben Grund wie documentsRoutes direkt darüber (TDZ der
+// PDF-Farbkonstanten). Geräte/Patchstand/Alarme/Speicherplatz je Kunde als PDF mit Logos — Route
+// in der RMM-Ansicht eines Kunden und als ZIP für alle Kunden; automatischer Versand am 1. jedes
+// Monats (Muster wie deadlineDigest oben, hier mit eigenen PDF-Abhängigkeiten).
+const rmmMonthlyReportRoutes = require("./rmm-monthly-report-routes");
+const RMM_MONTHLY_REPORT_PDF = {
+  newDoc: pdfNewDoc,
+  headerBand: pdfHeaderBand,
+  brandingFor: pdfBrandingFor,
+  footer: pdfFooter,
+  toBuffer: pdfToBuffer,
+  table: pdfTable,
+  sectionHeading: pdfSectionHeading,
+  margin: PDF_MARGIN,
+  colors: { accent: PDF_ACCENT, accentLight: PDF_ACCENT_LIGHT, text: PDF_TEXT, muted: PDF_MUTED, border: PDF_BORDER },
+};
+rmmMonthlyReportRoutes.register(app, { pool, requirePermission, logAudit, currentUser, pdf: RMM_MONTHLY_REPORT_PDF });
+const rmmMonthlyReportJob = rmmMonthlyReportRoutes.createMonthlyReportJob({
+  listCustomers: () => rmmMonthlyReportRoutes.customersWithAgents(pool),
+  buildReport: (customerId, month, opts) => rmmMonthlyReportRoutes.buildMonthlyReport(pool, customerId, month, opts),
+  buildPdf: (report) => rmmMonthlyReportRoutes.buildReportPdf(RMM_MONTHLY_REPORT_PDF, report),
+  notify: require("./lib/stack-mail").notify,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+});
+rmmMonthlyReportJob.start();
+
 // --- Flexible Assets, Verknüpfungen, Ablauf (2026-09-21) ---------------------------------------
 // expiringLicenses/expiringCredentials reichen die vorhandene Ablauflogik herein, statt sie im
 // neuen Modul ein zweites Mal hinzuschreiben (siehe expiringLicenseRows/expiringCredentialRows
