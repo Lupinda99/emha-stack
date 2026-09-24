@@ -5,6 +5,10 @@ const view = document.getElementById("view");
 let me = { username: "", name: "", email: "", isAdmin: false, brandName: "" };
 let meta = { statuses: ["aktiv", "inaktiv", "interessent"], statusLabels: {}, tagColors: ["grau"], industries: [], apps: [], numberPrefix: "K-", trashDays: 30 };
 let tagsCache = [];
+// Zusatzfelder (Karte „Weitere Angaben" in der Kundenakte). Definitionen kommen von /api/fields
+// (Katalog, gepflegt in settings -> Werkzeuge); die Werte je Kunde stehen in c.customFields.
+let customFieldDefs = [];
+const FIELD_TYPE_LABELS = { text: "Text", multiline: "Mehrzeilig", number: "Zahl", date: "Datum", bool: "Ja/Nein", select: "Auswahl mit Werten", link: "Link" };
 const { KPI_TILES, buildKpis, activityItems, cockpitRow, riskItems } = window.customersKpi;
 
 // textContent/innerHTML escaped nur & < > — Anführungszeichen bleiben stehen. Die Formularfelder
@@ -256,6 +260,15 @@ async function loadTags() {
   return tagsCache;
 }
 
+async function loadFieldDefs() {
+  try {
+    customFieldDefs = (await api("/api/fields")).fields;
+  } catch {
+    customFieldDefs = [];
+  }
+  return customFieldDefs;
+}
+
 async function render() {
   const { tab, id } = parseHash();
   // Alte Adresse der Einstellungen: weiter in die zentralen Einstellungen (replace, damit „Zurück"
@@ -271,7 +284,7 @@ async function render() {
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   if (PAGE_TITLES[tab]) renderHead({ title: PAGE_TITLES[tab], crumb: PAGE_TITLES[tab] });
   try {
-    await loadTags();
+    await Promise.all([loadTags(), loadFieldDefs()]);
     if (tab === "kunden" && id) await renderCustomerDetail(id);
     else if (tab === "kunden") await renderCustomers();
     else if (tab === "abgleich") await renderReconcile();
@@ -491,6 +504,11 @@ async function renderCustomerDetail(id) {
             <p class="notes">${c.notes ? escapeHtml(c.notes) : '<span class="is-empty">Keine Notizen.</span>'}</p>
           </div>
         </section>
+
+        ${customFieldDefs.length ? `<section class="card" data-fold="customfields">
+          <div class="card-head"><h2>Weitere Angaben</h2>${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="customfields-btn">Bearbeiten</button>`}</div>
+          <dl class="facts">${customFieldDefs.map((f) => `<div><dt>${escapeHtml(f.label)}</dt><dd>${renderCustomFieldValue(f, c.customFields[f.key])}</dd></div>`).join("")}</dl>
+        </section>` : ""}
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
         <section class="card card-sm" id="activities-card" data-fold="activities" hidden>
@@ -529,6 +547,7 @@ async function renderCustomerDetail(id) {
   // die IDs bleiben beim Verdrahten erhalten, fold.js verschiebt die Knoten nur.
   window.stackFold?.wire(view, { storageKey: "customers.folds" });
   document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
+  document.getElementById("customfields-btn")?.addEventListener("click", () => openCustomFieldsDialog(c));
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   view.querySelectorAll(".contact-edit").forEach((b) => b.addEventListener("click", () => openContactDialog(c.id, data.contacts.find((k) => k.id === b.dataset.id))));
   view.querySelectorAll(".contact-delete").forEach((b) => b.addEventListener("click", async () => {
@@ -874,6 +893,75 @@ function openTagsDialog(customer) {
   });
 }
 
+// --- Weitere Angaben (Zusatzfelder) ------------------------------------------------------------------
+function renderCustomFieldValue(def, value) {
+  if (value === undefined || value === null || value === "") return '<span class="is-empty">—</span>';
+  if (def.type === "bool") return value ? '<span class="badge badge-ok">✓ Ja</span>' : '<span class="badge">✕ Nein</span>';
+  if (def.type === "date") return escapeHtml(fmtDay(Date.parse(`${value}T00:00:00`)));
+  if (def.type === "link") return `<a href="${escapeHtml(value)}" target="_blank" rel="noopener noreferrer">${escapeHtml(value)} ${EXTERNAL_ICON}</a>`;
+  if (def.type === "multiline") return `<p class="notes">${escapeHtml(value)}</p>`;
+  if (def.type === "number") return `<span class="mono">${escapeHtml(String(value))}</span>`;
+  return escapeHtml(String(value));
+}
+
+function customFieldInputHtml(f, value) {
+  const id = "cf-x-" + f.key;
+  const req = f.required ? ' <span aria-hidden="true">*</span>' : "";
+  const label = `<label for="${id}">${escapeHtml(f.label)}${req}</label>`;
+  if (f.type === "bool") {
+    return `<label class="check"><input type="checkbox" id="${id}" ${value ? "checked" : ""}> ${escapeHtml(f.label)}</label>`;
+  }
+  if (f.type === "multiline") {
+    return field(label, `<textarea id="${id}" rows="3" maxlength="5000">${escapeHtml(value || "")}</textarea>`);
+  }
+  if (f.type === "select") {
+    return field(label, `<select id="${id}"><option value="">– Bitte wählen –</option>${(f.options || []).map((o) => `<option value="${escapeHtml(o)}" ${value === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}</select>`);
+  }
+  if (f.type === "date") {
+    return field(label, `<input id="${id}" type="date" value="${escapeHtml(value || "")}">`);
+  }
+  if (f.type === "number") {
+    return field(label, `<input id="${id}" type="number" step="any" value="${value == null ? "" : escapeHtml(String(value))}">`);
+  }
+  if (f.type === "link") {
+    return field(label, `<input id="${id}" type="text" maxlength="300" value="${escapeHtml(value || "")}" placeholder="https://…">`);
+  }
+  return field(label, `<input id="${id}" type="text" maxlength="300" value="${escapeHtml(value || "")}">`);
+}
+
+function openCustomFieldsDialog(customer) {
+  if (!customFieldDefs.length) return;
+  const values = customer.customFields || {};
+  const overlay = openDialog(`
+    <h2>Weitere Angaben von ${escapeHtml(customer.name)}</h2>
+    <form id="customfields-form" class="stack">
+      ${customFieldDefs.map((f) => customFieldInputHtml(f, values[f.key])).join("")}
+      <p class="field-error form-error" hidden></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#customfields-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = { values: {} };
+    for (const f of customFieldDefs) {
+      const el = overlay.querySelector("#cf-x-" + f.key);
+      if (!el) continue;
+      body.values[f.key] = f.type === "bool" ? el.checked : el.value;
+    }
+    try {
+      await api(`/api/customers/${encodeURIComponent(customer.id)}/custom-fields`, { method: "PUT", body });
+      overlay.remove();
+      render();
+    } catch (err) {
+      showFormError(overlay, err.message);
+    }
+  });
+}
+
 async function openMergeDialog(customer, preselectTarget = "") {
   const all = (await api("/api/customers")).customers.filter((c) => c.id !== customer.id);
   const overlay = openDialog(`
@@ -911,6 +999,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
         <li>${p.contactsMoved} Ansprechpartner wandern zu „${escapeHtml(p.target.name)}“</li>
         <li>${p.tagsAdded.length ? `Tags ergänzt: ${p.tagsAdded.map(escapeHtml).join(", ")}` : "Keine neuen Tags"}</li>
         <li>${p.fieldsAdopted.length ? `Leere Felder des Ziels gefüllt: ${p.fieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine leeren Felder zu füllen"}</li>
+        <li>${p.customFieldsAdopted.length ? `Weitere Angaben übernommen: ${p.customFieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine Zusatzfelder zu übernehmen"}</li>
         <li>${p.notesAppended ? "Notizen werden angehängt" : "Keine Notizen zu übernehmen"}</li>
         <li>${p.changesMoved} Protokolleinträge wandern mit</li>
         <li>Kundennummer nach der Zusammenführung: <span class="mono">${escapeHtml(p.target.number || "—")}</span></li>
@@ -1094,7 +1183,7 @@ async function renderImport() {
         <p class="muted">Alle aktiven Kunden mit Anschrift, Tags und Notizen — UTF-8 mit BOM und Semikolon, also direkt in Excel zu öffnen. Gelöschte und zusammengeführte Kunden sind nicht enthalten.</p>
         <p><a class="btn btn-primary" href="/api/export.csv" download>${DOWNLOAD_ICON} Kundenliste herunterladen</a></p>
         <h3>Spalten</h3>
-        <p class="muted small">Nummer, Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Straße, PLZ, Ort, Land, USt-ID, Tags, Notizen</p>
+        <p class="muted small">Nummer, Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Straße, PLZ, Ort, Land, USt-ID, Tags, Notizen${customFieldDefs.length ? `, sowie jedes angelegte Zusatzfeld (${customFieldDefs.map((f) => escapeHtml(f.label)).join(", ")})` : ""}</p>
       </section>
     </div>
   `;

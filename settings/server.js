@@ -368,10 +368,10 @@ function createApp(options = {}) {
   }
 
   app.get("/api/tools/customers", requireAdmin, async (req, res) => {
-    const [s, t] = await Promise.all([customers.settings(), customers.tags()]);
-    const failed = [s, t].find((r) => r.status !== 200);
+    const [s, t, f] = await Promise.all([customers.settings(), customers.tags(), customers.fields()]);
+    const failed = [s, t, f].find((r) => r.status !== 200);
     if (failed) return relay(res, failed);
-    res.json({ settings: s.data, tags: t.data.tags || [] });
+    res.json({ settings: s.data, tags: t.data.tags || [], fields: f.data.fields || [] });
   });
 
   app.put("/api/tools/customers/settings", requireAdmin, async (req, res) => {
@@ -400,6 +400,24 @@ function createApp(options = {}) {
   app.delete("/api/tools/customers/tags/:name", requireAdmin, async (req, res) => {
     const r = await customers.deleteTag(req.params.name, actorOf(req));
     if (r.status === 200) audit(req, { action: "tools.customers.tag.delete", target: `Tag „${req.params.name}“` });
+    relay(res, r);
+  });
+
+  app.post("/api/tools/customers/fields", requireAdmin, async (req, res) => {
+    const r = await customers.createField(pick(req.body, ["label", "type", "required", "options", "order"]), actorOf(req));
+    if (r.status === 201) audit(req, { action: "tools.customers.field.create", target: `Zusatzfeld „${r.data.field.label}“`, after: r.data.field });
+    relay(res, r);
+  });
+
+  app.put("/api/tools/customers/fields/:id", requireAdmin, async (req, res) => {
+    const r = await customers.updateField(req.params.id, pick(req.body, ["label", "type", "required", "options", "order"]), actorOf(req));
+    if (r.status === 200) audit(req, { action: "tools.customers.field.update", target: `Zusatzfeld „${r.data.field.label}“`, after: r.data.field });
+    relay(res, r);
+  });
+
+  app.delete("/api/tools/customers/fields/:id", requireAdmin, async (req, res) => {
+    const r = await customers.deleteField(req.params.id, actorOf(req));
+    if (r.status === 200) audit(req, { action: "tools.customers.field.delete", target: `Zusatzfeld ${req.params.id}` });
     relay(res, r);
   });
 

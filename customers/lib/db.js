@@ -112,6 +112,24 @@ CREATE TABLE IF NOT EXISTS meta (
 // Der eindeutige Schlüssel der Befunde ist (kind, app, subject_id); `app`/`subject_id` werden
 // als '' statt NULL geschrieben, weil SQLite NULLs in einem UNIQUE-Index als verschieden zählt
 // und derselbe Befund sonst bei jedem Lauf ein zweites Mal entstünde.
+// Zusatzfeld-Definitionen (Migrationsschritt 6, lib/fields.js): Administratoren legen sie in den
+// zentralen Einstellungen (settings, Reiter „Werkzeuge") an. Der Schlüssel ist UNIQUE und bleibt ab
+// dem Anlegen fest — er steckt als JSON-Schlüssel in customers.custom_json jedes Kunden.
+const FIELD_DEFS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS field_defs (
+  id TEXT PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  type TEXT NOT NULL,
+  options_json TEXT NOT NULL DEFAULT '[]',
+  required INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_field_defs_order ON field_defs(sort_order);
+`;
+
 const CONSOLE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS reconcile_findings (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -182,6 +200,10 @@ const MIGRATIONS = [
       db.exec("UPDATE console_prefs SET json = json_set(json, '$.activeCustomer', json('null')) WHERE json_extract(json, '$.activeCustomer') IS NOT NULL");
     },
   },
+  // 2026-09-24: Zusatzfelder im Kundenstamm (Paket D „customers-felder"), Definitionen der
+  // Administratoren — Werte stehen weiter in customers.custom_json (das gibt es schon seit dem
+  // Grundschema, nur ohne Oberfläche).
+  { version: 6, up: (db) => { db.exec(FIELD_DEFS_SCHEMA); } },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

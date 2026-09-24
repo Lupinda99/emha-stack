@@ -54,6 +54,30 @@ function headerKey(raw) {
   return String(raw || "").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
 }
 
+// Zusatzfelder (lib/fields.js) hängen als eigene Spalten an, nach ihrer Bezeichnung benannt. Der
+// Marker "custom:<key>" unterscheidet sie beim Import von den festen Spalten, ohne dass ihr
+// Feldschlüssel mit einer künftigen festen Spalte kollidieren könnte.
+function buildHeaderMap(fieldDefs) {
+  const map = { ...HEADER_MAP };
+  for (const f of fieldDefs || []) {
+    const hk = headerKey(f.label);
+    if (hk && !map[hk]) map[hk] = `custom:${f.key}`;
+  }
+  return map;
+}
+
+function exportColumns(fieldDefs) {
+  return EXPORT_COLUMNS.concat(
+    (fieldDefs || []).map((f) => [f.label, (c) => formatCustomValue(f, c.customFields && c.customFields[f.key])])
+  );
+}
+
+function formatCustomValue(def, value) {
+  if (value == null || value === "") return "";
+  if (def.type === "bool") return value === true || value === "true" || value === 1 ? "Ja" : "Nein";
+  return String(value);
+}
+
 // Trennzeichen der Kopfzeile: das häufigste der drei Kandidaten außerhalb von Anführungszeichen.
 function detectDelimiter(firstLine) {
   let best = ";";
@@ -97,16 +121,19 @@ function parseRows(text, delimiter) {
   return rows.filter((r) => r.some((c) => String(c).trim() !== ""));
 }
 
-// { error } oder { value: { delimiter, columns, rows: [{ name, … , _line }] } }
-function parseCustomerCsv(text) {
+// { error } oder { value: { delimiter, columns, rows: [{ name, … , _line, customFields? }] } }
+// `fieldDefs` (optional): aktuelle Zusatzfeld-Definitionen, deren Bezeichnung als zusätzliche Spalte
+// erkannt wird (buildHeaderMap). Ohne Angabe verhält sich der Parser wie zuvor (nur feste Spalten).
+function parseCustomerCsv(text, fieldDefs) {
   const clean = stripBom(String(text == null ? "" : text));
   if (!clean.trim()) return { error: "Die Datei ist leer" };
   const firstLine = clean.split(/\r?\n/, 1)[0] || "";
   const delimiter = detectDelimiter(firstLine);
   const rows = parseRows(clean, delimiter);
   if (!rows.length) return { error: "Die Datei ist leer" };
+  const headerMap = buildHeaderMap(fieldDefs);
   const header = rows[0].map(headerKey);
-  const columns = header.map((h) => HEADER_MAP[h] || null);
+  const columns = header.map((h) => headerMap[h] || null);
   if (!columns.includes("name")) return { error: 'Spalte "Name" fehlt in der Kopfzeile' };
   const out = [];
   for (let i = 1; i < rows.length; i++) {
@@ -115,7 +142,13 @@ function parseCustomerCsv(text) {
       const key = columns[c];
       if (!key) continue;
       const value = rows[i][c] == null ? "" : String(rows[i][c]).trim();
-      if (value !== "") record[key] = value;
+      if (value === "") continue;
+      if (key.startsWith("custom:")) {
+        record.customFields = record.customFields || {};
+        record.customFields[key.slice(7)] = value;
+      } else {
+        record[key] = value;
+      }
     }
     out.push(record);
   }
@@ -132,17 +165,24 @@ function csvCell(value) {
 }
 
 // BOM voran, Semikolon als Trenner, CRLF als Zeilenende — so öffnet Excel die Datei richtig.
-function customersToCsv(customers) {
-  const lines = [EXPORT_COLUMNS.map(([label]) => csvCell(label)).join(";")];
+// `fieldDefs` (optional): hängt je aktiver Zusatzfeld-Definition eine weitere Spalte an.
+function customersToCsv(customers, fieldDefs) {
+  const cols = exportColumns(fieldDefs);
+  const lines = [cols.map(([label]) => csvCell(label)).join(";")];
   for (const c of customers) {
-    lines.push(EXPORT_COLUMNS.map(([, get]) => csvCell(get(c))).join(";"));
+    lines.push(cols.map(([, get]) => csvCell(get(c))).join(";"));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
 
-function csvTemplate() {
-  return "﻿" + EXPORT_COLUMNS.map(([label]) => csvCell(label)).join(";") + "\r\n"
-    + ["", "Musterbau GmbH", "Musterbau", "aktiv", "Handwerk", "https://musterbau.example", "it@musterbau.example", "0731 1234560", "Industriestraße 4", "89073", "Ulm", "DE", "", "Wartungsvertrag, Bau", "Beispielzeile — darf gelöscht werden"].map(csvCell).join(";") + "\r\n";
+function csvTemplate(fieldDefs) {
+  const cols = exportColumns(fieldDefs);
+  const sample = ["", "Musterbau GmbH", "Musterbau", "aktiv", "Handwerk", "https://musterbau.example", "it@musterbau.example", "0731 1234560", "Industriestraße 4", "89073", "Ulm", "DE", "", "Wartungsvertrag, Bau", "Beispielzeile — darf gelöscht werden"]
+    .concat((fieldDefs || []).map(() => ""));
+  return "﻿" + cols.map(([label]) => csvCell(label)).join(";") + "\r\n" + sample.map(csvCell).join(";") + "\r\n";
 }
 
-module.exports = { parseCustomerCsv, customersToCsv, csvTemplate, detectDelimiter, parseRows, stripBom, headerKey, HEADER_MAP, EXPORT_COLUMNS };
+module.exports = {
+  parseCustomerCsv, customersToCsv, csvTemplate, detectDelimiter, parseRows, stripBom, headerKey,
+  HEADER_MAP, EXPORT_COLUMNS, buildHeaderMap, exportColumns, formatCustomValue,
+};
