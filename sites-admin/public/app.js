@@ -298,9 +298,9 @@
     const cf = client.contactForm || { enabled: false, to: "", redirectTo: "" };
     return `
       <h3>Kontaktformular</h3>
-      <p class="hint">Sendet Nachrichten vom Kontaktformular der Website über den zentralen Mail-Konnektor
-        (<span class="mono">POST /__form/contact</span>). Formular-Baustein für den Starter siehe
-        <span class="mono">sites/_starter</span>.</p>
+      <p class="hint">Nachrichten aus dem Kontaktformular der Website gehen über euren Mail-Konnektor an die
+        Empfänger-Adresse. Den fertigen Formular-Baustein für die Website enthält das Handbuch
+        (Kunden-Websites → Formular-Baustein).</p>
       <label class="switch-line"><input type="checkbox" role="switch" id="cf-enabled-${client.slug}" ${cf.enabled ? "checked" : ""}> Aktiv</label>
       <div class="field-row">
         <div class="field">
