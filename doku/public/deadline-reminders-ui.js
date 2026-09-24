@@ -21,7 +21,11 @@ function reminderBadgeHtml(item) {
   if (r.next === null) {
     return `<span class="muted">keine weitere Stufe</span>`;
   }
-  return `<span class="status-ok">nächste Stufe in ${r.next} Tagen Vorlauf</span>`;
+  // „Erinnerung in 7 Tagen (30 Tage vorher)“ statt „nächste Stufe in 30 Tagen Vorlauf“ — wann die
+  // Mail kommt, ist die Frage, die man beim Blick in die Liste hat.
+  const inDays = typeof item.daysLeft === "number" ? item.daysLeft - r.next : null;
+  const when = inDays === null ? "" : inDays <= 0 ? "heute" : inDays === 1 ? "morgen" : `in ${inDays} Tagen`;
+  return `<span>Erinnerung ${when} <span class="muted">(${r.next} Tage vorher)</span></span>`;
 }
 
 function reminderEditButtonHtml(item) {

@@ -6294,7 +6294,7 @@ function pdfHeaderBand(doc, title, subtitle) {
   const logos = drawLogos(doc, doc.stackBranding, { x: PDF_MARGIN, y: 12, width: pageWidth - PDF_MARGIN * 2, height: 52 });
   const textX = PDF_MARGIN + logos.leftWidth;
   const textW = pageWidth - PDF_MARGIN * 2 - logos.leftWidth - logos.rightWidth;
-  doc.fillColor("white").font("Body-Bold").fontSize(11).text(`doku.${DOMAIN}`, textX, 22, { lineBreak: false, width: textW, ellipsis: true });
+  doc.fillColor("white").font("Body-Bold").fontSize(11).text((doc.stackBranding && doc.stackBranding.companyName) || `doku.${DOMAIN}`, textX, 22, { lineBreak: false, width: textW, ellipsis: true });
   doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(subtitle, textX, 38, { lineBreak: false, width: textW, ellipsis: true });
   doc
     .fillColor(PDF_TEXT)
@@ -6573,7 +6573,11 @@ function exportFieldValue(item, f, maps) {
 async function pdfBrandingFor(customerId) {
   try {
     const { rows } = await pool.query("SELECT central_id FROM customers WHERE id = $1", [customerId]);
-    return await branding.load(rows[0] ? rows[0].central_id : null);
+    const [b, companyName] = await Promise.all([
+      branding.load(rows[0] ? rows[0].central_id : null),
+      require("./lib/stack-mail").companyName(),
+    ]);
+    return b ? { ...b, companyName } : { companyName };
   } catch {
     return null;
   }
