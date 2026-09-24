@@ -548,11 +548,54 @@ Die frühere Seite `#/lizenzen-ablauf` ist hier aufgegangen; der alte Hash leite
 | `PATCH /api/assets/:id` | ändern (nur mitgeschickte Felder) |
 | `DELETE /api/assets/:id` · `POST /api/assets/:id/restore` | Papierkorb |
 | `GET /api/customers/:id/assets/export.csv?type=` | CSV je Art und Kunde |
-| `GET /api/ablauf?days=&customerId=&art=` | Ablauftermine aus Assets, Lizenzen und fälligen Zugangsdaten-Erneuerungen (`art=asset\|license\|credential`) |
+| `GET /api/ablauf?days=&customerId=&art=` | Ablauftermine aus Assets, Lizenzen und fälligen Zugangsdaten-Erneuerungen (`art=asset\|license\|credential`), je Zeile mit `reminder` (nächste Vorlaufstufe bzw. abgeschaltet) |
 | `GET /api/related?type=&id=` | Verknüpfungen beider Richtungen, inklusive `document_links` |
 | `POST /api/relations` · `DELETE /api/relations/:id` | Verknüpfung anlegen/entfernen |
+| `GET /api/fristen/einstellungen` | Fristart-Vorgaben: `license`, `credential`, je Asset-Typ mit Ablauffeld (nur `admins`) |
+| `PUT /api/fristen/einstellungen/:fristart` · `DELETE/:fristart` | Vorlaufstufen setzen (`{stages, enabled}`) bzw. auf Standard zurücksetzen (nur `admins`) |
+| `PUT /api/fristen/override` | Überschreibung/Abschaltung einer einzelnen Frist (`{kind, recordId, fieldKey, stages}`) |
 
 Im Änderungsverlauf stehen diese Aktionen als Entität `asset`, `asset_type` bzw. `relation`.
+
+## Fristen-Erinnerungen und Wochen-Digest (`lib/deadline-digest.js`, `lib/deadline-reminder.js`)
+
+Zwei unabhängige Takte über dieselben drei Ablauf-Quellen (Assets, Lizenzen, Zugangsdaten), beide
+über `notify` (`lib/stack-mail.js`) an die Gruppe `tool-doku`:
+
+- **Wochen-Digest** (`doku.deadlines_weekly`, `lib/deadline-digest.js`): montags 06:00–07:59 Berlin
+  eine Sammelmail mit allen Fristen der nächsten 30 Tage je Kunde, mit Link auf `#/ablauf`. Unverändert
+  seit 21.09.2026.
+- **Fristen-Erinnerungen mit Vorlauf** (`doku.deadline_reminder`, `lib/deadline-reminder.js`, seit
+  24.09.2026): meldet gezielt, wenn eine EINZELNE Frist eine ihrer konfigurierten Vorlaufstufen
+  erreicht (Standard 60/30/7 Tage vorher) — nicht nur eine Wochenübersicht. Täglich ab 06:00 Berlin
+  (kein enges Fenster wie beim Digest: eine verpasste Stufe wäre der schlechtere Fehler). Ein Lauf,
+  der etwas findet, verschickt eine Sammelmail mit allen in diesem Lauf neu erreichten Stufen.
+
+**Fristart.** Der Schlüssel, unter dem Admins Vorlaufstufen einstellen: `license` (alle Lizenzen),
+`credential` (alle Zugangsdaten-Erneuerungen) oder `asset:<asset_type_id>` (je Asset-TYP eigene
+Stufen — ein SSL-Zertifikat braucht eine andere Reaktionszeit als ein Wartungsvertrag). Ein neu
+angelegter Asset-Typ ohne eigene Zeile läuft automatisch mit den Standardstufen 60/30/7.
+
+**Protokoll und Idempotenz.** `doku_reminder_log` hält `(kind, record_id, field_key, stage_days,
+due_date)` einmalig fest — genau eine Erinnerung je erreichter Stufe. Ändert sich das Ablaufdatum
+einer Frist (verlängert, vorgezogen), ist `due_date` eine andere und der Lauf beginnt für diese
+Frist neu, sobald die Stufe wieder erreicht wird; alte Zeilen bleiben als Verlauf stehen. Ein
+Advisory-Lock (Muster wie `lib/alert-notifier.js`) schützt gegen Mehrfachstart.
+
+**Ausschluss.** Kunden im Papierkorb (wie beim Digest) UND inaktive Kunden (`customers.active =
+false`, z. B. im Kundenstamm zusammengeführt/gelöscht) bekommen keine Erinnerungen — anders als der
+Digest und die Ablauf-Ansicht selbst, die inaktive Kunden weiterhin zeigen (`activeOnly`-Parameter
+an `expiringAssets`/`expiringLicenseRows`/`expiringCredentialRows`, nur vom Erinnerungs-Takt gesetzt).
+
+**Einstellen.** Fristart-Vorgaben (Admins): `#/verwaltung/fristen-erinnerungen` bzw.
+`GET/PUT/DELETE /api/fristen/einstellungen/:fristart`. Überschreibung/Abschaltung einer einzelnen
+Frist (jeder mit Schreibrecht): Knopf „✎" neben der Erinnerungs-Spalte in `#/ablauf`, bzw.
+`PUT /api/fristen/override` (`{kind, recordId, fieldKey, stages}` — `stages: null` = Fristart-
+Vorgabe wieder verwenden, `[]` = für diese eine Frist nie erinnern). Die Ablauf-Ansicht zeigt je
+Zeile die nächste anstehende Stufe oder „Erinnerung aus".
+
+Migration: `031_deadline_reminders.sql` (`doku_reminder_settings`, `doku_reminder_overrides`,
+`doku_reminder_log` — rein additiv, keine verschlüsselten Felder).
 
 ## Öffentliche Pfade und was sie preisgeben
 

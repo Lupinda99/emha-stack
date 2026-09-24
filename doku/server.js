@@ -4150,6 +4150,30 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
   brandName: BRAND_NAME,
 });
 deadlineDigest.start();
+
+// Fristen-Erinnerungen je Vorlaufstufe (Welle 3, Paket I): ergänzt den Wochen-Digest oben, der
+// unverändert weiterläuft. Täglich ab 06:00 Berlin (statt eines engen Fensters wie beim Digest,
+// siehe lib/deadline-reminder.js), Empfänger und Versandweg identisch (tool-doku über settings).
+// `collectAblaufItems` ist dieselbe Zusammenstellung wie GET /api/ablauf — id/fieldKey/typeId
+// machen jede Frist eindeutig identifizierbar. `activeOnly: true` lässt zusätzlich zum Papierkorb
+// (schon in expiringAssets/-LicenseRows/-CredentialRows eingebaut) auch inaktive Kunden weg —
+// anders als der Digest, der bewusst unverändert bleibt.
+const deadlineReminder = require("./lib/deadline-reminder").createReminderJob({
+  pool,
+  collectDeps: {
+    collect: (opts) => assetsRoutes.collectAblaufItems(pool, {
+      ...opts,
+      expiringLicenses: expiringLicenseRows,
+      expiringCredentials: expiringCredentialRows,
+      activeOnly: true,
+    }),
+  },
+  notify: require("./lib/stack-mail").notify,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+  brandName: BRAND_NAME,
+});
+deadlineReminder.start();
+
 setInterval(async () => {
   try {
     const r = await rmmMonitor.runChecks(pool, { logAudit });
@@ -5517,8 +5541,11 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
 // Als eigene Funktion, weil das Ablauf-Dashboard (GET /api/ablauf in assets-routes.js) dieselben
 // Zeilen braucht und diese Abfrage nicht ein zweites Mal abgeschrieben werden soll — mitsamt ihrem
 // Schutz gegen krumme Freitext-Datumsangaben, der genau einmal richtig sein muss.
-// `customerId` ist optional: ohne ihn über alle Kunden, mit ihm über einen.
-async function expiringLicenseRows(days, customerId) {
+// `customerId` ist optional: ohne ihn über alle Kunden, mit ihm über einen. `activeOnly`
+// (Fristen-Erinnerungen, Welle 3 Paket I): zusätzlich inaktive Kunden ausschließen — s. die gleiche
+// Begründung bei assetsRoutes.expiringAssets. Nicht gesetzt lässt das bestehende Verhalten (Digest,
+// /api/ablauf, /api/licenses/expiring) unverändert.
+async function expiringLicenseRows(days, customerId, activeOnly) {
   const params = [days];
   let filter = "";
   if (customerId) {
@@ -5534,7 +5561,7 @@ async function expiringLicenseRows(days, customerId) {
      FROM licenses l JOIN customers c ON c.id = l.customer_id
      WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
        AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
-       AND c.deleted_at IS NULL${filter}
+       AND c.deleted_at IS NULL${activeOnly ? " AND c.active" : ""}${filter}
      ORDER BY l.ablaufdatum ASC`,
     params
   );
@@ -5553,7 +5580,7 @@ app.get("/api/licenses/expiring", async (req, res) => {
 // Eintrag ohne Intervall soll nicht als "läuft nie ab" erscheinen, sondern einfach gar nicht in
 // dieser Liste. to_char statt eines rohen DATE-Werts, damit das Ergebnis genau wie ablaufdatum ein
 // ISO-String ist (assets.daysUntil erwartet das, siehe assets-routes.js).
-async function expiringCredentialRows(days, customerId) {
+async function expiringCredentialRows(days, customerId, activeOnly) {
   const params = [days];
   let filter = "";
   if (customerId) {
@@ -5567,7 +5594,7 @@ async function expiringCredentialRows(days, customerId) {
      WHERE a.rotation_interval_days IS NOT NULL
        AND (COALESCE(a.last_rotated_at, a.created_at)::date + (a.rotation_interval_days || ' days')::interval)::date
              <= (now() + ($1 || ' days')::interval)::date
-       AND c.deleted_at IS NULL${filter}
+       AND c.deleted_at IS NULL${activeOnly ? " AND c.active" : ""}${filter}
      ORDER BY rotate_date ASC`,
     params
   );
@@ -6890,6 +6917,9 @@ assetsRoutes.register(app, {
   expiringLicenses: expiringLicenseRows,
   expiringCredentials: expiringCredentialRows,
 });
+
+// --- Fristen-Erinnerungen: Fristart-Vorgaben + Frist-Überschreibungen (Welle 3, Paket I) -------
+require("./deadline-reminder-routes").register(app, { pool, logAudit, currentUser, isAdminReq });
 
 // --- Werkzeuge: IP-Plan, Reifegrad, Notfallblatt, Checklisten (Spec Runde 3 §6) -----------------
 // Wie die beiden Router darüber: Rechte, Verlauf und Entschlüsselung kommen von hier herein, damit
