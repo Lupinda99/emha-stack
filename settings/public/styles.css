@@ -115,6 +115,8 @@ section[hidden], .imap-fields[hidden] { display: none; }
 
 /* Logo-Vorschau (Unternehmen): auf weißer Fläche wie im PDF, damit ein dunkles oder transparentes
    Logo auch im dunklen Theme so aussieht, wie es gedruckt wird. */
-.logo-preview { display: flex; align-items: center; min-height: 72px; padding: var(--space-3); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.logo-preview { display: flex; align-items: center; min-height: 72px; padding: var(--space-3); background: var(--surface-2, var(--surface)); border: 1px solid var(--border); border-radius: var(--radius-md); }
+/* Weißes „Papier“ nur mit Bild — so sieht das Logo aus wie im PDF; leer bleibt die Fläche im Theme. */
+.logo-preview:has(img) { background: #fff; }
 .logo-preview img { max-height: 64px; max-width: 280px; object-fit: contain; }
-.logo-preview .muted { color: #5b6670; }
+

@@ -1149,10 +1149,13 @@ function openDokuImportPanel() {
 }
 
 dokuImportToggleBtn.addEventListener("click", () => {
+  // Passt die gewählte Art nicht (Standard ist „Asset-Label“), stellt der Knopf selbst auf
+  // „Gerätename“ um, statt nur zu warnen — wer auf „Aus doku übernehmen“ klickt, will Geräte.
   if (!DOKU_IMPORT_TYPES.has(labelType)) {
-    stackDialog.warn(
-      `Für „${TYPE_LABELS[labelType]}“ gibt es keine Übernahme aus doku. Bitte „Asset-Tag“, „Seriennummer“, „Gerätename“ oder „URL“ wählen.`
-    );
+    typeSelect.value = "device";
+    typeSelect.dispatchEvent(new Event("change"));
+    openDokuImportPanel();
+    dokuImportStatus.textContent = `Art auf „${TYPE_LABELS.device}“ gestellt — Asset-Tag, Seriennummer und URL gehen ebenfalls.`;
     return;
   }
   if (dokuImportPanel.classList.contains("hidden")) openDokuImportPanel();

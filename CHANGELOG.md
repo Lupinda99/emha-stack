@@ -14,11 +14,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Leistungsnachweis, Einsatzprotokoll), know (Eintrag), lookup (Bericht), status (SLA-Bericht) und
   den Druckansichten von doku, tickets, runbooks, emergency (`shared/print-brand.js`). Gemeinsame
   Bibliothek `settings/client/stack-branding.js` mit Drift-Test.
+- **tickets → know**: „Als Wissensartikel übernehmen" im Mehr-Menü gelöster/geschlossener Tickets;
+  know strukturiert Beschreibung und Verlauf per KI (ohne API-Schlüssel ein einfacher Entwurf),
+  Passwörter/Token werden vorher maskiert. Das Ticket verlinkt danach auf den Artikel.
+- **doku → labels**: Etiketten direkt aus doku-Geräten („Aus doku übernehmen" in labels,
+  „Etikett drucken" an Geräten in doku); der QR-Code führt zurück auf das Gerät in doku.
+- **customers**: eigene Zusatzfelder (Text, Zahl, Datum, Ja/Nein, Auswahl, Link), gepflegt in
+  Einstellungen → Werkzeuge, Karte „Weitere Angaben" in der Kundenakte, im CSV-Export/-Import und
+  beim Zusammenführen.
+- **lookup → status**: Watchlist-Eintrag per „Dauerhaft überwachen" als Zertifikats- bzw.
+  Domain-Ablauf-Monitor in status anlegen (nie doppelt).
+- **convert**: Videos verkleinern — höchstens 1080p/720p/480p/360p, Qualität hoch/mittel/klein,
+  Bildrate, Ton entfernen.
 - **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
   des Mail-Konnektors („Ordner für DMARC-Berichte"), packt XML/.gz/.zip aus und stellt die
   Berichte über `GET /api/internal/dmarc/reports` bereit; status holt sie ab und bietet die
   Monitor-Art „DMARC-Berichte" je Domain (Warnung ab einstellbarem Anteil durchgefallener Mails,
   Detail mit Absender-IPs und SPF/DKIM-Ergebnis).
+
+### Geändert
+- labels: „Aus doku übernehmen" stellt eine unpassende Etikettenart selbst auf „Gerätename" um.
+- Logo-Vorschau in Einstellungen und Kundenakte: leer im Theme, weißes „Papier" nur mit Logo.
 
 ## [v2026.09] — 2026-09-24
 
