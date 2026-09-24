@@ -329,7 +329,7 @@ async function renderNetworkPlan(customerId, query) {
   const wantedLocation = highlightKey ? "" : (query && query.get("location")) || "";
 
   const [{ customer }, plan] = await Promise.all([
-    api(`/api/customers/${customerId}`).then((r) => r.customer),
+    api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/network-plan${wantedLocation ? `?location=${encodeURIComponent(wantedLocation)}` : ""}`),
   ]);
   setShellCustomer(customer);
