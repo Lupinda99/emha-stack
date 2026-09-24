@@ -6940,6 +6940,11 @@ const toolsApi = toolsRoutes.register(app, {
   customerNameOf,
   viaAssistant,
   expiringLicenses: expiringLicenseRows,
+  // Rückverweis Notfallblatt -> emergency (Paket K, 2026-09-24): nur der Domain-Name, der Link
+  // selbst entsteht in tools-routes.js aus central_id — kein neuer Endpunkt, keine Abhängigkeit
+  // von emergency zur Laufzeit (derselbe Deep-Link, den emergency selbst für seine
+  // Kundenstamm-Kachel benutzt: https://emergency.<domain>/?customer=<centralId>).
+  domain: DOMAIN,
 });
 
 // index.html nie ungeprüft aus dem Browser-Cache, alle eigenen Skripte mit Inhaltsversion

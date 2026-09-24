@@ -144,17 +144,23 @@ function checklistMarkdown({ kind, user, date, actor, devices, credentials, lice
 function register(app, deps) {
   const {
     pool, logAudit, currentUser, getPermissions, decryptIfAllowed, decryptField, fieldAad,
-    customerNameOf, viaAssistant, expiringLicenses,
+    customerNameOf, viaAssistant, expiringLicenses, domain,
   } = deps;
   const via = typeof viaAssistant === "function" ? viaAssistant : (req, detail) => detail;
 
   // Gibt es diesen Kunden (und ist er nicht im Papierkorb)? Eine gemeinsame Prüfung für alle
-  // kundenbezogenen Routen hier, damit "Kunde gelöscht" überall derselbe 404 ist.
+  // kundenbezogenen Routen hier, damit "Kunde gelöscht" überall derselbe 404 ist. `central_id`
+  // dabei nur für den Notfallblatt-Rückverweis auf emergency (Paket K, 2026-09-24) — kein neuer
+  // Endpunkt, kein Aufruf von emergency, nur derselbe Deep-Link-Aufbau, den emergency selbst nutzt.
   async function liveCustomer(customerId) {
     const { rows } = await pool.query(
-      `SELECT id, name, notes FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]
+      `SELECT id, name, notes, central_id FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId]
     );
     return rows[0] || null;
+  }
+  function emergencyDeepLink(customer) {
+    if (!customer || !customer.central_id || !domain) return null;
+    return `https://emergency.${domain}/?customer=${encodeURIComponent(customer.central_id)}`;
   }
 
   // ===============================================================================================
@@ -400,7 +406,7 @@ function register(app, deps) {
     return `<table class="daten">${body}</table>`;
   }
 
-  function notfallblattHtml({ customer, locations, providers, racks, expiring, pinned, withPasswords, generatedAt, actor }) {
+  function notfallblattHtml({ customer, locations, providers, racks, expiring, pinned, withPasswords, generatedAt, actor, emergencyUrl }) {
     const standorte = locations.length === 0
       ? `<p class="leer">Keine Standorte erfasst.</p>`
       : locations.map((l) => `
@@ -527,6 +533,7 @@ table.liste thead th { background: var(--head); }
   <p class="hinweis">${withPasswords
     ? "Diese Fassung enthält Passwörter im Klartext. Ausdruck verschlossen aufbewahren und nach Gebrauch vernichten."
     : `Passwörter sind ausgeblendet (${escapeHtml(MASK)}). Eine Fassung mit Passwörtern gibt es nur für Berechtigte über „Notfallblatt mit Passwörtern".`}</p>
+  ${emergencyUrl ? `<p class="hinweis">Ausführlicher Notfallplan (Anrufliste, Wiederanlaufplan, Szenarien, druckfertiges PDF) in emergency: <a href="${escapeHtml(emergencyUrl)}">Notfallplan in emergency öffnen</a></p>` : ""}
 
   <h2>Standorte und Netzwerk</h2>
   ${standorte}
@@ -667,6 +674,7 @@ table.liste thead th { background: var(--head); }
     const html = notfallblattHtml({
       customer, locations, providers, racks: rackRes.rows, expiring, pinned: pinnedRes.rows,
       withPasswords: wantsPasswords, generatedAt: new Date().toLocaleString("de-DE"), actor,
+      emergencyUrl: emergencyDeepLink(customer),
     });
 
     // Audit NACH dem erfolgreichen Zusammenbau, aber VOR dem Senden: ein Export, den niemand

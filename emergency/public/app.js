@@ -98,6 +98,11 @@ function criticalityBadge(c) {
 function scenarioKindLabel(kind) {
   return kinds.scenarioKindLabels[kind] || kind;
 }
+// Rückverweis (Auftrag Punkt 1): jeder aus doku übernommene Kontakt/System behält seinen Link.
+function dokuSourceLinkHtml(row) {
+  if (!row.source_url) return "";
+  return `<br><a href="${escapeHtml(row.source_url)}" target="_blank" rel="noopener" class="muted" style="font-size:var(--fs-xs)">aus doku ↗</a>`;
+}
 
 // --- Dialoge -----------------------------------------------------------------------------------
 // Schließen geht immer über overlay.close(): Escape, Klick auf den Hintergrund, Abbrechen und
@@ -452,7 +457,7 @@ function renderContacts(panel, customer) {
                 (c, i) => `<tr>
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
-                  <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}</td>
+                  <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
                   <td class="mono phone-cell">${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
@@ -533,7 +538,7 @@ function renderSystems(panel, customer) {
               .map(
                 (s, i) => `<tr>
                   <td class="num">${i + 1}</td>
-                  <td><strong>${escapeHtml(s.name)}</strong>${s.depends_on ? `<br><span class="muted" style="font-size:var(--fs-xs)">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
+                  <td><strong>${escapeHtml(s.name)}</strong>${dokuSourceLinkHtml(s)}${s.depends_on ? `<br><span class="muted" style="font-size:var(--fs-xs)">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
                   <td>${escapeHtml(s.kind)}</td>
                   <td>${criticalityBadge(s.criticality)}</td>
                   <td>${escapeHtml(s.location || "—")}</td>
@@ -742,8 +747,19 @@ function renderHandbookTab(panel, customer, revisions) {
           <div class="cluster">
             <a class="btn btn-primary" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
             <a class="btn btn-ghost" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
+            <a class="btn btn-ghost" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
           </div>
+          <p class="muted" style="margin:var(--space-2) 0 0; font-size:var(--fs-xs)">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
         </section>
+        ${customer.dokuAvailable ? `
+        <section class="card" id="doku-import-card">
+          <div class="card-head"><h2>Aus doku übernehmen</h2></div>
+          <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
+          <div id="doku-freshness" class="hidden" style="margin-bottom:var(--space-3)"></div>
+          <div class="cluster">
+            <button type="button" class="btn btn-primary" id="doku-import-btn">Aus doku übernehmen</button>
+          </div>
+        </section>` : ""}
       </div>
     </div>
     <section class="card" style="margin-top:var(--space-5)">
@@ -777,6 +793,130 @@ function renderHandbookTab(panel, customer, revisions) {
       if (saved) { saved.hidden = false; setTimeout(() => (saved.hidden = true), 2000); }
     } catch (err) {
       errEl.textContent = err.message;
+    }
+  });
+  const dokuBtn = panel.querySelector("#doku-import-btn");
+  if (dokuBtn) {
+    dokuBtn.addEventListener("click", () => openDokuImportDialog(customer.id));
+    checkDokuFreshness(customer.id, panel);
+  }
+}
+
+// --- „Aus doku übernehmen" (Paket K) ------------------------------------------------------------
+// Aktualitäts-Hinweis: beim Öffnen des Handbuch-Reiters abgefragt, mit serverseitigem Zeitlimit
+// (lib/doku-import.js). Ein Fehler zeigt bewusst KEINEN Hinweis, statt die Ansicht zu blockieren.
+async function checkDokuFreshness(customerId, panel) {
+  const banner = panel.querySelector("#doku-freshness");
+  if (!banner) return;
+  try {
+    const status = await api(`/api/customers/${customerId}/doku-import/status`);
+    if (!banner.isConnected) return; // Reiter inzwischen gewechselt
+    if (status.checked && status.changed) {
+      banner.classList.remove("hidden");
+      banner.innerHTML = `<span class="status-warn">! Neue Daten in doku</span> <span class="muted">Die Fakten in doku haben sich ${status.everImported ? "seit der letzten Übernahme" : ""} geändert.</span>`;
+    }
+  } catch {
+    // Kein Hinweis statt Blockade (Auftrag Punkt 2).
+  }
+}
+
+const DOKU_CATEGORY_ORDER = ["device", "firewall", "internet", "backup", "m365", "provider"];
+function groupDokuPreview(preview) {
+  const contacts = preview.contacts.filter((c) => c.status !== "unveraendert").map((c) => ({ ...c, table: "contacts" }));
+  const byCategory = new Map();
+  for (const s of preview.systems) {
+    if (s.status === "unveraendert") continue;
+    const key = s.category || "device";
+    if (!byCategory.has(key)) byCategory.set(key, { label: s.categoryLabel || key, items: [] });
+    byCategory.get(key).items.push({ ...s, table: "systems" });
+  }
+  const systemGroups = DOKU_CATEGORY_ORDER.filter((k) => byCategory.has(k)).map((k) => byCategory.get(k));
+  return [{ label: "Ansprechpartner", items: contacts }, ...systemGroups].filter((g) => g.items.length > 0);
+}
+function dokuFieldSummary(table, fields) {
+  return table === "contacts"
+    ? `${fields.name || "—"} — ${fields.role || "—"}`
+    : [fields.name, fields.kind, fields.location].filter(Boolean).join(" · ");
+}
+function dokuImportItemHtml(it) {
+  const key = `${it.table}:${it.source_key}`;
+  const summary = dokuFieldSummary(it.table, it.fields);
+  const before = it.existing ? dokuFieldSummary(it.table, it.existing) : null;
+  const badge = it.status === "neu" ? `<span class="badge badge-info">neu</span>` : `<span class="badge badge-warn">! geändert</span>`;
+  return `<li class="doku-import-item" style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">
+    <label class="check">
+      <input type="checkbox" name="doku-import-key" value="${escapeHtml(key)}" checked>
+      <span>${escapeHtml(summary)}</span>
+    </label>
+    ${badge}
+    ${before ? `<p class="muted" style="margin:2px 0 0 28px; font-size:var(--fs-xs)">Bisher hier: ${escapeHtml(before)}</p>` : ""}
+    ${it.source_url ? `<p style="margin:2px 0 0 28px; font-size:var(--fs-xs)"><a href="${escapeHtml(it.source_url)}" target="_blank" rel="noopener">In doku ansehen ↗</a></p>` : ""}
+  </li>`;
+}
+
+async function openDokuImportDialog(customerId) {
+  let preview;
+  try {
+    preview = await api(`/api/customers/${customerId}/doku-import/preview`);
+  } catch (err) {
+    stackDialog.error(err.message || "doku ist gerade nicht erreichbar.");
+    return;
+  }
+  const groups = groupDokuPreview(preview);
+  if (groups.length === 0) {
+    stackDialog.notice("Keine neuen oder geänderten Fakten in doku gefunden.");
+    return;
+  }
+  const overlay = openDialog(
+    `<h2>Aus doku übernehmen</h2>
+     <form id="doku-import-form">
+       <p class="muted">Vorschau der Fakten aus doku — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
+       <div class="cluster" style="margin:var(--space-2) 0">
+         <button type="button" class="btn btn-ghost" id="doku-select-all">Alle auswählen</button>
+         <button type="button" class="btn btn-ghost" id="doku-select-none">Keine auswählen</button>
+       </div>
+       ${groups
+         .map(
+           (g) => `<section class="card" style="margin-bottom:var(--space-3)">
+              <div class="card-head"><h2>${escapeHtml(g.label)}</h2></div>
+              <ul style="list-style:none; margin:var(--space-2) 0 0; padding:0">${g.items.map(dokuImportItemHtml).join("")}</ul>
+            </section>`
+         )
+         .join("")}
+       <p id="doku-import-error" class="field-error" role="alert"></p>
+       <div class="actions">
+         <button type="button" class="btn btn-ghost" id="doku-import-cancel">Abbrechen</button>
+         <button type="submit" class="btn btn-primary">Ausgewählte übernehmen</button>
+       </div>
+     </form>`,
+    { wide: true }
+  );
+  overlay.querySelector("#doku-import-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#doku-select-all").addEventListener("click", () => {
+    overlay.querySelectorAll('input[name="doku-import-key"]').forEach((cb) => (cb.checked = true));
+  });
+  overlay.querySelector("#doku-select-none").addEventListener("click", () => {
+    overlay.querySelectorAll('input[name="doku-import-key"]').forEach((cb) => (cb.checked = false));
+  });
+  overlay.querySelector("#doku-import-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = overlay.querySelector("#doku-import-error");
+    errEl.textContent = "";
+    const keys = [...overlay.querySelectorAll('input[name="doku-import-key"]:checked')].map((cb) => cb.value);
+    if (keys.length === 0) {
+      errEl.textContent = "Bitte mindestens einen Eintrag auswählen.";
+      return;
+    }
+    const btn = overlay.querySelector('button[type="submit"]');
+    btn.classList.add("is-busy");
+    try {
+      const result = await api(`/api/customers/${customerId}/doku-import/apply`, { method: "POST", body: { keys } });
+      overlay.close();
+      stackDialog.notice(`${result.added} neu übernommen, ${result.updated} aktualisiert.`);
+      if (activeCustomerId === customerId) await renderCustomer(customerId);
+    } catch (err) {
+      errEl.textContent = err.message;
+      btn.classList.remove("is-busy");
     }
   });
 }
