@@ -191,6 +191,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Berichte über `GET /api/internal/dmarc/reports` bereit; status holt sie ab und bietet die
   Monitor-Art „DMARC-Berichte" je Domain (Warnung ab einstellbarem Anteil durchgefallener Mails,
   Detail mit Absender-IPs und SPF/DKIM-Ergebnis).
+- **tickets** (Nachrunde 2026-09-24): Wochenansicht im Wartungskalender (`#/kalender`) neben der
+  bestehenden Monatsansicht — Umschalter Monat/Woche, Tagesspalten Mo–So, Blättern um eine Woche,
+  heute markiert (Wort, nicht nur Farbe), auf dem Handy weiterhin als Liste, dieselben Filter
+  (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
@@ -208,6 +212,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   werden erst nach erfolgreicher Annahme verbucht, `PATCH /api/attachments/:id` hat jetzt dieselbe
   Rechteprüfung wie das Löschen. Details `docs/superpowers/specs/2026-09-24-kundenportal-design.md`
   §12. Neue Umgebungsvariablen `PORTAL_ADMIN_SECRET`, `PORTAL_NOTIFY_SECRET`, `PORTAL_INVITE_SECRET`.
+- **tickets** (Nachrunde 2026-09-24, „keine doppelte Mail"): schreibt ein Techniker einem
+  Portal-Kontakt mit Zugang die klassische „An Melder senden"-Mail, geht künftig genau EINE Mail
+  statt zwei — die Antwortmail trägt jetzt selbst den Kundenportal-Link statt des öffentlichen
+  Statuslinks (`contactLinkFor()`, wie bei den Vorlagenmails), der separate Portal-Hinweis über
+  settings entfällt für diesen Fall. Antwortet der Techniker nur im Portal/als Kommentar (kein
+  Mailversand), bleibt der Hinweis wie bisher der einzige Weg.
+- **tickets**: Magic-Bytes-Inhaltsprüfung (bisher nur beim Kundenportal-Upload) jetzt auch bei
+  Mitarbeiter-Uploads am Ticket (Ablehnung mit verständlicher Meldung statt stiller Übernahme)
+  und beim Mail-Eingang (ein inhaltlich nicht passender Anhang fällt weg, ohne die Mail zu
+  verwerfen — Hinweis dazu im Ticketverlauf statt stiller Verwerfung).
+- **tickets**: Massenaktions-/Regel-Fallbackliste für „Quelle" kannte „Kundenportal" nicht.
 
 ### Geändert
 - doku: PDF-Tabellen ohne versetzte Kopfzeilen, Überschriften wieder am linken Rand.

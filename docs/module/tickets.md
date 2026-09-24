@@ -327,17 +327,22 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   (`aktiv` aus) laufen nicht mit, lassen sich aber weiterhin von Hand ausführen.
 - Eine Änderung am Takt setzt den nächsten Termin neu; eine Änderung nur am Titel lässt ihn stehen.
 
-### Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24)
-- `#/kalender`: Monatsraster (ab 640 px) bzw. chronologische Liste (schmale Schirme, dieselben
-  Daten), mit den vorberechneten Terminen **aller** Wartungspläne im gewählten Zeitraum — nicht
-  nur der je Plan nächste Termin. Die Rechnung liegt als reine Funktion
+### Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24)
+- `#/kalender`: Umschalter Monat/Woche (`.tabs.is-pills`) — Monatsraster ODER Wochenraster
+  (Tagesspalten Mo–So), ab 640 px als Raster, darunter (schmale Schirme, dieselben Daten) eine
+  chronologische Liste — mit den vorberechneten Terminen **aller** Wartungspläne im gewählten
+  Zeitraum, nicht nur der je Plan nächste Termin. Die Rechnung liegt als reine Funktion
   `lib/recurring.js#occurrencesInRange` (wiederverwendet `firstRunAt()`/`advance()`, unabhängig
   vom in der Datenbank gespeicherten `next_run_at`) hinter `GET /api/recurring/calendar?from=&to=
-  &customer=&assignee=` (ISO-Tage, Fenster wie bei den Berichten).
-  „Heute“ ist zusätzlich zur Hervorhebung mit dem Wort „heute“ markiert.
-- Filter Kunde und Zuständiger, Klick auf einen Termin öffnet den Wartungsplan (Administratoren
-  direkt im Bearbeiten-Dialog, alle anderen auf der Verwaltungsseite, die ihnen sagt, warum sie
-  ihn nicht ändern dürfen — Pläne anlegen/ändern bleibt admin-only, das Ansehen im Kalender nicht).
+  &customer=&assignee=` (ISO-Tage, Fenster wie bei den Berichten) — dieselbe Route für beide
+  Ansichten, nur mit einem anderen Zeitfenster (Monatsgrenzen bzw. Montag–Sonntag der gewählten
+  Woche). „Vormonat/Folgemonat“ blättert im Monat, „Vorwoche/Folgewoche“ in der Woche; „Heute“
+  springt in beiden Ansichten auf den heutigen Tag zurück. „Heute“ ist zusätzlich zur Hervorhebung
+  mit dem Wort „heute“ markiert.
+- Filter Kunde und Zuständiger gelten für beide Ansichten. Klick auf einen Termin öffnet den
+  Wartungsplan (Administratoren direkt im Bearbeiten-Dialog, alle anderen auf der
+  Verwaltungsseite, die ihnen sagt, warum sie ihn nicht ändern dürfen — Pläne anlegen/ändern
+  bleibt admin-only, das Ansehen im Kalender nicht).
 - Pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
   (`lib/visibility.js`).
 - **Nicht enthalten**: runbooks' automatisch gestartete Zeitpläne desselben Kunden. runbooks hat
@@ -499,8 +504,18 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - Upload am Ticket und an einem Kommentar (dort gehen die Dateien bei „An Melder senden“ als
   E-Mail-Anhang mit). Höchstens **5 Dateien je Vorgang**, **10 MB je Datei**.
 - Erlaubt sind Bilder (.jpg, .jpeg, .png, .gif, .webp), .pdf, Office (.doc, .docx, .xls, .xlsx,
-  .ppt, .pptx, .odt, .ods), .txt, .log, .csv und .zip. Geprüft werden Endung **und** Inhaltstyp;
-  bewusst nicht erlaubt sind .svg (kann Skript enthalten) und ausführbare Formate.
+  .ppt, .pptx, .odt, .ods), .txt, .log, .csv und .zip. Geprüft werden Endung, behaupteter
+  Inhaltstyp **und** die tatsächlichen ersten Bytes der Datei (Magic Bytes, `lib/attachments.js
+  checkMagicBytes()`) — eine als `.pdf` getarnte andere Datei kommt nicht durch, egal was Endung
+  oder MIME-Typ behaupten. Das gilt seit der Nachrunde 2026-09-24 für **alle drei** Wege gleich:
+  Mitarbeiter-Upload am Ticket, Mail-Eingang und Kundenportal (vorher nur das Portal). Bewusst
+  nicht erlaubt sind .svg (kann Skript enthalten) und ausführbare Formate.
+  - Mitarbeiter-Upload: eine inhaltlich nicht passende Datei wird abgelehnt (verständliche
+    Meldung, keine Entwicklerbegriffe), Datei kommt gar nicht erst an.
+  - Mail-Eingang: ein nicht passender Anhang wird weggelassen, ohne die ganze Mail zu verwerfen —
+    ein Hinweis dazu steht im Verlauf des Tickets („Anhang „x“ nicht übernommen: Inhalt passt
+    nicht zur Dateiendung“).
+  - Kundenportal: wie bisher — die ganze Anfrage wird abgelehnt (siehe „Kundenportal“ unten).
 - Ablage unter `TICKETS_DATA_DIR/attachments/<Ticket-ID>/<UUID>` — der Dateiname des Clients
   landet nur in der Datenbank und im Download-Kopf, nie im Pfad.
 - Download immer als Datei (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`),
@@ -546,8 +561,10 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   leer — ein Techniker ordnet ihn dann von Hand über das Feld „Ansprechpartner“ in der Ticketakte
   zu.** Beim zentralen Mail-Eingang über settings (Microsoft 365/IMAP-Weiterleitung) hängt das
   davon ab, ob der vorgeschaltete Mailserver diesen Header setzt.
-- Anhänge der Mail werden übernommen — dieselben Grenzen wie beim Upload; nicht erlaubte Dateien
-  fallen weg, die Mail wird trotzdem zum Ticket.
+- Anhänge der Mail werden übernommen — dieselben Grenzen wie beim Upload, inklusive Magic-Bytes-
+  Prüfung (siehe „Anhänge“ oben); nicht erlaubte oder inhaltlich nicht passende Dateien fallen
+  weg, die Mail wird trotzdem zum Ticket — ein inhaltlich abgelehnter Anhang hinterlässt zusätzlich
+  einen Hinweis im Verlauf des Tickets.
 - **Nicht** zu Tickets werden: Auto-Antworten und Abwesenheitsnotizen (`Auto-Submitted`,
   `Precedence: bulk/list/junk`, `X-Auto-Response-Suppress`, Verteilerlisten, typische Betreffe),
   Bounces (leerer `Return-Path`, Absender `MAILER-DAEMON`/`postmaster`) und Mails von der eigenen
@@ -760,11 +777,19 @@ Ticket-Kunden entspricht UND der Mail-Eingang die Echtheit des Absenders bestät
 „Ansprechpartner" in der Ticketakte (Anzeige +
 Auswahlliste der Kontakte des Kunden). Eine Techniker-Antwort an einen Ticket-Ansprechpartner mit
 Portalzugang löst eine Benachrichtigung ohne Inhalt aus (`lib/portal-notify-mail.js` →
-`POST /api/internal/portal/reply-notify` in settings, Auth `PORTAL_API_SECRET`). Eine
-Vorlagenmail (angelegt/gelöst) verlinkt für einen solchen Ansprechpartner aufs Portal statt auf den
-Statuslink `/t/` (`contactLinkFor()`); `/t/<token>` selbst zeigt einen Hinweis aufs Portal, wenn der
-Kunde eines hat (`portalAvailable`, nie kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im
-Portal selbst (Spec §2.3, `docs/module/portal.md`).
+`POST /api/internal/portal/reply-notify` in settings, Auth `PORTAL_NOTIFY_SECRET`) — **aber nur,
+wenn der Techniker NICHT gleichzeitig die klassische „An Melder senden“-Mail verschickt** (Bugfix
+„keine doppelte Mail“, Nutzerentscheidung 2026-09-24, `tickets/server.js` Kommentar-Route: der
+separate Hinweis entfällt für `sendMail: true`). In diesem Fall trägt die klassische Antwortmail
+selbst den Kundenportal-Link statt des öffentlichen Statuslinks (`contactLinkFor()`, jetzt auch in
+`sendCommentMail()` → `lib/mail.js sendReply({statusUrl})`) — vorher bekam ein solcher Kontakt bei
+„An Melder senden“ zwei Mails (Antwortmail ohne Link + separater Portal-Hinweis), künftig genau
+eine. Antwortet der Techniker dagegen NUR im Portal/als Kommentar (kein `sendMail`), bleibt der
+separate Hinweis wie bisher der einzige Weg. Eine Vorlagenmail (angelegt/gelöst) verlinkt für
+einen solchen Ansprechpartner ebenso aufs Portal statt auf den Statuslink `/t/`; `/t/<token>`
+selbst zeigt einen Hinweis aufs Portal, wenn der Kunde eines hat (`portalAvailable`, nie
+kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec §2.3,
+`docs/module/portal.md`).
 
 ## Umgebungsvariablen
 
@@ -774,7 +799,8 @@ Portal selbst (Spec §2.3, `docs/module/portal.md`).
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte), `know` (Wissenseinträge) und `runbooks` (Runbook-Vorschlag/-Start); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte-/Wissens-/Runbook-Baustein ausgeblendet |
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
-| `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, lesend UND schreibend seit Schritt 3) **und** für den ausgehenden Aufruf von `lib/portal-notify-mail.js` an settings; leer = die Portal-Pfade antworten immer 404, das Portal zeigt dann keine Tickets, und eine Techniker-Antwort löst keine Portal-Benachrichtigung aus |
+| `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, lesend UND schreibend seit Schritt 3); leer = die Portal-Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
+| `PORTAL_NOTIFY_SECRET` | optional | Eigenes Geheimnis (seit Review 2026-09-24 Befund 6 NICHT mehr `PORTAL_API_SECRET`, siehe `docs/module/portal.md`) für den ausgehenden Aufruf von `lib/portal-notify-mail.js` an settings' `POST /api/internal/portal/reply-notify`; leer = der separate Portal-Hinweis löst nicht aus (die klassische Antwortmail mit Portal-Link, Nachrunde 2026-09-24, ist davon unberührt) |
 | `PORTAL_CONTEXT_SECRET` | optional | Prüft den signierten Portal-Kontext (wer fragt, für welchen Kunden, seit wann); leer = kein gültiger Kontext möglich, das Portal zeigt dann keine Tickets. Nur customers und tickets kennen dieses Geheimnis |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |

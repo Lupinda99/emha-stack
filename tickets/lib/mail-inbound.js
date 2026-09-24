@@ -7,6 +7,10 @@
 // und wird in den Tests direkt gefüttert; `startPolling()` ist nur die Schleife drumherum
 // (imapflow + mailparser). So ist der ganze Regelteil ohne Postfach prüfbar.
 const crypto = require("crypto");
+// checkMagicBytes() ist eine reine Pufferprüfung ohne Datenbank/Dateisystem-Zugriff (anders als
+// der Rest von lib/attachments.js) -- direkt eingebunden statt über einen weiteren Haken, aus
+// demselben Grund, aus dem lib/portal-internal.js sie schon direkt aufruft.
+const { checkMagicBytes } = require("./attachments");
 
 const POLL_INTERVAL_MS = 60 * 1000;
 // Mails darüber werden übersprungen (Datenbank und Platte sollen nicht an einem Versehen hängen).
@@ -181,8 +185,14 @@ function mailSize(mail) {
 }
 
 // Anhänge einer Mail, gefiltert auf dieselben Grenzen wie beim Upload über die Oberfläche.
+// `rejected` (Nutzerentscheidung 2026-09-24, Inhaltsprüfung): Namen der Anhänge, deren Bytes
+// nicht zur behaupteten Endung passen (checkMagicBytes()) -- die MAIL selbst wird deswegen nicht
+// verworfen, nur dieser eine Anhang; handleMail() unten trägt dafür einen Hinweis in den
+// Ticketverlauf ein. Endungs-/MIME-Fehlschläge (verdict.error) bleiben wie bisher ohne Hinweis
+// still weg -- das ist die schon bestehende Whitelist-Prüfung, kein neues Verhalten.
 function usableAttachments(mail, check) {
   const out = [];
+  const rejected = [];
   for (const a of (mail && mail.attachments) || []) {
     if (out.length >= MAX_ATTACHMENTS_PER_MAIL) break;
     if (a.contentDisposition === "inline" && a.related) continue;
@@ -190,9 +200,10 @@ function usableAttachments(mail, check) {
     if (!content || content.length === 0 || content.length > MAX_ATTACHMENT_BYTES) continue;
     const verdict = check({ filename: a.filename, mime: a.contentType, size: content.length });
     if (verdict.error) continue;
+    if (!checkMagicBytes(content, verdict.extension)) { rejected.push(verdict.filename); continue; }
     out.push({ filename: verdict.filename, mime: verdict.mime, size: content.length, content });
   }
-  return out;
+  return { attachments: out, rejected };
 }
 
 // Review 2026-09-24, Befund 3 (Mail-Eingang/Spoofing): contact_central_id ("dieser Ansprechpartner
@@ -225,6 +236,9 @@ function mxAuthenticated(mail, fromAddress) {
 //   createTicketFromMail({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber })
 //   addComment({ ticketId, body, author }) -> { id }
 //   saveAttachment({ ticketId, commentId, filename, mime, size, content })
+//   noteAttachmentRejected({ ticketId, filename }) -- Nutzerentscheidung 2026-09-24 (Inhaltsprüfung):
+//     ein Anhang, dessen Bytes nicht zur Endung passen, fällt weg, ohne die Mail zu verwerfen; das
+//     hier trägt einen Hinweis in den Ticketverlauf ein, damit es nicht unbemerkt bleibt.
 //   lookupCustomer(email) -> Promise<{ customerId, source }> | { customerId, source } | null
 //   unassignedCustomerId() -> number
 //   confirm(ticket) -> Promise
@@ -248,7 +262,13 @@ async function handleMail(mail, hooks) {
   if (!from) return record("ohne_absender");
 
   const body = bodyText(mail);
-  const attachments = usableAttachments(mail, hooks.checkFile);
+  const { attachments, rejected } = usableAttachments(mail, hooks.checkFile);
+  const noteRejected = (ticketId) => {
+    if (!hooks.noteAttachmentRejected) return;
+    for (const filename of rejected) {
+      try { hooks.noteAttachmentRejected({ ticketId, filename }); } catch (err) { console.error("tickets: Hinweis zu abgelehntem Anhang fehlgeschlagen:", (err && err.message) || err); }
+    }
+  };
 
   // Fall 1: Betreff trägt eine Ticketnummer → öffentlicher Kommentar am bestehenden Ticket -- ABER
   // NUR, wenn der Absender zu diesem Ticket/Kunden gehört (Review 2026-09-24, Befund 3): sonst
@@ -266,6 +286,7 @@ async function handleMail(mail, hooks) {
       if (hooks.senderBelongsToTicket(ticket, from)) {
         const comment = hooks.addComment({ ticketId: ticket.id, body, author: from });
         for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: comment.id, ...a });
+        noteRejected(ticket.id);
         return record("kommentar", { ticketId: ticket.id, commentId: comment.id, attachments: attachments.length });
       }
       mismatchedNumber = number;
@@ -290,6 +311,7 @@ async function handleMail(mail, hooks) {
   });
   if (!ticket) return record("fehler");
   for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: null, ...a });
+  noteRejected(ticket.id);
   const result = record("ticket", { ticketId: ticket.id, attachments: attachments.length, assigned: !!match });
   // Eingangsbestätigung NICHT abwarten: die Weitergabe (settings, IMAP-Abruf) soll sofort ihr
   // Ergebnis bekommen und nicht am Mailversand hängen. Ein Fehler landet im Log.

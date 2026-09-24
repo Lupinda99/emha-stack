@@ -868,13 +868,16 @@ textarea.inline-editor { resize: vertical; }
   .data-table.is-cards { min-width: 0; }
 }
 
-/* --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24) -----------------------------------------
-   Monatsraster ab 640 px, darunter eine chronologische Liste (siehe Auftrag "Liste auf dem
-   Handy") — dieselben Daten, zwei Auszeichnungen; keine Layout-Umschaltung per JS nötig. */
+/* --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) -----
+   Monat- oder Wochenraster ab 640 px, darunter eine chronologische Liste (siehe Auftrag "Liste auf
+   dem Handy") — dieselben Daten, zwei Auszeichnungen; keine Layout-Umschaltung per JS nötig. Die
+   Wochenansicht nutzt dieselben Bausteine (.cal-grid/.cal-cell/.cal-list), nur mit sieben statt
+   42 Zellen und mehr Platz je Tag (.is-week). */
 .cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); margin-bottom: var(--space-1); }
 .cal-weekday { font-size: var(--fs-xs); color: var(--muted); text-align: center; padding: var(--space-1); }
 .cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); }
 .cal-cell { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-1); min-height: 6rem; display: flex; flex-direction: column; gap: var(--space-1); background: var(--card); }
+.cal-cell.is-week { min-height: 14rem; }
 .cal-cell.is-outside { opacity: .45; }
 .cal-cell.is-today { border-color: var(--accent); background: var(--accent-wash); }
 .cal-cell-head { font-size: var(--fs-xs); font-weight: 600; display: flex; gap: var(--space-1); align-items: baseline; }

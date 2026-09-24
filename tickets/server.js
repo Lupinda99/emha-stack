@@ -2537,10 +2537,14 @@ function createApp() {
 
     let mail = null;
     if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now });
-    // Ein Kunde mit eigenem Portalzugang bekommt zusätzlich (oder statt der klassischen
-    // Melder-Mail) einen kurzen Hinweis "es gibt eine neue Antwort" -- ausgelöst von tickets, nicht
-    // vom Portal (Spec Schritt 3).
-    if (!v.value.internal) notifyPortalContactOfReply(row);
+    // Ein Kunde mit eigenem Portalzugang bekommt einen kurzen Hinweis "es gibt eine neue Antwort"
+    // -- ausgelöst von tickets, nicht vom Portal (Spec Schritt 3). Nutzerentscheidung 2026-09-24
+    // ("keine doppelte Mail"): schickt der Techniker gerade die klassische Antwortmail ("An Melder
+    // senden"), trägt DIE bereits den Portal-Link statt des öffentlichen Statuslinks (siehe
+    // sendCommentMail() -> contactLinkFor()) -- der separate Hinweis entfällt dann, sonst bekäme
+    // ein Portal-Kontakt zwei Mails zu derselben Antwort. Antwortet der Techniker dagegen NUR im
+    // Portal/als Kommentar (kein sendMail), bleibt der Hinweis wie bisher der einzige Weg.
+    if (!v.value.internal && !v.value.sendMail) notifyPortalContactOfReply(row);
 
     const label = v.value.internal ? "Neue interne Notiz" : v.value.sendMail ? "Antwort an den Melder gesendet" : "Neuer öffentlicher Kommentar";
     await N.notifyTicket(db, { ticket: row, kind: "comment", text: `${label} von ${u.name || u.username || "unbekannt"}`, actor: u.username, url: ticketUrl(row), now });
@@ -2552,6 +2556,11 @@ function createApp() {
   // dieses Tickets, damit die Antwort im Postfach des Kunden im selben Strang landet. Anhänge
   // gehen mit, solange die Summe 10 MB nicht überschreitet — der Rest bleibt am Ticket und wird
   // im Ergebnis benannt, statt die Mail unzustellbar groß zu machen.
+  //
+  // Nutzerentscheidung 2026-09-24 ("keine doppelte Mail"): der Link in dieser Mail kommt aus
+  // contactLinkFor() -- bei einem Melder mit Portalzugang der Kundenportal-Link statt des
+  // öffentlichen Statuslinks, genau wie bei den Vorlagenmails (angelegt/gelöst). Damit erübrigt
+  // sich der separate Portal-Hinweis für diesen Fall (siehe Aufrufer oben).
   async function sendCommentMail({ ticket, commentId, body, attachments, now }) {
     const thread = db
       .prepare("SELECT message_id FROM mail_messages WHERE ticket_id = ? AND direction = 'in' ORDER BY created_at DESC, id DESC LIMIT 1")
@@ -2572,6 +2581,7 @@ function createApp() {
     const result = await sendReply({
       ticket, body, signature: settings.signature(db), attachments: files,
       inReplyTo: thread ? thread.message_id : null, references,
+      statusUrl: await contactLinkFor(ticket),
     });
     if (!result) return { sent: false, skipped };
     // Die gesendete Mail kommt in dieselbe Tabelle: der nächste Durchlauf des Eingangs erkennt
@@ -3148,17 +3158,34 @@ function createApp() {
     const now = Date.now();
     const insert = db.prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, portal_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const created = [];
+    // Deutscher Fehlertext, wenn am Ende keine einzige Datei durchkam -- der erste (spezifischste)
+    // Ablehnungsgrund, nicht die pauschale Sammelmeldung.
+    let firstRejectReason = null;
     for (const f of files) {
       const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
       if (verdict.error) {
         A.removeFile(ATTACHMENTS_DIR, path.relative(ATTACHMENTS_DIR, f.path));
+        if (!firstRejectReason) firstRejectReason = verdict.error;
+        continue;
+      }
+      // Review 2026-09-24, Befund 10 galt bisher nur für Portal-Uploads (lib/portal-internal.js) --
+      // Nutzerentscheidung 2026-09-24: Inhaltsprüfung (Magic Bytes) auch für Mitarbeiter-Uploads.
+      // Anders als beim Portal (das die GANZE Anfrage ablehnt) fällt hier nur die einzelne Datei
+      // weg, wie beim Endungs-/MIME-Fehlschlag oben -- dieselbe Ablage benutzt schon `diskStorage`,
+      // die Datei liegt also bereits auf der Platte und muss NACH der Prüfung wieder verschwinden.
+      let buffer = null;
+      try { buffer = fs.readFileSync(f.path); } catch { buffer = null; }
+      if (!A.checkMagicBytes(buffer, verdict.extension)) {
+        A.removeFile(ATTACHMENTS_DIR, path.relative(ATTACHMENTS_DIR, f.path));
+        const reason = `Inhalt von „${verdict.filename}“ passt nicht zur Endung .${verdict.extension}`;
+        if (!firstRejectReason) firstRejectReason = reason;
         continue;
       }
       const relative = path.relative(ATTACHMENTS_DIR, f.path).split(path.sep).join("/");
       const info = insert.run(row.id, null, verdict.filename, verdict.mime, f.size, relative, u.username || null, crypto.randomUUID(), now);
       created.push(db.prepare("SELECT * FROM attachments WHERE id = ?").get(info.lastInsertRowid));
     }
-    if (created.length === 0) return res.status(400).json({ error: "Keine der Dateien ist erlaubt" });
+    if (created.length === 0) return res.status(400).json({ error: firstRejectReason || "Keine der Dateien ist erlaubt" });
     db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
     const names = userDisplayNames();
     res.status(201).json({ attachments: created.map((r) => attachmentRow(r, names)) });
@@ -4151,6 +4178,11 @@ function createApp() {
     },
     saveAttachment: ({ ticketId, commentId, filename, mime, size, content }) =>
       storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy: null }),
+    // Nutzerentscheidung 2026-09-24 (Inhaltsprüfung Magic Bytes): ein Mail-Anhang, dessen Bytes
+    // nicht zur behaupteten Endung passen, wird weggelassen statt die ganze Mail zu verwerfen --
+    // hier landet stattdessen ein sichtbarer Hinweis im Ticketverlauf (lib/mail-inbound.js
+    // ruft dies je abgelehntem Anhang auf, siehe usableAttachments()/handleMail() dort).
+    noteAttachmentRejected: ({ ticketId, filename }) => addEvent(ticketId, null, "mail_attachment_rejected", { filename }, Date.now()),
     // Eingangsbestätigung nur, wenn SMTP eingerichtet ist — sonst passiert schlicht nichts.
     // Läuft im HINTERGRUND (followUps): handleMail wartet nicht auf den Mailserver. Sonst hinge
     // die Antwort an settings am Versand — bei einem langsamen Server liefe settings' 30-s-Grenze

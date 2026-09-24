@@ -1982,6 +1982,7 @@ function eventTextFor(e) {
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
   if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
   if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
+  if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
   if (e.kind === "portal_created") return `Über das Kundenportal angelegt${p.contactName ? ` von ${p.contactName}` : ""}`;
   if (e.kind === "portal_visible") return p.to ? "Im Kundenportal sichtbar gemacht" : "Im Kundenportal wieder unsichtbar gemacht";
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
@@ -3565,12 +3566,13 @@ async function loadMonatsbericht() {
   document.getElementById("mb-print").addEventListener("click", () => window.print());
 }
 
-// --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24) --------------------------------------------
-// Monatsraster (Liste auf schmalen Schirmen per CSS, siehe .cal-list/.cal-grid), Filter Kunde und
-// Zuständig, heute markiert (mit Wort, nicht nur Farbe). Klick öffnet den Wartungsplan — bei
-// Administratoren direkt im Bearbeiten-Dialog, sonst auf der Verwaltungsseite (dort steht, warum
-// sie ihn nicht ändern können).
-let kalenderState = { customerId: "", assignee: "", year: 0, month: 0 };
+// --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) ----------
+// Monat- ODER Wochenraster (Liste auf schmalen Schirmen per CSS, siehe .cal-list/.cal-grid),
+// Filter Kunde und Zuständig gelten für beide Ansichten, heute markiert (mit Wort, nicht nur
+// Farbe). Klick öffnet den Wartungsplan — bei Administratoren direkt im Bearbeiten-Dialog, sonst
+// auf der Verwaltungsseite (dort steht, warum sie ihn nicht ändern können). Runbook-Zeitpläne
+// stehen hier bewusst nicht drin (dokumentierte Grenze, siehe docs/module/tickets.md).
+let kalenderState = { customerId: "", assignee: "", view: "monat", year: 0, month: 0, weekAnchor: "" };
 
 function kalenderMonthBounds(year, month0) {
   const from = new Date(year, month0, 1);
@@ -3579,30 +3581,56 @@ function kalenderMonthBounds(year, month0) {
   return { from: iso(from), to: iso(new Date(to.getTime() - 86400000)) };
 }
 
+// Woche Montag–Sonntag, die den übergebenen Tag (JJJJ-MM-TT) enthält.
+function kalenderWeekBounds(weekAnchorIso) {
+  const anchor = new Date(`${weekAnchorIso}T00:00:00`);
+  const offset = (anchor.getDay() + 6) % 7; // 0 = Montag
+  const monday = new Date(anchor.getTime() - offset * 86400000);
+  const sunday = new Date(monday.getTime() + 6 * 86400000);
+  return { from: localIsoDay(monday), to: localIsoDay(sunday), monday, sunday };
+}
+
 async function renderKalender(customerParam) {
   await Promise.all([loadCustomers(), loadUsers()]);
   const today = new Date();
-  if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", year: today.getFullYear(), month: today.getMonth() };
+  if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", view: "monat", year: today.getFullYear(), month: today.getMonth(), weekAnchor: todayIso() };
   else if (customerParam) kalenderState.customerId = customerParam;
+  const isWeek = kalenderState.view === "woche";
   view.innerHTML = `
     <form class="card" id="cal-filter">
       <div class="field-row">
         ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
         ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
       </div>
-      <div class="actions" style="justify-content:flex-start;">
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">‹ Vormonat</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-next">Folgemonat ›</button>
+      <div class="actions" style="justify-content:space-between; flex-wrap:wrap; row-gap:var(--space-2);">
+        <div class="tabs is-pills" role="tablist" aria-label="Ansicht" style="margin:0">
+          <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
+          <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
+        </div>
+        <div class="actions" style="justify-content:flex-start;">
+          <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">${isWeek ? "‹ Vorwoche" : "‹ Vormonat"}</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cal-next">${isWeek ? "Folgewoche ›" : "Folgemonat ›"}</button>
+        </div>
       </div>
     </form>
     <div id="cal-body" style="margin-top:var(--space-4);"></div>
   `;
   document.getElementById("cal-customer").addEventListener("change", (e) => { kalenderState.customerId = e.target.value; loadKalender(); });
   document.getElementById("cal-assignee").addEventListener("change", (e) => { kalenderState.assignee = e.target.value; loadKalender(); });
-  document.getElementById("cal-prev").addEventListener("click", () => { kalenderState.month -= 1; if (kalenderState.month < 0) { kalenderState.month = 11; kalenderState.year -= 1; } loadKalender(); });
-  document.getElementById("cal-next").addEventListener("click", () => { kalenderState.month += 1; if (kalenderState.month > 11) { kalenderState.month = 0; kalenderState.year += 1; } loadKalender(); });
-  document.getElementById("cal-today").addEventListener("click", () => { kalenderState.year = today.getFullYear(); kalenderState.month = today.getMonth(); loadKalender(); });
+  document.getElementById("cal-view-monat").addEventListener("click", () => { if (kalenderState.view !== "monat") { kalenderState.view = "monat"; renderKalender(); } });
+  document.getElementById("cal-view-woche").addEventListener("click", () => { if (kalenderState.view !== "woche") { kalenderState.view = "woche"; renderKalender(); } });
+  document.getElementById("cal-prev").addEventListener("click", () => {
+    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() - 7 * 86400000));
+    else { kalenderState.month -= 1; if (kalenderState.month < 0) { kalenderState.month = 11; kalenderState.year -= 1; } }
+    loadKalender();
+  });
+  document.getElementById("cal-next").addEventListener("click", () => {
+    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() + 7 * 86400000));
+    else { kalenderState.month += 1; if (kalenderState.month > 11) { kalenderState.month = 0; kalenderState.year += 1; } }
+    loadKalender();
+  });
+  document.getElementById("cal-today").addEventListener("click", () => { kalenderState.year = today.getFullYear(); kalenderState.month = today.getMonth(); kalenderState.weekAnchor = todayIso(); loadKalender(); });
   await loadKalender();
 }
 
@@ -3616,8 +3644,9 @@ async function openPlanFromCalendar(recurringId) {
 async function loadKalender() {
   const body = document.getElementById("cal-body");
   body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Kalender …</span><div class="skeleton-block"></div></div>`;
-  const { from, to } = kalenderMonthBounds(kalenderState.year, kalenderState.month);
-  const params = new URLSearchParams({ from, to });
+  const isWeek = kalenderState.view === "woche";
+  const bounds = isWeek ? kalenderWeekBounds(kalenderState.weekAnchor) : kalenderMonthBounds(kalenderState.year, kalenderState.month);
+  const params = new URLSearchParams({ from: bounds.from, to: bounds.to });
   if (kalenderState.customerId) params.set("customer", kalenderState.customerId);
   if (kalenderState.assignee) params.set("assignee", kalenderState.assignee);
   let r;
@@ -3627,7 +3656,6 @@ async function loadKalender() {
     body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
     return;
   }
-  const monthName = new Date(kalenderState.year, kalenderState.month, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
   const byDay = new Map();
   for (const e of r.events) {
     const day = localIsoDay(new Date(e.at));
@@ -3635,32 +3663,41 @@ async function loadKalender() {
     byDay.get(day).push(e);
   }
   const todayStr = todayIso();
-  // Monatsraster: Montag zuerst, volle Wochen (auch Tage aus dem Nachbarmonat, damit keine Woche
-  // abgeschnitten wirkt) — Termine dieser Tage bleiben leer, sie gehören nicht in diesen Monat.
-  const first = new Date(kalenderState.year, kalenderState.month, 1);
-  const startOffset = (first.getDay() + 6) % 7; // 0 = Montag
-  const gridStart = new Date(kalenderState.year, kalenderState.month, 1 - startOffset);
-  const cells = [];
-  for (let i = 0; i < 42; i += 1) {
-    const d = new Date(gridStart.getTime() + i * 86400000);
-    cells.push(d);
-  }
-  const inMonth = (d) => d.getMonth() === kalenderState.month;
-  const dayCellHtml = (d) => {
+  const dayCellHtml = (d, inRange) => {
     const iso = localIsoDay(d);
     const events = byDay.get(iso) || [];
     const isToday = iso === todayStr;
-    return `<div class="cal-cell${inMonth(d) ? "" : " is-outside"}${isToday ? " is-today" : ""}">
-      <div class="cal-cell-head">${d.getDate()}${isToday ? ' <span class="status-ok">heute</span>' : ""}</div>
+    const head = isWeek ? `${WEEKDAY_LABELS[((d.getDay() + 6) % 7) + 1]}, ${d.getDate()}.${d.getMonth() + 1}.` : String(d.getDate());
+    return `<div class="cal-cell${inRange ? "" : " is-outside"}${isToday ? " is-today" : ""}${isWeek ? " is-week" : ""}">
+      <div class="cal-cell-head">${head}${isToday ? ' <span class="status-ok">heute</span>' : ""}</div>
       ${events.map((e) => `<button type="button" class="cal-event" data-id="${e.recurringId}" title="${escapeHtml(e.title)} · ${escapeHtml(e.customerName)}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)}</button>`).join("")}
     </div>`;
   };
   const weekdayHead = WEEKDAY_LABELS ? [1, 2, 3, 4, 5, 6, 7].map((w) => `<div class="cal-weekday">${WEEKDAY_LABELS[w].slice(0, 2)}</div>`).join("") : "";
+  let heading, cellsHtml;
+  if (isWeek) {
+    const fmtShort = (d) => d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+    heading = `Woche ${fmtShort(bounds.monday)} – ${fmtShort(bounds.sunday)} ${bounds.sunday.getFullYear()}`;
+    const cells = [];
+    for (let i = 0; i < 7; i += 1) cells.push(new Date(bounds.monday.getTime() + i * 86400000));
+    cellsHtml = cells.map((d) => dayCellHtml(d, true)).join("");
+  } else {
+    heading = new Date(kalenderState.year, kalenderState.month, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+    // Monatsraster: Montag zuerst, volle Wochen (auch Tage aus dem Nachbarmonat, damit keine
+    // Woche abgeschnitten wirkt) — Termine dieser Tage bleiben leer, sie gehören nicht in diesen
+    // Monat.
+    const first = new Date(kalenderState.year, kalenderState.month, 1);
+    const startOffset = (first.getDay() + 6) % 7; // 0 = Montag
+    const gridStart = new Date(kalenderState.year, kalenderState.month, 1 - startOffset);
+    const cells = [];
+    for (let i = 0; i < 42; i += 1) cells.push(new Date(gridStart.getTime() + i * 86400000));
+    cellsHtml = cells.map((d) => dayCellHtml(d, d.getMonth() === kalenderState.month)).join("");
+  }
   body.innerHTML = `
-    <h2 style="margin:0 0 var(--space-3);">${monthName}${r.events.length ? "" : ` — keine Termine`}</h2>
-    <div class="cal-grid" role="table" aria-label="Wartungskalender ${monthName}">
+    <h2 style="margin:0 0 var(--space-3);">${heading}${r.events.length ? "" : ` — keine Termine`}</h2>
+    <div class="cal-grid" role="table" aria-label="Wartungskalender ${heading}">
       <div class="cal-weekdays" role="row">${weekdayHead}</div>
-      <div class="cal-days">${cells.map(dayCellHtml).join("")}</div>
+      <div class="cal-days">${cellsHtml}</div>
     </div>
     <ul class="cal-list">
       ${[...byDay.keys()].sort().map((day) => `<li class="cal-list-day"><strong>${fmtDay(day)}${day === todayStr ? " (heute)" : ""}</strong>
@@ -4530,7 +4567,7 @@ function openAutomationDialog(existing) {
         </div>
         <div class="field-row">
           ${field(`<label for="au-priority">Priorität</label>`, `<select id="au-priority"><option value="">Alle</option>${meta.priorities.map((p) => `<option value="${p}" ${c.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-          ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
+          ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan", "portal"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
           <div class="field" id="au-days-field">
             <label for="au-days">Unverändert seit (Tagen) <span aria-hidden="true">*</span></label>
             <input id="au-days" type="number" min="1" max="365" step="1" value="${c.days || 7}">

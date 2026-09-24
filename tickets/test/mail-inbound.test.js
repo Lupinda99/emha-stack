@@ -265,6 +265,32 @@ test("Anhänge aus der Mail werden übernommen, nicht erlaubte fallen weg", asyn
   assert.match(Buffer.from(await res.arrayBuffer()).toString(), /%PDF/);
 });
 
+// Nutzerentscheidung 2026-09-24: Inhaltsprüfung (Magic Bytes) auch am Mail-Eingang -- anders als
+// ein nicht erlaubter Dateityp (oben, fällt schon bei Endung/MIME still weg) darf ein Anhang mit
+// falschem Inhalt die Mail nicht verwerfen; er fällt weg UND hinterlässt einen Hinweis im
+// Ticketverlauf, statt spurlos zu verschwinden.
+test("Mail-Anhang mit Inhalt, der nicht zur Endung passt: fällt weg und hinterlässt einen Hinweis im Verlauf", async () => {
+  const result = await deliver({
+    messageId: "<m10@x.example>",
+    subject: "Bericht mit getarntem Anhang",
+    parts: [
+      { mime: "text/plain; charset=utf-8", content: "Anbei das Protokoll." },
+      { mime: "application/pdf", filename: "getarnt.pdf", content: Buffer.from("Das ist gar kein PDF") },
+      { mime: "application/pdf", filename: "protokoll.pdf", content: Buffer.from("%PDF-1.4\nDemo\n") },
+    ],
+  });
+  assert.equal(result.action, "ticket");
+  // Nur der echte Anhang zählt -- der getarnte fällt aus derselben Zählung heraus wie ein nicht
+  // erlaubter Dateityp.
+  assert.equal(result.attachments, 1);
+  const t = (await call("GET", `/api/tickets/${result.ticketId}`)).data;
+  assert.equal(t.attachments.length, 1);
+  assert.equal(t.attachments[0].filename, "protokoll.pdf");
+  const note = t.events.find((e) => e.kind === "mail_attachment_rejected");
+  assert.ok(note, "Verlauf enthält einen Hinweis zum abgelehnten Anhang");
+  assert.equal(note.payload.filename, "getarnt.pdf");
+});
+
 test("Mail ohne Message-ID bekommt eine stabile Ersatz-ID (keine Dubletten)", async () => {
   const raw = rawMail({ messageId: "", subject: "Ohne Kennung" }).replace("Message-ID: \r\n", "");
   const a = await app.processInboundMail(await simpleParser(raw));

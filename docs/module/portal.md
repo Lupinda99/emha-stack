@@ -97,7 +97,12 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
   Kunden.
 - Eine Techniker-Antwort löst eine kurze Benachrichtigung ohne Inhalt an den Kontakt aus
   („Es gibt eine neue Antwort — im Portal ansehen"), ausgelöst von tickets, nur wenn der Kontakt
-  Portalzugang hat.
+  Portalzugang hat — **und nur, wenn der Techniker NICHT gleichzeitig die klassische „An Melder
+  senden"-Mail verschickt hat** (Bugfix „keine doppelte Mail", Nutzerentscheidung 2026-09-24):
+  diese trägt in dem Fall selbst schon den Kundenportal-Link statt des öffentlichen Statuslinks
+  (`tickets/server.js contactLinkFor()`), der separate Hinweis entfällt dann. Antwortet der
+  Techniker nur im Portal/als Kommentar, bleibt der Hinweis der einzige Weg. Details und Tests:
+  `docs/module/tickets.md`, `tickets/test/reply-dedupe.test.js`.
 - Eigenes, IT-Betrieb- und Kunden-Logo, hell/dunkel wie überall im Stack.
 
 **Noch nicht enthalten:** zweiter Faktor (Passkey/TOTP), Virenscan der Uploads (strenge Typliste

@@ -114,23 +114,28 @@ function withSignature(text, signature) {
   return sig ? `${text}\n\n-- \n${sig}` : text;
 }
 
-// `statusUrl` ist der öffentliche Statuslink (siehe server.js, /t/:token). Er steht nur in der
-// Eingangsbestätigung und in der Lösungsmeldung — dort, wo der Melder ihn zum Nachschauen
-// braucht. Fehlt er (ältere Tickets, kein PUBLIC_BASE_URL), bleibt die Mail einfach ohne Zeile.
+// `statusUrl` ist der Link zum Nachschauen -- entweder der öffentliche Statuslink (server.js,
+// /t/:token) oder, wenn der Melder ein Portal-Kontakt mit Zugang ist, der Kundenportal-Link
+// (server.js contactLinkFor()). Fehlt er (ältere Tickets, kein PUBLIC_BASE_URL), bleibt die Mail
+// einfach ohne Zeile. Gemeinsam für die Vorlagenmails (angelegt/gelöst) unten UND für sendReply().
+function statusLine(url) {
+  return url ? `\n\nStand jederzeit nachsehen und antworten:\n${url}` : "";
+}
+
 function buildMessage(kind, ticket, options = {}) {
   const brand = brandName();
   const label = ticketLabel(ticket.number);
-  const statusLine = options.statusUrl ? `\n\nStand jederzeit nachsehen und antworten:\n${options.statusUrl}` : "";
+  const statusLineText = statusLine(options.statusUrl);
   if (kind === "created") {
     return {
       subject: `[${label}] Anfrage eingegangen: ${ticket.title}`,
-      text: `Guten Tag ${ticket.reporter_name || ""},\n\nIhre Anfrage ist bei ${brand} eingegangen und hat die Ticketnummer ${label} erhalten.\n\nBetreff: ${ticket.title}\n\nBitte geben Sie bei Rückfragen diese Nummer an.${statusLine}\n\n${brand}`,
+      text: `Guten Tag ${ticket.reporter_name || ""},\n\nIhre Anfrage ist bei ${brand} eingegangen und hat die Ticketnummer ${label} erhalten.\n\nBetreff: ${ticket.title}\n\nBitte geben Sie bei Rückfragen diese Nummer an.${statusLineText}\n\n${brand}`,
     };
   }
   if (kind === "resolved") {
     return {
       subject: `[${label}] Gelöst: ${ticket.title}`,
-      text: `Guten Tag ${ticket.reporter_name || ""},\n\nIhr Ticket ${label} („${ticket.title}“) wurde als gelöst markiert.\n\nSollte das Problem weiterhin bestehen, antworten Sie bitte unter Angabe der Ticketnummer.${statusLine}\n\n${brand}`,
+      text: `Guten Tag ${ticket.reporter_name || ""},\n\nIhr Ticket ${label} („${ticket.title}“) wurde als gelöst markiert.\n\nSollte das Problem weiterhin bestehen, antworten Sie bitte unter Angabe der Ticketnummer.${statusLineText}\n\n${brand}`,
     };
   }
   return null;
@@ -203,12 +208,18 @@ async function notify(kind, ticket, options = {}) {
 // Antwort aus dem Ticket an den Melder. `attachments` sind bereits geprüfte Dateien
 // ({ filename, path, contentType? }); `inReplyTo`/`references` stammen aus der letzten Mail des
 // Threads, damit der Mailclient des Kunden die Antwort einsortiert.
-async function sendReply({ ticket, body, signature, attachments = [], inReplyTo = null, references = [], replyTo = null }) {
+//
+// `statusUrl` (Bugfix "keine doppelte Mail", Nutzerentscheidung 2026-09-24): server.js übergibt
+// hier denselben Link, den contactLinkFor() für die Vorlagenmails (angelegt/gelöst) schon liefert
+// -- bei einem Melder mit Portalzugang der Kundenportal-Link statt des öffentlichen Statuslinks.
+// Damit trägt die klassische Antwortmail den Link selbst, und der separate Portal-Hinweis
+// (notifyPortalContactOfReply() in server.js) entfällt für genau diesen Fall.
+async function sendReply({ ticket, body, signature, attachments = [], inReplyTo = null, references = [], replyTo = null, statusUrl = null }) {
   if (!emailAvailable() || !ticket || !ticket.reporter_email) return false;
   const message = {
     to: ticket.reporter_email,
     subject: replySubject(ticket),
-    text: withSignature(body, signature),
+    text: withSignature(`${body}${statusLine(statusUrl)}`, signature),
     attachments: attachments.map((a) => (a.contentType ? { filename: a.filename, path: a.path, contentType: a.contentType } : { filename: a.filename, path: a.path })),
   };
   if (replyTo) message.replyTo = replyTo;

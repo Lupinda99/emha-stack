@@ -132,7 +132,10 @@ test("Antwort mit Anhängen: gehen als Attachment mit", async () => {
 
 test("Antwort mit zu großer Anhangssumme: zu viel bleibt am Ticket und wird benannt", async () => {
   sent.length = 0;
-  const big = Buffer.alloc(6 * 1024 * 1024, 0x41);
+  // Nutzerentscheidung 2026-09-24: Mitarbeiter-Uploads prüfen jetzt auch die Magic Bytes -- eine
+  // reine 0x41-Füllung würde als "zip" nicht mehr durchkommen, deshalb die echte ZIP-Signatur
+  // voranstellen (Größe bleibt bei 6 MB, das Budget dieses Tests bleibt unverändert).
+  const big = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(6 * 1024 * 1024 - 4, 0x41)]);
   const files = await upload(ticketId, [
     { name: "teil1.zip", mime: "application/zip", content: big },
     { name: "teil2.zip", mime: "application/zip", content: big },
