@@ -28,6 +28,7 @@ const V = require("./lib/validate");
 const connector = require("./lib/connector");
 const notify = require("./lib/notify");
 const inbound = require("./lib/inbound");
+const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
 const { getCompany, saveCompany, brandInfo } = require("./lib/company");
@@ -214,6 +215,11 @@ function createApp(options = {}) {
     }
     const d = await notify.deliver(db, n, planned.targets, { sendFn });
     res.json({ sent: d.sent, skipped: planned.skipped.concat(d.skipped) });
+  });
+
+  // DMARC-Sammelberichte für status (lib/dmarc.js): ausgewertete Berichte nach Kennung `after`.
+  app.get("/api/internal/dmarc/reports", (req, res) => {
+    res.json({ reports: dmarc.listReports(db, { after: req.query.after, limit: req.query.limit }) });
   });
 
   app.get("/api/internal/company", (req, res) => {
@@ -439,6 +445,7 @@ function start() {
   // Zentraler Mail-Eingang für den Service Desk (läuft nur, wenn in der Oberfläche eingeschaltet;
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });
+  dmarc.startPolling(app.locals.db);
   const PORT = Number(process.env.PORT) || 3000;
   return app.listen(PORT, () => console.log(`settings listening on ${PORT}`));
 }

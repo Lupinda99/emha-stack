@@ -416,6 +416,7 @@
       imapOpt("tls", "SSL/TLS (Port 993)") + imapOpt("starttls", "STARTTLS (Port 143)") + imapOpt("none", "keine") + "</select></div>" +
       '<label class="check plain-imap"' + (imapSec === "none" ? "" : " hidden") + '><input type="checkbox" name="imap.allowPlain"' + (i.allowPlain ? " checked" : "") + "> internes Postfach ohne Verschlüsselung (nur im eigenen Netz)</label>" +
       '<div class="field-row">' + textField("imap.user", "Benutzer", i.user) + textField("imap.folder", "Ordner", i.folder || "INBOX") + "</div>" +
+      textField("imap.dmarcFolder", "Ordner für DMARC-Berichte (optional)", i.dmarcFolder, { placeholder: "z. B. DMARC", hint: "Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet status sie aus (Monitor-Art „DMARC-Berichte“). Mails in diesem Ordner werden als gelesen markiert, nie gelöscht." }) +
       secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
       "</div></section>" +
       // Microsoft 365
@@ -527,7 +528,7 @@
       const body = { kind, inboundToTickets: chk("inboundToTickets") };
       if (kind === "smtp") {
         body.smtp = { host: val("smtp.host"), port: val("smtp.port"), security: val("smtp.security"), allowPlain: chk("smtp.allowPlain"), user: val("smtp.user"), password: val("smtp.password"), from: val("smtp.from"), clearPassword: chk("smtp.clearPassword") };
-        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), security: val("imap.security"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), clearPassword: chk("imap.clearPassword") };
+        body.imap = { enabled: chk("imap.enabled"), host: val("imap.host"), port: val("imap.port"), security: val("imap.security"), allowPlain: chk("imap.allowPlain"), user: val("imap.user"), password: val("imap.password"), folder: val("imap.folder"), dmarcFolder: val("imap.dmarcFolder"), clearPassword: chk("imap.clearPassword") };
       }
       if (kind === "m365") {
         body.m365 = { tenantId: val("m365.tenantId"), clientId: val("m365.clientId"), clientSecret: val("m365.clientSecret"), mailbox: val("m365.mailbox"), inbound: chk("m365.inbound"), clearSecret: chk("m365.clearSecret") };

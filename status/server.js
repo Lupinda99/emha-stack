@@ -1100,6 +1100,8 @@ function start() {
   startScheduler(getDb());
   // Zentraler E-Mail-Konnektor (settings): Zustand im Minutentakt merken, nur ohne STATUS_SMTP_*.
   startCentralStatusPolling();
+  // DMARC-Sammelberichte aus settings (lib/dmarc.js), alle 10 Minuten.
+  require("./lib/dmarc").startPulling(getDb());
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, () => console.log(`status listening on ${PORT}`));

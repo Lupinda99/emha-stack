@@ -89,8 +89,29 @@ der Monitor, verfällt die Quittierung automatisch — sonst bliebe der nächste
 
 `internal` (Stack-Dienste, fest eingerichtet), `http`, `tcp`, `ping`, `dns`, `tls`, `blacklist`
 (DNSBL), `domain` (Whois-Ablauf), `emailsec` (SPF/DKIM/DMARC), `dnsdrift` (Änderung gegen eine
-erfasste Basis), `smtp`, `heartbeat`. Erlaubte Intervalle je Art stehen in `lib/kinds.js` und
-kommen über `/api/kinds` auch ins Formular, damit Oberfläche und Validierung nie auseinanderlaufen.
+erfasste Basis), `smtp`, `dmarc` (Sammelberichte), `heartbeat`. Erlaubte Intervalle je Art
+stehen in `lib/kinds.js` und kommen über `/api/kinds` auch ins Formular, damit Oberfläche und
+Validierung nie auseinanderlaufen.
+
+### DMARC-Berichte (seit 2026-09-24)
+
+Die Mailanbieter der Empfänger schicken täglich Sammelberichte an die `rua=`-Adresse im
+DMARC-Eintrag einer Domain. Einrichtung:
+
+1. Im DMARC-Eintrag der Kundendomain `rua=mailto:<Adresse>` auf ein Postfach setzen, das der
+   Mail-Konnektor lesen kann (eigenes Postfach oder Ordner per Serverregel).
+2. **Einstellungen → E-Mail → Eingang (IMAP)**: „Ordner für DMARC-Berichte" eintragen (z. B.
+   `DMARC`). settings holt dort alle 10 Minuten ungelesene Mails, packt die Berichte aus (XML,
+   `.gz`, `.zip`), markiert die Mails als gelesen und hält die Auswertung 90 Tage bereit.
+3. status holt die Berichte alle 10 Minuten ab (`GET settings/api/internal/dmarc/reports`,
+   `SETTINGS_INTERNAL_SECRET`) und legt sie 180 Tage ab (`dmarc_reports`).
+4. Monitor der Art **DMARC-Berichte** je Domain anlegen: Zeitraum (1–30 Tage, Standard 7) und
+   Warnschwelle für durchgefallene Mails (Standard 2 %). Über der Schwelle warnt der Monitor
+   (kein Ausfall); die Detailansicht zeigt Mails gesamt/bestanden/durchgefallen, die
+   veröffentlichte Richtlinie, die Berichtenden und die Absender-IPs mit durchgefallenen Mails
+   samt SPF-/DKIM-Ergebnis. „Bestanden" heißt SPF oder DKIM mit ausgerichteter Domain.
+
+Nur mit SMTP/IMAP-Konnektor; Microsoft 365 als Quelle fehlt noch.
 
 Ziele externer Monitore laufen durch den SSRF-Schutz (`lib/ssrf.js`): private Adressen,
 Loopback, Link-Local und Container-Namen des Stacks sind ausgeschlossen — beim Speichern und bei
@@ -218,3 +239,4 @@ Backup-Heartbeat und einer öffentlichen Statusseite an. Idempotent, `--dry-run`
   Folgearbeit.
 - **Keine Agenten auf Kundengeräten** — das macht `doku`/RMM.
 - **Keine Kapazitäts- oder Trendanalyse**, keine Log-Auswertung, keine synthetischen Klickpfade.
+- **DMARC nur Sammelberichte (rua)**, keine Einzelberichte (ruf); Quelle nur IMAP, nicht Microsoft 365.

@@ -221,6 +221,8 @@ function validateMailConfig(input, existing = {}) {
       allowPlain: i.allowPlain === true,
       user: line(i.user, 254),
       folder: line(i.folder, 200) || "INBOX",
+      // Optionaler zweiter Ordner mit DMARC-Sammelberichten (lib/dmarc.js); leer = aus.
+      dmarcFolder: line(i.dmarcFolder, 200),
       passwordSet: !!pi.passwordEnc,
     };
     if (!imapSec) errors["imap.security"] = "Unbekannte Verschlüsselung.";
@@ -233,6 +235,9 @@ function validateMailConfig(input, existing = {}) {
       if (imapHostErr) errors["imap.host"] = imapHostErr;
       if (Number.isNaN(imap.port)) errors["imap.port"] = "Port zwischen 1 und 65535.";
       if (!imap.user) errors["imap.user"] = "Bitte den Benutzernamen angeben.";
+      if (imap.dmarcFolder && value.inboundToTickets && imap.dmarcFolder.toLowerCase() === imap.folder.toLowerCase()) {
+        errors["imap.dmarcFolder"] = "Nicht derselbe Ordner wie der Service-Desk-Eingang — sonst holen zwei Abrufe dieselben Mails.";
+      }
       if (imap.security === "none" && !imap.allowPlain) errors["imap.allowPlain"] = "Ohne Verschlüsselung nur mit dem Häkchen „internes Postfach ohne Verschlüsselung“.";
       if (!imap.passwordSet) {
         errors["imap.password"] = ip.invalidated

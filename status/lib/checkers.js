@@ -15,6 +15,7 @@ const { checkDomain } = require("./checkers/domain");
 const { checkEmailsec } = require("./checkers/emailsec");
 const { checkDnsDrift, snapshotDns, diffSnapshots, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./checkers/dnsdrift");
 const { checkSmtp, DEFAULT_HELO } = require("./checkers/smtp");
+const { checkDmarc } = require("./checkers/dmarc");
 
 function blockedResult(err) {
   return { up: false, latencyMs: null, detail: err.message, meta: null };
@@ -258,6 +259,7 @@ const CHECKERS = {
   emailsec: checkEmailsec,
   dnsdrift: checkDnsDrift,
   smtp: checkSmtp,
+  dmarc: checkDmarc,
 };
 
 // Bewusst zweistellig aufgerufen: jeder Checker nimmt als dritten Parameter ein deps-Objekt mit
@@ -280,6 +282,7 @@ module.exports = {
   checkEmailsec,
   checkDnsDrift,
   checkSmtp,
+  checkDmarc,
   snapshotDns,
   diffSnapshots,
   DEFAULT_BLACKLISTS,

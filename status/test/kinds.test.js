@@ -21,9 +21,9 @@ test("every selectable kind has interval bounds", () => {
   }
 });
 
-test("kind list covers the eleven API-creatable kinds and excludes internal", () => {
-  assert.equal(MONITOR_KINDS.length, 11);
-  for (const kind of ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp", "heartbeat"]) {
+test("kind list covers the twelve API-creatable kinds and excludes internal", () => {
+  assert.equal(MONITOR_KINDS.length, 12);
+  for (const kind of ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp", "dmarc", "heartbeat"]) {
     assert.ok(MONITOR_KINDS.includes(kind), `${kind} fehlt`);
   }
   assert.ok(!MONITOR_KINDS.includes("internal"), "internal wird nie über die API angelegt");

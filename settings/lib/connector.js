@@ -290,6 +290,15 @@ async function verify(db, { deps = {}, timeoutMs = SEND_TIMEOUT_MS } = {}) {
 }
 
 // Eingangsquelle für lib/inbound.js, oder null, wenn der zentrale Eingang nicht aktiv ist.
+// DMARC-Sammelberichte (lib/dmarc.js): derselbe IMAP-Zugang, aber der eigene Ordner. Unabhängig
+// davon, ob der Service-Desk-Eingang an ist.
+function dmarcSource(db, deps = {}) {
+  const cfg = stored(db);
+  if (cfg.kind !== "smtp" || !inboundSourceConfigured(cfg) || !cfg.imap.dmarcFolder) return null;
+  const imap = { ...cfg.imap, folder: cfg.imap.dmarcFolder };
+  return { source: createImap(imap, secret(cfg, "imap.password"), deps), scrub: (m) => scrub(cfg, m), folder: imap.folder };
+}
+
 function inboundSource(db, deps = {}) {
   const cfg = stored(db);
   if (!inboundActive(cfg)) return null;
@@ -298,6 +307,6 @@ function inboundSource(db, deps = {}) {
 
 module.exports = {
   SECRET_FIELDS, stored, publicConfig, saveConfig, status, runtimeStatus, recordRuntime,
-  send, verify, inboundSource, inboundLockedByEnv, isConfigured, buildMessage, keyAvailable,
+  send, verify, inboundSource, dmarcSource, inboundLockedByEnv, isConfigured, buildMessage, keyAvailable,
   ticketsInboundState, refreshTicketsInbound, setTicketsInbound,
 };

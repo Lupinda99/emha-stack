@@ -236,6 +236,12 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // DMARC-Sammelberichte (2026-09-24, lib/dmarc.js): aus settings abgerufene Berichte je Domain,
+    // ausgewertet von der Monitor-Art „dmarc". Rein additiv.
+    version: 6,
+    up: (db) => require("./dmarc").ensureSchema(db),
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

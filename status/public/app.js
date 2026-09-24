@@ -134,10 +134,11 @@ const KIND_LABELS = {
   emailsec: "E-Mail-Sicherheit",
   dnsdrift: "DNS-Änderung",
   smtp: "Mailserver (SMTP)",
+  dmarc: "DMARC-Berichte",
   heartbeat: "Heartbeat",
 };
 // Reihenfolge im Typ-Auswahlfeld: erst die Erreichbarkeitsprüfungen, dann die Domain-/Mail-Themen.
-const SELECTABLE_KINDS = ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp"];
+const SELECTABLE_KINDS = ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp", "dmarc"];
 const DRIFT_TYPES = ["A", "AAAA", "MX", "NS", "CNAME", "TXT", "SPF", "DMARC", "CAA"];
 const DEFAULT_DRIFT_TYPES = ["A", "MX", "NS", "SPF", "DMARC"];
 
@@ -780,6 +781,14 @@ function monitorFormFields(kind, m) {
       )
     );
   }
+  if (kind === "dmarc") {
+    return (
+      field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
+      `<p class="muted">Wertet die DMARC-Sammelberichte (rua) aus, die über den Mail-Konnektor ankommen (Einstellungen → E-Mail → „Ordner für DMARC-Berichte“). Der DMARC-Eintrag der Domain muss auf dieses Postfach zeigen, z. B. <span class="mono">rua=mailto:dmarc@…</span>.</p>` +
+      field(`<label for="mf-dmarcdays">Zeitraum (Tage)</label>`, `<input id="mf-dmarcdays" type="number" min="1" max="30" value="${cfg.dmarcWindowDays ?? 7}">`) +
+      field(`<label for="mf-dmarcmax">Warnung ab wie viel Prozent durchgefallener Mails</label>`, `<input id="mf-dmarcmax" type="number" min="0" max="100" step="0.5" value="${cfg.dmarcMaxFailPercent ?? 2}">`)
+    );
+  }
   if (kind === "emailsec") {
     return (
       field(`<label for="mf-target">Domain</label>`, `<input id="mf-target" required placeholder="kunde-beispiel.de" value="${escapeHtml(m?.target || "")}">`) +
@@ -857,6 +866,12 @@ function collectMonitorConfig(kind) {
       dkimSelectors,
       requireDkim: document.getElementById("mf-requiredkim").checked,
       requireDmarcEnforce: document.getElementById("mf-requiredmarc").checked,
+    };
+  }
+  if (kind === "dmarc") {
+    return {
+      dmarcWindowDays: Number(document.getElementById("mf-dmarcdays").value) || 7,
+      dmarcMaxFailPercent: Number(document.getElementById("mf-dmarcmax").value),
     };
   }
   if (kind === "dnsdrift") {
@@ -1248,6 +1263,36 @@ function smtpMetaHtml(meta) {
   </div>`;
 }
 
+const DMARC_RESULT_WORDS = { pass: "bestanden", fail: "durchgefallen", none: "fehlt", softfail: "softfail", neutral: "neutral", temperror: "Fehler", permerror: "Fehler", policy: "Richtlinie", other: "sonstiges" };
+function dmarcResultBadge(result) {
+  return result === "pass" ? signed("✓", "bestanden", "badge-ok") : signed("✕", DMARC_RESULT_WORDS[result] || result, "badge-danger");
+}
+function dmarcMetaHtml(meta) {
+  const pol = meta.policy || {};
+  const top = meta.topFailing || [];
+  return `<div class="facts">
+    ${factRow("Zeitraum", `${meta.days} Tage · ${meta.reports} Berichte`)}
+    ${factRow("Mails", `${meta.total} gesamt · ${meta.passed} bestanden · ${meta.failed} durchgefallen (${String(meta.failPercent).replace(".", ",")} %)`)}
+    ${factRow("Nur SPF bzw. nur DKIM durchgefallen", `SPF ${meta.spfFail} · DKIM ${meta.dkimFail}`)}
+    ${factRow("Veröffentlichte Richtlinie", pol.p ? `p=${escapeHtml(pol.p)}${pol.sp ? ` · sp=${escapeHtml(pol.sp)}` : ""}${pol.pct != null ? ` · pct=${pol.pct}` : ""}` : "—")}
+    ${factRow("Berichtende", (meta.reporters || []).length ? escapeHtml(meta.reporters.join(", ")) : "—")}
+    ${factRow("Letzter Bericht bis", meta.lastReportAt ? fmtDate(meta.lastReportAt) : "—")}
+  </div>
+  ${
+    top.length === 0
+      ? `<p class="muted">Keine durchgefallenen Absender im Zeitraum.</p>`
+      : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Absender mit durchgefallenen Mails</caption><thead><tr><th scope="col">Absender-IP</th><th scope="col" class="num">Mails</th><th scope="col">SPF</th><th scope="col">DKIM</th><th scope="col">Behandlung</th></tr></thead><tbody>
+        ${top
+          .map(
+            (s) =>
+              `<tr><td class="mono">${escapeHtml(s.ip || "—")}</td><td class="num">${s.count}</td><td>${dmarcResultBadge(s.spf)}</td><td>${dmarcResultBadge(s.dkim)}</td><td>${escapeHtml({ none: "zugestellt", quarantine: "Spam-Ordner", reject: "abgelehnt" }[s.disposition] || s.disposition || "—")}</td></tr>`
+          )
+          .join("")}
+      </tbody></table></div>
+      <p class="muted">Eigene Versanddienste (Newsletter, CRM, Kopierer) hier in SPF bzw. DKIM aufnehmen; unbekannte Absender deuten auf Fälschung hin.</p>`
+  }`;
+}
+
 function monitorMetaHtml(m, isAdmin) {
   const meta = m.state.lastMeta;
   if (!meta) return "";
@@ -1257,6 +1302,7 @@ function monitorMetaHtml(m, isAdmin) {
   else if (m.kind === "emailsec") inner = emailsecMetaHtml(meta);
   else if (m.kind === "dnsdrift") inner = dnsdriftMetaHtml(meta, isAdmin);
   else if (m.kind === "smtp") inner = smtpMetaHtml(meta);
+  else if (m.kind === "dmarc") inner = dmarcMetaHtml(meta);
   if (!inner) return "";
   return `<h3 style="margin-top:var(--space-4);">Letztes Ergebnis</h3>${inner}`;
 }

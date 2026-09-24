@@ -5,7 +5,7 @@
 //
 // `internal` fehlt bewusst: solche Monitore legt niemand über die API an, sie kommen aus der
 // Migration und sind gesperrt (locked).
-const MONITOR_KINDS = ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp", "heartbeat"];
+const MONITOR_KINDS = ["http", "tcp", "ping", "dns", "tls", "blacklist", "domain", "emailsec", "dnsdrift", "smtp", "dmarc", "heartbeat"];
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -24,6 +24,8 @@ const KIND_INTERVALS = {
   emailsec: { min: 15 * MINUTE, max: 24 * HOUR, default: 6 * HOUR },
   dnsdrift: { min: 5 * MINUTE, max: 24 * HOUR, default: 1 * HOUR },
   smtp: { min: 1 * MINUTE, max: 1 * HOUR, default: 5 * MINUTE },
+  // Wertet nur gespeicherte Berichte aus (kommen höchstens täglich) — stündlich reicht.
+  dmarc: { min: 15 * MINUTE, max: 24 * HOUR, default: 1 * HOUR },
   // Heartbeats prüfen keine Gegenstelle, sondern nur die Frische des letzten Signals — das
   // Intervall ist hier nur der Takt, in dem der Scheduler nachsieht.
   heartbeat: { min: 1 * MINUTE, max: 1 * HOUR, default: 5 * MINUTE },
@@ -81,6 +83,7 @@ const CONFIG_KEYS = {
   emailsec: ["dkimSelectors", "requireDkim", "requireDmarcEnforce", "timeoutMs"],
   dnsdrift: ["types", "baseline", "baselineAt", "timeoutMs"],
   smtp: ["port", "starttls", "heloName", "tlsWarnDays", "timeoutMs"],
+  dmarc: ["dmarcWindowDays", "dmarcMaxFailPercent"],
   heartbeat: ["heartbeatToken", "heartbeatIntervalSec", "heartbeatGraceSec"],
 };
 
@@ -136,6 +139,16 @@ function validateKindConfig(kind, config) {
       return "HELO-Name darf nur Buchstaben, Ziffern, Punkt und Bindestrich enthalten";
     }
     if (cfg.starttls !== undefined && typeof cfg.starttls !== "boolean") return "„starttls“ muss ja oder nein sein";
+  }
+
+  if (kind === "dmarc") {
+    if (cfg.dmarcWindowDays !== undefined && !intInRange(cfg.dmarcWindowDays, 1, 30)) {
+      return "Zeitraum muss zwischen 1 und 30 Tagen liegen";
+    }
+    if (cfg.dmarcMaxFailPercent !== undefined) {
+      const n = Number(cfg.dmarcMaxFailPercent);
+      if (!Number.isFinite(n) || n < 0 || n > 100) return "Grenze für durchgefallene Mails muss zwischen 0 und 100 % liegen";
+    }
   }
 
   return null;

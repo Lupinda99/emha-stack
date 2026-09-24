@@ -6,6 +6,15 @@ siehe [docs/betrieb/releases.md](docs/betrieb/releases.md)); die älteren Abschn
 Datum sortiert und alle in `v2026.09` enthalten. Die Abschnitte vor dem 2026-09-21 wurden rückwirkend aus der
 Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
+## [Unreleased]
+
+### Hinzugefügt
+- **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
+  des Mail-Konnektors („Ordner für DMARC-Berichte"), packt XML/.gz/.zip aus und stellt die
+  Berichte über `GET /api/internal/dmarc/reports` bereit; status holt sie ab und bietet die
+  Monitor-Art „DMARC-Berichte" je Domain (Warnung ab einstellbarem Anteil durchgefallener Mails,
+  Detail mit Absender-IPs und SPF/DKIM-Ergebnis).
+
 ## [v2026.09] — 2026-09-24
 
 Erster Versions-Tag. Er umfasst alles bis zu diesem Tag, also auch die datierten Abschnitte

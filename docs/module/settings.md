@@ -25,6 +25,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
    - *Microsoft 365*: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel und Postfach einer
      App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`).
    „Verbindung testen" und „Testmail an mich" prüfen die Einrichtung.
+   Optional „Ordner für DMARC-Berichte": settings wertet die Sammelberichte darin aus und stellt
+   sie status bereit (siehe status.md, Abschnitt DMARC-Berichte).
 3. **Service Desk**: „Eingehende Mails als Tickets übernehmen" leitet das Postfach an tickets.
 4. **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen per Mail, ohne Konnektor
    einmalig angezeigt), Gruppen/Werkzeuge zuweisen, Passwort zurücksetzen, deaktivieren.
@@ -51,7 +53,7 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 ## Öffentliche Pfade und was sie preisgeben
 
 Keine. `/api/internal/*` nur mit `SETTINGS_INTERNAL_SECRET` (Mailversand, Benachrichtigung,
-Firmendaten, Konnektor-Status) — erreichbar nur im internen Netz.
+Firmendaten, Konnektor-Status, DMARC-Berichte) — erreichbar nur im internen Netz.
 
 ## Umgebungsvariablen
 
