@@ -717,8 +717,11 @@ input:where([type="radio"])::before {
   transform: scale(0);
   background-color: #fff;
 }
-input:where([type="checkbox"], [type="radio"]):where(:checked),
-input:where([type="checkbox"]):where(:indeterminate) {
+/* Zustände mit demselben Attributgewicht wie die Grundregel oben (plus Pseudoklasse), sonst
+   gewinnt deren background-color und ein angekreuztes Feld sieht leer aus (weißer Haken auf
+   hellem Grund) — so vom 23.09. bis 24.09. in allen Apps. */
+input[type="checkbox"]:checked, input[type="radio"]:checked,
+input[type="checkbox"]:indeterminate {
   background-color: var(--accent-solid);
   border-color: var(--accent-solid);
 }
@@ -728,7 +731,7 @@ input:where([type="checkbox"]):where(:indeterminate)::before {
   inset: calc(50% - 1px) 22%;
   clip-path: none;
 }
-input:where([type="checkbox"], [type="radio"]):where(:hover:not(:disabled)) { border-color: var(--accent); }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) { border-color: var(--accent); }
 input:where([type="checkbox"], [type="radio"]):where(:disabled) { opacity: 0.5; cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   input:where([type="checkbox"], [type="radio"]) { transition: none; }
