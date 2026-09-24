@@ -464,7 +464,7 @@ function render() {
   view.innerHTML = `
     <div class="view-header">
       <div><h1>Ansagen-Studio</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets für jede Firma in wenigen Minuten. Das Zielformat richtet sich nach der gewählten Telefonanlage, wird per ffmpeg erzwungen und per ffprobe verifiziert.</p></div>
-      <div class="more-menu">
+      <div class="more-menu actions">
         <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
           Mehr
