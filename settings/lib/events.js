@@ -16,6 +16,8 @@ const EVENTS = [
   { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Mitglieder von tool-status", mail: true },
   { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Mitglieder von tool-status", mail: false },
   { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Mitglieder von tool-doku", mail: false },
+  { event: "doku.rmm_alert", app: "doku", label: "RMM-Alarm", audience: "Gruppen aus der Alarmregel (RMM → Benachrichtigungen)", mail: true },
+  { event: "doku.rmm_alert_resolved", app: "doku", label: "RMM-Alarm behoben", audience: "Gruppen aus der Alarmregel", mail: true },
   { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true },
 ];
 

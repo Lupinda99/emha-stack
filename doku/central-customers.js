@@ -659,6 +659,8 @@ const ENCRYPTED_SPECIAL_COLUMNS = [
   { table: "rmm_commands", column: "secret_params", key: "id", via: "customer" },
   { table: "rmm_jobs", column: "secret_args", key: "id", via: "customer" },
   { table: "rmm_job_runs", column: "secret_args", key: "id", via: "customer" },
+  // Alarmregeln (Migration 029): Teams-/ntfy-/Webhook-Adresse einer kundengebundenen Regel.
+  { table: "rmm_notification_rules", column: "target_secret", key: "id", via: "customer" },
 ];
 
 function encryptedColumnsFor(recordTypes) {

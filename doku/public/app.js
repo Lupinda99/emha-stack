@@ -660,6 +660,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
   if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(renderRmmSoftwareCatalog());
+  // rmm-notify-ui.js: Alarm-Benachrichtigungen
+  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(renderRmmNotifications());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -861,7 +863,7 @@ function dokuStartTabsHtml(active) {
 
 // Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
 function dokuStartMoreMenuHtml() {
-  const rmmAdmin = can("rmm.checks.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit") || can("rmm.patch.approve");
+  const rmmAdmin = can("rmm.checks.edit") || can("rmm.notifications.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit") || can("rmm.patch.approve");
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
@@ -878,6 +880,7 @@ function dokuStartMoreMenuHtml() {
     ...(can("rmm.patch.approve") ? [{ label: "Windows Update", href: "#/rmm/updates" }] : []),
     ...(can("rmm.software.read") ? [{ label: "Softwarekatalog", href: "#/rmm/software" }] : []),
     ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
+    ...(can("rmm.notifications.edit") ? [{ label: "Benachrichtigungen", href: "#/rmm/benachrichtigungen" }] : []),
     ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
     ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
   ]);

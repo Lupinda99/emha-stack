@@ -24,12 +24,15 @@ const RETENTION = [
   // purgeTrash() einmal fehlschlägt — dann bleiben zwar Anhang-Dateien liegen, aber record_trash
   // wächst nicht unbegrenzt weiter.
   { table: "record_trash",           days: 30,  sql: `DELETE FROM record_trash WHERE deleted_at < now() - interval '30 days'` },
-  // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
-  // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
-  // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.
+  // Versandprotokoll der Alarmregeln (Migration 029): was wann an wen ging. Der Alarm selbst und
+  // das Audit bleiben länger; 90 Tage reichen, um "warum kam keine Mail?" zu beantworten.
+  { table: "rmm_notification_log",   days: 90,  sql: `DELETE FROM rmm_notification_log WHERE created_at < now() - interval '90 days'` },
   // Netzwerksuchen (Migration 028): Beobachtungen, keine Doku. Ein halbes Jahr reicht, um "seit
   // wann steht dieser Drucker im Netz" zu beantworten.
   { table: "rmm_network_scans",      days: 180, sql: `DELETE FROM rmm_network_scans WHERE created_at < now() - interval '180 days'` },
+  // Werkzeug-Ergebnisse (Migration 022): Dienst-, Prozess-, Ereignislisten sind Momentaufnahmen und
+  // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
+  // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.
   { table: "rmm_commands.result",    days: 1,  sql: `UPDATE rmm_commands SET result = NULL WHERE result IS NOT NULL AND COALESCE(finished_at, created_at) < now() - interval '1 day'` },
 ];
 
