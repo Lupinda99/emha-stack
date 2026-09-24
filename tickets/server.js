@@ -3561,9 +3561,12 @@ function createApp() {
   async function monthlyReportPdfBuffer(report) {
     const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(report.customer.id);
     const logos = await branding.load(centralRow ? centralRow.central_id : null).catch(() => null);
-    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Monatsbericht ${report.customer.name}`, Author: BRAND_NAME } });
+    // Firmenname aus Einstellungen → Unternehmen (lib/stack-mail.js#companyName), fällt selbst auf
+    // BRAND_NAME zurück, wenn nichts eingetragen ist oder settings nicht erreichbar — nie leer.
+    const brandName = (await stackMail.companyName()) || BRAND_NAME;
+    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Monatsbericht ${report.customer.name}`, Author: brandName } });
     const bufferPromise = pdfToBuffer(doc);
-    monthlyReportPdf.render(doc, report, { brandName: BRAND_NAME, branding: logos, drawLogos });
+    monthlyReportPdf.render(doc, report, { brandName, branding: logos, drawLogos });
     doc.end();
     return bufferPromise;
   }

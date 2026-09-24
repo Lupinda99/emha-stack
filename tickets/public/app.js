@@ -3393,7 +3393,7 @@ function defaultReportMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 let monatsberichtState = { customerId: "", month: "" };
-const MONTHLY_SLA_LABELS = { erfuellt: "✓ erfüllt", teilweise: "! teilweise verletzt", offen: "keine Daten" };
+const MONTHLY_SLA_LABELS = { erfuellt: "✓ erfüllt", teilweise: "! teilweise verletzt", offen: "– keine Daten" };
 
 async function renderMonatsbericht(customerParam) {
   await loadCustomers();
