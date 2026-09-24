@@ -314,20 +314,22 @@ function registerProtocolRoutes(app, deps) {
     return { p, ticket };
   }
 
-  app.get("/api/protocols/:id/pdf", (req, res) => {
+  app.get("/api/protocols/:id/pdf", async (req, res) => {
     const found = load(req, res);
     if (!found) return undefined;
     const { p, ticket } = found;
     let content = {};
     try { content = JSON.parse(p.content_json || "{}"); } catch { content = {}; }
     const label = protocolLabel(ticket.number, p.number);
+    const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(ticket.customer_id);
+    const logos = deps.branding ? await deps.branding.load(centralRow ? centralRow.central_id : null).catch(() => null) : null;
     sendAsAttachment(res, `Einsatzprotokoll ${label}.pdf`, "application/pdf");
     const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Einsatzprotokoll ${label}`, Author: brandName } });
     doc.pipe(res);
     protocolPdf.render(doc, {
       label, number: p.number, workDate: p.work_date, technician: p.technician, content,
       signerName: p.signer_name, signaturePng: p.signature_png, signedAt: p.signed_at, createdAt: p.created_at,
-    }, { brandName });
+    }, { brandName, branding: logos, drawLogos: deps.drawLogos });
     doc.end();
     return undefined;
   });

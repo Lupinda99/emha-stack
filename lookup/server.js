@@ -27,6 +27,9 @@ const { createCustomersProxy } = require("./lib/customers-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
+const { createBranding, drawLogos } = require("./lib/stack-branding");
+const branding = createBranding({ app: "lookup" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
@@ -85,6 +88,7 @@ function rateLimitKey(req) {
 const batchLimit = limitMiddleware(batchRateLimiter, rateLimitKey);
 const expensiveLimit = limitMiddleware(expensiveCheckLimiter, rateLimitKey);
 
+branding.mountRoutes(app);
 app.get("/api/me", (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({
@@ -1680,7 +1684,7 @@ app.post("/api/batch-check", batchLimit, async (req, res) => {
 // upload/branding config exists yet, so it's just visually reserved space for now.
 const REPORT_STATUS_COLORS = { ok: "#16a34a", warn: "#d97706", fail: "#dc2626", info: "#475569" };
 
-app.post("/api/report-pdf", (req, res) => {
+app.post("/api/report-pdf", async (req, res) => {
   const report = reportPdf.sanitizeReportPayload(req.body);
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="bericht-${(report.host || "bericht").replace(/[^a-z0-9.-]/gi, "_")}.pdf"`);
@@ -1688,8 +1692,8 @@ app.post("/api/report-pdf", (req, res) => {
   const doc = new PDFDocument({ size: "A4", margin: 50 });
   doc.pipe(res);
 
-  doc.rect(50, 40, 110, 45).strokeColor("#cbd5e1").stroke();
-  doc.fontSize(8).fillColor("#94a3b8").text("Firmenlogo", 50, 58, { width: 110, align: "center" });
+  // Logo des IT-Betriebs (Einstellungen → Unternehmen); ohne Logo bleibt die Stelle frei.
+  drawLogos(doc, { company: await branding.companyLogo(), customer: null }, { x: 50, y: 40, width: 200, height: 45 }, { padding: 0 });
 
   doc.y = 40;
   doc.fontSize(18).fillColor("#111827").text(report.title, { align: "right" });

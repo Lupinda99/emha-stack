@@ -184,3 +184,9 @@ tr.is-purged { opacity: 0.6; }
 @media (max-width: 640px) {
   .data-table { min-width: 680px; }
 }
+
+/* Kundenlogo in den Stammdaten: auf weißer Fläche wie im PDF (auch im dunklen Theme). */
+.masterdata-logo { margin-top: var(--space-3); }
+.logo-preview { display: inline-flex; align-items: center; min-height: 48px; padding: var(--space-2) var(--space-3); background: #fff; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.logo-preview img { max-height: 44px; max-width: 220px; object-fit: contain; }
+.logo-preview .is-empty { color: #5b6670; }

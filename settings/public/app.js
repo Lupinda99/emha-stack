@@ -265,8 +265,35 @@
       "</div>"
     );
   }
+  // Logo hochladen/entfernen (eigene Anfragen, nicht Teil des Formulars „Speichern").
+  function wireLogo() {
+    const file = document.getElementById("logo-file");
+    file.addEventListener("change", async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (!/^image\/(png|jpeg)$/.test(f.type)) { stackDialog.warn("Bitte ein PNG- oder JPEG-Bild wählen."); return; }
+      if (f.size > 1024 * 1024) { stackDialog.warn("Das Logo ist größer als 1 MB."); return; }
+      const res = await fetch("/api/company/logo", { method: "PUT", headers: { "content-type": f.type }, body: f });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { stackDialog.error(data.error || "Hochladen fehlgeschlagen."); return; }
+      toast("Logo gespeichert.");
+      await renderCompany();
+    });
+    const remove = document.getElementById("logo-remove");
+    if (remove) remove.addEventListener("click", async () => {
+      if (!(await stackDialog.confirm("Logo entfernen? PDFs erscheinen danach ohne Logo."))) return;
+      try {
+        await api("/api/company/logo", { method: "DELETE" });
+        toast("Logo entfernt.");
+        await renderCompany();
+      } catch (err) {
+        stackDialog.error(err.message);
+      }
+    });
+  }
+
   async function renderCompany() {
-    const { company: c, brand } = await api("/api/company");
+    const { company: c, brand, logo } = await api("/api/company");
     const hours = DAYS.map(([d, label]) => {
       const h = (c.hours && c.hours[d]) || { closed: true };
       return (
@@ -285,6 +312,12 @@
       '<div class="field-row">' + textField("phone", "Telefon", c.phone, { type: "tel", autocomplete: "tel" }) + textField("email", "E-Mail", c.email, { type: "email", autocomplete: "email" }) + "</div>" +
       '<div class="field-row">' + textField("website", "Website", c.website, { placeholder: "https://www.beispiel.de" }) + textField("vatId", "USt-ID", c.vatId, { placeholder: "DE123456789" }) + "</div>" +
       "</section>" +
+      '<section class="card stack" id="logo-card"><h2>Logo</h2>' +
+      '<p class="muted small">Steht in allen PDFs und Druckansichten der Apps oben links (Leistungsnachweis, Einsatzprotokoll, IT-Dokumentation, Berichte). PNG oder JPEG, höchstens 1 MB; am besten ein breites Logo mit transparentem oder weißem Hintergrund.</p>' +
+      '<div class="logo-preview" id="logo-preview">' + (logo && logo.set ? '<img src="/api/company/logo?v=' + escapeHtml(String(logo.updatedAt)) + '" alt="Aktuelles Logo">' : '<span class="muted">Noch kein Logo hinterlegt.</span>') + "</div>" +
+      '<div class="cluster"><label class="btn btn-secondary" for="logo-file">Logo hochladen</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only">' +
+      (logo && logo.set ? '<button type="button" class="btn btn-ghost" id="logo-remove">Entfernen</button>' : "") + "</div>" +
+      "</section>" +
       '<section class="card stack"><h2>Geschäftszeiten</h2><p class="muted small">Zeitzone Europe/Berlin.</p>' +
       '<div class="table-wrap"><table class="data-table hours-table" data-error-for="hours"><thead><tr><th scope="col">Tag</th><th scope="col">Status</th><th scope="col">von</th><th scope="col">bis</th></tr></thead><tbody>' + hours + "</tbody></table></div>" +
       '<div class="hours-errors" data-error-for="hours.mon"></div>' +
@@ -300,6 +333,7 @@
       '<div class="form-actions"><button type="submit" class="btn btn-primary">Speichern</button></div>' +
       "</form>";
     const form = document.getElementById("company-form");
+    wireLogo();
     form.querySelectorAll('input[name$=".closed"]').forEach((cb) =>
       cb.addEventListener("change", () => {
         const row = cb.closest("tr");

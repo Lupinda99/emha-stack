@@ -14,13 +14,18 @@ function fmtDuration(ms) {
 }
 
 // report: { customerName, periodLabel, generatedAt, monitors: [{name, availabilityPercent, incidents:[{startedAt,resolvedAt,cause}]}] }
-function renderSlaPdf(res, report) {
+function renderSlaPdf(res, report, { branding = null, drawLogos = null } = {}) {
   const doc = new PDFDocument({ size: "A4", margin: 50 });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="sla-bericht-${(report.customerName || "stack").replace(/[^a-z0-9]+/gi, "-")}.pdf"`);
   doc.pipe(res);
 
-  doc.fontSize(18).text("SLA-Bericht", { continued: false });
+  // Logos (IT-Betrieb links, Kunde rechts) über dem Titel.
+  if (branding && drawLogos && (branding.company || branding.customer)) {
+    drawLogos(doc, branding, { x: 50, y: 40, width: doc.page.width - 100, height: 42 });
+    doc.y = 94;
+  }
+  doc.fontSize(18).text("SLA-Bericht", 50, doc.y, { continued: false });
   doc.moveDown(0.3);
   doc.fontSize(11).fillColor("#555").text(report.customerName || "Gesamter Stack");
   doc.text(report.periodLabel);

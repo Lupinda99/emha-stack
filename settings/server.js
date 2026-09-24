@@ -31,7 +31,8 @@ const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
 const { createDirectory } = require("./lib/directory");
 const { createAudit, listAudit } = require("./lib/audit");
-const { getCompany, saveCompany, brandInfo } = require("./lib/company");
+const { getCompany, saveCompany, brandInfo, getLogo, logoInfo, saveLogo, deleteLogo } = require("./lib/company");
+const { checkLogo } = require("./client/stack-branding");
 const { createLimiter } = require("./lib/ratelimit");
 const { createCustomersClient } = require("./lib/customers");
 
@@ -79,6 +80,7 @@ function createApp(options = {}) {
   const directory = options.directory || createDirectory();
   const internalSecretOf = () => (options.internalSecret !== undefined ? options.internalSecret : process.env.SETTINGS_INTERNAL_SECRET || "");
   const proxySecretOf = () => (options.proxySecret !== undefined ? options.proxySecret : process.env.SETTINGS_PROXY_SECRET || "");
+  const customersSecretOf = () => (options.customersSecret !== undefined ? options.customersSecret : process.env.CUSTOMERS_INTERNAL_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -102,11 +104,14 @@ function createApp(options = {}) {
     const p = req.path.toLowerCase();
     const internal = p === "/api/internal" || p.startsWith("/api/internal/");
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(internal ? internalSecretOf() : proxySecretOf());
-    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-      return res.status(403).type("text/plain").send("Forbidden");
-    }
-    next();
+    const matches = (secret) => {
+      const want = Buffer.from(secret || "");
+      return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
+    };
+    if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
+    // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
+    if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
+    return res.status(403).type("text/plain").send("Forbidden");
   });
   app.set("trust proxy", true);
 
@@ -257,7 +262,30 @@ function createApp(options = {}) {
   });
 
   // --- Oberfläche: Admin ----------------------------------------------------------------------------
-  app.get("/api/company", requireAdmin, (req, res) => res.json({ company: getCompany(db), brand: brandInfo() }));
+  app.get("/api/company", requireAdmin, (req, res) => res.json({ company: getCompany(db), brand: brandInfo(), logo: logoInfo(db) }));
+
+  // Logo des IT-Betriebs (Paket A des Ausbau-Playbooks): Oberfläche + interner Lesepfad für PDFs.
+  const sendLogo = (res, logo) => {
+    if (!logo) return res.status(404).json({ error: "Kein Logo hinterlegt." });
+    res.set("Content-Type", logo.type);
+    res.set("Cache-Control", "private, no-cache");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.data);
+  };
+  app.get("/api/company/logo", requireAdmin, (req, res) => sendLogo(res, getLogo(db)));
+  app.get("/api/internal/company/logo", (req, res) => sendLogo(res, getLogo(db)));
+  app.put("/api/company/logo", requireAdmin, express.raw({ type: ["image/png", "image/jpeg"], limit: "1100kb" }), (req, res) => {
+    const check = checkLogo(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+    if (check.error) return res.status(400).json({ error: check.error });
+    saveLogo(db, req.body, check, actorOf(req));
+    audit(req, { action: "company.logo", target: "Unternehmen", after: { typ: check.type, breite: check.width, hoehe: check.height } });
+    res.json({ logo: logoInfo(db) });
+  });
+  app.delete("/api/company/logo", requireAdmin, (req, res) => {
+    deleteLogo(db, actorOf(req));
+    audit(req, { action: "company.logo.delete", target: "Unternehmen" });
+    res.json({ logo: logoInfo(db) });
+  });
 
   app.put("/api/company", requireAdmin, (req, res) => {
     const v = V.validateCompany(req.body);

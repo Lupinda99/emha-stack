@@ -24,6 +24,9 @@ const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
+const { createBranding, drawLogos } = require("./lib/stack-branding");
+const branding = createBranding({ app: "status" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}`;
 
@@ -187,6 +190,7 @@ function createApp() {
     next();
   }
 
+  branding.mountRoutes(app);
   app.get("/api/me", (req, res) => res.json(authUser(req)));
 
   // Profil für das Assistent-Widget (Vertrag 2.4). status hat KEIN Assistent-Backend: es gibt
@@ -1040,16 +1044,18 @@ function createApp() {
     }
     return monitors;
   }
-  app.get("/api/sla", (req, res) => {
+  app.get("/api/sla", async (req, res) => {
     const fromTs = Number(req.query.from);
     const toTs = Number(req.query.to);
     if (!Number.isFinite(fromTs) || !Number.isFinite(toTs) || toTs <= fromTs) return res.status(400).json({ error: "Ungültiger Zeitraum" });
     let monitorIds = [];
     let customerName = null;
+    let customerCentralId = null;
     if (req.query.customerId) {
-      const c = db.prepare("SELECT name, active FROM customers WHERE id = ?").get(req.query.customerId);
+      const c = db.prepare("SELECT name, active, central_id FROM customers WHERE id = ?").get(req.query.customerId);
       if (c && !c.active) return res.status(404).json({ error: "Kunde im Papierkorb" });
       customerName = c ? c.name : null;
+      customerCentralId = c ? c.central_id : null;
       monitorIds = db.prepare("SELECT id FROM monitors WHERE customer_id = ?").all(req.query.customerId).map((r) => r.id);
     } else if (req.query.monitorId) {
       const m = db.prepare("SELECT customer_id FROM monitors WHERE id = ?").get(req.query.monitorId);
@@ -1061,7 +1067,7 @@ function createApp() {
     const monitors = slaReportData(monitorIds, fromTs, toTs);
     const periodLabel = `${new Date(fromTs).toLocaleDateString("de-DE")} – ${new Date(toTs).toLocaleDateString("de-DE")}`;
     const report = { customerName, periodLabel, generatedAt: Date.now(), monitors };
-    if (req.query.format === "pdf") return renderSlaPdf(res, report);
+    if (req.query.format === "pdf") return renderSlaPdf(res, report, { branding: await branding.load(customerCentralId).catch(() => null), drawLogos });
     res.json(report);
   });
 

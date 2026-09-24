@@ -23,6 +23,9 @@ const {
 } = require("./lib/validate");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
+const { createBranding } = require("./lib/stack-branding");
+const branding = createBranding({ app: "emergency" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 function headerUtf8(req, name) {
@@ -217,6 +220,7 @@ function createApp() {
     next();
   }
 
+  branding.mountRoutes(app);
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
     res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin });

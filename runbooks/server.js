@@ -16,6 +16,9 @@ const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABL
 const { sameOriginGuard } = require("./lib/sameOrigin");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
+const { createBranding } = require("./lib/stack-branding");
+const branding = createBranding({ app: "runbooks" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://runbooks.${DOMAIN}`;
 
@@ -379,6 +382,7 @@ function createApp() {
   }
 
   // --- Ich ---------------------------------------------------------------------------------------
+  branding.mountRoutes(app);
   app.get("/api/me", (req, res) => {
     const u = rememberUser(req);
     res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin });

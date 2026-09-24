@@ -650,10 +650,40 @@ function createApp(options = {}) {
     res.json({ customers: listCustomers({ trash: true }) });
   });
 
+  // --- Kundenlogo (lib/customer-logos.js) ---------------------------------------------------------
+  const logos = require("./lib/customer-logos");
+  const sendLogo = (res, logo) => {
+    if (!logo) return res.status(404).json({ error: "Kein Logo hinterlegt." });
+    res.set("Content-Type", logo.type);
+    res.set("Cache-Control", "private, no-cache");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.data);
+  };
+  app.get("/api/internal/customers/:id/logo", (req, res) => sendLogo(res, logos.resolveForApps(db, req.params.id)));
+  app.get("/api/customers/:id/logo", (req, res) => sendLogo(res, logos.get(db, req.params.id)));
+  app.put("/api/customers/:id/logo", express.raw({ type: ["image/png", "image/jpeg"], limit: "1100kb" }), (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const r = logos.save(db, row.id, Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), ctx.actor);
+    if (r.error) return res.status(400).json({ error: r.error });
+    logChange(db, row.id, { actor: ctx.actor, app: "customers", summary: "Logo hochgeladen" });
+    res.json(r);
+  });
+  app.delete("/api/customers/:id/logo", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    logos.remove(db, row.id);
+    logChange(db, row.id, { actor: ctx.actor, app: "customers", summary: "Logo entfernt" });
+    res.json({ logo: logos.info(db, row.id) });
+  });
+
   app.get("/api/customers/:id", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     res.json({
+      logo: logos.info(db, row.id),
       customer: customerOut(row),
       contacts: q.contactsOf.all(row.id).map(contactOut),
       changes: q.changesOf.all(row.id),

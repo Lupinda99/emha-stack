@@ -3796,6 +3796,7 @@ function setItDokuTabActions(actions) {
 // Chip nicht mehr von selbst (er bleibt leer, bis jemand einen Kunden wählt); ist schon einer
 // gewählt, folgt der Chip — er zeigt nie einen anderen Kunden als die Seite. Nur mit zentraler ID.
 function setShellCustomer(customer) {
+  if (window.stackPrintBrand) window.stackPrintBrand.setCustomer(customer && customer.central_id);
   if (!customer || !customer.central_id) return;
   activeCentralCustomerId = customer.central_id;
   const shell = window.stackShell;

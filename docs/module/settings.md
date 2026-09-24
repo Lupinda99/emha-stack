@@ -16,7 +16,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 ## Erste Schritte
 
 1. **Unternehmen**: Firmenname, Anschrift, Kontakt, Öffnungszeiten — Absendername und Fußzeilen
-   der Mails kommen von hier.
+   der Mails kommen von hier. Dazu das **Logo des IT-Betriebs** (PNG/JPEG, ≤ 1 MB): es steht in
+   allen PDFs und Druckansichten der Apps oben links, das Kundenlogo aus der Kundenakte rechts.
 2. **E-Mail**: Konnektor-Art wählen.
    - *SMTP/IMAP (eigener Mailserver)*: Ausgang mit Server, Port, Verschlüsselung
      (SSL/TLS 465, STARTTLS 587 oder keine — nur mit ausdrücklichem Häkchen für ein internes

@@ -47,6 +47,9 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 // jeden Dienst durch), damit im Quelltext kein Hostname und kein Markenname mehr steht. Beide
 // haben einen Default, damit die App auch ohne gesetzte Variablen startet.
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
+const { createBranding, drawLogos } = require("./lib/stack-branding");
+const branding = createBranding({ app: "doku" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
@@ -715,6 +718,7 @@ function parseVlanList(input) {
   return [...new Set(nums)].sort((a, b) => a - b).join(",");
 }
 
+branding.mountRoutes(app);
 app.get("/api/me", (req, res) => {
   const perms = getPermissions(req);
   res.json({
@@ -6255,11 +6259,16 @@ function pdfNewDoc(layout) {
   return doc;
 }
 
+// Logos (IT-Betrieb links, Kunde rechts) kommen aus doc.stackBranding — der Aufrufer setzt es nach
+// pdfNewDoc() über pdfBrandingFor(customerId). Ohne Logos bleibt das Band wie bisher.
 function pdfHeaderBand(doc, title, subtitle) {
   const pageWidth = doc.page.width;
   doc.rect(0, 0, pageWidth, 76).fill(PDF_ACCENT);
-  doc.fillColor("white").font("Body-Bold").fontSize(11).text(`doku.${DOMAIN}`, PDF_MARGIN, 22, { lineBreak: false });
-  doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(subtitle, PDF_MARGIN, 38, { lineBreak: false });
+  const logos = drawLogos(doc, doc.stackBranding, { x: PDF_MARGIN, y: 12, width: pageWidth - PDF_MARGIN * 2, height: 52 });
+  const textX = PDF_MARGIN + logos.leftWidth;
+  const textW = pageWidth - PDF_MARGIN * 2 - logos.leftWidth - logos.rightWidth;
+  doc.fillColor("white").font("Body-Bold").fontSize(11).text(`doku.${DOMAIN}`, textX, 22, { lineBreak: false, width: textW, ellipsis: true });
+  doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(subtitle, textX, 38, { lineBreak: false, width: textW, ellipsis: true });
   doc
     .fillColor(PDF_TEXT)
     .font("Body-Bold")
@@ -6521,6 +6530,16 @@ function exportFieldValue(item, f, maps) {
   return item[f.name] || "";
 }
 
+// Logos für einen doku-Kunden (lokale id → central_id → stack-branding). Scheitert still.
+async function pdfBrandingFor(customerId) {
+  try {
+    const { rows } = await pool.query("SELECT central_id FROM customers WHERE id = $1", [customerId]);
+    return await branding.load(rows[0] ? rows[0].central_id : null);
+  } catch {
+    return null;
+  }
+}
+
 async function buildItDokuPdfBuffer(req, customerId, customerName) {
   const [locationsRes, rackDevicesRes, generalDevicesRes] = await Promise.all([
     pool.query(`SELECT id, name FROM locations WHERE customer_id = $1 ORDER BY name`, [customerId]),
@@ -6552,6 +6571,7 @@ async function buildItDokuPdfBuffer(req, customerId, customerName) {
   };
 
   const doc = pdfNewDoc();
+  doc.stackBranding = await pdfBrandingFor(customerId);
   const bufferPromise = pdfToBuffer(doc);
   pdfHeaderBand(doc, "IT-Dokumentation", customerName);
   const contentWidth = doc.page.width - PDF_MARGIN * 2;
@@ -6679,6 +6699,7 @@ function findPortInfo(devices, portId) {
 async function buildRackPdfBuffer(rackData, customerName) {
   const { rack, devices, connections } = rackData;
   const doc = pdfNewDoc();
+  doc.stackBranding = await pdfBrandingFor(rack.customer_id);
   const bufferPromise = pdfToBuffer(doc);
   pdfHeaderBand(doc, `Schrank: ${rack.name}`, `${customerName} · ${rack.height_u} HE`);
   const contentWidth = doc.page.width - PDF_MARGIN * 2;
@@ -6807,6 +6828,7 @@ documentsRoutes.register(app, {
   pdf: {
     newDoc: pdfNewDoc,
     headerBand: pdfHeaderBand,
+    brandingFor: pdfBrandingFor,
     footer: pdfFooter,
     toBuffer: pdfToBuffer,
     margin: PDF_MARGIN,

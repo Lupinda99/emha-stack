@@ -35,3 +35,26 @@ test("Kopien in tickets/status/share/doku sind byteweise identisch", (t) => {
     assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/stack-mail.js weicht ab — aus settings/client/stack-mail.js erneut kopieren`);
   }
 });
+
+// stack-branding.js (Logos in PDFs, Ausbau-Playbook 2026-09-24 Paket A): gleiche Regel.
+const BRANDING_APPS = ["customers", "doku", "tickets", "know", "lookup", "status", "runbooks", "emergency"];
+const BRANDING = path.join(__dirname, "..", "client", "stack-branding.js");
+
+test("client/stack-branding.js exportiert die vereinbarten Namen und prüft Logos", () => {
+  const mod = require(BRANDING);
+  for (const name of ["createBranding", "drawLogos", "checkLogo"]) assert.equal(typeof mod[name], "function", name);
+  assert.ok(mod.checkLogo(Buffer.from("GIF89a")).error);
+});
+
+test("Kopien von stack-branding.js sind byteweise identisch", (t) => {
+  if (!repoAvailable()) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const bytes = fs.readFileSync(BRANDING);
+  for (const app of BRANDING_APPS) {
+    const copy = path.join(REPO, app, "lib", "stack-branding.js");
+    assert.ok(fs.existsSync(copy), `${app}/lib/stack-branding.js fehlt — aus settings/client/ kopieren`);
+    assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/stack-branding.js weicht ab — aus settings/client/stack-branding.js erneut kopieren`);
+  }
+});

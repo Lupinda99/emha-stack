@@ -62,6 +62,9 @@ try {
 }
 
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
+const { createBranding, drawLogos } = require("./lib/stack-branding");
+const branding = createBranding({ app: "tickets" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://tickets.${DOMAIN}`;
 // Öffentliche Adresse des Kundenstamms — nur für den Link „im Kundenstamm ansehen" bei einem
@@ -1243,6 +1246,7 @@ function createApp() {
   }
 
   // --- Me / Users -----------------------------------------------------------------------------------
+  branding.mountRoutes(app);
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
     if (u.username) q.touchUser.run(u.username, u.name || null, u.email || null, Date.now());
@@ -2936,7 +2940,7 @@ function createApp() {
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
-  PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName: BRAND_NAME, todayIso });
+  PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
@@ -3168,7 +3172,7 @@ function createApp() {
     res.json(report);
   });
 
-  app.get("/api/reports/leistungsnachweis", (req, res) => {
+  app.get("/api/reports/leistungsnachweis", async (req, res) => {
     const customerId = Number(req.query.customerId);
     if (!Number.isInteger(customerId) || customerId <= 0) return res.status(400).json({ error: "customerId erforderlich" });
     const from = String(req.query.from || "");
@@ -3196,12 +3200,14 @@ function createApp() {
       return res.send(nachweisPdf.invoiceCsv(report));
     }
     if (req.query.format === "pdf") {
+      const centralRow = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(customerId);
+      const logos = await branding.load(centralRow ? centralRow.central_id : null).catch(() => null);
       sendAsAttachment(res, `${stem}.pdf`, "application/pdf");
       // bufferPages: true, weil die Seitenzahl „Seite x von y" erst feststeht, wenn alle Seiten
       // geschrieben sind (siehe lib/nachweis-pdf.js).
       const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: `Leistungsnachweis ${report.customer.name}`, Author: BRAND_NAME } });
       doc.pipe(res);
-      nachweisPdf.render(doc, report, { brandName: BRAND_NAME });
+      nachweisPdf.render(doc, report, { brandName: BRAND_NAME, branding: logos, drawLogos });
       doc.end();
       return undefined;
     }

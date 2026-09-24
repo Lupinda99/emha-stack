@@ -642,6 +642,7 @@ async function searchDocuments(pool, q, limit) {
 async function documentPdfBuffer(pdf, doc, customerName) {
   const { newDoc, headerBand, footer, toBuffer, colors, margin } = pdf;
   const pdfDoc = newDoc("portrait");
+  if (pdf.brandingFor) pdfDoc.stackBranding = await pdf.brandingFor(doc.customer_id);
   // Die Sammelzusage MUSS vor dem ersten Schreiben stehen: pdfkit schickt Blöcke sofort los, und
   // ein erst nach doc.end() angehängter "data"-Lauscher bekäme ein leeres PDF (dieselbe Reihenfolge
   // wie buildItDokuPdfBuffer in server.js).

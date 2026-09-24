@@ -486,6 +486,13 @@ async function renderCustomerDetail(id) {
             <span class="field-label">Tags</span>
             <div class="cluster">${tagChips(c.tags)}${c.purgedAt ? "" : `<button type="button" class="btn btn-ghost btn-sm no-print" id="tags-btn">Tags ändern</button>`}</div>
           </div>
+          <div class="field masterdata-logo">
+            <span class="field-label">Logo</span>
+            <div class="cluster">
+              <span class="logo-preview">${data.logo && data.logo.set ? `<img src="/api/customers/${encodeURIComponent(c.id)}/logo?v=${escapeHtml(String(data.logo.updatedAt))}" alt="Logo von ${escapeHtml(c.name)}">` : '<span class="is-empty">Kein Logo — erscheint in PDFs rechts oben, z. B. im Leistungsnachweis.</span>'}</span>
+              ${c.purgedAt ? "" : `<label class="btn btn-ghost btn-sm no-print" for="logo-file">${data.logo && data.logo.set ? "Ersetzen" : "Logo hochladen"}</label><input id="logo-file" type="file" accept="image/png,image/jpeg" class="sr-only">${data.logo && data.logo.set ? '<button type="button" class="btn btn-ghost btn-sm no-print" id="logo-remove">Entfernen</button>' : ""}`}
+            </div>
+          </div>
           <div class="field masterdata-notes">
             <span class="field-label">Notizen</span>
             <p class="notes">${c.notes ? escapeHtml(c.notes) : '<span class="is-empty">Keine Notizen.</span>'}</p>
@@ -529,6 +536,27 @@ async function renderCustomerDetail(id) {
   // die IDs bleiben beim Verdrahten erhalten, fold.js verschiebt die Knoten nur.
   window.stackFold?.wire(view, { storageKey: "customers.folds" });
   document.getElementById("tags-btn")?.addEventListener("click", () => openTagsDialog(c));
+  // Kundenlogo: eigener Upload (PNG/JPEG, ≤ 1 MB), serverseitig geprüft (lib/stack-branding.js).
+  document.getElementById("logo-file")?.addEventListener("change", async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    if (!/^image\/(png|jpeg)$/.test(f.type)) { stackDialog.warn("Bitte ein PNG- oder JPEG-Bild wählen."); return; }
+    if (f.size > 1024 * 1024) { stackDialog.warn("Das Logo ist größer als 1 MB."); return; }
+    const res = await fetch(`/api/customers/${encodeURIComponent(c.id)}/logo`, { method: "PUT", headers: { "content-type": f.type }, body: f });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { stackDialog.error(body.error || "Hochladen fehlgeschlagen."); return; }
+    stackDialog.notice("Logo gespeichert.");
+    render();
+  });
+  document.getElementById("logo-remove")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Logo von „${c.name}“ entfernen?`))) return;
+    try {
+      await api(`/api/customers/${encodeURIComponent(c.id)}/logo`, { method: "DELETE" });
+      render();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   view.querySelectorAll(".contact-edit").forEach((b) => b.addEventListener("click", () => openContactDialog(c.id, data.contacts.find((k) => k.id === b.dataset.id))));
   view.querySelectorAll(".contact-delete").forEach((b) => b.addEventListener("click", async () => {

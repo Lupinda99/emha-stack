@@ -29,6 +29,13 @@ alle Werkzeuge gleichzeitig.
 
 ## Funktionen
 
+- **Kundenlogo** (seit 2026-09-24): in den Stammdaten hochladen (PNG/JPEG, ≤ 1 MB). Es erscheint
+  rechts oben in PDFs und Druckansichten aller Apps (Leistungsnachweis, Einsatzprotokoll,
+  IT-Dokumentation, SLA-Bericht, Wissenseintrag); links steht das Logo des IT-Betriebs aus den
+  Einstellungen. Die Apps holen es über `GET /api/internal/customers/:id/logo` (folgt
+  Zusammenführungen, Papierkorb → 404) mit der gemeinsamen Bibliothek
+  `settings/client/stack-branding.js`.
+
 ### Kundenliste
 Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner; Filter nach Status
 (aktiv/inaktiv/interessent) und Tag. Der Status steht immer als Wort mit Zeichen, nie nur als Farbe.

@@ -9,6 +9,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Logos in PDFs und Druckansichten**: Logo des IT-Betriebs (Einstellungen → Unternehmen) und
+  Kundenlogo (Kundenakte) — in doku (IT-Dokumentation, Schrank, Dokumente), tickets
+  (Leistungsnachweis, Einsatzprotokoll), know (Eintrag), lookup (Bericht), status (SLA-Bericht) und
+  den Druckansichten von doku, tickets, runbooks, emergency (`shared/print-brand.js`). Gemeinsame
+  Bibliothek `settings/client/stack-branding.js` mit Drift-Test.
 - **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
   des Mail-Konnektors („Ordner für DMARC-Berichte"), packt XML/.gz/.zip aus und stellt die
   Berichte über `GET /api/internal/dmarc/reports` bereit; status holt sie ab und bietet die

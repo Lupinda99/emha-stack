@@ -182,6 +182,8 @@ const MIGRATIONS = [
       db.exec("UPDATE console_prefs SET json = json_set(json, '$.activeCustomer', json('null')) WHERE json_extract(json, '$.activeCustomer') IS NOT NULL");
     },
   },
+  // Kundenlogos für PDFs (Ausbau-Playbook 2026-09-24, Paket A, lib/customer-logos.js). Additiv.
+  { version: 6, up: (db) => require("./customer-logos").ensureSchema(db) },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

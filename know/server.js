@@ -34,6 +34,9 @@ const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = re
 // Whitelabel: eine Installation läuft unter ihrer eigenen Domain/ihrem eigenen Namen statt fest
 // verdrahtetem "emha.app" (siehe docs/superpowers/specs/2026-09-18-whitelabel-domain-branding-design.md).
 const DOMAIN = process.env.DOMAIN || "localhost";
+// Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
+const { createBranding, drawLogos } = require("./lib/stack-branding");
+const branding = createBranding({ app: "know" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 
 const app = express();
@@ -373,6 +376,7 @@ const CATEGORIES = [
 const MIN_INPUT_LEN = 10;
 const MAX_INPUT_LEN = 10000;
 
+branding.mountRoutes(app);
 app.get("/api/me", (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({
@@ -1530,10 +1534,13 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     const pageWidth = doc.page.width;
     const contentWidth = pageWidth - 112;
 
-    // Header band
+    // Header band — Logos: IT-Betrieb links, bei Kundeneinträgen der Kunde rechts.
     doc.rect(0, 0, pageWidth, 84).fill(PDF_ACCENT);
-    doc.fillColor("white").font("Body-Bold").fontSize(11).text(`know.${DOMAIN}`, 56, 28);
-    doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text("Interne Wissensdatenbank", 56, 44);
+    const logos = drawLogos(doc, await branding.load(e.visibility === "kunde" ? e.customer_central_id : null), { x: 56, y: 16, width: pageWidth - 112, height: 52 });
+    const bandX = 56 + logos.leftWidth;
+    const bandW = pageWidth - 112 - logos.leftWidth - logos.rightWidth;
+    doc.fillColor("white").font("Body-Bold").fontSize(11).text(`know.${DOMAIN}`, bandX, 28, { width: bandW, lineBreak: false, ellipsis: true });
+    doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text("Interne Wissensdatenbank", bandX, 44, { width: bandW, lineBreak: false, ellipsis: true });
 
     doc.fillColor(PDF_TEXT).font("Body-Bold").fontSize(18).text(e.title, 56, 112, { width: contentWidth });
 
