@@ -15,6 +15,10 @@
 "use strict";
 
 const QRCode = require("qrcode");
+// Direkt importiert statt über deps durchgereicht — genau wie server.js selbst es hält
+// (`const documentsRoutes = require("./documents-routes")`), documents-routes.js braucht nur den
+// Pool, den jede Route hier ohnehin über das Modul-Closure hat.
+const documentsRoutes = require("./documents-routes");
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -577,6 +581,49 @@ module.exports = function registerRackRoutes(app, deps) {
       });
     }
     res.status(204).end();
+  });
+
+  // Ein Schrankgerät mit allem, was die Geräteakte zeigt (Paket T, 2026-09-24). Analog zu
+  // GET /api/general-devices/:id/detail, aber schlanker: Schrankgeräte haben kein Passwortfeld
+  // und keine RMM-Anbindung, deshalb keine Rechteprüfung wie dort. Die Inventar-Verknüpfung
+  // (general_devices.linked_device_id, siehe PATCH …/inventory unten) wird hier in Gegenrichtung
+  // mitgeliefert — die Geräteakte des Schrankgeräts zeigt darüber automatisch den general_devices-
+  // Datensatz und leitet client-seitig auf dessen Akte (`g<id>`) um, wenn eine Verknüpfung besteht.
+  app.get("/api/devices/:id/detail", async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT d.*, r.id AS rack_id, r.name AS rack_name, r.height_u AS rack_height_u,
+              r.customer_id, c.name AS customer_name
+         FROM devices d JOIN racks r ON r.id = d.rack_id JOIN customers c ON c.id = r.customer_id
+        WHERE d.id = $1`,
+      [req.params.id]
+    );
+    if (rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
+    const device = rows[0];
+    const [portsRes, invRes, auditRes, documents] = await Promise.all([
+      pool.query(`SELECT id, port_number, kind, label FROM ports WHERE device_id = $1 ORDER BY kind, port_number`, [device.id]),
+      // ORDER BY g.id: siehe getRackFullData oben — dieselbe Begründung (Textspalte ohne
+      // Eindeutigkeitsbedingung, immer derselbe Treffer bei Altbestand mit Dubletten).
+      pool.query(
+        `SELECT g.id, g.name, g.ip_adresse, g.mac_adresse, g.os, COALESCE(l.name, '') AS location_name
+           FROM general_devices g LEFT JOIN locations l ON l.id = g.location_id
+          WHERE g.customer_id = $1 AND g.linked_device_id = $2 ORDER BY g.id LIMIT 1`,
+        [device.customer_id, String(device.id)]
+      ),
+      pool.query(
+        `SELECT action, detail, actor, created_at FROM audit_log
+          WHERE customer_id = $1 AND entity_type = 'device' AND entity_name = $2
+          ORDER BY created_at DESC LIMIT 15`,
+        [device.customer_id, device.name]
+      ),
+      documentsRoutes.documentsFor(pool, "device", device.id),
+    ]);
+    res.json({
+      device,
+      ports: portsRes.rows,
+      linkedGeneralDevice: inventoryShape(invRes.rows[0]),
+      audit: auditRes.rows,
+      documents,
+    });
   });
 
   // Inventar-Verknüpfung vom Schrank aus setzen (Spec §5.5, Review Runde 1).

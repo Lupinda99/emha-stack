@@ -34,7 +34,19 @@ test("Geräte: richtiger Pfad, richtiger Header, Ergebnis auf die eigene Form ge
   assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
   assert.equal(impl.calls[0].options.headers["X-Origin-App"], "tickets");
   assert.equal(r.devices.length, 1, "ein Gerät ohne Kennung ist unbrauchbar und fliegt raus");
-  assert.deepEqual(r.devices[0], { app: "doku", customerCentralId: "c-7", deviceId: "42", name: "SW-01", type: "switch", location: "Rack A", url: null });
+  // Kein `key` in der Antwort (ältere doku-Fassung ohne Geräteakte, Paket T 2026-09-24): key/source
+  // bleiben null, statt zu crashen — sanitizeRef fängt das beim Speichern über normalizeKey auf.
+  assert.deepEqual(r.devices[0], {
+    app: "doku", customerCentralId: "c-7", deviceId: "42", key: null, source: null,
+    name: "SW-01", type: "switch", location: "Rack A", url: null,
+  });
+});
+
+test("Geräte: `key`/`source` aus doku (Geräteakte) werden durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { devices: [{ id: 5, key: "r5", source: "rack", name: "Switch-Keller" }] }));
+  const r = await dokuDevices.fetchDevices("c-7", { secret: "s3cret", fetchImpl: impl });
+  assert.equal(r.devices[0].key, "r5");
+  assert.equal(r.devices[0].source, "rack");
 });
 
 test("Geräte: 404, Fehlerstatus und Ausfall enden in available=false statt in einer Ausnahme", async () => {
@@ -51,8 +63,27 @@ test("Gerätereferenz: nur vollständige Referenzen werden übernommen", () => {
   assert.ok(dokuDevices.sanitizeRef("kaputt").error);
   assert.ok(dokuDevices.sanitizeRef({ deviceId: "1" }).error);
   assert.ok(dokuDevices.sanitizeRef({ deviceId: "1", customerCentralId: "c-1" }).error);
+  // Ohne `key` (altes Ticket oder alte doku-Fassung): fällt auf g<deviceId> zurück — bis zur
+  // Geräteakte war deviceId ausschließlich general_devices.id.
   const ok = dokuDevices.sanitizeRef({ deviceId: 1, customerCentralId: "c-1", name: " SW-01 ", app: "boeswillig", extra: "wird verworfen" });
-  assert.deepEqual(ok.value, { app: "doku", customerCentralId: "c-1", deviceId: "1", name: "SW-01" });
+  assert.deepEqual(ok.value, { app: "doku", customerCentralId: "c-1", deviceId: "1", name: "SW-01", key: "g1", source: "general" });
+});
+
+test("Gerätereferenz: `key` eines Schrankgeräts (r<id>) bleibt erhalten, source wird daraus abgeleitet", () => {
+  const ok = dokuDevices.sanitizeRef({ deviceId: "5", customerCentralId: "c-1", name: "Switch-Keller", key: "r5" });
+  assert.deepEqual(ok.value, { app: "doku", customerCentralId: "c-1", deviceId: "5", name: "Switch-Keller", key: "r5", source: "rack" });
+});
+
+test("Gerätereferenz: ein ungültiger key (weder g<n> noch r<n>) fällt auf g<deviceId> zurück", () => {
+  const ok = dokuDevices.sanitizeRef({ deviceId: "9", customerCentralId: "c-1", name: "Alt", key: "unsinn" });
+  assert.equal(ok.value.key, "g9");
+});
+
+test("normalizeKey: g<n>/r<n> unverändert (auch großgeschrieben), sonst g<deviceId>", () => {
+  assert.equal(dokuDevices.normalizeKey("g7", "99"), "g7");
+  assert.equal(dokuDevices.normalizeKey("R3", "99"), "r3");
+  assert.equal(dokuDevices.normalizeKey("", "99"), "g99");
+  assert.equal(dokuDevices.normalizeKey(undefined, "99"), "g99");
 });
 
 // --- know: Wissensvorschläge ---------------------------------------------------------------------

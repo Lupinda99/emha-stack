@@ -700,6 +700,14 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
     return dispatchRoute(renderDevicesView(parts[1], parts[3]));
   }
+  // Geräteakte (Paket T, 2026-09-24, device-file-ui.js): EIN Gerät, ein Schlüssel (`g<id>`/`r<id>`,
+  // eindeutig über devices UND general_devices). `/geraete-alle` ist die kombinierte Liste beider
+  // Tabellen für diesen Kunden (Spec „Zentrale Geräteliste"). Eigene Routen statt einer Erweiterung
+  // von renderDevicesView oben: dieselbe Merge-Trennung wie device-file-ui.js selbst.
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraet")
+    return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete-alle")
+    return dispatchRoute(renderDeviceFileList(parts[1]));
   // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
   // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
   // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt

@@ -20,6 +20,12 @@ function cleanDevice(raw, centralId) {
     app: "doku",
     customerCentralId: String(centralId),
     deviceId,
+    // Geräteakte (Paket T, 2026-09-24): der eindeutige Schlüssel über beide doku-Tabellen
+    // (`g<id>`/`r<id>`, s. doku/central-customers.js buildDevices). Fehlt er (ältere doku-Fassung
+    // ohne die Geräteakte), fällt sanitizeRef beim Speichern auf `g<deviceId>` zurück — deviceId
+    // war vorher ausschließlich general_devices.id.
+    key: raw.key ? String(raw.key).slice(0, 40) : null,
+    source: raw.source ? String(raw.source).slice(0, 20) : null,
     name: String(raw.name || raw.hostname || `Gerät ${deviceId}`).slice(0, 200),
     type: raw.type ? String(raw.type).slice(0, 60) : null,
     location: raw.rackName || raw.location ? String(raw.rackName || raw.location).slice(0, 200) : null,
@@ -61,7 +67,24 @@ async function fetchDevices(centralId, { baseUrl = DEFAULT_BASE_URL, secret, fet
   }
 }
 
+// Nur `g<id>`/`r<id>` — alles andere ist entweder Unfug oder eine nackte Zahl aus einem alten
+// Eintrag (siehe unten).
+const KEY_RE = /^[gr][1-9][0-9]*$/;
+
 // Eine vom Client gelieferte Referenz auf das beschränken, was gespeichert werden darf.
+//
+// `key` (Geräteakte, Paket T 2026-09-24): fehlt er am eingehenden Wert — jedes Ticket, das vor
+// Paket T einem Gerät zugeordnet wurde, hat noch kein `key`-Feld —, gilt er als `g<deviceId>`:
+// bis zur Geräteakte konnte hier ausschließlich general_devices verknüpft werden, `deviceId` war
+// also immer dessen `id`. Ein ungültiger key (nicht g<zahl>/r<zahl>) fällt auf dieselbe Regel
+// zurück, statt die ganze Referenz abzulehnen — die Zuordnung bleibt nützlich (Name, Kunde),
+// auch wenn der Link in die Geräteakte im Zweifel ins Leere liefe.
+function normalizeKey(raw, deviceId) {
+  const k = raw != null ? String(raw).trim().toLowerCase() : "";
+  if (KEY_RE.test(k)) return k;
+  return `g${deviceId}`;
+}
+
 function sanitizeRef(raw) {
   if (raw == null || raw === "") return null;
   if (typeof raw !== "object") return { error: "Gerätereferenz muss ein Objekt sein" };
@@ -70,7 +93,9 @@ function sanitizeRef(raw) {
   const name = String(raw.name || "").trim().slice(0, 200);
   if (!deviceId || !centralId) return { error: "Gerätereferenz braucht deviceId und customerCentralId" };
   if (!name) return { error: "Gerätereferenz braucht einen Namen" };
-  return { value: { app: "doku", customerCentralId: centralId, deviceId, name } };
+  const key = normalizeKey(raw.key, deviceId);
+  const source = raw.source === "rack" || raw.source === "general" ? raw.source : key[0] === "r" ? "rack" : "general";
+  return { value: { app: "doku", customerCentralId: centralId, deviceId, name, key, source } };
 }
 
-module.exports = { fetchDevices, sanitizeRef, cleanDevice, DEFAULT_BASE_URL, MAX_DEVICES };
+module.exports = { fetchDevices, sanitizeRef, cleanDevice, normalizeKey, DEFAULT_BASE_URL, MAX_DEVICES };

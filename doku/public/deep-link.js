@@ -31,15 +31,27 @@
     // Rechteprüfung bleibt serverseitig — dieser Link öffnet nur einen Reiter.
     "/zugangsdaten": (id) => `/kunden/${id}/it-doku?tab=access-credentials`,
     "/ablauf": (id) => `/ablauf?kunde=${id}`,
-    // Ein einzelnes Gerät (general_devices) — von labels' "Etiketten drucken" gebaut
-    // (central-customers.js buildDevices) und von doku selbst ("Etikett drucken" im Mehr-Menü
-    // eines Geräts, siehe deep-link-Aufruf zurück nach labels). `device` ist eine zweite, ZUSAETZLICHE
-    // ID neben `customer` (readDeviceParam unten) — ohne sie öffnet der Reiter nur die Liste, mit
-    // ihr zusätzlich den Datensatz-Dialog (dasselbe `?open=<id>`, das jeder Listenreiter schon
-    // versteht, siehe app.js takeItDokuOpenId).
-    "/geraet": (id, deviceId) =>
-      deviceId ? `/kunden/${id}/it-doku?tab=general-devices&open=${deviceId}` : `/kunden/${id}/it-doku?tab=general-devices`,
+    // Ein einzelnes Gerät (Geräteakte, Paket T 2026-09-24) — von labels' "Etiketten drucken"
+    // gebaut (central-customers.js buildDevices, `key`), von doku selbst ("Etikett drucken" im
+    // Mehr-Menü eines Geräts) und von jeder anderen App, die einen Deep-Link auf ein Gerät baut
+    // (status' Monitor-Detail, tickets' Geräteanzeige). `device` ist eine zweite, ZUSAETZLICHE ID
+    // neben `customer` (readDeviceParam unten) und trägt seit der Geräteakte den Schlüssel `g<id>`
+    // (general_devices) oder `r<id>` (Schrankgerät aus `devices`) — ohne sie öffnet die Route nur
+    // die Geräteliste des Kunden, mit ihr die Akte dieses einen Geräts. Eine nackte Zahl (alte
+    // Links, z. B. labels vor Paket T) bleibt rückwärtskompatibel: sie gilt als `g<id>`, denn nur
+    // general_devices hatte vorher einen eigenen Datensatz-Dialog.
+    "/geraet": (id, deviceKey) =>
+      deviceKey ? `/kunden/${id}/geraet/${normalizeDeviceKey(deviceKey)}` : `/kunden/${id}/geraete-alle`,
   };
+
+  // `g<id>`/`r<id>` bleibt unverändert (klein geschrieben); eine nackte Zahl wird zu `g<id>` (siehe
+  // Kommentar an CUSTOMER_CONTEXT_ROUTES["/geraet"] oben).
+  function normalizeDeviceKey(value) {
+    const v = String(value || "").trim();
+    if (/^[gr][1-9][0-9]*$/i.test(v)) return v.toLowerCase();
+    if (/^[1-9][0-9]*$/.test(v)) return `g${v}`;
+    return v;
+  }
 
   function looksLikeUuid(value) {
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ""));
@@ -80,5 +92,5 @@
     return { kind: "resolve", centralId: raw, toHash: route, deviceId: readDeviceParam(search, hashQuery) };
   }
 
-  return { CUSTOMER_CONTEXT_ROUTES, looksLikeUuid, readCustomerParam, readDeviceParam, planDeepLink };
+  return { CUSTOMER_CONTEXT_ROUTES, looksLikeUuid, readCustomerParam, readDeviceParam, planDeepLink, normalizeDeviceKey };
 });

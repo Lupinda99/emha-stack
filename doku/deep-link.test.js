@@ -81,17 +81,28 @@ test("readDeviceParam: wie readCustomerParam, aber für `device`", () => {
   assert.equal(readDeviceParam("", ""), "");
 });
 
-test("planDeepLink: /geraet öffnet ein einzelnes Gerät im Reiter general-devices (labels' 'Aus doku übernehmen')", () => {
-  const plan = planDeepLink("/geraet", `?customer=${UUID}&device=123`, "");
+test("planDeepLink: /geraet öffnet die Geräteakte (Paket T 2026-09-24, labels' 'Aus doku übernehmen')", () => {
+  const plan = planDeepLink("/geraet", `?customer=${UUID}&device=g123`, "");
   assert.equal(plan.kind, "resolve");
-  assert.equal(plan.deviceId, "123");
-  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/it-doku?tab=general-devices&open=123");
+  assert.equal(plan.deviceId, "g123");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/geraet/g123");
 });
 
-test("planDeepLink: /geraet ohne device-Parameter öffnet nur den Reiter", () => {
+test("planDeepLink: /geraet mit einer nackten Zahl bleibt rückwärtskompatibel als g<id>", () => {
+  const plan = planDeepLink("/geraet", `?customer=${UUID}&device=123`, "");
+  assert.equal(plan.deviceId, "123");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/geraet/g123");
+});
+
+test("planDeepLink: /geraet mit r<id> (Schrankgerät) bleibt r<id>", () => {
+  const plan = planDeepLink("/geraet", `?customer=${UUID}&device=r5`, "");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/geraet/r5");
+});
+
+test("planDeepLink: /geraet ohne device-Parameter öffnet die Geräteliste des Kunden", () => {
   const plan = planDeepLink("/geraet", `?customer=${UUID}`, "");
   assert.equal(plan.deviceId, "");
-  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/it-doku?tab=general-devices");
+  assert.equal(plan.toHash(9, plan.deviceId), "/kunden/9/geraete-alle");
 });
 
 test("Jede Kontextroute liefert einen Hash, der mit / beginnt", () => {

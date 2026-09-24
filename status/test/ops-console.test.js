@@ -192,6 +192,58 @@ test("GET /api/internal/attention: falsches Secret ist 404, richtiges liefert At
   }
 });
 
+// --- Geräteakte (doku, Paket T 2026-09-24): GET /api/internal/monitors/by-target ----------------
+
+test("GET /api/internal/monitors/by-target: falsches Secret 404, ohne targets leere Liste", async () => {
+  const { app, server, base } = await listenApp();
+  try {
+    assert.equal((await callConsole(base, "/api/internal/monitors/by-target?targets=10.0.0.5", "app-secret")).status, 404);
+    assert.equal((await callConsole(base, "/api/internal/monitors/by-target?targets=10.0.0.5", "")).status, 404);
+    const leer = await callConsole(base, "/api/internal/monitors/by-target");
+    assert.equal(leer.status, 200);
+    assert.deepEqual(leer.data, { items: [] });
+  } finally {
+    app.locals.sync?.stop();
+    server.close();
+  }
+});
+
+test("GET /api/internal/monitors/by-target: findet Monitore über mehrere Ziele, nur id/name/kind/target/state/url", async () => {
+  const geraetId = insertMonitor({ kind: "http", name: "Gerät SRV-01", target: "https://10.0.0.9/health", customerId: kundeId });
+  setState(geraetId, { state: "up" });
+  const dnsId = insertMonitor({ kind: "domain", name: "Ohne Ziel-Treffer", target: "anderes.test", customerId: kundeId });
+  setState(dnsId, { state: "unknown" });
+  const { app, server, base } = await listenApp();
+  try {
+    // Groß-/Kleinschreibung ist egal (Ziel wird kleingeschrieben verglichen); ein Ziel ohne
+    // Treffer (svr-99) liefert einfach keine zusätzliche Zeile.
+    const r = await callConsole(base, "/api/internal/monitors/by-target?targets=HTTPS://10.0.0.9/HEALTH,svr-99");
+    assert.equal(r.status, 200);
+    assert.equal(r.data.items.length, 1);
+    const item = r.data.items[0];
+    assert.deepEqual(Object.keys(item).sort(), ["id", "kind", "name", "state", "target", "url"].sort());
+    assert.equal(item.name, "Gerät SRV-01");
+    assert.equal(item.state, "up");
+    assert.ok(item.url.includes(`monitor=${item.id}`));
+  } finally {
+    app.locals.sync?.stop();
+    server.close();
+  }
+});
+
+test("GET /api/internal/monitors/by-target: mehr als 10 Ziele werden gekappt, kein Absturz", async () => {
+  const { app, server, base } = await listenApp();
+  try {
+    const targets = Array.from({ length: 15 }, (_, i) => `ziel-${i}.test`).join(",");
+    const r = await callConsole(base, `/api/internal/monitors/by-target?targets=${targets}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.items, []);
+  } finally {
+    app.locals.sync?.stop();
+    server.close();
+  }
+});
+
 test("GET /api/internal/search: kurze Anfrage leer, sonst Monitore, Domains und Vorfälle", async () => {
   const { app, server, base } = await listenApp();
   try {

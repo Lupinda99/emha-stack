@@ -157,9 +157,12 @@ function agentSeverity(lastContact) {
 // vorhanden (general_devices; das feste Rack-Inventar kennt beide Felder nicht), und je Gerät ein
 // fertiger Deep-Link — derselbe `deep()`-Aufbau wie in buildSummary oben, damit labels dieselbe
 // Konvention benutzt (`?customer=<uuid>[&device=<id>]#<route>`) und nicht selbst raten muss, wie
-// doku seine Routen baut. Rack-Geräte haben in der IT-Dokumentation keinen eigenen Datensatz-Dialog
-// (nur general_devices unterstützt `?open=<id>`, siehe deep-link.js "/geraet") — ihr Link geht auf
-// die Geräteliste des Kunden statt auf einen einzelnen Datensatz.
+// doku seine Routen baut. Seit der Geräteakte (Paket T, 2026-09-24) bekommt jedes Gerät einen
+// `key` (`g<id>` für general_devices, `r<id>` für Schrankgeräte aus `devices`) — die nackte `id`
+// ist über beide Tabellen NICHT eindeutig (Schrankgerät 50 und Gerät 50 können beide existieren),
+// `key` ist der bevorzugte, eindeutige Bezug. `url` zeigt bei BEIDEN Quellen auf die Geräteakte
+// (deep-link.js "/geraet" löst `key` seither auf `#/kunden/<id>/geraet/<key>` auf, nicht mehr auf
+// den alten Datensatz-Dialog bzw. die bloße Liste).
 async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   const customerId = await findLocalId(pool, centralId, { activeOnly: true });
   if (!customerId) return null;
@@ -183,22 +186,24 @@ async function buildDevices(pool, centralId, { domain = "localhost" } = {}) {
   const rack = rackRes.rows.map((r) => ({
     id: r.id,
     source: "rack",
+    key: `r${r.id}`,
     name: r.name,
     kind: r.kind,
     location: r.location,
     ip: "",
     serial: "",
-    url: deep("#/geraete"),
+    url: deep(`&device=${encodeURIComponent(`r${r.id}`)}#/geraet`),
   }));
   const general = generalRes.rows.map((r) => ({
     id: r.id,
     source: "general",
+    key: `g${r.id}`,
     name: r.name,
     kind: r.kind,
     location: r.location,
     ip: r.ip || "",
     serial: r.serial || "",
-    url: deep(`&device=${encodeURIComponent(r.id)}#/geraet`),
+    url: deep(`&device=${encodeURIComponent(`g${r.id}`)}#/geraet`),
   }));
   return { devices: [...rack, ...general] };
 }

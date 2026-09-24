@@ -1428,6 +1428,14 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
   publicBaseUrl, deleteAttachmentsFor, resolveLocationId, DEVICE_TYPES,
 });
 
+// --- Geräteakte (Paket T, 2026-09-24) ------------------------------------------------------------
+// Eigene Datei aus demselben Grund wie rack-routes.js direkt darüber (node --test-Fähigkeit) —
+// siehe device-file-routes.js für die drei Routen (kombinierte Geräteliste, Fan-out zu
+// tickets/status). Nur `pool` als Abhängigkeit: die beiden Fan-out-Routen lesen ihr Secret/ihre
+// Ziel-URL selbst aus der Umgebung (CUSTOMERS_INTERNAL_SECRET ist bereits im Stack vorhanden,
+// TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
+require("./device-file-routes").register(app, { pool });
+
 // --- Kunden-IT-Dokumentation (Netzwerk-Übersicht, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen) ---
 // Ported from the customer's existing "neueVorlage040825.xlsx" spreadsheet template. Every entry
 // here is scoped to one customer and follows the same audit-log discipline as racks/devices above.

@@ -213,18 +213,24 @@ test("buildDevices: Rack-Geräte und general_devices zusammengeführt, keine Zug
   ]);
   const { devices } = await buildDevices(pool, "central-x", { domain: "example.test" });
   assert.equal(devices.length, 2);
-  assert.deepEqual(Object.keys(devices[0]).sort(), ["id", "ip", "kind", "location", "name", "serial", "source", "url"].sort());
+  assert.deepEqual(
+    Object.keys(devices[0]).sort(),
+    ["id", "ip", "key", "kind", "location", "name", "serial", "source", "url"].sort()
+  );
   assert.ok(!("passwort" in devices[0]) && !("username" in devices[0]));
-  // Rack-Geräte: kein eigener Datensatz-Dialog in der IT-Dokumentation -> Link auf die Geräteliste.
+  // Rack-Geräte: `key` ist `r<id>` (die nackte id ist über devices/general_devices NICHT
+  // eindeutig) — Link geht auf die Geräteakte, wie bei general_devices.
   assert.equal(devices[0].source, "rack");
+  assert.equal(devices[0].key, "r1");
   assert.equal(devices[0].ip, "");
-  assert.equal(devices[0].url, "https://doku.example.test/?customer=central-x#/geraete");
-  // general_devices: IP/Seriennummer durchgereicht, Link öffnet genau diesen Datensatz.
+  assert.equal(devices[0].url, "https://doku.example.test/?customer=central-x&device=r1#/geraet");
+  // general_devices: IP/Seriennummer durchgereicht, `key` ist `g<id>`, Link öffnet die Geräteakte.
   const gd = devices[1];
   assert.equal(gd.source, "general");
+  assert.equal(gd.key, "g2");
   assert.equal(gd.ip, "10.0.0.5");
   assert.equal(gd.serial, "SN-42");
-  assert.equal(gd.url, "https://doku.example.test/?customer=central-x&device=2#/geraet");
+  assert.equal(gd.url, "https://doku.example.test/?customer=central-x&device=g2#/geraet");
 });
 
 test("buildDevices: ohne domain fällt der Deep-Link auf localhost zurück statt zu crashen", async () => {

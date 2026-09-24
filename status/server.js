@@ -114,6 +114,65 @@ function createApp() {
     res.status(201).json({ monitor: { id: info.lastInsertRowid, name }, existing: false });
   });
 
+  // Geräteakte (doku, Paket T 2026-09-24): „In status überwachen" im Mehr-Menü eines Geräts legt
+  // einen Ping-Monitor auf die IP an — analog zu …/from-lookup direkt darüber (gleiches Muster:
+  // gleiche Art + gleiches Ziel liefert den vorhandenen Monitor zurück statt eines zweiten).
+  // `host` ist hier bewusst eine IP ODER ein Hostname (Ping-Monitore prüfen beides), anders als
+  // …/from-lookup, das nur Hostnamen für TLS/Domain-Prüfungen kennt — deshalb keine isPlainHost-
+  // Prüfung hier, nur "nicht leer, nicht zu lang".
+  app.post("/api/internal/monitors/from-device", requireConsoleSecret, express.json({ limit: "8kb" }), (req, res) => {
+    const body = req.body || {};
+    const host = String(body.host || "").trim();
+    if (!host || host.length > 253) return res.status(400).json({ error: "Ungültiges Ziel" });
+    const deviceName = String(body.deviceName || "").trim().slice(0, 200);
+    const existing = db.prepare("SELECT id, name FROM monitors WHERE kind = 'ping' AND lower(target) = ?").get(host.toLowerCase());
+    if (existing) return res.json({ monitor: existing, existing: true });
+    const centralId = String(body.customerCentralId || "").trim();
+    const customer = centralId ? db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId) : null;
+    const name = `Ping ${deviceName || host}`;
+    const now = Date.now();
+    const info = db
+      .prepare(
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
+         VALUES ('ping', ?, ?, ?, '{}', ?, 2, 1, 0, 0, ?, ?)`
+      )
+      .run(name, customer ? customer.id : null, host, intervalBoundsFor("ping").default, now, now);
+    db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
+    res.status(201).json({ monitor: { id: info.lastInsertRowid, name }, existing: false });
+  });
+
+  // Geräteakte (doku, Paket T 2026-09-24): Monitore, deren Ziel die IP oder der Hostname eines
+  // Geräts ist — für die Karte "Überwachung" dort. EIN Sammelaufruf für alle Ziele eines Geräts
+  // (IP und/oder Hostname), statt eines Aufrufs je Ziel: die Geräteliste eines Kunden braucht
+  // dieselbe Abfrage je Zeile, und ein Aufruf je Zeile wäre bei 50 Geräten 50 Rundreisen für eine
+  // einzige Tabelle. Höchstens 10 Ziele je Aufruf — mehr braucht kein einzelnes Gerät (IP, ein bis
+  // zwei Hostnamen) und keine Geräteliste, die selbst schon serverseitig seitenweise lädt.
+  // `target` wird kleingeschrieben verglichen: die Watchlist speichert Hosts ohne Schema/Port
+  // bereits klein (isPlainHost oben verlangt es), eine IP ist ohnehin case-unabhängig.
+  app.get("/api/internal/monitors/by-target", requireConsoleSecret, (req, res) => {
+    const targets = String(req.query.targets || "")
+      .split(",")
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 10);
+    if (targets.length === 0) return res.json({ items: [] });
+    const placeholders = targets.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `SELECT m.id, m.name, m.kind, m.target, COALESCE(s.state, 'unknown') AS state
+           FROM monitors m LEFT JOIN monitor_state s ON s.monitor_id = m.id
+          WHERE lower(m.target) IN (${placeholders})
+          ORDER BY m.name`
+      )
+      .all(...targets);
+    res.json({
+      items: rows.map((r) => ({
+        id: r.id, name: r.name, kind: r.kind, target: r.target, state: r.state,
+        url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${r.id}`,
+      })),
+    });
+  });
+
   // Der Fan-out der Operations Console. Ohne Kundenfilter — die Console filtert selbst (2.2).
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
   // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es

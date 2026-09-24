@@ -1,0 +1,241 @@
+"use strict";
+// device-file-routes.js — Geräteakte (Paket T, 2026-09-24): kombinierte Geräteliste eines Kunden
+// und der Fan-out zu tickets/status. Ohne echten Pool/HTTP: ein Pool-Double schreibt nur die
+// Abfragen mit (wie central-customers.test.js), die Routen werden aus einem Fake-`app` direkt
+// mit Mock-req/res aufgerufen (kein echter Server nötig, s. central-customers.test.js für dasselbe
+// Muster bei internalCustomersRouter).
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+
+const { register, fetchDeviceTickets, fetchMonitorsByTarget, createDeviceMonitor, centralIdFor } = require("./device-file-routes");
+
+function fakePool(rowsByPattern) {
+  const calls = [];
+  return {
+    calls,
+    async query(sql, params) {
+      calls.push({ sql, params });
+      for (const [pattern, rows] of rowsByPattern) {
+        if (pattern.test(sql)) return { rows };
+      }
+      throw new Error(`Kein Fixture für Abfrage: ${sql}`);
+    },
+  };
+}
+
+function fakeApp() {
+  const routes = { get: {}, post: {} };
+  return {
+    routes,
+    get(path, handler) {
+      routes.get[path] = handler;
+    },
+    post(path, handler) {
+      routes.post[path] = handler;
+    },
+  };
+}
+
+function mockRes() {
+  const res = { statusCode: 200, body: null };
+  res.status = (code) => {
+    res.statusCode = code;
+    return res;
+  };
+  res.json = (body) => {
+    res.body = body;
+    return res;
+  };
+  return res;
+}
+
+function fakeFetch(handler) {
+  const calls = [];
+  const impl = async (url, options) => {
+    calls.push({ url: String(url), options });
+    return handler(String(url), options);
+  };
+  impl.calls = calls;
+  return impl;
+}
+const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+// --- fetchDeviceTickets ---------------------------------------------------------------------
+
+test("fetchDeviceTickets: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
+  assert.equal((await fetchDeviceTickets({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchDeviceTickets: richtiger Pfad, richtige Header, offene/erledigte durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { open: [{ id: 1 }], closed: [{ id: 2 }] }));
+  const r = await fetchDeviceTickets({ ticketsUrl: "http://tickets:3000", secret: "s3cret", centralId: "c-7", deviceKey: "r5", fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.deepEqual(r.open, [{ id: 1 }]);
+  assert.deepEqual(r.closed, [{ id: 2 }]);
+  assert.equal(impl.calls[0].url, "http://tickets:3000/api/internal/devices/tickets?customer=c-7&device=r5");
+  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+});
+
+test("fetchDeviceTickets: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {
+  assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(404, {})) })).available, false);
+  assert.equal((await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(500, {})) })).available, false);
+  const boom = await fetchDeviceTickets({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
+  assert.deepEqual(boom, { available: false, open: [], closed: [] });
+});
+
+// --- fetchMonitorsByTarget -------------------------------------------------------------------
+
+test("fetchMonitorsByTarget: ohne Secret oder ohne Ziele wird nicht gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  assert.equal((await fetchMonitorsByTarget({ secret: "", targets: ["10.0.0.5"], fetchImpl: impl })).available, false);
+  assert.equal((await fetchMonitorsByTarget({ secret: "s", targets: [], fetchImpl: impl })).available, true, "kein Fehler, nur keine Ziele");
+  assert.deepEqual((await fetchMonitorsByTarget({ secret: "s", targets: [], fetchImpl: impl })).items, []);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchMonitorsByTarget: höchstens 10 Ziele, leere/doppelte Einträge raus, kommagetrennt gesendet", async () => {
+  const impl = fakeFetch(() => json(200, { items: [] }));
+  const targets = [...Array.from({ length: 12 }, (_, i) => `ziel-${i}.test`), "", "  "];
+  await fetchMonitorsByTarget({ statusUrl: "http://status:3000", secret: "s", targets, fetchImpl: impl });
+  const url = new URL(impl.calls[0].url);
+  const sent = url.searchParams.get("targets").split(",");
+  assert.equal(sent.length, 10);
+  assert.equal(sent[0], "ziel-0.test");
+});
+
+test("fetchMonitorsByTarget: Ergebnis wird durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { items: [{ id: 1, name: "Ping SRV-01", state: "up" }] }));
+  const r = await fetchMonitorsByTarget({ statusUrl: "http://status:3000", secret: "s", targets: ["10.0.0.9"], fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].state, "up");
+});
+
+// --- centralIdFor -----------------------------------------------------------------------------
+
+test("centralIdFor: liest central_id über die lokale id, null wenn unbekannt/leer", async () => {
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-42" }]]]);
+  assert.equal(await centralIdFor(pool, 7), "c-42");
+  const empty = fakePool([[/FROM customers/, []]]);
+  assert.equal(await centralIdFor(empty, 999), null);
+});
+
+// --- register(): /api/customers/:id/device-file-list ------------------------------------------
+
+test("device-file-list: Schrank- und general_devices-Geräte zusammengeführt, ein verknüpftes Schrankgerät fällt raus", async () => {
+  // Präzise Muster auf den Anfang jeder SELECT-Liste, nicht bloß "FROM general_devices" — die
+  // zweite Abfrage (Schrankgeräte) enthält im NOT-EXISTS-Unterquery ebenfalls
+  // "FROM general_devices gd2" (Alias "gd2" fängt mit "gd" an), ein zu weiches Muster träfe also
+  // beide Abfragen mit derselben Fixture.
+  const pool = fakePool([
+    [
+      /SELECT gd\.id, 'g' \|\|/,
+      [{ id: 2, key: "g2", name: "PC-Buero1", kind: "Client", location: "Büro", ip: "10.0.0.5", last_seen_at: null, agent_id: null, open_alerts: 0 }],
+    ],
+    // Das verknüpfte Schrankgerät (id 9) ist in dieser Fixture absichtlich NICHT enthalten —
+    // die SQL selbst filtert es per NOT EXISTS heraus, hier wird nur geprüft, dass die Abfrage
+    // läuft und die zurückgegebenen Zeilen (hier: nur das unverknüpfte Gerät 1) korrekt geformt
+    // werden.
+    [/SELECT d\.id, 'r' \|\|/, [{ id: 1, key: "r1", name: "SW-01", kind: "Switch", location: "Serverraum" }]],
+  ]);
+  const app = fakeApp();
+  register(app, { pool });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file-list"]({ params: { id: "7" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.items.length, 2);
+  const rack = res.body.items.find((i) => i.key === "r1");
+  const general = res.body.items.find((i) => i.key === "g2");
+  assert.equal(rack.source, "rack");
+  assert.equal(rack.ip, "");
+  assert.equal(general.source, "general");
+  assert.equal(general.ip, "10.0.0.5");
+  assert.equal(general.hasAgent, false);
+  // Die zweite Abfrage bekam einen NOT EXISTS-Ausschluss gegen general_devices.linked_device_id.
+  assert.match(pool.calls[1].sql, /linked_device_id/);
+});
+
+// --- register(): Fan-out-Routen -----------------------------------------------------------------
+
+test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem eine Antwort statt eines Absturzes", async () => {
+  const pool = fakePool([[/FROM customers/, []]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "999", key: "g1" } }, res);
+  assert.equal(res.body.available, false);
+  assert.equal(impl.calls.length, 0, "ohne central_id wird tickets gar nicht erst gefragt");
+});
+
+test("device-file-monitors: targets aus der Query werden aufgesplittet und weitergereicht", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { items: [{ id: 3 }] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file-monitors"]({ params: { id: "7" }, query: { targets: "10.0.0.9,SRV-01" } }, res);
+  assert.equal(res.body.items.length, 1);
+  const url = new URL(impl.calls[0].url);
+  assert.deepEqual(url.searchParams.get("targets").split(","), ["10.0.0.9", "SRV-01"]);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+// --- createDeviceMonitor --------------------------------------------------------------------
+
+test("createDeviceMonitor: ohne Secret oder ohne Ziel wird nicht gefragt", async () => {
+  const impl = fakeFetch(() => json(201, { monitor: { id: 1 }, existing: false }));
+  assert.equal((await createDeviceMonitor({ secret: "", host: "10.0.0.9", fetchImpl: impl })).ok, false);
+  assert.equal((await createDeviceMonitor({ secret: "s", host: "", fetchImpl: impl })).ok, false);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("createDeviceMonitor: richtiger Pfad, Ergebnis durchgereicht", async () => {
+  const impl = fakeFetch(() => json(201, { monitor: { id: 5, name: "Ping SRV-01" }, existing: false }));
+  const r = await createDeviceMonitor({ statusUrl: "http://status:3000", secret: "s3cret", host: "10.0.0.9", deviceName: "SRV-01", centralId: "c-7", fetchImpl: impl });
+  assert.equal(r.ok, true);
+  assert.equal(r.monitor.name, "Ping SRV-01");
+  assert.equal(impl.calls[0].url, "http://status:3000/api/internal/monitors/from-device");
+  assert.deepEqual(JSON.parse(impl.calls[0].options.body), { host: "10.0.0.9", deviceName: "SRV-01", customerCentralId: "c-7" });
+});
+
+test("createDeviceMonitor: Fehlerantwort/Ausfall wird als { ok: false, error } gemeldet, nie als Ausnahme", async () => {
+  const err = await createDeviceMonitor({ statusUrl: "http://status:3000", secret: "s", host: "10.0.0.9", fetchImpl: fakeFetch(() => json(400, { error: "Ungültiges Ziel" })) });
+  assert.equal(err.ok, false);
+  assert.equal(err.error, "Ungültiges Ziel");
+  const boom = await createDeviceMonitor({ statusUrl: "http://status:3000", secret: "s", host: "10.0.0.9", fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
+  assert.equal(boom.ok, false);
+});
+
+test("device-file/:key/monitor (POST): ruft createDeviceMonitor mit host/deviceName aus dem Body auf", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(201, { monitor: { id: 9, name: "Ping SRV-01" }, existing: false }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.post["/api/customers/:id/device-file/:key/monitor"](
+    { params: { id: "7", key: "g2" }, body: { host: "10.0.0.9", deviceName: "SRV-01" } },
+    res
+  );
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.monitor.name, "Ping SRV-01");
+  assert.deepEqual(JSON.parse(impl.calls[0].options.body), { host: "10.0.0.9", deviceName: "SRV-01", customerCentralId: "c-7" });
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+test("device-file/:key/monitor (POST): Fehler vom status-Fan-out wird als 502 gemeldet", async () => {
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-7" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(400, { error: "Ungültiges Ziel" }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.post["/api/customers/:id/device-file/:key/monitor"]({ params: { id: "7", key: "r1" }, body: { host: "" } }, res);
+  assert.equal(res.statusCode, 502);
+  assert.ok(res.body.error);
+});

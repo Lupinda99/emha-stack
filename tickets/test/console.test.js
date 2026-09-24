@@ -347,6 +347,60 @@ test("Eine gelöschte Zeitbuchung steht im Verlauf des Tickets", async () => {
   assert.equal(del.actor, "a.schmidt");
 });
 
+// --- Geräteakte (doku, Paket T 2026-09-24): GET /api/internal/devices/tickets -------------------
+
+test("devices/tickets: falsches/fehlendes Secret und fehlende Parameter sind 404, nie 403/400", async () => {
+  const url = `/api/internal/devices/tickets?customer=${CENTRAL}&device=g1`;
+  assert.equal((await call("GET", url, { headers: {} })).status, 404);
+  assert.equal((await call("GET", url, { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/devices/tickets?device=g1", { headers: CONSOLE_AUTH })).status, 404);
+  assert.equal((await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}`, { headers: CONSOLE_AUTH })).status, 404);
+});
+
+test("devices/tickets: unbekannter Kunde liefert leere Listen statt eines Fehlers", async () => {
+  const r = await call("GET", "/api/internal/devices/tickets?customer=unbekannt&device=g1", { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { open: [], closed: [] });
+});
+
+test("devices/tickets: offene und die letzten 10 erledigten Tickets eines Geräts, andere Geräte bleiben draußen", async () => {
+  const mine = (await call("POST", "/api/tickets", {
+    body: { customerId, title: "Server SRV-01 startet nicht", deviceRef: { deviceId: "5", customerCentralId: CENTRAL, name: "SRV-01", key: "r5" } },
+  })).data.id;
+  const otherDevice = (await call("POST", "/api/tickets", {
+    body: { customerId, title: "Anderes Gerät", deviceRef: { deviceId: "9", customerCentralId: CENTRAL, name: "PC-02", key: "g9" } },
+  })).data.id;
+  const noDevice = (await call("POST", "/api/tickets", { body: { customerId, title: "Ohne Gerät" } })).data.id;
+
+  let r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: CONSOLE_AUTH });
+  assert.equal(r.data.open.length, 1);
+  assert.equal(r.data.open[0].id, mine);
+  assert.equal(r.data.open[0].title, "Server SRV-01 startet nicht");
+  assert.equal(r.data.open[0].statusWord, "Neu");
+  assert.ok(r.data.open[0].url.includes(`/#/tickets/${mine}`));
+  assert.equal(r.data.closed.length, 0);
+  assert.ok(!r.data.open.some((t) => t.id === otherDevice || t.id === noDevice));
+
+  await call("PATCH", `/api/tickets/${mine}`, { body: { status: "geloest" } });
+  r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=r5`, { headers: CONSOLE_AUTH });
+  assert.equal(r.data.open.length, 0);
+  assert.equal(r.data.closed.length, 1);
+  assert.equal(r.data.closed[0].status, "geloest");
+});
+
+test("devices/tickets: eine Gerätereferenz ohne `key` (Altbestand vor Paket T) gilt als g<deviceId>", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Altes Ticket" } })).data.id;
+  // sanitizeRef schreibt beim Anlegen immer einen key — ein wirklich alter Bestand (vor Paket T)
+  // wird hier direkt in der Tabelle nachgestellt, ohne über die Route zu gehen.
+  db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ?").run(
+    JSON.stringify({ app: "doku", customerCentralId: CENTRAL, deviceId: "77", name: "Altgerät" }),
+    id
+  );
+  const r = await call("GET", `/api/internal/devices/tickets?customer=${CENTRAL}&device=g77`, { headers: CONSOLE_AUTH });
+  assert.equal(r.data.open.length, 1);
+  assert.equal(r.data.open[0].id, id);
+});
+
 test("Eine über den Assistenten bestätigte Statusänderung ist im Verlauf erkennbar", async () => {
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Per Assistent" } })).data.id;
   await call("PATCH", `/api/tickets/${id}`, { body: { status: "offen" }, headers: { ...AUTH, "X-Via-Assistant": "1" } });

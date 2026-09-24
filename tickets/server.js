@@ -208,6 +208,46 @@ function createApp() {
     res.json({ items: CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL }) });
   });
 
+  // --- Geräteakte (doku, Paket T 2026-09-24): Tickets eines Geräts --------------------------------
+  //
+  // Dieselbe Auth wie die drei Console-Endpunkte oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt
+  // 403/400 bei jedem Fehlschlag — auch bei unbekanntem Kunden oder fehlendem Parameter, aus
+  // demselben Grund: die Route soll nicht verraten, was genau nicht passte).
+  //
+  // `device` ist der Geräteakte-Schlüssel (`g<id>`/`r<id>`, siehe lib/doku-devices.js). Ein Ticket
+  // vor Paket T hat kein `key`-Feld im gespeicherten device_ref_json — COALESCE bildet dieselbe
+  // Rückwärtskompatibilitätsregel wie sanitizeRef nach (ohne key gilt g<deviceId>), damit ein
+  // Klassiker-Ticket ohne erneutes Speichern gefunden wird.
+  const DEVICE_TICKET_CLOSED = new Set(["geloest", "geschlossen"]);
+  app.get("/api/internal/devices/tickets", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const centralId = String(req.query.customer || "").trim();
+    const deviceKey = String(req.query.device || "").trim().slice(0, 40);
+    if (!centralId || !deviceKey) return res.status(404).end();
+    logConsoleCaller(req, "devices/tickets");
+    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer) return res.json({ open: [], closed: [] });
+    const rows = db
+      .prepare(
+        `SELECT id, number, title, status, updated_at, resolved_at, closed_at FROM tickets
+          WHERE customer_id = ?
+            AND COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) = ?
+          ORDER BY updated_at DESC`
+      )
+      .all(customer.id, deviceKey);
+    const toItem = (r) => ({
+      id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title,
+      status: r.status, statusWord: STATUS_WORDS[r.status] || r.status, url: `${PUBLIC_BASE_URL}/#/tickets/${r.id}`,
+    });
+    const open = rows.filter((r) => !DEVICE_TICKET_CLOSED.has(r.status)).map(toItem);
+    const closed = rows
+      .filter((r) => DEVICE_TICKET_CLOSED.has(r.status))
+      .sort((a, b) => (b.resolved_at || b.closed_at || b.updated_at) - (a.resolved_at || a.closed_at || a.updated_at))
+      .slice(0, 10)
+      .map(toItem);
+    res.json({ open, closed });
+  });
+
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist

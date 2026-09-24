@@ -78,3 +78,60 @@ test("ungültige Eingaben: 400", async () => {
     }
   });
 });
+
+// --- Geräteakte (doku, Paket T 2026-09-24): POST /api/internal/monitors/from-device -------------
+function postDevice(base, body, secret = "cust-secret") {
+  return fetch(`${base}/api/internal/monitors/from-device`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Internal-Auth": secret },
+    body: JSON.stringify(body),
+  });
+}
+
+test("from-device: falsches Geheimnis 404, nichts angelegt", async () => {
+  await withApp(async (base) => {
+    const before = db.prepare("SELECT COUNT(*) AS n FROM monitors").get().n;
+    assert.equal((await postDevice(base, { host: "10.0.0.9" }, "app-secret")).status, 404);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM monitors").get().n, before);
+  });
+});
+
+test("from-device: legt einen ping-Monitor mit Kunde an, benennt ihn nach dem Gerät, zweiter Aufruf liefert denselben", async () => {
+  // Eigener Name: "Muster GmbH" gehört schon dem SSL-Test oben (customers.name ist UNIQUE).
+  const custId = db.prepare("INSERT INTO customers (name, central_id, active) VALUES ('Gerätekunde GmbH', 'c-uuid-2', 1)").run().lastInsertRowid;
+  await withApp(async (base) => {
+    const r1 = await postDevice(base, { host: "10.0.0.9", deviceName: "SRV-01", customerCentralId: "c-uuid-2" });
+    assert.equal(r1.status, 201);
+    const j1 = await r1.json();
+    assert.equal(j1.monitor.name, "Ping SRV-01");
+    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(j1.monitor.id);
+    assert.equal(row.kind, "ping");
+    assert.equal(row.target, "10.0.0.9");
+    assert.equal(row.customer_id, custId);
+    assert.ok(db.prepare("SELECT 1 FROM monitor_state WHERE monitor_id = ?").get(j1.monitor.id));
+
+    const r2 = await postDevice(base, { host: "10.0.0.9", deviceName: "SRV-01 (anders benannt)" });
+    assert.equal(r2.status, 200);
+    const j2 = await r2.json();
+    assert.equal(j2.existing, true);
+    assert.equal(j2.monitor.id, j1.monitor.id);
+  });
+});
+
+test("from-device: ohne Gerätenamen heißt der Monitor nach dem Ziel, unbekannter Kunde bleibt leer", async () => {
+  await withApp(async (base) => {
+    const r = await postDevice(base, { host: "srv-02.intern", customerCentralId: "gibt-es-nicht" });
+    assert.equal(r.status, 201);
+    const j = await r.json();
+    assert.equal(j.monitor.name, "Ping srv-02.intern");
+    const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(j.monitor.id);
+    assert.equal(row.customer_id, null);
+  });
+});
+
+test("from-device: leeres oder zu langes Ziel ist 400", async () => {
+  await withApp(async (base) => {
+    assert.equal((await postDevice(base, { host: "" })).status, 400);
+    assert.equal((await postDevice(base, { host: "x".repeat(300) })).status, 400);
+  });
+});

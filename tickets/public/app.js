@@ -1828,7 +1828,9 @@ async function openTicketDialog(existing, template, prefill) {
     if (templateId) body.templateId = Number(templateId);
     if (deviceSel && deviceSel.value !== "" && deviceSel._devices) {
       const d = deviceSel._devices[Number(deviceSel.value)];
-      if (d) body.deviceRef = { deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name };
+      // key/source: Geräteakte (Paket T 2026-09-24) — ohne sie verlinkt die Ticketakte später auf
+      // g<deviceId>, was für ein Schrankgerät (r<id>) das falsche Gerät wäre.
+      if (d) body.deviceRef = { deviceId: d.deviceId, customerCentralId: d.customerCentralId, name: d.name, key: d.key, source: d.source };
     }
     if (doneBox && doneBox.checked) {
       const a = readActivity(overlay, "tfa", { withExtras: false });
@@ -1854,6 +1856,18 @@ function customerLinkHtml(t) {
     return `<a href="${window.stack.url("customers")}/#/kunden/${encodeURIComponent(t.customerCentralId)}">${name}</a>`;
   }
   return `<a href="#/customers">${name}</a>`;
+}
+// Gerät als Link in die Geräteakte (doku, Paket T 2026-09-24) statt nur als Text — `key` ist der
+// eindeutige Schlüssel (`g<id>`/`r<id>`, siehe lib/doku-devices.js sanitizeRef). Ein Ticket, das
+// vor der Geräteakte einem Gerät zugeordnet wurde, hat noch kein `key`-Feld im gespeicherten JSON
+// (sanitizeRef normiert nur beim Schreiben, ein Altbestand wird beim Lesen nicht nachträglich
+// angefasst) — dieselbe Rückwärtskompatibilitätsregel wie dort: ohne `key` gilt `g<deviceId>`.
+function deviceLinkHtml(t) {
+  if (!t.deviceRef) return '<span class="muted">keins</span>';
+  const name = escapeHtml(t.deviceRef.name);
+  const key = t.deviceRef.key || `g${t.deviceRef.deviceId}`;
+  const url = t.customerCentralId ? moduleUrl("doku", "/#/geraet", { customer: t.customerCentralId, device: key }) : null;
+  return url ? `<a href="${url}">${name}</a>` : name;
 }
 // Ziel eines Deep-Links in ein anderes Modul. Der Hostname kommt immer aus window.stack.url()
 // (Bauregel 1: kein Hostname im Code); ohne links.js gibt es schlicht keinen Link.
@@ -2206,7 +2220,7 @@ async function renderTicketDetail(id) {
       ${teamsCache.length ? `<div class="fact-item"><label class="fact-label" for="td-team">Gruppe</label><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></div>` : ""}
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
-      <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${t.deviceRef ? escapeHtml(t.deviceRef.name) : '<span class="muted">keins</span>'}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
+      <div class="fact-item"><span class="fact-label">Gerät</span><span class="fact-value">${deviceLinkHtml(t)}${t.customerCentralId ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-pick">${t.deviceRef ? "ändern" : "zuordnen"}</button>` : ""}${t.deviceRef ? ` <button type="button" class="btn btn-ghost btn-sm no-print" id="device-clear" aria-label="Gerätezuordnung entfernen">entfernen</button>` : ""}</span></div>
       <div class="fact-item"><span class="fact-label">SLA-Rest</span><span class="fact-value">${slaCell(t)}</span></div>
       <div class="fact-item fact-tags"><span class="fact-label" id="tag-bar-label">Tags</span>
         <span class="tag-chips" id="tag-chips" aria-labelledby="tag-bar-label">${t.tags.length === 0 ? '<span class="muted">keine</span>' : t.tags.map(tagChipHtml).join("")}</span>
