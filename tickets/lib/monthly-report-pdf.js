@@ -9,9 +9,9 @@ const NP = require("./nachweis-pdf");
 const { headerBand, tableHead, tableRow, ensureSpace, winAnsi, fmtDay, MARGIN, FONT, FONT_BOLD, TEXT, MUTED, LINE } = NP;
 
 const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzelabrechnung: "Einzelabrechnung" };
-const RENEWAL_WORDS = { ok: "gueltig", laeuft_ab: "laeuft bald ab", abgelaufen: "abgelaufen" };
+const RENEWAL_WORDS = { ok: "gültig", laeuft_ab: "läuft bald ab", abgelaufen: "abgelaufen" };
 const PRIORITY_LABELS = { niedrig: "niedrig", normal: "normal", hoch: "hoch", kritisch: "kritisch" };
-const STATUS_LABELS = { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde", geloest: "Geloest", geschlossen: "Geschlossen" };
+const STATUS_LABELS = { neu: "Neu", offen: "Offen", wartet_kunde: "Wartet auf Kunde", geloest: "Gelöst", geschlossen: "Geschlossen" };
 
 function fmtEuro(amount) {
   return amount == null ? "" : `${amount.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} EUR`;
@@ -32,7 +32,7 @@ const TICKET_COLUMNS = [
   { key: "number", label: "Ticket", width: 44 },
   { key: "title", label: "Titel", width: 150 },
   { key: "category", label: "Kategorie", width: 75 },
-  { key: "priority", label: "Prioritaet", width: 55 },
+  { key: "priority", label: "Priorität", width: 55 },
   { key: "status", label: "Status", width: 75 },
   { key: "minutes", label: "Erfasst (Min.)", width: 53, align: "right" },
   { key: "billable", label: "Abgerechnet (Min.)", width: 53, align: "right" },
@@ -71,7 +71,7 @@ function factRow(doc, label, value, widths = [100, 360]) {
 
 function quotaText(usage) {
   if (usage.includedMinutes == null) return `${(usage.minutesUsed / 60).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h verbraucht (kein Kontingent)`;
-  const word = usage.exceeded ? "ueberschritten" : usage.percent >= 80 ? "fast aufgebraucht" : "verfuegbar";
+  const word = usage.exceeded ? "überschritten" : usage.percent >= 80 ? "fast aufgebraucht" : "verfügbar";
   return `${(usage.minutesUsed / 60).toLocaleString("de-DE", { maximumFractionDigits: 1 })} von ${(usage.includedMinutes / 60).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h (${fmtPercent(usage.percent)}, ${word})`;
 }
 
@@ -90,9 +90,9 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
   const t = report.tickets;
   doc.font(FONT).fontSize(9).fillColor(TEXT);
   const lines = [
-    `Tickets: ${t.new} neu, ${t.closed} geloest, ${t.openNow} zurzeit offen (Stand: Berichtserstellung, kein Monatswert)`,
-    `Reaktionszeit (bis zur ersten Antwort): Median ${fmtHoursOrNone(report.responseTime.medianHours)}, 90.-Perzentil ${fmtHoursOrNone(report.responseTime.p90Hours)} (${report.responseTime.count} im Monat geloeste Tickets mit Reaktion)`,
-    `Loesungszeit: Median ${fmtHoursOrNone(report.resolutionTime.medianHours)}, 90.-Perzentil ${fmtHoursOrNone(report.resolutionTime.p90Hours)} (${report.resolutionTime.count} im Monat geloeste Tickets)`,
+    `Tickets: ${t.new} neu, ${t.closed} gelöst, ${t.openNow} zurzeit offen (Stand: Berichtserstellung, kein Monatswert)`,
+    `Reaktionszeit (bis zur ersten Antwort): Median ${fmtHoursOrNone(report.responseTime.medianHours)}, 90.-Perzentil ${fmtHoursOrNone(report.responseTime.p90Hours)} (${report.responseTime.count} im Monat gelöste Tickets mit Reaktion)`,
+    `Lösungszeit: Median ${fmtHoursOrNone(report.resolutionTime.medianHours)}, 90.-Perzentil ${fmtHoursOrNone(report.resolutionTime.p90Hours)} (${report.resolutionTime.count} im Monat gelöste Tickets)`,
   ];
   for (const line of lines) {
     doc.text(winAnsi(line), MARGIN, doc.y, { width: 505 });
@@ -101,11 +101,11 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
   doc.y += 4;
 
   // SLA-Einhaltung je Frist — Wort statt Farbe (kein ✓/✕ im PDF, siehe Kopfkommentar).
-  for (const [label, s] of [["Reaktion", report.sla.response], ["Loesung", report.sla.resolve]]) {
-    const state = s.percent == null ? "keine entschiedene Frist im Monat" : s.percent >= 100 ? "erfuellt" : "teilweise verletzt";
+  for (const [label, s] of [["Reaktion", report.sla.response], ["Lösung", report.sla.resolve]]) {
+    const state = s.percent == null ? "keine entschiedene Frist im Monat" : s.percent >= 100 ? "erfüllt" : "teilweise verletzt";
     doc.font(FONT_BOLD).fontSize(9).text(winAnsi(`SLA ${label}: ${fmtPercent(s.percent)} (${state})`), MARGIN, doc.y, { width: 505 });
     doc.font(FONT).fontSize(8.5).fillColor(MUTED).text(
-      winAnsi(`${s.met} erfuellt, ${s.missed} verletzt von ${s.decided} entschiedenen Fristen (noch laufende Fristen zaehlen nicht mit)`),
+      winAnsi(`${s.met} erfüllt, ${s.missed} verletzt von ${s.decided} entschiedenen Fristen (noch laufende Fristen zaehlen nicht mit)`),
       MARGIN, doc.y, { width: 505 }
     );
     doc.fillColor(TEXT).y += 2;
@@ -113,7 +113,7 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
 
   // --- Verträge und Kontingent --------------------------------------------------------------------
   if (report.contracts.length) {
-    sectionTitle(doc, "Vertraege und Kontingent", ctx);
+    sectionTitle(doc, "Verträge und Kontingent", ctx);
     const cCtx = { ...ctx, columns: CONTRACT_COLUMNS };
     tableHead(doc, CONTRACT_COLUMNS);
     for (const c of report.contracts) {
@@ -130,9 +130,9 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
   }
 
   // --- Tätigkeiten je Zeitart (abrechenbar vs. nicht) ---------------------------------------------
-  sectionTitle(doc, "Taetigkeiten je Zeitart", ctx);
+  sectionTitle(doc, "Tätigkeiten je Zeitart", ctx);
   if (!report.activities.types.length) {
-    doc.font(FONT).fontSize(9).fillColor(MUTED).text("Keine Taetigkeiten im Monat.", MARGIN, doc.y);
+    doc.font(FONT).fontSize(9).fillColor(MUTED).text("Keine Tätigkeiten im Monat.", MARGIN, doc.y);
     doc.y += 12;
   } else {
     const typeCtx = { ...ctx, columns: ACTIVITY_COLUMNS };
@@ -155,9 +155,9 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
   }
 
   // --- Tätigkeiten je Mitarbeiter und Zeitart ------------------------------------------------------
-  sectionTitle(doc, "Taetigkeiten je Mitarbeiter und Zeitart", ctx);
+  sectionTitle(doc, "Tätigkeiten je Mitarbeiter und Zeitart", ctx);
   if (!report.activities.byUser.length) {
-    doc.font(FONT).fontSize(9).fillColor(MUTED).text("Keine Taetigkeiten im Monat.", MARGIN, doc.y);
+    doc.font(FONT).fontSize(9).fillColor(MUTED).text("Keine Tätigkeiten im Monat.", MARGIN, doc.y);
     doc.y += 12;
   } else {
     const empCtx = { ...ctx, columns: ACTIVITY_COLUMNS };
