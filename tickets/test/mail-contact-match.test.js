@@ -1,6 +1,12 @@
 // Kundenportal Schritt 3: "contact_central_id auch beim Mail-Eingang setzen, wenn die
 // Absenderadresse genau einem Kontakt des Ticket-Kunden entspricht (sonst leer)". Läuft gegen
 // einen winzigen echten Kundenstamm-Double (derselbe Sync-Client wie live, lib/customers-sync.js).
+//
+// Review 2026-09-24, Befund 3: die Zuordnung darf NUR passieren, wenn der eigene Mail-Eingang die
+// Echtheit des Absenders bestätigt hat (mxAuthenticated=true, aus lib/mail-inbound.js
+// mxAuthenticated() -- geprüft in mail-inbound.test.js). Ohne diese Bestätigung bleibt
+// contact_central_id leer, selbst bei einer sonst eindeutig passenden Adresse -- sonst könnte jede
+// gefälschte Absenderadresse sich als Kontakt ausgeben.
 "use strict";
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
@@ -70,16 +76,26 @@ after(async () => {
   await new Promise((r) => customersSvc.close(r));
 });
 
-test("Mail-Eingang: eindeutiger Kontaktabgleich setzt contact_central_id", async () => {
+test("Mail-Eingang: eindeutiger Kontaktabgleich setzt contact_central_id, wenn der Absender bestätigt ist (mxAuthenticated)", async () => {
   const ticket = await app.mailHooks.createTicketFromMail({
     customerId, title: "Betreff", description: "Text", reporterName: "Petra Ostermann", reporterEmail: "petra@ostermann.example", lookupSource: "zentral",
+    mxAuthenticated: true,
   });
   assert.equal(ticket.contact_central_id, "contact-eindeutig");
+});
+
+test("Mail-Eingang, Befund 3: ohne mxAuthenticated bleibt contact_central_id leer, selbst bei eindeutig passender Adresse", async () => {
+  const ticket = await app.mailHooks.createTicketFromMail({
+    customerId, title: "Betreff ohne Bestätigung", description: "Text", reporterName: "Petra Ostermann", reporterEmail: "petra@ostermann.example", lookupSource: "zentral",
+    mxAuthenticated: false,
+  });
+  assert.equal(ticket.contact_central_id, null, "ohne bestätigten Absender darf niemals automatisch zugeordnet werden");
 });
 
 test("Mail-Eingang: mehrdeutiger Treffer (zwei Kontakte, dieselbe Adresse) bleibt leer", async () => {
   const ticket = await app.mailHooks.createTicketFromMail({
     customerId, title: "Betreff 2", description: "Text", reporterName: "?", reporterEmail: "gemeinsam@ostermann.example", lookupSource: "zentral",
+    mxAuthenticated: true,
   });
   assert.equal(ticket.contact_central_id, null);
 });
@@ -87,6 +103,7 @@ test("Mail-Eingang: mehrdeutiger Treffer (zwei Kontakte, dieselbe Adresse) bleib
 test("Mail-Eingang: unbekannte Adresse bleibt leer (kein Treffer)", async () => {
   const ticket = await app.mailHooks.createTicketFromMail({
     customerId, title: "Betreff 3", description: "Text", reporterName: "Fremd", reporterEmail: "unbekannt@example.com", lookupSource: "zentral",
+    mxAuthenticated: true,
   });
   assert.equal(ticket.contact_central_id, null);
 });

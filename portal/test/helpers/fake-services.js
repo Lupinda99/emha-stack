@@ -150,6 +150,18 @@ async function startTickets(state) {
     // Portal selbst geprüft, siehe portal.test.js) und multipart wirklich ankommt.
     if (req.method === "POST" && url.pathname === "/api/internal/portal/tickets") {
       state.lastTicketBody = await readRaw(req);
+      // Test "höchstens 2 gleichzeitige Uploads": eine künstliche Verzögerung hält den Portal-
+      // Semaphor deterministisch offen, statt sich auf zufällige Event-Loop-Verschachtelung
+      // mehrerer paralleler fetch()-Aufrufe zu verlassen (sonst ein flakiger Test).
+      if (state.ticketCreateDelayMs) await new Promise((r) => setTimeout(r, state.ticketCreateDelayMs));
+      // Review 2026-09-24, Befund 11: state.ticketCreateShouldFail lässt Tests eine von tickets
+      // abgelehnte Eingabe (400) nachbilden, ohne die eigentliche Validierung hier nachzubauen --
+      // geprüft wird nur, dass das Portal dafür KEIN Kontingent bucht.
+      if (state.ticketCreateShouldFail) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Bitte die Angaben prüfen." }));
+        return;
+      }
       (state.createdTickets || (state.createdTickets = [])).push({ customerId, contactId });
       res.statusCode = 201;
       res.end(JSON.stringify({ ref: "fake-new-ticket-ref", label: "T-9001" }));
@@ -162,6 +174,13 @@ async function startTickets(state) {
       if (!t || t.customerId !== customerId || (scope === "own" && t.contactCentralId !== contactId)) {
         res.statusCode = 404;
         res.end();
+        return;
+      }
+      // Review 2026-09-24, Befund 11: wie bei der Ticket-Anlage -- lässt Tests eine von tickets
+      // abgelehnte Antwort (400) nachbilden.
+      if (state.replyCreateShouldFail) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Bitte die Angaben prüfen." }));
         return;
       }
       res.statusCode = 201;

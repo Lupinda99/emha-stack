@@ -1,16 +1,19 @@
 // Client für den einen engen Endpunkt, den customers in `settings` benutzen darf (Kundenportal
 // Schritt 4, "Einladung senden"): POST /api/internal/portal/invite-mail — Rumpf NUR {to, link}.
 // Betreff und Text baut settings selbst (settings/lib/portal-invite-mail.js); customers kann
-// darüber nie einen eigenen Betreff/Text unterschieben. Auth: CUSTOMERS_INTERNAL_SECRET -- dasselbe
-// Geheimnis, das customers schon fürs Firmenlogo bei settings verwendet, NICHT
-// SETTINGS_INTERNAL_SECRET (das öffnet den ganzen Mailversand/die ganze Benachrichtigung).
+// darüber nie einen eigenen Betreff/Text unterschieben.
+//
+// Review 2026-09-24, Befund 6: Auth EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT mehr
+// CUSTOMERS_INTERNAL_SECRET (das kennen mehrere Apps fürs Firmenlogo bei settings, unnötig breit
+// für einen Mailversand-Pfad) und NICHT SETTINGS_INTERNAL_SECRET (das öffnet den ganzen
+// Mailversand/die ganze Benachrichtigung).
 //
 // Grundsatz wie die übrigen internen Clients: NIE werfen.
 "use strict";
 
 function config() {
   return {
-    secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+    secret: process.env.PORTAL_INVITE_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }

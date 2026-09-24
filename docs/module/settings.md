@@ -67,17 +67,20 @@ nie mit dem breiten `SETTINGS_INTERNAL_SECRET` (Sicherheitsreview 2026-09-24, Sp
 
 - Mit `PORTAL_API_SECRET` (das Portal bekommt `SETTINGS_INTERNAL_SECRET` bewusst NICHT — das
   öffnete den ganzen Mailversand und die ganze Benachrichtigung): `GET /api/internal/company/logo`
-  (nur lesend, fürs Firmenlogo in Portal-PDFs/-Druckansichten), `POST /api/internal/portal/
-  login-mail` (Anmeldemail) und seit Kundenportal Schritt 3 `POST /api/internal/portal/
-  reply-notify` (Benachrichtigung ohne Inhalt bei einer Techniker-Antwort, ausgelöst von **tickets**,
-  nicht vom Portal — tickets hält `PORTAL_API_SECRET` ohnehin schon). Beide neuen Pfade nehmen nur
-  `{to, link}` entgegen, `link` wird streng geprüft, Betreff/Text kommen fest aus
-  `lib/portal-reply-mail.js`, eigene Mengenbremse.
-- Mit `CUSTOMERS_INTERNAL_SECRET` (dasselbe Geheimnis, das customers schon fürs Firmenlogo
-  verwendet): seit Kundenportal Schritt 4 `POST /api/internal/portal/invite-mail`
-  (Einladungsmail, ausgelöst von **customers**, `link` streng geprüft wie bei der Anmeldemail,
-  Text fest aus `lib/portal-invite-mail.js`, eigene Mengenbremse). Das Portal selbst kann diesen
-  Pfad nicht erreichen — es kennt die Klartext-Adresse eines Kontakts gar nicht.
+  (nur lesend, fürs Firmenlogo in Portal-PDFs/-Druckansichten) und `POST /api/internal/portal/
+  login-mail` (Anmeldemail, ausgelöst vom Portal selbst).
+- Mit EIGENEM Geheimnis `PORTAL_NOTIFY_SECRET` (seit dem Sicherheitsreview 2026-09-24 §12
+  Befund 6 NICHT mehr `PORTAL_API_SECRET` — das kennt auch das Portal selbst für `login-mail` und
+  dürfte diesen Pfad sonst ebenfalls erreichen): `POST /api/internal/portal/reply-notify`
+  (Benachrichtigung ohne Inhalt bei einer Techniker-Antwort, ausgelöst von **tickets**, nicht vom
+  Portal). Nimmt nur `{to, link}` entgegen, `link` wird streng geprüft, Betreff/Text kommen fest
+  aus `lib/portal-reply-mail.js`, eigene Mengenbremse.
+- Mit EIGENEM Geheimnis `PORTAL_INVITE_SECRET` (seit §12 Befund 6 NICHT mehr
+  `CUSTOMERS_INTERNAL_SECRET`, das mehrere Apps fürs Firmenlogo kennen): `POST /api/internal/
+  portal/invite-mail` (Einladungsmail, ausgelöst von **customers**, `link` streng geprüft wie bei
+  der Anmeldemail, Text fest aus `lib/portal-invite-mail.js`, eigene Mengenbremse). Das Portal
+  selbst kann diesen Pfad nicht erreichen — es kennt weder das Geheimnis noch die Klartext-Adresse
+  eines Kontakts.
 
 Implementierung: `lib/portal-login-mail.js`, `lib/portal-reply-mail.js`, `lib/portal-invite-mail.js`.
 
@@ -85,7 +88,9 @@ Implementierung: `lib/portal-login-mail.js`, `lib/portal-reply-mail.js`, `lib/po
 
 `SETTINGS_ENCRYPTION_KEY` (Verschlüsselung der Geheimnisse), `SETTINGS_INTERNAL_SECRET` (für
 andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (Kundenportal-Pfade
-oben, siehe `docs/module/portal.md`), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
+`login-mail`/Firmenlogo oben, siehe `docs/module/portal.md`), `PORTAL_NOTIFY_SECRET` (nur
+`reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
+customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
 `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 

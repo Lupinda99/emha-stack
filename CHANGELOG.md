@@ -22,7 +22,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   `contact_central_id`, `attachments.public`, opake Kennungen (`portal_ref`) und dieselben
   nur lesenden Portal-Endpunkte (Ticketliste, -detail, Anhang-Download), gefiltert auf den Kunden
   bzw. Kontakt in SQL. Neue Umgebungsvariablen `PORTAL_INTERNAL_SECRET`, `PORTAL_API_SECRET`.
-  Schreiben (neues Ticket, Antworten, Anhänge) ist Schritt 3 und noch nicht gebaut.
+- **portal**, Schritt 3+4: Schreiben (neues Ticket, Antworten mit Anhängen, dieselben Grenzen wie
+  tickets), Benachrichtigungsmails ohne Inhalt bei Techniker-Antwort, Verwaltung in der Kundenakte
+  („Einladung senden", „Auf allen Geräten abmelden", Portal-Aktivität + CSV), DSGVO-Aufräumlauf,
+  Verzahnung mit `/t/` und den Vorlagenmails. Details `docs/superpowers/specs/2026-09-24-kundenportal-design.md`
+  §11.
   **Sicherheitsreview 2026-09-24** (Spec §10): signierter Kontext statt Klartext-Header zwischen
   portal/customers/tickets (neues Geheimnis `PORTAL_CONTEXT_SECRET`, nur customers+tickets),
   Sichtbarkeits-Stichtag (`customers.portal_enabled_at`, `tickets.portal_visible` mit Schalter „Im
@@ -187,6 +191,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Berichte über `GET /api/internal/dmarc/reports` bereit; status holt sie ab und bietet die
   Monitor-Art „DMARC-Berichte" je Domain (Warnung ab einstellbarem Anteil durchgefallener Mails,
   Detail mit Absender-IPs und SPF/DKIM-Ergebnis).
+
+### Behoben
+- **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
+  Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
+  Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte
+  Portal-Antworten nie mehr mit Mitarbeiterantworten, Mail-Eingang ordnet einen Ansprechpartner nur
+  noch bei bestätigtem Absender (DMARC/DKIM) automatisch zu und hängt eine Antwort nur noch bei
+  zugehörigem Absender an ein bestehendes Ticket, Ticket-Anhänge fehlten in der Portal-
+  Detailansicht, Dateinamen mit Umlauten kamen verstümmelt an, drei statt einem gemeinsamen
+  internen Geheimnis für Portal-Verwaltung/Benachrichtigung/Einladung, Portal-Link/Hinweismail nur
+  noch bei Zugang und sichtbarem Ticket, Portal-Kommentare in der Mitarbeiter-Oberfläche jetzt mit
+  Wort „über Kundenportal" gekennzeichnet, DSGVO-Purge räumt jetzt auch beim endgültigen Löschen
+  eines Kunden und versucht fehlgeschlagene Versuche erneut, Uploads bekommen eine Magic-Bytes-
+  Inhaltsprüfung samt Warnhinweis bei riskanten, vom Kunden hochgeladenen Formaten, Kontingente
+  werden erst nach erfolgreicher Annahme verbucht, `PATCH /api/attachments/:id` hat jetzt dieselbe
+  Rechteprüfung wie das Löschen. Details `docs/superpowers/specs/2026-09-24-kundenportal-design.md`
+  §12. Neue Umgebungsvariablen `PORTAL_ADMIN_SECRET`, `PORTAL_NOTIFY_SECRET`, `PORTAL_INVITE_SECRET`.
 
 ### Geändert
 - doku: PDF-Tabellen ohne versetzte Kopfzeilen, Überschriften wieder am linken Rand.

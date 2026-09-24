@@ -647,6 +647,18 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE ticket_comments ADD COLUMN origin TEXT;");
     },
   },
+  // Review 2026-09-24, Befund 2+8: "Sie" braucht mehr als "kein @, nicht 'melder'" -- ein
+  // Portal-Kommentar trägt jetzt die zentrale Kontakt-Id seines Verfassers mit. Damit kann
+  // server.js (senderLabel() am öffentlichen Statuslink /t/) unterscheiden, ob DIESER Kontakt der
+  // Melder ist ("Sie") oder ein anderer Kontakt derselben Firma ("Weitere Person") -- und die
+  // Mitarbeiter-Oberfläche kann einen Portal-Kommentar unabhängig von Farbe mit dem Wort "über
+  // Kundenportal" kennzeichnen. Additiv, NULL für allen Bestand (unverändertes Verhalten).
+  {
+    version: 18,
+    up: (db) => {
+      db.exec("ALTER TABLE ticket_comments ADD COLUMN origin_contact_id TEXT;");
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

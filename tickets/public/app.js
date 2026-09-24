@@ -768,6 +768,7 @@ function attachmentItemHtml(a, withPortalToggle) {
   return `<li class="file-item">
     <a href="${a.url}" download>${CLIP_ICON} ${escapeHtml(a.filename)}</a>
     <span class="muted">${fmtBytes(a.size)}${a.uploadedByName ? ` · ${escapeHtml(a.uploadedByName)}` : " · per E-Mail"} · ${fmtDate(a.createdAt)}</span>
+    ${a.warnBeforeOpen ? `<span class="badge badge-warn no-print">! vom Kunden hochgeladen — vor dem Öffnen prüfen</span>` : ""}
     ${withPortalToggle ? `<span class="badge ${a.public ? "badge-ok" : ""} no-print">${a.public ? "✓ für Kunden sichtbar" : "– intern"}</span>
     <button type="button" class="btn btn-ghost btn-sm attach-portal-toggle no-print" data-id="${a.id}" data-public="${a.public ? 1 : 0}">${a.public ? "Intern machen" : "Für Kunden freigeben"}</button>` : ""}
     ${mayDelete ? `<button type="button" class="btn-icon attach-del no-print" data-id="${a.id}" title="Anhang löschen" aria-label="Anhang „${escapeHtml(a.filename)}“ löschen">${TRASH_ICON}</button>` : ""}
@@ -1977,6 +1978,8 @@ function eventTextFor(e) {
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
   if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
+  if (e.kind === "mail_in_mismatch") return `Betreff nannte T-${p.betreffNummer}, Absender gehört aber nicht zu diesem Vorgang — als neuer Vorgang angelegt`;
+  if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
   if (e.kind === "time_changed") return `Tätigkeit geändert${p.minutes ? `: ${fmtHm(p.minutes.from)} → ${fmtHm(p.minutes.to)}` : ""}${p.zeitart ? ` (${p.zeitart.from} → ${p.zeitart.to})` : ""}`;
   if (e.kind === "time_deleted") return `Tätigkeit gelöscht: ${fmtHm(p.minutes)} vom ${fmtDay(p.workedOn)}`;
@@ -2322,7 +2325,7 @@ async function renderTicketDetail(id) {
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
-              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisible ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}</div>
+              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisible ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}

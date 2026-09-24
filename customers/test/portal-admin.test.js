@@ -1,7 +1,8 @@
 // Kundenportal Schritt 4 -- Verwaltung: "Einladung senden", "Sitzungen beenden",
 // Portal-Aktivität/CSV, DSGVO-Purge beim Löschen eines Kontakts. customers ruft dafür enge
-// Endpunkte im Portal (Auth: PORTAL_API_SECRET) und in settings (Auth: CUSTOMERS_INTERNAL_SECRET)
-// auf -- diese Tests laufen gegen winzige echte HTTP-Doubles dafür, kein separater Mock-Pfad.
+// Endpunkte im Portal (Auth: PORTAL_ADMIN_SECRET, Review 2026-09-24 Befund 6) und in settings
+// (Auth: PORTAL_INVITE_SECRET, ebenfalls Befund 6) auf -- diese Tests laufen gegen winzige echte
+// HTTP-Doubles dafür, kein separater Mock-Pfad.
 "use strict";
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
@@ -10,7 +11,9 @@ const { setup, caller, listen, AUTH, USER } = require("./helper");
 
 setup("customers-portal-admin-");
 process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_ADMIN_SECRET = "portal-admin-test-secret";
 process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
+process.env.PORTAL_INVITE_SECRET = "portal-invite-test-secret";
 
 const state = { inviteLinks: [], revokes: [], purges: [], activity: { lastLoginAt: 1700000000000, events: [{ ts: 1700000000000, kind: "login", label: "Anmeldung" }] }, invitesSent: [] };
 
@@ -26,7 +29,7 @@ async function startFakePortal() {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "portal-test-secret") {
+    if (req.headers["x-internal-auth"] !== "portal-admin-test-secret") {
       res.statusCode = 404;
       res.end();
       return;
@@ -65,7 +68,7 @@ async function startFakeSettings() {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     res.setHeader("Content-Type", "application/json");
-    if (req.headers["x-internal-auth"] !== "customers-test-secret") {
+    if (req.headers["x-internal-auth"] !== "portal-invite-test-secret") {
       res.statusCode = 403;
       res.end();
       return;
@@ -176,4 +179,27 @@ test("DELETE /api/contacts/:id: pseudonymisiert/räumt die Portal-Spuren des Kon
   const start = Date.now();
   while (!state.purges.includes(id) && Date.now() - start < 2000) await new Promise((r) => setTimeout(r, 10));
   assert.ok(state.purges.includes(id), "das Portal wurde zum Aufräumen des gelöschten Kontakts aufgerufen");
+});
+
+// Review 2026-09-24, Befund 9: vorher ging ein fehlgeschlagener Purge-Versuch (Portal gerade nicht
+// erreichbar) spurlos verloren -- nur ein console.warn, kein erneuter Versuch. Jetzt landet er in
+// `pending_portal_purges` und wird vom täglichen Aufräumlauf erneut versucht (lib/trash.js
+// schedulePurge -> lib/portal-purge-queue.js).
+test("DELETE /api/contacts/:id: ist das Portal gerade unerreichbar, landet der Kontakt in pending_portal_purges statt verloren zu gehen", async () => {
+  const k = await call("POST", `/api/customers/${customer.id}/contacts`, { body: { name: "Portal war weg", email: "portal-weg@example.com" }, headers: AUTH });
+  const id = k.data.contact.id;
+  await portalSvc.close(); // das Portal ist ab jetzt nicht erreichbar
+  await call("DELETE", `/api/contacts/${id}`, { headers: AUTH });
+  const { getDb } = require("../lib/db");
+  const db = getDb();
+  const start = Date.now();
+  let queued = null;
+  while (!queued && Date.now() - start < 2000) {
+    queued = db.prepare("SELECT * FROM pending_portal_purges WHERE contact_central_id = ?").get(id);
+    if (!queued) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(queued, "ein fehlgeschlagener Purge-Versuch muss für den nächsten Lauf vorgemerkt werden");
+  // Für saubere Aufräumung in after() wieder ein erreichbares Portal (neuer Port -> URL nachziehen).
+  portalSvc = await startFakePortal();
+  process.env.PORTAL_URL = `http://127.0.0.1:${portalSvc.address().port}`;
 });

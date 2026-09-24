@@ -815,6 +815,12 @@ portal.{$DOMAIN} {
 	}
 	handle {
 		import strip_client_identity
+		# Review 2026-09-24, Befund 1 (Speicher-DoS über Uploads): harte Obergrenze für den gesamten
+		# Anfragerumpf, VOR portal (das App-eigene Budget in portal/server.js -- checkUploadBudget,
+		# multer-Grenzen -- greift zusätzlich, dieser Wert ist die äußerste Schranke am Rand).
+		request_body {
+			max_size 55MB
+		}
 		reverse_proxy portal:3000 {
 			header_up X-Internal-Auth {env.PORTAL_INTERNAL_SECRET}
 		}

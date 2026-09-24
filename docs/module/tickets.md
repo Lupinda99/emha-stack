@@ -525,14 +525,27 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - Ist `TICKETS_IMAP_HOST` gesetzt, ruft der Dienst **alle 60 Sekunden** ungelesene Nachrichten ab,
   verarbeitet sie und markiert sie als gelesen. **Gelöscht wird nie** — das Postfach bleibt die
   Quelle der Wahrheit.
-- Betreff enthält `[T-1234]` → öffentlicher Kommentar am Ticket. Steht das Ticket auf `geloest`
-  oder `geschlossen`, wird es dabei automatisch wieder geöffnet. Eine Antwort des Kunden zählt
-  **nicht** als Reaktion im SLA-Sinn.
+- Betreff enthält `[T-1234]` → öffentlicher Kommentar am Ticket, **aber nur, wenn der Absender zu
+  diesem Ticket gehört** (Melder-Adresse, ein Kontakt des Ticket-Kunden, oder dieselbe Domain wie
+  ein Kontakt des Kunden — Sicherheitsreview 2026-09-24, §12 Befund 3). Ohne diese Zugehörigkeit
+  entsteht statt eines Kommentars ein **neues, nicht zugeordnetes** Ticket, die im Betreff genannte
+  Nummer bleibt als Verlaufseintrag stehen — sonst könnte jeder mit einer erratenen oder aus einer
+  weitergeleiteten Mail abgelesenen Ticketnummer einem fremden Kunden eine Nachricht
+  „unterschieben“, sichtbar über den Statuslink oder das Kundenportal. Steht das gefundene Ticket
+  auf `geloest` oder `geschlossen`, wird es beim Anhängen automatisch wieder geöffnet. Eine Antwort
+  des Kunden zählt **nicht** als Reaktion im SLA-Sinn.
 - Sonst entsteht ein neues Ticket (Quelle `email`, Priorität normal, Kategorie „Störung“). Der
   Kunde wird über die Absenderadresse gesucht: exakte Kontakt-E-Mail → Melder-Adresse aus der
   Ticket-Historie → eindeutige Firmendomain. Findet sich nichts, gehört das Ticket dem
   Sammelkunden **„Unzugeordnet“** und wird von Hand umgehängt. (Freemail-Domains wie gmail.com
-  und mehrdeutige Domains gelten ausdrücklich als „nicht gefunden“.)
+  und mehrdeutige Domains gelten ausdrücklich als „nicht gefunden“.) Der **Ansprechpartner**
+  (`contact_central_id`, steuert u. a. die Portal-Sichtweite „eigene Tickets“) wird dabei nur
+  automatisch gesetzt, wenn der eigene Mail-Eingang die Echtheit des Absenders über den Header
+  `Authentication-Results` bestätigt (`dmarc=pass`, oder `dkim=pass` mit zur Absenderdomain
+  passender Signatur). **Fehlt dieser Header oder bestätigt er nichts, bleibt der Ansprechpartner
+  leer — ein Techniker ordnet ihn dann von Hand über das Feld „Ansprechpartner“ in der Ticketakte
+  zu.** Beim zentralen Mail-Eingang über settings (Microsoft 365/IMAP-Weiterleitung) hängt das
+  davon ab, ob der vorgeschaltete Mailserver diesen Header setzt.
 - Anhänge der Mail werden übernommen — dieselben Grenzen wie beim Upload; nicht erlaubte Dateien
   fallen weg, die Mail wird trotzdem zum Ticket.
 - **Nicht** zu Tickets werden: Auto-Antworten und Abwesenheitsnotizen (`Auto-Submitted`,
@@ -739,9 +752,12 @@ verhindert, dass `senderLabel()` ihn mit einer Mitarbeiterantwort verwechselt (d
 Ein vom Kunden hochgeladener Anhang ist sofort `public=1`; ein Anhang an einem öffentlichen
 Kommentar wird es beim Speichern automatisch (auch bei „An Melder senden" durch einen
 Mitarbeiter); ein Anhang eines Mitarbeiters am Ticket selbst bleibt intern, bis der neue Schalter
-„Für Kunden freigeben" (`PATCH /api/attachments/:id`) ihn freigibt. `contact_central_id` wird auch
-beim Mail-Eingang gesetzt, wenn die Absenderadresse genau einem Kontakt des Ticket-Kunden
-entspricht (sonst leer, nie geraten). Feld „Ansprechpartner" in der Ticketakte (Anzeige +
+„Für Kunden freigeben" (`PATCH /api/attachments/:id`, dieselbe Rechteprüfung wie beim Löschen —
+nur Ersteller oder Administrator) ihn freigibt; jede Änderung steht im Verlauf. `contact_central_id`
+wird auch beim Mail-Eingang gesetzt, wenn die Absenderadresse genau einem Kontakt des
+Ticket-Kunden entspricht UND der Mail-Eingang die Echtheit des Absenders bestätigt hat
+(`Authentication-Results`, siehe Abschnitt „E-Mail-Eingang" oben) — sonst leer, nie geraten. Feld
+„Ansprechpartner" in der Ticketakte (Anzeige +
 Auswahlliste der Kontakte des Kunden). Eine Techniker-Antwort an einen Ticket-Ansprechpartner mit
 Portalzugang löst eine Benachrichtigung ohne Inhalt aus (`lib/portal-notify-mail.js` →
 `POST /api/internal/portal/reply-notify` in settings, Auth `PORTAL_API_SECRET`). Eine

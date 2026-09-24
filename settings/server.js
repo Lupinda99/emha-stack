@@ -86,8 +86,16 @@ function createApp(options = {}) {
   const customersSecretOf = () => (options.customersSecret !== undefined ? options.customersSecret : process.env.CUSTOMERS_INTERNAL_SECRET || "");
   // Review 2026-09-24, Befund 3: das Kundenportal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr (das
   // öffnet den ganzen Mailversand und den Benachrichtigungsversand an jede Gruppe). Sein eigenes,
-  // engeres Geheimnis PORTAL_API_SECRET öffnet hier unten NUR zwei ganz schmale Pfade.
+  // engeres Geheimnis PORTAL_API_SECRET öffnet hier unten NUR zwei ganz schmale, LESENDE/vom Portal
+  // selbst ausgelöste Pfade (Firmenlogo, Anmeldemail).
   const portalSecretOf = () => (options.portalSecret !== undefined ? options.portalSecret : process.env.PORTAL_API_SECRET || "");
+  // Review 2026-09-24, Befund 6: reply-notify (ausgelöst von TICKETS, nie vom Portal selbst) und
+  // invite-mail (ausgelöst von CUSTOMERS) bekommen je ein EIGENES Geheimnis statt PORTAL_API_SECRET
+  // bzw. CUSTOMERS_INTERNAL_SECRET -- sonst könnte das Portal (kennt PORTAL_API_SECRET) diese Wege
+  // selbst auslösen, bzw. jeder Aufrufer mit CUSTOMERS_INTERNAL_SECRET (mehrere Apps) Einladungsmails
+  // verschicken.
+  const notifySecretOf = () => (options.notifySecret !== undefined ? options.notifySecret : process.env.PORTAL_NOTIFY_SECRET || "");
+  const inviteSecretOf = () => (options.inviteSecret !== undefined ? options.inviteSecret : process.env.PORTAL_INVITE_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -125,13 +133,14 @@ function createApp(options = {}) {
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(portalSecretOf())) return next();
     if (req.method === "POST" && p === "/api/internal/portal/login-mail" && matches(portalSecretOf())) return next();
     // Kundenportal Schritt 3: tickets benachrichtigt einen Portal-Kontakt über eine neue
-    // Techniker-Antwort -- dasselbe enge Muster wie die Anmeldemail, dasselbe Geheimnis (tickets
-    // hält PORTAL_API_SECRET ohnehin schon für die eingehenden Portal-Anfragen).
-    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(portalSecretOf())) return next();
-    // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt --
-    // dasselbe Geheimnis, das customers schon fürs Firmenlogo hier verwendet (Zeile darüber), NIE
-    // das breite SETTINGS_INTERNAL_SECRET.
-    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(customersSecretOf())) return next();
+    // Techniker-Antwort. Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_NOTIFY_SECRET --
+    // NICHT PORTAL_API_SECRET, sonst könnte das Portal (kennt PORTAL_API_SECRET für login-mail)
+    // diesen Pfad ebenfalls selbst erreichen.
+    if (req.method === "POST" && p === "/api/internal/portal/reply-notify" && matches(notifySecretOf())) return next();
+    // Kundenportal Schritt 4: customers verschickt die Einladungsmail für einen Kontakt. Review
+    // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
+    // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
+    if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(inviteSecretOf())) return next();
     return res.status(403).type("text/plain").send("Forbidden");
   });
   app.set("trust proxy", true);

@@ -1,6 +1,9 @@
 // Kundenportal Schritt 4: der enge Pfad, über den CUSTOMERS einen Kontakt zum Kundenportal
-// einlädt. Auth: CUSTOMERS_INTERNAL_SECRET (dasselbe, das customers schon fürs Firmenlogo bei
-// settings verwendet) -- NICHT PORTAL_API_SECRET (das Portal selbst darf diesen Pfad nie
+// einlädt.
+//
+// Review 2026-09-24, Befund 6: Auth EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT mehr
+// CUSTOMERS_INTERNAL_SECRET (das kennen mehrere Apps fürs Firmenlogo bei settings, unnötig breit
+// für einen Mailversand-Pfad) und NICHT PORTAL_API_SECRET (das Portal selbst darf diesen Pfad nie
 // erreichen: es kennt weder die Klartext-Adresse noch soll es eigenmächtig Einladungen verschicken).
 "use strict";
 const { test, before, after } = require("node:test");
@@ -9,6 +12,7 @@ const H = require("./helper");
 
 H.setup("settings-portal-invite-");
 process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_INVITE_SECRET = "portal-invite-test-secret";
 process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
 const { createApp } = require("../server");
 
@@ -18,6 +22,7 @@ const directory = H.fakeDirectory({
 const nm = H.fakeNodemailer();
 const CUSTOMERS = { "X-Internal-Auth": "customers-test-secret" };
 const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const INVITE = { "X-Internal-Auth": "portal-invite-test-secret" };
 const VALID_TOKEN = "a".repeat(43);
 const VALID_LINK = `https://portal.example.test/anmelden#t=${VALID_TOKEN}`;
 
@@ -36,19 +41,24 @@ before(async () => {
 });
 after(() => server && server.close());
 
-test("CUSTOMERS_INTERNAL_SECRET öffnet invite-mail, PORTAL_API_SECRET NICHT; ohne/falsches Geheimnis -> 403", async () => {
+test("PORTAL_INVITE_SECRET öffnet invite-mail; CUSTOMERS_INTERNAL_SECRET/PORTAL_API_SECRET NICHT; ohne/falsches Geheimnis -> 403", async () => {
   const noAuth = await call("POST", "/api/internal/portal/invite-mail", { headers: {}, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(noAuth.status, 403);
   const withPortal = await call("POST", "/api/internal/portal/invite-mail", { headers: PORTAL, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(withPortal.status, 403, "das Portal selbst darf Einladungen nie auslösen können");
-  const ok = await call("POST", "/api/internal/portal/invite-mail", { headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK } });
+  // Befund 6: CUSTOMERS_INTERNAL_SECRET öffnete diesen Pfad vorher (dasselbe Geheimnis wie fürs
+  // Firmenlogo) -- das ist unnötig breit (mehrere Apps kennen es) und wird seit der Trennung
+  // abgelehnt.
+  const withCustomersInternal = await call("POST", "/api/internal/portal/invite-mail", { headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK } });
+  assert.equal(withCustomersInternal.status, 403, "CUSTOMERS_INTERNAL_SECRET darf invite-mail nicht mehr öffnen");
+  const ok = await call("POST", "/api/internal/portal/invite-mail", { headers: INVITE, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(ok.status, 200, JSON.stringify(ok.data));
 });
 
 test("fester Einladungstext, Link unverändert im Text, kein anderes Feld einschleusbar", async () => {
   const before = nm.sent.length;
   const r = await call("POST", "/api/internal/portal/invite-mail", {
-    headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK, subject: "Eingeschleuster Betreff" },
+    headers: INVITE, body: { to: "kunde@example.com", link: VALID_LINK, subject: "Eingeschleuster Betreff" },
   });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(nm.sent.length, before + 1);
@@ -63,7 +73,7 @@ test("link wird streng geprüft wie bei der Anmeldemail -> 400 bei falschem Host
   let n = 0;
   for (const link of bad) {
     n += 1;
-    const r = await call("POST", "/api/internal/portal/invite-mail", { headers: CUSTOMERS, body: { to: `bad-${n}@example.com`, link } });
+    const r = await call("POST", "/api/internal/portal/invite-mail", { headers: INVITE, body: { to: `bad-${n}@example.com`, link } });
     assert.equal(r.status, 400);
   }
 });

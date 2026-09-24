@@ -86,8 +86,9 @@ echo "== Modulübergreifende Tests (ganzes Repo sichtbar) =="
 # Diese Tests lesen Dateien ANDERER Module (Blueprint, doku-Routen, Kopien der Sync-Bibliothek).
 # Im App-Image oben liegt nur das eigene Modul, dort überspringen sie sich still — so blieb am
 # 22.09. ein roter Routen-Test in der CI grün. Hier sehen sie das ganze Repo (nur Node-Bordmittel).
-docker run --rm -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
+docker run --rm -e CI=1 -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js customers/test/client-copies.test.js \
+  customers/test/portal-context-copy.test.js \
   settings/test/client-copies.test.js scripts/test/ui-conventions.test.js scripts/test/caddy-env.test.js
 
 echo "== Docker-Builds =="

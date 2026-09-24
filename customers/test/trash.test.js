@@ -152,3 +152,19 @@ test("purgeCustomerRow (manueller Purge) tut dasselbe für genau eine Zeile, una
   assert.ok(updated.version > before);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ?").get(id).n, 0);
 });
+
+// Review 2026-09-24, Befund 9: beim ENDGÜLTIGEN Löschen eines Kunden verlor jeder seiner Kontakte
+// bisher NIE seine Spuren im Kundenportal -- purgeCustomerRow rief das Portal für keinen einzigen
+// Kontakt auf. Jetzt trägt es jeden Kontakt in `pending_portal_purges` ein (der eigentliche
+// Portal-Aufruf läuft asynchron außerhalb dieser synchronen Transaktion, siehe server.js und
+// lib/portal-purge-queue.js).
+test("purgeCustomerRow trägt jeden Kontakt des Kunden in pending_portal_purges ein", () => {
+  const id = insertCustomer({ name: "Mit Kontakten GmbH", deletedAt: Date.now() });
+  const c1 = insertContact(id, "Erika Musterfrau");
+  const c2 = insertContact(id, "Max Mustermann");
+
+  db.transaction(() => purgeCustomerRow(db, row(id), { actor: "a.schmidt", app: "customers" }))();
+
+  const pending = db.prepare("SELECT contact_central_id FROM pending_portal_purges WHERE contact_central_id IN (?, ?)").all(c1, c2);
+  assert.equal(pending.length, 2, "beide Kontakte müssen für den Portal-Purge vorgemerkt sein");
+});

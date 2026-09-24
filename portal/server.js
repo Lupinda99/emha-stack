@@ -88,19 +88,21 @@ function createApp(options = {}) {
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
   // ================================================================================================
-  // Kundenportal Schritt 4 -- Verwaltung: eng geschnittene Endpunkte, die NUR customers aufruft
-  // (Auth: PORTAL_API_SECRET, dasselbe Geheimnis, das customers/tickets schon für die eigenen
-  // /api/internal/portal/*-Pfade zeigen). Registriert VOR dem allgemeinen INTERNAL_SECRET-Gate
-  // weiter unten -- sonst käme customers (kennt PORTAL_INTERNAL_SECRET nicht) nie durch, dasselbe
-  // Muster wie tickets/lib/portal-internal.js und customers/lib/portal-internal.js. Immer 404 bei
-  // jeder Form von "nicht berechtigt", nie 403 -- ein falscher Aufrufer soll sich wie vor einem
-  // unbekannten Pfad fühlen.
+  // Kundenportal Schritt 4 -- Verwaltung: eng geschnittene Endpunkte, die NUR customers aufruft.
+  // Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_ADMIN_SECRET statt PORTAL_API_SECRET --
+  // PORTAL_API_SECRET öffnet auch die lesenden Portal-Endpunkte in customers/tickets, ein
+  // kompromittiertes customers bräuchte für "Sitzungen beenden"/"Einladung"/DSGVO-Purge nicht auch
+  // noch das breitere Geheimnis. Registriert VOR dem allgemeinen INTERNAL_SECRET-Gate weiter unten
+  // -- sonst käme customers (kennt PORTAL_INTERNAL_SECRET nicht) nie durch, dasselbe Muster wie
+  // tickets/lib/portal-internal.js und customers/lib/portal-internal.js. Immer 404 bei jeder Form
+  // von "nicht berechtigt", nie 403 -- ein falscher Aufrufer soll sich wie vor einem unbekannten
+  // Pfad fühlen.
   // ================================================================================================
   {
     const router = express.Router();
     router.use(express.json({ limit: "8kb" }));
     function adminAuthOk(req) {
-      const secret = process.env.PORTAL_API_SECRET || "";
+      const secret = process.env.PORTAL_ADMIN_SECRET || "";
       if (!secret) return false;
       const got = Buffer.from(req.header("X-Internal-Auth") || "");
       const want = Buffer.from(secret);
@@ -172,9 +174,16 @@ function createApp(options = {}) {
     router.post("/:id/purge", (req, res) => {
       const contactId = String(req.params.id || "");
       if (!contactId) return res.status(404).end();
-      const now = Date.now();
       sessions.destroyAllForContact(db, contactId);
-      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, contactId);
+      // Review 2026-09-24, Befund 9: DSGVO-Purge räumt jetzt vollständig auf, nicht nur die
+      // Sitzungen -- Anmelde-Token werden GELÖSCHT (nicht nur als verbraucht markiert, ein
+      // gelöschter Kontakt soll keine Zeile mehr hinterlassen) und die Mengenbremsen-Zähler dieses
+      // Kontakts (neue Tickets/Antworten, siehe app.post("/api/tickets"|"/api/tickets/:ref/replies"))
+      // fallen ebenfalls weg -- sonst bliebe ein personenbezogener Bucket-Schlüssel
+      // (portal-ticket:<contactId>/portal-reply:<contactId>) stehen, bis er nach 2 Tagen (§6.4)
+      // regulär verfällt.
+      db.prepare("DELETE FROM login_tokens WHERE contact_id = ?").run(contactId);
+      db.prepare("DELETE FROM rate_events WHERE bucket = ? OR bucket = ?").run(`portal-ticket:${contactId}`, `portal-reply:${contactId}`);
       db.prepare("UPDATE audit SET contact_id = 'geloescht' WHERE contact_id = ?").run(contactId);
       res.json({ ok: true });
     });
@@ -395,8 +404,54 @@ function createApp(options = {}) {
   const MAX_FILE_BYTES = 10 * 1024 * 1024;
   const MAX_FILES_PER_REQUEST = 5;
   const UPLOAD_BYTES_PER_DAY = 50 * 1024 * 1024;
+  // Review 2026-09-24, Befund 1 (Speicher-DoS über Uploads): multer puffert im Arbeitsspeicher
+  // (memoryStorage) -- ohne Grenzen an Feldern/Feldgröße/Teilen könnte eine Anfrage mit sehr vielen
+  // kleinen Formularfeldern oder Multipart-„parts" den Prozess unabhängig von der Dateigröße
+  // aufblähen. `fields`/`fieldSize`/`parts` zusätzlich zu den bestehenden `fileSize`/`files`.
+  const MULTER_LIMITS = { fileSize: MAX_FILE_BYTES, files: MAX_FILES_PER_REQUEST, fields: 10, fieldSize: 64 * 1024, parts: 15 };
+  // Grobe Obergrenze für die GESAMTE Anfrage (Dateien + Feld-Overhead + Multipart-Rahmen), gegen
+  // die der Content-Length-Header VOR dem Parsen geprüft wird (checkUploadBudget unten) -- knapp
+  // unter der Caddy-Grenze `request_body { max_size 55MB }` (caddy/Caddyfile), damit ein
+  // offensichtlich zu großer Rumpf gar nicht erst von multer gelesen wird.
+  const UPLOAD_REQUEST_BUDGET_BYTES = MAX_FILES_PER_REQUEST * MAX_FILE_BYTES + 512 * 1024;
 
-  const ticketUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: MAX_FILES_PER_REQUEST } });
+  // Review 2026-09-24, Befund 1: der Content-Length-Header wird geprüft, BEVOR multer die Anfrage
+  // überhaupt liest -- fehlt er (z. B. Chunked Transfer-Encoding ohne Länge) oder überschreitet er
+  // das Budget, gibt es sofort 413, ohne ein einziges Byte des Rumpfs in den Speicher zu lesen.
+  function checkUploadBudget(req, res, next) {
+    const len = Number(req.header("content-length"));
+    if (!Number.isFinite(len) || len <= 0) return res.status(413).json({ error: "Anhang konnte nicht hochgeladen werden (fehlende Längenangabe)." });
+    if (len > UPLOAD_REQUEST_BUDGET_BYTES) return res.status(413).json({ error: "Anhang konnte nicht hochgeladen werden (Anfrage zu groß)." });
+    next();
+  }
+
+  // Review 2026-09-24, Befund 1: höchstens zwei gleichzeitige Uploads je Sitzung -- ein einzelner
+  // Kontakt (oder ein gestohlenes Sitzungscookie) soll den Arbeitsspeicher nicht durch viele
+  // parallele, langsam hochgeladene Anfragen aufblähen können. Rein im Prozessspeicher (kein
+  // Neustart-Schutz nötig: nach einem Neustart laufen ohnehin keine Anfragen mehr).
+  const uploadSlots = new Map();
+  function limitConcurrentUploads(req, res, next) {
+    const key = req.portalSession.contact_id;
+    const n = uploadSlots.get(key) || 0;
+    if (n >= 2) return res.status(429).json({ error: "Es läuft schon ein Upload für diese Sitzung. Bitte kurz warten und erneut versuchen." });
+    uploadSlots.set(key, n + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const cur = uploadSlots.get(key) || 0;
+      if (cur <= 1) uploadSlots.delete(key); else uploadSlots.set(key, cur - 1);
+    };
+    res.on("finish", release);
+    res.on("close", release);
+    next();
+  }
+
+  // defParamCharset: busboy dekodiert Feld-/Dateinamen sonst als Latin-1 (Befund 5) -- moderne
+  // Browser senden sie als UTF-8. Ohne diese Option käme "Übersicht ä.txt" doppelt falsch kodiert
+  // bei tickets an (Portal dekodiert falsch, reicht die Fehlkodierung weiter, tickets' eigener
+  // Latin1→UTF-8-Rückfall kann eine bereits doppelt kodierte Zeichenfolge nicht mehr reparieren).
+  const ticketUpload = multer({ storage: multer.memoryStorage(), limits: MULTER_LIMITS, defParamCharset: "utf8" });
   function uploadFiles(req, res, next) {
     ticketUpload.array("files", MAX_FILES_PER_REQUEST)(req, res, (err) => {
       if (!err) return next();
@@ -404,6 +459,7 @@ function createApp(options = {}) {
         const text =
           err.code === "LIMIT_FILE_SIZE" ? `Jede Datei darf höchstens ${Math.round(MAX_FILE_BYTES / (1024 * 1024))} MB groß sein.`
           : err.code === "LIMIT_FILE_COUNT" ? `Höchstens ${MAX_FILES_PER_REQUEST} Dateien je Anfrage.`
+          : err.code === "LIMIT_FIELD_COUNT" || err.code === "LIMIT_FIELD_VALUE" || err.code === "LIMIT_PART_COUNT" ? "Die Anfrage enthält zu viele oder zu große Formularfelder."
           : "Anhang konnte nicht hochgeladen werden.";
         return res.status(400).json({ error: text });
       }
@@ -424,10 +480,21 @@ function createApp(options = {}) {
     res.json(r.data);
   });
 
-  app.post("/api/tickets", requireSession, requireCsrf, uploadFiles, async (req, res) => {
+  // Review 2026-09-24, Befund 11: das Kontingent wird erst gebucht (RL.allow), wenn tickets die
+  // Anfrage tatsächlich annimmt (2xx) -- vorher wurde JEDER Versuch gezählt, auch ein von tickets
+  // abgelehnter (400, ungültige Eingabe). Wiederholte ungültige Eingaben hätten so das Kontingent
+  // für echte neue Vorgänge/Antworten aufgebraucht, ohne dass auch nur einer entstanden wäre.
+  // RL.peekAll() prüft VOR der Arbeit, ohne zu verbrauchen; gebucht wird erst nach bestätigtem
+  // Erfolg -- ein abgelehnter Versuch (400/404/503) verbraucht dadurch nichts, kein Zurückbuchen
+  // nötig.
+  const TICKET_LIMITS = [{ windowMs: 60 * 60 * 1000, limit: 10 }, { windowMs: 24 * 60 * 60 * 1000, limit: 30 }];
+  const REPLY_LIMITS = [{ windowMs: 60 * 60 * 1000, limit: 30 }];
+
+  app.post("/api/tickets", requireSession, requireCsrf, checkUploadBudget, limitConcurrentUploads, uploadFiles, async (req, res) => {
     const files = req.files || [];
+    const ticketBucket = `portal-ticket:${req.portalSession.contact_id}`;
     // Mengenbremsen §2.3: neue Tickets 10/Stunde, 30/Tag je KONTAKT.
-    if (!RL.allow(db, `portal-ticket:${req.portalSession.contact_id}`, [{ windowMs: 60 * 60 * 1000, limit: 10 }, { windowMs: 24 * 60 * 60 * 1000, limit: 30 }])) {
+    if (!RL.peekAll(db, ticketBucket, TICKET_LIMITS)) {
       return res.status(429).json({ error: "Zu viele neue Vorgänge in kurzer Zeit. Bitte später erneut versuchen." });
     }
     if (!uploadBudgetOk(req, files)) return res.status(413).json({ error: "Tagesgrenze für Uploads ist erreicht. Bitte morgen erneut versuchen." });
@@ -436,14 +503,16 @@ function createApp(options = {}) {
       if (r.status === 400) return res.status(400).json((r.data && r.data.error) ? r.data : { error: "Bitte die Angaben prüfen." });
       return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
     }
+    RL.allow(db, ticketBucket, TICKET_LIMITS);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_created", ip: req.ip });
     res.status(201).json(r.data);
   });
 
-  app.post("/api/tickets/:ref/replies", requireSession, requireCsrf, uploadFiles, async (req, res) => {
+  app.post("/api/tickets/:ref/replies", requireSession, requireCsrf, checkUploadBudget, limitConcurrentUploads, uploadFiles, async (req, res) => {
     const files = req.files || [];
+    const replyBucket = `portal-reply:${req.portalSession.contact_id}`;
     // Mengenbremsen §2.3: Antworten 30/Stunde je KONTAKT.
-    if (!RL.allow(db, `portal-reply:${req.portalSession.contact_id}`, [{ windowMs: 60 * 60 * 1000, limit: 30 }])) {
+    if (!RL.peekAll(db, replyBucket, REPLY_LIMITS)) {
       return res.status(429).json({ error: "Zu viele Antworten in kurzer Zeit. Bitte später erneut versuchen." });
     }
     if (!uploadBudgetOk(req, files)) return res.status(413).json({ error: "Tagesgrenze für Uploads ist erreicht. Bitte morgen erneut versuchen." });
@@ -453,6 +522,7 @@ function createApp(options = {}) {
       if (r.status === 404) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
       return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
     }
+    RL.allow(db, replyBucket, REPLY_LIMITS);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_reply", ip: req.ip });
     res.status(201).json(r.data);
   });

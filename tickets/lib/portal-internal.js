@@ -201,10 +201,20 @@ function registerPortalRoutes(
       .prepare("SELECT id, author, origin, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
     const attStmt = db.prepare("SELECT portal_ref AS ref, filename, size FROM attachments WHERE comment_id = ? AND public = 1");
+    // Review 2026-09-24, Befund 4: Anhänge, die DIREKT am Ticket hängen (comment_id IS NULL --
+    // z. B. ein Upload beim Anlegen im Portal selbst, siehe POST /tickets unten) fehlten in der
+    // Detailantwort bisher komplett -- nur Anhänge an KOMMENTAREN kamen mit. Dieselbe Whitelist
+    // (nur ref/filename/size) und dieselbe Freigabe-Regel (public = 1) wie bei den Kommentar-
+    // Anhängen; der Download selbst läuft über GET /attachments/:ref, das schon vorher denselben
+    // VISIBLE_SQL-/Mandanten-/comment.internal-Filter anwendet (Befund 1/5 dort).
+    const ticketAttachments = db
+      .prepare("SELECT portal_ref AS ref, filename, size FROM attachments WHERE ticket_id = ? AND comment_id IS NULL AND public = 1")
+      .all(ticket.id);
     res.json({
       ...ticketOut(ticket, ctx),
       description: ticket.description,
       closed: ticket.status === "geschlossen",
+      attachments: ticketAttachments,
       messages: comments.map((c) => ({
         von: senderLabel(c.author, c.origin, ticket, ctx, staffNames),
         body: c.body,
@@ -271,7 +281,14 @@ function registerPortalRoutes(
   // storeBuffer() (lib/attachments.js schreibt sie, hier wird nur geprüft).
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: A.MAX_FILE_BYTES, files: A.MAX_FILES_PER_REQUEST },
+    // Review 2026-09-24, Befund 1 (Speicher-DoS): dieselben zusätzlichen Grenzen wie im Portal
+    // (portal/server.js) -- fields/fieldSize/parts gegen sehr viele/sehr große Formularfelder,
+    // unabhängig von der Dateigröße. Dieser Endpunkt ist nur über PORTAL_API_SECRET erreichbar,
+    // trotzdem NIE auf die Begrenzung des vorgelagerten Portals verlassen (Gürtel und Hosenträger).
+    limits: { fileSize: A.MAX_FILE_BYTES, files: A.MAX_FILES_PER_REQUEST, fields: 10, fieldSize: 64 * 1024, parts: 15 },
+    // Befund 5: wie im Portal -- busboy dekodiert Dateinamen sonst als Latin-1, was eine vom Portal
+    // bereits korrekt (UTF-8) weitergereichte Zeichenfolge hier erneut falsch interpretieren würde.
+    defParamCharset: "utf8",
     fileFilter: (req, file, cb) => {
       const verdict = A.checkFile({ filename: decodeFilename(file.originalname), mime: file.mimetype });
       if (verdict.error) return cb(Object.assign(new Error(verdict.error), { status: 400 }));
@@ -290,6 +307,7 @@ function registerPortalRoutes(
         const text =
           err.code === "LIMIT_FILE_SIZE" ? `Jede Datei darf höchstens ${Math.round(A.MAX_FILE_BYTES / (1024 * 1024))} MB groß sein.`
           : err.code === "LIMIT_FILE_COUNT" ? `Höchstens ${A.MAX_FILES_PER_REQUEST} Dateien je Anfrage.`
+          : err.code === "LIMIT_FIELD_COUNT" || err.code === "LIMIT_FIELD_VALUE" || err.code === "LIMIT_PART_COUNT" ? "Die Anfrage enthält zu viele oder zu große Formularfelder."
           : "Anhang konnte nicht hochgeladen werden.";
         return res.status(400).json({ error: text });
       }
@@ -297,9 +315,25 @@ function registerPortalRoutes(
     });
   }
 
+  // Review 2026-09-24, Befund 10 (Inhaltsprüfung): Endung + behaupteter MIME-Typ allein genügen
+  // nicht -- ein Client kann beides frei setzen. Die tatsächlichen ersten Bytes ("Magic Bytes")
+  // müssen zur Endung passen. Läuft NACH multer (der Puffer ist erst dann vollständig da) und VOR
+  // jeder Datenbankänderung -- eine nicht passende Datei lehnt die GANZE Anfrage ab, dasselbe
+  // Prinzip wie fileFilter oben (kein "3 von 4 Dateien wurden übernommen").
+  function filesPassContentCheck(files) {
+    for (const f of files) {
+      const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
+      if (verdict.error) return false;
+      if (!A.checkMagicBytes(f.buffer, verdict.extension)) return false;
+    }
+    return true;
+  }
+
   router.post("/tickets", uploadFiles, (req, res) => {
     const ctx = portalCtx(req);
     if (!ctx) return res.status(404).end();
+    const files0 = req.files || [];
+    if (!filesPassContentCheck(files0)) return res.status(400).json({ error: "Eine Datei passt inhaltlich nicht zu ihrer Endung." });
     // Der Kunde kommt ausschließlich aus dem signierten Kontext — ein Feld `customerId` im Rumpf
     // (gäbe es eines) wird nie gelesen, egal was darinsteht (Spec §3, Test "Kunde aus Rumpf wird
     // ignoriert").
@@ -346,6 +380,8 @@ function registerPortalRoutes(
     // "nicht bei geschlossen; bei gelöst öffnet eine Antwort wieder" (Spec Schritt 3) — dieselbe
     // Regel wie eine Mail- oder Statuslink-Antwort des Melders.
     if (ticket.status === "geschlossen") return res.status(404).end();
+    // Befund 10 (Inhaltsprüfung): siehe filesPassContentCheck() oben.
+    if (!filesPassContentCheck(req.files || [])) return res.status(400).json({ error: "Eine Datei passt inhaltlich nicht zu ihrer Endung." });
     const v = V.validatePortalReply(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const now = Date.now();
@@ -355,9 +391,14 @@ function registerPortalRoutes(
     const author = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
     const commentId = db.transaction(() => {
       // Nie `internal`: eine Antwort aus dem Portal ist immer ein öffentlicher Kommentar.
+      // Review 2026-09-24, Befund 2+8: origin_contact_id (Migration 18) trägt die zentrale
+      // Kontakt-Id des Verfassers mit -- server.js (senderLabel am Statuslink /t/) und die
+      // Mitarbeiter-Oberfläche nutzen sie, um eine Portal-Antwort korrekt als "Sie"/"Weitere
+      // Person" bzw. "über Kundenportal" auszuweisen, statt sie mit einer Mitarbeiterantwort zu
+      // verwechseln.
       const info = db
-        .prepare("INSERT INTO ticket_comments (ticket_id, author, origin, body, internal, created_at) VALUES (?, ?, 'portal', ?, 0, ?)")
-        .run(ticket.id, author, v.value.body, now);
+        .prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
+        .run(ticket.id, author, ctx.contactId, v.value.body, now);
       if (ticket.status === "geloest") {
         db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticket.id);
         addEvent(ticket.id, null, "status", { from: "geloest", to: "offen", auto: true, grund: "Antwort über das Kundenportal" }, now);

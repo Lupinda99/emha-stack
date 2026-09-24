@@ -578,3 +578,95 @@ Schritt 3 (Schreiben) und Schritt 4 (Verwaltung/DSGVO/Verzahnung) sind gebaut, a
   Demo-Kontakten wurde in dieser Runde nicht nachgezogen. Die Fehlermeldung bei überschrittener
   Upload-Tagesgrenze (`413`) hat noch keinen eigenen, nutzerfreundlichen Text im Portal-Frontend
   über den generischen Fehlerkanal hinaus.
+
+## §12 Review Schritt 3+4 und Umsetzung (2026-09-24)
+
+Ein Opus-Sicherheitsreview des Baustands aus Schritt 3+4 (Branch `feat/portal-schreiben`, Commits
+`da02ee4` + `28eceb7`) fand 13 nummerierte Befunde. Alle wurden auf demselben Branch behoben,
+jeweils mit einem Test, der den Befund vorher rot und nachher grün zeigt. Details je Befund:
+
+1. **Speicher-DoS über Uploads**: multer-Grenzen (`portal/server.js`, `tickets/lib/portal-internal.js`)
+   um `fields: 10, fieldSize: 64 kB, parts: 15` ergänzt (zusätzlich zu `fileSize`/`files`). Neues
+   `checkUploadBudget()` im Portal prüft `Content-Length` VOR dem Parsen (fehlt/über
+   `5 × 10 MB + 512 kB` → `413`, ohne ein Byte zu lesen). Neues `limitConcurrentUploads()`
+   (Semaphor im Prozessspeicher, Schlüssel `contact_id`) lässt höchstens zwei gleichzeitige Uploads
+   je Sitzung zu, ein dritter bekommt `429`. Caddy: `request_body { max_size 55MB }` im
+   `portal.{$DOMAIN}`-`handle`-Block (Bauregel 8). `docker-compose.yml`: `mem_limit: 384m` für
+   `portal` (Ist-Verbrauch im Leerlauf gemessen: ~26 MiB, `docker stats --no-stream stack-portal-1`
+   auf dem Produktions-VPS) — für `tickets` NICHT gesetzt (zu viele weitere Aufgaben dort für eine
+   verlässliche Abschätzung des Spitzenverbrauchs, siehe Bericht des Agenten).
+2. **`/t/`-`senderLabel` verwechselte Portal-Antworten mit Mitarbeiterantworten**: neue Spalte
+   `ticket_comments.origin_contact_id` (Migration 18), gesetzt bei jeder Portal-Antwort
+   (`tickets/lib/portal-internal.js`). `senderLabel()` in `tickets/server.js` behandelt
+   `origin === 'portal'` jetzt VOR der alten Heuristik: „Sie", wenn `origin_contact_id` dem
+   Ansprechpartner des Tickets entspricht, sonst „Weitere Person" — nie mehr `BRAND_NAME`.
+3. **Mail-Eingang/Spoofing**: `tickets/lib/mail-inbound.js` bekommt `mxAuthenticated(mail, from)` —
+   `contact_central_id` wird beim Mail-Eingang nur noch gesetzt, wenn `Authentication-Results`
+   `dmarc=pass` oder domain-passendes `dkim=pass` bestätigt (Header jetzt in
+   `settings/lib/inbound.js` `PASS_HEADERS` weitergereicht). Fall 1 (Ticketnummer im Betreff) hängt
+   eine Antwort nur noch an, wenn der Absender `reporter_email` ist, ein Kontakt des Ticket-Kunden,
+   oder dieselbe Domain wie ein Kontakt hat (`hooks.senderBelongsToTicket`); sonst entsteht ein
+   neues, nicht zugeordnetes Ticket mit Verlaufseintrag `mail_in_mismatch`.
+4. **Ticket-Anhänge im Portal**: `GET /api/internal/portal/tickets/:ref` liefert zusätzlich
+   `attachments` (`comment_id IS NULL AND public = 1`, dieselbe Whitelist/Stichtag-Regel wie
+   Kommentar-Anhänge); Portal-Oberfläche (`ticket.html`/`ticket.js`) zeigt sie an.
+5. **Dateiname-Kodierung**: `defParamCharset: "utf8"` an beiden multer-Instanzen (Portal UND
+   tickets' Portal-Router) — busboy dekodierte Datei-/Feldnamen sonst als Latin-1, ein per UTF-8
+   gesendeter Name wie „Übersicht ä.txt" kam doppelt falsch kodiert an.
+6. **Getrennte Geheimnisse**: `PORTAL_ADMIN_SECRET` (customers → portal-Verwaltungsrouter, ersetzt
+   `PORTAL_API_SECRET` dort), `PORTAL_NOTIFY_SECRET` (tickets → settings `reply-notify`, ersetzt
+   `PORTAL_API_SECRET`), `PORTAL_INVITE_SECRET` (customers → settings `invite-mail`, ersetzt
+   `CUSTOMERS_INTERNAL_SECRET`). `PORTAL_API_SECRET` bleibt nur für Portal ↔ customers/tickets-
+   Lesen/Schreiben und Portal → settings `login-mail`. Verdrahtet in `docker-compose.yml`,
+   `scripts/install/lib.sh`, `.env.example`.
+7. **Links/Hinweise nur bei Zugang und Sichtbarkeit**: `tickets/server.js` `contactLinkFor()`/
+   `notifyPortalContactOfReply()` nutzen jetzt `lib/portal-link.js` (separat testbare
+   Entscheidungslogik) — Portal-Link/Hinweismail nur, wenn der Ansprechpartner Zugang hat,
+   `reporter_email` zu genau diesem Kontakt gehört, UND das Ticket im Portal sichtbar ist
+   (derselbe Stichtag-/`portal_visible`-Filter wie `VISIBLE_SQL`); sonst bleibt der Statuslink `/t/`.
+8. Deckt sich mit Befund 2 (`origin_contact_id`); zusätzlich zeigt die Mitarbeiter-Oberfläche einen
+   Portal-Kommentar jetzt mit dem Wort „über Kundenportal" (nicht nur Farbe).
+9. **DSGVO-Purge**: neue Tabelle `pending_portal_purges` (customers, Migration 10) plus
+   `customers/lib/portal-purge-queue.js` — ein fehlgeschlagener Portal-Purge-Versuch (Portal nicht
+   erreichbar) wird vorgemerkt und vom bestehenden täglichen Aufräumlauf
+   (`lib/trash.js schedulePurge`) erneut versucht. `purgeCustomerRow()` trägt beim endgültigen
+   Löschen eines Kunden JEDEN seiner Kontakte in die Warteschlange ein (vorher: gar keinen Aufruf
+   fürs Portal). Portal-Purge (`portal/server.js`) löscht jetzt zusätzlich `login_tokens`-Zeilen
+   vollständig (statt nur `used_at` zu setzen) und die Mengenbremsen-Zähler des Kontakts
+   (`rate_events` mit `bucket IN ('portal-ticket:<id>', 'portal-reply:<id>')`).
+10. **Uploads Inhaltsprüfung**: `tickets/lib/attachments.js` bekommt `checkMagicBytes(buffer, ext)`
+    (Signaturprüfung für PDF/PNG/JPEG/GIF/WebP, ZIP-Container für docx/xlsx/pptx/odt/ods/zip,
+    OLE2-Container für doc/xls/ppt, „ohne Binärbytes" für txt/log/csv; unbekannte Endung immer
+    `false`). Portal-Router (`lib/portal-internal.js`) prüft ALLE Dateien einer Anfrage, bevor
+    irgendetwas in die Datenbank geschrieben wird (GANZE Anfrage ablehnen, nicht nur die einzelne
+    Datei). `attachmentRow()` in `tickets/server.js` liefert `customerUploaded`/`warnBeforeOpen`;
+    die Ticketakte zeigt bei `.doc/.xls/.ppt/.docm/.xlsm/.zip` von Kunden „! vom Kunden
+    hochgeladen — vor dem Öffnen prüfen".
+11. **Kontingente**: `portal/lib/ratelimit.js` bekommt `peekAll()` (prüft mehrere Fenster, ohne zu
+    verbrauchen). Die Kontingente „neue Vorgänge"/„Antworten" werden jetzt erst gebucht (`RL.allow`),
+    NACHDEM tickets die Anfrage erfolgreich angenommen hat — eine von tickets abgelehnte Eingabe
+    (400) verbraucht dadurch nichts mehr, kein Zurückbuchen nötig. Der Upload-Byte-Anteil
+    (`portal-upload:<Kunde>`) bleibt beim Empfang gebucht (der Speicher-/Bandbreitenverbrauch ist
+    schon entstanden, unabhängig vom späteren Validierungsergebnis).
+12. **`PATCH /api/attachments/:id`**: dieselbe Rechteprüfung wie beim Löschen (nur Ersteller oder
+    Administrator), vorher gab es hier GAR keine Prüfung. Erfolgreiche Änderungen bekommen einen
+    Verlaufseintrag (`attachment_visibility`).
+13. **Regex-Steuerzeichen**: `tickets/lib/validate.js` (`line()`) und `tickets/lib/attachments.js`
+    (`safeFilename()`) enthielten wörtliche Steuerzeichen (Bytes `\x00`, `\x1f`, `\x7f`) direkt im
+    Quelltext statt als Escape-Sequenzen — unsichtbar in den meisten Editoren, ein Risiko für
+    Encoding-/Zeilenende-Konvertierung. Jetzt `[\x00-\x1f\x7f]`, identische Semantik.
+
+**CI**: `customers/test/portal-context-copy.test.js` läuft jetzt zusätzlich im
+„Modulübergreifende Tests"-Schritt von `scripts/ci.sh` (`CI=1` gesetzt) — dort ist `tickets/`
+sichtbar, ein Skip ist dort nicht mehr erlaubt (schlägt fehl statt zu überspringen, wenn die Kopie
+fehlt).
+
+Neue Umgebungsvariablen: `PORTAL_ADMIN_SECRET`, `PORTAL_NOTIFY_SECRET`, `PORTAL_INVITE_SECRET`
+(je 64 Hex wie die übrigen Geheimnisse) — in `scripts/install/lib.sh` und `.env.example` ergänzt,
+noch nicht in `.env` eingetragen (Orchestrator-Aufgabe).
+
+**Offen**: externer Sicherheitsblick (Opus-Review + ZAP-Baseline) vor Freischaltung echter Kunden
+bleibt bestehen. Magic-Bytes-Prüfung (Befund 10) deckt bisher nur den Portal-Upload-Pfad ab, nicht
+den Mitarbeiter-Upload (`POST /api/tickets/:id/attachments`, `multer.diskStorage`) und nicht
+Mail-Anhänge (`tickets/lib/mail-inbound.js`) — beide sind authentifizierte bzw. bereits gefilterte
+Pfade, aber eine spätere Runde sollte sie nachziehen.

@@ -28,10 +28,21 @@ function peek(db, bucket, { windowMs, limit }, now = Date.now(), weight = 1) {
   return row.n + weight <= limit;
 }
 
+// Wie peek(), aber gegen eine Liste von Fenstern (dasselbe Muster wie allow() mit mehreren
+// {windowMs, limit}) -- ALLE müssen bestehen. Review 2026-09-24, Befund 11: "Kontingente erst nach
+// erfolgreicher Validierung verbuchen" -- der Aufrufer prüft hiermit VOR der eigentlichen Arbeit
+// (z. B. der Weiterleitung an tickets), ohne schon zu verbrauchen, und bucht erst mit allow(),
+// NACHDEM die Arbeit tatsächlich erfolgreich war. Sonst würde jeder abgelehnte Versuch (z. B. eine
+// von tickets als ungültig zurückgewiesene Eingabe) das Kontingent für echte, gültige Anfragen
+// mindern.
+function peekAll(db, bucket, limits, now = Date.now(), weight = 1) {
+  return limits.every((l) => peek(db, bucket, l, now, weight));
+}
+
 // Aufräumen (stündlicher Job, Spec §6.4): Ereignisse älter als 2 Tage sind für jedes Fenster in
 // diesem Modul irrelevant (das längste Fenster ist ein Tag).
 function purgeOld(db, olderThanMs = 2 * 24 * 60 * 60 * 1000, now = Date.now()) {
   db.prepare("DELETE FROM rate_events WHERE ts < ?").run(now - olderThanMs);
 }
 
-module.exports = { allow, peek, purgeOld };
+module.exports = { allow, peek, peekAll, purgeOld };

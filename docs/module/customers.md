@@ -319,10 +319,11 @@ tickets als Autor einer Portal-Antwort braucht.
 ## Kundenportal Schritt 4 — Verwaltung, DSGVO
 
 Vier neue, eng geschnittene Aufrufe von customers **ins** Portal (`lib/portal-admin-client.js`,
-`POST /api/internal/contacts/:id/invite-link|revoke|purge`, `GET …/activity`, Auth
-`PORTAL_API_SECRET`, dieselbe Richtung wie oben nur umgekehrt) plus einer nach settings
-(`lib/settings-mail-client.js`, `POST /api/internal/portal/invite-mail`, Auth
-`CUSTOMERS_INTERNAL_SECRET`):
+`POST /api/internal/contacts/:id/invite-link|revoke|purge`, `GET …/activity`, Auth EIGENES
+Geheimnis `PORTAL_ADMIN_SECRET` — seit dem Sicherheitsreview 2026-09-24 §12 Befund 6 getrennt von
+`PORTAL_API_SECRET`, das die lesenden Portal-Endpunkte oben öffnet) plus einer nach settings
+(`lib/settings-mail-client.js`, `POST /api/internal/portal/invite-mail`, Auth EIGENES Geheimnis
+`PORTAL_INVITE_SECRET`, seit §12 Befund 6 nicht mehr `CUSTOMERS_INTERNAL_SECRET`):
 
 - `POST /api/contacts/:id/invite` (nur Administratoren): „Einladung senden" in der Kundenakte —
   nur wenn `portal_enabled` beim Kunden an und `portal_access` des Kontakts ≠ `none` (sonst 400,
@@ -334,8 +335,13 @@ Vier neue, eng geschnittene Aufrufe von customers **ins** Portal (`lib/portal-ad
   DSGVO-Auskunft „Portal-Aktivität" je Kontakt (Zeitpunkt + Ereignisart, keine IP im Klartext).
 - `deleteContact()` (endgültiges Löschen eines Ansprechpartners) löst im Hintergrund
   `POST .../purge` im Portal aus: Sitzungen/Token weg, Prüfprotokoll pseudonymisiert (Kontakt-
-  Kennung → fester Marker) statt gelöscht. Best effort — ein gerade nicht erreichbares Portal
-  verhindert das Löschen des Kontakts selbst nicht.
+  Kennung → fester Marker) statt gelöscht. Ist das Portal gerade nicht erreichbar, verhindert das
+  weder das Löschen des Kontakts selbst noch geht der Versuch verloren: er landet in der Tabelle
+  `pending_portal_purges` und wird vom täglichen Papierkorb-Aufräumlauf (`lib/trash.js
+  schedulePurge`, `lib/portal-purge-queue.js`) automatisch erneut versucht, bis er gelingt
+  (Sicherheitsreview 2026-09-24, §12 Befund 9). Beim **endgültigen Löschen eines ganzen Kunden**
+  (`purgeCustomerRow`) landet seither JEDER seiner Kontakte in derselben Warteschlange — vorher
+  räumte ein Kunden-Purge die Portal-Spuren seiner Kontakte gar nicht auf.
 
 ## Kundenportal-Felder
 
@@ -364,8 +370,10 @@ Katalog-Tags.
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
 | `PORTAL_CONTEXT_SECRET` | für das Kundenportal | Fünftes Geheimnis: customers signiert damit den kurzlebigen Kontext beim Live-Check, tickets prüft ihn. Nur customers und tickets kennen es — das Portal selbst nicht. Ohne es liefert der Live-Check keinen verwertbaren Kontext, das Portal zeigt dann keine Tickets. |
+| `PORTAL_ADMIN_SECRET` | für Schritt-4-Verwaltung | Eigenes Geheimnis NUR für `/api/internal/contacts/*` im Portal (siehe oben) — seit dem Sicherheitsreview 2026-09-24 §12 Befund 6 getrennt von `PORTAL_API_SECRET`. Ohne es antworten „Einladung senden"/„Sitzungen beenden"/Aktivität/Purge mit 404. |
+| `PORTAL_INVITE_SECRET` | für „Einladung senden" | Eigenes Geheimnis NUR für settings' `POST /api/internal/portal/invite-mail` — seit §12 Befund 6 nicht mehr `CUSTOMERS_INTERNAL_SECRET`. Ohne es schlägt der Versand mit 403 fehl. |
 | `SETTINGS_URL` | für „Einladung senden" | Docker-interne Adresse von settings (Standard `http://settings:3000`), kein Geheimnis. Ohne Erreichbarkeit schlägt der Versand mit 503 fehl. |
-| `PORTAL_URL` | für Schritt-4-Verwaltung | Docker-interne Adresse des Portals (Standard `http://portal:3000`), kein Geheimnis. Ohne Erreichbarkeit antworten „Einladung senden"/„Sitzungen beenden"/Aktivität mit 503, ein Kontakt-Löschen bleibt aber möglich (Purge best effort). |
+| `PORTAL_URL` | für Schritt-4-Verwaltung | Docker-interne Adresse des Portals (Standard `http://portal:3000`), kein Geheimnis. Ohne Erreichbarkeit antworten „Einladung senden"/„Sitzungen beenden"/Aktivität mit 503, ein Kontakt-Löschen bleibt aber möglich (Purge landet in `pending_portal_purges`, wird vom täglichen Aufräumlauf erneut versucht). |
 | `CUSTOMERS_DATA_DIR` | nein | Verzeichnis der SQLite-Datei, Vorgabe `/data`. |
 | `PUBLIC_BASE_URL` | nein | Absolute Basis-URL des Dienstes, Vorgabe `https://customers.<DOMAIN>`. |
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |

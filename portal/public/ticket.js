@@ -11,6 +11,7 @@
   const metaEl = document.getElementById("ticket-meta");
   const bodyEl = document.getElementById("ticket-body");
   const descEl = document.getElementById("ticket-description");
+  const attachmentsEl = document.getElementById("ticket-attachments");
   const messagesEl = document.getElementById("messages");
   const errorEl = document.getElementById("ticket-error");
   const errorTextEl = document.getElementById("ticket-error-text");
@@ -79,6 +80,23 @@
     document.title = `${t.label} -- Kundenportal`;
     metaEl.textContent = `${t.statusWord} · ${t.category || ""} · zuletzt aktualisiert ${formatDate(t.updatedAt)}`.replace(/\s*·\s*·/, " ·");
     descEl.textContent = t.description || "";
+    // Review 2026-09-24, Befund 4: Anhänge direkt am Ticket (nicht an einem Kommentar) -- z. B.
+    // beim Anlegen im Portal selbst hochgeladen. Vorher lieferte GET /api/tickets/:ref sie gar
+    // nicht mit, die Oberfläche konnte sie also nicht zeigen.
+    attachmentsEl.textContent = "";
+    const ticketFiles = Array.isArray(t.attachments) ? t.attachments : [];
+    if (ticketFiles.length) {
+      for (const a of ticketFiles) {
+        const link = document.createElement("a");
+        link.className = "chip";
+        link.href = `/api/attachments/${encodeURIComponent(a.ref)}`;
+        link.textContent = a.filename;
+        attachmentsEl.appendChild(link);
+      }
+      attachmentsEl.hidden = false;
+    } else {
+      attachmentsEl.hidden = true;
+    }
     messagesEl.textContent = "";
     for (const m of t.messages || []) messagesEl.appendChild(renderMessage(m));
     bodyEl.hidden = false;

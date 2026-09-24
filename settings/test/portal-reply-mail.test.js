@@ -1,6 +1,9 @@
 // Kundenportal Schritt 3: der enge Pfad, über den TICKETS einen Portal-Kontakt über eine neue
-// Techniker-Antwort informiert (fester Text, ohne Inhalt der Antwort). Auth: PORTAL_API_SECRET
-// (dasselbe, das tickets ohnehin für die eingehenden Portal-Anfragen hält) -- NICHT
+// Techniker-Antwort informiert (fester Text, ohne Inhalt der Antwort).
+//
+// Review 2026-09-24, Befund 6: Auth EIGENES Geheimnis PORTAL_NOTIFY_SECRET -- NICHT mehr
+// PORTAL_API_SECRET (das kennt auch das Portal selbst für login-mail; mit PORTAL_API_SECRET hätte
+// ein kompromittiertes Portal diesen Pfad also selbst erreichen können), NICHT
 // SETTINGS_INTERNAL_SECRET, NICHT CUSTOMERS_INTERNAL_SECRET.
 "use strict";
 const { test, before, after } = require("node:test");
@@ -9,6 +12,7 @@ const H = require("./helper");
 
 H.setup("settings-portal-reply-");
 process.env.PORTAL_API_SECRET = "portal-test-secret";
+process.env.PORTAL_NOTIFY_SECRET = "portal-notify-test-secret";
 process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
 const { createApp } = require("../server");
 
@@ -16,7 +20,8 @@ const directory = H.fakeDirectory({
   users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } },
 });
 const nm = H.fakeNodemailer();
-const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const PORTAL = { "X-Internal-Auth": "portal-notify-test-secret" };
+const PORTAL_LOGIN = { "X-Internal-Auth": "portal-test-secret" };
 const CUSTOMERS = { "X-Internal-Auth": "customers-test-secret" };
 const VALID_REF = "3fa85f64-5717-4562-b3fc-2c963f66afa6";
 const VALID_LINK = `https://portal.example.test/ticket.html?ref=${VALID_REF}`;
@@ -36,13 +41,18 @@ before(async () => {
 });
 after(() => server && server.close());
 
-test("PORTAL_API_SECRET öffnet reply-notify, CUSTOMERS_INTERNAL_SECRET NICHT; ohne/falsches Geheimnis -> 403", async () => {
+test("PORTAL_NOTIFY_SECRET öffnet reply-notify; PORTAL_API_SECRET/CUSTOMERS_INTERNAL_SECRET NICHT; ohne/falsches Geheimnis -> 403", async () => {
   const noAuth = await call("POST", "/api/internal/portal/reply-notify", { headers: {}, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(noAuth.status, 403);
   const wrongAuth = await call("POST", "/api/internal/portal/reply-notify", { headers: { "X-Internal-Auth": "falsch" }, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(wrongAuth.status, 403);
   const withCustomers = await call("POST", "/api/internal/portal/reply-notify", { headers: CUSTOMERS, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(withCustomers.status, 403, "CUSTOMERS_INTERNAL_SECRET darf reply-notify nicht öffnen -- nur tickets soll diesen Pfad erreichen");
+  // Befund 6: das Portal kennt PORTAL_API_SECRET (für login-mail) -- dieses Geheimnis darf
+  // reply-notify seit der Trennung NICHT mehr öffnen, sonst könnte das Portal sich selbst
+  // Benachrichtigungsmails an jede hinterlegte Adresse schicken lassen.
+  const withPortalLogin = await call("POST", "/api/internal/portal/reply-notify", { headers: PORTAL_LOGIN, body: { to: "kunde@example.com", link: VALID_LINK } });
+  assert.equal(withPortalLogin.status, 403, "PORTAL_API_SECRET darf reply-notify nicht mehr öffnen -- das kennt auch das Portal selbst");
   const ok = await call("POST", "/api/internal/portal/reply-notify", { headers: PORTAL, body: { to: "kunde@example.com", link: VALID_LINK } });
   assert.equal(ok.status, 200, JSON.stringify(ok.data));
 });

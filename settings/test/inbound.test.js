@@ -86,6 +86,20 @@ test("toPayload: Vertragsformat 5.5 mit Anhang als base64 und Header für die Au
   assert.equal(p.date, "2026-09-22T08:00:00.000Z");
 });
 
+// Review 2026-09-24, Befund 3: tickets braucht diesen Header, um contact_central_id nur bei
+// bestätigtem Absender automatisch zu setzen (lib/mail-inbound.js mxAuthenticated()) -- ohne
+// Weiterreichung hier käme er nie an, egal was der echte Mail-Eingang liefert.
+test("toPayload: authentication-results wird für die MX-Bestätigung des Absenders weitergereicht", async () => {
+  const { simpleParser } = require("mailparser");
+  const raw = Buffer.from(
+    `From: Kunde <kunde@example.com>\r\nTo: service@firma.de\r\nSubject: Drucker\r\nMessage-ID: <auth1@kunde>\r\n` +
+      `Authentication-Results: mx.firma.de; dmarc=pass header.from=example.com\r\n` +
+      `Date: Tue, 22 Sep 2026 10:00:00 +0200\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDrucker geht nicht.\r\n`
+  );
+  const p = inbound.toPayload(await simpleParser(raw));
+  assert.match(p.headers["authentication-results"], /dmarc=pass/);
+});
+
 test("2xx → gelesen; 4xx → gelesen + Protokoll; 5xx → bleibt ungelesen, Durchlauf endet", async () => {
   const box = { 1: RAW("ok"), 2: RAW("kaputt"), 3: RAW("spaeter"), 4: RAW("danach") };
   const imap = fakeImapflow(box);

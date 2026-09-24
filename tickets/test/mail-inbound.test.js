@@ -153,6 +153,60 @@ test("Betreff mit [T-…] wird zum öffentlichen Kommentar, nicht zum zweiten Ti
   assert.equal(t.firstResponseAt, null);
 });
 
+// Review 2026-09-24, Befund 3 (Spoofing über die Ticketnummer im Betreff): ohne diese Prüfung
+// könnte JEDER, der eine Ticketnummer errät oder aus einer weitergeleiteten Mail abliest, einem
+// FREMDEN Kunden eine Nachricht als öffentlichen Kommentar "unterschieben" -- sichtbar über den
+// Statuslink /t/ oder das Kundenportal des eigentlichen Kunden.
+test("Befund 3: fremder Absender mit erratener Ticketnummer im Betreff bekommt KEIN Kommentar am fremden Ticket, sondern ein eigenes neues Ticket", async () => {
+  const original = (await call("GET", "/api/tickets?q=Monitor flackert")).data.tickets[0];
+  const totalBefore = (await call("GET", "/api/tickets")).data.total;
+  const result = await deliver({
+    from: "boese@fremd.example",
+    subject: `[T-${original.number}] Ich klinke mich mal ein`,
+    messageId: "<spoof-1@fremd.example>",
+    body: "Das ist nicht meine Ticketnummer.",
+  });
+  assert.equal(result.action, "ticket", "die Mail darf NIE als Kommentar am fremden Ticket landen");
+  assert.notEqual(result.ticketId, original.id);
+  assert.equal((await call("GET", "/api/tickets")).data.total, totalBefore + 1, "es muss ein NEUES Ticket entstehen, kein Kommentar am alten");
+
+  const originalAfter = (await call("GET", `/api/tickets/${original.id}`)).data;
+  assert.ok(!originalAfter.comments.some((c) => c.body.includes("nicht meine Ticketnummer")), "das fremde Ticket bleibt unangetastet");
+
+  const neu = (await call("GET", `/api/tickets/${result.ticketId}`)).data;
+  assert.ok(neu.events.some((e) => e.kind === "mail_in_mismatch" && e.payload.betreffNummer === original.number), "der Verlauf hält fest, dass der Betreff eine andere Ticketnummer nannte");
+});
+
+test("Befund 3: derselbe Melder (reporter_email) darf mit der Ticketnummer im Betreff weiter kommentieren", async () => {
+  const original = (await call("GET", "/api/tickets?q=Monitor flackert")).data.tickets[0];
+  const result = await deliver({
+    subject: `[T-${original.number}] Re: Monitor flackert`,
+    messageId: "<echt-weiter@musterbau.example>",
+    body: "Noch ein Nachtrag vom echten Melder.",
+  });
+  assert.equal(result.action, "kommentar");
+  assert.equal(result.ticketId, original.id);
+});
+
+// mxAuthenticated() direkt: dmarc=pass reicht, dkim=pass nur mit passender header.d=, alles andere
+// bleibt unbestätigt (fail closed).
+test("mxAuthenticated(): dmarc=pass reicht; dkim=pass nur mit passender Domain; ohne Header/Treffer -> false", async () => {
+  const dmarc = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dmarc=pass (p=REJECT) header.from=musterbau.example"] }));
+  assert.equal(inbound.mxAuthenticated(dmarc, "petra@musterbau.example"), true);
+
+  const dkimMatch = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dkim=pass header.d=musterbau.example; dmarc=none"] }));
+  assert.equal(inbound.mxAuthenticated(dkimMatch, "petra@musterbau.example"), true);
+
+  const dkimWrongDomain = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dkim=pass header.d=irgendwo-anders.example; dmarc=none"] }));
+  assert.equal(inbound.mxAuthenticated(dkimWrongDomain, "petra@musterbau.example"), false, "eine fremde, aber gueltig signierte Domain darf nicht ausreichen");
+
+  const failed = await simpleParser(rawMail({ extraHeaders: ["Authentication-Results: mx.example; dmarc=fail; dkim=fail"] }));
+  assert.equal(inbound.mxAuthenticated(failed, "petra@musterbau.example"), false);
+
+  const noHeader = await simpleParser(rawMail({}));
+  assert.equal(inbound.mxAuthenticated(noHeader, "petra@musterbau.example"), false, "ohne verlaesslichen Header NIE automatisch zuordnen");
+});
+
 test("Antwort auf ein gelöstes Ticket öffnet es wieder", async () => {
   const t0 = (await call("GET", "/api/tickets?q=Monitor flackert")).data.tickets[0];
   await call("PATCH", `/api/tickets/${t0.id}`, { body: { status: "geloest" } });

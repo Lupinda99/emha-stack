@@ -410,7 +410,10 @@ test("Eingang: neue Nachricht → 200 + Ticket, Eingangsbestätigung über den K
 });
 
 test("Eingang: Antwort mit Ticketnummer → Kommentar und tickets.customer_reply", async () => {
-  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Rückfrage", assignee: "b.keller" } })).data.id;
+  // Review 2026-09-24, Befund 3: eine Antwort über die Ticketnummer im Betreff hängt sich nur noch
+  // an, wenn der Absender zum Ticket gehört (hier: identisch mit reporter_email) -- sonst entstünde
+  // absichtlich ein neues, nicht zugeordnetes Ticket (Spoofing-Schutz).
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Rückfrage", assignee: "b.keller", reporterEmail: "karl@kunde.example" } })).data.id;
   const number = getDb().prepare("SELECT number FROM tickets WHERE id = ?").get(id).number;
   calls.length = 0;
   const r = await call("POST", "/api/internal/mail/inbound", { body: inboundMail({ subject: `Re: [T-${number}] Rückfrage` }), headers: SETTINGS });

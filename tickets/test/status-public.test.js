@@ -126,7 +126,7 @@ test("Statusseite: /t/<token> liefert die Seite, ohne das Token preiszugeben", a
   assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
 });
 
-test("Statusseite: Mail einer fremden Adresse mit Ticketnummer erscheint NICHT unter dem Firmennamen", async () => {
+test("Statusseite: Mail einer fremden Adresse mit Ticketnummer landet NICHT im Vorgang des Melders (Befund 3)", async () => {
   const mail = (from, text) => ({
     messageId: `<${text.length}-${Date.now()}@example.test>`,
     from: { value: [{ address: from, name: "" }] },
@@ -135,15 +135,22 @@ test("Statusseite: Mail einer fremden Adresse mit Ticketnummer erscheint NICHT u
     headers: new Map(),
     attachments: [],
   });
-  assert.equal((await app.processInboundMail(mail("fremd@angreifer.example", "Bitte Passwort hier eingeben"))).action, "kommentar");
+  // Review 2026-09-24, Befund 3 (Spoofing über die Ticketnummer im Betreff): eine fremde Adresse,
+  // die weder Melder noch ein Kontakt des Kunden ist, darf NIE mehr einen Kommentar an ein fremdes
+  // Ticket anhängen (auch nicht sichtbar als „Weitere Person") -- vorher landete die Nachricht im
+  // Vorgang des echten Melders, nur mit unauffälligerem Absendernamen. Jetzt entsteht stattdessen
+  // ein eigenes, nicht zugeordnetes Ticket.
+  const spoofed = await app.processInboundMail(mail("fremd@angreifer.example", "Bitte Passwort hier eingeben"));
+  assert.equal(spoofed.action, "ticket", "eine fremde Adresse darf kein bestehendes Ticket kommentieren");
+  assert.notEqual(spoofed.ticketId, ticketId);
+  // Die Adresse des Melders (unabhängig von Groß-/Kleinschreibung) darf weiterhin kommentieren.
   assert.equal((await app.processInboundMail(mail("Klara@Musterbau.example", "Antwort per Mail"))).action, "kommentar");
   const res = await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC, raw: true });
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.match(res.headers.get("x-robots-tag") || "", /noindex/);
   const data = await res.json();
-  assert.equal(data.comments.find((c) => c.body === "Bitte Passwort hier eingeben").von, "Weitere Person");
-  // Die Adresse des Melders zählt unabhängig von Groß-/Kleinschreibung als „Sie".
   assert.equal(data.comments.find((c) => c.body === "Antwort per Mail").von, "Sie");
+  assert.ok(!data.comments.some((c) => c.body === "Bitte Passwort hier eingeben"), "die fremde Nachricht darf im Vorgang des Melders gar nicht erst auftauchen");
   assert.ok(!JSON.stringify(data).includes("angreifer.example"), "fremde Adressen bleiben intern");
 });
 

@@ -162,7 +162,9 @@ test("GET /tickets/:ref: Detail mit Whitelist, öffentliche Nachricht, keine int
   const ref = list.data.tickets.find((t) => t.label === "T-1001").ref;
   const r = await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: PORTAL_ALL });
   assert.equal(r.status, 200);
-  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages", "closed"];
+  // Review 2026-09-24, Befund 4: die Detailantwort bekam ein eigenes "attachments"-Feld für
+  // Anhänge direkt am Ticket (comment_id IS NULL) -- vorher fehlten diese komplett.
+  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages", "closed", "attachments"];
   assert.deepEqual(Object.keys(r.data).sort(), expectedKeys.sort());
   assert.equal(r.data.messages.length, 1);
   assert.equal(r.data.messages[0].body, "Wir schauen uns das an.");
@@ -233,6 +235,14 @@ test("Anhänge: nur public=1 wird ausgeliefert, Mandantengrenze gilt auch beim D
 
   const detail = await call("GET", `/api/internal/portal/tickets/${refA}`, { headers: PORTAL_ALL });
   assert.ok(!JSON.stringify(detail.data).includes("geheim.pdf"), "interner Anhang taucht nie auf, auch nicht am Ticket");
+  // Review 2026-09-24, Befund 4: ein öffentlicher Anhang DIREKT am Ticket (comment_id IS NULL,
+  // public=1) muss in der Detailantwort auftauchen -- vorher lieferte sie nur Anhänge an
+  // Kommentaren, ein beim Anlegen im Portal hochgeladener Anhang war für den Kontakt unsichtbar.
+  assert.ok(Array.isArray(detail.data.attachments), "die Detailantwort braucht ein eigenes attachments-Feld für Ticket-Anhänge");
+  const ticketLevel = detail.data.attachments.find((a) => a.filename === "freigegeben.txt");
+  assert.ok(ticketLevel, "der öffentliche Ticket-Anhang muss in attachments auftauchen");
+  assert.equal(ticketLevel.ref, "att-public");
+  assert.equal(ticketLevel.size, 6);
 
   const forbidden = await call("GET", "/api/internal/portal/attachments/att-private", { headers: PORTAL_ALL, raw: true });
   assert.equal(forbidden.status, 404);
@@ -390,9 +400,11 @@ test("POST /tickets: falscher Dateityp (SVG) -> 400, kein Ticket entsteht", asyn
 });
 
 test("POST /tickets: erlaubter Anhang wird gespeichert und public=1 (Kunden-Upload)", async () => {
+  // Review 2026-09-24, Befund 10: seit der Magic-Bytes-Prüfung braucht eine .png-Datei auch eine
+  // echte PNG-Signatur -- reiner Text mit .png-Endung wird jetzt korrekt abgelehnt.
   const r = await callMultipart("POST", "/api/internal/portal/tickets", {
     fields: { title: "Mit Anhang", description: "y", category: "Störung", priority: "normal" },
-    files: [{ name: "screenshot.png", mime: "image/png", content: "x".repeat(50) }],
+    files: [{ name: "screenshot.png", mime: "image/png", content: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex") }],
     headers: PORTAL_ALL,
   });
   assert.equal(r.status, 201);
@@ -400,6 +412,64 @@ test("POST /tickets: erlaubter Anhang wird gespeichert und public=1 (Kunden-Uplo
   const att = db.prepare("SELECT * FROM attachments WHERE ticket_id = ?").get(row.id);
   assert.equal(att.filename, "screenshot.png");
   assert.equal(att.public, 1, "ein vom Kunden hochgeladener Anhang ist sofort oeffentlich");
+});
+
+// Review 2026-09-24, Befund 10: Endung + MIME-Typ allein genügen nicht -- eine Datei, die mit
+// korrekter Endung/MIME, aber FALSCHEM Inhalt ankommt (keine echte PDF-Signatur), muss die GANZE
+// Anfrage ablehnen -- vor diesem Befund landete sie einfach als Anhang in der Ablage.
+test("POST /tickets: Datei mit .pdf-Endung/MIME, aber ohne PDF-Signatur -> 400, kein Ticket entsteht", async () => {
+  const before = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Getarnte Datei", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "rechnung.pdf", mime: "application/pdf", content: "Das ist gar kein PDF, nur Text." }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 400);
+  const after = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+  assert.equal(after, before, "eine inhaltlich falsche Datei darf kein Ticket anlegen");
+});
+
+test("POST /tickets: eine echte PDF-Datei (korrekte Signatur) wird angenommen", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Echtes PDF", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "rechnung.pdf", mime: "application/pdf", content: "%PDF-1.4\n...\n%%EOF" }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+});
+
+// Review 2026-09-24, Befund 10: die Ticketakte (Mitarbeiter-Ansicht) markiert einen vom Kunden
+// hochgeladenen Anhang riskanter Formate mit einem Warnhinweis, unabhängig von der Farbe.
+test("Mitarbeiter-Ansicht: ein vom Kunden hochgeladenes .zip bekommt warnBeforeOpen=true, ein .png nicht", async () => {
+  const zipContent = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
+  const upload = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Mit Zip-Anhang", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "archiv.zip", mime: "application/zip", content: zipContent }, { name: "bild.png", mime: "image/png", content: Buffer.from("89504e470d0a1a0a0000000d49484452", "hex") }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(upload.status, 201, JSON.stringify(upload.data));
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(upload.data.ref);
+  const staffView = await call("GET", `/api/tickets/${row.id}`);
+  const zipAtt = staffView.data.attachments.find((a) => a.filename === "archiv.zip");
+  const pngAtt = staffView.data.attachments.find((a) => a.filename === "bild.png");
+  assert.equal(zipAtt.customerUploaded, true);
+  assert.equal(zipAtt.warnBeforeOpen, true, "ein vom Kunden hochgeladenes .zip muss den Warnhinweis bekommen");
+  assert.equal(pngAtt.warnBeforeOpen, false, "ein .png ist nicht in der Warnliste");
+});
+
+// Review 2026-09-24, Befund 5: `defParamCharset: "utf8"` an multer -- ohne diese Option dekodiert
+// busboy Datei-/Feldnamen als Latin-1, ein per UTF-8 gesendeter Name wie "Übersicht ä.txt" käme
+// verstümmelt an.
+test("POST /tickets: Dateiname mit Umlauten kommt unverändert (korrektes UTF-8) an", async () => {
+  const r = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Mit Umlaut-Datei", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "Übersicht ä.txt", mime: "text/plain", content: "Inhalt" }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(r.data.ref);
+  const att = db.prepare("SELECT * FROM attachments WHERE ticket_id = ?").get(row.id);
+  assert.equal(att.filename, "Übersicht ä.txt");
 });
 
 let replyableTicket, replyableRef;
@@ -464,5 +534,16 @@ test("PATCH /api/attachments/:id: Schalter 'fuer Kunden sichtbar' laesst sich um
   const off = await call("PATCH", `/api/attachments/${att.id}`, { body: { public: false } });
   assert.equal(off.status, 200);
   assert.equal(off.data.public, false);
+  // Review 2026-09-24, Befund 12: dieselbe Rechteprüfung wie beim Löschen -- ein Mitarbeiter, der
+  // den Anhang weder hochgeladen hat noch Administrator ist, darf die Sichtbarkeit nicht ändern.
+  // Vorher gab es hier GAR keine Prüfung: jeder angemeldete Mitarbeiter konnte jeden internen
+  // Anhang jedes Tickets für den Kunden sichtbar machen.
+  const NON_ADMIN = { "X-Internal-Auth": "test", "X-Authentik-Username": "t.other", "X-Authentik-Name": "Theo Other", "X-Authentik-Email": "t.other@example.test", "X-Authentik-Groups": "tool-tickets" };
+  const forbidden = await call("PATCH", `/api/attachments/${att.id}`, { body: { public: true }, headers: NON_ADMIN });
+  assert.equal(forbidden.status, 403);
+  assert.equal(db.prepare("SELECT public FROM attachments WHERE id = ?").get(att.id).public, 0, "die abgelehnte Anfrage darf nichts geändert haben");
+  // Der Verlauf erhält einen Eintrag für die erfolgreiche Änderung oben.
+  const events = db.prepare("SELECT * FROM ticket_events WHERE ticket_id = ? AND kind = 'attachment_visibility'").all(row.id);
+  assert.ok(events.length >= 1, "die Sichtbarkeitsänderung muss im Verlauf stehen");
   assert.equal(db.prepare("SELECT public FROM attachments WHERE id = ?").get(att.id).public, 0);
 });

@@ -71,7 +71,11 @@ function toPayload(parsed) {
   };
 }
 
-const PASS_HEADERS = ["auto-submitted", "precedence", "x-auto-response-suppress", "x-autoreply", "x-autorespond", "list-id", "list-unsubscribe", "return-path"];
+// Review 2026-09-24, Befund 3: authentication-results zusätzlich weiterreichen -- tickets prüft
+// darüber (lib/mail-inbound.js mxAuthenticated()), ob der eigene Mail-Eingang dmarc=pass bzw.
+// domain-passendes dkim=pass bestätigt hat, BEVOR es eine E-Mail automatisch einem Ansprechpartner
+// zuordnet (contact_central_id).
+const PASS_HEADERS = ["auto-submitted", "precedence", "x-auto-response-suppress", "x-autoreply", "x-autorespond", "list-id", "list-unsubscribe", "return-path", "authentication-results"];
 function pickHeaders(parsed) {
   const out = {};
   // Rohwerte aus headerLines bevorzugen: mailparser macht aus Return-Path ein Adressobjekt, und ein

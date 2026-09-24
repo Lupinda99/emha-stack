@@ -58,6 +58,7 @@ const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
+const PORTAL_LINK = require("./lib/portal-link");
 const portalNotifyMail = require("./lib/portal-notify-mail");
 const VIEWS = require("./lib/saved-views");
 const TXT = require("./lib/text-templates");
@@ -1072,6 +1073,10 @@ function createApp() {
   }
 
   function attachmentRow(row, names) {
+    // Review 2026-09-24, Befund 10: ein Anhang ohne uploaded_by kam nicht von einem Mitarbeiter --
+    // Portal-Upload oder Mail-Eingang (beide setzen storeBuffer() mit uploadedBy: null). Bei
+    // riskanten Formaten bekommt die Ticketakte einen Warnhinweis (Wort, nicht nur Farbe).
+    const customerUploaded = !row.uploaded_by;
     return {
       id: row.id,
       ticketId: row.ticket_id,
@@ -1087,6 +1092,8 @@ function createApp() {
       // Kunden selbst (Portal/Mail-Eingang, Anhänge an öffentlichen Kommentaren) tragen das schon
       // bei der Anlage; ein Anhang eines Mitarbeiters bleibt intern, bis dieser Schalter es ändert.
       public: !!row.public,
+      customerUploaded,
+      warnBeforeOpen: customerUploaded && A.CUSTOMER_UPLOAD_WARN_EXTENSIONS.includes(A.extensionOf(row.filename)),
     };
   }
 
@@ -2244,7 +2251,9 @@ function createApp() {
       if (!byComment.has(a.commentId)) byComment.set(a.commentId, []);
       byComment.get(a.commentId).push(a);
     }
-    t.comments = db.prepare("SELECT id, author, body, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
+    // origin (Migration 17): die Mitarbeiter-Oberfläche kennzeichnet einen Portal-Kommentar damit
+    // mit dem WORT „über Kundenportal" (Befund 8) -- nicht nur über eine Farbe.
+    t.comments = db.prepare("SELECT id, author, origin, body, internal, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC").all(row.id)
       .map((c) => ({ ...c, internal: !!c.internal, authorName: names.get(c.author) || c.author, attachments: byComment.get(c.id) || [] }));
     t.tags = tagsForTickets([row.id]).get(row.id) || [];
     t.checklist = checklistFor(row.id, names);
@@ -2356,30 +2365,34 @@ function createApp() {
   // Ticket-Ansprechpartner mit Portalzugang aufs Portal statt auf den öffentlichen Statuslink /t/
   // -- der Kontakt hat ohnehin schon Zugang, der Statuslink bräuchte er dann nicht mehr. Ohne
   // Ansprechpartner oder ohne Portal beim Kunden bleibt der Statuslink wie bisher unverändert.
+  //
+  // Review 2026-09-24, Befund 7: die eigentliche Entscheidung (Zugang? richtiger Kontakt? Ticket im
+  // Portal überhaupt sichtbar?) liegt in lib/portal-link.js (separat testbar) -- hier wird nur die
+  // Live-Auskunft von customers geholt und der Kontaktcache befragt.
+  async function resolvePortalContact(ticket) {
+    if (!ticket.contact_central_id) return null;
+    const customer = q.customer.get(ticket.customer_id);
+    const centralId = customer && customer.central_id;
+    if (!centralId) return null;
+    const info = await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+    const contacts = sync.listContacts(centralId);
+    return PORTAL_LINK.portalContactForTicket(ticket, { contacts, portalEnabled: info.enabled, portalEnabledAt: info.enabledAt });
+  }
   async function contactLinkFor(ticket) {
-    if (ticket.contact_central_id) {
-      const customer = q.customer.get(ticket.customer_id);
-      const centralId = customer && customer.central_id;
-      if (centralId) {
-        const hasPortal = await PORTAL_STATUS.customerHasPortal(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
-        if (hasPortal) return `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
-      }
-    }
+    const contact = await resolvePortalContact(ticket);
+    if (contact) return `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
     return statusUrl(ticket);
   }
   // Kundenportal Schritt 3: "Mail-Benachrichtigungen an den Kontakt bei Techniker-Antwort ohne
   // Inhalt" -- fester Text, kein Zitat der Antwort (Spec). Läuft im Hintergrund, wirft nie: ein
   // langsamer/erreichbar-loser Mailversand darf die Antwort des Technikers nicht verzögern oder
-  // scheitern lassen.
+  // scheitern lassen. Review 2026-09-24, Befund 7: nur bei sichtbarem Ticket UND Zugang (siehe
+  // resolvePortalContact()/lib/portal-link.js) -- vorher genügte "Kunde hat Portal", unabhängig
+  // davon, ob der Kontakt selbst berechtigt war oder das Ticket im Portal sichtbar ist.
   function notifyPortalContactOfReply(ticket) {
     if (!ticket.contact_central_id) return;
     (async () => {
-      const customer = q.customer.get(ticket.customer_id);
-      if (!customer || !customer.central_id) return;
-      const hasPortal = await PORTAL_STATUS.customerHasPortal(customer.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
-      if (!hasPortal) return;
-      const contact = sync.listContacts(customer.central_id)
-        .find((c) => c && !c.deletedAt && String(c.id) === String(ticket.contact_central_id) && c.portalAccess && c.portalAccess !== "none");
+      const contact = await resolvePortalContact(ticket);
       if (!contact || !contact.email) return;
       const link = `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
       const sent = await portalNotifyMail.sendReplyNotify({ to: contact.email, link });
@@ -3170,10 +3183,21 @@ function createApp() {
   app.patch("/api/attachments/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM attachments WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Review 2026-09-24, Befund 12: dieser Schalter macht einen Anhang für den Kunden sichtbar
+    // (Kundenportal/Statuslink) -- dieselbe Rechteprüfung wie beim Löschen (nur der Ersteller oder
+    // ein Administrator), vorher konnte JEDER angemeldete Mitarbeiter jeden internen Anhang jedes
+    // Tickets freigeben.
+    const u = authUser(req);
+    if (row.uploaded_by !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf die Sichtbarkeit ändern" });
     const b = req.body || {};
     if (b.public === undefined) return res.status(400).json({ error: "Nichts zu ändern (public angeben)" });
     const isPublic = b.public === true || b.public === 1 || b.public === "1" ? 1 : 0;
-    db.prepare("UPDATE attachments SET public = ? WHERE id = ?").run(isPublic, row.id);
+    if (isPublic !== row.public) {
+      db.prepare("UPDATE attachments SET public = ? WHERE id = ?").run(isPublic, row.id);
+      // Befund 12: Verlaufseintrag wie bei jeder anderen sichtbaren Änderung -- ob ein Anhang für
+      // den Kunden sichtbar ist, ist eine nachvollziehbare Entscheidung, kein stiller Nebeneffekt.
+      addEvent(row.ticket_id, u.username || null, "attachment_visibility", { filename: row.filename, public: !!isPublic }, Date.now());
+    }
     res.json(attachmentRow(db.prepare("SELECT * FROM attachments WHERE id = ?").get(row.id), userDisplayNames()));
   });
 
@@ -3877,7 +3901,7 @@ function createApp() {
       ? await PORTAL_STATUS.customerHasPortal(statusCustomer.central_id, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET })
       : false;
     const comments = db
-      .prepare("SELECT author, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
+      .prepare("SELECT author, origin, origin_contact_id, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
     const names = userDisplayNames();
     const reporter = String(ticket.reporter_email || "").trim().toLowerCase();
@@ -3885,10 +3909,22 @@ function createApp() {
     //   „Sie"      — der Melder selbst (Statuslink oder Mail von seiner Adresse),
     //   BRAND_NAME — ein Mitarbeiter („Wir" statt eines Namens: der Melder soll nicht sehen, welcher
     //                Techniker gerade dran ist; Anzeigename und Benutzername bleiben intern),
-    //   „Weitere Person" — eine Mail von einer anderen Adresse mit [T-…] im Betreff. Die darf auf
-    //                keinen Fall unter dem Firmennamen erscheinen, sonst könnte jeder, der eine
+    //   „Weitere Person" — eine Mail von einer anderen Adresse mit [T-…] im Betreff ODER ein
+    //                Portal-Kommentar eines ANDEREN Kontakts derselben Firma. Die darf auf keinen
+    //                Fall unter dem Firmennamen erscheinen, sonst könnte jeder, der eine
     //                Ticketnummer kennt, dem Melder Nachrichten „von uns" unterschieben.
-    const senderLabel = (author) => {
+    // Review 2026-09-24, Befund 2: ein Portal-Kommentar (origin='portal') trägt einen lesbaren
+    // Kontaktnamen als author ("Max Mustermann") -- die alte Heuristik unten ("kein @, nicht
+    // 'melder' ⇒ Mitarbeiter") hätte ihn fälschlich als BRAND_NAME ausgegeben. origin='portal' wird
+    // deshalb VOR der Heuristik behandelt und niemals als Mitarbeiter ausgegeben: „Sie", wenn der
+    // Verfasser (origin_contact_id, Migration 18) derselbe Kontakt ist, der als Ansprechpartner am
+    // Ticket hängt (contact_central_id) -- sonst „Weitere Person" (ein Kollege hat über das Portal
+    // geantwortet, ist aber nicht der Melder dieses Vorgangs).
+    const senderLabel = (author, origin, originContactId) => {
+      if (origin === "portal") {
+        if (originContactId && ticket.contact_central_id && String(originContactId) === String(ticket.contact_central_id)) return "Sie";
+        return "Weitere Person";
+      }
       const a = String(author || "").trim().toLowerCase();
       if (a === "melder" || (reporter && a === reporter)) return "Sie";
       if (names.has(author) || !a.includes("@")) return BRAND_NAME;
@@ -3909,7 +3945,7 @@ function createApp() {
       brandName: BRAND_NAME,
       portalAvailable,
       comments: comments.map((c) => ({
-        von: senderLabel(c.author),
+        von: senderLabel(c.author, c.origin, c.origin_contact_id),
         body: c.body,
         createdAt: c.createdAt,
       })),
@@ -4021,6 +4057,25 @@ function createApp() {
       const row = db.prepare("SELECT * FROM tickets WHERE number = ?").get(number) || null;
       return row && VIS.isActiveCustomerId(db, row.customer_id) ? row : null;
     },
+    // Review 2026-09-24, Befund 3: "gehört der Absender zu diesem Ticket/Kunden?" -- Melder selbst,
+    // ein Kontakt des Kunden, oder dieselbe Domain wie ein Kontakt des Kunden. Ohne Treffer bleibt
+    // die Mail bei Fall 1 (Ticketnummer im Betreff) unangehängt -- server.js legt dann ein neues,
+    // nicht zugeordnetes Ticket an (mismatchedNumber).
+    senderBelongsToTicket: (ticket, fromAddress) => {
+      const email = String(fromAddress || "").trim().toLowerCase();
+      if (!email) return false;
+      if (ticket.reporter_email && String(ticket.reporter_email).trim().toLowerCase() === email) return true;
+      const customer = q.customer.get(ticket.customer_id);
+      if (!customer || !customer.central_id) return false;
+      const domain = email.split("@")[1] || "";
+      const contacts = sync.listContacts(customer.central_id).filter((c) => c && !c.deletedAt && c.email);
+      for (const c of contacts) {
+        const cEmail = String(c.email).trim().toLowerCase();
+        if (cEmail === email) return true;
+        if (domain && cEmail.split("@")[1] === domain) return true;
+      }
+      return false;
+    },
     lookupCustomer: async (email) => {
       const hit = await lookupCustomerByEmail(db, email, {
         baseUrl: CUSTOMERS_URL,
@@ -4032,13 +4087,19 @@ function createApp() {
       return hit;
     },
     unassignedCustomerId: () => unassignedCustomerId(db),
-    createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource }) => {
+    createTicketFromMail: ({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber }) => {
       const now = Date.now();
       // Kundenportal Schritt 3: "contact_central_id auch beim Mail-Eingang setzen, wenn die
       // Absenderadresse genau einem Kontakt des Ticket-Kunden entspricht (sonst leer)". Die
       // Kontaktliste kommt aus dem Sync-Cache (lib/customers-sync.js, byte-identisch das, was der
       // Kundenstamm zuletzt geliefert hat) — kein zusätzlicher Netzaufruf je Mail.
-      const contactCentralId = matchingContactCentralId(customerId, reporterEmail);
+      //
+      // Review 2026-09-24, Befund 3: NUR, wenn der eigene Mail-Eingang die Echtheit des Absenders
+      // bestätigt hat (Authentication-Results dmarc=pass bzw. passendes dkim=pass, siehe
+      // lib/mail-inbound.js mxAuthenticated()) -- sonst könnte jede gefälschte Absenderadresse sich
+      // als Kontakt ausgeben (contact_central_id steuert die Portal-Sichtweite "own"). Ohne
+      // verlässlichen Header bleibt die Zuordnung leer, ein Techniker ordnet manuell zu.
+      const contactCentralId = mxAuthenticated ? matchingContactCentralId(customerId, reporterEmail) : null;
       const value = {
         customerId, contractId: null, title, description, priority: "normal", category: "Störung",
         assignee: null, reporterName, reporterEmail, dueAt: null, tagIds: [], templateId: null, contactCentralId,
@@ -4049,6 +4110,10 @@ function createApp() {
         return null;
       }
       addEvent(result.ticket.id, null, "mail_in", { kunde: lookupSource }, now);
+      // Befund 3, Fall 1: der Betreff nannte eine Ticketnummer, der Absender gehörte aber nicht zu
+      // jenem Ticket -- sichtbarer Hinweis im Verlauf DIESES neuen Tickets, damit ein Techniker den
+      // Zusammenhang nachvollziehen kann, statt die Nummer stillschweigend zu verwerfen.
+      if (mismatchedNumber != null) addEvent(result.ticket.id, null, "mail_in_mismatch", { betreffNummer: mismatchedNumber }, now);
       announceNewTicket(result.ticket.id, null);
       return result.ticket;
     },

@@ -1,8 +1,10 @@
 // Client für die engen Verwaltungs-Endpunkte im Kundenportal (App `portal`), Kundenportal
-// Schritt 4: "Einladung senden", "Sitzungen beenden", Portal-Aktivität/CSV, DSGVO-Purge. Eigenes
-// Geheimnis PORTAL_API_SECRET (dasselbe, das customers schon für die eingehenden
-// /api/internal/portal/*-Anfragen des Portals prüft, siehe lib/portal-internal.js) -- kein neues
-// Geheimnis, portal/server.js nimmt es für diesen zusätzlichen, engen Pfad an.
+// Schritt 4: "Einladung senden", "Sitzungen beenden", Portal-Aktivität/CSV, DSGVO-Purge.
+//
+// Review 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_ADMIN_SECRET, NICHT PORTAL_API_SECRET --
+// das öffnet in portal auch die lesenden Endpunkte, die customers/tickets für jede Portal-Anfrage
+// aufrufen. Ein kompromittiertes customers soll für "Sitzungen beenden"/DSGVO-Purge nicht auch
+// noch das breitere Geheimnis mitbekommen.
 //
 // Grundsatz wie die übrigen internen Clients im Stack: NIE werfen. Ein nicht erreichbares Portal
 // ergibt {ok:false, reason}, der Aufrufer entscheidet über die Fehlermeldung.
@@ -10,7 +12,7 @@
 
 function config() {
   return {
-    secret: process.env.PORTAL_API_SECRET || "",
+    secret: process.env.PORTAL_ADMIN_SECRET || "",
     baseUrl: String(process.env.PORTAL_URL || "http://portal:3000").replace(/\/+$/, ""),
   };
 }

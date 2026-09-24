@@ -234,6 +234,23 @@ const MIGRATIONS = [
       db.prepare("UPDATE customers SET portal_enabled_at = ? WHERE portal_enabled = 1 AND portal_enabled_at IS NULL").run(Date.now());
     },
   },
+  // Review 2026-09-24, Befund 9 (DSGVO-Purge): ein gelöschter/endgültig gelöschter Kontakt löst
+  // einen Aufruf beim Portal aus (Sitzungen/Token löschen, Prüfprotokoll pseudonymisieren, siehe
+  // lib/portal-admin-client.js purge()) -- ist das Portal gerade nicht erreichbar, ging dieser
+  // Versuch bisher spurlos verloren (nur ein Log-Eintrag, kein erneuter Versuch). Diese Tabelle
+  // hält offene Purges fest, bis sie gelingen; der ohnehin tägliche Aufräumlauf
+  // (lib/trash.js schedulePurge) versucht sie erneut (lib/portal-purge-queue.js).
+  {
+    version: 10,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS pending_portal_purges (
+          contact_central_id TEXT PRIMARY KEY,
+          created_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

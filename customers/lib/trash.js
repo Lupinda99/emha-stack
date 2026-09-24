@@ -15,6 +15,7 @@
 //     Quelle würde daran nichts ändern, aber das Ziel verlöre seine Herkunftsangabe.
 "use strict";
 const { nextVersion, logChange, getMeta, setMeta } = require("./db");
+const purgeQueue = require("./portal-purge-queue");
 
 const TRASH_DAYS_DEFAULT = 30;
 const TRASH_DAYS_MIN = 7;
@@ -93,6 +94,12 @@ function forgetCustomer(db, customerId) {
 }
 
 function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() } = {}) {
+  // Review 2026-09-24, Befund 9: jeder Kontakt dieses Kunden verliert beim endgültigen Löschen
+  // seine Spuren im Kundenportal (Sitzungen/Token, pseudonymisiertes Prüfprotokoll) -- die Ids
+  // VOR dem harten Löschen sichern und in die Warteschlange eintragen; der Versuch selbst läuft
+  // asynchron außerhalb dieser (synchronen) Transaktion, siehe die Aufrufer in server.js.
+  const contactIds = db.prepare("SELECT id FROM contacts WHERE customer_id = ?").all(row.id).map((c) => c.id);
+  for (const id of contactIds) purgeQueue.queue(db, id);
   db.prepare("DELETE FROM contacts WHERE customer_id = ?").run(row.id);
   require("./customer-logos").remove(db, row.id);
   forgetCustomer(db, row.id);
@@ -129,13 +136,20 @@ function purgeExpired(db, now = Date.now()) {
 // nicht am Beenden hindert (Tests rufen diese Funktion nie auf, sie nutzen purgeExpired direkt).
 // `extra` hängt weitere Aufräumarbeiten an denselben Takt (Aufbewahrungsfrist der Ereignisbasis,
 // lib/console/events.js). Ein Fehler dort darf die Papierkorb-Aufräumung nicht mitreißen.
-function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null } = {}) {
+// Review 2026-09-24, Befund 9: derselbe Takt versucht auch jeden noch offenen Portal-Purge erneut
+// (lib/portal-purge-queue.js) -- `portalAdmin` ist injizierbar (Tests), sonst der echte Client.
+function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, portalAdmin = require("./portal-admin-client") } = {}) {
   function run() {
     try {
       const result = purgeExpired(db);
       if (result.purged) log.log(`customers: ${result.purged} Kunde(n) endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
     } catch (err) {
       log.error("customers: purgeExpired fehlgeschlagen:", err);
+    }
+    try {
+      purgeQueue.retry(db, { portalAdmin, log });
+    } catch (err) {
+      log.error("customers: erneuter Portal-Purge fehlgeschlagen:", err);
     }
     if (typeof extra === "function") {
       try {

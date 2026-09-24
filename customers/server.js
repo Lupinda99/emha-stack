@@ -21,6 +21,7 @@ const { cockpit } = require("./lib/cockpit");
 const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
+const purgeQueue = require("./lib/portal-purge-queue");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
@@ -554,11 +555,18 @@ function createApp(options = {}) {
     })();
     // DSGVO (Kundenportal Schritt 4, Spec §6.4): "Löschen eines Kontakts pseudonymisiert
     // Portal-Audit und beendet Sitzungen" -- im Hintergrund, wirft nie. Ein gerade nicht
-    // erreichbares Portal darf das Löschen des Kontakts hier nicht verhindern; ohne eigenen
-    // Aufräumlauf dafür bliebe der Kontakt sonst löschbar-aber-nie-gelöscht hängen.
+    // erreichbares Portal darf das Löschen des Kontakts hier nicht verhindern. Review 2026-09-24,
+    // Befund 9: ein fehlgeschlagener Versuch geht nicht mehr verloren -- er landet in
+    // `pending_portal_purges` und wird vom täglichen Aufräumlauf erneut versucht
+    // (lib/portal-purge-queue.js, siehe schedulePurge unten).
     portalAdmin.purge(row.id)
-      .then((r) => { if (!r.ok && r.reason !== "kein-secret") console.warn("customers: Portal-Spuren des Kontakts konnten nicht entfernt werden:", r.reason); })
-      .catch(() => {});
+      .then((r) => {
+        if (!r.ok && r.reason !== "kein-secret") {
+          console.warn("customers: Portal-Spuren des Kontakts konnten nicht entfernt werden:", r.reason);
+          purgeQueue.queue(db, row.id);
+        }
+      })
+      .catch(() => purgeQueue.queue(db, row.id));
     return result;
   }
 
@@ -861,6 +869,9 @@ function createApp(options = {}) {
       emitCustomerEvent("customer.purged", purged, { actor: ctx.actor });
       return purged;
     })();
+    // Befund 9: sofortiger Versuch für die gerade eingetragenen (und alle noch offenen) Portal-
+    // Purges -- nicht erst beim nächsten täglichen Lauf warten, wenn das Portal gerade erreichbar ist.
+    purgeQueue.retry(db, { portalAdmin });
     res.json({ customer: customerOut(updated) });
   });
 

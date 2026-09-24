@@ -5,9 +5,11 @@
 // Text selbst aus festem Text (settings/lib/portal-reply-mail.js) -- tickets kann darüber also nie
 // einen eigenen Betreff/Text an eine beliebige Adresse schicken lassen.
 //
-// Auth: PORTAL_API_SECRET -- dasselbe Geheimnis, das tickets ohnehin hält, um eingehende
-// Portal-Anfragen zu prüfen (lib/portal-internal.js). Kein neues Geheimnis nötig; settings' Gate
-// lässt diesen einen zusätzlichen Pfad mit demselben Secret zu (server.js).
+// Auth: PORTAL_NOTIFY_SECRET (Review 2026-09-24, Befund 6) -- EIGENES Geheimnis, NICHT
+// PORTAL_API_SECRET: das kennt auch das Portal selbst (für seine eigenen Aufrufe an customers/
+// tickets/settings' login-mail) -- mit PORTAL_API_SECRET könnte ein kompromittiertes Portal diesen
+// Pfad also selbst erreichen und Benachrichtigungsmails an beliebige hinterlegte Adressen auslösen.
+// PORTAL_NOTIFY_SECRET kennen NUR tickets und settings.
 //
 // Grundsatz wie die übrigen internen Clients (customers-client.js im Portal, stack-mail.js hier):
 // NIE werfen. Ein Fehler ergibt {ok:false, reason} mit einer groben Klasse -- nie der rohe Text der
@@ -16,7 +18,7 @@
 
 function config() {
   return {
-    secret: process.env.PORTAL_API_SECRET || "",
+    secret: process.env.PORTAL_NOTIFY_SECRET || "",
     baseUrl: String(process.env.SETTINGS_URL || "http://settings:3000").replace(/\/+$/, ""),
   };
 }

@@ -195,12 +195,34 @@ function usableAttachments(mail, check) {
   return out;
 }
 
+// Review 2026-09-24, Befund 3 (Mail-Eingang/Spoofing): contact_central_id ("dieser Ansprechpartner
+// hat gemeldet", steuert u. a. die Portal-Sichtweite "own") darf nur automatisch gesetzt werden,
+// wenn der EIGENE Mail-Eingang die Echtheit des Absenders bestätigt hat -- sonst könnte jeder mit
+// einer gefälschten Absenderadresse sich als Kontakt eines Kunden ausgeben. Verlässlich heißt: ein
+// `Authentication-Results`-Header mit `dmarc=pass`, ODER `dkim=pass` UND eine zur Absenderdomain
+// passende `header.d=`. OHNE einen solchen Header wird NIE automatisch zugeordnet (ein Techniker
+// ordnet dann manuell zu, siehe docs/module/tickets.md).
+function mxAuthenticated(mail, fromAddress) {
+  const h = mail && mail.headers;
+  const raw = h && typeof h.get === "function" ? h.get("authentication-results") : null;
+  if (raw == null) return false;
+  const text = String(typeof raw === "string" ? raw : (raw.text || raw.value || (Array.isArray(raw) ? raw.join(" ") : ""))).toLowerCase();
+  if (!text) return false;
+  if (/\bdmarc=pass\b/.test(text)) return true;
+  const domain = String(fromAddress || "").split("@")[1] || "";
+  if (!domain || !/\bdkim=pass\b/.test(text)) return false;
+  const escapedDomain = domain.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const dkimForDomain = new RegExp(`header\\.d=${escapedDomain}\\b`, "i");
+  return dkimForDomain.test(text);
+}
+
 // Verarbeitet eine geparste Nachricht. `hooks` kapselt alles, was Datenbank oder Dateisystem
 // anfasst — damit ist diese Funktion ohne Postfach und ohne Server testbar:
 //   recordMessage({ messageId, ticketId, commentId, from, subject, outcome })
 //   findMessage(messageId) -> row | null
 //   findTicketByNumber(number) -> ticket | null
-//   createTicketFromMail({ customerId, title, description, reporterName, reporterEmail, lookupSource })
+//   senderBelongsToTicket(ticket, fromAddress) -> boolean (Review 2026-09-24, Befund 3)
+//   createTicketFromMail({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber })
 //   addComment({ ticketId, body, author }) -> { id }
 //   saveAttachment({ ticketId, commentId, filename, mime, size, content })
 //   lookupCustomer(email) -> Promise<{ customerId, source }> | { customerId, source } | null
@@ -228,16 +250,28 @@ async function handleMail(mail, hooks) {
   const body = bodyText(mail);
   const attachments = usableAttachments(mail, hooks.checkFile);
 
-  // Fall 1: Betreff trägt eine Ticketnummer → öffentlicher Kommentar am bestehenden Ticket.
+  // Fall 1: Betreff trägt eine Ticketnummer → öffentlicher Kommentar am bestehenden Ticket -- ABER
+  // NUR, wenn der Absender zu diesem Ticket/Kunden gehört (Review 2026-09-24, Befund 3): sonst
+  // könnte jeder mit einer geratenen oder aus einer weitergeleiteten Mail abgelesenen Ticketnummer
+  // im Betreff einem FREMDEN Kunden eine Nachricht "unterschieben", die dort als öffentlicher
+  // Kommentar sichtbar wird (Statuslink /t/, Kundenportal). "Gehört dazu" heißt: Absender ist
+  // `reporter_email`, ODER ein Kontakt des Ticket-Kunden, ODER dieselbe Domain wie ein Kontakt des
+  // Kunden (hooks.senderBelongsToTicket()). Gehört der Absender nicht dazu, entsteht stattdessen
+  // ein neues, nicht zugeordnetes Ticket -- die genannte Nummer bleibt als Hinweis im Verlauf.
   const number = parseTicketNumber(subject);
+  let mismatchedNumber = null;
   if (number != null) {
     const ticket = hooks.findTicketByNumber(number);
     if (ticket) {
-      const comment = hooks.addComment({ ticketId: ticket.id, body, author: from });
-      for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: comment.id, ...a });
-      return record("kommentar", { ticketId: ticket.id, commentId: comment.id, attachments: attachments.length });
+      if (hooks.senderBelongsToTicket(ticket, from)) {
+        const comment = hooks.addComment({ ticketId: ticket.id, body, author: from });
+        for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: comment.id, ...a });
+        return record("kommentar", { ticketId: ticket.id, commentId: comment.id, attachments: attachments.length });
+      }
+      mismatchedNumber = number;
     }
-    // Nummer unbekannt (gelöscht oder erfunden): als neues Ticket aufnehmen, nichts verwerfen.
+    // Nummer unbekannt (gelöscht oder erfunden) oder Absender gehört nicht dazu: als neues Ticket
+    // aufnehmen, nichts verwerfen.
   }
 
   // Fall 2: neues Ticket. Kunde über die gekapselte Zuordnung, sonst der Sammelkunde. `await`,
@@ -251,6 +285,8 @@ async function handleMail(mail, hooks) {
     reporterName: senderName(mail) || from,
     reporterEmail: from,
     lookupSource: match ? match.source : "unzugeordnet",
+    mxAuthenticated: mxAuthenticated(mail, from),
+    mismatchedNumber,
   });
   if (!ticket) return record("fehler");
   for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: null, ...a });
@@ -421,5 +457,5 @@ module.exports = {
   POLL_INTERVAL_MS, MAX_MAIL_BYTES, MAX_ATTACHMENTS_PER_MAIL,
   imapConfig, imapConfigured, imapStatus, htmlToText, headerValue, autoReplyReason,
   senderAddress, senderName, parseTicketNumber, messageIdOf, bodyText, usableAttachments,
-  handleMail, pollOnce, startPolling, extractAddress, ownAddresses, fromContract,
+  handleMail, pollOnce, startPolling, extractAddress, ownAddresses, fromContract, mxAuthenticated,
 };

@@ -130,8 +130,11 @@ läuft über eine feste, von Hand gepflegte Feldliste, nie über eine ganze Date
   Anfragen, das CSRF-Token `X-Portal-CSRF` aus `/api/me` sowie eine passende Origin.
 - `/api/internal/*` gibt es an diesem Host nicht — Caddy antwortet dort immer mit 404, bevor die
   Anfrage den Container erreicht (die gleichnamigen Pfade unter `/api/internal/contacts/*`, siehe
-  unten, sind ausschließlich container-intern über `PORTAL_API_SECRET` erreichbar, nicht über
-  Caddy/den öffentlichen Host).
+  unten, sind ausschließlich container-intern über ein eigenes Geheimnis (`PORTAL_ADMIN_SECRET`)
+  erreichbar, nicht über Caddy/den öffentlichen Host).
+- Uploads (`POST /api/tickets`, `POST /api/tickets/:ref/replies`): höchstens zwei gleichzeitige je
+  Sitzung, `Content-Length` wird vor dem Lesen des Rumpfs geprüft, Caddy begrenzt den gesamten
+  Anfragerumpf zusätzlich auf 55 MB (Sicherheitsreview 2026-09-24, §12 Befund 1).
 
 Tickets/Anhänge werden über opake Kennungen angesprochen (`portal_ref`, UUIDv4), nie über die
 fortlaufende Ticketnummer oder eine interne Datenbank-Id.
@@ -153,9 +156,11 @@ Stichtag):
 | `POST /tickets` | neues Ticket, `source='portal'`, Kunde/Kontakt aus dem Kontext |
 | `POST /tickets/:ref/replies` | Antwort (multipart, mit Anhängen), nie `internal`, öffnet „gelöst" |
 
-**customers → portal** (`/api/internal/contacts/*` in portal, dasselbe Geheimnis
-`PORTAL_API_SECRET`, registriert vor dem allgemeinen App-Gate wie die übrigen
-`/api/internal/portal/*`-Router — customers kennt `PORTAL_INTERNAL_SECRET` nicht):
+**customers → portal** (`/api/internal/contacts/*` in portal, EIGENES Geheimnis
+`PORTAL_ADMIN_SECRET` — seit dem Sicherheitsreview 2026-09-24 (§12, Befund 6) getrennt von
+`PORTAL_API_SECRET`, damit ein kompromittiertes customers über dieses Geheimnis nicht auch die
+lesenden Portal-Endpunkte in tickets/customers erreicht. Registriert vor dem allgemeinen App-Gate
+wie die übrigen `/api/internal/portal/*`-Router — customers kennt `PORTAL_INTERNAL_SECRET` nicht):
 
 | Endpunkt | Zweck |
 |---|---|
@@ -177,23 +182,28 @@ hergeben.
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`PORTAL_INTERNAL_SECRET`, App-Gate hinter Caddy), `PORTAL_API_SECRET` (eigenes
-Geheimnis für die internen Portal-Endpunkte in customers/tickets, für die eigenen
-`/api/internal/contacts/*`-Verwaltungspfade UND für den einen engen Mailversand-Pfad in settings,
-siehe unten), `CUSTOMERS_URL`, `TICKETS_URL`, `SETTINGS_URL`, `PUBLIC_BASE_URL`,
-`DOMAIN`/`BRAND_NAME`. Portal bekommt **nie** `CUSTOMERS_INTERNAL_SECRET`,
-`TICKETS_INTERNAL_SECRET`, `SETTINGS_INTERNAL_SECRET`, `PORTAL_CONTEXT_SECRET` oder
-`ANTHROPIC_API_KEY` (Sicherheitsreview 2026-09-24, Spec §10, Befund 2 und 3).
+Geheimnis für die internen, lesenden Portal-Endpunkte in customers/tickets UND für den einen engen
+Mailversand-Pfad `login-mail` in settings, siehe unten), `PORTAL_ADMIN_SECRET` (eigenes Geheimnis
+NUR für die eigenen `/api/internal/contacts/*`-Verwaltungspfade, die customers aufruft — seit dem
+Sicherheitsreview 2026-09-24 §12 Befund 6 getrennt von `PORTAL_API_SECRET`), `CUSTOMERS_URL`,
+`TICKETS_URL`, `SETTINGS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`. Portal bekommt **nie**
+`CUSTOMERS_INTERNAL_SECRET`, `TICKETS_INTERNAL_SECRET`, `SETTINGS_INTERNAL_SECRET`,
+`PORTAL_CONTEXT_SECRET`, `PORTAL_NOTIFY_SECRET`, `PORTAL_INVITE_SECRET` oder `ANTHROPIC_API_KEY`
+(Sicherheitsreview 2026-09-24, Spec §10 Befund 2+3, §12 Befund 6).
 
 Mails (Anmeldung, Einladung, Antwort-Benachrichtigung) verschickt portal selbst nur über den einen
 engen Pfad in settings (`POST /api/internal/portal/login-mail`, Auth `PORTAL_API_SECRET`): settings
 baut Betreff und Text selbst aus einem festen Text, das Portal liefert nur die Adresse und den
 fertigen Link. Die Einladungsmail (`POST /api/internal/portal/invite-mail`) verschickt NICHT das
-Portal, sondern `customers` selbst (Auth `CUSTOMERS_INTERNAL_SECRET`) — das Portal kennt dafür nur
-den Link-mintenden Pfad oben, nie die Klartext-Adresse des Kontakts. Die
-Antwort-Benachrichtigung (`POST /api/internal/portal/reply-notify`) verschickt `tickets` (Auth
-`PORTAL_API_SECRET`, dasselbe Geheimnis, das tickets ohnehin hält). Ein kompromittierter Aufrufer
-kann über keinen dieser drei Pfade einen eigenen Betreff/Text oder eine beliebige Adresse
-einschleusen — settings baut den Inhalt in jedem Fall selbst.
+Portal, sondern `customers` selbst (Auth EIGENES Geheimnis `PORTAL_INVITE_SECRET`, seit §12 Befund
+6 nicht mehr `CUSTOMERS_INTERNAL_SECRET`) — das Portal kennt dafür nur den Link-mintenden Pfad
+oben, nie die Klartext-Adresse des Kontakts. Die Antwort-Benachrichtigung
+(`POST /api/internal/portal/reply-notify`) verschickt `tickets` (Auth EIGENES Geheimnis
+`PORTAL_NOTIFY_SECRET`, seit §12 Befund 6 nicht mehr `PORTAL_API_SECRET` — das kennt auch das
+Portal selbst für `login-mail` und dürfte diesen Pfad sonst ebenfalls erreichen). Ein
+kompromittierter Aufrufer kann über keinen dieser drei Pfade einen eigenen Betreff/Text oder eine
+beliebige Adresse einschleusen — settings baut den Inhalt in jedem Fall selbst, und jeder Pfad
+akzeptiert nur sein eigenes, enges Geheimnis.
 
 `customers` und `tickets` (nicht portal) bekommen zusätzlich `PORTAL_CONTEXT_SECRET`: customers
 stellt damit beim Live-Check eine kurzlebige, signierte Bestätigung von Kontakt/Kunde/

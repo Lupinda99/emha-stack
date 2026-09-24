@@ -245,6 +245,12 @@ test("SMTP-Transport hat Zeitgrenzen (kein minutenlanges Hängen)", async () => 
 });
 
 test("Eine Mail in ein beobachtetes Ticket meldet sich bei den Beobachtern", async () => {
+  // Review 2026-09-24, Befund 3: eine Antwort über die Ticketnummer im Betreff hängt sich nur noch
+  // an, wenn der Absender zum Ticket gehört -- reporter_email hier passend zur Mail unten setzen
+  // (Spoofing-Schutz, sonst entstünde ein neues Ticket statt eines Kommentars). PATCH kennt kein
+  // reporterEmail-Feld (nur status/priority/assignee/teamId/portalVisible/contactCentralId), daher
+  // direkt in der DB.
+  getDb().prepare("UPDATE tickets SET reporter_email = ? WHERE id = ?").run("petra@musterbau.example", ticketId);
   const before = (await call("GET", "/api/notifications")).data.unread;
   const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
   const { simpleParser } = require("mailparser");

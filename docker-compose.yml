@@ -719,12 +719,16 @@ services:
       # ausstellen).
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
-      # Kundenportal Schritt 4 ("Einladung senden"): kein neues Geheimnis -- customers ruft settings'
-      # engen POST /api/internal/portal/invite-mail mit demselben CUSTOMERS_INTERNAL_SECRET auf, das
-      # settings schon fuers Firmenlogo von customers akzeptiert (settings/server.js).
+      # Sicherheitsreview 2026-09-24, Befund 6: Kundenportal Schritt 4 ("Einladung senden") --
+      # EIGENES, enges Geheimnis fuer settings' POST /api/internal/portal/invite-mail statt des
+      # breiteren CUSTOMERS_INTERNAL_SECRET (lib/settings-mail-client.js).
+      PORTAL_INVITE_SECRET: ${PORTAL_INVITE_SECRET}
       SETTINGS_URL: http://settings:3000
-      # Kundenportal Schritt 4 ("Sitzungen beenden", Portal-Aktivitaet/CSV, DSGVO-Purge): customers
-      # ruft die engen Verwaltungs-Endpunkte im Portal selbst auf (Auth: PORTAL_API_SECRET, s. o.).
+      # Sicherheitsreview 2026-09-24, Befund 6: Kundenportal Schritt 4 ("Sitzungen beenden",
+      # Portal-Aktivitaet/CSV, DSGVO-Purge) -- EIGENES Geheimnis fuer die Verwaltungs-Endpunkte im
+      # Portal selbst (lib/portal-admin-client.js), NICHT mehr PORTAL_API_SECRET (das oeffnet auch
+      # die lesenden Portal-Endpunkte).
+      PORTAL_ADMIN_SECRET: ${PORTAL_ADMIN_SECRET}
       PORTAL_URL: http://portal:3000
     volumes:
       - customers_data:/data
@@ -757,6 +761,10 @@ services:
       # (X-Portal-Context, lib/portal-context.js), den customers beim Live-Check ausstellt. Nur
       # customers und tickets kennen dieses Geheimnis, das Portal selbst nicht.
       PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 6: EIGENES, enges Geheimnis fuer settings' POST
+      # /api/internal/portal/reply-notify (lib/portal-notify-mail.js) -- NICHT PORTAL_API_SECRET
+      # (das kennt auch das Portal selbst fuer login-mail, sollte reply-notify aber NIE erreichen).
+      PORTAL_NOTIFY_SECRET: ${PORTAL_NOTIFY_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
@@ -874,6 +882,11 @@ services:
       # das Portal schon fuer customers/tickets hat, das Portal bekommt SETTINGS_INTERNAL_SECRET
       # dafuer NICHT mehr.
       PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 6: zwei WEITERE, je eigene Geheimnisse fuer
+      # reply-notify (ausgeloest von tickets) und invite-mail (ausgeloest von customers) -- keines
+      # der beiden ist PORTAL_API_SECRET, damit das Portal selbst diese Pfade nie erreichen kann.
+      PORTAL_NOTIFY_SECRET: ${PORTAL_NOTIFY_SECRET}
+      PORTAL_INVITE_SECRET: ${PORTAL_INVITE_SECRET}
       # Weitergabe eingehender Mails an tickets (nur settings + tickets kennen es).
       TICKETS_INBOUND_SECRET: ${TICKETS_INBOUND_SECRET}
       # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
@@ -906,6 +919,13 @@ services:
     build: ./portal
     restart: unless-stopped
     logging: *default-logging
+    # Review 2026-09-24, Befund 1 (Speicher-DoS über Uploads): portal ist die einzige App im Stack,
+    # die anonym erreichbare Uploads im Arbeitsspeicher puffert (multer memoryStorage). Ist-Verbrauch
+    # im Leerlauf gemessen (`docker stats --no-stream stack-portal-1`): ~26 MiB. Grenze großzügig
+    # angesetzt für 2 gleichzeitige Uploads (Semaphor in portal/server.js) à bis zu 5 × 10 MB plus
+    # Node-Overhead -- bei Überschreitung killt Docker NUR diesen Container (restart: unless-stopped
+    # startet ihn neu), nie den restlichen Stack.
+    mem_limit: 384m
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
       start_period: 10s
@@ -918,6 +938,10 @@ services:
       # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers/tickets UND (seit
       # Befund 3) fuer den einen engen Mailversand-Pfad in settings.
       PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      # Sicherheitsreview 2026-09-24, Befund 6: EIGENES Geheimnis fuer die eigenen Verwaltungs-
+      # Endpunkte (/api/internal/contacts/*, nur customers ruft sie auf) -- getrennt von
+      # PORTAL_API_SECRET, das die lesenden Endpunkte in customers/tickets oeffnet.
+      PORTAL_ADMIN_SECRET: ${PORTAL_ADMIN_SECRET}
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
       SETTINGS_URL: http://settings:3000

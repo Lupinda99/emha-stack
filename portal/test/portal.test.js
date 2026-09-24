@@ -12,6 +12,9 @@ const crypto = require("crypto");
 process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.PORTAL_API_SECRET = "portal-api-secret";
+// Review 2026-09-24, Befund 6: die Verwaltungs-Endpunkte (/api/internal/contacts/*, nur customers
+// ruft sie auf) bekommen ein EIGENES Geheimnis -- NICHT mehr PORTAL_API_SECRET.
+process.env.PORTAL_ADMIN_SECRET = "portal-admin-secret";
 // Review 2026-09-24, Befund 3: das Portal bekommt SETTINGS_INTERNAL_SECRET NICHT mehr -- der
 // Mailversand läuft über PORTAL_API_SECRET (oben) an den engen Pfad in settings.
 process.env.BRAND_NAME = "Beispiel IT";
@@ -494,6 +497,149 @@ test("Uploads: Tagesgrenze 50 MB je Kunde -> 413, wenn schon fast ausgeschöpft"
   assert.equal(r.status, 413);
 });
 
+// Review 2026-09-24, Befund 1 (Speicher-DoS über Uploads): multer puffert im Arbeitsspeicher
+// (memoryStorage) -- ohne eigene Grenzen an Feldern/Feldgröße/Anfragegröße könnte eine böswillige
+// Anfrage den Prozess unabhängig von der eigentlichen Dateigröße aufblähen. Vor diesem Befund gab
+// es weder das Content-Length-Vorab-Budget noch fields/fieldSize/parts-Grenzen -- die drei Tests
+// unten wären alle rot gewesen (die Anfragen wären bis zu multer/tickets durchgereicht worden).
+// Review 2026-09-24, Befund 11: eine von tickets abgelehnte Eingabe (400) darf das Kontingent
+// "neue Vorgänge" NICHT verbrauchen -- vorher zählte JEDER Versuch, auch ein ungültiger. Wer sich
+// zehnmal vertippt hätte, hätte danach eine Stunde lang gar kein Ticket mehr anlegen können, obwohl
+// noch keines entstanden ist.
+test("Kontingent 'neue Vorgänge': eine von tickets abgelehnte Eingabe (400) verbraucht KEINEN Versuch", async () => {
+  setupContact({ contactId: "contact-quota", customerId: "cust-1", email: "quota@ostermann.example", name: "Quota Test", access: "all", portalEnabledAt: 1 });
+  const cookie = await loginFlow("quota@ostermann.example").then(async () => {
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const res = await call("POST", "/api/session", { body: { token }, raw: true });
+    return cookieFromResponse(res);
+  });
+  const csrfToken = (await call("GET", "/api/me", { cookie })).data.csrfToken;
+  const fields = { title: "x", description: "y", category: "Störung", priority: "normal" };
+
+  state.ticketCreateShouldFail = true;
+  try {
+    for (let i = 0; i < 15; i++) {
+      const r = await multipartCall("/api/tickets", { fields, cookie, csrfToken });
+      assert.equal(r.status, 400, `Versuch ${i} sollte an tickets abgelehnt werden, nicht am Kontingent scheitern`);
+    }
+  } finally {
+    state.ticketCreateShouldFail = false;
+  }
+  // Nach 15 abgelehnten Versuchen ist das Kontingent (10/Stunde) unangetastet -- ein jetzt
+  // GÜLTIGER Versuch muss noch durchgehen.
+  const ok = await multipartCall("/api/tickets", { fields, cookie, csrfToken });
+  assert.equal(ok.status, 201, "nach lauter abgelehnten Versuchen muss ein gueltiger Versuch noch moeglich sein");
+});
+
+test("Kontingent 'Antworten': eine von tickets abgelehnte Eingabe (400) verbraucht KEINEN Versuch", async () => {
+  setupContact({ contactId: "contact-quota-reply", customerId: "cust-1", email: "quota-reply@ostermann.example", name: "Quota Reply Test", access: "all", portalEnabledAt: 1 });
+  state.tickets.set("quota-reply-ref", {
+    customerId: "cust-1", contactCentralId: "contact-quota-reply",
+    summary: { ref: "quota-reply-ref", label: "T-3001", title: "x", status: "offen", statusWord: "Offen", priorityWord: "Normal", category: "Störung", createdAt: 1, updatedAt: 1, reporterName: "Quota Reply Test", mine: true },
+    description: "y", messages: [],
+  });
+  const cookie = await loginFlow("quota-reply@ostermann.example").then(async () => {
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const res = await call("POST", "/api/session", { body: { token }, raw: true });
+    return cookieFromResponse(res);
+  });
+  const csrfToken = (await call("GET", "/api/me", { cookie })).data.csrfToken;
+
+  state.replyCreateShouldFail = true;
+  try {
+    for (let i = 0; i < 35; i++) {
+      const r = await multipartCall("/api/tickets/quota-reply-ref/replies", { fields: { body: `Antwort ${i}` }, cookie, csrfToken });
+      assert.equal(r.status, 400);
+    }
+  } finally {
+    state.replyCreateShouldFail = false;
+  }
+  const ok = await multipartCall("/api/tickets/quota-reply-ref/replies", { fields: { body: "Jetzt gueltig" }, cookie, csrfToken });
+  assert.equal(ok.status, 201, "nach lauter abgelehnten Antworten muss eine gueltige Antwort noch moeglich sein");
+});
+
+test("Upload-DoS: sehr viele Formularfelder -> 400, BEVOR tickets erreicht wird", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const before = (state.createdTickets || []).length;
+  const fields = { title: "x", description: "y", category: "Störung", priority: "normal" };
+  // Grenze ist 10 Felder je Anfrage -- 20 zusätzliche Felder überschreiten sie klar.
+  for (let i = 0; i < 20; i++) fields[`zusatzfeld_${i}`] = "wert";
+  const r = await multipartCall("/api/tickets", { fields, cookie, csrfToken });
+  assert.equal(r.status, 400);
+  assert.equal((state.createdTickets || []).length, before, "bei zu vielen Feldern darf tickets nie erreicht werden");
+});
+
+test("Upload-DoS: ein einzelnes, sehr großes Formularfeld (> 64 KB) -> 400", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const r = await multipartCall("/api/tickets", {
+    fields: { title: "x", description: "y".repeat(70 * 1024), category: "Störung", priority: "normal" },
+    cookie, csrfToken,
+  });
+  assert.equal(r.status, 400);
+});
+
+test("Upload-DoS: Content-Length weit über dem Budget -> 413, BEVOR tickets erreicht wird (kein Warten auf multer)", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const before = (state.createdTickets || []).length;
+  // 52 MB Anhang -- über dem Anfrage-Budget (MAX_FILES_PER_REQUEST * MAX_FILE_BYTES + Overhead,
+  // knapp unter Caddys request_body max_size 55 MB). checkUploadBudget() liest dafür NUR den
+  // Content-Length-Header, bevor multer auch nur ein Byte des Rumpfs liest.
+  const r = await multipartCall("/api/tickets", {
+    fields: { title: "Riesenanhang", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "riesig.bin", mime: "application/octet-stream", content: Buffer.alloc(52 * 1024 * 1024, 1) }],
+    cookie, csrfToken,
+  });
+  assert.equal(r.status, 413);
+  assert.equal((state.createdTickets || []).length, before, "bei überschrittenem Budget darf tickets nie erreicht werden");
+});
+
+test("Upload-DoS: höchstens 2 gleichzeitige Uploads je Sitzung, weitere -> 429", async () => {
+  // Eigener, frischer Kontakt -- die Mengenbremse "10 neue Vorgänge/Stunde" von contact-1 ist durch
+  // einen früheren Test schon ausgeschöpft; ohne einen frischen Kontakt könnte JEDE der drei
+  // Anfragen aus DIESEM Grund 429 bekommen und der Test würde den Semaphor gar nicht prüfen.
+  setupContact({ contactId: "contact-conc", customerId: "cust-1", email: "conc@ostermann.example", name: "Conc Contact", access: "all", portalEnabledAt: 1 });
+  const cookie = await loginFlow("conc@ostermann.example").then(async () => {
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const res = await call("POST", "/api/session", { body: { token }, raw: true });
+    return cookieFromResponse(res);
+  });
+  const csrfToken = (await call("GET", "/api/me", { cookie })).data.csrfToken;
+  const fields = { title: "Parallel", description: "y", category: "Störung", priority: "normal" };
+  // Künstliche Verzögerung bei tickets hält den Semaphor deterministisch offen, während alle drei
+  // Anfragen unterwegs sind -- ohne sie könnten drei sehr schnelle, sequenziell abgearbeitete
+  // Anfragen den Semaphor nie gleichzeitig auslasten (flakiger Test).
+  state.ticketCreateDelayMs = 150;
+  let results;
+  try {
+    results = await Promise.all([
+      multipartCall("/api/tickets", { fields: { ...fields, title: "A" }, cookie, csrfToken }),
+      multipartCall("/api/tickets", { fields: { ...fields, title: "B" }, cookie, csrfToken }),
+      multipartCall("/api/tickets", { fields: { ...fields, title: "C" }, cookie, csrfToken }),
+    ]);
+  } finally {
+    state.ticketCreateDelayMs = 0;
+  }
+  assert.ok(results.some((r) => r.status === 429), "bei 3 gleichzeitigen Anfragen derselben Sitzung muss mindestens eine mit 429 abgelehnt werden");
+  assert.ok(results.filter((r) => r.status === 201).length <= 2, "höchstens 2 gleichzeitige Uploads je Sitzung dürfen durchgehen");
+});
+
+// Review 2026-09-24, Befund 5: busboy dekodiert Datei-/Feldnamen ohne `defParamCharset: "utf8"`
+// als Latin-1 -- ein per UTF-8 gesendeter Dateiname wie "Übersicht ä.txt" käme im Portal schon
+// falsch an (f.originalname mojibake) und würde beim Weiterreichen an tickets NOCH EINMAL falsch
+// kodiert (doppelt kaputt, tickets' eigener Latin1→UTF-8-Rückfall kann das nicht mehr reparieren).
+test("Upload: Dateiname mit Umlauten (\"Übersicht ä.txt\") kommt bei tickets unverändert als UTF-8 an", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  const r = await multipartCall("/api/tickets", {
+    fields: { title: "Mit Umlaut-Datei", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "Übersicht ä.txt", mime: "text/plain", content: "Inhalt" }],
+    cookie, csrfToken,
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.ok(state.lastTicketBody, "das Portal muss die Datei an tickets weitergereicht haben");
+  const raw = state.lastTicketBody.toString("utf8");
+  assert.ok(raw.includes("Übersicht ä.txt"), "der Dateiname muss unverändert (korrektes UTF-8) bei tickets ankommen");
+});
+
 test("POST /api/tickets/:ref/replies: ohne CSRF -> 403; fremdes Ticket -> 404; Mengenbremse 30/Stunde", async () => {
   const { cookie, csrfToken } = await authedSession();
   state.tickets.set("reply-ref", {
@@ -563,7 +709,7 @@ test("Internal-Auth-Gate: /healthz ohne Secret erreichbar, alles andere braucht 
 
 // --- Kundenportal Schritt 4: enge Verwaltungs-Endpunkte für customers -----------------------------
 
-async function internalAdminCall(method, url, { body, secret = "portal-api-secret" } = {}) {
+async function internalAdminCall(method, url, { body, secret = "portal-admin-secret" } = {}) {
   const headers = { Accept: "application/json", "X-Internal-Auth": secret };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(base + url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -577,6 +723,11 @@ test("Verwaltungs-Endpunkte: ohne/mit falschem Geheimnis -> 404 (nicht 403 -- wi
   assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "" })).status, 404);
   assert.equal((await internalAdminCall("POST", "/api/internal/contacts/contact-1/revoke", { secret: "falsch" })).status, 404);
   assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "test" })).status, 404, "das App-Gate-Secret öffnet diesen Pfad nicht");
+  // Review 2026-09-24, Befund 6: PORTAL_API_SECRET öffnete diese Verwaltungs-Endpunkte vorher --
+  // seit der Trennung öffnet nur noch PORTAL_ADMIN_SECRET sie (customers hält beide Geheimnisse,
+  // ein kompromittiertes tickets/settings, die nur PORTAL_API_SECRET kennen, sollen hier nie
+  // durchkommen).
+  assert.equal((await internalAdminCall("GET", "/api/internal/contacts/contact-1/activity", { secret: "portal-api-secret" })).status, 404, "PORTAL_API_SECRET darf die Verwaltungs-Endpunkte nicht mehr öffnen");
 });
 
 test("POST /api/internal/contacts/:id/invite-link: mintet einen frischen Anmelde-Token, entwertet vorherige", async () => {
@@ -624,12 +775,22 @@ test("POST /api/internal/contacts/:id/purge: löscht Sitzungen/Token und pseudon
   await call("POST", "/api/session", { body: { token } }); // erzeugt den Audit-Eintrag "login"
   const before = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = ?").get("c-purge").n;
   assert.ok(before > 0, "vor dem Purge steht mindestens ein Audit-Eintrag unter der echten Kennung");
+  // Review 2026-09-24, Befund 9: Mengenbremsen-Zähler dieses Kontakts müssen mit weg, sonst bliebe
+  // ein personenbezogener Bucket-Schlüssel bis zu 2 Tage stehen (§6.4 Aufbewahrung).
+  db.prepare("INSERT INTO rate_events (bucket, ts, value) VALUES (?, ?, 1)").run("portal-ticket:c-purge", Date.now());
+  db.prepare("INSERT INTO rate_events (bucket, ts, value) VALUES (?, ?, 1)").run("portal-reply:c-purge", Date.now());
   const r = await internalAdminCall("POST", "/api/internal/contacts/c-purge/purge");
   assert.equal(r.status, 200);
   const stillOwn = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = ?").get("c-purge").n;
   assert.equal(stillOwn, 0, "kein Audit-Eintrag trägt danach noch die echte Kontakt-Kennung");
   const pseudonymized = db.prepare("SELECT COUNT(*) AS n FROM audit WHERE contact_id = 'geloescht'").get().n;
   assert.ok(pseudonymized >= before, "die Einträge bleiben erhalten, nur pseudonymisiert -- nicht gelöscht");
+  // Befund 9: login_tokens-Zeilen dieses Kontakts sind vollständig WEG (nicht nur als verbraucht
+  // markiert) und die Mengenbremsen-Zähler sind gelöscht.
+  const remainingTokens = db.prepare("SELECT COUNT(*) AS n FROM login_tokens WHERE contact_id = ?").get("c-purge").n;
+  assert.equal(remainingTokens, 0, "login_tokens-Zeilen des Kontakts müssen vollständig gelöscht sein, nicht nur 'verbraucht'");
+  const remainingRateEvents = db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket IN (?, ?)").get("portal-ticket:c-purge", "portal-reply:c-purge").n;
+  assert.equal(remainingRateEvents, 0, "Mengenbremsen-Zähler des Kontakts müssen gelöscht sein");
 });
 
 // --- Logs enthalten weder Adresse noch Token ------------------------------------------------------
