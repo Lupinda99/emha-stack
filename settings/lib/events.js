@@ -13,6 +13,7 @@ const EVENTS = [
   { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false },
   { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst tool-tickets", mail: true },
   { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und admins", mail: true },
+  { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Mitglieder von tool-tickets", mail: false },
   { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Mitglieder von tool-status", mail: true },
   { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Mitglieder von tool-status", mail: false },
   { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Mitglieder von tool-doku", mail: false },

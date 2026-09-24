@@ -23,6 +23,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   nur lesenden Portal-Endpunkte (Ticketliste, -detail, Anhang-Download), gefiltert auf den Kunden
   bzw. Kontakt in SQL. Neue Umgebungsvariablen `PORTAL_INTERNAL_SECRET`, `PORTAL_API_SECRET`.
   Schreiben (neues Ticket, Antworten, Anhänge) ist Schritt 3 und noch nicht gebaut.
+- **tickets: Monatsbericht und Wartungskalender** (Ausbau-Runde 2026-09-24, Paket Q): SLA-/
+  Leistungsbericht je Kunde und Monat (Deckblatt, Kennzahlen — Tickets neu/gelöst/offen,
+  Reaktions- und Lösungszeit Median/90.-Perzentil, SLA-Einhaltung in %, Kontingentverbrauch je
+  Vertrag, abrechenbar/nicht abrechenbar je Zeitart —, Ticketliste, Tätigkeiten je Mitarbeiter und
+  Zeitart) als PDF mit Logos (Kopfband aus `lib/nachweis-pdf.js` verallgemeinert, nicht kopiert:
+  `headerBand`/`tableHead`/`tableRow`/`ensureSpace`/`winAnsi` jetzt gemeinsame Bausteine für
+  `lib/monthly-report-pdf.js`). Aufruf über „Monatsbericht" an jedem Kunden
+  (`#/monatsbericht?customer=`, Monat wählbar, Vorgabe Vormonat) und als Sammel-ZIP für alle
+  Kunden mit Aktivität (`lib/simple-zip.js`, ohne neue npm-Abhängigkeit). Optionaler monatlicher
+  Versand an tool-tickets über settings-notify mit PDF-Anhang (neues Ereignis
+  `tickets.report_monthly`, Vorgabe aus, Schalter in der Verwaltung). Neuer Wartungskalender
+  (`#/kalender`, Monatsraster/Liste auf dem Handy) zeigt vorberechnete Termine aller
+  Wartungspläne im gewählten Zeitraum (`lib/recurring.js` neu: `occurrencesInRange`), mit Filtern
+  Kunde/Zuständig und heute markiert. `lib/reports.js` (Median/SLA-Quote/Durchlaufzeit/
+  Tätigkeiten) bekam dafür einen optionalen `customerId`-Filter statt eigener Kopien, plus
+  `percentile()` und `responseTime()`. Keine Migration nötig (rein additive Auswertung
+  vorhandener Tabellen).
 - **doku**: Netzwerkplan je Kunde (und je Standort filterbar) — automatisch aus Schränken,
   Verbindungen und Geräteliste erzeugte Grafik (Internet → Firewall/Router → Switch → Endgerät),
   selbst gerendertes SVG mit Zoom/Pan (Mausrad/Ziehen/Tastatur, „Einpassen"), Klick auf ein Gerät
