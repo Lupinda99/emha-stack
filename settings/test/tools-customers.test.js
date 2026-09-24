@@ -20,6 +20,7 @@ const directory = H.fakeDirectory({
 const seen = [];
 let state = { numberPrefix: "K-", trashDays: 30 };
 let tags = [{ name: "Bau", color: "grau", count: 2 }];
+let fieldsList = [{ id: "f1", key: "vertragsart", label: "Vertragsart", type: "text", options: [], required: false, order: 1 }];
 let stubMode = "ok";
 
 function customersStub() {
@@ -55,6 +56,24 @@ function customersStub() {
     if (tags.length === before) return res.status(404).json({ error: "Nicht gefunden" });
     res.json({ ok: true });
   });
+  app.get("/api/internal/fields", (req, res) => res.json({ fields: fieldsList }));
+  app.post("/api/internal/fields", (req, res) => {
+    const row = { id: `f${fieldsList.length + 1}`, key: String(req.body.label || "").toLowerCase().replace(/\s+/g, "_"), options: [], required: false, order: 0, ...req.body };
+    fieldsList.push(row);
+    res.status(201).json({ field: row });
+  });
+  app.put("/api/internal/fields/:id", (req, res) => {
+    const f = fieldsList.find((x) => x.id === req.params.id);
+    if (!f) return res.status(404).json({ error: "Nicht gefunden" });
+    Object.assign(f, req.body);
+    res.json({ field: f });
+  });
+  app.delete("/api/internal/fields/:id", (req, res) => {
+    const before = fieldsList.length;
+    fieldsList = fieldsList.filter((x) => x.id !== req.params.id);
+    if (fieldsList.length === before) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({ ok: true });
+  });
   return app;
 }
 
@@ -82,6 +101,9 @@ test("nur Administratoren (frische Authentik-Auskunft), Gruppen-Header allein re
   assert.equal((await call("PUT", "/api/tools/customers/settings", { headers: fake, body: { trashDays: 60 } })).status, 403);
   assert.equal((await call("POST", "/api/tools/customers/tags", { headers: fake, body: { name: "X" } })).status, 403);
   assert.equal((await call("DELETE", "/api/tools/customers/tags/Bau", { headers: fake })).status, 403);
+  assert.equal((await call("POST", "/api/tools/customers/fields", { headers: fake, body: { label: "X", type: "text" } })).status, 403);
+  assert.equal((await call("PUT", "/api/tools/customers/fields/f1", { headers: fake, body: { label: "X" } })).status, 403);
+  assert.equal((await call("DELETE", "/api/tools/customers/fields/f1", { headers: fake })).status, 403);
   assert.equal(seen.length, before, "customers darf gar nicht erst gefragt werden");
 });
 
@@ -96,6 +118,7 @@ test("lesen: Einstellungen und Tags in einer Antwort", async () => {
   assert.equal(r.data.settings.numberPrefix, "K-");
   assert.deepEqual(r.data.settings.tagColors, ["grau", "rot"]);
   assert.equal(r.data.tags[0].name, "Bau");
+  assert.equal(r.data.fields[0].label, "Vertragsart");
   assert.equal(seen.at(-1).auth, "cust-secret");
   assert.equal(seen.at(-1).app, "settings");
 });
@@ -131,6 +154,21 @@ test("Tags: anlegen, doppelt 409, umbenennen, löschen, unbekannt 404", async ()
   assert.equal((await call("DELETE", "/api/tools/customers/tags/Gibtsnicht")).status, 404);
   const actions = (await call("GET", "/api/audit?action=tools.customers.tag")).data.entries.map((e) => e.action);
   assert.deepEqual(actions, ["tools.customers.tag.delete", "tools.customers.tag.update", "tools.customers.tag.create"]);
+});
+
+test("Zusatzfelder: anlegen, ändern, löschen, unbekannt 404, nur bekannte Felder weitergereicht", async () => {
+  const created = await call("POST", "/api/tools/customers/fields", { body: { label: "Vertragsende", type: "date", required: true, order: 2, evil: "x" } });
+  assert.equal(created.status, 201);
+  const post = seen.filter((s) => s.method === "POST" && s.path === "/api/internal/fields").at(-1);
+  assert.equal(post.actor, "a.schmidt");
+  assert.deepEqual(post.body, { label: "Vertragsende", type: "date", required: true, order: 2 });
+
+  assert.equal((await call("PUT", "/api/tools/customers/fields/f1", { body: { label: "Vertragsart (aktualisiert)" } })).status, 200);
+  assert.equal((await call("DELETE", "/api/tools/customers/fields/f1")).status, 200);
+  assert.equal((await call("DELETE", "/api/tools/customers/fields/gibtsnicht")).status, 404);
+
+  const actions = (await call("GET", "/api/audit?action=tools.customers.field")).data.entries.map((e) => e.action);
+  assert.deepEqual(actions, ["tools.customers.field.delete", "tools.customers.field.update", "tools.customers.field.create"]);
 });
 
 test("Umlaute im Benutzernamen kommen heil als X-Actor an", async () => {

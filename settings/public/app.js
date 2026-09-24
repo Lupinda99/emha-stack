@@ -655,6 +655,8 @@
 
   let customersTags = [];
   let customersColors = [];
+  let customersFields = [];
+  const FIELD_TYPE_LABELS = { text: "Text", multiline: "Mehrzeilig", number: "Zahl", date: "Datum", bool: "Ja/Nein", select: "Auswahl mit Werten", link: "Link" };
   async function renderTools() {
     view.innerHTML =
       '<div class="stack-lg">' +
@@ -681,6 +683,7 @@
     const s = data.settings;
     customersTags = data.tags;
     customersColors = s.tagColors || ["grau"];
+    customersFields = data.fields || [];
     body.innerHTML =
       '<div class="tool-columns">' +
       '<form class="stack" id="customers-settings-form" novalidate>' +
@@ -703,9 +706,156 @@
       "</form>" +
       '<div id="tag-list"></div>' +
       "</div>" +
+      "</div>" +
+      '<div class="stack" style="margin-top:var(--space-5);">' +
+      "<h3>Zusatzfelder</h3>" +
+      '<p class="muted small">Eigene Felder für die Kundenakte (Karte „Weitere Angaben“). Der Schlüssel wird aus der Bezeichnung gebildet und bleibt danach fest, auch wenn die Bezeichnung sich ändert.</p>' +
+      fieldNewFormHtml() +
+      '<div id="field-list"></div>' +
       "</div>";
     wireCustomersSettings();
     renderTagList();
+    wireFieldForm();
+    renderFieldList();
+  }
+
+  function fieldTypeSelect(id, current) {
+    return '<select id="' + id + '" name="type">' + Object.entries(FIELD_TYPE_LABELS).map(([v, l]) => '<option value="' + v + '"' + (v === current ? " selected" : "") + ">" + escapeHtml(l) + "</option>").join("") + "</select>";
+  }
+
+  function nextFieldOrder() {
+    return customersFields.reduce((max, f) => Math.max(max, Number(f.order) || 0), 0) + 1;
+  }
+
+  function fieldNewFormHtml() {
+    return (
+      '<form class="tag-new" id="field-new-form" novalidate>' +
+      '<div class="field"><label for="field-new-label">Bezeichnung</label><input id="field-new-label" name="label" maxlength="80" required></div>' +
+      '<div class="field"><label for="field-new-type">Typ</label>' + fieldTypeSelect("field-new-type", "text") + "</div>" +
+      '<div class="field" id="field-new-options-wrap" hidden><label for="field-new-options">Werte (eine Zeile je Wert)</label><textarea id="field-new-options" name="options" rows="3"></textarea></div>' +
+      '<label class="check"><input type="checkbox" id="field-new-required" name="required"> Pflichtfeld</label>' +
+      '<div class="field"><label for="field-new-order">Reihenfolge</label><input id="field-new-order" name="order" type="number" step="1" value="' + nextFieldOrder() + '"></div>' +
+      '<button type="submit" class="btn btn-secondary">Feld anlegen</button>' +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      "</form>"
+    );
+  }
+
+  function wireFieldForm() {
+    const form = document.getElementById("field-new-form");
+    if (!form) return;
+    const typeSel = form.elements.type;
+    const optWrap = document.getElementById("field-new-options-wrap");
+    const syncOptions = () => { optWrap.hidden = typeSel.value !== "select"; };
+    typeSel.addEventListener("change", syncOptions);
+    syncOptions();
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      formError(form, "");
+      const label = form.elements.label.value.trim();
+      if (!label) return formError(form, "Bitte eine Bezeichnung eingeben.");
+      const body = { label, type: typeSel.value, required: form.elements.required.checked, order: Number(form.elements.order.value) || 0 };
+      if (typeSel.value === "select") body.options = form.elements.options.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      try {
+        await api("/api/tools/customers/fields", { method: "POST", body });
+        toast("Zusatzfeld „" + label + "“ angelegt.");
+        await reloadFields();
+        form.reset();
+        syncOptions();
+        document.getElementById("field-new-order").value = nextFieldOrder();
+        form.elements.label.focus();
+      } catch (err) {
+        formError(form, err.message);
+      }
+    });
+  }
+
+  async function reloadFields() {
+    customersFields = (await api("/api/tools/customers")).fields || [];
+    renderFieldList();
+  }
+
+  function sortedFields() {
+    return [...customersFields].sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || a.label.localeCompare(b.label, "de"));
+  }
+
+  function renderFieldList() {
+    const list = document.getElementById("field-list");
+    if (!list) return;
+    const sorted = sortedFields();
+    if (!sorted.length) {
+      list.innerHTML = '<p class="muted">Noch keine Zusatzfelder angelegt.</p>';
+      return;
+    }
+    list.innerHTML =
+      '<ul class="list tag-rows">' +
+      sorted.map((f, i) => (
+        '<li class="list-row" data-index="' + i + '">' +
+        '<span class="tag-row-main"><strong>' + escapeHtml(f.label) + '</strong>' +
+        '<span class="muted small">' + escapeHtml(FIELD_TYPE_LABELS[f.type] || f.type) + (f.required ? ", Pflichtfeld" : "") + '</span>' +
+        '<span class="muted small mono">' + escapeHtml(f.key) + '</span></span>' +
+        '<span class="actions">' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-field-edit="' + i + '">Bearbeiten<span class="sr-only">: ' + escapeHtml(f.label) + '</span></button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-field-delete="' + i + '">Löschen<span class="sr-only">: ' + escapeHtml(f.label) + '</span></button>' +
+        "</span></li>"
+      )).join("") +
+      "</ul>";
+    list.querySelectorAll("[data-field-edit]").forEach((b) => b.addEventListener("click", () => editFieldRow(sorted, Number(b.dataset.fieldEdit))));
+    list.querySelectorAll("[data-field-delete]").forEach((b) => b.addEventListener("click", () => deleteFieldDef(sorted[Number(b.dataset.fieldDelete)])));
+  }
+
+  function editFieldRow(list, i) {
+    const f = list[i];
+    const row = document.querySelector('#field-list [data-index="' + i + '"]');
+    if (!f || !row) return;
+    row.innerHTML =
+      '<form class="tag-edit" novalidate>' +
+      '<div class="field"><label for="field-edit-label-' + i + '">Bezeichnung</label><input id="field-edit-label-' + i + '" name="label" maxlength="80" required value="' + escapeHtml(f.label) + '"></div>' +
+      '<div class="field"><label for="field-edit-type-' + i + '">Typ</label>' + fieldTypeSelect("field-edit-type-" + i, f.type) + "</div>" +
+      '<div class="field" id="field-edit-options-wrap-' + i + '"' + (f.type === "select" ? "" : " hidden") + '><label for="field-edit-options-' + i + '">Werte (eine Zeile je Wert)</label><textarea id="field-edit-options-' + i + '" name="options" rows="3">' + escapeHtml((f.options || []).join("\n")) + "</textarea></div>" +
+      '<label class="check"><input type="checkbox" name="required"' + (f.required ? " checked" : "") + '> Pflichtfeld</label>' +
+      '<div class="field"><label for="field-edit-order-' + i + '">Reihenfolge</label><input id="field-edit-order-' + i + '" name="order" type="number" step="1" value="' + escapeHtml(String(f.order)) + '"></div>' +
+      '<p class="muted small">Schlüssel: <span class="mono">' + escapeHtml(f.key) + '</span> (bleibt beim Bearbeiten unverändert)</p>' +
+      '<button type="submit" class="btn btn-primary btn-sm">Speichern</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-cancel>Abbrechen</button>' +
+      '<p class="form-error flash flash-error" hidden></p>' +
+      "</form>";
+    const form = row.querySelector("form");
+    const typeSel = form.elements.type;
+    const optWrap = document.getElementById("field-edit-options-wrap-" + i);
+    typeSel.addEventListener("change", () => { optWrap.hidden = typeSel.value !== "select"; });
+    form.elements.label.focus();
+    const cancel = () => {
+      renderFieldList();
+      document.querySelector('[data-field-edit="' + i + '"]')?.focus();
+    };
+    form.querySelector("[data-cancel]").addEventListener("click", cancel);
+    form.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { ev.preventDefault(); cancel(); } });
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      formError(form, "");
+      const body = { label: form.elements.label.value.trim(), type: typeSel.value, required: form.elements.required.checked, order: Number(form.elements.order.value) || 0 };
+      if (typeSel.value === "select") body.options = form.elements.options.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      try {
+        await api("/api/tools/customers/fields/" + encodeURIComponent(f.id), { method: "PUT", body });
+        toast("Zusatzfeld gespeichert.");
+        await reloadFields();
+      } catch (err) {
+        formError(form, err.message);
+      }
+    });
+  }
+
+  async function deleteFieldDef(f) {
+    if (!f) return;
+    if (!(await stackDialog.confirm("Zusatzfeld „" + f.label + "“ löschen? Bereits gespeicherte Werte werden beim nächsten Speichern der Kundenakte entfernt."))) return;
+    try {
+      await api("/api/tools/customers/fields/" + encodeURIComponent(f.id), { method: "DELETE" });
+      toast("Zusatzfeld „" + f.label + "“ gelöscht.");
+      await reloadFields();
+    } catch (err) {
+      toast(err.message, "danger");
+    }
   }
 
   function colorSelect(id, current) {
@@ -840,6 +990,9 @@
     "tools.customers.tag.create": "Kundenstamm: Tag angelegt",
     "tools.customers.tag.update": "Kundenstamm: Tag geändert",
     "tools.customers.tag.delete": "Kundenstamm: Tag gelöscht",
+    "tools.customers.field.create": "Kundenstamm: Zusatzfeld angelegt",
+    "tools.customers.field.update": "Kundenstamm: Zusatzfeld geändert",
+    "tools.customers.field.delete": "Kundenstamm: Zusatzfeld gelöscht",
   };
   const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"]];
   function auditRows(entries) {

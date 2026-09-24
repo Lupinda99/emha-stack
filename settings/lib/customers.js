@@ -54,6 +54,12 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
     createTag: (body, actor) => request("POST", "/tags", { body, actor }),
     updateTag: (name, body, actor) => request("PUT", `/tags/${encodeURIComponent(name)}`, { body, actor }),
     deleteTag: (name, actor) => request("DELETE", `/tags/${encodeURIComponent(name)}`, { actor }),
+    // Zusatzfelder (Paket „customers-felder"): Definitionen des Kundenstamms — Bezeichnung, Typ,
+    // Pflicht, Reihenfolge. Werte je Kunde bleiben allein in customers (Kundenakte).
+    fields: () => request("GET", "/fields"),
+    createField: (body, actor) => request("POST", "/fields", { body, actor }),
+    updateField: (id, body, actor) => request("PUT", `/fields/${encodeURIComponent(id)}`, { body, actor }),
+    deleteField: (id, actor) => request("DELETE", `/fields/${encodeURIComponent(id)}`, { actor }),
   };
 }
 

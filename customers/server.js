@@ -18,10 +18,11 @@ const { normalizeName, normalizeEmail } = require("./lib/normalize");
 const { nextNumber, numberPrefix, setNumberPrefix, validatePrefix } = require("./lib/numbers");
 const { COCKPIT_APPS } = require("./lib/apps");
 const { cockpit } = require("./lib/cockpit");
-const { mergeCustomers, mergePreview, parseTags } = require("./lib/merge");
+const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./lib/merge");
 const { parseCustomerCsv, customersToCsv, csvTemplate } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const V = require("./lib/validate");
+const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
 const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
@@ -202,6 +203,7 @@ function createApp(options = {}) {
       vatId: row.vat_id,
       notes: row.notes,
       tags: parseTags(row.tags_json),
+      customFields: parseCustomJson(row.custom_json),
       originApp: row.origin_app,
       createdBy: row.created_by,
       createdAt: row.created_at,
@@ -281,7 +283,7 @@ function createApp(options = {}) {
     `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
        country, vat_id, notes, tags_json, custom_json, origin_app, created_by, created_at, updated_at, version)
      VALUES (@id, @number, @name, @name_norm, @short_name, @status, @industry, @website, @email, @phone, @street, @zip, @city,
-       @country, @vat_id, @notes, @tags_json, '{}', @origin_app, @created_by, @created_at, @updated_at, @version)`
+       @country, @vat_id, @notes, @tags_json, @custom_json, @origin_app, @created_by, @created_at, @updated_at, @version)`
   );
 
   // value kommt aus V.validateCustomer (vollständig). number: aus dem CSV-Import übernommen oder
@@ -316,6 +318,7 @@ function createApp(options = {}) {
         vat_id: value.vatId ?? null,
         notes: value.notes ?? null,
         tags_json: JSON.stringify(value.tags || []),
+        custom_json: JSON.stringify(value.customFields || {}),
         origin_app: originApp,
         created_by: actor,
         created_at: now,
@@ -384,6 +387,29 @@ function createApp(options = {}) {
     })();
     rememberTags(value.tags);
     return { customer: updated, changed };
+  }
+
+  // Weitere Angaben (Zusatzfelder, Karte in der Kundenakte): ersetzt custom_json vollständig, immer
+  // gegen die AKTUELLEN Definitionen (fields.listFieldDefs) — ein gelöschtes Feld verschwindet damit
+  // beim nächsten Speichern von selbst aus custom_json, ohne eigene Aufräumung. Pflichtfelder werden
+  // hier erzwungen (enforceRequired: true): dieses Formular zeigt immer alle aktiven Felder, ein
+  // fehlender Pflichtwert ist also wirklich eine Lücke, kein bloß unvollständig ausgefülltes CSV.
+  function updateCustomFields(row, rawValues, { actor = null, app = null } = {}) {
+    // fieldDefOut() ist unten definiert, aber als function-Deklaration schon jetzt gültig (hoisting)
+    // — wichtig hier: listFieldDefs() liefert rohe Zeilen mit options_json (String), validateValue()
+    // braucht aber das geparste options-Array (sonst schlägt jede Auswahl fehl, siehe fieldDefOut()).
+    const defs = fields.listFieldDefs(db).map(fieldDefOut);
+    const v = fields.validateCustomFieldValues(defs, rawValues, { enforceRequired: true });
+    if (v.error) return { status: 400, error: v.error };
+    const now = Date.now();
+    const updated = db.transaction(() => {
+      db.prepare("UPDATE customers SET custom_json = ?, updated_at = ?, version = ? WHERE id = ?").run(JSON.stringify(v.value), now, nextVersion(db), row.id);
+      logChange(db, row.id, { actor, app, ts: now, summary: "Weitere Angaben geändert" });
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.updated", next, { actor }, { fields: ["Weitere Angaben"] });
+      return next;
+    })();
+    return { customer: updated };
   }
 
   function softDeleteCustomer(row, { actor = null, app = null } = {}) {
@@ -715,6 +741,17 @@ function createApp(options = {}) {
     res.json({ customer: customerOut(result.customer) });
   });
 
+  // Weitere Angaben (Zusatzfelder): wie Tags an einem Kunden vergeben jeder angemeldete Nutzer,
+  // nur die Definitionen selbst (Katalog, /api/fields unten) sind Administratoren vorbehalten.
+  app.put("/api/customers/:id/custom-fields", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = updateCustomFields(row, (req.body && req.body.values) || {}, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status || 400).json({ error: result.error });
+    res.json({ customer: customerOut(result.customer) });
+  });
+
   app.delete("/api/customers/:id", requireAdmin, (req, res) => {
     const ctx = ctxOf(req);
     const row = liveCustomer(req.params.id);
@@ -860,6 +897,78 @@ function createApp(options = {}) {
     }
   }
 
+  // --- Zusatzfelder: Definitionen (Katalog) ---------------------------------------------------------
+  // Wie Tags: lesen darf jeder (Kundenakte zeigt die Karte „Weitere Angaben", der Katalog nennt
+  // Bezeichnung/Typ/Pflicht für jedes Feld), ändern nur Administratoren. Gepflegt normalerweise aus
+  // den zentralen Einstellungen (settings, Reiter „Werkzeuge") über /api/internal/fields — dieselbe
+  // Aufteilung wie bei /api/tags oben.
+  function fieldDefOut(row) {
+    return {
+      id: row.id,
+      key: row.key,
+      label: row.label,
+      type: row.type,
+      options: fields.parseOptions(row.options_json),
+      required: !!row.required,
+      order: row.sort_order,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  function listFieldDefsRoute(req, res) {
+    res.json({ fields: fields.listFieldDefs(db).map(fieldDefOut) });
+  }
+
+  function createFieldDefRoute(req, res) {
+    const v = fields.validateFieldDef(req.body || {});
+    if (v.error) return res.status(400).json({ error: v.error });
+    const ctx = ctxOf(req);
+    const row = fields.createFieldDef(db, v.value);
+    logChange(db, null, { actor: ctx.actor, app: ctx.app || "customers", summary: `Zusatzfeld „${row.label}“ angelegt` });
+    res.status(201).json({ field: fieldDefOut(row) });
+  }
+
+  // Merge mit der vorhandenen Zeile (dieselbe Vorgehensweise wie updateTag oben): fehlende Felder im
+  // Rumpf bleiben unangetastet, der SCHLÜSSEL selbst wird nie neu vergeben (er steckt schon in
+  // custom_json jedes Kunden, der dieses Feld beantwortet hat).
+  function updateFieldDefRoute(req, res) {
+    const old = fields.getFieldDef(db, req.params.id);
+    if (!old) return res.status(404).json({ error: "Nicht gefunden" });
+    const b = req.body || {};
+    const merged = {
+      label: b.label !== undefined ? b.label : old.label,
+      type: b.type !== undefined ? b.type : old.type,
+      required: b.required !== undefined ? b.required : !!old.required,
+      options: b.options !== undefined ? b.options : fields.parseOptions(old.options_json),
+      order: b.order !== undefined ? b.order : old.sort_order,
+    };
+    const v = fields.validateFieldDef(merged);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const ctx = ctxOf(req);
+    const row = fields.updateFieldDef(db, old.id, v.value);
+    logChange(db, null, { actor: ctx.actor, app: ctx.app || "customers", summary: `Zusatzfeld „${row.label}“ geändert` });
+    res.json({ field: fieldDefOut(row) });
+  }
+
+  function deleteFieldDefRoute(req, res) {
+    const old = fields.getFieldDef(db, req.params.id);
+    if (!old) return res.status(404).json({ error: "Nicht gefunden" });
+    fields.deleteFieldDef(db, old.id);
+    const ctx = ctxOf(req);
+    logChange(db, null, { actor: ctx.actor, app: ctx.app || "customers", summary: `Zusatzfeld „${old.label}“ gelöscht` });
+    res.json({ ok: true });
+  }
+
+  app.get("/api/fields", listFieldDefsRoute);
+  app.post("/api/fields", requireAdmin, createFieldDefRoute);
+  app.put("/api/fields/:id", requireAdmin, updateFieldDefRoute);
+  app.delete("/api/fields/:id", requireAdmin, deleteFieldDefRoute);
+  app.get("/api/internal/fields", listFieldDefsRoute);
+  app.post("/api/internal/fields", createFieldDefRoute);
+  app.put("/api/internal/fields/:id", updateFieldDefRoute);
+  app.delete("/api/internal/fields/:id", deleteFieldDefRoute);
+
   function settingsOut() {
     return {
       numberPrefix: numberPrefix(db),
@@ -996,15 +1105,17 @@ function createApp(options = {}) {
   // --- Import und Export ----------------------------------------------------------------------------
   app.get("/api/export.csv", (req, res) => {
     const customers = listCustomers({ q: req.query.q, status: req.query.status, tag: req.query.tag, trash: false });
+    const activeFields = fields.listFieldDefs(db).map(fieldDefOut);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", 'attachment; filename="kunden.csv"');
-    res.send(customersToCsv(customers));
+    res.send(customersToCsv(customers, activeFields));
   });
 
   app.get("/api/import/template.csv", (req, res) => {
+    const activeFields = fields.listFieldDefs(db).map(fieldDefOut);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", 'attachment; filename="kunden-vorlage.csv"');
-    res.send(csvTemplate());
+    res.send(csvTemplate(activeFields));
   });
 
   // Die CSV kommt als Text (eine Datei kann deutlich größer als ein JSON-Formular sein), deshalb
@@ -1016,7 +1127,8 @@ function createApp(options = {}) {
     const dryRun = req.query.dryRun === "1" || req.query.dryRun === "true";
     const text = typeof req.body === "string" ? req.body : (req.body && typeof req.body.csv === "string" ? req.body.csv : "");
     if (!text.trim()) return res.status(400).json({ error: "Keine CSV-Daten empfangen" });
-    const parsed = parseCustomerCsv(text);
+    const activeFields = fields.listFieldDefs(db).map(fieldDefOut);
+    const parsed = parseCustomerCsv(text, activeFields);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
     const report = { dryRun, rows: parsed.value.rows.length, created: 0, skipped: 0, failed: 0, delimiter: parsed.value.delimiter, messages: [] };
@@ -1027,6 +1139,20 @@ function createApp(options = {}) {
         report.failed++;
         report.messages.push({ line: row._line, level: "error", name: row.name || "", text: v.error });
         continue;
+      }
+      // Zusatzfelder aus der CSV: Pflicht wird beim Import NICHT erzwungen (enforceRequired: false)
+      // — eine Massenliste, die ein neueres Pflichtfeld noch nicht kennt, soll trotzdem einlesbar
+      // bleiben; die Lücke zeigt sich dann in der Kundenakte. Typfehler (z. B. Text in einem
+      // Zahlenfeld) lassen die Zeile weiterhin scheitern.
+      let customFields = {};
+      if (row.customFields) {
+        const cv = fields.validateCustomFieldValues(activeFields, row.customFields, { enforceRequired: false });
+        if (cv.error) {
+          report.failed++;
+          report.messages.push({ line: row._line, level: "error", name: row.name || "", text: cv.error });
+          continue;
+        }
+        customFields = cv.value;
       }
       const norm = normalizeName(v.value.name);
       if (seen.has(norm)) {
@@ -1046,7 +1172,7 @@ function createApp(options = {}) {
         report.messages.push({ line: row._line, level: "ok", name: v.value.name, text: "Würde angelegt" });
         continue;
       }
-      const result = insertCustomer(v.value, { originApp: "import", actor: ctx.actor, app: "customers", number: row.number ? String(row.number).slice(0, 40) : null });
+      const result = insertCustomer({ ...v.value, customFields }, { originApp: "import", actor: ctx.actor, app: "customers", number: row.number ? String(row.number).slice(0, 40) : null });
       if (result.error) {
         report.failed++;
         report.messages.push({ line: row._line, level: "error", name: v.value.name, text: result.error });

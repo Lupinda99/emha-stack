@@ -38,6 +38,28 @@ function isEmpty(v) {
   return v == null || String(v).trim() === "";
 }
 
+// custom_json ist ein flaches Objekt Schlüssel -> Wert (lib/fields.js). Kaputtes JSON (sollte nicht
+// vorkommen, custom_json wird nur über validateCustomFieldValues() geschrieben) fällt auf {} zurück,
+// statt den Merge scheitern zu lassen.
+function parseCustomJson(json) {
+  try {
+    const obj = JSON.parse(json || "{}");
+    return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+function isEmptyCustomValue(v) {
+  return v == null || v === "";
+}
+// Bezeichnungen der aktuellen Feld-Definitionen, für die Vorschau. Ein Schlüssel ohne (mehr
+// vorhandene) Definition zeigt sich mit seinem rohen Namen — besser als ihn zu verschweigen.
+function fieldLabels(db) {
+  const map = new Map();
+  for (const r of db.prepare("SELECT key, label FROM field_defs").all()) map.set(r.key, r.label);
+  return map;
+}
+
 function loadPair(db, sourceId, targetId) {
   if (!sourceId || !targetId) return { error: "Quelle und Ziel erforderlich" };
   if (sourceId === targetId) return { error: "Quelle und Ziel sind derselbe Kunde" };
@@ -68,6 +90,13 @@ function mergePreview(db, sourceId, targetId) {
 
   const fieldsAdopted = ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
 
+  const sourceCustom = parseCustomJson(source.custom_json);
+  const targetCustom = parseCustomJson(target.custom_json);
+  const labels = fieldLabels(db);
+  const customFieldsAdopted = Object.entries(sourceCustom)
+    .filter(([key, value]) => !isEmptyCustomValue(value) && isEmptyCustomValue(targetCustom[key]))
+    .map(([key, value]) => ({ key, label: labels.get(key) || key, value }));
+
   const contacts = db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ? AND deleted_at IS NULL").get(source.id).n;
   const changes = db.prepare("SELECT COUNT(*) AS n FROM changes WHERE customer_id = ?").get(source.id).n;
 
@@ -78,6 +107,7 @@ function mergePreview(db, sourceId, targetId) {
       contactsMoved: contacts,
       tagsAdded,
       fieldsAdopted,
+      customFieldsAdopted,
       notesAppended: !isEmpty(source.notes),
       changesMoved: changes,
     },
@@ -101,6 +131,13 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     if (plan.tagsAdded.length) {
       const merged = parseTags(db.prepare("SELECT tags_json FROM customers WHERE id = ?").get(target.id).tags_json).concat(plan.tagsAdded);
       db.prepare("UPDATE customers SET tags_json = ? WHERE id = ?").run(JSON.stringify(merged), target.id);
+    }
+    // 2b. Zusatzfelder: nur die Schlüssel übernehmen, die beim Ziel leer waren (plan.customFieldsAdopted
+    // wurde genau danach gefiltert) — ein Feld, das das Ziel selbst schon beantwortet hat, bleibt so.
+    if (plan.customFieldsAdopted.length) {
+      const currentCustom = parseCustomJson(db.prepare("SELECT custom_json FROM customers WHERE id = ?").get(target.id).custom_json);
+      for (const f of plan.customFieldsAdopted) currentCustom[f.key] = f.value;
+      db.prepare("UPDATE customers SET custom_json = ? WHERE id = ?").run(JSON.stringify(currentCustom), target.id);
     }
     // 3. Notizen anhängen, mit Herkunftszeile — sonst weiß später niemand, woher der Absatz kommt.
     if (plan.notesAppended) {
@@ -128,11 +165,11 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
-    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s)` });
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)` });
     return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
   })();
 
   return { value: { target: result, plan } };
 }
 
-module.exports = { mergeCustomers, mergePreview, ADOPTABLE, parseTags };
+module.exports = { mergeCustomers, mergePreview, ADOPTABLE, parseTags, parseCustomJson };

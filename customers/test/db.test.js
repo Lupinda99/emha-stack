@@ -48,6 +48,16 @@ test("Migration 5 leert den gemerkten Kundenkontext, lässt die übrigen Einstel
   assert.ok(db.prepare("SELECT 1 FROM schema_version WHERE version = 5").get());
 });
 
+test("Migration 7 legt field_defs an (Zusatzfeld-Definitionen, Paket „customers-felder\")", () => {
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+  assert.ok(names.includes("field_defs"));
+  const cols = db.prepare("PRAGMA table_info(field_defs)").all().map((c) => c.name);
+  for (const c of ["id", "key", "label", "type", "options_json", "required", "sort_order", "created_at", "updated_at"]) {
+    assert.ok(cols.includes(c), `Spalte ${c} fehlt`);
+  }
+  assert.ok(db.prepare("SELECT 1 FROM schema_version WHERE version = 7").get());
+});
+
 test("migrate ist idempotent: zweiter Lauf ändert schema_version nicht", () => {
   const before = db.prepare("SELECT COUNT(*) AS n FROM schema_version").get().n;
   migrate(db);
