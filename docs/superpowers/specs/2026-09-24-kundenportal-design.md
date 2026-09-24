@@ -1,0 +1,421 @@
+# Kundenportal (`portal`) — Konzept und Sicherheitsentwurf (2026-09-24)
+
+Status: **Konzept, nichts gebaut.** Welle 5, Paket S des Ausbau-Playbooks. Grundlage:
+`docs/module/tickets.md` (Meldeformular `/f/`, Statuslink `/t/`, „Öffentliche Pfade“),
+`tickets/server.js` + `tickets/lib/db.js`, `caddy/Caddyfile`, Specs Kundenstamm (2026-09-21),
+Ops-Console (2026-09-22), Einstellungen (2026-09-23), `docs/ui-playbook.md`.
+
+Ziel: Ansprechpartner der betreuten Firmen sehen **ihre** Tickets, eröffnen neue und antworten —
+angemeldet per Magic-Link je Kontakt aus dem zentralen Kundenstamm. Alles andere ist „später“.
+
+---
+
+## 0. Ausgangslage (geprüft)
+
+| Baustein | Stand heute | Bedeutung fürs Portal |
+|---|---|---|
+| tickets `/f/<token>` | 1 Token je Kunde (192 Bit), legt Ticket an, Honeypot, 10/min je IP | bleibt; kein Konto nötig |
+| tickets `/t/<token>` | 1 Token je Ticket (192 Bit) in Eingangs-/Lösungsmail; zeigt nur öffentliche Kommentare, keine Anhänge | bleibt; Portal ist die „angemeldete“ Fassung |
+| tickets-Schema | `tickets.id`/`number` fortlaufend (INTEGER), `ticket_comments.internal` 0/1, `attachments.comment_id`, **kein** Kontaktbezug (nur `reporter_name/_email`) | braucht additive Spalten (§3, §8) |
+| tickets `/api/internal/*` | geprüft ausschließlich gegen `CUSTOMERS_INTERNAL_SECRET` (immer 404) | Portal-Endpunkte bekommen ein **eigenes** Secret |
+| customers | `contacts(id, customer_id, name, role, email, is_primary, deleted_at, version)`, `customers(status aktiv/inaktiv/interessent, deleted_at, merged_into)`, `GET /api/internal/lookup?email=` | Quelle der Identität; braucht Portal-Felder |
+| settings | `POST /api/internal/mail/send`, `/notify`, `/company/logo` (`SETTINGS_INTERNAL_SECRET`) | Mailversand, IT-Logo |
+| Caddy | `app_csp` (mit `form-action auth.<domain>`), `security_headers` (X-Frame-Options **SAMEORIGIN**), öffentliche `handle @public`-Zweige bei share/tickets/status/pass | Portal braucht eigenen, strengeren Block (§6) |
+| Accesslog | filtert Cookies/Authorization, **nicht** Tokens im Pfad | Login-Token nie in Pfad oder Query (§2) |
+
+---
+
+## 1. Architektur — Entscheidung: eigene App `portal`
+
+**Eigener Container `portal` (Node/Express, SQLite-Volume `portal_data`), eigener Host
+`portal.<DOMAIN>`, ohne Authentik.** Kein Teil von tickets.
+
+| Kriterium | Teil von tickets | **eigene App `portal`** |
+|---|---|---|
+| Angriffsfläche | Kundensitzungen im selben Prozess wie die komplette Mitarbeiter-API und die tickets-DB — ein Autorisierungsfehler legt alles offen | Portal kann nur, was die engen internen Endpunkte hergeben; Kompromittierung ≠ Vollzugriff |
+| Zweiter Nutzerkreis | Mischt SSO-Mitarbeiter und Kunden in einem `authUser()` | Getrennt: Portal kennt nur Kontakte, tickets nur Mitarbeiter |
+| Ausbau (Freigaben, Statusseite, Doku-Auszüge) | würde tickets zur Portal-App aufblähen | natürlicher Einstieg über alle Module |
+| Aufwand | kleiner | ein Container mehr, zwei Secrets mehr |
+
+**Warum nicht Authentik für Kunden?** Kunden-Identitäten im Mitarbeiter-IdP heißen: jede
+Gruppen-/Policy-Panne (Superuser-Bypass, Blueprint-Fehler) kann Kunden an Werkzeuge lassen;
+Kontakte leben im Kundenstamm, nicht in Authentik (Doppelpflege). Magic-Link ist klein genug für
+eine eigene, gut testbare Umsetzung.
+
+**Datenzugriff nur über interne, eng geschnittene Endpunkte, nie über fremde Datenbanken.**
+Portal hält nur eigene Daten: Login-Tokens, Sitzungen, Portal-Audit, Zähler für Rate-Limits.
+
+### 1.1 Geheimnisse (neu, im Bericht an den Orchestrator — nicht eigenmächtig in `.env`)
+
+| Variable | wer hält sie | Zweck |
+|---|---|---|
+| `PORTAL_INTERNAL_SECRET` | Caddy, portal | übliches App-Gate (Bauregel 13: Anfrage kam über Caddy) |
+| `PORTAL_API_SECRET` | portal, tickets, customers | **nur** für `/api/internal/portal/*` in tickets/customers und für Aufrufe customers → portal. Bewusst **nicht** `CUSTOMERS_INTERNAL_SECRET`: damit könnte ein kompromittiertes Portal den ganzen Kundenstamm lesen und schreiben |
+| `SETTINGS_INTERNAL_SECRET` | portal (vorhanden) | Mailversand, IT-Logo |
+
+Portal bekommt **nicht**: `CUSTOMERS_INTERNAL_SECRET`, `TICKETS_INTERNAL_SECRET`, Datenbank-Zugang,
+`ANTHROPIC_API_KEY`. Weitere Umgebung: `DOMAIN`, `BRAND_NAME`, `PORTAL_URL` (intern, Vorgabe
+`http://portal:3000`, für customers). Öffentliche Adresse wird aus `DOMAIN` gebaut.
+
+### 1.2 Interne Endpunkte (Felder-Whitelist — alles nicht Genannte wird nie ausgeliefert)
+
+**customers** (`X-Internal-Auth: PORTAL_API_SECRET`, eigene Prüfung vor der bestehenden `/api/internal`-Sperre, immer 404 bei Fehler):
+
+| Endpunkt | Antwort (vollständig) |
+|---|---|
+| `POST /api/internal/portal/login-candidates` `{email}` | `{candidates:[{contactId, customerId, customerName}]}` — nur Kontakte mit `deleted_at IS NULL`, `portal_access <> 'none'`, Kunde `status='aktiv'`, nicht gelöscht, nicht zusammengeführt, `portal_enabled=1`. Leere Liste statt 404 |
+| `GET /api/internal/portal/contacts/:id` | `{contactId, customerId, name, emailHash, access:'own'|'all', customer:{id, name, number, portalEnabled, status, deleted, mergedInto}}` — pro Portal-Anfrage aufgerufen (§2.4) |
+| `GET /api/internal/portal/customers/:id/logo` | Logo des Kunden (wie `/customers/:id/logo`), nur wenn Portal für den Kunden aktiv |
+
+**tickets** (`X-Internal-Auth: PORTAL_API_SECRET`; Identität als Header `X-Portal-Customer`
+(zentrale Kundenkennung), `X-Portal-Contact`, `X-Portal-Scope: own|all`, `X-Portal-Name`).
+tickets filtert **selbst** in SQL auf den Kunden (über `customers.central_id` +
+`VIS.activeCustomerSql`) und bei `own` zusätzlich auf `contact_central_id`:
+
+| Endpunkt | Ausgelieferte Felder |
+|---|---|
+| `GET /api/internal/portal/meta` | `{categories:[…], priorities:['normal','hoch'], maxFiles, maxBytes, types}` |
+| `GET /api/internal/portal/tickets?state=offen|erledigt&number=&page=` | je Ticket: `ref, label (T-1234), title, status, statusWord, priorityWord, category, createdAt, updatedAt, reporterName, mine` — max. 50 je Seite |
+| `GET /api/internal/portal/tickets/:ref` | obiges + `description`, `messages:[{von, body, createdAt, attachments:[{ref, filename, size}]}]` — **nur** `ticket_comments.internal = 0` |
+| `POST /api/internal/portal/tickets` | legt an (`source='portal'`), antwortet `{ref, label}` |
+| `POST /api/internal/portal/tickets/:ref/replies` (multipart) | öffentlicher Kommentar + Anhänge; öffnet Gelöstes wieder (wie `/t/`) |
+| `GET /api/internal/portal/attachments/:ref` | Datei-Stream, nur wenn `attachments.public = 1` und Ticket im Scope |
+
+**Nie** ausgeliefert: `id`, `customer_id`, `contract_id`, `assignee`, `team_id`, `created_by`,
+SLA-Felder, `source`, `device_ref_json`, `know_entry_*`, `public_token`, `reporter_email`,
+Tags, Checklisten, Verlauf (`ticket_events`), Zeiteinträge, Timer, Tätigkeiten, Material,
+Termine, interne Kommentare, nicht-öffentliche Anhänge, Benutzernamen von Mitarbeitern.
+Absender wie bei `/t/`: Mitarbeiter erscheinen als `BRAND_NAME`, der Kontakt selbst als „Sie“,
+Kollegen derselben Firma mit ihrem Kontaktnamen, fremde Mail-Absender als „Weitere Person“.
+Ein Test hält die Whitelist fest (Schlüsselmenge der Antwort == erwartete Menge).
+
+**portal** (für customers, `X-Internal-Auth: PORTAL_API_SECRET`):
+`POST /api/internal/contacts/:id/revoke` (alle Sitzungen + offenen Tokens löschen),
+`GET /api/internal/contacts/:id/activity` (Portal-Audit, §6.3), `POST /api/internal/contacts/:id/invite`
+(Einladungsmail = normaler Magic-Link mit anderem Text).
+
+---
+
+## 2. Identität und Anmeldung
+
+### 2.1 Ablauf
+
+1. `portal.<DOMAIN>/` → Adresse eingeben → `POST /api/login {email}`.
+2. Antwort **immer** `202 {ok:true}` mit demselben Text („Wenn die Adresse bei uns hinterlegt ist,
+   kommt in wenigen Minuten eine E-Mail.“) — egal ob bekannt, gesperrt, gedrosselt oder
+   Mailversand kaputt. Die eigentliche Arbeit (Kandidaten holen, Token, Mail) läuft **nach** der
+   Antwort in einer Warteschlange → keine Laufzeit-Unterschiede.
+3. Je Kandidat (Kontakt × Kunde) ein eigener Token; eine Mail mit einem Link je Firma, falls
+   dieselbe Adresse bei mehreren Kunden hinterlegt ist. Token ist an **Kontakt + Kunde + Adresse**
+   gebunden.
+4. Link: `https://portal.<DOMAIN>/anmelden#t=<token>` — Token im **Fragment**: erreicht weder
+   Server-Logs noch Accesslog noch `Referer`.
+5. Die Seite zeigt „Anmelden als <Name> für <Firma>“ und einen Knopf; erst der `POST /api/session
+   {token}` verbraucht den Token. **Grund:** Mail-Scanner (Defender Safe Links u. ä.) rufen Links
+   per GET vorab ab — ein GET darf nie einen Einmal-Token verbrauchen oder anmelden.
+
+### 2.2 Token
+
+| Eigenschaft | Festlegung |
+|---|---|
+| Entropie | 32 Byte aus `crypto.randomBytes` (256 Bit), base64url |
+| Speicherung | nur `SHA-256(token)`; Klartext nur in der Mail |
+| Gültigkeit | 15 Minuten |
+| Einmalig | `UPDATE login_tokens SET used_at=? WHERE hash=? AND used_at IS NULL AND expires_at>?` — genau eine Zeile oder Ablehnung |
+| Ungültig auch, wenn | ein neuerer Token für denselben Kontakt ausgestellt wurde (nur der jüngste gilt), der Kontakt/Kunde bei der Einlösung nicht mehr berechtigt ist, die Adresse sich geändert hat |
+| Fehlerbild | ein einziger Text „Der Link ist abgelaufen oder wurde schon benutzt.“ + Knopf „Neuen Link anfordern“ |
+
+### 2.3 Rate-Limits (Zähler in der Portal-DB, nicht nur im Speicher — ein Neustart darf sie nicht zurücksetzen)
+
+| Was | Grenze | bei Überschreitung |
+|---|---|---|
+| Login-Anfragen je IP | 10 / 15 min | weiterhin `202`, aber nichts passiert |
+| Login-Mails je Adresse | 3 / 15 min, 10 / Tag | weiterhin `202`, keine Mail |
+| Login-Mails gesamt (Schutzschalter) | 200 / Stunde | keine Mails, Hinweis an `admins` über `/api/internal/notify` |
+| Token-Einlösungen je IP | 20 / 15 min | `429` |
+| Neue Tickets je Kontakt | 10 / Stunde, 30 / Tag | `429` mit Klartext |
+| Antworten je Kontakt | 30 / Stunde | `429` |
+| Uploads je Kunde | 50 MB / Tag | `413` |
+
+IP ist die von Caddy gesetzte Client-Adresse (`trust proxy` nur für das Docker-Netz).
+
+### 2.4 Sitzungen
+
+| Eigenschaft | Festlegung |
+|---|---|
+| Kennung | 32 Byte zufällig, gespeichert als SHA-256 |
+| Cookie | `__Host-portal_sid`; `Secure; HttpOnly; SameSite=Lax; Path=/`, **ohne** `Domain` (nur dieser Host — die Mitarbeiter-Hosts sehen ihn nie) |
+| Laufzeit | 3 Tage ohne Aktivität, 14 Tage absolut |
+| Rotation | neue Kennung bei jeder Anmeldung; alte Sitzungen desselben Browsers werden gelöscht |
+| Bindung | `(contactId, customerId, emailHash)` |
+| Prüfung je Anfrage | Sitzung gültig **und** `GET /portal/contacts/:id` bei customers bestätigt: Kontakt nicht gelöscht, `access ≠ none`, `customerId` unverändert, `emailHash` unverändert, Kunde `aktiv`, nicht gelöscht, nicht zusammengeführt, Portal für Kunde an. Kein Cache → **Sperre wirkt sofort**. customers nicht erreichbar → `503`, nie „durchwinken“ |
+| Abmelden | „Abmelden“ (diese Sitzung), „Auf allen Geräten abmelden“ (alle Sitzungen des Kontakts); Mitarbeiter können dasselbe in der Kundenakte |
+| CSRF-Schutz | `SameSite=Lax` + `Origin`-Prüfung (muss exakt `https://portal.<DOMAIN>` sein) + Synchronizer-Token je Sitzung im Header `X-Portal-CSRF` für jede schreibende Anfrage; nur `application/json` bzw. `multipart/form-data` |
+
+Zweiter Faktor (Passkey oder TOTP je Kontakt, pro Kunde erzwingbar) ist **später** (Schritt nach
+v1); das Sitzungsmodell sieht dafür bereits ein Feld `aal` vor.
+
+### 2.5 Lebenszyklus-Fälle
+
+| Fall | Wirkung |
+|---|---|
+| Kunde **inaktiv** (`status='inaktiv'`) | nächste Anfrage `401`, Sitzung gelöscht; keine neuen Login-Mails |
+| Kunde im **Papierkorb** (`deleted_at`) | wie inaktiv; tickets antwortet ohnehin 404 (`VIS.guardCustomer`) |
+| Kunde **endgültig gelöscht** | customers-Pull in tickets purgt Tickets; portal löscht beim nächsten Aufräumlauf Sitzungen/Tokens und pseudonymisiert Audit der Kontakte dieses Kunden (customers ruft `revoke` beim Purge) |
+| Kunde **zusammengeführt** (`merged_into`) | alte Sitzungen ungültig (Kunde nicht mehr „live“); Anmeldung neu über den Zielkunden, sofern die Kontakte dorthin übernommen wurden. Tickets hängen nach dem Remap in tickets am Zielkunden |
+| Kontakt **gelöscht** | sofort `401`, `revoke` räumt Sitzungen und Tokens |
+| Kontakt-Adresse **geändert** | `emailHash` passt nicht → Sitzungen ungültig; neuer Login über die neue Adresse |
+| Kontakt **wechselt Firma** (anderer `customer_id`) | Bindung passt nicht → `401`; alte Tickets bleiben beim alten Kunden und sind für ihn nicht mehr sichtbar |
+| Portal für Kunde **abgeschaltet** / Zugang des Kontakts auf „kein“ | sofort `401` |
+
+---
+
+## 3. Autorisierung
+
+- **Mandantengrenze:** jede Ticket-Abfrage in tickets enthält `customer_id = <lokale Id zu X-Portal-Customer>`
+  **und** `VIS.activeCustomerSql`. Ein Ticket außerhalb des Scopes ergibt `404`, nie `403`.
+- **Sichtweite je Kontakt** (neu im Kundenstamm, `contacts.portal_access`):
+
+  | Wert | Bedeutung |
+  |---|---|
+  | `none` (Vorgabe) | kein Zugang |
+  | `own` | nur Tickets mit `contact_central_id = ich` |
+  | `all` | alle Tickets des Kunden (typisch: Hauptansprechpartner, Geschäftsführung) |
+
+  Zusätzlich je Kunde `customers.portal_enabled` (Vorgabe aus). Beides pflegt der Techniker in der
+  Kundenakte — dort, wo Kontakte ohnehin gepflegt werden.
+- **„Eigene“ Tickets** = `tickets.contact_central_id` (neu). Gesetzt bei: Anlage im Portal; E-Mail-
+  Eingang, wenn `lookup?email=` einen Kontakt liefert; manuell im Ticket („Ansprechpartner“).
+  **Nicht** automatisch aus dem offenen Formular `/f/` — dort ist die Adresse unbestätigt, sonst
+  könnte jeder mit dem Formularlink einem Kontakt Tickets „unterschieben“.
+- **Nie sichtbar:** interne Notizen, Zeitbuchungen, Tätigkeiten, Material, Reisezeit, Verlauf,
+  Zuständige, Teams, SLA-Fristen, Verträge, Geräte-/Wissensverknüpfungen, Tags.
+- **Anhänge:** neue Spalte `attachments.public` (Vorgabe 0). Öffentlich sind: Uploads des Kunden
+  (Portal/Mail) und Anhänge an öffentlichen Kommentaren („An Melder senden“). Anhänge am Ticket
+  selbst bleiben intern, bis ein Techniker sie freigibt.
+- **Keine fortlaufenden IDs nach außen:** neue Spalte `tickets.portal_ref` (UUIDv4, bei Bedarf
+  nachgetragen) und `attachments.portal_ref`. **Nicht** `public_token` wiederverwenden — der ist
+  selbst eine Berechtigung (`/t/`) und gehört nicht in Portal-Adressen und Browserverläufe. Die
+  Ticketnummer `T-1234` wird angezeigt (sie steht ohnehin in jeder Mail), ist aber nie Schlüssel
+  einer Abfrage außer als Filter innerhalb des Scopes.
+
+---
+
+## 4. Funktionen
+
+### v1 (klein)
+
+| Funktion | Details |
+|---|---|
+| Anmelden / Abmelden | §2 |
+| Ticketliste | Reiter „Offen“ / „Erledigt“, Suche nur nach Ticketnummer, Status **als Wort**, Seiten à 50 |
+| Ticketdetail | Titel, Beschreibung, Nachrichtenverlauf (öffentlich), öffentliche Anhänge zum Herunterladen |
+| Neues Ticket | Betreff (≤ 200), Beschreibung (≤ 10 000), Kategorie aus einer in tickets freigegebenen Liste (Vorgabe: „Störung“, „Anfrage“), Priorität nur `normal`/`hoch` (nie „kritisch“), bis 5 Anhänge |
+| Antworten | Text + bis 5 Anhänge; öffnet ein gelöstes Ticket wieder (wie `/t/` und Mail) |
+| Anhänge | Grenzen und Typliste **identisch zu tickets** (5 Dateien je Vorgang, 10 MB je Datei, Bilder/PDF/Office/txt/log/csv/zip, kein SVG, Endung **und** Inhaltstyp geprüft); Download immer `Content-Disposition: attachment` + `nosniff`. Virenscan: **offen** (Frage 4) |
+| Benachrichtigungen | Mail an den Kontakt bei öffentlicher Antwort und bei „gelöst“ — **ohne** Inhalt, nur „Neue Antwort zu T-1234 · <Titel>“ + Portal-Link (enthält kein Token). Mitarbeiter wie bisher über `N.notifyTicket` / `tickets.customer_reply` |
+| Sprache | Deutsch; alle Texte für Kunden, kein Fachjargon |
+| Aussehen | `tokens.css`, `dialog.js`, `.view-header`, Logos IT-Betrieb + Kunde, hell/dunkel |
+
+### Später (bewusst nicht v1)
+
+Gerät aus der Geräteakte beim Anlegen (braucht eigene Whitelist in doku — verschlüsselte Daten),
+Volltextsuche, Freigaben aus `share` („Ihre Dateien“), Statusseite aus `status`, Rechnungen/
+Leistungsnachweise als PDF, Wartungsfenster, Zufriedenheitsabfrage, zweiter Faktor, Englisch,
+eigene Kundendomain für das Portal.
+
+---
+
+## 5. Bedrohungsmodell (knapp)
+
+| Bedrohung | Szenario | Gegenmaßnahme |
+|---|---|---|
+| **S** Phishing mit echten Magic-Links | Angreifer fordert für Opfer einen Link an und verleitet es, ihn weiterzugeben, oder schiebt dem Opfer einen Link auf *sein* Konto unter (Login-CSRF) | Mailtext „Link nie weitergeben, wir fragen nie danach“; Bestätigungsseite zeigt **Name + Firma** vor dem Anmelden; 15 min, einmalig; Kopfzeile zeigt dauerhaft „Angemeldet als …“ |
+| **S** Weitergeleitete Mail | Kontakt leitet Login-Mail weiter | einmalig + 15 min; Benachrichtigungsmails enthalten nie ein Token; Audit „neue Anmeldung“ in der Kundenakte; Browserbindung als Option (Frage 3) |
+| **S** Mail-Konto des Kunden kompromittiert | Angreifer loggt sich als Kontakt ein | inhärent bei Magic-Link; begrenzt durch kurze Sitzungen, sofortige Sperre in der Kundenakte („Auf allen Geräten abmelden“, Zugang „kein“), Audit; später zweiter Faktor |
+| **S** Mail-Scanner verbraucht Link | Safe Links ruft GET vorab ab | GET verbraucht nie, erst POST nach Knopfdruck |
+| **T** CSRF | fremde Seite löst Antwort/Ticket aus | `SameSite=Lax`, `Origin`-Prüfung, Synchronizer-Token, nur JSON/multipart |
+| **T/I** XSS über Ticketinhalt | Mitarbeiter oder Mail-Absender schreibt `<script>` in Titel/Kommentar | Darstellung **nur als Text** (`textContent`, `white-space: pre-wrap`), kein HTML, kein Markdown in v1, keine automatische Verlinkung; CSP `script-src 'self'`, `style-src 'self'` (ohne `unsafe-inline` — neue App); Test „kein `innerHTML` in `portal/public`“ |
+| **T** Clickjacking | Portal im fremden Frame | `frame-ancestors 'none'` + `X-Frame-Options: DENY` (in Express gesetzt, **nicht** den Caddy-Block `security_headers` mit `SAMEORIGIN` importieren — Bauregel 10) |
+| **I** Konto-Aufzählung | Angreifer testet Adressen | immer `202` mit gleichem Text, Arbeit asynchron (gleiche Laufzeit), gleiche Grenzen für bekannte/unbekannte Adressen, Token-Fehler ohne Unterscheidung |
+| **I** IDOR | fremde Ticket-/Anhangskennung raten | opake `portal_ref` + Mandantenfilter in SQL in tickets; 404 statt 403 |
+| **I** Datenabfluss über Suche | Suche liefert fremde/interne Treffer | v1 nur Nummernfilter im Scope; spätere Textsuche nur Titel + öffentliche Kommentare im Scope, `LIKE`-Sonderzeichen maskiert, max. 50 |
+| **I** Logs | Tokens, Adressen, Inhalte in Logs | Token nur im Fragment/Body; Portal loggt keine Adressen/Inhalte (§6.2); Caddy filtert Cookies bereits |
+| **E** Brute Force | Tokens/Sitzungen raten | 256 Bit, Hash-Vergleich, Einlöse-Limit je IP |
+| **E** Portal kompromittiert | Angreifer übernimmt Container | eigenes `PORTAL_API_SECRET`, kein Kundenstamm-/DB-Zugriff, tickets erzwingt Mandantengrenze selbst; Rest-Risiko: Portal kann Kunden-Identität behaupten → wie ein Kontakt mit Zugang „alle“ bei **beliebigem** Kunden. Deshalb Endpunkte schmal, schreibend nur „Ticket/Antwort anlegen“, keine Lösch-/Änderungspfade |
+| **D** Spam-Relay | neue Tickets/Logins erzeugen Mails an Dritte | Mails gehen **nur** an hinterlegte Kontaktadressen und an Mitarbeiter; keine freien Empfänger-, CC- oder „Kopie an“-Felder; kein Nutzertext in Kundenmails; Limits §2.3 + Schutzschalter |
+| **D** Speicher füllen | Uploads | Tages-Kontingent je Kunde, Grenzen je Datei/Vorgang |
+| **R** Abstreitbarkeit | „das war ich nicht“ | Audit je Anmeldung/Aktion (§6.3), Verlaufseintrag im Ticket mit Kontaktnamen |
+
+Hinweis: Portal und Mitarbeiter-Apps liegen auf derselben registrierbaren Domain („same-site“).
+`SameSite` schützt die Mitarbeiter-Apps deshalb **nicht** vor Anfragen aus dem Portal — die
+vorhandenen CSRF-Sperren der Apps sind hier die Absicherung, und ein XSS im Portal ist darum
+doppelt teuer (strenge CSP ist Pflicht). Eine eigene Domain fürs Portal wäre die stärkere
+Trennung (Frage 1).
+
+---
+
+## 6. Betrieb
+
+### 6.1 Caddy
+
+```
+portal.{$DOMAIN} {
+	import accesslog
+	import security_headers_hsts_only   # Rest setzt Express (Bauregel 10), KEIN SAMEORIGIN
+	import hardening
+	import strip_client_identity         # X-Authentik-*, X-Internal-Auth, X-Actor von außen weg
+	import perf
+	import shared_assets                 # tokens.css, dialog.js, Branding
+	# kein console_api, kein forward_auth, kein app_csp (dessen form-action auth.<domain> braucht das Portal nicht)
+
+	@internal path /api/internal/*
+	handle @internal {
+		respond 404
+	}
+	handle {
+		reverse_proxy portal:3000 {
+			header_up X-Internal-Auth {env.PORTAL_INTERNAL_SECRET}
+		}
+	}
+}
+```
+
+Header aus Express: `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src
+'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self';
+frame-ancestors 'none'; base-uri 'none'; object-src 'none'`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: no-store` für alle `/api/*`.
+tickets und customers bekommen **keine** neuen öffentlichen Pfade.
+
+Ausnahmen von den Bauregeln (bewusst): kein Assistant-Widget, kein Mitarbeiter-Kontomenü,
+keine `data-link`-Verweise auf Mitarbeiter-Apps. `scripts/test/ui-conventions.test.js` braucht dafür
+eine Ausnahme wie bei `know` — nur für diese beiden Punkte, alle anderen Regeln gelten.
+
+### 6.2 Logging
+
+Portal protokolliert: Zeit, Route, Status, Dauer, Kontakt-**Kennung** (keine Adresse, kein Name,
+keine Inhalte, keine Tokens, keine Dateinamen). Login-Anfragen: nur „angefordert“ und ob eine Mail
+rausging, ohne Adresse. Caddy-Accesslog unverändert (Token steht nie im Pfad).
+
+### 6.3 Audit
+
+| Wo | Was |
+|---|---|
+| Portal-DB `audit` | Anmeldung, Abmeldung, „überall abmelden“, Ticket angelegt, Antwort, Download — mit Kontakt-Kennung, Kunde, Zeit, IP gekürzt auf /24 bzw. /48 |
+| Kundenakte (customers, über `portal /api/internal/contacts/:id/activity`) | „Portal-Aktivität“ je Kontakt: letzte Anmeldungen und Aktionen |
+| Ticketakte (tickets, Verlauf) | `portal_created`, `portal_reply`, `portal_download` mit Kontaktname — sichtbar für Mitarbeiter, nie für Kunden |
+
+### 6.4 DSGVO
+
+- Portalkonto = Kontakt im Kundenstamm; es gibt keine eigenen Stammdaten im Portal.
+- **Löschung:** Kontakt löschen → `revoke` (Sitzungen, Tokens sofort), Audit-Einträge werden
+  pseudonymisiert (Kontakt-Kennung → „gelöschter Kontakt“). Endgültiges Löschen eines Kunden
+  räumt alles seines Mandanten.
+- **Aufbewahrung:** Tokens 1 Tag nach Ablauf, Sitzungen bei Ablauf, Audit 180 Tage, Rate-Limit-
+  Zähler 2 Tage. Aufräumlauf stündlich.
+- **Auskunft:** Kundenakte bietet „Portal-Aktivität exportieren“ (CSV) je Kontakt; Ticketinhalte
+  kommen wie bisher aus tickets.
+- Datenschutzhinweis-Link im Portal-Fuß (Text liefert der Betreiber, konfigurierbar in settings →
+  Unternehmen).
+
+### 6.5 Whitelabel und Branding
+
+`DOMAIN`, `BRAND_NAME` aus der Umgebung, kein Hostname im Code. IT-Logo über
+`lib/stack-branding.js` (byteidentische Kopie, Eintrag in `settings/test/client-copies.test.js`),
+Kundenlogo über `customers /api/internal/portal/customers/:id/logo`; das Portal liefert beide unter
+eigenen, sitzungsgebundenen Pfaden aus (`/logo/it`, `/logo/kunde`). Theme-Cookie wie überall
+(`theme.js`, Basisdomain).
+
+### 6.6 Backup, Installer
+
+Neues Volume `portal_data` in den Backup-Umfang (die CI prüft den Umfang), Dienst in
+`install.sh`/`update.sh`, Handbuch `docs/module/portal.md` mit Tabelle „Öffentliche Pfade und was
+sie preisgeben“ wie bei tickets.
+
+---
+
+## 7. Abgrenzung zu `/f/` und `/t/` — Entscheidung: behalten und verzahnen
+
+| | `/f/<token>` Meldeformular | `/t/<token>` Statuslink | Portal |
+|---|---|---|---|
+| Zielgruppe | jeder Mitarbeiter des Kunden, ohne Konto | der Melder eines Tickets | freigeschaltete Kontakte |
+| Berechtigung | Besitz des Formularlinks | Besitz des Ticketlinks | Magic-Link + Sitzung |
+| Sieht | nichts | ein Ticket | eigene oder alle Tickets des Kunden |
+
+Ersetzen wäre falsch: `/t/`-Links stehen in verschickten Mails und müssen gültig bleiben, `/f/`
+ist die Hürde-null-Meldung für Leute ohne Portalzugang.
+
+Migrationspfad:
+1. v1: beide unverändert. Tickets aus dem Portal bekommen weiterhin ein `public_token`, die Mails
+   verlinken aber aufs Portal, wenn Ticket einen Kontakt hat und der Kunde das Portal nutzt.
+2. `/t/`-Seite zeigt bei Kunden mit aktivem Portal den Hinweis „Alle Ihre Vorgänge im Kundenportal“
+   (Link ohne Token).
+3. Später je Kunde wählbar „Meldeformular durch Portal ersetzen“: `/f/` leitet dann auf die
+   Portal-Anmeldung um (die Abschaltung je Kunde gibt es heute schon).
+
+---
+
+## 8. Umsetzungsplan (einzeln deploybar, jeder Schritt ohne sichtbare Wirkung für Kunden, bis Schritt 2 ein Kunde freigeschaltet wird)
+
+### Schritt 1 — Datenbasis in customers und tickets
+- customers (additive Migration): `customers.portal_enabled INTEGER DEFAULT 0`,
+  `contacts.portal_access TEXT DEFAULT 'none'`; Kundenakte: Schalter „Kundenportal“ je Kunde,
+  Auswahl „Portalzugang: kein / eigene / alle Tickets“ je Kontakt; Endpunkte aus §1.2 (customers).
+- tickets (additive Migration): `tickets.portal_ref`, `tickets.contact_central_id`,
+  `attachments.public`, `attachments.portal_ref`, Quelle `portal`; Nachtrag `portal_ref` für
+  Bestand; `contact_central_id` im Mail-Eingang setzen; Feld „Ansprechpartner“ in der Ticketakte;
+  Schalter „für Kunden sichtbar“ an Anhängen; Endpunkte aus §1.2 (tickets) mit `PORTAL_API_SECRET`.
+- Tests: Whitelist-Schlüsselmengen, Mandantenfilter, `own`/`all`, interne Kommentare/Anhänge nie
+  enthalten, falsches/fehlendes Secret → 404, `CUSTOMERS_INTERNAL_SECRET` öffnet die Portal-
+  Endpunkte **nicht** (und umgekehrt), Kunde inaktiv/Papierkorb → 404, Migration auf Wegwerf-Kopie.
+
+### Schritt 2 — App `portal`: Anmeldung und Lesen
+- Container, Volume, Caddy-Block (§6.1), Header, Magic-Link, Sitzungen, Rate-Limits, Audit,
+  Ticketliste + Detail + Download, Logos, hell/dunkel.
+- Tests: gleiche Antwort und Laufzeit für bekannte/unbekannte Adresse; Token einmalig, abgelaufen,
+  „nur jüngster gilt“; GET auf `/anmelden` verbraucht nichts; Token von Kontakt A nie für Kunde B;
+  Cookie-Attribute; Sperre sofort bei inaktiv/Papierkorb/zusammengeführt/Kontakt gelöscht/Adresse
+  geändert/Firmenwechsel/Zugang „kein“; customers down → 503; IDOR mit fremder `portal_ref` → 404;
+  `/api/internal/*` über Caddy → 404; gefälschte `X-Authentik-*`-Header wirkungslos; CSP/
+  X-Frame-Options/`no-store` geprüft; Logs enthalten weder Adresse noch Token (Log-Capture-Test);
+  kein `innerHTML` im Portal-Frontend; ui-conventions grün; Pilot mit einem Demo-Kunden.
+
+### Schritt 3 — Schreiben: neues Ticket, Antworten, Anhänge, Mails
+- Anlage, Antwort, Upload (Grenzen wie tickets), Benachrichtigungsmails ohne Inhalt,
+  Verlaufseinträge in der Ticketakte, Limits §2.3.
+- Tests: CSRF (fehlendes Token, fremder `Origin`) → 403; XSS-Nutzlast in Titel/Text wird als Text
+  angezeigt (Playwright: kein Skript läuft); Priorität „kritisch“/unbekannte Kategorie → 400;
+  SVG/EXE/falscher Inhaltstyp → 400; Download `attachment` + `nosniff`; Limits greifen; Mails nur an
+  hinterlegte Adresse, ohne Nutzertext; gelöstes Ticket wird durch Antwort wieder offen.
+
+### Schritt 4 — Verwaltung, DSGVO, Verzahnung
+- Kundenakte: „Einladung senden“, „Auf allen Geräten abmelden“, „Portal-Aktivität“ + CSV;
+  Aufräumlauf/Aufbewahrung; Pseudonymisierung bei Kontaktlöschung; `/t/`-Hinweis aufs Portal;
+  Mail-Links aufs Portal; `seed-demo.js` (Portal-Zugänge für Demo-Kontakte); Handbuch
+  `docs/module/portal.md`; Backup-Umfang; Installer.
+- Tests: `revoke` löscht Sitzungen sofort; Aufbewahrung löscht nach Frist; Export enthält nur
+  diesen Kontakt; Purge eines Kunden räumt Portal-Daten; Backup-Umfang-Test grün.
+
+Danach: externer Sicherheitsblick (Opus-Review + ZAP-Baseline gegen Staging) vor Freischaltung
+echter Kunden — Portal ist nach share die zweite öffentliche App mit Schreibrechten.
+
+---
+
+## 9. Offene Fragen an den Betreiber (mit Empfehlung)
+
+1. **Adresse des Portals:** `portal.<DOMAIN>` oder eine eigene Domain (z. B. `support.<firma>.de`)?
+   → **Empfehlung:** v1 `portal.<DOMAIN>`; eigene Domain später als Option (stärkere Trennung von
+   den Mitarbeiter-Apps, siehe Hinweis in §5).
+2. **Vorgabe beim Freischalten eines Kontakts:** → **Empfehlung:** Portal je Kunde standardmäßig
+   aus; beim Einschalten bekommt der Hauptansprechpartner (`is_primary`) „alle Tickets“, alle
+   anderen „kein“ — Techniker schaltet weitere gezielt auf „eigene“ oder „alle“.
+3. **Link an den anfordernden Browser binden?** (Schutz gegen weitergeleitete/abgefangene Links,
+   kostet Komfort: am PC angefordert, am Handy geklickt geht dann nicht) → **Empfehlung:** v1 ohne
+   Bindung, dafür Bestätigungsseite, 15 min, einmalig, Audit; zweiter Faktor (Passkey) als nächste
+   Stufe, pro Kunde erzwingbar.
+4. **Virenscan für Kunden-Uploads?** (ClamAV-Container ≈ 1–1,5 GB RAM bei 8 GB Server) →
+   **Empfehlung:** v1 ohne Scan, aber mit Typ-Whitelist wie tickets, kein SVG, Download nur als
+   Datei; ClamAV nachziehen, sobald RAM da ist oder der erste echte Kunde es verlangt.
+5. **Sitzungsdauer** 3 Tage Leerlauf / 14 Tage absolut — passt das zu euren Kunden? →
+   **Empfehlung:** so lassen; bei Kunden mit sensiblen Daten später per Kundeneinstellung kürzen.
