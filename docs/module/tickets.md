@@ -649,6 +649,20 @@ den Papierkorb des Kundenstamms, antworten **alle** öffentlichen Pfade mit 404.
 braucht dafür einen `@public`-Matcher auf
 `/f/* /form.css /form.js /t/* /status.css /status.js /api/public/*`.
 
+### Kundenportal (`/api/internal/portal/*`)
+
+Seit 2026-09-24 (Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`, Schritt 1+2):
+eigene, **nur lesende** interne Endpunkte für die App `portal` (Ticketliste, Ticketdetail,
+Anhang-Download), Geheimnis `PORTAL_API_SECRET` — bewusst getrennt von `CUSTOMERS_INTERNAL_SECRET`
+oben und von der übrigen internen API (immer 404, nie 403, bei falschem/fehlendem Secret). Jede
+Abfrage filtert in SQL auf `customers.central_id` (→ lokale `customer_id`) und bei Zugang „eigene
+Tickets" zusätzlich auf `tickets.contact_central_id`. Ausgeliefert wird ausschließlich eine feste
+Feldliste (nie Zuständige, Zeiten, interne Notizen/Anhänge, Verträge, `public_token`); nach außen
+zählen opake Kennungen (`tickets.portal_ref`, `attachments.portal_ref`, UUIDv4), nie die
+fortlaufende Ticketnummer. Implementierung: `lib/portal-internal.js`, Details siehe
+`docs/module/portal.md`. Schreibende Endpunkte (Ticket anlegen, antworten) sind Schritt 3 und noch
+nicht gebaut.
+
 ## Umgebungsvariablen
 
 | Variable | Pflicht | Bedeutung |
@@ -657,6 +671,7 @@ braucht dafür einen `@public`-Matcher auf
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich **und** für die internen Aufrufe zu `doku` (Geräte), `know` (Wissenseinträge) und `runbooks` (Runbook-Vorschlag/-Start); leer = Abgleich komplett aus, Kunden bleiben lokal, Geräte-/Wissens-/Runbook-Baustein ausgeblendet |
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
+| `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, nur lesend); leer = diese Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |
 | `RUNBOOKS_URL` | optional (Standard `http://runbooks:3000`) | Basis-URL von runbooks für Vorschlag, Start und Fortschritt (`lib/runbooks-client.js`) |

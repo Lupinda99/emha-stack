@@ -52,6 +52,7 @@ const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
+const PORTAL_INTERNAL = require("./lib/portal-internal");
 const VIEWS = require("./lib/saved-views");
 const TXT = require("./lib/text-templates");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
@@ -201,6 +202,14 @@ function createApp() {
     const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 20));
     res.json({ results: CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL }) });
   });
+
+  // Kundenportal (Spec §1.2, Schritt 1+2): nur lesende Endpunkte, eigenes Geheimnis
+  // PORTAL_API_SECRET, in lib/portal-internal.js geprüft — NICHT INTERNAL_SECRET (das App-Gate
+  // hinter Caddy, siehe unten) und nicht CUSTOMERS_INTERNAL_SECRET (consoleAuthOk oben). Muss VOR
+  // der allgemeinen INTERNAL_SECRET-Sperre weiter unten registriert werden, sonst würde die den
+  // Aufruf des Portal-Containers (der TICKETS_INTERNAL_SECRET gar nicht kennt) schon abweisen,
+  // bevor der eigene Router überhaupt prüfen kann — dasselbe Muster wie die Endpunkte oben.
+  PORTAL_INTERNAL.registerPortalRoutes(app, { db, attachmentsDir: ATTACHMENTS_DIR, userDisplayNames, brandName: BRAND_NAME });
 
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
@@ -871,14 +880,19 @@ function createApp() {
     if (badTeam) return { error: badTeam, status: 400 };
     const insert = db.prepare(
       `INSERT INTO tickets (number, customer_id, contract_id, title, description, status, priority, category, assignee, team_id,
-         reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         reporter_name, reporter_email, source, due_at, sla_response_due_at, sla_resolve_due_at, created_by, public_token, portal_ref,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'neu', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     const id = db.transaction(() => {
       const number = nextTicketNumber(db);
+      // contact_central_id bleibt hier NULL: das Setzen ist Schritt 3/4 (Portal-Anlage, Mail-
+      // Abgleich, manuelles Feld "Ansprechpartner") — nie automatisch aus diesem offenen Formular
+      // (Spec §3: eine unbestätigte Adresse darf niemandem Tickets "unterschieben").
       const info = insert.run(
         number, customer.id, contract ? contract.id : null, value.title, value.description, value.priority, value.category, value.assignee, teamId,
-        value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(), now, now
+        value.reporterName, value.reporterEmail, source, value.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
+        crypto.randomUUID(), now, now
       );
       const ticketId = info.lastInsertRowid;
       addEvent(ticketId, actor, "created", { source, priority: value.priority }, now);
@@ -1033,8 +1047,8 @@ function createApp() {
     const relative = A.writeBuffer(ATTACHMENTS_DIR, ticketId, content);
     if (!relative) return null;
     const info = db
-      .prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(ticketId, commentId || null, filename, mime, size, relative, uploadedBy || null, now);
+      .prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, portal_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(ticketId, commentId || null, filename, mime, size, relative, uploadedBy || null, crypto.randomUUID(), now);
     return { id: info.lastInsertRowid };
   }
 
@@ -2928,7 +2942,7 @@ function createApp() {
     if (files.length === 0) return res.status(400).json({ error: "Keine Datei ausgewählt" });
     const u = authUser(req);
     const now = Date.now();
-    const insert = db.prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const insert = db.prepare("INSERT INTO attachments (ticket_id, comment_id, filename, mime, size, path, uploaded_by, portal_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const created = [];
     for (const f of files) {
       const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
@@ -2937,7 +2951,7 @@ function createApp() {
         continue;
       }
       const relative = path.relative(ATTACHMENTS_DIR, f.path).split(path.sep).join("/");
-      const info = insert.run(row.id, null, verdict.filename, verdict.mime, f.size, relative, u.username || null, now);
+      const info = insert.run(row.id, null, verdict.filename, verdict.mime, f.size, relative, u.username || null, crypto.randomUUID(), now);
       created.push(db.prepare("SELECT * FROM attachments WHERE id = ?").get(info.lastInsertRowid));
     }
     if (created.length === 0) return res.status(400).json({ error: "Keine der Dateien ist erlaubt" });

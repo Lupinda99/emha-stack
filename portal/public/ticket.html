@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Vorgang -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <p class="crumb"><a href="/tickets.html">&larr; Meine Vorgänge</a></p>
+    <h1 id="ticket-title">Vorgang</h1>
+    <p id="ticket-meta" class="muted"></p>
+  </div>
+
+  <div id="ticket-body" class="stack" hidden>
+    <div class="card">
+      <p id="ticket-description" class="pre-wrap"></p>
+    </div>
+
+    <h2>Verlauf</h2>
+    <div id="messages" class="stack"></div>
+  </div>
+
+  <div id="ticket-error" class="callout callout-danger" hidden>
+    <p id="ticket-error-text">Diesen Vorgang gibt es nicht (mehr).</p>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script src="/ticket.js"></script>
+</body>
+</html>

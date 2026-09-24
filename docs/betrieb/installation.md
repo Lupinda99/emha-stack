@@ -37,9 +37,12 @@ Jede App liegt unter `<app>.<domain>`, das Dashboard selbst unter `<domain>`, SS
 | runbooks | `runbooks.<domain>` | Abläufe als Checkliste (Onboarding, Offboarding, Wartung) mit Vorlagen, Durchläufen und Nachweis ([docs/module/runbooks.md](../module/runbooks.md)) |
 | emergency | `emergency.<domain>` | IT-Notfallhandbuch und Notfallkarte je Kunde, druckfertig ([docs/module/emergency.md](../module/emergency.md)) |
 | settings | `settings.<domain>` | Einstellungen: eigene Benachrichtigungen (alle); für Administratoren Unternehmensdaten, zentraler E-Mail-Konnektor (SMTP/IMAP oder Microsoft 365), Benutzer & Rechte über die Authentik-API, Protokoll |
+| portal | `portal.<domain>` | Kundenportal: Ansprechpartner der betreuten Firmen sehen ihre Tickets, angemeldet per Magic-Link statt Authentik ([docs/module/portal.md](../module/portal.md)) |
 
-Jede App steht hinter Authentik-SSO (Forward-Auth über Caddy); Anmeldung und Benutzerverwaltung
-laufen ausschließlich über `auth.<domain>`.
+Jede App außer `portal` steht hinter Authentik-SSO (Forward-Auth über Caddy); Anmeldung und
+Benutzerverwaltung laufen ausschließlich über `auth.<domain>`. `portal` ist bewusst die einzige
+Ausnahme: seine Nutzer sind Kunden, keine Authentik-Konten — siehe
+[docs/module/portal.md](../module/portal.md).
 
 ## Anforderungen
 

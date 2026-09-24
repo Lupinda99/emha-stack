@@ -12,7 +12,9 @@ const path = require("path");
 // Alle sind angebunden: eine fehlende Kopie ist ein Fehler. runbooks seit Paket J (Ausbau-Runde
 // 2026-09-24, Benachrichtigung bei automatisch gestarteten Durchläufen). sites seit Paket P
 // (Ausbau-Runde 2026-09-24, Kontaktformular je Kunden-Website über den zentralen Konnektor).
-const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites"];
+// portal seit dem Kundenportal (2026-09-24, Schritt 2): Versand der Anmeldemails über den
+// zentralen Konnektor, wie jede andere App.
+const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites", "portal"];
 const CANONICAL = path.join(__dirname, "..", "client", "stack-mail.js");
 const REPO = path.join(__dirname, "..", "..");
 
@@ -25,7 +27,7 @@ test("client/stack-mail.js exportiert die vereinbarten Namen", () => {
   for (const name of ["mailStatus", "sendMail", "notify"]) assert.equal(typeof mod[name], "function", name);
 });
 
-test("Kopien in tickets/status/share/doku/go/runbooks/sites sind byteweise identisch", (t) => {
+test("Kopien in tickets/status/share/doku/go/runbooks/sites/portal sind byteweise identisch", (t) => {
   if (!repoAvailable()) {
     t.skip("Repo liegt nicht daneben (Image-Kontext)");
     return;
@@ -38,8 +40,11 @@ test("Kopien in tickets/status/share/doku/go/runbooks/sites sind byteweise ident
   }
 });
 
-// stack-branding.js (Logos in PDFs, Ausbau-Playbook 2026-09-24 Paket A): gleiche Regel.
-const BRANDING_APPS = ["customers", "doku", "tickets", "know", "lookup", "status", "runbooks", "emergency"];
+// stack-branding.js (Logos in PDFs, Ausbau-Playbook 2026-09-24 Paket A): gleiche Regel. portal seit
+// dem Kundenportal (2026-09-24): nur das Firmenlogo (createBranding().companyLogo()) — das
+// Kundenlogo holt portal über den eigenen, sitzungsgebundenen internen Pfad in customers, nicht
+// über diese Datei (die kennt kein PORTAL_API_SECRET).
+const BRANDING_APPS = ["customers", "doku", "tickets", "know", "lookup", "status", "runbooks", "emergency", "portal"];
 const BRANDING = path.join(__dirname, "..", "client", "stack-branding.js");
 
 test("client/stack-branding.js exportiert die vereinbarten Namen und prüft Logos", () => {

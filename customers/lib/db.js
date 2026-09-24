@@ -206,6 +206,20 @@ const MIGRATIONS = [
   // Administratoren — Werte stehen weiter in customers.custom_json (das gibt es schon seit dem
   // Grundschema, nur ohne Oberfläche).
   { version: 7, up: (db) => { db.exec(FIELD_DEFS_SCHEMA); } },
+  // 2026-09-24: Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md,
+  // Entscheidungen des Betreibers, Schritt 1). Portal je Kunde standardmäßig AUS; Zugang je
+  // Kontakt standardmäßig "kein" — ein bestehender Kontakt bekommt also nie stillschweigend
+  // Zugriff, nur weil das Portal für seinen Kunden eingeschaltet wird (das setzt die App-Logik
+  // beim Einschalten gezielt für den Hauptansprechpartner). Rein additiv.
+  {
+    version: 8,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN portal_enabled INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE contacts ADD COLUMN portal_access TEXT NOT NULL DEFAULT 'none';
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

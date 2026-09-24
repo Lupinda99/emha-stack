@@ -152,7 +152,7 @@ test("Migration ist idempotent und ergänzt die Sync-Spalten additiv", () => {
   // (Zeitarten, Spalten an time_entries/contracts), 7 Reisezeit, 8 Materialien, 9 Planung, 10 Einsatz-
   // protokoll, 11 gespeicherte Ansichten, 12 Textvorlagen, 13 know_entry_id/-url (Paket B
   // "know-aus-ticket") — alle rein additiv.
-  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   const ticketCols = db.prepare("PRAGMA table_info(tickets)").all().map((c) => c.name);
   for (const col of ["public_token", "device_ref_json"]) assert.ok(ticketCols.includes(col), `Spalte ${col} fehlt`);
 });

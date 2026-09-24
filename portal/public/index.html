@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand"><img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden></span>
+  <nav aria-label="Darstellung">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Kundenportal</h1>
+    <p>Melden Sie sich mit Ihrer hinterlegten E-Mail-Adresse an. Sie bekommen einen Anmeldelink per E-Mail -- ein Passwort brauchen Sie nicht.</p>
+  </div>
+  <div class="card card-narrow">
+    <form id="login-form" class="stack" novalidate>
+      <div class="field">
+        <label for="email">E-Mail-Adresse</label>
+        <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
+        <p class="field-error" id="email-error"></p>
+      </div>
+      <button type="submit" class="btn btn-primary" id="login-submit">Anmeldelink anfordern</button>
+    </form>
+    <div id="login-result" class="callout callout-ok" hidden></div>
+  </div>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+// portal — Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Anmeldung
+// per Magic-Link (kein Authentik, kein Konto außer dem Kontakt im zentralen Kundenstamm),
+// Ticketliste und -detail NUR LESEN (Schritt 2 -- Anlegen/Antworten ist Schritt 3, absichtlich
+// nicht Teil dieser Version). Öffentlich erreichbar, ohne SSO -- deshalb die strengsten Header und
+// die knappste Fläche im ganzen Stack.
+"use strict";
+const express = require("express");
+const crypto = require("crypto");
+const path = require("path");
+
+const { getDb } = require("./lib/db");
+const { normalizeEmail } = require("./lib/tokens");
+const sessions = require("./lib/sessions");
+const redeem = require("./lib/redeem");
+const loginFlow = require("./lib/login-flow");
+const RL = require("./lib/ratelimit");
+const audit = require("./lib/audit");
+const customersClient = require("./lib/customers-client");
+const ticketsClient = require("./lib/tickets-client");
+const stackMail = require("./lib/stack-mail");
+const { createBranding } = require("./lib/stack-branding");
+
+const DOMAIN = process.env.DOMAIN || "localhost";
+const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || `https://portal.${DOMAIN}`).replace(/\/+$/, "");
+const SESSION_COOKIE = "__Host-portal_sid";
+const EMAIL_MAX = 254;
+
+// Dieselbe Prüfung wie customers/settings/server.js: Sec-Fetch-Site zuerst (fälschungssicher),
+// sonst Origin gegen den tatsächlichen Host. Kein Header von beiden ⇒ kein Browser-Formular
+// (Server-zu-Server, Tests) ⇒ bleibt erlaubt.
+function crossSite(req) {
+  const site = String(req.get("sec-fetch-site") || "").toLowerCase();
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = req.get("origin");
+  if (!origin) return false;
+  try {
+    const host = String(req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    return !host || new URL(origin).host.toLowerCase() !== host;
+  } catch {
+    return true;
+  }
+}
+
+function timingSafeEq(a, b) {
+  const ba = Buffer.from(String(a || ""));
+  const bb = Buffer.from(String(b || ""));
+  return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
+}
+
+function setCookie(res, value, maxAgeMs) {
+  const parts = [`${SESSION_COOKIE}=${value}`, "Path=/", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${Math.floor(maxAgeMs / 1000)}`];
+  res.append("Set-Cookie", parts.join("; "));
+}
+function clearCookie(res) {
+  res.append("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+}
+function readCookie(req) {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const name = part.slice(0, eq).trim();
+    if (name === SESSION_COOKIE) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+function createApp(options = {}) {
+  const app = express();
+  const db = options.db || getDb();
+  const branding = createBranding({ app: "portal" });
+
+  ["get", "post", "put", "patch", "delete"].forEach((method) => {
+    const original = app[method].bind(app);
+    app[method] = (routePath, ...handlers) => {
+      const wrapped = handlers.map((h) => (typeof h === "function" && h.length < 4 ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next) : h));
+      return original(routePath, ...wrapped);
+    };
+  });
+
+  // Unauthenticated liveness probe, container-local only (siehe lookup/server.js) -- vor dem
+  // Internal-Auth-Gate, braucht deshalb keinen Header.
+  app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+  // --- Bauregel 13: Internal-Auth-Middleware als ERSTE Middleware jeder App -----------------------
+  // Ohne eigene Anmeldung (kein Authentik) prüft nur dieses gemeinsame Geheimnis, dass die Anfrage
+  // tatsächlich über Caddy kam und nicht direkt gegen den Container im Docker-Netz.
+  const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+  app.use((req, res, next) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(INTERNAL_SECRET);
+    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    next();
+  });
+
+  // Nur den unmittelbaren Hop (Caddy) als Absender einer weitergereichten Adresse vertrauen (Spec
+  // §2.3: "IP ist die von Caddy gesetzte Client-Adresse") -- kein Client kann sich über
+  // X-Forwarded-For selbst eine andere IP zuschreiben.
+  app.set("trust proxy", 1);
+
+  // --- Sicherheitsheader (Spec §6.1) -- streng, keine Authentik-Formulare, kein fremder Host ------
+  app.use((req, res, next) => {
+    res.set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    res.set("X-Frame-Options", "DENY");
+    res.set("Referrer-Policy", "no-referrer");
+    res.set("Cross-Origin-Opener-Policy", "same-origin");
+    res.set("Cross-Origin-Resource-Policy", "same-origin");
+    res.set("X-Content-Type-Options", "nosniff");
+    if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  app.use(express.json({ limit: "8kb" }));
+
+  // --- CSRF: Origin-Prüfung für JEDE schreibende Anfrage (Spec §2.4) ------------------------------
+  app.use((req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+    if (crossSite(req)) return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
+    next();
+  });
+
+  // ================================================================================================
+  // Anmeldung (Spec §2.1-§2.3)
+  // ================================================================================================
+
+  const redeemLimiter = (req, res, next) => {
+    if (!RL.allow(db, `token-redeem:${req.ip}`, [{ windowMs: 15 * 60 * 1000, limit: 20 }])) {
+      return res.status(429).json({ error: "Zu viele Versuche. Bitte in ein paar Minuten erneut versuchen." });
+    }
+    next();
+  };
+
+  async function notifyMailLimit() {
+    await stackMail.notify({
+      app: "portal",
+      event: "portal.mail_limit",
+      recipients: { groups: ["admins"] },
+      subject: "Kundenportal: Mail-Schutzschalter ausgelöst",
+      text: `Das Kundenportal hat in der letzten Stunde die Grenze für Anmeldemails erreicht (200). Weitere Anmeldungen bekommen vorerst keine Mail, bis das Fenster wieder frei ist. Wenn das ungewöhnlich ist, könnte jemand Adressen durchprobieren.`,
+    });
+  }
+
+  app.post("/api/login", (req, res) => {
+    const email = normalizeEmail((req.body || {}).email);
+    // Immer dieselbe Antwort, sofort -- die eigentliche Arbeit läuft NACH dem Response, damit
+    // bekannte und unbekannte Adressen keinen messbaren Laufzeitunterschied ergeben (Spec §2.1).
+    res.status(202).json({ ok: true, message: "Wenn die Adresse bei uns hinterlegt ist, kommt in wenigen Minuten eine E-Mail mit einem Anmeldelink." });
+    if (!email || email.length > EMAIL_MAX) return;
+    const ip = req.ip;
+    setImmediate(() => {
+      loginFlow
+        .requestLogin(db, { email, ip, brandName: BRAND_NAME, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit })
+        .catch((err) => console.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message));
+    });
+  });
+
+  app.post("/api/session/preview", redeemLimiter, async (req, res) => {
+    const token = (req.body || {}).token;
+    const result = await redeem.preview(db, typeof token === "string" ? token : "");
+    if (!result.ok) {
+      if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
+      return res.status(401).json({ error: "Der Link ist abgelaufen oder wurde schon benutzt." });
+    }
+    res.json({ ok: true, name: result.name, customerName: result.customerName });
+  });
+
+  app.post("/api/session", redeemLimiter, async (req, res) => {
+    const token = (req.body || {}).token;
+    const result = await redeem.consume(db, typeof token === "string" ? token : "");
+    if (!result.ok) {
+      if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
+      return res.status(401).json({ error: "Der Link ist abgelaufen oder wurde schon benutzt." });
+    }
+    const previousCookie = readCookie(req);
+    const { cookie, csrfToken } = sessions.createSession(db, {
+      contactId: result.contactId,
+      customerId: result.customerId,
+      emailHash: result.emailHash,
+      previousCookie,
+    });
+    setCookie(res, cookie, sessions.ABSOLUTE_MS);
+    audit.record(db, { contactId: result.contactId, customerId: result.customerId, kind: "login", ip: req.ip });
+    res.json({ ok: true, csrfToken, name: result.name, customerName: result.customerName });
+  });
+
+  // ================================================================================================
+  // Sitzung (Spec §2.4)
+  // ================================================================================================
+
+  async function requireSession(req, res, next) {
+    const cookie = readCookie(req);
+    const row = cookie ? sessions.findByCookie(db, cookie) : null;
+    if (!row) return res.status(401).json({ error: "Bitte erneut anmelden." });
+    const live = await customersClient.liveContact(row.contact_id);
+    if (!live.ok) {
+      if (live.reason === "nicht-gefunden") {
+        sessions.destroyByCookie(db, cookie);
+        clearCookie(res);
+        return res.status(401).json({ error: "Der Zugang wurde entzogen. Bitte erneut anmelden." });
+      }
+      // Kundenstamm nicht erreichbar: 503, NIE durchwinken (Spec §2.4).
+      return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
+    }
+    const contact = live.contact;
+    if (contact.customerId !== row.customer_id || contact.emailHash !== row.email_hash) {
+      sessions.destroyByCookie(db, cookie);
+      clearCookie(res);
+      return res.status(401).json({ error: "Der Zugang wurde entzogen. Bitte erneut anmelden." });
+    }
+    sessions.touch(db, row.id);
+    req.portalSession = row;
+    req.portalCookie = cookie;
+    req.portalContact = contact;
+    next();
+  }
+
+  function requireCsrf(req, res, next) {
+    const header = req.header("X-Portal-CSRF");
+    if (!timingSafeEq(header, req.portalSession.csrf_token)) return res.status(403).json({ error: "Ungültige Anfrage. Bitte die Seite neu laden." });
+    next();
+  }
+
+  app.get("/api/me", requireSession, (req, res) => {
+    res.json({
+      name: req.portalContact.name,
+      customerName: (req.portalContact.customer && req.portalContact.customer.name) || "",
+      access: req.portalContact.access,
+      csrfToken: req.portalSession.csrf_token,
+      brandName: BRAND_NAME,
+    });
+  });
+
+  app.post("/api/logout", requireSession, requireCsrf, (req, res) => {
+    sessions.destroyByCookie(db, req.portalCookie);
+    clearCookie(res);
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "logout", ip: req.ip });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/logout-all", requireSession, requireCsrf, (req, res) => {
+    sessions.destroyAllForContact(db, req.portalSession.contact_id);
+    clearCookie(res);
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "logout_all", ip: req.ip });
+    res.json({ ok: true });
+  });
+
+  // ================================================================================================
+  // Tickets -- NUR LESEN (Schritt 2). Anlegen/Antworten ist Schritt 3.
+  // ================================================================================================
+
+  function ctxOf(req) {
+    return { customerId: req.portalSession.customer_id, contactId: req.portalSession.contact_id, scope: req.portalContact.access === "all" ? "all" : "own" };
+  }
+
+  app.get("/api/tickets", requireSession, async (req, res) => {
+    const r = await ticketsClient.ticketsList(ctxOf(req), { state: req.query.state, page: req.query.page, number: req.query.number });
+    // Ein 404 von tickets heißt hier "unser eigener Kontext passt nicht" (nicht "keine Tickets" --
+    // die Liste liefert dafür ein leeres Array mit 200) -- also ein echter Fehler, nie stillschweigend
+    // als leere Liste zeigen.
+    if (!r.ok) return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    res.json(r.data);
+  });
+
+  app.get("/api/tickets/:ref", requireSession, async (req, res) => {
+    const r = await ticketsClient.ticketDetail(ctxOf(req), req.params.ref);
+    if (!r.ok) return res.status(r.status === 404 ? 404 : 503).json({ error: r.status === 404 ? "Diesen Vorgang gibt es nicht (mehr)." : "Vorgänge sind gerade nicht erreichbar." });
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_view", ip: req.ip });
+    res.json(r.data);
+  });
+
+  app.get("/api/attachments/:ref", requireSession, async (req, res) => {
+    const r = await ticketsClient.attachmentStream(ctxOf(req), req.params.ref);
+    if (!r.ok) return res.status(r.status === 404 ? 404 : 503).json({ error: r.status === 404 ? "Diese Datei gibt es nicht (mehr)." : "Datei ist gerade nicht erreichbar." });
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "attachment_download", ip: req.ip });
+    res.set("Content-Type", r.response.headers.get("content-type") || "application/octet-stream");
+    res.set("Content-Disposition", r.response.headers.get("content-disposition") || "attachment");
+    res.set("X-Content-Type-Options", "nosniff");
+    const buf = Buffer.from(await r.response.arrayBuffer());
+    res.send(buf);
+  });
+
+  // ================================================================================================
+  // Branding (Spec §6.5): sitzungsgebundene Pfade, KEIN Pfad-Parameter für die Kundenkennung --
+  // die kommt ausschließlich aus der eigenen Sitzung, sonst ließe sich jedes Kundenlogo erraten.
+  // ================================================================================================
+
+  app.get("/logo/it", async (req, res) => {
+    const logo = await branding.companyLogo();
+    if (!logo) return res.status(404).end();
+    res.set("Content-Type", logo.type);
+    res.set("Cache-Control", "private, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.data);
+  });
+
+  app.get("/logo/kunde", requireSession, async (req, res) => {
+    const logo = await customersClient.customerLogo(req.portalSession.customer_id);
+    if (!logo.ok) return res.status(404).end();
+    res.set("Content-Type", logo.contentType);
+    res.set("Cache-Control", "private, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.buffer);
+  });
+
+  // ================================================================================================
+  // Statische Oberfläche
+  // ================================================================================================
+  app.use(express.static(path.join(__dirname, "public"), {
+    maxAge: "5m",
+    setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); },
+  }));
+
+  app.use((req, res) => res.status(404).json({ error: "Nicht gefunden" }));
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, req, res, next) => {
+    console.error("portal: unerwarteter Fehler:", err && err.stack ? err.stack : err);
+    res.status(500).json({ error: "Unerwarteter Fehler." });
+  });
+
+  return app;
+}
+
+function startMaintenance(db) {
+  const run = () => {
+    try {
+      sessions.purgeExpired(db);
+      redeem.purgeExpired(db);
+      RL.purgeOld(db);
+      audit.purgeOld(db);
+    } catch (err) {
+      console.error("portal: Aufräumlauf fehlgeschlagen:", err && err.message);
+    }
+  };
+  run();
+  const timer = setInterval(run, 60 * 60 * 1000);
+  if (timer.unref) timer.unref();
+  return timer;
+}
+
+if (require.main === module) {
+  const db = getDb();
+  const app = createApp({ db });
+  startMaintenance(db);
+  const port = process.env.PORT || 3000;
+  app.listen(port, () => console.log(`portal: läuft auf Port ${port}`));
+}
+
+module.exports = { createApp, startMaintenance };

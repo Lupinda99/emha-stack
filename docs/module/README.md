@@ -26,6 +26,7 @@ Produktsicht aller Module steht in
 | sites | `sites.<domain>`, Websites unter `*.sites.<domain>` | [sites.md](sites.md) | 2026-09-24 |
 | profile | `profile.<domain>` | [profile.md](profile.md) | 2026-09-24 |
 | settings | `settings.<domain>` | [settings.md](settings.md) | 2026-09-24 |
+| portal | `portal.<domain>` | [portal.md](portal.md) | 2026-09-24 |
 
 Aufbau eines Handbuchs (Vorlage: [tickets.md](tickets.md)): Zweck · Für wen · Erste Schritte ·
 Funktionen · Öffentliche Pfade und was sie preisgeben · Umgebungsvariablen · Datenhaltung und

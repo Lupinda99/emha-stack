@@ -9,6 +9,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **portal** (Kundenportal, Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`,
+  Schritt 1+2 von 4): neue, öffentlich erreichbare App `portal.<domain>`, ohne Authentik.
+  Anmeldung per Magic-Link (256-Bit-Token, nur Hash gespeichert, 15 Minuten, einmalig, Bestätigung
+  vor dem Verbrauch, immer dieselbe Antwort für bekannte/unbekannte Adresse), Sitzungen
+  (`__Host-`-Cookie, 3 Tage Leerlauf/14 Tage absolut, Rotation, „überall abmelden"), Live-Prüfung
+  des Kontakts bei jeder Anfrage (kein Zwischenspeicher), DB-gestützte Mengenbremsen, Ticketliste
+  und -detail **nur lesend**. customers bekommt `portal_enabled` je Kunde (Vorgabe aus) und
+  `portal_access` je Kontakt (`none`/`own`/`all`, Vorgabe `none`; beim Einschalten automatisch
+  „alle Tickets" für den Hauptansprechpartner) sowie eng geschnittene, nur lesende interne
+  Endpunkte (`/api/internal/portal/*`, eigenes Geheimnis `PORTAL_API_SECRET`). tickets bekommt
+  `contact_central_id`, `attachments.public`, opake Kennungen (`portal_ref`) und dieselben
+  nur lesenden Portal-Endpunkte (Ticketliste, -detail, Anhang-Download), gefiltert auf den Kunden
+  bzw. Kontakt in SQL. Neue Umgebungsvariablen `PORTAL_INTERNAL_SECRET`, `PORTAL_API_SECRET`.
+  Schreiben (neues Ticket, Antworten, Anhänge) ist Schritt 3 und noch nicht gebaut.
 - **doku**: Netzwerkplan je Kunde (und je Standort filterbar) — automatisch aus Schränken,
   Verbindungen und Geräteliste erzeugte Grafik (Internet → Firewall/Router → Switch → Endgerät),
   selbst gerendertes SVG mit Zoom/Pan (Mausrad/Ziehen/Tastatur, „Einpassen"), Klick auf ein Gerät

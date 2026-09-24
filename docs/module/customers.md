@@ -304,12 +304,29 @@ protokolliert, statt zu werfen.
 hinter Authentik, die interne API hinter demselben Geheimnis, `/api/console/*` zusätzlich hinter
 `X-Console-Auth`. Der Kundenstamm gibt nichts unauthentifiziert preis.
 
+`/api/internal/portal/*` ist eine vierte Kategorie (seit 2026-09-24, Kundenportal): eigenes
+Geheimnis `PORTAL_API_SECRET`, geprüft **vor** der allgemeinen `X-Internal-Auth`-Sperre und von ihr
+getrennt (`CUSTOMERS_INTERNAL_SECRET` öffnet diese Pfade nicht, `PORTAL_API_SECRET` öffnet keinen
+anderen internen Pfad). Liefert nur Login-Kandidaten zu einer Adresse, den Live-Check eines
+Kontakts und das Kundenlogo — nie eine Liste von Kunden/Kontakten. Details:
+`docs/module/portal.md`, Implementierung `lib/portal-internal.js`.
+
+## Kundenportal-Felder
+
+Zwei additive Spalten (Migration 8): `customers.portal_enabled` (Vorgabe aus) und
+`contacts.portal_access` (`none`/`own`/`all`, Vorgabe `none`). Werden wie jedes andere Feld über
+die normale Kunden-/Kontakt-API gepflegt (`portalEnabled`, `portalAccess`); jede Änderung landet
+wie gewohnt im Änderungsprotokoll der Kundenakte. Schaltet ein Techniker `portalEnabled` von aus
+auf ein, bekommt der Hauptansprechpartner (`is_primary`) automatisch `portalAccess = "all"` — alle
+anderen Kontakte bleiben bei der Vorgabe „kein Zugang".
+
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |
 | --- | --- | --- |
 | `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. |
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
+| `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
 | `CUSTOMERS_DATA_DIR` | nein | Verzeichnis der SQLite-Datei, Vorgabe `/data`. |
 | `PUBLIC_BASE_URL` | nein | Absolute Basis-URL des Dienstes, Vorgabe `https://customers.<DOMAIN>`. |
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |

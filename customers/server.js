@@ -24,6 +24,7 @@ const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePu
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
+const { createPortalInternalRouter } = require("./lib/portal-internal");
 const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
 
@@ -85,11 +86,12 @@ const COLUMNS = {
   country: "country",
   vatId: "vat_id",
   notes: "notes",
+  portalEnabled: "portal_enabled",
 };
 const FIELD_LABELS = {
   name: "Name", shortName: "Kurzname", status: "Status", industry: "Branche", website: "Website",
   email: "E-Mail", phone: "Telefon", street: "Straße", zip: "PLZ", city: "Ort", country: "Land",
-  vatId: "USt-ID", notes: "Notizen", tags: "Tags",
+  vatId: "USt-ID", notes: "Notizen", tags: "Tags", portalEnabled: "Kundenportal",
 };
 
 function createApp(options = {}) {
@@ -119,7 +121,25 @@ function createApp(options = {}) {
   app.get("/healthz", (req, res) => res.status(200).send("ok"));
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
+  // Kundenportal (Spec §1.2): /api/internal/portal/* hat ein EIGENES Geheimnis (PORTAL_API_SECRET,
+  // nicht INTERNAL_SECRET/CUSTOMERS_INTERNAL_SECRET) und eine eigene, engere Prüfung — VOR der
+  // allgemeinen Sperre unten. Ein kompromittiertes Portal soll mit seinem Geheimnis nie an den
+  // ganzen Kundenstamm kommen; umgekehrt soll CUSTOMERS_INTERNAL_SECRET (das jede andere App
+  // kennt) diese Endpunkte nie öffnen. Immer 404, nie 403 — ein falsches Secret soll sich wie ein
+  // unbekannter Pfad anfühlen, nicht wie "hier ist etwas, nur nicht für dich".
+  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
+  app.use("/api/internal/portal", (req, res, next) => {
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(PORTAL_API_SECRET);
+    if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
+      return res.status(404).end();
+    }
+    next();
+  });
   app.use((req, res, next) => {
+    // Bereits oben geprüft (eigenes Geheimnis) — die allgemeine Sperre unten kennt
+    // PORTAL_API_SECRET nicht und würde jede gültige Portal-Anfrage sonst zurückweisen.
+    if (req.path.toLowerCase().startsWith("/api/internal/portal/")) return next();
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
     const want = Buffer.from(INTERNAL_SECRET);
     if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
@@ -140,6 +160,10 @@ function createApp(options = {}) {
     if (crossSite(req)) return res.status(403).json({ error: "Anfrage von fremder Seite abgelehnt." });
     next();
   });
+  // Kundenportal: eigener, eng geschnittener Router (Felder-Whitelist), eigenes Geheimnis
+  // (Middleware oben). Mountpunkt VOR dem allgemeinen express.json() unten — der Router bringt
+  // sein eigenes body-parser-Limit mit, kleiner als das der übrigen internen API.
+  app.use("/api/internal/portal", createPortalInternalRouter({ db }));
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
@@ -211,6 +235,7 @@ function createApp(options = {}) {
       deletedAt: row.deleted_at,
       mergedInto: row.merged_into,
       purgedAt: row.purged_at,
+      portalEnabled: !!row.portal_enabled,
       version: row.version,
     };
   }
@@ -224,6 +249,7 @@ function createApp(options = {}) {
       email: row.email,
       phone: row.phone,
       mobile: row.mobile,
+      portalAccess: row.portal_access || "none",
       isPrimary: !!row.is_primary,
       notes: row.notes,
       createdAt: row.created_at,
@@ -376,11 +402,24 @@ function createApp(options = {}) {
     }
     if (!sets.length) return { customer: row, changed: [] };
     const now = Date.now();
+    // Kundenportal (Spec §9, Entscheidung des Betreibers 2026-09-24): beim Einschalten (0 → 1)
+    // bekommt der Hauptansprechpartner automatisch "alle Tickets" — sonst wäre das Portal für
+    // diesen Kunden an, aber niemand käme hinein. Alle anderen Kontakte bleiben unangetastet
+    // (Vorgabe "kein Zugang" gilt für sie ohnehin schon, ein Techniker kann gezielt weitere
+    // freischalten). Nur beim tatsächlichen 0 → 1-Übergang, nicht bei jedem Speichern.
+    const togglesPortalOn = value.portalEnabled !== undefined && value.portalEnabled === 1 && !row.portal_enabled;
     const updated = db.transaction(() => {
       sets.push("updated_at = ?", "version = ?");
       params.push(now, nextVersion(db), row.id);
       db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
       logChange(db, row.id, { actor, app, ts: now, summary: `Geändert: ${changed.join(", ")}` });
+      if (togglesPortalOn) {
+        const primary = db.prepare("SELECT id, name FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(row.id);
+        if (primary) {
+          db.prepare("UPDATE contacts SET portal_access = 'all', updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), primary.id);
+          logChange(db, row.id, { actor, app, ts: now, summary: `Portalzugang „Alle Tickets" für Hauptansprechpartner ${primary.name} gesetzt (Kundenportal eingeschaltet)` });
+        }
+      }
       const next = q.customer.get(row.id);
       emitCustomerEvent("customer.updated", next, { actor }, { fields: changed });
       return next;
@@ -454,7 +493,7 @@ function createApp(options = {}) {
     for (const o of others) stmt.run(now, nextVersion(db), o.id);
   }
 
-  const CONTACT_COLUMNS = { name: "name", role: "role", email: "email", phone: "phone", mobile: "mobile", notes: "notes" };
+  const CONTACT_COLUMNS = { name: "name", role: "role", email: "email", phone: "phone", mobile: "mobile", notes: "notes", portalAccess: "portal_access" };
 
   function updateContact(row, value, { actor = null, app = null } = {}) {
     const now = Date.now();

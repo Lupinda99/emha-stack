@@ -1,6 +1,24 @@
 # Kundenportal (`portal`) — Konzept und Sicherheitsentwurf (2026-09-24)
 
-Status: **Konzept, nichts gebaut.** Welle 5, Paket S des Ausbau-Playbooks. Grundlage:
+## Entscheidungen des Betreibers (2026-09-24)
+
+Antworten auf die offenen Fragen in §9, vor dem Start von Schritt 1:
+
+1. **Adresse**: `portal.<DOMAIN>` — das Wildcard-DNS deckt das bereits ab, keine eigene Domain.
+2. **Vorgabe beim Freischalten**: Portal ist je Kunde standardmäßig **aus**. Beim Einschalten
+   bekommt der Hauptansprechpartner (`is_primary`) automatisch „alle Tickets", alle anderen
+   Kontakte bleiben bei „kein Zugang" — ein Techniker schaltet weitere gezielt frei.
+3. **Browserbindung**: v1 **ohne** Bindung des Links an den anfordernden Browser (Empfehlung aus
+   §9 übernommen) — Bestätigungsseite, 15 Minuten, einmalig, Audit genügen fürs Erste. Passkey als
+   zweiter Faktor bleibt spätere Ausbaustufe.
+4. **Virenscan**: v1 **ohne** ClamAV, stattdessen strenge Typliste wie in tickets (kein SVG,
+   Endung **und** Inhaltstyp geprüft). Nachziehen, sobald RAM da ist oder ein Kunde es verlangt.
+5. **Sitzungsdauer**: 3 Tage Inaktivität / 14 Tage absolut bleiben wie vorgeschlagen.
+
+Status: **Schritt 1+2 umgesetzt** (Datenbasis in customers/tickets, App `portal` mit Anmeldung und
+nur lesender Ticketliste/-detail — siehe `docs/module/portal.md`). Schritt 3 (Schreiben) und
+Schritt 4 (Verwaltung/DSGVO/Verzahnung) sind noch offen. Welle 5, Paket S des Ausbau-Playbooks.
+Grundlage:
 `docs/module/tickets.md` (Meldeformular `/f/`, Statuslink `/t/`, „Öffentliche Pfade“),
 `tickets/server.js` + `tickets/lib/db.js`, `caddy/Caddyfile`, Specs Kundenstamm (2026-09-21),
 Ops-Console (2026-09-22), Einstellungen (2026-09-23), `docs/ui-playbook.md`.

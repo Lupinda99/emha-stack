@@ -1,0 +1,471 @@
+// Sicherheitsorientierte Ende-zu-Ende-Tests für das Kundenportal: Anmeldung, Sitzungen, Lesen von
+// Tickets, IDOR, CSRF, Header. Läuft gegen echte lokale HTTP-Doubles für customers/tickets/settings
+// (test/helpers/fake-services.js) -- derselbe Client-Code wie live, kein separater Mock-Pfad.
+"use strict";
+const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+
+process.env.PORTAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "portal-test-"));
+process.env.INTERNAL_SECRET = "test";
+process.env.PORTAL_API_SECRET = "portal-api-secret";
+process.env.SETTINGS_INTERNAL_SECRET = "settings-secret";
+process.env.BRAND_NAME = "Beispiel IT";
+process.env.PUBLIC_BASE_URL = "https://portal.example.test";
+
+const fakeServices = require("./helpers/fake-services");
+const { getDb, resetForTests } = require("../lib/db");
+const { emailHash } = require("../lib/tokens");
+const RL = require("../lib/ratelimit");
+
+const state = {
+  contacts: new Map(),
+  candidatesByEmail: new Map(),
+  tickets: new Map(),
+  attachments: new Map(),
+  sentMail: [],
+  notified: [],
+};
+
+let customersSvc, ticketsSvc, settingsSvc;
+let createApp;
+let app;
+let base;
+let server;
+let db;
+
+function setupContact({ contactId = "contact-1", customerId = "cust-1", email = "petra@ostermann.example", name = "Petra Ostermann", customerName = "Ostermann Bau GmbH", access = "all" } = {}) {
+  const eHash = emailHash(email);
+  const contact = { contactId, customerId, name, emailHash: eHash, access, customer: { id: customerId, name: customerName, number: "K-1001", portalEnabled: true, status: "aktiv", deleted: false, mergedInto: null } };
+  state.contacts.set(contactId, contact);
+  const list = state.candidatesByEmail.get(email.toLowerCase()) || [];
+  list.push({ contactId, customerId, customerName });
+  state.candidatesByEmail.set(email.toLowerCase(), list);
+  return contact;
+}
+
+async function call(method, url, { body, headers = {}, cookie, raw = false } = {}) {
+  // Caddy setzt X-Internal-Auth auf JEDEN Aufruf, der wirklich über den Perimeter kam (Bauregel
+  // 13) -- die Tests simulieren genau das, damit sie dasselbe Gate durchlaufen wie ein echter
+  // Browser über Caddy. Ein eigener Test unten prüft das Gate selbst (falsches/fehlendes Secret).
+  const h = { Accept: "application/json", "X-Internal-Auth": "test", ...headers };
+  if (body !== undefined) h["Content-Type"] = "application/json";
+  if (cookie) h.Cookie = `__Host-portal_sid=${cookie}`;
+  const res = await fetch(base + url, { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
+  if (raw) return res;
+  const text = await res.text();
+  let data = {};
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = { text };
+  }
+  return { status: res.status, data, headers: res.headers };
+}
+
+function cookieFromResponse(res) {
+  const set = res.headers.get("set-cookie") || "";
+  const m = set.match(/__Host-portal_sid=([^;]+)/);
+  return m ? m[1] : null;
+}
+
+// requestLogin() läuft NACH der 202-Antwort (setImmediate + echte fetch()-Aufrufe an die
+// Fake-Dienste) -- ein paar Mikrotask-Runden reichen dafür nicht, es braucht echtes Warten auf
+// das beobachtbare Ergebnis (hier: eine neue Mail bei der Fake-settings).
+async function waitFor(predicate, { timeout = 2000, interval = 10 } = {}) {
+  const start = Date.now();
+  for (;;) {
+    const value = predicate();
+    if (value) return value;
+    if (Date.now() - start > timeout) throw new Error("waitFor: Zeit abgelaufen, Bedingung nie erfüllt");
+    await new Promise((r) => setTimeout(r, interval));
+  }
+}
+
+async function loginFlow(email) {
+  const before = state.sentMail.length;
+  await call("POST", "/api/login", { body: { email } });
+  await waitFor(() => state.sentMail.length > before);
+  const row = db.prepare("SELECT * FROM login_tokens WHERE email_hash = ? AND used_at IS NULL ORDER BY id DESC LIMIT 1").get(emailHash(email));
+  return row;
+}
+
+before(async () => {
+  customersSvc = await fakeServices.startCustomers(state);
+  ticketsSvc = await fakeServices.startTickets(state);
+  settingsSvc = await fakeServices.startSettings(state);
+  process.env.CUSTOMERS_URL = `http://127.0.0.1:${customersSvc.port}`;
+  process.env.TICKETS_URL = `http://127.0.0.1:${ticketsSvc.port}`;
+  process.env.SETTINGS_URL = `http://127.0.0.1:${settingsSvc.port}`;
+
+  setupContact();
+
+  ({ createApp } = require("../server"));
+  db = getDb();
+  app = createApp({ db });
+  server = app.listen(0);
+  await new Promise((r) => server.once("listening", r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  await new Promise((r) => server.close(r));
+  await customersSvc.close();
+  await ticketsSvc.close();
+  await settingsSvc.close();
+});
+
+beforeEach(() => {
+  db.exec("DELETE FROM rate_events; DELETE FROM login_tokens; DELETE FROM sessions; DELETE FROM audit;");
+  state.sentMail.length = 0;
+  state.notified.length = 0;
+});
+
+// --- Anmeldung: gleiche Antwort, Token, Hash --------------------------------------------------
+
+test("POST /api/login: identische Antwort für bekannte und unbekannte Adresse, auch grob in der Laufzeit", async () => {
+  const t1 = process.hrtime.bigint();
+  const known = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" } });
+  const t2 = process.hrtime.bigint();
+  const unknown = await call("POST", "/api/login", { body: { email: "niemand@example.com" } });
+  const t3 = process.hrtime.bigint();
+  assert.equal(known.status, 202);
+  assert.equal(unknown.status, 202);
+  assert.deepEqual(known.data, unknown.data);
+  const msKnown = Number(t2 - t1) / 1e6;
+  const msUnknown = Number(t3 - t2) / 1e6;
+  // Die eigentliche Arbeit läuft nach der Antwort -- beide Anfragen sollen daher sehr schnell und
+  // ungefähr gleich schnell beantwortet werden (nicht "eine Millisekunde länger", sondern nicht in
+  // unterschiedlichen Größenordnungen).
+  assert.ok(msKnown < 200, `bekannt: ${msKnown}ms`);
+  assert.ok(msUnknown < 200, `unbekannt: ${msUnknown}ms`);
+  // Auf die eigene Hintergrundverarbeitung warten, bevor der Test endet -- sonst läuft sie noch,
+  // während `beforeEach` des NÄCHSTEN Tests schon die Tabellen leert, und der nächste Test sieht
+  // ein Wettrennen statt eines sauberen Zustands.
+  await waitFor(() => state.sentMail.length > 0);
+});
+
+test("POST /api/login: legt für eine bekannte Adresse genau einen gültigen Token an (Hash gespeichert, Klartext nur in der Mail)", async () => {
+  const row = await loginFlow("petra@ostermann.example");
+  assert.ok(row, "kein Token angelegt");
+  assert.equal(row.hash.length, 64, "SHA-256 als Hex");
+  assert.notEqual(row.hash, row.id);
+  assert.equal(state.sentMail.length, 1);
+  const mailText = state.sentMail[0].text;
+  const tokenInMail = mailText.match(/#t=([A-Za-z0-9_-]+)/);
+  assert.ok(tokenInMail, "Mail enthält keinen Link");
+  const hashed = crypto.createHash("sha256").update(tokenInMail[1], "utf8").digest("hex");
+  assert.equal(hashed, row.hash, "gespeicherter Hash passt nicht zum verschickten Token");
+  // Token-Länge: 32 Byte base64url sind 43 Zeichen (kein Padding).
+  assert.equal(tokenInMail[1].length, 43);
+});
+
+test("Token: einmalig -- Einlösen verbraucht ihn, ein zweiter Versuch schlägt fehl", async () => {
+  const row = await loginFlow("petra@ostermann.example");
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const first = await call("POST", "/api/session", { body: { token } });
+  assert.equal(first.status, 200);
+  const second = await call("POST", "/api/session", { body: { token } });
+  assert.equal(second.status, 401);
+  assert.equal(second.data.error, "Der Link ist abgelaufen oder wurde schon benutzt.");
+});
+
+test("Token: abgelaufen wird abgelehnt", async () => {
+  await loginFlow("petra@ostermann.example");
+  db.prepare("UPDATE login_tokens SET expires_at = ? WHERE email_hash = ?").run(Date.now() - 1000, emailHash("petra@ostermann.example"));
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const r = await call("POST", "/api/session", { body: { token } });
+  assert.equal(r.status, 401);
+});
+
+test("Token: nur der jüngste gilt -- ein zweiter Login entwertet den ersten", async () => {
+  await loginFlow("petra@ostermann.example");
+  const firstToken = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  await loginFlow("petra@ostermann.example");
+  const secondToken = state.sentMail[1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  assert.notEqual(firstToken, secondToken);
+  const oldAttempt = await call("POST", "/api/session", { body: { token: firstToken } });
+  assert.equal(oldAttempt.status, 401);
+  const newAttempt = await call("POST", "/api/session", { body: { token: secondToken } });
+  assert.equal(newAttempt.status, 200);
+});
+
+test("GET auf /anmelden verbraucht nichts -- der Token steht nie in einer URL/einem Query-Parameter", async () => {
+  const row = await loginFlow("petra@ostermann.example");
+  const before = db.prepare("SELECT used_at FROM login_tokens WHERE id = ?").get(row.id);
+  await call("GET", "/anmelden?t=irgendwas");
+  const after = db.prepare("SELECT used_at FROM login_tokens WHERE id = ?").get(row.id);
+  assert.equal(before.used_at, after.used_at);
+});
+
+// --- Sitzung -------------------------------------------------------------------------------------
+
+test("Sitzungs-Cookie: __Host-Präfix korrekt, Secure/HttpOnly/SameSite=Lax/Path=/, kein Domain-Attribut", async () => {
+  const row = await loginFlow("petra@ostermann.example");
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res = await call("POST", "/api/session", { body: { token }, raw: true });
+  const setCookie = res.headers.get("set-cookie") || "";
+  assert.match(setCookie, /^__Host-portal_sid=/);
+  assert.match(setCookie, /Secure/i);
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /SameSite=Lax/i);
+  assert.match(setCookie, /Path=\//);
+  assert.doesNotMatch(setCookie, /Domain=/i);
+});
+
+test("Rotation: eine erneute Anmeldung mit vorhandenem Sitzungs-Cookie löscht die alte Sitzung", async () => {
+  const email = "rotation@ostermann.example";
+  setupContact({ contactId: "c-rotation", email, name: "Rotation" });
+
+  await loginFlow(email);
+  const token1 = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res1 = await call("POST", "/api/session", { body: { token: token1 }, raw: true });
+  const oldCookie = cookieFromResponse(res1);
+
+  // Zweite Anmeldung DESSELBEN Browsers -- der Browser schickt seinen bisherigen Cookie mit.
+  db.prepare("UPDATE login_tokens SET used_at = NULL, expires_at = ? WHERE contact_id = ?").run(Date.now() + 900000, "c-rotation");
+  await loginFlow(email);
+  const token2 = state.sentMail[1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res2 = await call("POST", "/api/session", { body: { token: token2 }, cookie: oldCookie, raw: true });
+  const newCookie = cookieFromResponse(res2);
+
+  assert.notEqual(oldCookie, newCookie);
+  assert.equal((await call("GET", "/api/me", { cookie: oldCookie })).status, 401, "die alte Sitzung muss beim erneuten Login gelöscht worden sein");
+  assert.equal((await call("GET", "/api/me", { cookie: newCookie })).status, 200);
+});
+
+test("Abmelden (diese Sitzung)", async () => {
+  const email = "abmelde1@ostermann.example";
+  setupContact({ contactId: "c-logout-1", email, name: "Log Out" });
+  const row = await loginFlow(email);
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res = await call("POST", "/api/session", { body: { token }, raw: true });
+  const cookie = cookieFromResponse(res);
+  const me = await call("GET", "/api/me", { cookie });
+  const out = await call("POST", "/api/logout", { cookie, headers: { "X-Portal-CSRF": me.data.csrfToken } });
+  assert.equal(out.status, 200);
+  const after = await call("GET", "/api/me", { cookie });
+  assert.equal(after.status, 401);
+});
+
+test("Auf allen Geräten abmelden: löscht auch die Sitzung eines anderen Geräts sofort", async () => {
+  const email = "zwei-geraete@ostermann.example";
+  setupContact({ contactId: "c-two-devices", email, name: "Zwei Geräte" });
+  await loginFlow(email);
+  const tokenA = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const resA = await call("POST", "/api/session", { body: { token: tokenA }, raw: true });
+  const cookieA = cookieFromResponse(resA);
+
+  db.prepare("UPDATE login_tokens SET used_at = NULL, expires_at = ? WHERE contact_id = ?").run(Date.now() + 900000, "c-two-devices");
+  await loginFlow(email);
+  const tokenB = state.sentMail[1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const resB = await call("POST", "/api/session", { body: { token: tokenB }, raw: true });
+  const cookieB = cookieFromResponse(resB);
+
+  const meB = await call("GET", "/api/me", { cookie: cookieB });
+  await call("POST", "/api/logout-all", { cookie: cookieB, headers: { "X-Portal-CSRF": meB.data.csrfToken } });
+
+  const checkA = await call("GET", "/api/me", { cookie: cookieA });
+  assert.equal(checkA.status, 401, "Gerät A muss durch 'überall abmelden' von Gerät B sofort ausgeloggt sein");
+});
+
+test("sofortige Sperre: Kontakt verliert Zugang -> nächste Anfrage 401, Sitzung gelöscht", async () => {
+  const email = "sperre@ostermann.example";
+  const contact = setupContact({ contactId: "c-sperre", email, name: "Wird gesperrt" });
+  await loginFlow(email);
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res = await call("POST", "/api/session", { body: { token }, raw: true });
+  const cookie = cookieFromResponse(res);
+  assert.equal((await call("GET", "/api/me", { cookie })).status, 200);
+
+  contact.access = "none";
+  // "none" ist beim Kundenstamm intern gleichbedeutend mit "Kontakt nicht mehr berechtigt" -> 404.
+  state.contacts.delete("c-sperre");
+  const after = await call("GET", "/api/me", { cookie });
+  assert.equal(after.status, 401);
+  const again = await call("GET", "/api/me", { cookie });
+  assert.equal(again.status, 401, "die Sitzung muss beim ersten Fehlschlag gelöscht worden sein");
+});
+
+test("customers nicht erreichbar -> 503, niemals durchgewunken", async () => {
+  const email = "downtime@ostermann.example";
+  setupContact({ contactId: "c-downtime", email, name: "Downtime" });
+  await loginFlow(email);
+  const token = state.sentMail[0].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+  const res = await call("POST", "/api/session", { body: { token }, raw: true });
+  const cookie = cookieFromResponse(res);
+
+  const savedUrl = process.env.CUSTOMERS_URL;
+  process.env.CUSTOMERS_URL = "http://127.0.0.1:1"; // nichts hört hier
+  try {
+    const r = await call("GET", "/api/me", { cookie });
+    assert.equal(r.status, 503);
+  } finally {
+    process.env.CUSTOMERS_URL = savedUrl;
+  }
+  // Nach der Wiederherstellung muss die Sitzung noch gültig sein (503 darf nicht heimlich gelöscht haben).
+  assert.equal((await call("GET", "/api/me", { cookie })).status, 200);
+});
+
+// --- Tickets: IDOR, Whitelist -------------------------------------------------------------------
+
+function authedCookie() {
+  return loginFlow("petra@ostermann.example").then(async () => {
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const res = await call("POST", "/api/session", { body: { token }, raw: true });
+    return cookieFromResponse(res);
+  });
+}
+
+test("GET /api/tickets/:ref: fremde Kennung (anderer Kunde) -> 404 (IDOR)", async () => {
+  const cookie = await authedCookie();
+  state.tickets.set("foreign-ref", {
+    customerId: "cust-fremd",
+    contactCentralId: "wer-auch-immer",
+    summary: { ref: "foreign-ref", label: "T-9999", title: "Fremdes Ticket", status: "offen", statusWord: "Offen", priorityWord: "Normal", category: null, createdAt: 1, updatedAt: 1, reporterName: "X", mine: false },
+    description: "geheim",
+    messages: [],
+  });
+  const r = await call("GET", "/api/tickets/foreign-ref", { cookie });
+  assert.equal(r.status, 404);
+});
+
+test("GET /api/tickets/:ref: eigene Kennung liefert Whitelist-Felder, keine internen Schlüssel im JSON", async () => {
+  const cookie = await authedCookie();
+  state.tickets.set("own-ref", {
+    customerId: "cust-1",
+    contactCentralId: "contact-1",
+    summary: { ref: "own-ref", label: "T-1001", title: "Drucker", status: "offen", statusWord: "Offen", priorityWord: "Normal", category: "Störung", createdAt: 1, updatedAt: 2, reporterName: "Petra Ostermann", mine: true },
+    description: "Druckt nicht mehr",
+    messages: [{ von: "Beispiel IT", body: "Wir schauen uns das an.", createdAt: 3, attachments: [] }],
+  });
+  const r = await call("GET", "/api/tickets/own-ref", { cookie });
+  assert.equal(r.status, 200);
+  const forbidden = ["customer_id", "assignee", "team_id", "created_by", "reporter_email", "public_token", "know_entry", "contract_id", "source", "device_ref_json", "internal"];
+  const body = JSON.stringify(r.data);
+  for (const f of forbidden) assert.ok(!body.includes(f), `Feld "${f}" darf nie in der Antwort stehen: ${body}`);
+});
+
+test("Anhänge: Download hat Content-Disposition attachment und X-Content-Type-Options nosniff", async () => {
+  const cookie = await authedCookie();
+  state.attachments.set("att-1", { customerId: "cust-1", filename: "bericht.txt", content: Buffer.from("Inhalt") });
+  const r = await call("GET", "/api/attachments/att-1", { cookie, raw: true });
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("content-disposition") || "", /attachment/);
+  assert.equal(r.headers.get("x-content-type-options"), "nosniff");
+});
+
+// --- CSRF, Header, Header-Vortäuschung ------------------------------------------------------------
+
+test("CSRF: fremder Origin -> 403", async () => {
+  const cookie = await authedCookie();
+  const r = await call("POST", "/api/logout", { cookie, headers: { Origin: "https://boese-seite.example", "Sec-Fetch-Site": "cross-site" } });
+  assert.equal(r.status, 403);
+});
+
+test("CSRF: fehlender X-Portal-CSRF-Header -> 403", async () => {
+  const cookie = await authedCookie();
+  const r = await call("POST", "/api/logout", { cookie });
+  assert.equal(r.status, 403);
+});
+
+test("CSP/Referrer-Policy/X-Frame-Options/COOP/CORP/no-store gesetzt", async () => {
+  const r = await call("GET", "/api/me", { raw: true });
+  assert.match(r.headers.get("content-security-policy") || "", /default-src 'none'/);
+  assert.match(r.headers.get("content-security-policy") || "", /script-src 'self'/);
+  assert.ok(!/unsafe-inline/.test(r.headers.get("content-security-policy") || ""));
+  assert.equal(r.headers.get("x-frame-options"), "DENY");
+  assert.equal(r.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(r.headers.get("cross-origin-opener-policy"), "same-origin");
+  assert.equal(r.headers.get("cross-origin-resource-policy"), "same-origin");
+  assert.equal(r.headers.get("cache-control"), "no-store");
+});
+
+test("gefälschte X-Authentik-*-Header sind wirkungslos (Portal kennt kein Authentik)", async () => {
+  const cookie = await authedCookie();
+  const r = await call("GET", "/api/me", { cookie, headers: { "X-Authentik-Username": "admin", "X-Authentik-Groups": "admins|tool-portal" } });
+  assert.equal(r.status, 200);
+  assert.ok(!JSON.stringify(r.data).toLowerCase().includes("admin"));
+});
+
+test("kein Zugriff auf /api/internal/* über die App selbst", async () => {
+  const r = await call("GET", "/api/internal/irgendwas");
+  assert.equal(r.status, 404);
+});
+
+test("Internal-Auth-Gate: /healthz ohne Secret erreichbar, alles andere braucht das richtige Secret", async () => {
+  const health = await fetch(base + "/healthz");
+  assert.equal(health.status, 200, "/healthz ist ohne Secret erreichbar (Docker-Healthcheck)");
+  const missing = await fetch(base + "/api/me", { headers: { Accept: "application/json" } });
+  assert.equal(missing.status, 403);
+  const wrong = await fetch(base + "/api/me", { headers: { Accept: "application/json", "X-Internal-Auth": "falsch" } });
+  assert.equal(wrong.status, 403);
+});
+
+// --- Logs enthalten weder Adresse noch Token ------------------------------------------------------
+
+test("Logs (console.log/warn/error) während Anmeldung und Einlösen enthalten weder die Adresse noch den Token im Klartext", async () => {
+  const captured = [];
+  const orig = { log: console.log, warn: console.warn, error: console.error };
+  ["log", "warn", "error"].forEach((k) => {
+    console[k] = (...args) => captured.push(args.map(String).join(" "));
+  });
+  try {
+    const email = "geheim-in-logs@ostermann.example";
+    setupContact({ contactId: "c-logs", email, name: "Log Test" });
+    await loginFlow(email);
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    await call("POST", "/api/session/preview", { body: { token } });
+    await call("POST", "/api/session", { body: { token } });
+    const joined = captured.join("\n");
+    assert.ok(!joined.includes(email), "die E-Mail-Adresse darf nie geloggt werden");
+    assert.ok(!joined.includes(token), "der Token darf nie geloggt werden");
+  } finally {
+    console.log = orig.log;
+    console.warn = orig.warn;
+    console.error = orig.error;
+  }
+});
+
+// --- Rate-Limits ----------------------------------------------------------------------------------
+
+test("Rate-Limit: 3 Anmeldemails je Adresse in 15 Minuten, danach still (weiterhin 202, aber keine Mail)", async () => {
+  const email = "rate@ostermann.example";
+  setupContact({ contactId: "c-rate", email, name: "Rate Limit" });
+  for (let i = 0; i < 3; i += 1) {
+    const before = state.sentMail.length;
+    await call("POST", "/api/login", { body: { email } });
+    await waitFor(() => state.sentMail.length > before);
+  }
+  assert.equal(state.sentMail.length, 3);
+  const fourth = await call("POST", "/api/login", { body: { email } });
+  assert.equal(fourth.status, 202);
+  // Kein waitFor auf eine neue Mail möglich (es soll ja gerade KEINE geben) -- stattdessen kurz
+  // wirklich warten, damit eine fälschlich verschickte vierte Mail Zeit hätte anzukommen.
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(state.sentMail.length, 3, "die vierte Mail innerhalb von 15 Minuten darf nicht rausgehen");
+});
+
+test("Rate-Limit Token-Einlösungen je IP: 20/15min, danach 429", async () => {
+  for (let i = 0; i < 20; i += 1) {
+    await call("POST", "/api/session/preview", { body: { token: "falsch" } });
+  }
+  const r = await call("POST", "/api/session/preview", { body: { token: "falsch" } });
+  assert.equal(r.status, 429);
+});
+
+// --- kein innerHTML im Frontend --------------------------------------------------------------------
+
+test("kein innerHTML in portal/public (Ticketinhalte nur als Text)", () => {
+  const dir = path.join(__dirname, "..", "public");
+  const bad = [];
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith(".js")) continue;
+    const src = fs.readFileSync(path.join(dir, f), "utf8");
+    if (/\.innerHTML\s*=/.test(src)) bad.push(f);
+  }
+  assert.deepEqual(bad, []);
+});

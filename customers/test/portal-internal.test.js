@@ -1,0 +1,142 @@
+// Kundenportal — interne Endpunkte in customers (Spec §1.2, Schritt 1). Sicherheitsorientiert:
+// eigenes Geheimnis, Felder-Whitelist, Mandantengrenze über die üblichen Sperren (Papierkorb,
+// inaktiv, zusammengeführt, Portal aus, Zugang "kein").
+const crypto = require("crypto");
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { setup, caller, listen, AUTH } = require("./helper");
+
+setup("customers-portal-");
+process.env.PORTAL_API_SECRET = "portal-test-secret";
+const { createApp } = require("../server");
+
+let server;
+let base = "";
+const call = caller(() => base);
+const PORTAL = { "X-Internal-Auth": "portal-test-secret" };
+const sha256 = (s) => crypto.createHash("sha256").update(s, "utf8").digest("hex");
+
+before(async () => {
+  server = await listen(createApp());
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => server.close());
+
+let customer;
+let primary;
+let colleague;
+
+test("Vorbereitung: Kunde mit zwei Kontakten, Portal zunächst aus", async () => {
+  const c = await call("POST", "/api/internal/customers", { body: { name: "Ostermann Bau GmbH", city: "Ulm" }, headers: AUTH });
+  assert.equal(c.status, 201);
+  customer = c.data.customer;
+  assert.equal(customer.portalEnabled, false);
+
+  const p = await call("POST", `/api/internal/customers/${customer.id}/contacts`, {
+    body: { name: "Petra Ostermann", email: "petra@ostermann.example", isPrimary: true },
+    headers: AUTH,
+  });
+  assert.equal(p.status, 201);
+  primary = p.data.contact;
+  assert.equal(primary.portalAccess, "none");
+
+  const k = await call("POST", `/api/internal/customers/${customer.id}/contacts`, {
+    body: { name: "Kolja Ostermann", email: "kolja@ostermann.example" },
+    headers: AUTH,
+  });
+  colleague = k.data.contact;
+});
+
+test("Portal aus: keine Login-Kandidaten, kein Live-Check, obwohl Zugang gesetzt wäre", async () => {
+  await call("PUT", `/api/internal/contacts/${primary.id}`, { body: { portalAccess: "all" }, headers: AUTH });
+  const cand = await call("POST", "/api/internal/portal/login-candidates", { body: { email: "petra@ostermann.example" }, headers: PORTAL });
+  assert.equal(cand.status, 200);
+  assert.deepEqual(cand.data.candidates, []);
+  const live = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL });
+  assert.equal(live.status, 404);
+});
+
+test("Kundenportal einschalten setzt den Hauptansprechpartner automatisch auf 'alle Tickets'", async () => {
+  const r = await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.customer.portalEnabled, true);
+  const contacts = await call("GET", `/api/internal/customers/${customer.id}/contacts`, { headers: AUTH });
+  const p = contacts.data.contacts.find((x) => x.id === primary.id);
+  const k = contacts.data.contacts.find((x) => x.id === colleague.id);
+  assert.equal(p.portalAccess, "all");
+  assert.equal(k.portalAccess, "none", "Kollege bleibt bei der Vorgabe 'kein Zugang'");
+});
+
+test("login-candidates: nur berechtigte Kontakte, Whitelist exakt", async () => {
+  const r = await call("POST", "/api/internal/portal/login-candidates", { body: { email: "petra@ostermann.example" }, headers: PORTAL });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.candidates.length, 1);
+  const cand = r.data.candidates[0];
+  assert.deepEqual(Object.keys(cand).sort(), ["contactId", "customerId", "customerName"].sort());
+  assert.equal(cand.contactId, primary.id);
+  assert.equal(cand.customerId, customer.id);
+
+  const none = await call("POST", "/api/internal/portal/login-candidates", { body: { email: "kolja@ostermann.example" }, headers: PORTAL });
+  assert.deepEqual(none.data.candidates, [], "Zugang 'kein' ergibt keinen Kandidaten");
+
+  const unknown = await call("POST", "/api/internal/portal/login-candidates", { body: { email: "unbekannt@example.com" }, headers: PORTAL });
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(unknown.data.candidates, [], "unbekannte Adresse: 200 mit leerer Liste, nie 404");
+});
+
+test("GET /contacts/:id: Whitelist exakt, emailHash korrekt, access/customer-Felder", async () => {
+  const r = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL });
+  assert.equal(r.status, 200);
+  assert.deepEqual(Object.keys(r.data).sort(), ["contactId", "customerId", "name", "emailHash", "access", "customer"].sort());
+  assert.equal(r.data.emailHash, sha256("petra@ostermann.example"));
+  assert.equal(r.data.access, "all");
+  assert.deepEqual(Object.keys(r.data.customer).sort(), ["id", "name", "number", "portalEnabled", "status", "deleted", "mergedInto"].sort());
+  assert.equal(r.data.customer.portalEnabled, true);
+  assert.equal(r.data.customer.deleted, false);
+});
+
+test("GET /contacts/:id: 404 bei Zugang 'kein'", async () => {
+  const r = await call("GET", `/api/internal/portal/contacts/${colleague.id}`, { headers: PORTAL });
+  assert.equal(r.status, 404);
+});
+
+test("Live-Check sperrt sofort: Kunde in den Papierkorb, dann inaktiv, dann Portal aus", async () => {
+  await call("DELETE", `/api/internal/customers/${customer.id}`, { headers: AUTH });
+  assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 404);
+
+  await call("POST", `/api/internal/customers/${customer.id}/restore`, { headers: AUTH });
+  assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 200);
+
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { status: "inaktiv" }, headers: AUTH });
+  assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 404);
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { status: "aktiv" }, headers: AUTH });
+
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 404);
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+});
+
+test("Live-Check sperrt sofort: Kontakt gelöscht", async () => {
+  await call("DELETE", `/api/internal/contacts/${colleague.id}`, { headers: AUTH });
+  const r = await call("GET", `/api/internal/portal/contacts/${colleague.id}`, { headers: PORTAL });
+  assert.equal(r.status, 404);
+});
+
+test("Geheimnisse sind strikt getrennt: CUSTOMERS_INTERNAL_SECRET öffnet Portal-Endpunkte nicht, PORTAL_API_SECRET öffnet die übrige interne API nicht", async () => {
+  const withCustomersSecret = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: AUTH });
+  assert.equal(withCustomersSecret.status, 404);
+  const withPortalSecret = await call("GET", `/api/internal/customers/${customer.id}`, { headers: PORTAL });
+  assert.equal(withPortalSecret.status, 403);
+  const noAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: {} });
+  assert.equal(noAuth.status, 404);
+  const wrongAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: { "X-Internal-Auth": "falsch" } });
+  assert.equal(wrongAuth.status, 404);
+});
+
+test("Kundenlogo: 404 solange kein Logo hinterlegt und solange Portal aus ist", async () => {
+  const enabled = await call("GET", `/api/internal/portal/customers/${customer.id}/logo`, { headers: PORTAL, raw: true });
+  assert.equal(enabled.status, 404);
+  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  const disabled = await call("GET", `/api/internal/portal/customers/${customer.id}/logo`, { headers: PORTAL, raw: true });
+  assert.equal(disabled.status, 404);
+});

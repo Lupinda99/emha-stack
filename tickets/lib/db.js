@@ -588,6 +588,33 @@ const MIGRATIONS = [
       `);
     },
   },
+  // 2026-09-24 (Kundenportal, Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md §8
+  // Schritt 1): opake Kennungen statt fortlaufender IDs nach außen (portal_ref, UUIDv4), der
+  // Ansprechpartner eines Tickets (contact_central_id — zentrale Kontakt-Id, NICHT automatisch aus
+  // dem offenen Formular /f/ gesetzt, siehe lib/portal-internal.js) und ob ein Anhang für den
+  // Kunden sichtbar ist (attachments.public, Vorgabe 0 — ein Anhang bleibt intern, bis ein
+  // Techniker ihn freigibt; das Freigeben selbst ist Schritt 3). Rein additiv; portal_ref wird für
+  // den Bestand sofort nachgetragen, sonst hätte jedes Altticket keine adressierbare Kennung.
+  {
+    version: 14,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE tickets ADD COLUMN portal_ref TEXT;
+        ALTER TABLE tickets ADD COLUMN contact_central_id TEXT;
+        ALTER TABLE attachments ADD COLUMN public INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE attachments ADD COLUMN portal_ref TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_portal_ref ON tickets(portal_ref);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_attachments_portal_ref ON attachments(portal_ref);
+        CREATE INDEX IF NOT EXISTS idx_tickets_contact_central ON tickets(contact_central_id);
+      `);
+      const tRows = db.prepare("SELECT id FROM tickets WHERE portal_ref IS NULL").all();
+      const tUpdate = db.prepare("UPDATE tickets SET portal_ref = ? WHERE id = ?");
+      for (const row of tRows) tUpdate.run(crypto.randomUUID(), row.id);
+      const aRows = db.prepare("SELECT id FROM attachments WHERE portal_ref IS NULL").all();
+      const aUpdate = db.prepare("UPDATE attachments SET portal_ref = ? WHERE id = ?");
+      for (const row of aRows) aUpdate.run(crypto.randomUUID(), row.id);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

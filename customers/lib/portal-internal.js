@@ -1,0 +1,111 @@
+// Interne Endpunkte für das Kundenportal (App `portal`), Spec
+// docs/superpowers/specs/2026-09-24-kundenportal-design.md §1.2, Schritt 1.
+//
+// Eigenes Geheimnis PORTAL_API_SECRET: server.js prüft es für /api/internal/portal/* VOR der
+// allgemeinen X-Internal-Auth-Sperre (CUSTOMERS_INTERNAL_SECRET) und lässt CUSTOMERS_INTERNAL_SECRET
+// hier nie durch (siehe server.js). Ein kompromittiertes Portal bekommt über diesen Router NIE
+// mehr als: Login-Kandidaten zu einer eingegebenen Adresse, den eigenen Kontakt-/Kundendatensatz
+// beim Live-Check, das Kundenlogo — nie den ganzen Kundenstamm, nie Schreibzugriff.
+//
+// Felder-Whitelist: jede Antwort listet hier ausdrücklich, was sie enthält — alles andere aus der
+// Zeile wird nie gemappt, auch wenn ein Feld später an contacts/customers dazukäme.
+"use strict";
+const express = require("express");
+const crypto = require("crypto");
+const { normalizeEmail } = require("./normalize");
+const logos = require("./customer-logos");
+
+const EMAIL_MAX = 254;
+
+function sha256Hex(s) {
+  return crypto.createHash("sha256").update(String(s), "utf8").digest("hex");
+}
+
+function createPortalInternalRouter({ db }) {
+  const router = express.Router();
+  router.use(express.json({ limit: "8kb" }));
+
+  // EIN Fragment für "ist dieser Kontakt gerade portal-berechtigt" — Kandidatenliste und
+  // Live-Check (GET /contacts/:id) benutzen dieselbe Bedingung, damit sie nie auseinanderdriften.
+  const ELIGIBLE_SQL = `
+    c.deleted_at IS NULL AND c.portal_access IN ('own','all')
+    AND cu.deleted_at IS NULL AND cu.merged_into IS NULL AND cu.status = 'aktiv' AND cu.portal_enabled = 1
+  `;
+
+  const candidatesStmt = db.prepare(
+    `SELECT c.id AS contactId, c.customer_id AS customerId, cu.name AS customerName
+       FROM contacts c JOIN customers cu ON cu.id = c.customer_id
+      WHERE c.email IS NOT NULL AND lower(c.email) = ? AND ${ELIGIBLE_SQL}
+      ORDER BY cu.name COLLATE NOCASE ASC`
+  );
+
+  const contactWithCustomerStmt = db.prepare(
+    `SELECT c.id, c.customer_id, c.name, c.email, c.deleted_at, c.portal_access,
+            cu.name AS customer_name, cu.number AS customer_number, cu.status AS customer_status,
+            cu.deleted_at AS customer_deleted_at, cu.merged_into AS customer_merged_into,
+            cu.portal_enabled AS customer_portal_enabled
+       FROM contacts c JOIN customers cu ON cu.id = c.customer_id
+      WHERE c.id = ?`
+  );
+
+  // POST /login-candidates {email} → {candidates:[{contactId, customerId, customerName}]}. Immer
+  // 200 mit ggf. leerer Liste (nie 404) — der Aufrufer (portal) baut daraus die immer gleiche
+  // "202, gleicher Text"-Antwort und darf über diese Route selbst nicht erkennen können, ob die
+  // Adresse überhaupt existiert.
+  router.post("/login-candidates", (req, res) => {
+    const email = normalizeEmail((req.body || {}).email);
+    if (!email || email.length > EMAIL_MAX) return res.json({ candidates: [] });
+    res.set("Cache-Control", "no-store");
+    res.json({ candidates: candidatesStmt.all(email) });
+  });
+
+  // GET /contacts/:id → Live-Check bei jeder Portal-Anfrage (Spec §2.4). 404 bei jeder Form von
+  // "nicht mehr gültig" (gelöscht, Zugang "kein", Kunde inaktiv/Papierkorb/zusammengeführt/Portal
+  // aus) — der Aufrufer unterscheidet das nicht, jede dieser Zeilen bedeutet "Sitzung sperren".
+  router.get("/contacts/:id", (req, res) => {
+    const row = contactWithCustomerStmt.get(req.params.id);
+    res.set("Cache-Control", "no-store");
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const eligible =
+      !row.deleted_at &&
+      (row.portal_access === "own" || row.portal_access === "all") &&
+      !!row.customer_portal_enabled &&
+      !row.customer_deleted_at &&
+      !row.customer_merged_into &&
+      row.customer_status === "aktiv";
+    if (!eligible) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({
+      contactId: row.id,
+      customerId: row.customer_id,
+      name: row.name,
+      emailHash: row.email ? sha256Hex(normalizeEmail(row.email)) : null,
+      access: row.portal_access,
+      customer: {
+        id: row.customer_id,
+        name: row.customer_name,
+        number: row.customer_number,
+        portalEnabled: !!row.customer_portal_enabled,
+        status: row.customer_status,
+        deleted: !!row.customer_deleted_at,
+        mergedInto: row.customer_merged_into || null,
+      },
+    });
+  });
+
+  // GET /customers/:id/logo — nur solange Portal für den Kunden aktiv ist (kein genereller
+  // Logo-Zugriff wie der customers-interne Pfad für die übrigen Apps).
+  router.get("/customers/:id/logo", (req, res) => {
+    const row = db.prepare("SELECT portal_enabled, deleted_at, merged_into FROM customers WHERE id = ?").get(req.params.id);
+    if (!row || !row.portal_enabled || row.deleted_at || row.merged_into) return res.status(404).end();
+    const logo = logos.resolveForApps(db, req.params.id);
+    if (!logo) return res.status(404).end();
+    res.set("Content-Type", logo.type);
+    res.set("Cache-Control", "private, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.data);
+  });
+
+  return router;
+}
+
+module.exports = { createPortalInternalRouter };

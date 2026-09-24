@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Meine Vorgänge -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Meine Vorgänge</h1>
+    <p>Hier sehen Sie den Stand Ihrer gemeldeten Vorgänge.</p>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Status">
+    <button type="button" class="tab-btn active" id="tab-offen" role="tab" aria-selected="true">Offen</button>
+    <button type="button" class="tab-btn" id="tab-erledigt" role="tab" aria-selected="false">Erledigt</button>
+  </div>
+
+  <div class="toolbar">
+    <div class="field field-narrow">
+      <label for="number-filter" class="sr-only">Nach Vorgangsnummer suchen</label>
+      <input id="number-filter" type="text" inputmode="numeric" placeholder="Vorgangsnummer suchen …">
+    </div>
+  </div>
+
+  <div id="list" class="list" aria-live="polite"></div>
+  <div id="empty" class="empty-state" hidden>
+    <h2>Keine Vorgänge</h2>
+    <p id="empty-text">Für diesen Bereich liegt gerade nichts vor.</p>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script src="/tickets.js"></script>
+</body>
+</html>

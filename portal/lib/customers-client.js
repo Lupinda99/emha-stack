@@ -1,0 +1,75 @@
+// Client für die internen Portal-Endpunkte in customers (Spec §1.2). Eigenes Geheimnis
+// PORTAL_API_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET, das Portal bekommt dieses Secret bewusst
+// nie (§1.1: ein kompromittiertes Portal soll nie den ganzen Kundenstamm lesen können).
+//
+// Grundsatz wie bei stack-mail.js: NIE werfen. Ein nicht erreichbarer Kundenstamm ergibt
+// {ok:false}, der Aufrufer entscheidet, ob das ein 503 (Live-Check, fail closed) oder ein "keine
+// Kandidaten" (Login) ist.
+"use strict";
+
+function config() {
+  return {
+    secret: process.env.PORTAL_API_SECRET || "",
+    baseUrl: String(process.env.CUSTOMERS_URL || "http://customers:3000").replace(/\/+$/, ""),
+  };
+}
+
+async function call(method, path, { body, timeoutMs = 4000 } = {}) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false, reason: "kein-secret" };
+  try {
+    const init = { method, headers: { "X-Internal-Auth": secret, Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) };
+    if (body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    const res = await fetch(`${baseUrl}${path}`, init);
+    if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };
+    if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status };
+    const data = await res.json().catch(() => null);
+    return { ok: true, data: data || {} };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };
+  }
+}
+
+// POST /api/internal/portal/login-candidates {email} → [{contactId, customerId, customerName}]
+// Liefert IMMER ein Array (nie null) -- ein nicht erreichbarer Kundenstamm ergibt eine leere
+// Liste, damit der Login-Fluss trotzdem mit der immer-gleichen 202-Antwort weiterläuft.
+async function loginCandidates(email) {
+  const r = await call("POST", "/api/internal/portal/login-candidates", { body: { email } });
+  if (!r.ok || !Array.isArray(r.data.candidates)) return [];
+  return r.data.candidates;
+}
+
+// GET /api/internal/portal/contacts/:id → Live-Check (Spec §2.4). {ok:true, contact} oder
+// {ok:false, reason}. reason "nicht-gefunden" heißt "kein gültiger Zugang mehr" (404 vom
+// Kundenstamm); jeder andere reason heißt "Kundenstamm nicht erreichbar" -- der Aufrufer MUSS das
+// unterscheiden (503 statt 401), sonst würde eine Netzwerkstörung wie eine Sperre wirken oder,
+// schlimmer, ein "durchwinken" nahelegen.
+async function liveContact(contactId) {
+  const r = await call("GET", `/api/internal/portal/contacts/${encodeURIComponent(contactId)}`);
+  if (!r.ok) return r;
+  return { ok: true, contact: r.data };
+}
+
+// GET /api/internal/portal/customers/:id/logo -- rohe Bilddaten für die eigene Sitzung, NIE für
+// eine vom Client gelieferte Kennung (server.js übergibt ausschließlich die Kundenkennung der
+// eigenen Sitzung, nie einen Pfad-Parameter -- sonst ließe sich das Logo jedes Kunden erraten).
+async function customerLogo(customerId) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false };
+  try {
+    const res = await fetch(`${baseUrl}/api/internal/portal/customers/${encodeURIComponent(customerId)}/logo`, {
+      headers: { "X-Internal-Auth": secret },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return { ok: false };
+    return { ok: true, contentType: res.headers.get("content-type") || "application/octet-stream", buffer: Buffer.from(await res.arrayBuffer()) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+module.exports = { loginCandidates, liveContact, customerLogo };

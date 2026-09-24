@@ -63,6 +63,9 @@ volumes:
   settings_data:
   # Fernsteuerung (MeshCentral): Datenbank, Zertifikate der Agenten, Sitzungsaufzeichnungen.
   remote_data:
+  # Kundenportal (2026-09-24): Anmelde-Token (nur Hash), Sitzungen (nur Hash), Mengenbremsen,
+  # Prüfprotokoll. Keine Stammdaten -- die liegen in customers/tickets.
+  portal_data:
 
 services:
   # Fernsteuerung (Masterplan Kap. 26, 74–78; Nutzerentscheidung 2026-09-23): MeshCentral, selbst
@@ -706,6 +709,9 @@ services:
       # Console-API (/api/console/*, Ops-Console 2026-09-22): Caddy stempelt jede Anfrage mit
       # diesem Secret; ohne den Header lehnt customers/console-api.js ab.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
+      # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
+      # (/api/internal/portal/*) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET, siehe Spec §1.1.
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
       PUBLIC_BASE_URL: https://customers.${DOMAIN}
     volumes:
       - customers_data:/data
@@ -731,6 +737,9 @@ services:
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
+      # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
+      # (/api/internal/portal/*, nur lesend) -- bewusst NICHT CUSTOMERS_INTERNAL_SECRET.
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
@@ -858,5 +867,37 @@ services:
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
     volumes:
       - settings_data:/data
+    networks:
+      - web
+
+  # portal: Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md). Kein
+  # Authentik -- Anmeldung per Magic-Link je Kontakt aus dem zentralen Kundenstamm. Bewusst OHNE
+  # CUSTOMERS_INTERNAL_SECRET/TICKETS_INTERNAL_SECRET/ANTHROPIC_API_KEY (§1.1): ein kompromittiertes
+  # Portal darf nie mehr koennen als die engen /api/internal/portal/*-Endpunkte hergeben.
+  portal:
+    <<: *service-hardening
+    build: ./portal
+    restart: unless-stopped
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
+      start_period: 10s
+      interval: 30s
+      retries: 3
+      timeout: 5s
+    environment:
+      <<: *branding-env
+      INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer die nur lesenden Portal-Endpunkte in customers und tickets.
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      CUSTOMERS_URL: http://customers:3000
+      TICKETS_URL: http://tickets:3000
+      # Versand der Anmeldemails ueber den zentralen Konnektor, Client lib/stack-mail.js (wie
+      # tickets/status/share/doku/go/runbooks/sites).
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
+      PUBLIC_BASE_URL: https://portal.${DOMAIN}
+    volumes:
+      - portal_data:/data
     networks:
       - web

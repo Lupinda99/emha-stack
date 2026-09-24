@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Anmelden -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand"><img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden></span>
+  <nav aria-label="Darstellung">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Anmelden</h1>
+  </div>
+  <div class="card card-narrow">
+    <div id="state-loading">
+      <p class="muted">Der Link wird geprüft …</p>
+    </div>
+    <div id="state-preview" hidden class="stack">
+      <p>Anmelden als <strong id="preview-name"></strong> für <strong id="preview-customer"></strong>?</p>
+      <p class="hint">Diesen Link nie an andere weitergeben -- wir fragen nie danach, auch nicht am Telefon.</p>
+      <button type="button" class="btn btn-primary" id="confirm-btn">Anmelden</button>
+    </div>
+    <div id="state-error" hidden class="callout callout-danger">
+      <p id="error-text">Der Link ist abgelaufen oder wurde schon benutzt.</p>
+      <a class="btn btn-ghost" href="/">Neuen Link anfordern</a>
+    </div>
+  </div>
+</main>
+<script src="/anmelden.js"></script>
+</body>
+</html>

@@ -762,6 +762,32 @@ emergency.{$DOMAIN} {
 	import sso_app emergency:3000 {env.EMERGENCY_INTERNAL_SECRET}
 }
 
+# Kundenportal (Spec docs/superpowers/specs/2026-09-24-kundenportal-design.md §6.1): kein
+# Authentik, kein forward_auth, kein console_api -- Kontakte sind keine Authentik-Nutzer. Eigene,
+# strengere Header setzt portal selbst in Express (X-Frame-Options DENY statt SAMEORIGIN,
+# CSP ohne unsafe-inline, kein form-action auf auth.{$DOMAIN}) -- deshalb hier NUR
+# security_headers_hsts_only (Rest importiert doppelte/schwaechere Header, Bauregel 10) und
+# explizit kein app_csp. /api/internal/* ist Server-zu-Server (customers/tickets direkt im
+# Docker-Netz) und hat an diesem Host nichts verloren -- 404, bevor es den Container erreicht.
+portal.{$DOMAIN} {
+	import accesslog
+	import security_headers_hsts_only
+	import hardening
+	import strip_client_identity
+	import perf
+	import shared_assets
+
+	@internal path /api/internal/*
+	handle @internal {
+		respond 404
+	}
+	handle {
+		reverse_proxy portal:3000 {
+			header_up X-Internal-Auth {env.PORTAL_INTERNAL_SECRET}
+		}
+	}
+}
+
 # Installationsspezifische Zusatzbloecke (bei emha: die Kante fuer den Staging-Stack). Ein leerer
 # Glob ist fuer Caddy nur eine Warnung, kein Fehler — ein Kunde ohne solche Datei braucht nichts.
 import /etc/caddy/extra/*.Caddyfile
