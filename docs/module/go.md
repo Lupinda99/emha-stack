@@ -21,8 +21,10 @@ feinere Rechtestufe.
 1. **Kampagne** anlegen (Reiter „Kampagnen" → „+ Neue Kampagne") — optional, aber sinnvoll, sobald
    mehrere Träger zu einer Aktion gehören.
 2. **Link** anlegen (Reiter „Links" → „+ Neu"): Ziel-URL, optional Titel, UTM-Parameter, Kampagne,
-   Kunde, Ablaufdatum und Erfassungsmodus. Der Kurzlink lautet `https://go.<domain>/<code>`; der
-   QR-Code steht in der Detailansicht zum Herunterladen bereit.
+   Kunde, Ablaufdatum und Erfassungsmodus, dazu die aufklappbaren Zusatzfelder Klick-Limit,
+   Passwortschutz, Vorschau (OG-Tags), Geräte-/Land-Weiterleitung und Wochenbericht (siehe
+   „Erweiterte Link-Einstellungen"). Der Kurzlink lautet `https://go.<domain>/<code>`; der QR-Code
+   steht in der Detailansicht zum Herunterladen bereit.
 3. **Pixel, Bilder, Dateien, Websites** über „Mehr" → „Weitere Träger". Die Detailansicht zeigt das
    fertige Einbau-Snippet zum Kopieren.
 4. **Mailing** (Reiter „Mailings" → „+ Neues Mailing"): Betreff und HTML mit Platzhaltern
@@ -49,13 +51,50 @@ feinere Rechtestufe.
   (mehrere Nicht-Bot-Treffer mit unterschiedlichem Land/System/Browser), ZIP-Export.
 - CSV-Export der Treffer.
 
+## Erweiterte Link-Einstellungen (Ausbau 2026-09-24)
+
+Alle fünf Felder sind optional und stehen im Link-Editor (aufklappbare Abschnitte), leer bzw.
+abgeschaltet ändert nichts am bisherigen Verhalten:
+
+- **Passwortschutz**: Aufruf zeigt eine eigene, gestaltete Passwortseite statt der Weiterleitung.
+  Das Passwort wird nie im Klartext gespeichert (`crypto.scrypt`, Feld `password_hash`), im Editor
+  ist das Feld maskiert mit Auge-Aufdecken und Kopieren-Knopf; beim Bearbeiten zeigt ein leeres
+  Feld „gespeichert — leer lassen = unverändert", eine eigene Kennzeichnung entfernt den Schutz
+  wieder. Fehlversuche sind je (IP, Link) gedrosselt (5 pro 10 Minuten, unabhängig vom
+  scrypt-Rechenaufwand selbst). Ein Entsperr-Cookie (an den Code gebunden, 24 h) erspart erneutes
+  Eingeben; es ist ein HMAC über Link-Id und Passwort-Hash mit `INTERNAL_SECRET` als Schlüssel,
+  ändert sich das Passwort, entwertet das automatisch alte Cookies.
+- **Klick-Limit** und **Ablaufdatum**: nach Erreichen zeigt der Link eine freundliche
+  „Link abgelaufen"-Seite (HTTP 410) statt der Weiterleitung. Gezählt werden nur echte (Nicht-Bot-)
+  Klicks, damit ein Mail-Scanner das Kontingent nicht vorzeitig aufbraucht; ohne gesetztes Limit
+  entfällt die zusätzliche Datenbankabfrage.
+- **Vorschau/OG-Tags**: optionaler Vorschautitel, Beschreibung und Bild-URL (nur `https`,
+  geprüft). Nur Anfragen, die die vorhandene Bot-/Scanner-Erkennung (`lib/ua.js#detectBot`,
+  Teams/Slack/WhatsApp-Vorschau, Mail-Scanner, Crawler) als Bot einstuft, bekommen eine HTML-Seite
+  mit `og:title`/`og:description`/`og:image` statt der Weiterleitung; normale Besucher werden
+  weiterhin sofort per 302 weitergeleitet.
+- **Weiterleitung nach Gerät/Land**: Regeln mit Gerät (mobile/desktop/ios/android) und/oder
+  ISO-Ländercode (aus `geoip-lite`, derselben Quelle wie die übrige Geo-Anreicherung), je Regel
+  eine eigene Ziel-URL (nur `http`/`https`, wie die Haupt-Ziel-URL geprüft). Die erste passende
+  Regel gewinnt, sonst gilt die normale Ziel-URL. Ohne Regeln entfällt die zusätzliche
+  UA-/Geo-Auswertung für die Weiterleitung.
+- **Wochenbericht**: je Link zuschaltbar (Schalter „Wöchentlicher Bericht per Mail"). Montags
+  06:00–07:59 Europe/Berlin sammelt `lib/link-digest.js` alle so markierten Links in EINER Mail
+  (Klicks der letzten 7 Tage, Top-3-Länder/-Geräte je Link) an die Authentik-Gruppe `tool-go`,
+  über den internen Mail-Konnektor von `settings` (`lib/stack-mail.js#notify`, Sekret
+  `SETTINGS_INTERNAL_SECRET` — dasselbe wie bei tickets/status/share/doku, kein eigenes
+  Geheimnis). Ohne dieses Secret in der Umgebung bleibt der Versand ein stiller No-Op.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Ohne Anmeldung erreichbar, weil Empfänger keinen Zugang haben:
-`/<code>` (Kurzlink → Weiterleitung), `/px/<token>.png` (Pixel), `/i/<token>.<ext>` (Bild),
-`/f/<token>/<name>` (Datei), `/t.js`, `/pixel.js`, `/interstitial.js`, `/gps-redirect.js`,
-`POST /api/beacon`, `/api/hits/<token>/client|gps`, `/api/conversions`, `/datenschutz`.
-Sie liefern nur das angefragte Objekt bzw. nehmen einen Treffer an — keine Liste, keine Auswertung.
+`/<code>` (Kurzlink → Weiterleitung, ggf. Passwortseite/OG-Vorschau/„abgelaufen"),
+`POST /<code>/unlock` (Passwort prüfen, gedrosselt), `/px/<token>.png` (Pixel),
+`/i/<token>.<ext>` (Bild), `/f/<token>/<name>` (Datei), `/t.js`, `/pixel.js`, `/interstitial.js`,
+`/gps-redirect.js`, `POST /api/beacon`, `/api/hits/<token>/client|gps`, `/api/conversions`,
+`/datenschutz`.
+Sie liefern nur das angefragte Objekt bzw. nehmen einen Treffer/ein Passwort entgegen — keine
+Liste, keine Auswertung, nie der Passwort-Hash oder die Weiterleitungsregeln eines Links.
 Träger von Kunden im Papierkorb antworten mit 404 und erfassen nichts.
 
 `/api/internal/*` (nur mit `CUSTOMERS_INTERNAL_SECRET`): Kunden-Cockpit-Zähler, Console-Suche,
@@ -63,9 +102,11 @@ Hinweise (fehlgeschlagene Mailings, abgelaufene Links).
 
 ## Umgebungsvariablen
 
-`PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`, `INTERNAL_SECRET` (Caddy↔App, `GO_INTERNAL_SECRET`),
-`BASE_URL` (öffentliche Adresse für Snippets), `UPLOAD_ROOT` (Bilder/Dateien),
-`CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL` (Kundenstamm), `DOMAIN`/`BRAND_NAME` (Whitelabel).
+`PGHOST`/`PGUSER`/`PGPASSWORD`/`PGDATABASE`, `INTERNAL_SECRET` (Caddy↔App, `GO_INTERNAL_SECRET`,
+auch Schlüssel für das Passwort-Entsperr-Cookie), `BASE_URL` (öffentliche Adresse für Snippets),
+`UPLOAD_ROOT` (Bilder/Dateien), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL` (Kundenstamm),
+`DOMAIN`/`BRAND_NAME` (Whitelabel), `SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (Wochenbericht über
+den Mail-Konnektor von `settings`, Ausbau 2026-09-24).
 
 ## Datenhaltung und Backup
 
@@ -85,4 +126,7 @@ Treffern für die drei fiktiven Demo-Kunden an; idempotent.
   Mailprogramm verschickt.
 - Gmail-Bildproxy und Apple Mail Privacy Protection verbergen bei Pixel-Öffnungen echte IP und
   Gerät (als „proxied" gekennzeichnet); Safari begrenzt die Wiedererkennung von Besuchern.
-- Keine Geräte-/Geo-Weiterleitung, kein A/B-Test, keine passwortgeschützten Links.
+- Kein A/B-Test (die Geräte-/Land-Weiterleitung wählt regelbasiert, nicht zufällig/gewichtet).
+- Die Geo-Erkennung für Land-Regeln nutzt dieselbe lokale `geoip-lite`-Datenbank wie die übrige
+  Auswertung — keine zusätzliche externe Abfrage, aber dieselben Genauigkeitsgrenzen (grob auf
+  Länderebene, IPv6/CGNAT/VPN können abweichen).

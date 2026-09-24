@@ -5,6 +5,14 @@
   const esc = g.escapeHtml;
   const W = window.goWidgets;
 
+  // Auge-Aufdecken + Kopieren fürs Passwortfeld (Bauregel Credential-Felder), dieselben Pfade wie
+  // settings/public/app.js#ICON — hier nur die zwei/drei gebrauchten.
+  const ICON = {
+    eye: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>',
+    copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+  };
+
   const CFG = {
     link: { plural: "Links", singular: "Link", nav: "links", api: "links", hasUpload: false },
     pixel: { plural: "Tracking-Pixel", singular: "Pixel", nav: "pixels", api: "pixels", hasUpload: false },
@@ -72,11 +80,88 @@
     return ` · ${esc(it.customer_name)}${it.customer_inactive ? " (inaktiv)" : ""}`;
   }
 
+  // Status-Kürzel der neuen Link-Felder für die Listenzeile (Ausbau 2026-09-24 Paket H) — nie nur
+  // über Farbe, deshalb Wort + Zahl statt bloßem Punkt/Icon.
+  function linkFlags(it) {
+    const flags = [];
+    if (it.password_set) flags.push(`<span class="badge">🔒 Passwort</span>`);
+    if (it.click_limit) flags.push(`<span class="badge">Limit ${g.fmtNum(it.click_limit)}</span>`);
+    if (Array.isArray(it.rules) && it.rules.length) flags.push(`<span class="badge">${it.rules.length} Regel${it.rules.length === 1 ? "" : "n"}</span>`);
+    if (it.weekly_report) flags.push(`<span class="badge">Wochenbericht</span>`);
+    return flags.join(" ");
+  }
+
   function rowHtml(type, it) {
     const title = type === "link" ? esc(it.short_code) + (it.title ? " · " + esc(it.title) : "") : esc(it.name);
     const base = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
     const sub = base + customerSuffix(it);
-    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div></div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} unique</span></div></a>`;
+    const flags = type === "link" ? linkFlags(it) : "";
+    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} unique</span></div></a>`;
+  }
+
+  // Eine Weiterleitungsregel-Zeile (device/country → eigene Ziel-URL). `country` in Grossbuchstaben
+  // angezeigt, aber nicht erzwungen — der Server hebt beim Speichern selbst an.
+  function ruleRowHtml(rule) {
+    rule = rule || {};
+    const devices = ["", "mobile", "desktop", "ios", "android"];
+    const labels = { "": "— jedes Gerät —", mobile: "Mobil", desktop: "Desktop", ios: "iOS", android: "Android" };
+    const deviceOpts = devices.map((d) => `<option value="${d}" ${rule.device === d ? "selected" : ""}>${labels[d]}</option>`).join("");
+    return `<div class="rule-row">
+      <select class="rule-device">${deviceOpts}</select>
+      <input type="text" class="rule-country" maxlength="2" placeholder="Land (DE)" value="${esc(rule.country || "")}">
+      <input type="url" class="rule-target" placeholder="https://… Ziel für diese Regel" value="${esc(rule.target_url || "")}">
+      <button type="button" class="btn-icon rule-remove" aria-label="Regel entfernen">✕</button>
+    </div>`;
+  }
+  function renderRules(container, rules) {
+    container.innerHTML = (rules && rules.length ? rules : []).map(ruleRowHtml).join("");
+  }
+  // Ein Klick-Handler je Container statt je Knopf: neue Zeilen (Regel hinzufügen) brauchen dann
+  // keine erneute Verdrahtung.
+  function wireRuleContainer(container) {
+    container.addEventListener("click", (e) => {
+      const btn = e.target.closest(".rule-remove");
+      if (btn) btn.closest(".rule-row").remove();
+    });
+  }
+  function collectRules(container) {
+    return [...container.querySelectorAll(".rule-row")]
+      .map((row) => ({
+        device: row.querySelector(".rule-device").value || null,
+        country: row.querySelector(".rule-country").value.trim() || null,
+        target_url: row.querySelector(".rule-target").value.trim(),
+      }))
+      .filter((r) => (r.device || r.country) && r.target_url);
+  }
+
+  // Auge-Aufdecken + Kopieren für Passwortfelder in einem Formular verdrahten. Eigenes Attribut
+  // `data-copy-target` (statt `data-copy`), damit es nicht mit wireCopy()/.copy-btn kollidiert,
+  // das `data-copy` als den zu kopierenden TEXT selbst verwendet (Snippet-Blöcke), nicht als ID.
+  function wireSecretFields(root) {
+    root.querySelectorAll("[data-reveal]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const input = document.getElementById(btn.dataset.reveal);
+        if (!input) return;
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.setAttribute("aria-pressed", show ? "true" : "false");
+        btn.innerHTML = show ? ICON.eyeOff : ICON.eye;
+      })
+    );
+    root.querySelectorAll("[data-copy-target]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const input = document.getElementById(btn.dataset.copyTarget);
+        if (input && input.value) g.copyToClipboard(input.value, btn);
+      })
+    );
+  }
+
+  function passwordFieldHtml(id, placeholder) {
+    return `<div class="input-with-actions">
+      <input type="password" id="${id}" autocomplete="new-password" placeholder="${esc(placeholder)}">
+      <button type="button" class="btn-icon" data-reveal="${id}" aria-label="Passwort anzeigen" aria-pressed="false">${ICON.eye}</button>
+      <button type="button" class="btn-icon" data-copy-target="${id}" aria-label="Passwort kopieren">${ICON.copy}</button>
+    </div>`;
   }
 
   async function showCreate(type, reload) {
@@ -104,7 +189,23 @@
           <label>Medium</label><input type="text" id="f-utm-medium">
           <label>Campaign</label><input type="text" id="f-utm-campaign">
         </details>
-        <label for="f-expires">Läuft ab am (optional)</label><input type="datetime-local" id="f-expires">`;
+        <label for="f-expires">Läuft ab am (optional)</label><input type="datetime-local" id="f-expires">
+        <label for="f-click-limit">Klick-Limit (optional)</label><input type="number" id="f-click-limit" min="1" step="1" placeholder="unbegrenzt">
+        <details><summary>Passwortschutz (optional)</summary>
+          <label for="f-password">Passwort</label>
+          ${passwordFieldHtml("f-password", "ohne Eingabe kein Passwortschutz")}
+        </details>
+        <details><summary>Vorschau für Crawler/Messenger (OG-Tags, optional)</summary>
+          <label for="f-og-title">Vorschautitel</label><input type="text" id="f-og-title" maxlength="200">
+          <label for="f-og-desc">Beschreibung</label><input type="text" id="f-og-desc" maxlength="500">
+          <label for="f-og-image">Bild-URL</label><input type="url" id="f-og-image" placeholder="https://…">
+        </details>
+        <details><summary>Weiterleitung nach Gerät/Land (optional)</summary>
+          <p class="muted" style="font-size:var(--fs-sm)">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
+          <div id="f-rules"></div>
+          <button type="button" class="btn btn-ghost" id="f-rules-add">+ Regel</button>
+        </details>
+        <label class="check"><input type="checkbox" id="f-weekly"> Wöchentlicher Bericht per Mail</label>`;
     } else if (type === "pixel") {
       fields = `<label for="f-name">Name</label><input type="text" id="f-name" placeholder="z.B. Newsletter September">`;
     } else if (type === "site") {
@@ -119,6 +220,12 @@
       <div id="create-result"></div></div>`;
     document.getElementById("cancel").addEventListener("click", () => (slot.innerHTML = ""));
     document.getElementById("save").addEventListener("click", () => submitCreate(type, reload, slot));
+    if (type === "link") {
+      wireSecretFields(slot);
+      const rulesEl = document.getElementById("f-rules");
+      wireRuleContainer(rulesEl);
+      document.getElementById("f-rules-add").addEventListener("click", () => rulesEl.insertAdjacentHTML("beforeend", ruleRowHtml({})));
+    }
   }
 
   function customerFields() {
@@ -165,6 +272,11 @@
             target_url: val("f-target"), title: val("f-title"), custom_code: val("f-code"), capture_mode: val("f-capture"),
             utm_source: val("f-utm-source"), utm_medium: val("f-utm-medium"), utm_campaign: val("f-utm-campaign"),
             expires_at: val("f-expires") ? new Date(val("f-expires")).toISOString() : null,
+            click_limit: val("f-click-limit") || null,
+            password: val("f-password"),
+            og_title: val("f-og-title"), og_description: val("f-og-desc"), og_image_url: val("f-og-image"),
+            rules: collectRules(document.getElementById("f-rules")),
+            weekly_report: document.getElementById("f-weekly").checked,
           });
         } else if (type === "pixel") body.name = val("f-name");
         else if (type === "site") {
@@ -229,6 +341,7 @@
       <h2>${head}</h2>
       ${snippetBlock(type, item)}
       ${type === "link" ? `<p class="muted target-line">→ ${esc(item.target_url)} <span class="badge badge-mode">${esc(item.capture_mode)}</span></p>` : ""}
+      ${type === "link" && linkFlags(item) ? `<p class="link-detail-flags">${linkFlags(item)}</p>` : ""}
       ${type === "link" ? `<h3>QR-Code</h3><img src="/api/links/${item.id}/qr.png" alt="QR" class="qr-image"><a class="btn btn-ghost" href="/api/links/${item.id}/qr.png" download="${esc(item.short_code)}-qr.png">QR herunterladen</a>` : ""}
       <div id="${rangeId}"></div>
       <div id="stats-body"><p class="muted">Lade …</p></div>
@@ -276,6 +389,7 @@
   async function editLink(item, done) {
     const campaigns = await loadCampaigns();
     const body = document.getElementById("detail");
+    const rules = Array.isArray(item.rules) ? item.rules : [];
     body.insertAdjacentHTML("afterbegin", `<div class="edit-overlay" id="edit-overlay"><div class="edit-panel create-fields">
       <h3>Link bearbeiten</h3>
       <label>Code</label><input type="text" id="e-code" value="${esc(item.short_code)}">
@@ -284,17 +398,53 @@
       <label>Modus</label><select id="e-capture">${["redirect", "beacon", "gps"].map((m) => `<option value="${m}" ${item.capture_mode === m ? "selected" : ""}>${m}</option>`).join("")}</select>
       <label>Kampagne</label><select id="e-campaign"><option value="">— keine —</option>${campaigns.map((x) => `<option value="${x.id}" ${item.campaign_id === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
       <label>UTM Source</label><input type="text" id="e-utm-source" value="${esc(item.utm_source || "")}">
+      <label>Läuft ab am</label><input type="datetime-local" id="e-expires" value="${item.expires_at ? esc(item.expires_at.slice(0, 16)) : ""}">
+      <label>Klick-Limit</label><input type="number" id="e-click-limit" min="1" step="1" value="${item.click_limit || ""}" placeholder="unbegrenzt">
+      <details${item.password_set ? " open" : ""}><summary>Passwortschutz</summary>
+        <label for="e-password">${item.password_set ? "Neues Passwort" : "Passwort"}</label>
+        ${passwordFieldHtml("e-password", item.password_set ? "gespeichert — leer lassen = unverändert" : "ohne Eingabe kein Passwortschutz")}
+        ${item.password_set ? `<label class="check"><input type="checkbox" id="e-password-clear"> Passwortschutz entfernen</label>` : ""}
+      </details>
+      <details${item.og_title || item.og_description || item.og_image_url ? " open" : ""}><summary>Vorschau für Crawler/Messenger (OG-Tags)</summary>
+        <label for="e-og-title">Vorschautitel</label><input type="text" id="e-og-title" maxlength="200" value="${esc(item.og_title || "")}">
+        <label for="e-og-desc">Beschreibung</label><input type="text" id="e-og-desc" maxlength="500" value="${esc(item.og_description || "")}">
+        <label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}">
+      </details>
+      <details${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
+        <p class="muted" style="font-size:var(--fs-sm)">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
+        <div id="e-rules"></div>
+        <button type="button" class="btn btn-ghost" id="e-rules-add">+ Regel</button>
+      </details>
+      <label class="check"><input type="checkbox" id="e-weekly"${item.weekly_report ? " checked" : ""}> Wöchentlicher Bericht per Mail</label>
       <div class="create-actions"><button type="button" class="btn btn-ghost" id="e-cancel">Abbrechen</button><button type="button" class="btn btn-primary" id="e-save">Speichern</button></div>
       <div id="e-result"></div>
     </div></div>`);
-    document.getElementById("e-cancel").addEventListener("click", () => document.getElementById("edit-overlay").remove());
+    const overlay = document.getElementById("edit-overlay");
+    wireSecretFields(overlay);
+    const rulesEl = document.getElementById("e-rules");
+    renderRules(rulesEl, rules);
+    wireRuleContainer(rulesEl);
+    document.getElementById("e-rules-add").addEventListener("click", () => rulesEl.insertAdjacentHTML("beforeend", ruleRowHtml({})));
+    document.getElementById("e-cancel").addEventListener("click", () => overlay.remove());
     document.getElementById("e-save").addEventListener("click", async () => {
       try {
-        await g.api("PATCH", `/api/links/${item.id}`, {
+        const clearPw = document.getElementById("e-password-clear");
+        const pwVal = val("e-password");
+        const patch = {
           short_code: val("e-code"), target_url: val("e-target"), title: val("e-title"),
           capture_mode: val("e-capture"), campaign_id: document.getElementById("e-campaign").value || null, utm_source: val("e-utm-source"),
-        });
-        document.getElementById("edit-overlay").remove();
+          expires_at: val("e-expires") ? new Date(val("e-expires")).toISOString() : null,
+          click_limit: val("e-click-limit") || null,
+          og_title: val("e-og-title"), og_description: val("e-og-desc"), og_image_url: val("e-og-image"),
+          rules: collectRules(rulesEl),
+          weekly_report: document.getElementById("e-weekly").checked,
+        };
+        // Passwort nur mitschicken, wenn es geändert werden soll — leer lassen heißt unverändert,
+        // ausser die Checkbox "entfernen" ist gesetzt (dann bewusst ein leerer String).
+        if (clearPw && clearPw.checked) patch.password = "";
+        else if (pwVal) patch.password = pwVal;
+        await g.api("PATCH", `/api/links/${item.id}`, patch);
+        overlay.remove();
         done();
       } catch (e) {
         document.getElementById("e-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;

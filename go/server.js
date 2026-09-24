@@ -15,6 +15,9 @@ const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 const internal = require("./routes/internal");
 const { sameOriginGuard } = require("./lib/same-origin");
+const { BASE_URL, BRAND_NAME } = require("./lib/util");
+const { notify } = require("./lib/stack-mail");
+const { createDigestJob } = require("./lib/link-digest");
 
 const app = express();
 
@@ -111,6 +114,12 @@ async function runRetention() {
   if (rowCount) console.log(`retention: cleared ip on ${rowCount} hits older than ${days}d`);
 }
 setInterval(runRetention, 24 * 3600 * 1000).unref();
+
+// Wöchentlicher Link-Bericht (Ausbau 2026-09-24, Paket H): kein eigener Sekret, nutzt
+// SETTINGS_INTERNAL_SECRET wie tickets/status/share/doku (lib/stack-mail.js). Ohne dieses Secret
+// in der Umgebung bleibt start() ein No-Op — siehe Bericht.
+const linkDigest = createDigestJob({ pool, notify, baseUrl: BASE_URL, brandName: BRAND_NAME });
+linkDigest.start();
 
 loadAsnDb();
 initDb()

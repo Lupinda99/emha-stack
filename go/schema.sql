@@ -32,6 +32,18 @@ ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_id INTEGER;
 ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_name TEXT;
 ALTER TABLE links ADD COLUMN IF NOT EXISTS customer_central_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_links_customer_central ON links(customer_central_id);
+-- Ausbau 2026-09-24 (Paket H): Passwortschutz, Klick-Limit, Vorschau/OG-Tags, Geraet/Land-
+-- Weiterleitung, Wochenbericht je Link. password_hash ist NIE Klartext (lib/link-security.js,
+-- crypto.scrypt) und wird nie ueber die API ausgegeben (routes/carriers.js#decorate).
+ALTER TABLE links ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS click_limit INTEGER;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS og_title TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS og_description TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS og_image_url TEXT;
+-- rules: [{device?: "mobile"|"desktop"|"ios"|"android", country?: "DE", target_url}], erste
+-- passende Regel gewinnt (lib/link-security.js#matchRule).
+ALTER TABLE links ADD COLUMN IF NOT EXISTS rules JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS weekly_report BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS mailings (
   id SERIAL PRIMARY KEY,
