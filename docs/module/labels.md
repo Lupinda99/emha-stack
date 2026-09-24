@@ -1,0 +1,62 @@
+# labels — Etiketten mit QR- und Barcode
+
+## Zweck
+
+labels erzeugt druckfertige Etiketten für die Asset-Beschriftung beim Kunden: Geräteaufkleber mit
+QR-Code oder Barcode, WLAN-Zugangsetiketten, Kabel- und Patchfeld-Beschriftung. Ausgabe als PDF für
+Bogenetiketten (Zweckform, Herma, Avery) oder als Datei für Etikettendrucker (Brother, Dymo, Zebra).
+labels speichert keine Etikettendaten — jede Anfrage wird erzeugt und ausgeliefert, fertig.
+
+## Für wen
+
+Mitglieder der Authentik-Gruppe `tool-labels` (Superuser immer), typischerweise Technik vor einem
+Vor-Ort-Einsatz. Keine feinere Rechtestufe.
+
+## Erste Schritte
+
+1. Art wählen: Asset (Gerät mit Inventarnummer), Seriennummer, Text, Link, WLAN, Kontakt (vCard),
+   Kabel oder Patchfeld-Streifen; bei den meisten Arten zusätzlich den Code (QR, Barcode …).
+2. Format wählen: Bogen (z. B. Zweckform 3652, 3490, 4780; Avery L7160/L7163; Herma) oder Rolle/Band
+   (Brother DK/TZe, Dymo). „Freies Blatt" zum Ausschneiden geht immer.
+3. Einträge eingeben, als Serie erzeugen (Start, Ende, Schrittweite, führende Nullen) oder als
+   CSV importieren (unvollständige Zeilen werden übersprungen).
+4. Optional Logo und Kunde setzen.
+5. PDF herunterladen und in Originalgröße drucken. Beim ersten Mal das **Kalibrier-PDF** drucken,
+   die Lage prüfen und bei Bedarf den Versatz (X/Y in mm) nachstellen.
+
+## Funktionen
+
+- Codes: QR, Code 128, Code 39, EAN-13, DataMatrix; QR-Inhalte auch als WLAN-Zugang
+  (`WIFI:`-Format, das Handy-Kameras direkt verstehen) oder Link.
+- Patchfeld-Streifen: ein durchgehendes Band mit fortlaufender Portnummerierung (bis 96 Ports).
+- Export für Etikettendrucker: PNG (Brother/Dymo-Software, mehrere als ZIP) und ZPL für
+  Zebra-Drucker (feste Formate, 203 dpi).
+- **Vorlagen**: Typ, Format, Layout, Logo und Kunde speichern, laden, duplizieren, als Datei
+  exportieren/importieren. Kunden kommen aus dem Kundenstamm (Freitext bleibt möglich); Vorlagen
+  von Kunden mit Status „inaktiv" oder im Papierkorb erscheinen nicht in der Auswahl, der
+  Kundenname ist der aktuelle.
+
+## Öffentliche Pfade und was sie preisgeben
+
+Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET`).
+
+## Umgebungsvariablen
+
+`INTERNAL_SECRET` (`LABELS_INTERNAL_SECRET`), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`
+(Kundenstamm), `DOMAIN`/`BRAND_NAME` (Whitelabel).
+
+## Datenhaltung und Backup
+
+Volume `labels_data`: nur die gespeicherten Vorlagen (inkl. Logo). Etikettendaten selbst werden
+nicht gespeichert. Im stackweiten Backup.
+
+## Demo-Daten
+
+`node seed-demo.js` (`--dry-run`, `--help`) legt Vorlagen für die drei Demo-Kunden an.
+
+## Grenzen / nicht enthalten
+
+- Kein Direktdruck aus dem Browser an einen Etikettendrucker — PDF bzw. PNG/ZPL herunterladen und
+  mit der Druckersoftware drucken.
+- ZPL nur für feste (gestanzte) Formate.
+- Keine Übernahme von Geräten direkt aus doku; Einträge per Eingabe oder CSV.

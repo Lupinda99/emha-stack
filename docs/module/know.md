@@ -44,7 +44,10 @@ Ergebnisliste und Detail, anonymes Hilfreich-Feedback.
   `customers/:centralId/summary` (KB-Zähler fürs Kunden-Cockpit), `search` (fünf Titel-Treffer für
   tickets, **ohne** Sichtbarkeitsfilter — nur für vertrauenswürdige Backends, nicht für die
   Ops-Console), `console-search` (Console-Fan-out, Sichtbarkeitsfilter nach `?customer=<centralId>`),
-  `attention` (überfällige Prüfungen, `severity:"info"`, max. 10).
+  `attention` (überfällige Prüfungen, `severity:"info"`, max. 10). Außerdem `POST assistant` (seit
+  2026-09-24): dieselbe Antwortlogik wie der Such-Assistent, für den Rückfall des doku-Assistenten
+  auf die Wissensdatenbank; Grenze 15 Fragen/Minute je aufrufender App und Person
+  (`X-Origin-App`/`X-Asked-By`).
 
 ## Umgebungsvariablen
 

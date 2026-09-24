@@ -1,10 +1,10 @@
 # Modul-Handbücher
 
 Ein Handbuch je Modul für Anwender im Systemhaus: Zweck, Für wen, Erste Schritte, Funktionen,
-öffentliche Pfade, Umgebungsvariablen, Datenhaltung, Demo-Daten, Grenzen. Module ohne eigenes
-Handbuch sind bislang nur in der Dienste-Tabelle von
-[docs/betrieb/installation.md](../betrieb/installation.md#dienste-und-hostnamen) beschrieben;
-die Produktsicht aller Module steht in
+öffentliche Pfade, Umgebungsvariablen, Datenhaltung, Demo-Daten, Grenzen. Seit 2026-09-24 hat
+jedes Modul ein eigenes Handbuch; Hostnamen und Container listet die Dienste-Tabelle in
+[docs/betrieb/installation.md](../betrieb/installation.md#dienste-und-hostnamen). Die
+Produktsicht aller Module steht in
 [docs/produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md).
 
 | Modul | Host | Handbuch | Stand |
@@ -16,15 +16,16 @@ die Produktsicht aller Module steht in
 | doku | `doku.<domain>` | [doku.md](doku.md) (Rechte in [rechte.md](../betrieb/rechte.md), Agent-API in [agent-api.md](../agent-api.md)) | 2026-09-21 |
 | know | `know.<domain>` | [know.md](know.md) | 2026-09-22 |
 | status | `status.<domain>` | [status.md](status.md) | 2026-09-22 |
-| lookup | `lookup.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| share | `share.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| pass | `pass.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| speak | `speak.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| convert | `convert.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| go | `go.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| labels | `labels.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| sites | `sites.<domain>`, Websites unter `*.sites.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
-| profile | `profile.<domain>` | [Dienste-Tabelle](../betrieb/installation.md#dienste-und-hostnamen) — Handbuch folgt | — |
+| lookup | `lookup.<domain>` | [lookup.md](lookup.md) | 2026-09-24 |
+| share | `share.<domain>` | [share.md](share.md) | 2026-09-24 |
+| pass | `pass.<domain>` | [pass.md](pass.md) | 2026-09-24 |
+| speak | `speak.<domain>` | [speak.md](speak.md) | 2026-09-24 |
+| convert | `convert.<domain>` | [convert.md](convert.md) | 2026-09-24 |
+| go | `go.<domain>` | [go.md](go.md) | 2026-09-24 |
+| labels | `labels.<domain>` | [labels.md](labels.md) | 2026-09-24 |
+| sites | `sites.<domain>`, Websites unter `*.sites.<domain>` | [sites.md](sites.md) | 2026-09-24 |
+| profile | `profile.<domain>` | [profile.md](profile.md) | 2026-09-24 |
+| settings | `settings.<domain>` | [settings.md](settings.md) | 2026-09-24 |
 
 Aufbau eines Handbuchs (Vorlage: [tickets.md](tickets.md)): Zweck · Für wen · Erste Schritte ·
 Funktionen · Öffentliche Pfade und was sie preisgeben · Umgebungsvariablen · Datenhaltung und

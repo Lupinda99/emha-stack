@@ -1,0 +1,78 @@
+# settings — Einstellungen für den ganzen Stack
+
+## Zweck
+
+settings ist die zentrale Stelle für alles, was ein Administrator einmal einrichtet und alle Apps
+gemeinsam nutzen: Firmendaten, den **E-Mail-Konnektor** (Versand und Empfang für den ganzen Stack),
+Mail-Benachrichtigungen, Benutzer und Rechte (über Authentik) und die Einstellungen der einzelnen
+Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
+
+## Für wen
+
+- **Alle Nutzer**: Reiter „Mein Konto" (eigene Mail-Benachrichtigungen je Ereignis).
+- **Administratoren** (Superuser in Authentik — frisch über die Authentik-API geprüft, nicht über
+  den Gruppen-Header): Unternehmen, E-Mail, Benutzer & Rechte, Werkzeuge, Protokoll.
+
+## Erste Schritte
+
+1. **Unternehmen**: Firmenname, Anschrift, Kontakt, Öffnungszeiten — Absendername und Fußzeilen
+   der Mails kommen von hier.
+2. **E-Mail**: Konnektor-Art wählen.
+   - *SMTP/IMAP (eigener Mailserver)*: Ausgang mit Server, Port, Verschlüsselung
+     (SSL/TLS 465, STARTTLS 587 oder keine — nur mit ausdrücklichem Häkchen für ein internes
+     Relay), Benutzer, Passwort, Absenderadresse. Eingang optional per IMAP (SSL/TLS 993,
+     STARTTLS 143 oder keine mit Häkchen), Ordner.
+   - *Microsoft 365*: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel und Postfach einer
+     App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`).
+   „Verbindung testen" und „Testmail an mich" prüfen die Einrichtung.
+3. **Service Desk**: „Eingehende Mails als Tickets übernehmen" leitet das Postfach an tickets.
+4. **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen per Mail, ohne Konnektor
+   einmalig angezeigt), Gruppen/Werkzeuge zuweisen, Passwort zurücksetzen, deaktivieren.
+5. **Mein Konto**: gewünschte Benachrichtigungen je Ereignis an- oder abschalten.
+
+## Funktionen
+
+- Geheimnisse (Passwörter, Clientschlüssel) verschlüsselt gespeichert (AES-256-GCM), nie wieder
+  angezeigt. Ändert sich Server, Port, Benutzer oder Verschlüsselung, wird das gespeicherte
+  Passwort verworfen und muss neu eingegeben werden — so lässt es sich nicht per Serverwechsel an
+  einen fremden Server schicken. Stack-interne Dienstnamen, localhost und Link-Local sind als
+  Server gesperrt.
+- Versand für andere Apps über `/api/internal/mail/send` und `/api/internal/notify`; Apps mit
+  eigenem SMTP in ihrer Umgebung nutzen weiter ihren Versand.
+- Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
+  tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
+  Postfach nichts.
+- Benutzerverwaltung über ein eigenes Authentik-Dienstkonto; kein Löschen, nur Deaktivieren; der
+  letzte Administrator ist geschützt.
+- **Werkzeuge**: Kundenstamm-Einstellungen (Etiketten, Pflichtfelder) direkt hier, für die übrigen
+  Apps ein Sprung in deren eigene Einstellungen.
+- **Protokoll** aller Änderungen an Einstellungen, Konnektor und Benutzern.
+
+## Öffentliche Pfade und was sie preisgeben
+
+Keine. `/api/internal/*` nur mit `SETTINGS_INTERNAL_SECRET` (Mailversand, Benachrichtigung,
+Firmendaten, Konnektor-Status) — erreichbar nur im internen Netz.
+
+## Umgebungsvariablen
+
+`SETTINGS_ENCRYPTION_KEY` (Verschlüsselung der Geheimnisse), `SETTINGS_INTERNAL_SECRET` (für
+andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
+(Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
+`CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
+
+## Datenhaltung und Backup
+
+Volume `settings_data` (SQLite). Im stackweiten Backup. Ohne `SETTINGS_ENCRYPTION_KEY` sind die
+gespeicherten Geheimnisse im Backup nicht lesbar — der Schlüssel gehört gesondert gesichert.
+
+## Demo-Daten
+
+`node seed-demo.js` (`--dry-run`, `--help`) legt nur fiktive Firmendaten an, keine Geheimnisse und
+keinen Konnektor.
+
+## Grenzen / nicht enthalten
+
+- Microsoft-365-Versand über Graph ist auf etwa 3 MB je Mail begrenzt.
+- Ein „Passwort vergessen" auf der Anmeldeseite gibt es nicht; Zurücksetzen läuft über den
+  Administrator (Link per Mail).
+- Kein Löschen von Benutzern aus der Oberfläche.
