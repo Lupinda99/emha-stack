@@ -151,9 +151,11 @@ async function editNotifyRule(rule, customers) {
     const sync = () => {
       const ch = form.querySelector("#nr-channel").value;
       form.querySelector("[data-hint]").textContent = notifyChannelHint(ch);
-      form.querySelector('[data-for="email"]').hidden = ch !== "email";
-      form.querySelector('[data-for="url"]').hidden = ch === "email";
-      form.querySelector('[data-for="token"]').hidden = ch === "email" || ch === "teams";
+      // style.display statt hidden: .field setzt display selbst und gewinnt sonst gegen [hidden].
+      const show = (sel, on) => { form.querySelector(sel).style.display = on ? "" : "none"; };
+      show('[data-for="email"]', ch === "email");
+      show('[data-for="url"]', ch !== "email");
+      show('[data-for="token"]', ch === "ntfy" || ch === "webhook");
     };
     form.querySelector("#nr-channel").addEventListener("change", sync);
     sync();

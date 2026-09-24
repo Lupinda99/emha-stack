@@ -45,7 +45,7 @@ async function loadSnapshots(pool, customerId) {
     `SELECT gd.id, gd.customer_id, gd.location_id, gd.name, gd.os, gd.geraetetyp, gd.standort, gd.ip_adresse,
             c.name AS customer_name,
             a.id AS agent_id, a.status AS agent_status, a.service_mode, a.last_heartbeat_at, a.last_seen_at, a.agent_version,
-            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch
+            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms
        FROM rmm_agents a
        JOIN general_devices gd ON gd.id = a.general_device_id
        -- 2026-09-21: ein soft-gelöschter Kunde (customers.deleted_at) darf hier nicht mehr
@@ -68,7 +68,7 @@ async function loadSnapshots(pool, customerId) {
     metrics: r.collected_at
       ? { cpu_percent: r.cpu_percent, mem_percent: r.mem_percent, disks: r.disks, pending_reboot: r.pending_reboot,
           defender_ok: r.defender_ok, firewall_ok: r.firewall_ok, uptime_seconds: r.uptime_seconds, collected_at: r.collected_at,
-          watch: r.watch || null }
+          watch: r.watch || null, disk_health: r.disk_health || null, vms: r.vms || null }
       : null,
   }));
 }
@@ -130,6 +130,7 @@ async function runChecks(pool, { logAudit } = {}) {
     await client.query("BEGIN");
     try {
       for (const check of checkRows.rows) {
+        if (checks.SNMP_TYPES.includes(check.type)) continue;   // eigene Schleife unten
         for (const dev of snapshots) {
           if (check.customer_id !== null && check.customer_id !== dev.customer_id) continue;
           const st = state.get(`${check.id}:${dev.id}`);
@@ -210,6 +211,50 @@ async function runChecks(pool, { logAudit } = {}) {
               resolved++;
               if (logAudit) await logAudit(client, { customerId: dev.customer_id, entityType: "rmm_alerts", entityName: dev.name,
                 action: "alert-resolved", deviceId: dev.id, agentId: dev.agent.id, detail: `${check.name}: wieder in Ordnung (${value})`, actor: "system" });
+            }
+          }
+        }
+      }
+      // SNMP-Checks (Agent 2.6): je eingerichtetem SNMP-Ziel statt je Agenten-Gerät. Zustand und
+      // Alarm hängen am dokumentierten Gerät des Ziels — dieselbe Tabelle, dieselbe Schwellenlogik.
+      const snmpChecks = checkRows.rows.filter((c) => checks.SNMP_TYPES.includes(c.type));
+      if (snmpChecks.length) {
+        const targets = (await client.query(
+          `SELECT t.id, t.customer_id, t.general_device_id, t.profile, gd.name AS device_name, s.ok, s.error, s.collected_at, s.data
+             FROM rmm_snmp_targets t JOIN general_devices gd ON gd.id = t.general_device_id
+             JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
+             LEFT JOIN rmm_snmp_status s ON s.target_id = t.id WHERE t.enabled`)).rows;
+        for (const check of snmpChecks) {
+          for (const t of targets) {
+            if (check.customer_id !== null && check.customer_id !== t.customer_id) continue;
+            evaluated++;
+            const { failed, value } = checks.evaluateSnmp(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
+            const st = state.get(`${check.id}:${t.general_device_id}`);
+            const prev = st?.consecutive_failures || 0;
+            const next = checks.nextState(prev, failed, check.failure_threshold);
+            await client.query(
+              `INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_value, last_evaluated_at)
+               VALUES ($1, $2, $3, $4, now())
+               ON CONFLICT (check_id, general_device_id) DO UPDATE
+                 SET consecutive_failures = EXCLUDED.consecutive_failures, last_value = EXCLUDED.last_value, last_evaluated_at = now()`,
+              [check.id, t.general_device_id, next.failures, value]);
+            if (next.openAlert) {
+              const ins = await client.query(
+                `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT (check_id, general_device_id) WHERE status IN ('open', 'acknowledged', 'suppressed') DO NOTHING RETURNING id`,
+                [t.customer_id, t.general_device_id, t.device_name, check.id, check.name, `Wert: ${value}`, check.severity]);
+              if (ins.rowCount > 0) {
+                opened++;
+                if (logAudit) await logAudit(client, { customerId: t.customer_id, entityType: "rmm_alerts", entityName: t.device_name,
+                  action: "alert-opened", deviceId: t.general_device_id, detail: `${check.name} (${check.severity}): ${value}`, actor: "system" });
+              }
+            } else if (next.resolveAlert) {
+              const upd = await client.query(
+                `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto'
+                  WHERE check_id = $1 AND general_device_id = $2 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
+                [check.id, t.general_device_id]);
+              if (upd.rowCount > 0) resolved++;
             }
           }
         }

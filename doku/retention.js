@@ -24,6 +24,8 @@ const RETENTION = [
   // purgeTrash() einmal fehlschlägt — dann bleiben zwar Anhang-Dateien liegen, aber record_trash
   // wächst nicht unbegrenzt weiter.
   { table: "record_trash",           days: 30,  sql: `DELETE FROM record_trash WHERE deleted_at < now() - interval '30 days'` },
+  // Neustart-Anfragen (Migration 030): abgeschlossene nach 90 Tagen.
+  { table: "rmm_reboot_requests",    days: 90,  sql: `DELETE FROM rmm_reboot_requests WHERE status IN ('done','cancelled') AND COALESCE(finished_at, created_at) < now() - interval '90 days'` },
   // Versandprotokoll der Alarmregeln (Migration 029): was wann an wen ging. Der Alarm selbst und
   // das Audit bleiben länger; 90 Tage reichen, um "warum kam keine Mail?" zu beantworten.
   { table: "rmm_notification_log",   days: 90,  sql: `DELETE FROM rmm_notification_log WHERE created_at < now() - interval '90 days'` },

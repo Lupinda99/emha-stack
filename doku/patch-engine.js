@@ -68,6 +68,15 @@ async function ingestInstall(db, agent, command, data) {
       [agent.id, missing, command.status === "success", command.status === "success" ? "nicht mehr ausstehend" : String(command.output || "fehlgeschlagen").slice(0, 300)]);
   }
   await db.query(`UPDATE rmm_agents SET patch_pending_reboot = patch_pending_reboot OR $2 WHERE id = $1`, [agent.id, res.rebootRequired]);
+  // Agent 2.6: "Benutzer benachrichtigen" und "nach Frist erzwingen" fragen den Benutzer (Neustart
+  // jetzt/später) statt einer bloßen Meldung — reboot-requests.js übernimmt ab hier.
+  const policy = command.params && command.params.reboot;
+  if (res.rebootRequired && (policy === "notify" || policy === "force_after_deadline")) {
+    await require("./reboot-requests").create(db, agent, {
+      reason: "Windows-Updates wurden installiert", requestedBy: "Windows Update",
+      deadlineHours: policy === "force_after_deadline" ? Number(command.params.deadlineHours) || 72 : null, deferMinutes: 120,
+    }).catch((err) => console.error("Neustart-Anfrage:", err.message));
+  }
 }
 
 // Wartungsfenster in der Zeitzone des Betreibers (Kap. 90). Liefert {start, end} des Fensters, in

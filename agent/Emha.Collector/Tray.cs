@@ -4,7 +4,9 @@ using System.Runtime.Versioning;
 
 namespace Emha.Collector;
 
-// Das Symbol unten rechts in der Taskleiste. Sagt, ob die Verbindung klappt — mehr nicht.
+// Das Symbol unten rechts in der Taskleiste. Sagt, ob die Verbindung klappt; seit 2.6 dazu
+// "Hilfe anfordern" und "Geräteinformationen" (Self-Service, Kap. 99). Gestartet vom Dienst in
+// jeder Benutzersitzung (Tools/UserSession.cs), nicht mehr nur über eine Anmelde-Aufgabe.
 //
 // Warum es NICHT selbst beim Server nachfragt: der Collector läuft als geplante Aufgabe unter
 // SYSTEM, und dort liegt auch das Credential — DPAPI-geschützt in einem Ordner, auf den ein
@@ -41,7 +43,8 @@ internal static class Tray
     private const int MF_STRING = 0x0000, MF_SEPARATOR = 0x0800;
     private const int TPM_RIGHTBUTTON = 0x0002, TPM_RETURNCMD = 0x0100;
     private const int IMAGE_ICON = 1, LR_DEFAULTSIZE = 0x0040;
-    private const int ID_LOG = 100, ID_EXIT = 101;
+    private const int ID_LOG = 100, ID_EXIT = 101, ID_HELP = 102, ID_INFO = 103;
+    private const int MB_OK = 0x0, MB_YESNO = 0x4, MB_ICONINFORMATION = 0x40, MB_ICONQUESTION = 0x20, IDYES = 6;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct NOTIFYICONDATA
@@ -102,6 +105,7 @@ internal static class Tray
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIconW(int msg, ref NOTIFYICONDATA data);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandleW(string? name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int MessageBoxW(IntPtr h, string text, string caption, int type);
 
     // --- Ablauf --------------------------------------------------------------------------------
 
@@ -184,6 +188,8 @@ internal static class Tray
             case WM_COMMAND:
                 var id = (int)(wParam.ToInt64() & 0xFFFF);
                 if (id == ID_LOG) OpenLog();
+                if (id == ID_HELP) RequestHelp();
+                if (id == ID_INFO) ShowInfo();
                 if (id == ID_EXIT) { DestroyWindow(hWnd); }
                 return IntPtr.Zero;
 
@@ -199,6 +205,8 @@ internal static class Tray
         var menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, 0, StatusText());
         AppendMenuW(menu, MF_SEPARATOR, 0, null);
+        AppendMenuW(menu, MF_STRING, ID_HELP, "Hilfe anfordern …");
+        AppendMenuW(menu, MF_STRING, ID_INFO, "Geräteinformationen");
         AppendMenuW(menu, MF_STRING, ID_LOG, "Protokoll öffnen");
         AppendMenuW(menu, MF_STRING, ID_EXIT, "Symbol ausblenden");
 
@@ -210,7 +218,39 @@ internal static class Tray
         DestroyMenu(menu);
 
         if (cmd == ID_LOG) OpenLog();
+        if (cmd == ID_HELP) RequestHelp();
+        if (cmd == ID_INFO) ShowInfo();
         if (cmd == ID_EXIT) DestroyWindow(_hwnd);
+    }
+
+    // Self-Service (seit 2.6): Rückruf anfordern. Das Tray hat kein Credential — es bittet den
+    // Dienst über die Named Pipe (Tools/HelpPipe.cs), der meldet es dem Server.
+    private static void RequestHelp()
+    {
+        var q = MessageBoxW(_hwnd, "Möchten Sie Ihre IT um Hilfe bitten?\n\nWir erhalten eine Meldung mit Ihrem Namen und diesem Gerät und melden uns bei Ihnen.",
+            "Hilfe anfordern", MB_YESNO | MB_ICONQUESTION);
+        if (q != IDYES) return;
+        var answer = Tools.HelpPipe.Request("help");
+        MessageBoxW(_hwnd, answer, "Hilfe anfordern", MB_OK | MB_ICONINFORMATION);
+    }
+
+    // Was man am Telefon gefragt wird: Gerätename, Adresse, Benutzer.
+    private static void ShowInfo()
+    {
+        var ips = new List<string>();
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up || nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback) continue;
+                foreach (var u in nic.GetIPProperties().UnicastAddresses)
+                    if (u.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ips.Add(u.Address.ToString());
+            }
+        }
+        catch { }
+        var text = $"Gerätename: {Environment.MachineName}\nBenutzer: {Environment.UserDomainName}\\{Environment.UserName}\n" +
+                   $"IP-Adresse: {(ips.Count > 0 ? string.Join(", ", ips) : "–")}\nAgent: {Program.Version}\n\n{StatusText()}";
+        MessageBoxW(_hwnd, text, "Geräteinformationen", MB_OK | MB_ICONINFORMATION);
     }
 
     private static string _statusText = "Wird geprüft …";

@@ -4108,6 +4108,12 @@ require("./software-routes").register(app, { pool, requirePermission, logAudit, 
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+// Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
+require("./agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
+require("./reboot-requests").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./software-inventory").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./device-secrets-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./snmp-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./agent-releases").register(app, {
   pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR, multer,
 });
@@ -4162,6 +4168,37 @@ setTimeout(() => setInterval(async () => {
     console.error("Alarm-Benachrichtigung fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref(), 30 * 1000).unref();
+// Neustart-Rückfragen (reboot-requests.js): jede Minute.
+setInterval(async () => {
+  try {
+    const r = await require("./reboot-requests").tick(pool, { logAudit });
+    if (r && (r.prompted || r.done)) console.log(`Neustart-Steuerung: ${r.prompted} Rückfragen, ${r.done} erledigt`);
+  } catch (err) {
+    console.error("Neustart-Steuerung fehlgeschlagen:", err.message);
+  }
+}, 60 * 1000).unref();
+// Softwarebestand (software-inventory.js): alle 10 min bis zu 20 Geräte, deren Liste älter als 24 h
+// ist; Schwachstellenabgleich mit der NVD alle 2 Stunden (begrenzt, Ratenlimit der NVD).
+setInterval(async () => {
+  try {
+    const r = await require("./software-inventory").tick(pool, { logAudit });
+    if (r && r.enqueued) console.log(`Softwarebestand: ${r.enqueued} Abfragen angestoßen`);
+  } catch (err) {
+    console.error("Softwarebestand fehlgeschlagen:", err.message);
+  }
+}, 10 * 60 * 1000).unref();
+setTimeout(() => {
+  const runCve = async () => {
+    try {
+      const r = await require("./software-inventory").runCve(pool);
+      if (r && !r.skipped) console.log(`Schwachstellen: ${r.mapped} Zuordnungen, ${r.checked} Versionen geprüft, ${r.cves} Treffer, ${r.errors} Fehler`);
+    } catch (err) {
+      console.error("Schwachstellenabgleich fehlgeschlagen:", err.message);
+    }
+  };
+  runCve();
+  setInterval(runCve, 2 * 60 * 60 * 1000).unref();
+}, 5 * 60 * 1000).unref();
 // Jobs (job-engine.js): fällige starten, Verpasstes nachziehen, abgelaufene Läufe schließen.
 const jobEngine = require("./job-engine");
 setInterval(async () => {

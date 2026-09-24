@@ -659,7 +659,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));
   if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(renderRmmSoftwareCatalog());
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(renderRmmSoftware());
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
   if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(renderRmmNotifications());
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
@@ -7261,6 +7261,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
   mountDeviceTools(document.getElementById("rmm-tools"), data);
   // Wake-on-LAN über einen Agenten am Standort (rmm-software-ui.js)
   wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
+  mountDeviceSnmp(document.getElementById("dev-snmp"), device);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
 
   // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
@@ -7432,6 +7433,8 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
              Asset-Ansicht. Nachgeladen statt mitgeliefert, damit die Geräte-Detailabfrage nicht um
              eine weitere Auflösung über acht Tabellen wächst. -->
         <div class="dash-subsection" id="dev-relations"></div>
+        <!-- SNMP-Überwachung (Agent 2.6, rmm-device-ui.js): Drucker, USV, Switch über einen Agenten am Standort. -->
+        <div class="dash-subsection" id="dev-snmp"></div>
       </section>
     </div>`;
 }
@@ -8134,7 +8137,7 @@ async function renderRmmChecks() {
   const [{ items, types, severities }, { customers }] = await Promise.all([api("/api/rmm/checks"), api("/api/customers")]);
   setHeaderPath("Checks");
   const editable = can("rmm.checks.edit");
-  const paramHint = (t) => Object.entries(types[t]?.params || {}).map(([k, v]) => `${k} (${v === "number" ? "Zahl" : "Text"})`).join(", ") || "keine";
+  const paramHint = (t) => Object.entries(types[t]?.params || {}).map(([k, v]) => `${k} (${v.startsWith("number") ? "Zahl" : "Text"}${v.endsWith("?") ? ", optional" : ""})`).join(", ") || "keine";
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Checks</h1></div>
@@ -8173,7 +8176,12 @@ async function renderRmmChecks() {
   const typeSel = document.getElementById("ck-type");
   if (typeSel) {
     const hint = document.getElementById("ck-param-hint");
-    const update = () => (hint.textContent = `Erwartet: ${paramHint(typeSel.value)}`);
+    // Beispielwerte des Typs vorbelegen (checks.js: example) — bei JSON-Eingabe spart das Raten.
+    const update = () => {
+      hint.textContent = `Erwartet: ${paramHint(typeSel.value)}`;
+      const ex = types[typeSel.value]?.example;
+      if (ex) document.getElementById("ck-params").value = JSON.stringify(ex);
+    };
     typeSel.addEventListener("change", update); update();
     document.getElementById("check-form").addEventListener("submit", async (e) => {
       e.preventDefault();

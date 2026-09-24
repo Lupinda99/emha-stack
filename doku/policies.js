@@ -62,6 +62,26 @@ const SETTINGS = {
   rebootDeadlineHours: { group: "Updates", label: "Frist bis zum erzwungenen Neustart (Stunden)", type: "int", min: 1, max: 720, default: 72, agent: true },
   patchRing:        { group: "Updates", label: "Rollout-Ring", type: "int", min: 0, max: 3, default: 3, agent: true,
                       help: "0 intern, 1 Pilot, 2 Teilmenge, 3 Rest (Kap. 92)." },
+  // Seit Agent 2.6 (Kap. 90/91): Treiber/Firmware und Funktionsupdates über Windows Update steuern.
+  driverUpdates:    { group: "Updates", label: "Treiber und Firmware über Windows Update", type: "enum", values: ["block", "approve", "auto"], default: "approve", agent: true,
+                      valueLabels: { block: "nicht anbieten", approve: "anzeigen, nach Freigabe installieren", auto: "wie andere Updates automatisch freigeben" } },
+  featureUpdates:   { group: "Updates", label: "Funktionsupdates (neue Windows-Version)", type: "enum", values: ["pin", "target", "allow"], default: "pin", agent: true,
+                      valueLabels: { pin: "auf der installierten Version bleiben", target: "auf Zielversion (unten)", allow: "keine Vorgabe" },
+                      help: "Funktionsupdates werden nie automatisch freigegeben — sie erscheinen unter Windows Update und brauchen eine Freigabe." },
+  featureTarget:    { group: "Updates", label: "Zielversion für Funktionsupdates", type: "enum", values: ["24H2", "25H2", "26H2"], default: "25H2", agent: true },
+
+  // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
+  bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
+                      help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },
+  lapsEnabled:      { group: "Sicherheit", label: "Lokales Admin-Kennwort verwalten (LAPS)", type: "bool", default: false, agent: true,
+                      help: "Setzt regelmäßig ein Zufallskennwort und legt es verschlüsselt ab. Nicht auf Domänencontrollern." },
+  lapsAccount:      { group: "Sicherheit", label: "LAPS-Konto", type: "enum", values: ["emha-admin", "builtin"], default: "emha-admin", agent: true,
+                      valueLabels: { "emha-admin": "eigenes Konto emha-admin (wird angelegt)", builtin: "eingebautes Administratorkonto" } },
+  lapsRotateDays:   { group: "Sicherheit", label: "LAPS: neues Kennwort alle … Tage", type: "int", min: 1, max: 365, default: 30, agent: true },
+
+  // Seit Agent 2.6 (Kap. 99): Benutzer.
+  trayEnabled:      { group: "Benutzer", label: "Symbol in der Taskleiste", type: "bool", default: true, agent: true },
+  userHelpEnabled:  { group: "Benutzer", label: "„Hilfe anfordern“ im Taskleistensymbol", type: "bool", default: true, agent: true },
 
   updateChannel:    { group: "Agent", label: "Update-Kanal", type: "enum", values: ["stable", "beta", "dev"], default: "stable", agent: true },
   updateRing:       { group: "Agent", label: "Update-Ring", type: "int", min: 0, max: 3, default: 3, agent: true },

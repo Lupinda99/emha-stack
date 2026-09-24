@@ -370,7 +370,7 @@ async function renderRmmSoftwareCatalog() {
         return undefined;
       }
     });
-    if (saved) renderRmmSoftwareCatalog();
+    if (saved) renderRmmSoftware();
   }
 
   view.querySelector("[data-new]")?.addEventListener("click", () => edit(null));
@@ -379,7 +379,7 @@ async function renderRmmSoftwareCatalog() {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));
     if (!confirm(`„${k.name}" aus dem Katalog nehmen? Bereits installierte Programme bleiben auf den Geräten.`)) return;
     try { await api(`/api/rmm/software-catalog/${k.id}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
-    renderRmmSoftwareCatalog();
+    renderRmmSoftware();
   }));
 }
 
