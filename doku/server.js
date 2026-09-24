@@ -6310,6 +6310,8 @@ function pdfFooter(doc) {
 function pdfSectionHeading(doc, label) {
   if (doc.y > doc.page.height - doc.page.margins.bottom - 50) doc.addPage();
   doc.moveDown(0.8);
+  // Immer am linken Rand: nach einer Tabelle steht doc.x sonst noch auf der letzten Spalte.
+  doc.x = PDF_MARGIN;
   doc.font("Body-Bold").fontSize(9).fillColor(PDF_ACCENT).text(label.toUpperCase(), { characterSpacing: 0.6 });
   doc.moveDown(0.25);
 }
@@ -6320,6 +6322,7 @@ function pdfSectionHeading(doc, label) {
 function pdfSubHeading(doc, label) {
   if (doc.y > doc.page.height - doc.page.margins.bottom - 50) doc.addPage();
   doc.moveDown(0.45);
+  doc.x = PDF_MARGIN;
   doc.font("Body-Bold").fontSize(8).fillColor(PDF_MUTED).text(label, { characterSpacing: 0.4 });
   doc.moveDown(0.2);
 }
@@ -6334,13 +6337,21 @@ function pdfTable(doc, { x, width, columns, rows }) {
   const colWidths = columns.map((c) => (c.weight / totalWeight) * width);
   const cellPad = 6;
 
+  // Alle Kopfzellen auf dieselbe Zeile: doc.text() schiebt doc.y nach jeder Zelle weiter, deshalb
+  // die Startzeile festhalten und danach um die höchste Zelle weiterrücken (sonst Treppenstufen).
   function drawHeaderRow() {
     doc.font("Body-Bold").fontSize(7.5).fillColor(PDF_ACCENT);
+    const top = doc.y;
     let cx = x;
+    let tallest = 0;
     columns.forEach((c, i) => {
-      doc.text(c.label.toUpperCase(), cx, doc.y, { width: colWidths[i] - cellPad });
+      const label = c.label.toUpperCase();
+      doc.text(label, cx, top, { width: colWidths[i] - cellPad });
+      tallest = Math.max(tallest, doc.heightOfString(label, { width: colWidths[i] - cellPad }));
       cx += colWidths[i];
     });
+    doc.x = x;
+    doc.y = top + tallest;
     doc.moveDown(0.5);
     doc.moveTo(x, doc.y).lineTo(x + width, doc.y).strokeColor(PDF_BORDER).lineWidth(0.75).stroke();
     doc.moveDown(0.3);
@@ -6381,6 +6392,7 @@ function pdfTable(doc, { x, width, columns, rows }) {
     doc.y = y + 8;
     doc.moveTo(x, doc.y - 4).lineTo(x + width, doc.y - 4).strokeColor(PDF_BORDER).lineWidth(0.4).stroke();
   }
+  doc.x = x;
   doc.moveDown(0.5);
 }
 
