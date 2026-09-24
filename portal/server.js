@@ -217,6 +217,7 @@ function createApp(options = {}) {
     res.set("Referrer-Policy", "no-referrer");
     res.set("Cross-Origin-Opener-Policy", "same-origin");
     res.set("Cross-Origin-Resource-Policy", "same-origin");
+    res.set("Cross-Origin-Embedder-Policy", "require-corp");
     res.set("X-Content-Type-Options", "nosniff");
     if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
     next();
