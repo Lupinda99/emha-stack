@@ -42,6 +42,7 @@ const dokuDevices = require("./lib/doku-devices");
 const dokuSubjects = require("./lib/doku-subjects");
 const AT = require("./lib/activity-types");
 const knowSearch = require("./lib/know-search");
+const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const assistant = require("./lib/assistant");
 const anthropicGuard = require("./lib/anthropic-guard");
@@ -2026,6 +2027,10 @@ function createApp() {
     t.statusUrl = statusUrl(row);
     // Der Geräte-Baustein braucht die zentrale Kundenkennung; ohne Kundenstamm gibt es keine.
     t.customerCentralId = (q.customer.get(row.customer_id) || {}).central_id || null;
+    // "Als Wissensartikel übernehmen" (Mehr-Menü): welcher know-Eintrag schon aus diesem Ticket
+    // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
+    t.knowEntryId = row.know_entry_id || null;
+    t.knowEntryUrl = row.know_entry_url || null;
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
     t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
     // Tätigkeiten (Zeiteinträge) mit Zeitart, dazu die Summen je Zeitart für die Summenzeile und
@@ -2614,6 +2619,58 @@ function createApp() {
       secret: CUSTOMERS_INTERNAL_SECRET,
     });
     res.json(result);
+  });
+
+  // "Als Wissensartikel übernehmen" (Mehr-Menü, nur bei gelöst/geschlossen -- Ausbau-Playbook Paket
+  // B "know-aus-ticket"): schickt Titel/Beschreibung/Kommentare an know (NIE Zeitbuchungen/Anhänge,
+  // die fragt diese Route gar nicht erst ab), know strukturiert per KI (oder degradiert ohne Key)
+  // und legt den Eintrag an. Idempotent über know_entry_id: ein zweiter Klick (Doppelklick, zwei
+  // Browser-Tabs) fragt know kein zweites Mal, sondern gibt denselben Eintrag zurück -- sonst
+  // entstünde bei jedem erneuten Versuch ein weiterer Wissenseintrag zum selben Ticket.
+  app.post("/api/tickets/:id/know-entry", async (req, res) => {
+    const row = q.ticket.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    if (row.status !== "geloest" && row.status !== "geschlossen") {
+      return res.status(400).json({ error: "Nur gelöste oder geschlossene Tickets lassen sich als Wissensartikel übernehmen." });
+    }
+    if (row.know_entry_id) {
+      return res.json({ entry: { id: row.know_entry_id, url: row.know_entry_url || "" } });
+    }
+    const customer = q.customer.get(row.customer_id);
+    const names = userDisplayNames();
+    const comments = db
+      .prepare("SELECT author, body, internal FROM ticket_comments WHERE ticket_id = ? ORDER BY created_at ASC, id ASC")
+      .all(row.id)
+      .map((c) => ({ author: names.get(c.author) || c.author || "", body: c.body, internal: !!c.internal }));
+    const u = authUser(req);
+    const result = await knowEntry.createFromTicket(
+      {
+        title: row.title,
+        description: row.description || "",
+        comments,
+        customer: customer && customer.central_id ? { centralId: customer.central_id, name: customer.name } : null,
+        ticket: { number: row.number, url: `${PUBLIC_BASE_URL}/#/tickets/${row.id}` },
+      },
+      {
+        baseUrl: process.env.KNOW_URL || "http://know:3000",
+        secret: CUSTOMERS_INTERNAL_SECRET,
+        askedBy: u.name || u.username || "",
+      }
+    );
+    if (!result.ok) {
+      const message =
+        result.reason === "kein-secret" || result.reason === "nicht-gefunden"
+          ? "Diese Funktion ist auf diesem Stand nicht eingerichtet."
+          : result.reason === "zeitueberschreitung"
+          ? "know hat nicht rechtzeitig geantwortet — bitte gleich noch einmal versuchen."
+          : result.error || "Wissensartikel anlegen fehlgeschlagen — bitte gleich noch einmal versuchen.";
+      return res.status(502).json({ error: message });
+    }
+    const now = Date.now();
+    db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(result.entry.id, result.entry.url, row.id);
+    addEvent(row.id, u.username, "know_entry", { entryId: result.entry.id, title: result.entry.title }, now);
+    res.json({ entry: { id: result.entry.id, url: result.entry.url } });
   });
 
   // --- Checkliste ---------------------------------------------------------------------------------
