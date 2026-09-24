@@ -145,8 +145,9 @@ function createApp() {
   // Geräts ist — für die Karte "Überwachung" dort. EIN Sammelaufruf für alle Ziele eines Geräts
   // (IP und/oder Hostname), statt eines Aufrufs je Ziel: die Geräteliste eines Kunden braucht
   // dieselbe Abfrage je Zeile, und ein Aufruf je Zeile wäre bei 50 Geräten 50 Rundreisen für eine
-  // einzige Tabelle. Höchstens 10 Ziele je Aufruf — mehr braucht kein einzelnes Gerät (IP, ein bis
-  // zwei Hostnamen) und keine Geräteliste, die selbst schon serverseitig seitenweise lädt.
+  // einzige Tabelle. Höchstens 200 Ziele je Aufruf (Paket T2, 2026-09-24: die Geräteliste selbst —
+  // auch kundenübergreifend — ruft hiermit alle Ziele einer Seite in EINEM Aufruf ab, nicht mehr
+  // nur ein einzelnes Gerät; ein einzelnes Gerät braucht weiter nur IP/ein bis zwei Hostnamen).
   // `target` wird kleingeschrieben verglichen: die Watchlist speichert Hosts ohne Schema/Port
   // bereits klein (isPlainHost oben verlangt es), eine IP ist ohnehin case-unabhängig.
   app.get("/api/internal/monitors/by-target", requireConsoleSecret, (req, res) => {
@@ -154,7 +155,7 @@ function createApp() {
       .split(",")
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean)
-      .slice(0, 10);
+      .slice(0, 200);
     if (targets.length === 0) return res.json({ items: [] });
     const placeholders = targets.map(() => "?").join(",");
     const rows = db

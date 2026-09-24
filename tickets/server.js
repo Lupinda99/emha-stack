@@ -248,6 +248,42 @@ function createApp() {
     res.json({ open, closed });
   });
 
+  // --- Geräteliste (doku, Paket T2 2026-09-24): offene Tickets je Gerät, gebündelt ---------------
+  //
+  // Dieselbe Auth/Antwortregel wie oben. `devices` ist eine kommagetrennte Liste von
+  // Geräteakte-Schlüsseln (g<id>/r<id>), höchstens 200 — die Geräteliste eines oder aller Kunden
+  // (Spec „Zentrale Geräteliste") braucht EINEN Sammelaufruf für die Spalte „offene Tickets" statt
+  // eines Aufrufs je Zeile. Nur die Zahl, keine Titel/Nummern: mehr braucht die Listenspalte nicht.
+  app.get("/api/internal/devices/tickets-by-device", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const centralId = String(req.query.customer || "").trim();
+    const keys = String(req.query.devices || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[gr][1-9][0-9]*$/.test(s))
+      .slice(0, 200);
+    if (!centralId || keys.length === 0) return res.json({ items: [] });
+    logConsoleCaller(req, "devices/tickets-by-device");
+    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer) return res.json({ items: keys.map((k) => ({ device: k, open: 0 })) });
+    const placeholders = keys.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `SELECT COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) AS device_key,
+                status
+           FROM tickets
+          WHERE customer_id = ?
+            AND COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) IN (${placeholders})`
+      )
+      .all(customer.id, ...keys);
+    const counts = new Map();
+    for (const r of rows) {
+      if (DEVICE_TICKET_CLOSED.has(r.status)) continue;
+      counts.set(r.device_key, (counts.get(r.device_key) || 0) + 1);
+    }
+    res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });
+  });
+
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist

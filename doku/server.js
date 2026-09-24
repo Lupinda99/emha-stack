@@ -2457,6 +2457,9 @@ registerRecordType(app, {
     "bemerkungen",
     "linked_device_id",
     "location_id",
+    // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum, deshalb kein
+    // eigener dateFields-Mechanismus nötig — reitet auf dem generischen String-Pfad mit.
+    "warranty_until",
   ],
   encryptedField: "passwort",
   entityType: "general_device",

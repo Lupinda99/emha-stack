@@ -597,6 +597,75 @@ Zeile die nächste anstehende Stufe oder „Erinnerung aus".
 Migration: `031_deadline_reminders.sql` (`doku_reminder_settings`, `doku_reminder_overrides`,
 `doku_reminder_log` — rein additiv, keine verschlüsselten Felder).
 
+## Geräteakte und Geräteliste (Paket T/T2, seit 24.09.2026)
+
+Für ein Gerät das, was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zu diesem
+Gerät zusammenläuft — aus doku selbst und aus tickets/status/know — mit Sprüngen in die jeweilige
+App. `doku/public/device-file-ui.js` (Oberfläche), `doku/device-file-routes.js` und
+`doku/rack-routes.js` (Routen). Eigene Dateien statt eines Blocks in `server.js`: beide sind ohne
+laufenden Pool/`app.listen()` mit `node --test` ladbar, `server.js` ist das nicht.
+
+**Geräteschlüssel.** `g<id>` für `general_devices`, `r<id>` für ein Schrankgerät (`devices`) — die
+nackte `id` ist über beide Tabellen NICHT eindeutig (Schrankgerät 50 und Gerät 50 können beide
+existieren), deshalb überall der Schlüssel statt der Zahl. Adresse in doku:
+`#/kunden/<id>/geraet/<key>`; Deep-Link von außen: `https://doku.<domain>/?customer=<centralId>&device=<key>#/geraet`
+(`doku/public/deep-link.js`, `normalizeDeviceKey` bildet eine alte nackte Zahl auf `g<Zahl>` ab,
+ohne `device` landet die Route auf der kombinierten Geräteliste).
+
+**Ein Gerät, eine Akte.** Ein Schrankgerät lässt sich mit einem Eintrag aus der Geräteliste
+verknüpfen (`general_devices.linked_device_id`, additiv seit Migration 001, TEXT-Spalte ohne
+Fremdschlüssel). Zwei Wege dahin: der bestehende Rack-Bearbeiten-Dialog (`rn-inventory`-Auswahl,
+`PATCH /api/devices/:id/inventory`) und die Karte „Verknüpfen“ der Rack-Akte selbst
+(Namensvorschläge zuerst, dann die volle Liste). Ist ein Schrankgerät verknüpft, leitet seine
+`r<id>`-Adresse auf die `g<id>`-Akte um; die g-Akte zeigt „Im Schrank: … HE …“ mit Link und
+„Verknüpfung lösen“ (`stackDialog.confirm`, ruft denselben `…/inventory`-Endpunkt mit
+`general_device_id: null`).
+
+**Karten der Akte** (einklappbar, `fold.js`): Kopf (Typ/Standort/IP/Status-Zeichen, „Ticket
+anlegen“, Mehr-Menü mit Etikett drucken/In lookup prüfen/In status überwachen/Bearbeiten/Löschen),
+Stammdaten (inkl. „Garantie bis“, general_devices.warranty_until, Migration 032, TEXT wie
+`ablaufdatum` — reitet auf dem generischen `registerRecordType()`-String-Pfad mit), Verknüpfung,
+Zugänge (general_devices' eigene Benutzername/Passwort-Felder, dieselbe maskierte
+Auge/Kopieren-Komponente wie überall — `sensitiveWrapHtml`/`wireSensitiveDisplays`, `app.js`; KEIN
+Bezug zu `access_credentials`, das hat kein Gerätefeld), RMM (nur mit Agent), Tickets, Überwachung,
+Wissen (`know_url` des Schrankgeräts + bis zu 5 know-Treffer zur Modell-/Gerätebezeichnung),
+Dokumente & Anhänge, Verlauf. Eine Karte, deren Quelle nicht erreichbar ist, zeigt „nicht
+verfügbar“ statt die Seite zu blockieren (3 s Zeitlimit je Fremd-App).
+
+**Zentrale Geräteliste.** `#/kunden/<id>/geraete-alle` (je Kunde) und `#/geraete-alle`
+(kundenübergreifend, Mehr-Menü „Alle Geräte“ der Startseite — Papierkorb immer raus, inaktive
+Kunden nur mit Schalter). Spalten: Name, [Kunde], Typ, Standort, IP, Online, Patches offen,
+Überwachung, Tickets offen, Garantie bis; Standort/Garantie fallen unter 640 px weg
+(`.data-table.is-cards .col-desk`, wie tickets' Spaltenwahl). Überwachungszustand und offene
+Tickets kommen NICHT aus der Listen-Abfrage selbst, sondern aus je einem Sammelaufruf NACH dem
+ersten Rendern (`device-file-monitors`/`device-file-monitors-all`, `device-file-tickets-batch`) —
+ein Aufruf je App für die ganze Seite, nicht je Zeile. Die Tickets-Spalte bleibt in der
+kundenübergreifenden Liste leer: tickets' interner Endpunkt nimmt bisher genau eine `central_id`
+je Aufruf (offener Punkt, siehe unten). Ein Hinweisbanner oben in der Kundenliste („N
+Schrankgeräte könnten zu Geräten der Liste gehören — prüfen“) erscheint, wenn unverknüpfte
+Schrankgeräte nach Namen zu Geräten der Liste passen (dieselbe Ähnlichkeitsfunktion wie das
+Verknüpfen-Formular).
+
+**Interne Endpunkte** (`X-Internal-Auth: CUSTOMERS_INTERNAL_SECRET`, wie die übrigen
+`/api/internal/*`-Routen im Stack):
+
+| Endpunkt | App | Zweck |
+|---|---|---|
+| `GET /api/internal/monitors/by-target?targets=` | status | Monitore zu bis zu 200 Zielen (IP/Hostname) |
+| `POST /api/internal/monitors/from-device` | status | legt einen Ping-Monitor auf ein Gerät an |
+| `GET /api/internal/devices/tickets?customer=&device=` | tickets | offene/letzte 10 erledigte Tickets EINES Geräts |
+| `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
+| `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
+| `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
+
+**Grenzen/offene Punkte:** tickets' Sammelendpunkt braucht eine `central_id` je Aufruf — die
+kundenübergreifende Liste kann die Tickets-Spalte deshalb nicht befüllen, ohne einen Aufruf je
+Kunde zu machen (bewusst unterlassen). status' Monitor-Detail zeigt noch kein „Gerät: <Name>“ (ein
+`GET /api/internal/devices/by-ip?ips=` in doku wäre billig genug, ist aber noch nicht gebaut). Die
+Kundenakte-Kachel „mit Problemen“ ist ein günstiger Näherungswert ohne Fan-out zu status/tickets
+(offene Alarme, abgelaufene Garantie) — die echte Zahl (inkl. Überwachung/Tickets) steht nur in der
+Geräteliste selbst.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/healthz`, `/readyz` — Betriebszustand, keine Daten.
@@ -619,6 +688,7 @@ hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
 | `INTERNAL_SECRET` | Internal-Auth-Middleware |
 | `CUSTOMERS_URL` | Basisadresse des zentralen Kundenstamms, Vorgabe `http://customers:3000` |
 | `CUSTOMERS_INTERNAL_SECRET` | Geheimnis für den Kundenstamm-Abgleich; fehlt es, ist der Abgleich komplett aus |
+| `TICKETS_URL`, `STATUS_URL`, `KNOW_URL` | Basisadressen für die Geräteakte-Karten Tickets/Überwachung/Wissen, Vorgabe `http://tickets:3000`/`http://status:3000`/`http://know:3000` — dasselbe `CUSTOMERS_INTERNAL_SECRET` dient hier als Header |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |

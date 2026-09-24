@@ -106,6 +106,39 @@ test("buildSummary: fünf Kacheln mit Werten und Links, Abläufe aus expiringAss
   assert.ok(summary.items.every((i) => i.url.includes("?customer=central-x")));
 });
 
+// Geräteakte (Paket T2, 2026-09-24, offener Punkt 8): "Geräte" trägt jetzt "N, davon M mit
+// Problemen" statt der nackten Zahl, sobald problems > 0, und zeigt severity: "warning".
+test("buildSummary: Geräte-Kachel zeigt \"davon M mit Problemen\", wenn die Abfrage problems > 0 liefert", async () => {
+  const pool = fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 12, problems: 3 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 1 }]],
+    [/FROM documents/, [{ n: 5 }]],
+  ]);
+  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
+  const geraete = summary.items.find((i) => i.label === "Geräte");
+  assert.equal(geraete.value, "12, davon 3 mit Problemen");
+  assert.equal(geraete.severity, "warning");
+  assert.equal(geraete.url, "https://doku.example.test/?customer=central-x#/geraet");
+});
+
+test("buildSummary: Geräte-Kachel bleibt die nackte Zahl ohne severity, wenn problems 0 ist", async () => {
+  const pool = fakePool([
+    [/FROM rmm_agents/, []],
+    [/FROM customers/, [{ id: 7 }]],
+    [/FROM general_devices/, [{ n: 4, problems: 0 }]],
+    [/FROM locations/, [{ n: 2 }]],
+    [/FROM rmm_alerts/, [{ n: 0 }]],
+    [/FROM documents/, [{ n: 0 }]],
+  ]);
+  const summary = await buildSummary(pool, "central-x", { domain: "example.test" });
+  const geraete = summary.items.find((i) => i.label === "Geräte");
+  assert.equal(geraete.value, 4);
+  assert.equal(geraete.severity, undefined);
+});
+
 test("buildSummary: ohne expiringAssets/expiringLicenses zählt die Abläufe-Kachel 0, statt zu werfen", async () => {
   const pool = fakePool([
     [/FROM rmm_agents/, []],

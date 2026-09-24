@@ -719,9 +719,13 @@ async function renderPage(tab, query) {
   }
 }
 
-// `#/new?customer=<uuid|id>&title=<Text>&source=<monitoring|manual|…>`: öffnet das Anlegen-Formular
-// mit vorbelegten Feldern. So verlinken Monitoring-Alarme und der Kundenchip hierher, ohne dass
-// eine andere App ein Ticket anlegen dürfte — angelegt wird erst nach Absenden des Formulars.
+// `#/new?customer=<uuid|id>&title=<Text>&source=<monitoring|manual|…>&device=<g<id>|r<id>>`: öffnet
+// das Anlegen-Formular mit vorbelegten Feldern. So verlinken Monitoring-Alarme, der Kundenchip und
+// (Geräteakte, Paket T2 2026-09-24) doku's "Ticket anlegen" hierher, ohne dass eine andere App ein
+// Ticket anlegen dürfte — angelegt wird erst nach Absenden des Formulars. `device` ist derselbe
+// Geräteakte-Schlüssel wie überall (lib/doku-devices.js normalizeKey) und wird erst nach dem Laden
+// der Gerätliste im Dialog aufgelöst (siehe openTicketDialog/loadDevices), nicht hier — die Liste
+// hängt vom gewählten Kunden ab, den es an dieser Stelle noch nicht zwingend als lokale ID gibt.
 async function renderNewTicketRoute(query) {
   const params = new URLSearchParams(query || "");
   const customerId = await resolveCustomerParam(customerParamRaw(query));
@@ -729,6 +733,7 @@ async function renderNewTicketRoute(query) {
     customerId,
     title: (params.get("title") || "").slice(0, 200),
     source: (params.get("source") || "").slice(0, 40),
+    deviceKey: (params.get("device") || "").trim().slice(0, 40),
   };
   // Die Liste darunter ist die Ansicht, zu der der Dialog gehört — und die bleibt, wenn er
   // abgebrochen wird. Die Adresse wird dabei auf #/tickets gesetzt, damit ein Neuladen nicht
@@ -1731,7 +1736,11 @@ async function openTicketDialog(existing, template, prefill) {
       if (!typeTouched && r.default) typeSel.innerHTML = activityOptionsHtml(r.default.code);
     } catch { /* Vorgabe bleibt */ }
   }
-  async function loadDevices() {
+  // preselectKey (Geräteakte, Paket T2 2026-09-24): kommt nur beim ersten Aufruf aus `#/new?device=`
+  // — ein Kundenwechsel danach ruft loadDevices() ohne Argument auf, die Vorauswahl gilt also nur
+  // für den Kunden, mit dem der Dialog geöffnet wurde (für jeden anderen Kunden wäre der Schlüssel
+  // ohnehin falsch).
+  async function loadDevices(preselectKey) {
     if (!deviceSel) return;
     deviceSel.innerHTML = `<option value="">— keins —</option>`;
     deviceSel.disabled = true;
@@ -1748,6 +1757,14 @@ async function openTicketDialog(existing, template, prefill) {
       deviceSel._devices = data.devices;
       deviceSel.disabled = false;
       hint.textContent = "Aus der IT-Dokumentation des Kunden.";
+      if (preselectKey) {
+        const idx = data.devices.findIndex((d) => d.key === preselectKey);
+        if (idx >= 0) {
+          deviceSel.value = String(idx);
+          const more = overlay.querySelector("#tf-more");
+          if (more) more.open = true;
+        }
+      }
     } catch {
       hint.textContent = "IT-Dokumentation nicht erreichbar.";
     }
@@ -1767,7 +1784,7 @@ async function openTicketDialog(existing, template, prefill) {
   });
   contractSel.addEventListener("change", refreshDefaultType);
   await loadContractOptions();
-  loadDevices();
+  loadDevices(!existing ? p.deviceKey : null);
 
   // Vorlage: füllt nur leere Felder, damit nichts Getipptes verloren geht.
   overlay.querySelector("#tf-template")?.addEventListener("change", (e) => {

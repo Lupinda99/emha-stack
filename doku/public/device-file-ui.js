@@ -27,6 +27,50 @@ function stateBadge(kind, label) {
   return `<span class="dot ${dot}" aria-hidden="true"></span>${sign} ${escapeHtml(label)}`;
 }
 
+// Live-Befund 2 (Paket T2): der Typ eines Schrankgeräts ist ein fester enum-Wert (switch/
+// patchpanel/firewall/router/server/ups/other, s. server.js DEVICE_TYPES) und wurde bisher roh
+// angezeigt ("firewall" klein statt "Firewall"). TYPE_LABELS (app.js, lädt vor dieser Datei) ist
+// schon die Bezeichnungstabelle, die der Rack-Editor selbst benutzt — hier wiederverwendet statt
+// einer zweiten Kopie. Ein general_devices-Gerätetyp ist Freitext (kein enum); trifft er zufällig
+// exakt einen der sieben Schlüssel (z. B. weil jemand "firewall" eingetragen hat), wird er
+// derselben Bezeichnung angeglichen — sonst bleibt er unverändert stehen.
+function typeLabel(kind) {
+  const k = String(kind || "").trim();
+  if (!k) return "";
+  const known = typeof TYPE_LABELS === "object" && TYPE_LABELS ? TYPE_LABELS[k.toLowerCase()] : null;
+  return known || k;
+}
+
+// --- Namensähnlichkeit fürs Verknüpfen (Live-Befund 1/4) ----------------------------------------
+// Vorschläge nach gleichem/ähnlichem Namen: normalisiert (klein, nur Buchstaben/Ziffern getrennt
+// durch je ein Leerzeichen) und dann exakt / Teilstring / gemeinsame Wörter — bewusst keine
+// Bibliothek für echte Fuzzy-Distanz, das Beispiel aus der Spec ("Firewall FW-01" ↔ "FW-01") ist
+// mit einem Teilstring-Treffer schon abgedeckt, mehr bräuchte mehr Erklärungsaufwand als Nutzen.
+function normalizeDeviceName(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9äöüß]+/g, " ").trim();
+}
+function deviceNameSimilarity(a, b) {
+  const na = normalizeDeviceName(a);
+  const nb = normalizeDeviceName(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 100;
+  if (na.includes(nb) || nb.includes(na)) return 80;
+  const ta = new Set(na.split(" ").filter((w) => w.length > 1));
+  const tb = new Set(nb.split(" ").filter((w) => w.length > 1));
+  let common = 0;
+  for (const w of ta) if (tb.has(w)) common++;
+  return common > 0 ? Math.min(70, 30 + common * 20) : 0;
+}
+// Vorschläge zu EINEM Schrankgerät, gegen eine Liste von {id, name}: Top-Treffer zuerst, nur
+// echte (score > 0), höchstens `limit`.
+function suggestLinkCandidates(rackName, generalItems, limit = 5) {
+  return (generalItems || [])
+    .map((g) => ({ ...g, score: deviceNameSimilarity(rackName, g.name) }))
+    .filter((g) => g.score > 0)
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, "de"))
+    .slice(0, limit);
+}
+
 function fmtDateTime(iso) {
   if (!iso) return "—";
   try {
@@ -134,7 +178,7 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
   setShellCustomer(customer);
 
   const ticketHref = centralId
-    ? `${moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte" })}`
+    ? `${moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte", device: key })}`
     : null;
 
   view.innerHTML = `
@@ -142,12 +186,12 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete-alle">Geräte</a></div>
         <h1>${escapeHtml(d.name)}</h1>
-        <p>${[d.geraetetyp, d.location_name, ip].filter(Boolean).map(escapeHtml).join(" · ")}${agentState ? ` · ${stateBadge(agentState.kind, agentState.label)}` : " · " + stateBadge("unknown", "Kein Agent")}</p>
+        <p>${[typeLabel(d.geraetetyp), d.location_name, ip].filter(Boolean).map(escapeHtml).join(" · ")}${agentState ? ` · ${stateBadge(agentState.kind, agentState.label)}` : " · " + stateBadge("unknown", "Kein Agent")}</p>
       </div>
       <div class="cluster">
         ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
-          { label: "Etikett drucken", href: centralId ? `${moduleUrlDF("labels", "", { doku: centralId, devices: d.id })}` : null },
+          { label: "Etikett drucken", href: centralId ? `${moduleUrlDF("labels", "", { doku: centralId, devices: key })}` : null },
           // lookup hat (Stand Paket T) keine eigene Deep-Link-Konvention zum Vorbelegen eines
           // Ziels — der Menüpunkt öffnet die App, die IP muss dort von Hand eingetragen werden.
           ip ? { label: "In lookup prüfen", href: moduleUrlDF("lookup", "", {}) } : null,
@@ -162,16 +206,21 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       <section class="card" data-fold="stammdaten">
         <h2>Stammdaten</h2>
         <dl class="def-list">
-          ${defRow("Typ", d.geraetetyp)}
+          ${defRow("Typ", typeLabel(d.geraetetyp))}
           ${defRow("Standort", d.location_name)}
           ${defRow("IP-Adresse", d.ip_adresse)}
           ${defRow("MAC-Adresse", d.mac_adresse)}
           ${defRow("Betriebssystem", d.os)}
           ${defRow("Seriennummer", d.serial)}
+          ${defRow("Garantie bis", formatDateDe(d.warranty_until))}
           ${defRow("Notizen", d.bemerkungen)}
           ${defRow("Zuletzt gemeldet", d.last_seen_at ? `${fmtDateTime(d.last_seen_at)} (${escapeHtml(d.last_source || "")})` : null)}
         </dl>
       </section>
+
+      <section class="card" data-fold="verknuepfung"><h2>Verknüpfung</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
+
+      <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
 
       ${detail.agent ? renderRmmCard(customerId, d, detail) : ""}
 
@@ -179,14 +228,44 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
 
       <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
 
+      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+
       ${renderDocumentsCard(detail.documents)}
       ${renderAuditCard(detail.audit)}
     </div>
   `;
   wireFolds();
   wireMoreMenuActions(customerId, key, { host: ip, deviceName: d.name, centralId });
+  wireAccessCard(d);
   loadTicketsCard(customerId, key);
   loadMonitorsCard(customerId, [ip, d.name].filter(Boolean));
+  loadRackLinkCard(customerId, key, d);
+  loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.geraetetyp), d.os].filter(Boolean).join(" "));
+}
+
+// --- Karte: Zugänge (general_devices' eigene Benutzername/Passwort-Felder) --------------------
+// access_credentials (die "Zugänge" der übrigen doku-Ansichten) hat KEIN Gerätefeld (geprüft:
+// migrations/001/021) — ein Zugang lässt sich dort nicht an ein Gerät hängen. Was es gibt, ist das
+// Gerät selbst: general_devices führt Benutzername/Passwort schon lange als eigene Felder (Kap.
+// "Zugang" in RECORD_TYPES, server.js registerRecordType "general_devices"), maskiert bisher aber
+// nur im generischen Datensatz-Dialog, nicht in der Geräteakte. Diese Karte zeigt genau diese
+// Felder — dieselbe Komponente (sensitiveWrapHtml/wireSensitiveDisplays, app.js), keine neue
+// Entschlüsselung: `d.passwort` kommt aus /api/general-devices/:id/detail schon entschlüsselt
+// (oder als "" ohne canViewSecrets — server.js).
+function renderAccessCard(d) {
+  return `
+    <dl class="def-list">
+      ${defRow("Benutzername", d.username)}
+      <div class="def-row"><dt>Passwort</dt><dd class="mono">${sensitiveWrapHtml("passwort", !!d.passwort)}</dd></div>
+    </dl>
+    ${!d.username && !d.passwort ? `<p class="muted">Keine Zugangsdaten am Gerät hinterlegt.</p>` : ""}
+  `;
+}
+// resolveValue schließt direkt über `d` — das entschlüsselte Passwort steht schon im JS-Kontext
+// dieses einen Renders, kein Umweg über ein Datenattribut im Markup nötig (anders als bei einer
+// Liste mit mehreren Zeilen, wo wireSensitiveDisplays sonst überall verdrahtet wird).
+function wireAccessCard(d) {
+  wireSensitiveDisplays(view, (field) => (field === "passwort" ? d.passwort || "" : ""));
 }
 
 function renderRmmCard(customerId, d, detail) {
@@ -259,7 +338,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
 
   const centralId = customer && customer.central_id;
   const ticketHref = centralId
-    ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte" })
+    ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte", device: key })
     : null;
 
   view.innerHTML = `
@@ -267,13 +346,13 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete-alle">Geräte</a></div>
         <h1>${escapeHtml(d.name)}</h1>
-        <p>${[d.type, d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")}</p>
+        <p>${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")}</p>
       </div>
       <div class="cluster">
         ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
-          { label: "Etikett drucken", href: `#/kunden/${customerId}/it-doku?tab=racks` },
+          { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: key }) : null },
           { label: "Bearbeiten", href: `#/schrank/${d.rack_id}` },
         ])}
       </div>
@@ -283,23 +362,103 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
       <section class="card" data-fold="stammdaten">
         <h2>Stammdaten</h2>
         <dl class="def-list">
-          ${defRow("Typ", d.type)}
+          ${defRow("Typ", typeLabel(d.type))}
           ${defRow("Schrank", `<a href="#/schrank/${d.rack_id}">${escapeHtml(d.rack_name)}</a>`, true)}
           ${defRow("Position", `HE ${d.position_u}–${d.position_u + d.height_u - 1} von ${d.rack_height_u}`)}
           ${defRow("Ports", `${d.port_count} RJ45${d.sfp_port_count ? ` + ${d.sfp_port_count} SFP` : ""} — Belegung/Verkabelung im Schrank`)}
           ${defRow("Stromquelle", d.power_source)}
           ${defRow("Anleitung", d.know_url ? `<a href="${escapeHtml(d.know_url)}" target="_blank" rel="noopener">Öffnen</a>` : null, true)}
         </dl>
-        <p class="muted">Mit einem Gerät aus der Geräteliste verknüpfen: über „Bearbeiten“ im Schrank
-           lässt sich dieses Schrankgerät mit einem general_devices-Eintrag zusammenführen
-           (<code>PATCH /api/devices/${d.id}/inventory</code>) — danach zeigt diese Adresse auf
-           dessen Akte.</p>
       </section>
+
+      <section class="card" data-fold="verknuepfung">
+        <h2>Verknüpfen</h2>
+        <p>Dieses Schrankgerät ist noch nicht mit einem Gerät aus der Geräteliste verknüpft.
+           Verknüpft laufen Zugänge, Wissen, Tickets und Überwachung in einer gemeinsamen Akte
+           zusammen.</p>
+        <div id="device-file-link-form">${loadingTextHtml("Lädt Geräteliste...")}</div>
+      </section>
+
+      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+
       ${renderDocumentsCard(detail.documents)}
       ${renderAuditCard(detail.audit)}
     </div>
   `;
   wireFolds();
+  loadLinkForm(customerId, d);
+  loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
+}
+
+// --- Karte: Verknüpfen (Live-Befund 1) ----------------------------------------------------------
+// Ersetzt den bisherigen Entwicklertext ("general_devices-Eintrag", "PATCH …/inventory") durch
+// eine echte Oberfläche: Vorschläge nach Namensähnlichkeit oben (anklickbar, sofort verknüpft),
+// darunter eine Auswahl (natives <select>, base-select-gestaltet wie überall — dieselbe
+// Rn-Inventory-Auswahl, die schon im Schrank-Bearbeiten-Dialog existiert, hier zusätzlich mit den
+// Vorschlägen vorne einsortiert) für den gezielten Griff aus der vollen Liste. Beides ruft
+// PATCH /api/devices/:id/inventory (rack-routes.js, existiert bereits) und leitet danach auf die
+// g-Akte um — EIN Gerät, eine Akte.
+async function loadLinkForm(customerId, d) {
+  const el = document.getElementById("device-file-link-form");
+  if (!el) return;
+  let items;
+  try {
+    items = (await api(`/api/customers/${customerId}/general-devices-list`)).items || [];
+  } catch {
+    el.innerHTML = `<p class="muted">Geräteliste nicht verfügbar.</p>`;
+    return;
+  }
+  if (items.length === 0) {
+    el.innerHTML = `<p class="muted">Für diesen Kunden gibt es noch keine Geräte in der Geräteliste.</p>`;
+    return;
+  }
+  const suggestions = suggestLinkCandidates(d.name, items);
+  const suggestedIds = new Set(suggestions.map((s) => String(s.id)));
+  const rest = items.filter((i) => !suggestedIds.has(String(i.id))).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  el.innerHTML = `
+    ${
+      suggestions.length
+        ? `<p><strong>Vorschläge</strong></p>
+           <ul class="plain-list">
+             ${suggestions
+               .map(
+                 (s) =>
+                   `<li>${escapeHtml(s.name)} <button type="button" class="btn btn-secondary btn-sm" data-link-suggest="${s.id}">Verknüpfen</button></li>`
+               )
+               .join("")}
+           </ul>`
+        : ""
+    }
+    <label for="dfl-link-select">Anderes Gerät wählen</label>
+    <select id="dfl-link-select">
+      <option value="">— Gerät wählen —</option>
+      ${suggestions.length ? `<optgroup label="Vorschläge">${suggestions.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}</optgroup>` : ""}
+      <optgroup label="${suggestions.length ? "Übrige Geräte" : "Alle Geräte"}">
+        ${rest.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}
+      </optgroup>
+    </select>
+    <div class="cluster" style="margin-top:var(--space-2)">
+      <button type="button" class="btn btn-primary" id="dfl-link-btn" disabled>Verknüpfen</button>
+    </div>
+  `;
+  const select = document.getElementById("dfl-link-select");
+  const btn = document.getElementById("dfl-link-btn");
+  select.addEventListener("change", () => { btn.disabled = !select.value; });
+  btn.addEventListener("click", () => linkRackDevice(customerId, d.id, select.value));
+  el.querySelectorAll("[data-link-suggest]").forEach((b) =>
+    b.addEventListener("click", () => linkRackDevice(customerId, d.id, b.dataset.linkSuggest))
+  );
+}
+
+async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
+  if (!generalDeviceId) return;
+  try {
+    await api(`/api/devices/${rackDeviceId}/inventory`, { method: "PATCH", body: JSON.stringify({ general_device_id: Number(generalDeviceId) }) });
+  } catch (err) {
+    if (window.stackDialog) window.stackDialog.error(err.message || "Verknüpfung fehlgeschlagen.");
+    return;
+  }
+  window.location.hash = `/kunden/${customerId}/geraet/g${generalDeviceId}`;
 }
 
 // --- Fan-out-Karten: Tickets / Überwachung --------------------------------------------------
@@ -359,6 +518,69 @@ async function loadMonitorsCard(customerId, targets) {
     .join("")}</ul>`;
 }
 
+// --- Karte: Verknüpfung (g-Akte eines verknüpften Geräts, Live-Befund 1) ------------------------
+// "Im Schrank: <Schrank> HE x" mit Link, plus "Verknüpfung lösen" (stackDialog.confirm statt
+// window.confirm). Löst PATCH /api/devices/:rackId/inventory mit general_device_id: null — derselbe
+// Endpunkt, den auch das Verknüpfen-Formular der Rack-Akte benutzt (rack-routes.js, bereits
+// vorhanden), hier nur in Gegenrichtung aufgerufen.
+async function loadRackLinkCard(customerId, key, d) {
+  const el = document.getElementById("device-file-link");
+  if (!el) return;
+  let data;
+  try {
+    data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/rack-link`);
+  } catch {
+    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
+    return;
+  }
+  const linked = data && data.linked;
+  if (!linked) {
+    el.innerHTML = `<p class="muted">Nicht mit einem Schrankgerät verknüpft.</p>`;
+    return;
+  }
+  el.innerHTML = `
+    <p>Im Schrank: <a href="#/schrank/${linked.rackId}">${escapeHtml(linked.rackName)}</a>
+       HE ${linked.positionU}–${linked.positionU + linked.heightU - 1}</p>
+    <button type="button" class="btn btn-ghost btn-sm" id="dfl-unlink-btn">Verknüpfung lösen</button>
+  `;
+  document.getElementById("dfl-unlink-btn").addEventListener("click", async () => {
+    if (window.stackDialog && !(await window.stackDialog.confirm(`Verknüpfung zu „${linked.name}“ im Schrank „${linked.rackName}“ wirklich lösen?`, { title: "Verknüpfung lösen", confirmLabel: "Lösen" }))) return;
+    try {
+      await api(`/api/devices/${linked.deviceId}/inventory`, { method: "PATCH", body: JSON.stringify({ general_device_id: null }) });
+      loadRackLinkCard(customerId, key, d);
+      if (window.stackDialog) window.stackDialog.notice("Verknüpfung gelöst.");
+    } catch (err) {
+      if (window.stackDialog) window.stackDialog.error(err.message || "Verknüpfung konnte nicht gelöst werden.");
+    }
+  });
+}
+
+// --- Karte: Wissen (Live-Befund/offener Punkt 6) -------------------------------------------------
+// know_url des Schrankgeräts (bei einem verknüpften general_devices-Gerät über rack-link, s. o.)
+// plus bis zu 5 know-Treffer zur Modell-/Gerätebezeichnung über know's interne Suche (dasselbe
+// Muster wie tickets/lib/know-search.js — hier device-file-routes.js' fetchKnowledge).
+async function loadKnowledgeCard(customerId, key, query) {
+  const el = document.getElementById("device-file-knowledge");
+  if (!el) return;
+  let data;
+  try {
+    data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/knowledge?q=${encodeURIComponent(query || "")}`);
+  } catch {
+    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
+    return;
+  }
+  if (!data || data.available === false) {
+    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
+    return;
+  }
+  const items = data.items || [];
+  if (items.length === 0) {
+    el.innerHTML = `<p class="muted">Keine passenden Wissenseinträge gefunden.</p>`;
+    return;
+  }
+  el.innerHTML = `<ul class="plain-list">${items.map((i) => `<li><a href="${escapeHtml(i.url || "#")}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a></li>`).join("")}</ul>`;
+}
+
 // --- Mehr-Menü: "In status überwachen" ----------------------------------------------------------
 
 function wireMoreMenuActions(customerId, key, { host, deviceName, centralId }) {
@@ -398,9 +620,17 @@ function moduleUrlDF(slug, path, params) {
   return `${base}${path || ""}${qs ? (String(path || "").includes("?") ? "&" : "?") + qs : ""}`;
 }
 
-// --- Kombinierte Geräteliste eines Kunden ------------------------------------------------------
-
-let deviceFileListState = { customerId: null, items: [], type: "", location: "", onlyProblems: false };
+// --- Kombinierte Geräteliste (je Kunde, Live-Befund 3, und kundenübergreifend, offener Punkt 7) --
+//
+// Dieselbe Tabelle für beide: `crossCustomer` schaltet die Kundenspalte und den
+// Inaktive-Kunden-Schalter dazu (Regel wie überall: Papierkorb immer raus, inaktive nur mit
+// Schalter). Patches/Garantie kommen schon in den Zeilen aus der Liste selbst; Überwachung und
+// offene Tickets holt EIN Sammelaufruf je App NACH dem ersten Rendern (loadDeviceListExtras) —
+// die Tabelle zeigt bis dahin "…" in diesen Spalten statt zu warten.
+let deviceFileListState = {
+  customerId: null, crossCustomer: false, activeOnly: false,
+  items: [], type: "", location: "", onlyProblems: false, extrasLoaded: false,
+};
 
 async function renderDeviceFileList(customerId) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
@@ -409,8 +639,33 @@ async function renderDeviceFileList(customerId) {
     api(`/api/customers/${customerId}/device-file-list`),
   ]);
   setShellCustomer(customer);
-  deviceFileListState = { customerId, items, type: "", location: "", onlyProblems: false };
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
+  renderDeviceListShell({
+    customerId, crossCustomer: false, items,
+    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>`,
+    intro: "Schrank- und sonstige Geräte in einer Liste.",
+    headerSegments: [[customer.name, `#/kunden/${customerId}`], "Geräte"],
+  });
+}
+
+// "Alle Geräte" (offener Punkt 7): dieselbe Liste kundenübergreifend, Mehr-Menü der Startseite.
+async function renderAllDevicesList() {
+  view.innerHTML = loadingHtml("Lädt Geräte...");
+  setShellCustomer(null);
+  const { items } = await api(`/api/device-file-list-all?activeOnly=${deviceFileListState.activeOnly ? "1" : "0"}`);
+  renderDeviceListShell({
+    customerId: null, crossCustomer: true, items,
+    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a></div>`,
+    intro: "Alle Geräte aller Kunden in einer Liste. Kunden im Papierkorb sind ausgeblendet.",
+    headerSegments: ["Alle Geräte"],
+  });
+}
+
+function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro, headerSegments }) {
+  setHeaderPath(...headerSegments);
+  deviceFileListState = {
+    customerId, crossCustomer, activeOnly: deviceFileListState.activeOnly,
+    items, type: "", location: "", onlyProblems: false, extrasLoaded: false,
+  };
 
   const types = [...new Set(items.map((i) => i.kind).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
   const locations = [...new Set(items.map((i) => i.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
@@ -418,34 +673,112 @@ async function renderDeviceFileList(customerId) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
-        <h1>Geräte</h1>
-        <p>Schrank- und sonstige Geräte in einer Liste.</p>
+        ${crumb}
+        <h1>${crossCustomer ? "Alle Geräte" : "Geräte"}</h1>
+        <p>${escapeHtml(intro)}</p>
       </div>
     </div>
+    <div id="dfl-suggest-banner"></div>
     <div class="toolbar">
       <select id="dfl-type" aria-label="Typ">
         <option value="">Alle Typen</option>
-        ${types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("")}
+        ${types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(typeLabel(t))}</option>`).join("")}
       </select>
       <select id="dfl-location" aria-label="Standort">
         <option value="">Alle Standorte</option>
         ${locations.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("")}
       </select>
       <label class="check"><input type="checkbox" id="dfl-problems"> Nur mit Problemen</label>
+      ${crossCustomer ? `<label class="check"><input type="checkbox" id="dfl-active-only"${deviceFileListState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>` : ""}
     </div>
     <div class="table-scroll">
-      <table class="data-table" id="dfl-table">
-        <thead><tr><th>Name</th><th>Typ</th><th>Standort</th><th>IP</th><th>Online</th></tr></thead>
+      <table class="data-table is-cards" id="dfl-table">
+        <thead><tr>
+          <th>Name</th>
+          ${crossCustomer ? "<th>Kunde</th>" : ""}
+          <th>Typ</th>
+          <th class="col-desk">Standort</th>
+          <th>IP</th>
+          <th>Online</th>
+          <th>Patches offen</th>
+          <th>Überwachung</th>
+          <th>Tickets offen</th>
+          <th class="col-desk">Garantie bis</th>
+        </tr></thead>
         <tbody></tbody>
       </table>
     </div>
   `;
-  const rerender = () => renderDeviceFileListTable(customerId);
+  const rerender = () => renderDeviceFileListTable();
   document.getElementById("dfl-type").addEventListener("change", (e) => { deviceFileListState.type = e.target.value; rerender(); });
   document.getElementById("dfl-location").addEventListener("change", (e) => { deviceFileListState.location = e.target.value; rerender(); });
   document.getElementById("dfl-problems").addEventListener("change", (e) => { deviceFileListState.onlyProblems = e.target.checked; rerender(); });
+  const activeOnlyBox = document.getElementById("dfl-active-only");
+  if (activeOnlyBox) activeOnlyBox.addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; renderAllDevicesList(); });
+  renderSuggestBanner();
   rerender();
+  loadDeviceListExtras();
+}
+
+// Live-Befund 4: Hinweis, wenn unverknüpfte Schrankgeräte nach Namen zu Geräten der Liste passen
+// könnten — dieselbe Ähnlichkeitsfunktion wie das Verknüpfen-Formular der Rack-Akte
+// (suggestLinkCandidates). Nur in der Kunden-Liste (kundenübergreifend wäre ein Treffer über zwei
+// verschiedene Kunden hinweg unsinnig).
+function renderSuggestBanner() {
+  const el = document.getElementById("dfl-suggest-banner");
+  if (!el) return;
+  const s = deviceFileListState;
+  if (s.crossCustomer) { el.innerHTML = ""; return; }
+  const rackItems = s.items.filter((i) => i.source === "rack");
+  const generalItems = s.items.filter((i) => i.source === "general");
+  const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
+  if (withSuggestion.length === 0) { el.innerHTML = ""; return; }
+  el.innerHTML = `<p class="callout" role="status">${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
+    könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
+    <a href="#/kunden/${s.customerId}/geraet/${withSuggestion[0].key}">prüfen</a>.</p>`;
+}
+
+// EIN Sammelaufruf je App (Spec §3) statt eines Aufrufs je Zeile: Überwachungszustand über die
+// IPs/Namen aller geladenen Zeilen, offene Tickets über deren Schlüssel — je einmal, nach dem
+// ersten Rendern der Tabelle. Kundenübergreifend bleibt die Tickets-Spalte leer (tickets' interner
+// Endpunkt nimmt bisher genau eine central_id je Aufruf, s. device-file-routes.js).
+async function loadDeviceListExtras() {
+  const s = deviceFileListState;
+  const targets = [...new Set(s.items.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
+  const keys = s.items.map((i) => i.key).slice(0, 200);
+  const monitorsUrl = s.crossCustomer
+    ? `/api/device-file-monitors-all?targets=${encodeURIComponent(targets.join(","))}`
+    : `/api/customers/${s.customerId}/device-file-monitors?targets=${encodeURIComponent(targets.join(","))}`;
+  const [monitorsData, ticketsData] = await Promise.all([
+    targets.length ? api(monitorsUrl).catch(() => null) : Promise.resolve(null),
+    !s.crossCustomer && keys.length
+      ? api(`/api/customers/${s.customerId}/device-file-tickets-batch?keys=${encodeURIComponent(keys.join(","))}`).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const monitorByTarget = new Map();
+  if (monitorsData && monitorsData.available !== false) {
+    for (const m of monitorsData.items || []) monitorByTarget.set(String(m.target || "").toLowerCase(), m);
+  }
+  const ticketsByKey = new Map();
+  if (ticketsData && ticketsData.available !== false) {
+    for (const t of ticketsData.items || []) ticketsByKey.set(t.device, t.open);
+  }
+  for (const i of s.items) {
+    const m = (i.ip && monitorByTarget.get(i.ip.toLowerCase())) || (i.name && monitorByTarget.get(i.name.toLowerCase())) || null;
+    i.monitor = m ? { state: m.state, url: m.url, name: m.name } : monitorsData && monitorsData.available !== false ? null : undefined;
+    i.openTickets = ticketsByKey.has(i.key) ? ticketsByKey.get(i.key) : ticketsData && ticketsData.available !== false ? 0 : null;
+  }
+  s.extrasLoaded = true;
+  renderDeviceFileListTable();
+}
+
+function deviceHasProblem(i) {
+  if (i.openAlerts > 0) return true;
+  if (i.hasAgent && agentOnlineState(i.lastSeenAt).kind !== "ok") return true;
+  if (i.patchesOpen > 0) return true;
+  if (i.monitor && i.monitor.state && i.monitor.state !== "up") return true;
+  if (i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now()) return true;
+  return false;
 }
 
 function renderDeviceFileListTable() {
@@ -455,22 +788,36 @@ function renderDeviceFileListTable() {
   const rows = s.items.filter((i) => {
     if (s.type && i.kind !== s.type) return false;
     if (s.location && i.location !== s.location) return false;
-    if (s.onlyProblems && !(i.openAlerts > 0 || (i.hasAgent && agentOnlineState(i.lastSeenAt).kind !== "ok"))) return false;
+    if (s.onlyProblems && !deviceHasProblem(i)) return false;
     return true;
   });
+  const colCount = 9 + (s.crossCustomer ? 1 : 0);
   if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted">Kein Treffer.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
     return;
   }
+  const cell = (extras) => (s.extrasLoaded ? extras() : `<span class="muted">…</span>`);
   tbody.innerHTML = rows
     .map((i) => {
       const online = i.hasAgent ? agentOnlineState(i.lastSeenAt) : null;
+      const monitorCell = cell(() =>
+        i.monitor
+          ? `<a href="${i.monitor.url}">${stateBadge(i.monitor.state === "up" ? "ok" : i.monitor.state === "down" ? "bad" : "unknown", i.monitor.state)}</a>`
+          : `<span class="muted">—</span>`
+      );
+      const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
+      const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
       return `<tr>
-        <td data-label="Name"><a href="#/kunden/${s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}</td>
-        <td data-label="Typ">${escapeHtml(i.kind || "—")}</td>
-        <td data-label="Standort">${escapeHtml(i.location || "—")}</td>
+        <td data-label="Name"><a href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}</td>
+        ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
+        <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
+        <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>
         <td data-label="IP">${escapeHtml(i.ip || "—")}</td>
         <td data-label="Online">${online ? stateBadge(online.kind, online.label) : stateBadge("unknown", "Kein Agent")}</td>
+        <td data-label="Patches offen">${i.patchesOpen ? String(i.patchesOpen) : `<span class="muted">—</span>`}</td>
+        <td data-label="Überwachung">${monitorCell}</td>
+        <td data-label="Tickets offen">${ticketsCell}</td>
+        <td data-label="Garantie bis" class="col-desk">${i.warrantyUntil ? `${escapeHtml(formatDateDe(i.warrantyUntil))}${warrantyExpired ? ` ${stateBadge("bad", "abgelaufen")}` : ""}` : `<span class="muted">—</span>`}</td>
       </tr>`;
     })
     .join("");

@@ -9,6 +9,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
+  die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
+  Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die
+  jeweilige App; ein Schrankgerät lässt sich über eine echte Vorschlags-Oberfläche (statt Freitext)
+  mit einem Eintrag der Geräteliste verknüpfen/entknüpfen. Neue kombinierte Geräteliste je Kunde
+  und kundenübergreifend („Alle Geräte“) mit Patches/Überwachung/Tickets/Garantie je Zeile und
+  Hinweis auf mögliche Verknüpfungen. tickets' Ticket-anlegen-Dialog übernimmt ein Gerät aus der
+  Geräteakte automatisch; labels' Etikettendruck aus doku und dessen QR-Code führen auf die
+  Geräteakte, auch für Schrankgeräte. customers' Kundenakte zeigt „Geräte: N, davon M mit
+  Problemen".
 - **Logos in PDFs und Druckansichten**: Logo des IT-Betriebs (Einstellungen → Unternehmen) und
   Kundenlogo (Kundenakte) — in doku (IT-Dokumentation, Schrank, Dokumente), tickets
   (Leistungsnachweis, Einsatzprotokoll), know (Eintrag), lookup (Bericht), status (SLA-Bericht) und

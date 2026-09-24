@@ -988,6 +988,19 @@ const DOKU_IMPORT_TYPES = new Set(["asset", "serial", "device", "url"]);
 
 let dokuLoadedDevices = [];
 
+// Live-Befund 9 (Geräteakte, Paket T2 2026-09-24): doku übergibt seit der Geräteakte Schlüssel
+// (`g<id>`/`r<id>`, eindeutig über general_devices UND devices), nicht mehr die nackte id — die
+// war über beide Tabellen NICHT eindeutig. Eine alte reine Zahl (Lesezeichen von vor Paket T)
+// bleibt rückwärtskompatibel: sie galt vorher ausschließlich general_devices.id, also `g<Zahl>`.
+// Dieselbe Regel wie doku/public/deep-link.js normalizeDeviceKey, hier als eigene kleine Kopie
+// (labels teilt kein gemeinsames JS-Modul mit doku dafür).
+function normalizeDokuDeviceKey(value) {
+  const v = String(value || "").trim();
+  if (/^[gr][1-9][0-9]*$/i.test(v)) return v.toLowerCase();
+  if (/^[1-9][0-9]*$/.test(v)) return `g${v}`;
+  return v;
+}
+
 function dokuParamsFromUrl() {
   try {
     const params = new URLSearchParams(location.search);
@@ -1024,15 +1037,19 @@ function updateDokuApplyBtn() {
 // ist "alle Geräte dieses Kunden bedrucken", "Alle" dient dann zum Abwählen. Mit Vorauswahl (Deep-
 // Link aus doku, `?devices=…`) sind nur genau die übergebenen Geräte angekreuzt.
 function renderDokuDeviceRows(preselectIds) {
-  const preselect = preselectIds ? new Set(preselectIds.map(String)) : null;
+  const preselect = preselectIds ? new Set(preselectIds.map(normalizeDokuDeviceKey)) : null;
   dokuDeviceRows.innerHTML = dokuLoadedDevices
     .map((d) => {
       const bits = [d.kind, d.location, d.ip ? `IP: ${d.ip}` : "", d.serial ? `S/N: ${d.serial}` : ""]
         .filter(Boolean)
         .join(" · ");
-      const checked = preselect ? preselect.has(String(d.id)) : true;
+      // d.key (Geräteakte, Paket T2): eindeutig über beide doku-Tabellen. Fehlt er (ältere doku-
+      // Fassung), bleibt nur die id als Rückfall — dieselbe Vorher-Regel, nie über einen ganzen
+      // Kunden hinweg falsch, nur bei sehr alten doku-Ständen ohne Geräteakte überhaupt relevant.
+      const key = d.key || normalizeDokuDeviceKey(d.id);
+      const checked = preselect ? preselect.has(key) : true;
       return `<label class="check doku-device-row">
-        <input type="checkbox" class="doku-device-check" value="${escapeHtml(d.id)}" ${checked ? "checked" : ""}>
+        <input type="checkbox" class="doku-device-check" value="${escapeHtml(key)}" ${checked ? "checked" : ""}>
         <span>${escapeHtml(d.name)}${bits ? ` — <span class="muted">${escapeHtml(bits)}</span>` : ""}</span>
       </label>`;
     })
@@ -1179,7 +1196,7 @@ dokuImportApplyBtn.addEventListener("click", () => {
   const ids = new Set(
     Array.from(dokuDeviceRows.querySelectorAll(".doku-device-check:checked")).map((cb) => cb.value)
   );
-  const selected = dokuLoadedDevices.filter((d) => ids.has(String(d.id)));
+  const selected = dokuLoadedDevices.filter((d) => ids.has(d.key || normalizeDokuDeviceKey(d.id)));
   if (selected.length === 0) return;
   applyDokuDevicesToRows(selected);
   dokuImportPanel.classList.add("hidden");

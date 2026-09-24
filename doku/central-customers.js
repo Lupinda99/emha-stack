@@ -63,7 +63,27 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
   // Kontextpfad, public/app.js löst `?customer=` beim Laden über central_id auf.
   const deep = (hash) => `https://doku.${domain}/?customer=${encodeURIComponent(centralId)}#${hash}`;
   const [devicesRes, locationsRes, alertsRes, documentsRes, offlineRes, assetItems, licenseRows, credentialRows] = await Promise.all([
-    pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1`, [customerId]),
+    // Geräteakte (Paket T2, 2026-09-24): general_devices UND das unverknüpfte Rack-Inventar
+    // zusammen (dieselbe Zählweise wie device-file-routes.js' device-file-list — ein verknüpftes
+    // Schrankgerät zählt nur einmal, als seine general_devices-Zeile). "Probleme" ist bewusst ein
+    // günstiger Näherungswert ohne den Fan-out zu status/tickets, den die Geräteliste selbst
+    // macht (die Kachel wird oft geladen, ein Sammelaufruf zu zwei weiteren Apps je Kundenakte
+    // wäre hier unverhältnismäßig): offene Alarme oder abgelaufene Garantie. Bewusst OHNE
+    // rmm_agents-Bezug (stiller Agent) — der volle Zustand steht schon in der "Offline"-Kachel
+    // unten, eine zweite, gröbere Fassung davon hier wäre nur Verwirrung.
+    pool.query(
+      `SELECT
+         (SELECT count(*)::int FROM general_devices WHERE customer_id = $1) +
+         (SELECT count(*)::int FROM devices d JOIN racks r ON r.id = d.rack_id
+            WHERE r.customer_id = $1
+              AND NOT EXISTS (SELECT 1 FROM general_devices gd2 WHERE gd2.customer_id = $1 AND gd2.linked_device_id = d.id::text)
+         ) AS n,
+         (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1 AND (
+            (SELECT count(*) FROM rmm_alerts al WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) > 0
+            OR (gd.warranty_until <> '' AND gd.warranty_until ~ '^\\d{4}-\\d{2}-\\d{2}$' AND gd.warranty_until::date < CURRENT_DATE)
+         )) AS problems`,
+      [customerId]
+    ),
     pool.query(`SELECT count(*)::int AS n FROM locations WHERE customer_id = $1`, [customerId]),
     pool.query(`SELECT count(*)::int AS n FROM rmm_alerts WHERE customer_id = $1 AND status IN ('open', 'acknowledged')`, [customerId]),
     pool.query(`SELECT count(*)::int AS n FROM documents WHERE customer_id = $1 AND deleted_at IS NULL`, [customerId]),
@@ -81,10 +101,21 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
     typeof expiringCredentials === "function" ? expiringCredentials(90, customerId) : Promise.resolve([]),
   ]);
   const alerts = alertsRes.rows[0].n;
+  const deviceProblems = devicesRes.rows[0].problems;
   const reifegrad = await completenessItem(completenessScore, customerId, deep);
   return {
     items: [
-      { kind: "count", label: "Geräte", value: devicesRes.rows[0].n, url: deep("/geraete") },
+      {
+        kind: "count",
+        label: "Geräte",
+        // Geräteakte (Paket T2): "N, davon M mit Problemen" statt der nackten Zahl — offene
+        // Alarme, stille Agenten, abgelaufene Garantien (deviceProblems oben). `/geraet` ohne
+        // device-Parameter löst über deep-link.js auf die kombinierte Geräteliste auf, nicht mehr
+        // auf die alte general_devices-only-Ansicht.
+        value: deviceProblems > 0 ? `${devicesRes.rows[0].n}, davon ${deviceProblems} mit Problemen` : devicesRes.rows[0].n,
+        url: deep("/geraet"),
+        ...(deviceProblems > 0 ? { severity: "warning" } : {}),
+      },
       { kind: "count", label: "Standorte", value: locationsRes.rows[0].n, url: deep("/kunde") },
       {
         kind: "alarm",
