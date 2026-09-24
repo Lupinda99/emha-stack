@@ -326,8 +326,8 @@ test("buildEmergencyFacts: Kontakte kommen aus fetchCentralContacts (Kundenstamm
   assert.equal(second.key, "kst:101");
 
   assert.equal(facts.devices.length, 2);
-  assert.equal(facts.devices[0].url, "https://doku.example.test/?customer=central-x#/geraete");
-  assert.equal(facts.devices[1].url, "https://doku.example.test/?customer=central-x&device=21#/geraet");
+  assert.match(facts.devices[0].url, /^https:\/\/doku\.example\.test\/\?customer=central-x&device=r\d+#\/geraet$/);
+  assert.equal(facts.devices[1].url, "https://doku.example.test/?customer=central-x&device=g21#/geraet");
   assert.equal(facts.network.length, 1);
   assert.equal(facts.network[0].oeffentliche_ip, "203.0.113.9");
   assert.equal(facts.backup.length, 1);

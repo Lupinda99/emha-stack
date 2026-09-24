@@ -340,14 +340,14 @@ async function buildEmergencyFacts(pool, centralId, { domain = "localhost", fetc
   }
 
   const devices = [
-    ...rackRes.rows.map((d) => ({ key: `rack:${d.id}`, name: d.name, kind: d.type || "", location: d.location || "", ip: "", url: deep("#/geraete") })),
+    ...rackRes.rows.map((d) => ({ key: `rack:${d.id}`, name: d.name, kind: d.type || "", location: d.location || "", ip: "", url: deep(`&device=r${encodeURIComponent(d.id)}#/geraet`) })),
     ...generalRes.rows.map((d) => ({
       key: `gd:${d.id}`,
       name: d.name,
       kind: d.kind || "",
       location: d.location || "",
       ip: d.ip || "",
-      url: deep(`&device=${encodeURIComponent(d.id)}#/geraet`),
+      url: deep(`&device=g${encodeURIComponent(d.id)}#/geraet`),
     })),
   ];
 
