@@ -18,13 +18,16 @@ ohne Caddy-Änderung oder Neustart je Kunde. Zwei Dienste gehören dazu:
 
 1. In **sites-admin** „Kunde anlegen": Bezeichnung eingeben, das Kürzel wird vorgeschlagen
    (Kleinbuchstaben, Ziffern, Bindestrich), optional ein Passwort setzen.
-2. Die gebaute Website (z. B. der `dist/`-Ordner eines Astro-Projekts) in den angezeigten Ordner auf
-   dem Server kopieren (`/opt/client-sites/<kürzel>/`).
+2. Website veröffentlichen: entweder den gebauten `dist/`-Ordner als **ZIP direkt in sites-admin
+   hochladen** ("Verwalten" → "Veröffentlichen") oder wie bisher per `scp` in
+   `/opt/client-sites/<kürzel>/` kopieren.
 3. Sofort erreichbar unter `https://<kürzel>.sites.<domain>`. Das Zertifikat entsteht beim ersten
    Aufruf.
 4. Passwort später setzen, ändern oder entfernen; Einträge löschen (mit Bestätigung).
+5. Optional: eine eigene Kundendomain hinterlegen und per DNS-Knopf verifizieren, ein
+   Kontaktformular aktivieren, frühere Versionen zurückrollen — alles unter "Verwalten" je Kunde.
 
-Ohne Oberfläche geht dasselbe per Skript auf dem Server:
+Ohne Oberfläche geht das Anlegen weiterhin per Skript auf dem Server:
 `scripts/create-client-site.sh <kürzel> <bezeichnung> [--password <pw>] [--staging]`.
 
 ## Funktionen
@@ -34,23 +37,90 @@ Ohne Oberfläche geht dasselbe per Skript auf dem Server:
 - Optionaler Passwortschutz je Website (HTTP-Anmeldung, Passwort mit scrypt gespeichert,
   Fehlversuche begrenzt). Geschützte Seiten werden nicht zwischengespeichert.
 - Liste mit kopierbarem Link je Website.
+- **Eigene Kundendomain** (z. B. `www.kunde.de`): in sites-admin eintragbar, mit Anleitung
+  (CNAME auf `<kürzel>.sites.<domain>`, bei einer Apex-Domain ohne CNAME-Unterstützung ein
+  A-Eintrag auf die aktuelle Server-IP) und einem DNS-Prüfknopf. Erst nach erfolgreicher Prüfung
+  gilt die Domain als „aktiv" und wird ausgeliefert bzw. bekommt ein Zertifikat — bis dahin bleibt
+  sie unsichtbar (fail-closed, wie beim Kürzel). Optional eine zweite, ebenfalls zu verifizierende
+  Gegenstück-Adresse (apex↔www), die per 301 auf die Hauptadresse weiterleitet. Details und die
+  Caddy-Begründung: [Design-Spezifikation](../superpowers/specs/2026-09-17-client-sites-hosting-design.md).
+- **Kontaktformular**: je Website ein-/ausschaltbar (sites-admin), sendet über den zentralen
+  Mail-Konnektor (`settings`) an eine hinterlegte Adresse. `POST /__form/contact` auf der Website
+  selbst, `GET /__form/token` liefert einen signierten Zeitstempel-Token für die Mindest-
+  Ausfüllzeit. Spam-Schutz ohne Fremddienst: Honeypot-Feld, Mindest-Ausfüllzeit, Mengenbremse je
+  IP+Website, Längengrenzen, keine Zeilenumbrüche in Kopf-Feldern (Header-Injection). Formular-
+  Baustein für neue Websites: siehe „Formular-Baustein" unten.
+- **Website als ZIP veröffentlichen**: in sites-admin statt per `scp`. Größen-/Dateianzahl-/
+  Dateityp-Grenzen, Zip-Slip- und Symlink-Schutz, atomischer Wechsel über einen `current`-Symlink,
+  die letzten 3 Versionen bleiben erhalten und lassen sich als „aktuell" zurückholen. Ältere, per
+  `scp` direkt befüllte Websites laufen unverändert weiter (kein Migrationsschritt nötig).
 
 ## Öffentliche Pfade und was sie preisgeben
 
-Alles unter `*.sites.<domain>` ist öffentlich — genau die Dateien im Ordner des Kunden. `/ask`
-beantwortet nur „Kürzel vorhanden ja/nein" für Caddy. sites-admin ist nicht öffentlich.
+Alles unter `*.sites.<domain>` (und jede aktive eigene Kundendomain) ist öffentlich — genau die
+Dateien im Ordner des Kunden, plus `/__form/token` und `/__form/contact`, wenn das
+Kontaktformular an ist. `/ask` beantwortet nur „Kürzel bzw. Domain vorhanden UND verifiziert
+ja/nein" für Caddy. sites-admin ist nicht öffentlich.
 
 ## Umgebungsvariablen
 
 sites-gateway: `SITE_DOMAIN_SUFFIX` (z. B. `.sites.<domain>`), `STAGING_DELEGATE_SUFFIX`,
-`STAGING_DATA_DIR`. sites-admin: `INTERNAL_SECRET` (`SITES_ADMIN_INTERNAL_SECRET`),
-`SITE_DOMAIN_SUFFIX`, `DOMAIN`/`BRAND_NAME`.
+`STAGING_DATA_DIR`, `SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (Kontaktformular-Versand über
+`settings`, bereits vorhandene Werte, dieselben wie bei tickets/status/share/doku/go/runbooks).
+sites-admin: `INTERNAL_SECRET` (`SITES_ADMIN_INTERNAL_SECRET`), `SITE_DOMAIN_SUFFIX`,
+`DOMAIN`/`BRAND_NAME`. Die eigene Kundendomain braucht keine neue Variable: die Referenz-IP für die
+A-Eintrag-Prüfung wird zur Laufzeit aus dem A-Eintrag der eigenen Basisdomain (`DOMAIN`) aufgelöst,
+nicht hart codiert.
+
+## Formular-Baustein (Kontaktformular)
+
+`sites/_starter` (der Astro-Starter für neue Kunden-Websites) existiert in diesem Checkout nicht
+(rein emha-interne Bau-Pipeline, siehe `docs/betrieb/produkt-vs-emha.md`) — deshalb hier das
+HTML-Grundgerüst für ein neues Formular, unabhängig vom jeweiligen Starter einzusetzen:
+
+```html
+<form method="post" action="/__form/contact" id="kontakt-formular">
+  <div>
+    <label for="kf-name">Name</label>
+    <input id="kf-name" name="name" autocomplete="name" maxlength="150">
+  </div>
+  <div>
+    <label for="kf-email">E-Mail</label>
+    <input id="kf-email" name="email" type="email" autocomplete="email" maxlength="254">
+  </div>
+  <div>
+    <label for="kf-nachricht">Nachricht</label>
+    <textarea id="kf-nachricht" name="message" required maxlength="5000"></textarea>
+  </div>
+  <!-- Honeypot: fuer Menschen unsichtbar, echte Besucher fuellen es nie aus. -->
+  <div style="position:absolute; left:-9999px; opacity:0" aria-hidden="true">
+    <label for="kf-website">Bitte freilassen</label>
+    <input id="kf-website" name="_hp" tabindex="-1" autocomplete="off">
+  </div>
+  <!-- Signierter Zeitstempel-Token: vor dem Absenden per JS geholt (Mindest-Ausfuellzeit). -->
+  <input type="hidden" name="_ft" id="kf-token">
+  <button type="submit">Senden</button>
+</form>
+<script>
+  fetch("/__form/token").then((r) => r.text()).then((t) => {
+    document.getElementById("kf-token").value = t;
+  });
+</script>
+```
+
+Ohne JavaScript bleibt das Formular nutzbar, nur die Mindest-Ausfüllzeit-Prüfung schlägt dann immer
+fehl (kein Token) — für eine reine Präsentations-Site mit aktiviertem Kontaktformular ist JS am
+Seitenanfang deshalb vorauszusetzen. Erfolgreiches Absenden leitet auf `redirectTo` (in sites-admin
+hinterlegt, z. B. `/danke.html`) bzw. bei `Accept: application/json` (eigenes `fetch`) auf eine
+JSON-Antwort um.
 
 ## Datenhaltung und Backup
 
 Websites und `registry.json` liegen außerhalb des Repos unter `/opt/client-sites` (Produktion,
 schreibgeschützt eingebunden) bzw. `/opt/client-sites-staging`. `/opt/client-sites` ist im
-Backup (`BACKUP_HOST_PATHS`), der Staging-Ordner bewusst nicht.
+Backup (`BACKUP_HOST_PATHS`), der Staging-Ordner bewusst nicht. Eine per ZIP veröffentlichte
+Website liegt unter `<kürzel>/versions/<n>/`, `<kürzel>/current` zeigt per Symlink auf die aktive
+Version — beides Teil desselben, bereits gesicherten Ordners.
 
 ## Demo-Daten
 
@@ -58,8 +128,9 @@ Keine; die Demo-Landingpage läuft als eigene Website.
 
 ## Grenzen / nicht enthalten
 
-- Nur statische Dateien: kein PHP, keine Datenbank, kein Kontaktformular-Backend.
-- Keine eigene Kundendomain (nur `<kürzel>.sites.<domain>`); keine Weiterleitungstabelle.
-- Hochladen der Dateien über die Oberfläche fehlt — kopiert wird per `scp`.
+- Nur statische Dateien: kein PHP, keine eigene Datenbank je Website (das Kontaktformular geht
+  ausschließlich über den zentralen Mail-Konnektor, es gibt keinen Datenspeicher für Einsendungen).
+- Genau eine eigene Kundendomain je Website (plus optionaler apex/www-Gegenstück); keine
+  Weiterleitungstabelle für weitere, unabhängige Domains.
 - Öffentliche Kundenseiten laufen auf demselben Server wie der Stack; ab vielen Websites einen
   eigenen Server einplanen.

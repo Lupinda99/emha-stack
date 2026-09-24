@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { isValidSlug, slugFromHost, loadRegistry, getEntry } = require('../../lib/registry');
+const { isValidSlug, slugFromHost, loadRegistry, getEntry, endsWithSuffix, findCustomDomain } = require('../../lib/registry');
 
 test('isValidSlug accepts lowercase alnum and hyphen', () => {
   assert.equal(isValidSlug('kunde-xy'), true);
@@ -69,4 +69,37 @@ test('loadRegistry returns {} for missing/invalid/array files and keeps __proto_
   assert.equal(getEntry(registry, '__proto__'), null);
   assert.deepEqual(getEntry(registry, 'ok'), { label: 'OK' });
   assert.equal(({}).passwordHash, undefined);
+});
+
+test('endsWithSuffix: only true when the host literally ends with the suffix', () => {
+  assert.equal(endsWithSuffix('a.sites.emha.app', '.sites.emha.app'), true);
+  assert.equal(endsWithSuffix('a.sites.emha.app.evil.com', '.sites.emha.app'), false);
+  assert.equal(endsWithSuffix('evil.com', '.sites.emha.app'), false);
+  assert.equal(endsWithSuffix('a.sites.emha.app', ''), false, 'empty suffix never matches');
+  assert.equal(endsWithSuffix(undefined, '.sites.emha.app'), false);
+});
+
+test('findCustomDomain: only a verified host or redirectHost resolves, unverified/missing never do', () => {
+  const registry = {
+    kunde: { customDomain: { host: 'www.kunde.de', hostVerified: true, redirectHost: 'kunde.de', redirectVerified: false } },
+    andere: { customDomain: { host: 'www.andere.de', hostVerified: false } },
+    ohne: {},
+  };
+  assert.deepEqual(findCustomDomain(registry, 'www.kunde.de'), { slug: 'kunde', kind: 'primary' });
+  assert.equal(findCustomDomain(registry, 'kunde.de'), null, 'redirectHost not yet verified');
+  assert.equal(findCustomDomain(registry, 'www.andere.de'), null, 'host not verified');
+  assert.equal(findCustomDomain(registry, 'nirgendwo.de'), null);
+  assert.equal(findCustomDomain(registry, 'WWW.KUNDE.DE').slug, 'kunde', 'case-insensitive');
+});
+
+test('findCustomDomain: a verified redirectHost resolves with kind "redirect" and the primary host as target', () => {
+  const registry = {
+    kunde: { customDomain: { host: 'www.kunde.de', hostVerified: true, redirectHost: 'kunde.de', redirectVerified: true } },
+  };
+  assert.deepEqual(findCustomDomain(registry, 'kunde.de'), { slug: 'kunde', kind: 'redirect', target: 'www.kunde.de' });
+});
+
+test('findCustomDomain never mistakes a __proto__ entry for a real registration', () => {
+  const registry = JSON.parse('{"__proto__":{"customDomain":{"host":"evil.de","hostVerified":true}},"ok":{}}');
+  assert.equal(findCustomDomain(registry, 'evil.de'), null);
 });

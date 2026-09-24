@@ -639,6 +639,12 @@ services:
       # emha-spezifisch (Staging-Delegation); bei einem Kunden ohne Staging-Stack wirkungslos.
       STAGING_DELEGATE_SUFFIX: .sites.staging.${DOMAIN}
       STAGING_DATA_DIR: /data/sites-staging-readonly
+      # Kontaktformular (Ziel 2, Paket P): Versand ausschliesslich ueber den zentralen
+      # Mail-Konnektor (sites/lib/stack-mail.js, byteidentische Kopie von
+      # settings/client/stack-mail.js). Beide Werte existieren bereits fuer andere Apps (siehe
+      # tickets/status/share/doku/go/runbooks weiter unten) -- kein neues Geheimnis.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
     volumes:
       - /opt/client-sites:/data/sites:ro
       - /opt/client-sites-staging:/data/sites-staging-readonly:ro

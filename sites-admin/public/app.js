@@ -11,6 +11,8 @@
     "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"7.5\" cy=\"15.5\" r=\"5.5\"></circle><path d=\"M21 2l-9.6 9.6\"></path><path d=\"M15.5 7.5l3 3L22 7l-3-3\"></path></svg>";
   const TRASH_ICON =
     "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"3 6 5 6 21 6\"></polyline><path d=\"M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6\"></path><path d=\"M10 11v6\"></path><path d=\"M14 11v6\"></path><path d=\"M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2\"></path></svg>";
+  const UPLOAD_ICON =
+    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"></path><polyline points=\"17 8 12 3 7 8\"></polyline><line x1=\"12\" y1=\"3\" x2=\"12\" y2=\"15\"></line></svg>";
 
   function escapeHtml(str) {
     const d = document.createElement("div");
@@ -177,6 +179,292 @@
       : `<span class="badge badge-ok">offen</span>`;
   }
 
+  // Status nie nur ueber Farbe: jedes Badge traegt zusaetzlich ein Zeichen/Wort.
+  function verifyBadge(verified) {
+    return verified
+      ? `<span class="badge badge-ok">✓ aktiv</span>`
+      : `<span class="badge badge-warn">… ausstehend</span>`;
+  }
+
+  // --- Ziel 1: eigene Kundendomain ---------------------------------------------------------------
+  function domainBlockHtml(client) {
+    const cd = client.customDomain;
+    const target = client.dnsTarget;
+    if (!cd) {
+      return `
+        <h3>Eigene Domain</h3>
+        <p class="hint">Statt <span class="mono">${escapeHtml(client.link)}</span> kann die Website auch unter einer eigenen
+          Kundendomain laufen, z. B. <span class="mono">www.kunde.de</span>.</p>
+        <div class="field-row">
+          <div class="field">
+            <label for="dom-host-${client.slug}">Domain</label>
+            <input id="dom-host-${client.slug}" type="text" autocomplete="off" placeholder="www.kunde.de" maxlength="253">
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="dom-redirect-${client.slug}"> auch die Gegenstück-Adresse (www/Apex) einrichten und dorthin weiterleiten</label>
+        <p class="field-error" id="dom-error-${client.slug}"></p>
+        <div class="actions">
+          <button type="button" class="btn btn-sm btn-primary domain-save-btn" data-slug="${client.slug}">Domain speichern</button>
+        </div>`;
+    }
+    const redirectRow = cd.redirectHost
+      ? `<p><span class="mono">${escapeHtml(cd.redirectHost)}</span> ${verifyBadge(cd.redirectVerified)} — leitet auf ${escapeHtml(cd.host)} weiter</p>`
+      : "";
+    return `
+      <h3>Eigene Domain</h3>
+      <p><span class="mono">${escapeHtml(cd.host)}</span> ${verifyBadge(cd.hostVerified)}</p>
+      ${redirectRow}
+      <div class="hint" id="dom-instructions-${client.slug}">
+        DNS beim Anbieter der Domain einrichten: CNAME auf <span class="mono">${escapeHtml(target)}</span>
+        (falls kein CNAME an dieser Stelle erlaubt ist, z. B. bei einer Apex-Domain ohne "www": A-Eintrag auf
+        die Server-IP — die aktuelle IP zeigt der Prüfen-Knopf unten an). Danach auf „Prüfen“ klicken.
+      </div>
+      <p class="field-error" id="dom-verify-result-${client.slug}"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-sm btn-ghost domain-verify-btn" data-slug="${client.slug}">Prüfen</button>
+        <button type="button" class="btn btn-sm btn-ghost is-danger domain-remove-btn" data-slug="${client.slug}">Entfernen</button>
+      </div>`;
+  }
+
+  function wireDomainBlock(scopeEl, client) {
+    const saveBtn = scopeEl.querySelector(".domain-save-btn");
+    if (saveBtn) {
+      saveBtn.addEventListener("click", async () => {
+        const hostInput = document.getElementById(`dom-host-${client.slug}`);
+        const withRedirect = document.getElementById(`dom-redirect-${client.slug}`).checked;
+        const errorEl = document.getElementById(`dom-error-${client.slug}`);
+        errorEl.textContent = "";
+        saveBtn.disabled = true;
+        try {
+          await api(`/api/clients/${encodeURIComponent(client.slug)}/domain`, {
+            method: "POST",
+            body: JSON.stringify({ host: hostInput.value.trim(), withRedirect }),
+          });
+          await loadList();
+        } catch (err) {
+          errorEl.textContent = err.message;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+    }
+    const verifyBtn = scopeEl.querySelector(".domain-verify-btn");
+    if (verifyBtn) {
+      verifyBtn.addEventListener("click", async () => {
+        const resultEl = document.getElementById(`dom-verify-result-${client.slug}`);
+        verifyBtn.disabled = true;
+        verifyBtn.setAttribute("aria-busy", "true");
+        try {
+          const r = await api(`/api/clients/${encodeURIComponent(client.slug)}/domain/verify`, { method: "POST", body: JSON.stringify({}) });
+          const parts = [];
+          parts.push(r.host.ok ? `${r.host.value}: ✓ verifiziert (${r.host.via === "cname" ? "CNAME" : "A-Eintrag"})` : `${r.host.value}: ✕ nicht gefunden — ${verifyReasonText(r.host)}`);
+          if (r.redirect) {
+            parts.push(r.redirect.ok ? `${r.redirect.value}: ✓ verifiziert` : `${r.redirect.value}: ✕ ${verifyReasonText(r.redirect)}`);
+          }
+          resultEl.textContent = parts.join(" · ") + (r.referenceIp ? ` (Server-IP aktuell: ${r.referenceIp})` : "");
+          await loadList();
+        } catch (err) {
+          resultEl.textContent = err.message;
+        } finally {
+          verifyBtn.disabled = false;
+          verifyBtn.removeAttribute("aria-busy");
+        }
+      });
+    }
+    const removeBtn = scopeEl.querySelector(".domain-remove-btn");
+    if (removeBtn) {
+      removeBtn.addEventListener("click", async () => {
+        const ok = await stackDialog.confirm(`Eigene Domain für „${client.label}“ wirklich entfernen? Die Website ist danach nur noch unter ${client.link} erreichbar.`, { title: "Domain entfernen", confirmLabel: "Entfernen" });
+        if (!ok) return;
+        try {
+          await api(`/api/clients/${encodeURIComponent(client.slug)}/domain`, { method: "DELETE" });
+          await loadList();
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+    }
+  }
+
+  function verifyReasonText(r) {
+    if (r.reason === "mismatch") return `A-Eintrag zeigt auf ${(r.foundIps || []).join(", ") || "nichts"}, erwartet ${r.expectedIp}`;
+    if (r.reason === "timeout") return "DNS-Zeitüberschreitung, bitte erneut versuchen";
+    if (r.reason === "server-error") return "eigene Server-IP konnte gerade nicht ermittelt werden";
+    return "keine passende DNS-Eintragung gefunden";
+  }
+
+  // --- Ziel 2: Kontaktformular --------------------------------------------------------------------
+  function contactBlockHtml(client) {
+    const cf = client.contactForm || { enabled: false, to: "", redirectTo: "" };
+    return `
+      <h3>Kontaktformular</h3>
+      <p class="hint">Sendet Nachrichten vom Kontaktformular der Website über den zentralen Mail-Konnektor
+        (<span class="mono">POST /__form/contact</span>). Formular-Baustein für den Starter siehe
+        <span class="mono">sites/_starter</span>.</p>
+      <label class="switch-line"><input type="checkbox" role="switch" id="cf-enabled-${client.slug}" ${cf.enabled ? "checked" : ""}> Aktiv</label>
+      <div class="field-row">
+        <div class="field">
+          <label for="cf-to-${client.slug}">Empfänger-Adresse</label>
+          <input id="cf-to-${client.slug}" type="email" autocomplete="off" maxlength="254" value="${escapeHtml(cf.to || "")}" placeholder="kontakt@kunde.de">
+        </div>
+        <div class="field">
+          <label for="cf-redirect-${client.slug}">Danke-Seite <span class="muted">(optional, eigener Pfad)</span></label>
+          <input id="cf-redirect-${client.slug}" type="text" autocomplete="off" maxlength="300" value="${escapeHtml(cf.redirectTo || "")}" placeholder="/danke.html">
+        </div>
+      </div>
+      <p class="field-error" id="cf-error-${client.slug}"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-sm btn-primary contact-save-btn" data-slug="${client.slug}">Speichern</button>
+        ${cf.enabled ? `<button type="button" class="btn btn-sm btn-ghost contact-disable-btn" data-slug="${client.slug}">Deaktivieren</button>` : ""}
+      </div>`;
+  }
+
+  function wireContactBlock(scopeEl, client) {
+    scopeEl.querySelector(".contact-save-btn").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const errorEl = document.getElementById(`cf-error-${client.slug}`);
+      errorEl.textContent = "";
+      const enabled = document.getElementById(`cf-enabled-${client.slug}`).checked;
+      const to = document.getElementById(`cf-to-${client.slug}`).value.trim();
+      const redirectTo = document.getElementById(`cf-redirect-${client.slug}`).value.trim();
+      btn.disabled = true;
+      try {
+        await api(`/api/clients/${encodeURIComponent(client.slug)}/contact-form`, {
+          method: "POST",
+          body: JSON.stringify({ enabled, to, redirectTo }),
+        });
+        await loadList();
+      } catch (err) {
+        errorEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    const disableBtn = scopeEl.querySelector(".contact-disable-btn");
+    if (disableBtn) {
+      disableBtn.addEventListener("click", async () => {
+        try {
+          await api(`/api/clients/${encodeURIComponent(client.slug)}/contact-form`, { method: "DELETE" });
+          await loadList();
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+    }
+  }
+
+  // --- Ziel 3: ZIP-Upload und Veroeffentlichung -----------------------------------------------------
+  function fmtBytes(n) {
+    if (!Number.isFinite(n)) return "-";
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  }
+  function fmtDateTime(iso) {
+    if (!iso) return "-";
+    try {
+      return new Date(iso).toLocaleString("de-DE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch (err) {
+      return iso;
+    }
+  }
+
+  function publishBlockHtml(client) {
+    const pub = client.publish;
+    const versions = pub && Array.isArray(pub.versions) ? pub.versions : [];
+    const rows = versions
+      .map((v) => {
+        const isCurrent = pub.current === v.n;
+        return `<tr>
+          <td>Version ${v.n}${isCurrent ? ` <span class="badge badge-ok">✓ aktuell</span>` : ""}</td>
+          <td>${fmtDateTime(v.publishedAt)}</td>
+          <td>${v.files ?? "-"} Dateien, ${fmtBytes(v.bytes)}</td>
+          <td>${isCurrent ? "" : `<button type="button" class="btn btn-sm btn-ghost rollback-btn" data-slug="${client.slug}" data-version="${v.n}">Zurückrollen</button>`}</td>
+        </tr>`;
+      })
+      .join("");
+    return `
+      <h3>Veröffentlichen</h3>
+      <p class="hint">Website als ZIP hochladen (Inhalt eines Astro-<span class="mono">dist</span>-Ordners). Die letzten
+        3 Versionen bleiben erhalten, jede davon lässt sich als „aktuell“ zurückholen.</p>
+      <div class="field-row">
+        <div class="field">
+          <label for="pub-file-${client.slug}">ZIP-Datei</label>
+          <input id="pub-file-${client.slug}" type="file" accept=".zip,application/zip">
+        </div>
+      </div>
+      <p class="field-error" id="pub-error-${client.slug}"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-sm btn-primary publish-btn" data-slug="${client.slug}">${UPLOAD_ICON} Veröffentlichen</button>
+      </div>
+      ${versions.length ? `<div class="table-wrap"><table class="table"><caption class="sr-only">Versionen</caption>
+        <thead><tr><th scope="col">Version</th><th scope="col">Veröffentlicht</th><th scope="col">Umfang</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : `<p class="hint">Noch keine ZIP-Veröffentlichung — die Website liegt (falls vorhanden) noch im per scp befüllten Ordner.</p>`}`;
+  }
+
+  function wirePublishBlock(scopeEl, client) {
+    scopeEl.querySelector(".publish-btn").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const errorEl = document.getElementById(`pub-error-${client.slug}`);
+      errorEl.textContent = "";
+      const fileInput = document.getElementById(`pub-file-${client.slug}`);
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) {
+        errorEl.textContent = "Bitte eine ZIP-Datei auswählen.";
+        return;
+      }
+      const form = new FormData();
+      form.append("zip", file, file.name);
+      btn.disabled = true;
+      btn.setAttribute("aria-busy", "true");
+      try {
+        const res = await fetch(`/api/clients/${encodeURIComponent(client.slug)}/publish`, { method: "POST", body: form });
+        let body = null;
+        try { body = await res.json(); } catch (err) { /* ignore */ }
+        if (!res.ok) throw new Error((body && body.error) || `Fehler (${res.status})`);
+        await loadList();
+      } catch (err) {
+        errorEl.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+      }
+    });
+    scopeEl.querySelectorAll(".rollback-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const version = btn.dataset.version;
+        const ok = await stackDialog.confirm(`Version ${version} von „${client.label}“ wieder als aktuelle Version veröffentlichen?`, { title: "Zurückrollen", confirmLabel: "Zurückrollen" });
+        if (!ok) return;
+        try {
+          await api(`/api/clients/${encodeURIComponent(client.slug)}/publish/rollback`, {
+            method: "POST",
+            body: JSON.stringify({ version: Number(version) }),
+          });
+          await loadList();
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+    });
+  }
+
+  function manageBlockHtml(client) {
+    return `<details class="fold">
+      <summary>Verwalten <span class="fold-count">Domain · Kontaktformular · Veröffentlichen</span></summary>
+      <div class="fold-body manage-grid">
+        <section class="manage-block" data-block="domain">${domainBlockHtml(client)}</section>
+        <section class="manage-block" data-block="contact">${contactBlockHtml(client)}</section>
+        <section class="manage-block" data-block="publish">${publishBlockHtml(client)}</section>
+      </div>
+    </details>`;
+  }
+
+  function wireManageBlock(rowEl, client) {
+    wireDomainBlock(rowEl.querySelector('[data-block="domain"]'), client);
+    wireContactBlock(rowEl.querySelector('[data-block="contact"]'), client);
+    wirePublishBlock(rowEl.querySelector('[data-block="publish"]'), client);
+  }
+
   async function loadList() {
     listBody.innerHTML = `<div class="loading-state" role="status" aria-busy="true"><span class="sr-only">Laedt...</span><div class="skeleton-line" style="width:35%"></div><div class="skeleton-block"></div></div>`;
     let clients;
@@ -204,7 +492,8 @@
             ${c.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost pw-remove-btn" data-slug="${escapeHtml(c.slug)}">Entfernen</button>` : ""}
           </td>
           <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="Loeschen">${TRASH_ICON}</button></td>
-        </tr>`;
+        </tr>
+        <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })
       .join("");
     listBody.innerHTML = `<div class="table-wrap"><table class="table">
@@ -215,6 +504,7 @@
 
     wireLinkCopyButtons(listBody);
     wirePasswordInputs(listBody);
+    listBody.querySelectorAll("tr.detail-row").forEach((row, i) => wireManageBlock(row, clients[i]));
 
     listBody.querySelectorAll(".pw-save-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {

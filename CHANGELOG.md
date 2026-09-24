@@ -9,6 +9,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **sites/sites-admin** (Ausbau-Runde 2026-09-24, Paket P): eigene Kundendomain je Website
+  (sites-admin trägt Domain ein, DNS-Prüfknopf per CNAME/A-Eintrag, erst danach "aktiv"; optionale
+  apex↔www-Weiterleitung; Caddy bekommt einen zusätzlichen, engstmöglichen `https:// {}`-Catch-all
+  mit `tls{on_demand}`, weiterhin fail-closed über denselben `/ask`-Endpunkt). Kontaktformular je
+  Website über den zentralen Mail-Konnektor (`POST /__form/contact`, an/aus + Empfänger-Adresse in
+  sites-admin; Honeypot, signierter Mindest-Ausfüllzeit-Token, Mengenbremse je IP+Website, CORS nur
+  für die eigene Site). Website-Version als ZIP direkt in sites-admin hochladen statt per
+  `scp`/Server-Skript (Zip-Slip-/Symlink-Schutz, Größen-/Dateityp-Grenzen, atomischer Wechsel über
+  einen `current`-Symlink, die letzten 3 Versionen bleiben mit „Zurückrollen" erhalten). Ältere,
+  per `scp` befüllte Websites laufen unverändert weiter.
 - **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
   die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
   Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die
